@@ -108,6 +108,9 @@ public struct PackPlace
     // the ground pictures repeat across the whole cell, so a square lays its own part of them.
     public float2 cell_at;
     public float cell_of;
+    // The same, for the part of a road's alpha map the square lays.
+    public float2 road_at;
+    public float road_of;
 };
 
 public PackPlace no_pack_place()
@@ -121,6 +124,8 @@ public PackPlace no_pack_place()
     o.dist = 0.0;
     o.cell_at = float2(0.0, 0.0);
     o.cell_of = 1.0;
+    o.road_at = float2(0.0, 0.0);
+    o.road_of = 1.0;
     return o;
 }
 
@@ -279,6 +284,46 @@ void layer_maps(uint4 m, uint wrap, uint rot, float2 uv, float2 dx, float2 dy, o
     }
 }
 
+// The part of its cell (its column from the west edge and its row from the north, of `of`) whose
+// share of a road's alpha map a square at part `at` reads, for a road at the corners `road` (bit 1
+// south-west, 2 south-east, 4 north-east, 8 north-west): the corner part for one corner, the part
+// along the side at the square's own place along it for a side, and the part on the diagonal at
+// the square's own column for a diagonal, as the composite reads it.
+public float2 road_part(uint road, float2 at, float of)
+{
+    float last = of - 1.0;
+    switch (road)
+    {
+    case 1: return float2(0.0, last);
+    case 2: return float2(last, last);
+    case 4: return float2(last, 0.0);
+    case 8: return float2(0.0, 0.0);
+    case 3: return float2(at.x, last);
+    case 6: return float2(last, at.y);
+    case 12: return float2(at.x, 0.0);
+    case 9: return float2(0.0, at.y);
+    case 5: return float2(at.x, last - at.x);
+    case 10: return float2(at.x, at.x);
+    default: return at;
+    }
+}
+
+// Where an overlay of row `l` reads its alpha map, unturned, at square coordinate `uv`: there, or
+// on a grid finer than a square a cell, for a road's layer (its corners in bits 8 to 11), the point
+// of its share of the map ([`road_part`]) spread across the square; `scale` is how much of the map
+// a step across the square covers.
+public float2 alpha_at(uint4 l, float2 uv, PackPlace place, out float scale)
+{
+    uint road = (l.y >> 8) & 15;
+    if (road == 0 || place.road_of < 1.5)
+    {
+        scale = 1.0;
+        return uv;
+    }
+    scale = 1.0 / place.road_of;
+    return (uv + road_part(road, place.road_at, place.road_of)) * scale;
+}
+
 // Splat `at`'s color at cell coordinate `uv` of a cell turned `rot` quarter turns, the
 // composite's own: the base tile, then each overlay's tile laid where its alpha map lets it,
 // `mix(tile, beneath, alpha)` as retail blends; with the water's share, how readily it gathers
@@ -339,7 +384,9 @@ public SplatSample splat_at(uint splats, uint wrap, uint held, uint at, uint rot
             continue;
         }
         uint turn = l.y & 3;
-        float a = sampled(l.x, held, turned(uv, turn), turned_step(dx, turn), turned_step(dy, turn)).a;
+        float scale;
+        float2 auv = alpha_at(l, uv, place, scale);
+        float a = sampled(l.x, held, turned(auv, turn), turned_step(dx * scale, turn), turned_step(dy * scale, turn)).a;
         float4 s = SPLAT_MISSING;
         float3 bend = float3(0.0, 0.0, 1.0);
         float roughness = 1.0;
@@ -456,7 +503,9 @@ public SteepSample steep_at(uint splats, uint wrap, uint held, uint at, uint rot
             continue;
         }
         uint turn = l.y & 3;
-        float a = sampled(l.x, held, turned(uv, turn), turned_step(dx, turn), turned_step(dy, turn)).a;
+        float scale;
+        float2 auv = alpha_at(l, uv, place, scale);
+        float a = sampled(l.x, held, turned(auv, turn), turned_step(dx * scale, turn), turned_step(dy * scale, turn)).a;
         float3 color = o.color;
         float cover;
         float own;

@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- Roads are full width on lands with a 12 or 8 m grid; build your world again to get them.
+
 ## 0.3.8 (2026-12-16)
 - An exported Launch world's README now names the Infiltration data files it plays on.
 

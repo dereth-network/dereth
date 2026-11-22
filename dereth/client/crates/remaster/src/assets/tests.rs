@@ -171,6 +171,7 @@ impl AssetSource for Dats {
             overlays: vec![terrain::SplatOverlay {
                 alpha: source(1000),
                 rotation: 1,
+                road: 0,
                 tile: Some(self.pack_tile.map_or_else(
                     || source(key + 1),
                     |picture| TextureKey::Dat {

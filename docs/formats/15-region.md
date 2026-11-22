@@ -46,7 +46,7 @@ A version other than 3 is a hard stop with a modal error — the client will not
 does not recognise.
 
 `parts_mask` bits: `0x1` ambient sound, `0x2` scene tables, `0x4` terrain, `0x8` encounters, `0x10`
-sky, `0x200` the miscellaneous block. Two footnotes matter:
+sky, `0x200` the miscellaneous block. Three footnotes matter:
 
 - **Bit 3 is set in the shipped file, but no encounter data is ever written or read.** Encounter
   placement lives in the landblock-info records of the cell container instead. The record type also
@@ -54,6 +54,13 @@ sky, `0x200` the miscellaneous block. Two footnotes matter:
 - **The terrain block is gated on write but not on read.** The writer checks bit 2; the reader reads
   the block unconditionally. Since bit 2 is always set the two never disagree on shipped data, but a
   rebuild should follow the reader.
+
+- **Bit `0x10000` is this client's own**, in no retail file. A world whose land grid is finer than
+  one square a land cell sets it to say that its road maps are laid across the whole land cell, each
+  square drawing its part, so roads are as wide as on the retail grid. A finer land without it has
+  each square lay the whole map, as Dereth drew every finer land before it knew the bit. It says
+  nothing about a land on the retail grid. A client that does not know the bit ignores it, and draws
+  the roads of such a land narrower.
 
 If the miscellaneous bit is clear the client **synthesises** a default block and sets the bit itself.
 

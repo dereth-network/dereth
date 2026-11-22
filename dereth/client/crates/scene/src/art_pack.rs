@@ -2556,6 +2556,7 @@ license = "CC0-1.0"
             side_terrain_maps: vec![code(9, 0x0500_0200)],
             // The road's first mask is a corner mask too: it is held once.
             road_maps: vec![code(8, 0x0500_0100), code(10, 0x0500_0300)],
+            roads_across_cells: false,
             terrain_desc: vec![
                 desc(0, 0x0600_0000),
                 desc(1, 0x0600_0001),

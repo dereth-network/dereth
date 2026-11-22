@@ -1627,7 +1627,8 @@ impl Sink<'_> {
                     u32::from(o.rotation & 3)
                         | (water(o.ground) << 2)
                         | (puddles(o.ground) << 3)
-                        | (mud(o.ground) << 5),
+                        | (mud(o.ground) << 5)
+                        | (u32::from(o.road & 15) << 8),
                     tex(o.tile.as_ref()),
                     o.tiling.max(1),
                 ]),

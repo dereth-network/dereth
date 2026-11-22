@@ -24,6 +24,7 @@
 //! - **Roads**: a vertex is a road where the files' road covers it, with the nearest road corner's
 //!   value, and the region's road is [`road_width`] wide.
 
+use dereth_assets::region::{parts_mask_at, ROADS_ACROSS_CELLS};
 use dereth_assets::world::{CellLandblock, DenseLand, MAX_DENSE_STEPS};
 use dereth_landscape::WorldGrid;
 use dereth_primitives::land_grid::{on_road, LandGrid};
@@ -316,8 +317,9 @@ pub fn refine(lb: &CellLandblock, table: &[f32], landblock: u16, steps: usize) -
     )
 }
 
-/// The region record `bytes` with its land cut into `steps` vertex steps a cell and its roads
-/// [`road_width`] wide, every other byte as it was. `None` when the bytes do not read as a region
+/// The region record `bytes` with its land cut into `steps` vertex steps a cell, its roads
+/// [`road_width`] wide and, on a finer grid, its road maps laid across the cell
+/// ([`ROADS_ACROSS_CELLS`]), every other byte as it was. `None` when the bytes do not read as a region
 /// whose name is where a region's is.
 #[must_use]
 pub fn refined_region(bytes: &[u8], steps: usize) -> Option<Vec<u8>> {
@@ -332,6 +334,12 @@ pub fn refined_region(bytes: &[u8], steps: usize) -> Option<Vec<u8>> {
         .copy_from_slice(&u32::try_from(steps).ok()?.to_le_bytes());
     out.get_mut(land + 28..land + 32)?
         .copy_from_slice(&width.to_le_bytes());
+    if steps > 1 {
+        let at = parts_mask_at(bytes)?;
+        let word = out.get_mut(at..at + 4)?;
+        let mask = u32::from_le_bytes(word.try_into().ok()?) | ROADS_ACROSS_CELLS;
+        word.copy_from_slice(&mask.to_le_bytes());
+    }
     Some(out)
 }
 

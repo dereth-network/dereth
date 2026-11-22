@@ -224,6 +224,7 @@ mod tests {
                 corner_terrain_maps: Vec::new(),
                 side_terrain_maps: Vec::new(),
                 road_maps: Vec::new(),
+                roads_across_cells: false,
                 terrain_desc: vec![row(0), row(4), row(31), row(32)],
             }),
             pal_shift: None,

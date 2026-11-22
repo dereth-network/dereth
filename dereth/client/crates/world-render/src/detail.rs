@@ -412,6 +412,7 @@ mod tests {
             corner_terrain_maps: Vec::<CodeTexture>::new(),
             side_terrain_maps: Vec::new(),
             road_maps: Vec::new(),
+            roads_across_cells: false,
             terrain_desc: vec![
                 desc(0, 0x0500_1786, 4),
                 desc(1, 0x0500_1787, 4),

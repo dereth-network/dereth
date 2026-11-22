@@ -636,6 +636,7 @@ impl AssetSource for DatAssets<'_> {
                 .map(|(k, o)| SplatOverlay {
                     alpha: source(o.alpha, 1),
                     rotation: o.rotation as u8,
+                    road: u8::try_from(o.road).unwrap_or(0),
                     tile: o.tex.map(|id| source(id, o.tiling)),
                     tiling: o.tiling,
                     ground: grounds.overlays.get(k).and_then(|g| g.ground),

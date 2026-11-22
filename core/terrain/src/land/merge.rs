@@ -842,6 +842,62 @@ pub const fn placed_tiling(tiling: u32, place: Place) -> u32 {
     }
 }
 
+/// The square of its cell whose part of a road's map a square at `place` lays, for a road at the
+/// corners `code` (bit 1 south-west, 2 south-east, 4 north-east, 8 north-west): its column from the
+/// west edge and its row from the north edge, of `place.of`.
+///
+/// A road's map is laid across a land cell and reaches into it from the road's corners. A square
+/// that is part of its cell lays the part of the map that the cell's own square at those corners
+/// would: the corner square for a road at one corner; the square along the side, at the square's
+/// own place along it, for a road along a side; the square on the diagonal at the square's own
+/// column for a road across it. So the road reaches as many meters into the square as into the
+/// cell, and its edge runs on unbroken from square to square along it.
+#[must_use]
+pub fn road_part(code: u32, place: Place) -> (u64, u64) {
+    let last = u64::from(place.of.max(1)) - 1;
+    let column = u64::from(place.column).min(last);
+    let down = last - u64::from(place.row).min(last);
+    match code {
+        // One corner.
+        1 => (0, last),
+        2 => (last, last),
+        4 => (last, 0),
+        8 => (0, 0),
+        // Along a side: the south, east, north and west.
+        3 => (column, last),
+        6 => (last, down),
+        12 => (column, 0),
+        9 => (0, down),
+        // Across the cell: south-west to north-east, and north-west to south-east.
+        5 => (column, last - column),
+        10 => (column, column),
+        _ => (column, down),
+    }
+}
+
+/// A road layer's alpha map as the square at `place` lays it, for a road at the corners `code`
+/// whose map is walked at `rotation`: the part [`road_part`] names, spread across the square and
+/// already turned, so it is walked unturned ([`Rotation::Rot0`]). `None` for a whole cell, which
+/// lays the map itself, and for a layer that is not a road's (`code` 0).
+#[must_use]
+pub fn placed_road_map(map: &Bgra8, rotation: Rotation, code: u32, place: Place) -> Option<Bgra8> {
+    if place.is_whole() || code == 0 || map.width == 0 || map.height == 0 {
+        return None;
+    }
+    let (px, py) = road_part(code, place);
+    let of = u64::from(place.of);
+    let (w, h) = (map.width, map.height);
+    let mut out = Bgra8::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let ax = u32_of_u64((px * u64::from(w) + u64::from(x)) / of);
+            let ay = u32_of_u64((py * u64::from(h) + u64::from(y)) / of);
+            out.pixels[(y * w + x) as usize] = map.pixels[rotated_offset(rotation, w, h, ax, ay)];
+        }
+    }
+    Some(out)
+}
+
 /// A count of texels, which is a picture's side or less.
 fn u32_of_u64(v: u64) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
@@ -860,6 +916,19 @@ pub struct MergeOverlay {
     pub rotation: Rotation,
     pub tex: Option<DataId>,
     pub tiling: u32,
+    /// The road's corners (its code) for a road layer of a world whose roads are laid across the
+    /// cell ([`TexMerge::roads_across_cells`]), whose map a square that is part of its cell lays
+    /// in part ([`placed_road_map`]); 0 for any other layer, whose map every square lays whole.
+    pub road: u32,
+}
+
+impl MergeOverlay {
+    /// Whether the square at `place` lays its own part of this layer's alpha map
+    /// ([`placed_road_map`]), walked unturned, rather than the map itself at [`Self::rotation`].
+    #[must_use]
+    pub const fn places_its_map(&self, place: Place) -> bool {
+        self.road != 0 && !place.is_whole()
+    }
 }
 
 /// What [`fill_temp_tex_buffer`] composites for one merge key, by dat id, before any pixel is
@@ -872,8 +941,9 @@ pub struct MergePlan {
     pub base: Option<DataId>,
     pub base_tiling: u32,
     pub overlays: Vec<MergeOverlay>,
-    /// The square the composite is drawn for: each ground picture (not the alpha maps) is laid as
-    /// its part at this place ([`placed_picture`]).
+    /// The square the composite is drawn for: each ground picture is laid as its part at this
+    /// place ([`placed_picture`]), and each road layer's alpha map as its part at the road's
+    /// corners ([`placed_road_map`]); terrain layers' alpha maps are laid whole.
     pub place: Place,
 }
 
@@ -919,6 +989,7 @@ pub fn merge_plan_at(tm: &TexMerge, key: MergeKey, shift: u32, place: Place) -> 
                 rotation: map.rotation,
                 tex: d.map(|d| d.tex_gid),
                 tiling: d.map_or(1, |d| d.tex_tiling),
+                road: 0,
             });
         }
         if let Some(rd) = road_tex {
@@ -934,6 +1005,11 @@ pub fn merge_plan_at(tm: &TexMerge, key: MergeKey, shift: u32, place: Place) -> 
                     rotation: map.rotation,
                     tex: Some(rd.tex_gid),
                     tiling: rd.tex_tiling,
+                    road: if tm.roads_across_cells {
+                        road.codes[k]
+                    } else {
+                        0
+                    },
                 });
             }
         }
@@ -1035,8 +1111,13 @@ pub fn execute_merge_plan(plan: &MergePlan, src: &dyn TerrainTextureSource) -> B
         let Some(alpha) = src.image(o.alpha) else {
             continue;
         };
+        let placed = placed_road_map(&alpha, o.rotation, o.road, plan.place);
+        let (alpha, rotation) = match &placed {
+            Some(part) => (part, Rotation::Rot0),
+            None => (&*alpha, o.rotation),
+        };
         let (img, tiling) = picture(o.tex, o.tiling);
-        merge_overlay(&mut dst, &alpha, o.rotation, img.as_deref(), tiling);
+        merge_overlay(&mut dst, alpha, rotation, img.as_deref(), tiling);
     }
     dst
 }
@@ -1337,6 +1418,7 @@ mod tests {
                     tex_gid: DataId(0x0500_0302),
                 },
             ],
+            roads_across_cells: false,
             terrain_desc: vec![
                 desc(1, 0x0600_0001),
                 desc(2, 0x0600_0002),
@@ -2116,6 +2198,29 @@ mod tests {
             assert_eq!(placed_picture(&picture, tiling, Place::WHOLE), None);
             assert_eq!(placed_tiling(tiling, Place::WHOLE), tiling);
         }
+        // A whole cell lays each road map itself, at its own turn, as the client does.
+        let (tm, src) = road_world();
+        for code in 1..15 {
+            let key = road_key(code);
+            let plan = merge_plan(&tm, key, 0);
+            let mut want = copy_and_tile(12, plan.base.and_then(&src).as_ref(), 1);
+            for o in &plan.overlays {
+                let map = src(o.alpha).expect("the road map");
+                assert!(!o.places_its_map(Place::WHOLE));
+                assert_eq!(
+                    placed_road_map(&map, o.rotation, o.road, Place::WHOLE),
+                    None
+                );
+                merge_overlay(
+                    &mut want,
+                    &map,
+                    o.rotation,
+                    o.tex.and_then(&src).as_ref(),
+                    1,
+                );
+            }
+            assert_eq!(execute_merge_plan(&plan, &src), want, "road code {code}");
+        }
         // On a finer grid the places run round each cell, east then north.
         let keys = vec![MergeKey::new([1; 4], [0; 4], 1); 24 * 24];
         let places = square_surfaces(&keys, 3);
@@ -2168,6 +2273,191 @@ mod tests {
                 let plain = alpha_map_index(MergeKey(key), n);
                 let varied = alpha_map_index(MergeKey(key).with_variants([1, 7, 15, 3]), n);
                 assert_eq!(plain, varied, "key {key}, {n} maps");
+            }
+        }
+    }
+
+    /// A road map 12 texels a side whose road is where `on` says: each road texel carries its
+    /// place (`x + 12 y`, kept below 128), the ground's are 255.
+    fn road_map(on: impl Fn(u32, u32) -> bool) -> Bgra8 {
+        alpha_only(12, |x, y| {
+            if on(x, y) {
+                u8::try_from((x + 12 * y) % 128).unwrap_or(0)
+            } else {
+                255
+            }
+        })
+    }
+
+    /// `tex_merge(12)` and its pictures for roads: a solid ground (terrain 1), a solid road, and
+    /// the three road maps retail's region has. The side map (code 9, the west side) reaches two
+    /// texels in on the even rows and three on the odd, so its edge has a shape along the road; the
+    /// diagonal (code 10) runs from the north-west corner to the south-east; the corner (code 8)
+    /// is the north-west one.
+    fn road_world() -> (TexMerge, impl Fn(DataId) -> Option<Bgra8>) {
+        let mut tm = tex_merge(12);
+        tm.roads_across_cells = true;
+        let ground = solid(12, [10, 20, 30, 255]);
+        let road = solid(12, [200, 210, 220, 255]);
+        let side = road_map(|x, y| x < 2 + y % 2);
+        let diagonal = road_map(|x, y| x.abs_diff(y) < 3);
+        let corner = road_map(|x, y| x + y < 4);
+        let src = move |id: DataId| -> Option<Bgra8> {
+            match id.0 {
+                0x0600_0001 => Some(ground.clone()),
+                0x0600_0020 => Some(road.clone()),
+                0x0500_0300 => Some(side.clone()),
+                0x0500_0301 => Some(diagonal.clone()),
+                0x0500_0302 => Some(corner.clone()),
+                _ => None,
+            }
+        };
+        (tm, src)
+    }
+
+    /// The key of a ground of terrain 1 with a road at the corners `code` (bit 1 south-west, 2
+    /// south-east, 4 north-east, 8 north-west).
+    fn road_key(code: u32) -> MergeKey {
+        let corner = |bit: u32| u16::from(code & bit != 0);
+        MergeKey::new([1; 4], [corner(1), corner(2), corner(4), corner(8)], 1)
+    }
+
+    /// Behaviour: world.terrain.a-land-that-does-not-say-so-keeps-its-roads
+    #[test]
+    fn a_finer_land_that_does_not_say_its_roads_cross_the_cell_lays_each_map_on_a_square() {
+        let (mut tm, src) = road_world();
+        tm.roads_across_cells = false;
+        for code in 1..15 {
+            let key = road_key(code);
+            let whole = execute_merge_plan(&merge_plan(&tm, key, 0), &src);
+            for of in [2u8, 3, 4] {
+                for column in 0..of {
+                    for row in 0..of {
+                        let place = Place { column, row, of };
+                        let plan = merge_plan_at(&tm, key, 0, place);
+                        assert!(plan.overlays.iter().all(|o| !o.places_its_map(place)));
+                        assert_eq!(
+                            execute_merge_plan(&plan, &src),
+                            whole,
+                            "road code {code}, {place:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Behaviour: world.terrain.a-squares-road-reaches-as-far-as-its-cells
+    #[test]
+    fn a_road_reaches_as_far_into_a_finer_square_as_into_its_cell() {
+        let (tm, src) = road_world();
+        // The road's meters across line `k` of a composite `len` meters a side: its row `k` from
+        // the north edge for a road along the west or east side, its column `k` from the west edge
+        // for one along the south or north side.
+        let meters = |img: &Bgra8, rows: bool, k: u32, len: f32| {
+            let at = |t: u32| if rows { img.get(t, k) } else { img.get(k, t) };
+            let road = (0..img.width).filter(|&t| at(t)[0] != 10).count();
+            #[allow(clippy::cast_precision_loss)] // a dozen texels
+            let m = road as f32 * len / img.width as f32;
+            m
+        };
+        // A road along the west side: on the world's own grid it reaches 4 m into the 24 m cell on
+        // the rows counted from the north edge that are even, and 6 m on the odd.
+        let cell = execute_merge_plan(&merge_plan(&tm, road_key(9), 0), &src);
+        assert_eq!(
+            (meters(&cell, true, 0, 24.0), meters(&cell, true, 1, 24.0)),
+            (4.0, 6.0)
+        );
+        // On a grid of 12, 8 or 6 m, a square with a road along a side reaches as many meters in,
+        // line for line of the cell's, wherever it lies in its cell: on the cell's own side, or
+        // along a line of vertices inside the cell.
+        for (code, rows) in [(9, true), (6, true), (3, false), (12, false)] {
+            let key = road_key(code);
+            let cell = execute_merge_plan(&merge_plan(&tm, key, 0), &src);
+            for of in [2u8, 3, 4] {
+                let len = 24.0 / f32::from(of);
+                for column in 0..of {
+                    for row in 0..of {
+                        let place = Place { column, row, of };
+                        let square = execute_merge_plan(&merge_plan_at(&tm, key, 0, place), &src);
+                        // The square's place along the road, in parts of the cell from its west
+                        // or north edge.
+                        let along = if rows {
+                            u32::from(of - 1 - row)
+                        } else {
+                            u32::from(column)
+                        };
+                        for k in 0..12 {
+                            let cell_k = (along * 12 + k) / u32::from(of);
+                            assert_eq!(
+                                meters(&square, rows, k, len),
+                                meters(&cell, rows, cell_k, 24.0),
+                                "road code {code}, {place:?}, line {k}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // A road at any corners, drawn by a square of a finer grid lying at those corners of its
+        // cell, is the cell's own road there texel for texel: the cell's map at the same turn, its
+        // part spread across the square.
+        for code in [1, 2, 4, 8, 3, 6, 12, 9, 5, 10] {
+            let key = road_key(code);
+            let cell = execute_merge_plan(&merge_plan(&tm, key, 0), &src);
+            let mut drawn = 0;
+            for of in [2u8, 3] {
+                for column in 0..of {
+                    for row in 0..of {
+                        let place = Place { column, row, of };
+                        let (cx, cy) = (u32::from(column), u32::from(of - 1 - row));
+                        if road_part(code, place) != (u64::from(cx), u64::from(cy)) {
+                            continue;
+                        }
+                        drawn += 1;
+                        let square = execute_merge_plan(&merge_plan_at(&tm, key, 0, place), &src);
+                        let of = u32::from(of);
+                        for y in 0..12 {
+                            for x in 0..12 {
+                                let at = ((cx * 12 + x) / of, (cy * 12 + y) / of);
+                                assert_eq!(
+                                    square.get(x, y),
+                                    cell.get(at.0, at.1),
+                                    "road code {code}, {place:?}, texel {x}, {y}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(
+                drawn >= 2,
+                "road code {code}: a square at its corners on each grid"
+            );
+        }
+        // Wherever a square lies in its cell (a road along a line of vertices inside the cell),
+        // it draws its road as the square of the cell at the road's corners does, at the same
+        // place along the road.
+        for code in [1, 2, 4, 8, 3, 6, 12, 9, 5, 10] {
+            let key = road_key(code);
+            for of in [2u8, 3, 4] {
+                for column in 0..of {
+                    for row in 0..of {
+                        let place = Place { column, row, of };
+                        let (px, py) = road_part(code, place);
+                        let at = Place {
+                            column: u8::try_from(px).unwrap(),
+                            row: of - 1 - u8::try_from(py).unwrap(),
+                            of,
+                        };
+                        assert_eq!(road_part(code, at), (px, py), "road code {code}, {place:?}");
+                        assert_eq!(
+                            execute_merge_plan(&merge_plan_at(&tm, key, 0, place), &src),
+                            execute_merge_plan(&merge_plan_at(&tm, key, 0, at), &src),
+                            "road code {code}, {place:?} against {at:?}"
+                        );
+                    }
+                }
             }
         }
     }

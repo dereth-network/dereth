@@ -46,6 +46,10 @@ struct Varyings
     nointerpolation uint rot : ROT;
     nointerpolation uint kind : KIND;
     nointerpolation uint puddles : PUDDLES;
+    // On a grid finer than a square a cell, the square's place in its cell, in the cell's own
+    // coordinates turned as the square's are, and the squares a cell side.
+    nointerpolation float2 cell_at : CELL_AT;
+    nointerpolation float cell_of : CELL_OF;
 };
 
 
@@ -109,6 +113,10 @@ Varyings vs_main(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     o.rot = rot;
     o.kind = (c.z >> 1) & 7;
     o.puddles = (c.z >> 4) & 3;
+    uint of = max(side / 8, 1u);
+    float2 a = UVS[SW[rot]];
+    o.cell_at = float(i % of) * (UVS[SE[rot]] - a) + float(j % of) * (UVS[NW[rot]] - a) + float(of - 1) * a;
+    o.cell_of = float(of);
     return o;
 }
 
@@ -138,7 +146,10 @@ Targets fs_main(Varyings in)
     float roughness = 1.0;
     if (in.splat != 0xFFFFFFFF)
     {
-        SplatSample s = splat(push.splats, push.wrap, push.clamp, in.splat * SPLAT_ROWS, in.rot, clamp(in.uv, 0.0, 1.0), dx, dy);
+        PackPlace place = no_pack_place();
+        place.road_at = in.cell_at;
+        place.road_of = in.cell_of;
+        SplatSample s = splat_at(push.splats, push.wrap, push.clamp, in.splat * SPLAT_ROWS, in.rot, clamp(in.uv, 0.0, 1.0), dx, dy, place);
         t = float4(s.color, 1.0);
         water = s.water;
         takes = s.puddles;

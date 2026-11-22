@@ -2639,6 +2639,7 @@ mod tests {
                         code: 5,
                         tex_gid: DataId(0x0500_0002),
                     }],
+                    roads_across_cells: false,
                     terrain_desc: Vec::new(),
                 }),
                 pal_shift: None,
@@ -2660,6 +2661,30 @@ mod tests {
         let b = r.encode().unwrap();
         assert!(b.len().is_multiple_of(4));
         assert_eq!(Region::decode_payload(r.id, &b).unwrap(), r);
+    }
+
+    /// A finer land's region says in one bit of its parts mask that its roads are laid across the
+    /// land cell; a region without the bit, as every retail one is and every finer land made
+    /// before it, says they are not, and every other field reads the same.
+    #[test]
+    fn a_region_says_whether_its_roads_are_laid_across_its_land_cells() {
+        use crate::region::{parts_mask_at, ROADS_ACROSS_CELLS};
+        let without = small_region();
+        let mut bytes = without.encode().unwrap();
+        let at = parts_mask_at(&bytes).unwrap();
+        assert_eq!(bytes[at..at + 4], without.parts_mask.to_le_bytes());
+        bytes[at..at + 4].copy_from_slice(&(without.parts_mask | ROADS_ACROSS_CELLS).to_le_bytes());
+        let with = Region::decode_payload(without.id, &bytes).unwrap();
+        assert_eq!(with.encode().unwrap(), bytes);
+        let mut want = without;
+        want.parts_mask |= ROADS_ACROSS_CELLS;
+        want.land_surf
+            .tex_merge
+            .as_mut()
+            .unwrap()
+            .roads_across_cells = true;
+        assert_eq!(with, want);
+        assert_eq!(parts_mask_at(&bytes[..at]), None, "cut short before it");
     }
 
     #[test]

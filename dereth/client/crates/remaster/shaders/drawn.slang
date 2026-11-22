@@ -879,6 +879,8 @@ float4 picture(float2 p, float2 dx, float2 dy, float3 steep, float dist, float f
                 uint2 k = ij % uint(of);
                 place.cell_of = of;
                 place.cell_at = float(k.x) * e + float(k.y) * n + (of - 1.0) * a;
+                place.road_at = place.cell_at;
+                place.road_of = of;
                 if ((flags & SPLAT_HAS_BANK) != 0)
                 {
                     float2 w = fmod(fmod(p / CELL, PACK_PERIOD_CELLS) + PACK_PERIOD_CELLS, PACK_PERIOD_CELLS);

@@ -12,6 +12,12 @@ use crate::Decode;
 /// The land-height table contains 256 floats.
 pub const LAND_HEIGHT_TABLE_LEN: usize = 256;
 
+/// The `parts_mask` bit of a world whose land grid is finer than a square a cell and whose roads are
+/// drawn as wide as on the default grid ([`TexMerge::roads_across_cells`]). No retail region has
+/// it, nor does a finer land made before it, whose road maps are drawn for its own squares; a
+/// client that does not know it ignores it.
+pub const ROADS_ACROSS_CELLS: u32 = 0x0001_0000;
+
 /// `LandDefs`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LandDefs {
@@ -250,6 +256,10 @@ pub struct TexMerge {
     pub corner_terrain_maps: Vec<CodeTexture>,
     pub side_terrain_maps: Vec<CodeTexture>,
     pub road_maps: Vec<CodeTexture>,
+    /// Whether a square that is part of its land cell lays its part of a road map, which is then
+    /// laid across the whole cell ([`ROADS_ACROSS_CELLS`]); otherwise each square lays the map
+    /// whole. The same on the default grid, whose square is the cell.
+    pub roads_across_cells: bool,
     pub terrain_desc: Vec<TerrainDesc>,
 }
 
@@ -359,6 +369,22 @@ impl Decode for Region {
     }
 }
 
+/// Where a region record's `parts_mask` word lies in its bytes, past the name and the calendar,
+/// whose lengths vary. `None` when the bytes end before it.
+#[must_use]
+pub fn parts_mask_at(bytes: &[u8]) -> Option<usize> {
+    let mut c = Cursor::new(bytes);
+    c.data_id().ok()?;
+    c.u32().ok()?;
+    c.u32().ok()?;
+    c.packobj_string().ok()?;
+    read_land_defs(&mut c).ok()?;
+    read_game_time(&mut c).ok()?;
+    let at = c.position();
+    c.u32().ok()?;
+    Some(at)
+}
+
 /// `sky_particles`: whether a sky object carries a particle-script id (nine words, not eight).
 fn decode_region(
     c: &mut Cursor<'_>,
@@ -384,7 +410,10 @@ fn decode_region(
 
     let terrain_types = read_terrain_types(c)?;
 
-    let land_surf = read_land_surface(c, era)?;
+    let mut land_surf = read_land_surface(c, era)?;
+    if let Some(tm) = &mut land_surf.tex_merge {
+        tm.roads_across_cells = parts_mask & ROADS_ACROSS_CELLS != 0;
+    }
 
     let region_misc = read_misc(c, parts_mask)?;
 
@@ -632,6 +661,7 @@ fn read_land_surface(c: &mut Cursor<'_>, era: ContainerEra) -> Result<LandSurf, 
             corner_terrain_maps,
             side_terrain_maps,
             road_maps,
+            roads_across_cells: false,
             terrain_desc,
         })
     } else if surf_type == 1 && pre_tod {

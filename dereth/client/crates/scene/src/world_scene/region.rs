@@ -191,6 +191,7 @@ pub(super) fn land_surface(
             corner_terrain_maps: Vec::new(),
             side_terrain_maps: Vec::new(),
             road_maps: Vec::new(),
+            roads_across_cells: false,
             terrain_desc: Vec::new(),
         },
         (None, None) => return Err(WorldError::MissingTerrainTexture),

@@ -1674,6 +1674,9 @@ pub(super) struct PlacedSource {
     pub(super) id: DataId,
     pub(super) tiling: u32,
     pub(super) place: dereth_terrain::land::merge::Place,
+    /// For a road layer's alpha map on a square that is part of its cell: the road's corners and
+    /// the map's turn, whose part the square lays already turned.
+    pub(super) road: Option<(u32, dereth_terrain::land::mesh::Rotation)>,
 }
 
 impl PlacedSource {
@@ -1683,6 +1686,7 @@ impl PlacedSource {
             id,
             tiling: 0,
             place: dereth_terrain::land::merge::Place::WHOLE,
+            road: None,
         }
     }
 
@@ -1691,17 +1695,44 @@ impl PlacedSource {
         if place.is_whole() {
             Self::whole(id)
         } else {
-            Self { id, tiling, place }
+            Self {
+                id,
+                tiling,
+                place,
+                road: None,
+            }
+        }
+    }
+
+    /// The alpha map overlay `o` is laid through by the square at `place`, and the turn it is
+    /// walked at.
+    fn map_of(
+        o: &dereth_terrain::land::merge::MergeOverlay,
+        place: dereth_terrain::land::merge::Place,
+    ) -> (Self, dereth_terrain::land::mesh::Rotation) {
+        if o.places_its_map(place) {
+            let map = Self {
+                id: o.alpha,
+                tiling: 0,
+                place,
+                road: Some((o.road, o.rotation)),
+            };
+            (map, dereth_terrain::land::mesh::Rotation::Rot0)
+        } else {
+            (Self::whole(o.alpha), o.rotation)
         }
     }
 
     /// Its pixels from `src`.
     fn image(self, src: &dyn TerrainTextureSource) -> Option<Arc<Bgra8>> {
         let img = src.image(self.id)?;
-        Some(
-            dereth_terrain::land::merge::placed_picture(&img, self.tiling, self.place)
-                .map_or(img, Arc::new),
-        )
+        let placed = match self.road {
+            Some((code, rotation)) => {
+                dereth_terrain::land::merge::placed_road_map(&img, rotation, code, self.place)
+            }
+            None => dereth_terrain::land::merge::placed_picture(&img, self.tiling, self.place),
+        };
+        Some(placed.map_or(img, Arc::new))
     }
 }
 
@@ -1735,7 +1766,8 @@ pub(super) fn merge_on_device(
     };
     let mut overlays = Vec::with_capacity(plan.overlays.len());
     for o in &plan.overlays {
-        let Some(alpha) = get(PlacedSource::whole(o.alpha))? else {
+        let (map, rotation) = PlacedSource::map_of(o, plan.place);
+        let Some(alpha) = get(map)? else {
             continue;
         };
         let tex = match o.tex {
@@ -1744,7 +1776,7 @@ pub(super) fn merge_on_device(
         };
         overlays.push(TerrainMergeOverlay {
             alpha,
-            rotation: o.rotation as u32,
+            rotation: rotation as u32,
             tex,
             tiling: placed_tiling(o.tiling, plan.place),
         });
@@ -1807,7 +1839,8 @@ pub(super) fn splat_of(
     };
     let mut overlays = Vec::with_capacity(plan.overlays.len());
     for o in &plan.overlays {
-        let Some(alpha) = get(PlacedSource::whole(o.alpha), 1)? else {
+        let (map, rotation) = PlacedSource::map_of(o, plan.place);
+        let Some(alpha) = get(map, 1)? else {
             continue;
         };
         let tiling = placed_tiling(o.tiling, plan.place);
@@ -1817,7 +1850,7 @@ pub(super) fn splat_of(
         };
         overlays.push(TerrainSplatOverlay {
             alpha,
-            rotation: o.rotation as u32,
+            rotation: rotation as u32,
             tex,
             tiling,
         });

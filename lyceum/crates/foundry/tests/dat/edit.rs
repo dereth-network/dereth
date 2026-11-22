@@ -326,6 +326,19 @@ mod land {
         let region = s.region().unwrap();
         assert_eq!(region.land_defs.land_grid().vertices_per_cell, 3);
         assert_eq!(region.land_defs.road_width, 4.0);
+        // Its roads are drawn as wide as the files', and nothing else in the region changes.
+        let tex_merge = region.land_surf.tex_merge.as_ref().unwrap();
+        assert!(tex_merge.roads_across_cells);
+        let mut plain = region.clone();
+        let (_, files_region) = files_block(&s, 0xA9B4);
+        plain.land_defs = files_region.land_defs.clone();
+        plain.parts_mask = files_region.parts_mask;
+        plain.land_surf = files_region.land_surf.clone();
+        assert_eq!(plain, files_region);
+        assert_eq!(
+            tex_merge.road_maps,
+            files_region.land_surf.tex_merge.unwrap().road_maps
+        );
         // Every landblock of the files is in the overlay, on the grid.
         let base_blocks = s
             .base()

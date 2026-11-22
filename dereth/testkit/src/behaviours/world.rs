@@ -2586,6 +2586,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "world.terrain.a-land-that-does-not-say-so-keeps-its-roads",
+        says: "On a landscape grid finer than one square a land cell whose region does not say its \
+               roads are laid across the cell, each square lays the road's whole picture, as every \
+               client before the region could say so drew it: a land already published, whose road \
+               pictures are made for its own squares, looks as it did.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-LAND-ROAD-KEPT"),
+        station: "dereth-terrain::lib::land::merge::tests::a_finer_land_that_does_not_say_its_roads_cross_the_cell_lays_each_map_on_a_square",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "world.terrain.a-marked-vertex-opens-a-hole-in-the-squares-it-touches",
         says: "A terrain vertex marked as a hole opens a hole in each of the four squares it is a corner \
                of and in no other, without moving any of the ground around it.",
@@ -2602,6 +2613,18 @@ pub static ROWS: &[Behaviour] = &[
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-LAND-GROUND-PLACE"),
         station: "dereth-terrain::lib::land::merge::tests::a_square_draws_its_part_of_its_cells_ground_picture",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "world.terrain.a-squares-road-reaches-as-far-as-its-cells",
+        says: "On a landscape grid finer than one square a land cell whose region says its roads are \
+               laid across the cell, a square with a road at some of \
+               its corners lays the part of the road's picture that its cell's own square at those \
+               corners would, so the road reaches as many meters into the square as it reaches into a \
+               cell of the world's own grid, and its edge runs on unbroken from square to square.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-LAND-ROAD-REACH"),
+        station: "dereth-terrain::lib::land::merge::tests::a_road_reaches_as_far_into_a_finer_square_as_into_its_cell",
         tier: Tier::Cpu,
     },
     behaviour! {

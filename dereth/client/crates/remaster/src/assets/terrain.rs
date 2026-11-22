@@ -116,6 +116,11 @@ impl Default for PebbleGrounds {
 pub struct SplatOverlay {
     pub alpha: TextureKey,
     pub rotation: u8,
+    /// For a road's layer, the road's corners (bit 1 south-west, 2 south-east, 4 north-east, 8
+    /// north-west), 0 for any other: on a grid finer than a square a cell, a square lays the part
+    /// of a road's alpha map that its cell's own square at those corners would, as the composite
+    /// does.
+    pub road: u8,
     pub tile: Option<TextureKey>,
     pub tiling: u32,
     /// The terrain type the tile's picture is of, when it is of one (the road's for a road).
