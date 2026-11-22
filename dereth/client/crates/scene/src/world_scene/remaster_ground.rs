@@ -833,9 +833,31 @@ impl RemasterGround {
         }
     }
 
-    /// How far the ground is drawn, while it is drawn past the blocks held.
+    /// The knobs the ground is drawn with while no offset is laid: on a grid finer than a land
+    /// cell, the water over its bed, and the far ground, the air over it and the clouds' shadows
+    /// as on the default grid, the far ground keeping none of the rounding and laying no eroded
+    /// relief, as the near ground lays none; otherwise the defaults.
+    pub(crate) fn unlaid_knobs(&self) -> rm::DrawnKnobs {
+        let mut out = rm::DrawnKnobs {
+            water: self.bed_without_offset(),
+            ..rm::DrawnKnobs::default()
+        };
+        if self.bed_only && self.world.is_some() {
+            let k = self.drawn_knobs();
+            out.far = k
+                .far
+                .map(|(_, _, scale, horizon)| (0.0, 0.0, scale, horizon));
+            out.haze = k.haze;
+            out.clouds = k.clouds;
+        }
+        out
+    }
+
+    /// How far the ground is drawn, while it is drawn past the blocks held: with the offset, or
+    /// on a grid finer than a land cell, which lays none.
     pub(crate) fn horizon(&self) -> Option<f32> {
-        (self.active && self.knobs.on(Knob::Far)).then(|| self.knobs.get(Knob::Horizon))
+        let laid = self.active || (self.bed_only && self.world.is_some());
+        (laid && self.knobs.on(Knob::Far)).then(|| self.knobs.get(Knob::Horizon))
     }
 
     /// The near offset at global `(x, y)`, with `kept` of its rock bands ([`drawn::bands_kept`]),
@@ -1466,6 +1488,63 @@ mod tests {
                 assert!(g.world().is_some(), "taken once read");
             }
         }
+    }
+
+    /// **The far ground and the air over it are the same on a finer land grid**: the ground is
+    /// drawn to the same horizon, so the camera sees as far, and the haze is spread over the same
+    /// distance at the same thickness, with the clouds' shadows the same; only the offset's own
+    /// rounding and relief, which a finer grid does not lay, are left out.
+    #[test]
+    fn the_far_ground_and_its_air_are_the_same_on_a_finer_grid() {
+        let default = RemasterGround {
+            world: Some(Arc::new(tiny_world())),
+            active: true,
+            ..RemasterGround::default()
+        };
+        let finer = RemasterGround {
+            world: Some(Arc::new(World {
+                grid: LandGrid::with_steps(3, 4.0),
+                ..tiny_world()
+            })),
+            bed_only: true,
+            grid: LandGrid::with_steps(3, 4.0),
+            ..RemasterGround::default()
+        };
+        assert!(default.horizon().is_some());
+        assert_eq!(finer.horizon(), default.horizon(), "drawn as far");
+        let (laid, unlaid) = (default.drawn_knobs(), finer.unlaid_knobs());
+        let (_, _, scale, horizon) = laid.far.expect("a far ground");
+        assert_eq!(
+            unlaid.far,
+            Some((0.0, 0.0, scale, horizon)),
+            "no rounding or relief"
+        );
+        assert_eq!(
+            unlaid.haze.to_bits(),
+            laid.haze.to_bits(),
+            "the air as thick"
+        );
+        assert_eq!(unlaid.clouds, laid.clouds, "the clouds' shadows");
+        assert_eq!(
+            unlaid.water,
+            finer.bed_without_offset(),
+            "the water over its bed"
+        );
+
+        // Before the world's vertices are read, and on the default grid without the offset, the
+        // ground is drawn across the blocks held alone.
+        let unread = RemasterGround {
+            bed_only: true,
+            ..RemasterGround::default()
+        };
+        assert_eq!(unread.horizon(), None);
+        assert_eq!(unread.unlaid_knobs().far, None);
+        let without_offset = RemasterGround {
+            world: Some(Arc::new(tiny_world())),
+            ..RemasterGround::default()
+        };
+        assert_eq!(without_offset.horizon(), None);
+        assert_eq!(without_offset.unlaid_knobs(), rm::DrawnKnobs::default());
     }
 
     /// The offsets held, by block.

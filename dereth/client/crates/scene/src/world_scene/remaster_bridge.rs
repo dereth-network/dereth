@@ -1788,7 +1788,7 @@ fn drawn_ground(
         ..rm::DrawnGround::default()
     };
     if !d.active {
-        out.knobs.water = d.bed_without_offset();
+        out.knobs = d.unlaid_knobs();
         return Some(out);
     }
     out.reach = d.reach();

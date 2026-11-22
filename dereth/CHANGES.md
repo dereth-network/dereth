@@ -21,6 +21,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed corpses sometimes standing up as if alive.
 - Selecting a stack shows its plural name, and your total for coins.
 - Fixed a world's own spells and skills showing wrong until the second login.
+- Fixed the remaster drawing New Dereth's far land as haze when seen from high up.
 
 ## 0.5.9 (2026-12-21)
 
