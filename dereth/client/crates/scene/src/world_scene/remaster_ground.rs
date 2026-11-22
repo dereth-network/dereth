@@ -532,11 +532,12 @@ impl RemasterGround {
     }
 
     /// One frame's upkeep: the world's vertices, asked for from `store` when the grid wants them
-    /// and they have not been; whether the offset is drawn; and the far ground, drawn only out
-    /// to the `horizon`.
+    /// and they have not been, and waited for on the next frame `at_once` ([`Self::ask_for_world`]);
+    /// whether the offset is drawn; and the far ground, drawn only out to the `horizon`.
     pub(crate) fn step(
         &mut self,
         (grid, offset, horizon): (bool, bool, bool),
+        at_once: bool,
         store: &Arc<RetailDatStore>,
         table: &[f32; 256],
         land: LandGrid,
@@ -547,23 +548,10 @@ impl RemasterGround {
             k.set(Knob::Far, if horizon { 1.0 } else { 0.0 });
             self.set_knobs(k);
         }
-        if grid && self.world.is_none() && self.loading.is_none() {
-            let (send, receive) = mpsc::channel();
+        if grid {
             let store = Arc::clone(store);
             let table = *table;
-            let spawned = std::thread::Builder::new()
-                .name("landscape vertices".to_owned())
-                .spawn(move || {
-                    let _ = send.send(read_world(&store, &table, land));
-                });
-            if spawned.is_ok() {
-                self.loading = Some(receive);
-            }
-        }
-        if let Some(world) = self.loading.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.world = Some(Arc::new(world));
-            self.world_serial += 1;
-            self.loading = None;
+            self.ask_for_world(at_once, move || read_world(&store, &table, land));
         }
         let drawn = grid && offset && self.knobs.on(Knob::Ground);
         let finer = self
@@ -579,6 +567,37 @@ impl RemasterGround {
     /// still lies where physics stands a body in the water. `None` elsewhere.
     pub(crate) fn bed_without_offset(&self) -> Option<f32> {
         (self.bed_only && self.knobs.on(Knob::Water)).then(|| self.knobs.get(Knob::BedSlope))
+    }
+
+    /// The world's vertices, `read` on a thread of their own from the first frame that asks for
+    /// them, and taken on the first frame after that they are ready. `at_once`, as an offline run
+    /// or a capture builds the landscape, the frame after the one that asked waits for them: they
+    /// are read beside that frame's own work, and every frame after it draws the far ground. Until
+    /// they are taken the ground is drawn only across the blocks held, and a block not yet held
+    /// is a hole in it.
+    fn ask_for_world(&mut self, at_once: bool, read: impl FnOnce() -> World + Send + 'static) {
+        if self.world.is_some() {
+            return;
+        }
+        if self.loading.is_none() {
+            let (send, receive) = mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("landscape vertices".to_owned())
+                .spawn(move || {
+                    let _ = send.send(read());
+                });
+            if spawned.is_ok() {
+                self.loading = Some(receive);
+            }
+        } else if at_once {
+            self.wait_for_world();
+            return;
+        }
+        if let Some(world) = self.loading.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.world = Some(Arc::new(world));
+            self.world_serial += 1;
+            self.loading = None;
+        }
     }
 
     /// Wait for the world's vertices, where they are being read, and take them.
@@ -1202,6 +1221,7 @@ impl super::SceneDraw {
         let wanted = self.remaster_ground_wanted();
         self.remaster_ground.step(
             wanted,
+            self.cfg.stream_budget.is_none(),
             store,
             &self.land.table,
             self.land.region.land_defs.land_grid(),
@@ -1403,6 +1423,48 @@ mod tests {
             active: true,
             viewer: (100, 100),
             ..RemasterGround::default()
+        }
+    }
+
+    /// A world of four vertices: enough to be the world's vertices taken.
+    fn tiny_world() -> World {
+        World {
+            grid: LandGrid::DEFAULT,
+            side: 2,
+            heights: Arc::new(vec![0.0; 4]),
+            words: Arc::new(vec![1u16 << 2; 4]),
+            water: Arc::new(vec![[0, 0]; 4]),
+            cuts: Arc::new(vec![0]),
+        }
+    }
+
+    /// **An offline run or a capture draws the far ground from its second frame**: the world's
+    /// vertices are read beside its first frame, and the frame after it waits for them, so a
+    /// block near the eye not yet built is never a hole in the ground with the sky showing
+    /// through. While the landscape streams within a budget the frames go on without them until
+    /// they are ready.
+    #[test]
+    fn an_offline_run_or_a_capture_waits_for_the_worlds_vertices_on_its_second_frame() {
+        for at_once in [true, false] {
+            let mut g = RemasterGround::default();
+            let (open, opened) = mpsc::channel::<()>();
+            let read = move || {
+                let _ = opened.recv();
+                tiny_world()
+            };
+            g.ask_for_world(at_once, read);
+            assert!(
+                g.world().is_none(),
+                "the first frame goes on while they are read"
+            );
+            drop(open);
+            g.ask_for_world(at_once, || unreachable!("read once"));
+            if at_once {
+                assert!(g.world().is_some(), "the second frame waits for them");
+            } else {
+                g.wait_for_world();
+                assert!(g.world().is_some(), "taken once read");
+            }
         }
     }
 

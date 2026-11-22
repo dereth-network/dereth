@@ -159,7 +159,7 @@ fn each_vertex_knows_the_squared_distance_to_the_nearest_target_exactly() {
             seed.is_multiple_of(23)
         })
         .collect();
-    let got = squared_distances(side, |i| targets[i]);
+    let got = squared_distances_on(side, |i| targets[i], 1);
     for (i, d) in got.iter().enumerate() {
         let (x, y) = (i % side, i / side);
         let nearest = (0..side * side)
@@ -172,8 +172,55 @@ fn each_vertex_knows_the_squared_distance_to_the_nearest_target_exactly() {
             .expect("a target");
         assert_eq!(*d as usize, nearest, "vertex ({x}, {y})");
     }
-    let none = squared_distances(side, |_| false);
+    let none = squared_distances_on(side, |_| false, 1);
     assert!(none.iter().all(|d| distance(*d) == NONE), "no target");
+}
+
+/// The water's field is the same worked out on any number of threads: the rows, the columns and
+/// the vertices shared among them, bands that do not divide the side evenly among them, more
+/// threads than rows, and a finer grid's spacing as well as a land cell's.
+#[test]
+fn the_waters_field_is_the_same_on_any_number_of_threads() {
+    let side = 37;
+    let mut seed = 0x9e37_79b9_u32;
+    let (mut heights, mut words) = lake(side, 11);
+    for k in 0..side * side {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        // LINT-OK: a few bits of noise, exact in f32.
+        #[allow(clippy::cast_precision_loss)]
+        let jitter = (seed % 97) as f32 * 0.05;
+        heights[k] += jitter;
+        if seed.is_multiple_of(19) {
+            words[k] = word(if is_water(words[k]) { 1 } else { 18 });
+        }
+    }
+    let wet = |i: usize| is_water(words[i]);
+    let one = squared_distances_on(side, wet, 1);
+    for threads in [2, 3, 5, 8, 64] {
+        assert_eq!(
+            squared_distances_on(side, wet, threads),
+            one,
+            "{threads} threads"
+        );
+    }
+    for spacing in [CELL, 12.0, 8.0] {
+        let make = |threads| {
+            field_with_on(
+                side,
+                spacing,
+                &heights,
+                &words,
+                |inside, below| [inside.to_bits(), below.to_bits()],
+                threads,
+            )
+        };
+        let one = make(1);
+        for threads in [2, 3, 5, 8, 64] {
+            assert_eq!(make(threads), one, "{threads} threads at {spacing} m");
+        }
+    }
 }
 
 /// The field made pair by pair as it is held is the field made in single floats and then held.

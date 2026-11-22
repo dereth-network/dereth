@@ -76,6 +76,29 @@ fn connected_scenes_stream_unless_the_budget_is_explicitly_disabled() {
     assert_eq!(cfg.scene_config().stream_budget, None);
 }
 
+/// Behaviour: none (tooling: `--explore`, a camera flown through the world with no server).
+/// Explore mode streams the landscape within a budget, so a camera flown fast is never held up
+/// for it; explore mode with no window is a capture, and builds it all at once, as every other
+/// capture does, so what it draws does not hang on how far the streaming got.
+#[test]
+fn explore_streams_within_a_budget_in_a_window_and_builds_at_once_for_a_capture() {
+    let mut cfg = Config {
+        explore: true,
+        ..Config::default()
+    };
+    assert_eq!(
+        cfg.scene_config().stream_budget,
+        Some(std::time::Duration::from_millis(4))
+    );
+    cfg.headless = true;
+    assert_eq!(cfg.scene_config().stream_budget, None);
+    cfg.stream_budget_ms = Some(9);
+    assert_eq!(
+        cfg.scene_config().stream_budget,
+        Some(std::time::Duration::from_millis(9))
+    );
+}
+
 /// Behaviour: none (scene startup carries profile values and the selected terrain policy).
 #[test]
 fn scene_startup_keeps_profile_values_and_each_terrain_mode() {

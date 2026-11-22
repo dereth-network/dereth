@@ -100,13 +100,14 @@ struct Scratch {
     z: Vec<f64>,
 }
 
-/// The squared distance, in vertices, from each of the `n` points `stride` apart from `start` in
-/// `grid` to the nearest point along their line at the squared distance `grid` holds for it,
-/// written over them: one pass of the exact distance transform (the lower envelope of parabolas).
-fn transform_line(grid: &mut [u32], start: usize, stride: usize, n: usize, scratch: &mut Scratch) {
+/// The squared distance, in vertices, from each point of `line` to the nearest point along it at
+/// the squared distance `line` holds for it, written over them: one pass of the exact distance
+/// transform (the lower envelope of parabolas).
+fn transform_line(line: &mut [u32], scratch: &mut Scratch) {
+    let n = line.len();
     let Scratch { f, v, z } = scratch;
     f.clear();
-    f.extend((0..n).map(|i| distance(grid[start + i * stride])));
+    f.extend(line.iter().map(|&d| distance(d)));
     v.clear();
     v.resize(n, 0);
     z.clear();
@@ -132,29 +133,92 @@ fn transform_line(grid: &mut [u32], start: usize, stride: usize, n: usize, scrat
         z[k + 1] = f64::INFINITY;
     }
     let mut k = 0usize;
-    for q in 0..n {
+    for (q, out) in line.iter_mut().enumerate() {
         while z[k + 1] < at(q) {
             k += 1;
         }
         let p = v[k];
-        grid[start + q * stride] =
-            held_distance(((at(q) - at(p)) * (at(q) - at(p)) + f[p]).min(NONE));
+        *out = held_distance(((at(q) - at(p)) * (at(q) - at(p)) + f[p]).min(NONE));
     }
 }
 
+/// The threads the field is worked out on: the machine's, or the calling thread alone where it
+/// has none to share.
+fn threads() -> usize {
+    #[cfg(target_arch = "wasm32")]
+    {
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+    }
+}
+
+/// Run `work` over each of `bands`, on as many threads as there are bands: the first on the
+/// calling thread, and all of them there where there is only one.
+fn in_bands<B: Send>(bands: Vec<B>, work: &(dyn Fn(B) + Sync)) {
+    let alone = bands.len() == 1;
+    let mut bands = bands.into_iter();
+    let Some(first) = bands.next() else {
+        return;
+    };
+    if alone {
+        work(first);
+        return;
+    }
+    std::thread::scope(|scope| {
+        for band in bands {
+            scope.spawn(move || work(band));
+        }
+        work(first);
+    });
+}
+
 /// The squared distance, in vertices, from each vertex of a `side` by `side` grid to the nearest
-/// vertex `target` says yes to, as [`held_distance`] holds it; [`FAR`] where there is none.
-fn squared_distances(side: usize, target: impl Fn(usize) -> bool) -> Vec<u32> {
+/// vertex `target` says yes to, as [`held_distance`] holds it; [`FAR`] where there is none. It is
+/// worked out on `threads` threads: the rows shared among them, then the columns. Each line's
+/// distances are its own, so the grid is the same on any number of them.
+fn squared_distances_on(side: usize, target: impl Fn(usize) -> bool, threads: usize) -> Vec<u32> {
     let mut grid: Vec<u32> = (0..side * side)
         .map(|i| if target(i) { 0 } else { FAR })
         .collect();
-    let mut scratch = Scratch::default();
-    for row in 0..side {
-        transform_line(&mut grid, row * side, 1, side, &mut scratch);
+    if side == 0 {
+        return grid;
     }
-    for column in 0..side {
-        transform_line(&mut grid, column, side, side, &mut scratch);
+    let bands = threads.clamp(1, side);
+    let per = side.div_ceil(bands);
+    // The rows, a band of whole rows a thread.
+    in_bands(
+        grid.chunks_mut(per * side).collect(),
+        &|band: &mut [u32]| {
+            let mut scratch = Scratch::default();
+            for row in band.chunks_mut(side) {
+                transform_line(row, &mut scratch);
+            }
+        },
+    );
+    // The columns, a band of columns a thread: each row's part in the band is the thread's.
+    let mut columns: Vec<Vec<&mut [u32]>> = (0..bands).map(|_| Vec::with_capacity(side)).collect();
+    for row in grid.chunks_mut(side) {
+        for (band, part) in columns.iter_mut().zip(row.chunks_mut(per)) {
+            band.push(part);
+        }
     }
+    in_bands(columns, &|mut rows: Vec<&mut [u32]>| {
+        let mut scratch = Scratch::default();
+        let mut line = vec![0u32; side];
+        let width = rows.first().map_or(0, |r| r.len());
+        for column in 0..width {
+            for (d, row) in line.iter_mut().zip(rows.iter()) {
+                *d = row[column];
+            }
+            transform_line(&mut line, &mut scratch);
+            for (d, row) in line.iter().zip(rows.iter_mut()) {
+                row[column] = *d;
+            }
+        }
+    });
     grid
 }
 
@@ -196,12 +260,25 @@ pub fn held_field_spaced(
 
 /// The field's pair at each vertex, as `pair` makes it of how far inside the water the vertex
 /// lies and how far below it the water's level lies.
-fn field_with<T: Clone>(
+fn field_with<T: Clone + Send>(
     side: usize,
     spacing: f32,
     heights: &[f32],
     words: &[u16],
-    pair: impl Fn(f32, f32) -> T,
+    pair: impl Fn(f32, f32) -> T + Sync,
+) -> Vec<T> {
+    field_with_on(side, spacing, heights, words, pair, threads())
+}
+
+/// [`field_with`] worked out on `threads` threads, a band of rows a thread. Each vertex's pair is
+/// its own, so the field is the same on any number of them.
+fn field_with_on<T: Clone + Send>(
+    side: usize,
+    spacing: f32,
+    heights: &[f32],
+    words: &[u16],
+    pair: impl Fn(f32, f32) -> T + Sync,
+    threads: usize,
 ) -> Vec<T> {
     let count = side * side;
     if side == 0 || heights.len() < count || words.len() < count {
@@ -210,9 +287,9 @@ fn field_with<T: Clone>(
     let wet = |i: usize| is_water(words[i]);
     // Each vertex's squared distance to the nearest vertex of the other kind: to land from water,
     // to water from land; the only one of the two each vertex reads.
-    let mut other = squared_distances(side, wet);
+    let mut other = squared_distances_on(side, wet, threads);
     {
-        let to_land = squared_distances(side, |i| !wet(i));
+        let to_land = squared_distances_on(side, |i| !wet(i), threads);
         for (i, d) in other.iter_mut().enumerate() {
             if wet(i) {
                 *d = to_land[i];
@@ -222,8 +299,7 @@ fn field_with<T: Clone>(
     // LINT-OK: three steps squared, exact in f64.
     #[allow(clippy::cast_precision_loss)]
     let level_reach = (LEVEL_REACH * LEVEL_REACH) as f64;
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
+    let at = |i: usize| {
         let to_other = distance(other[i]);
         // LINT-OK: a distance within the field's reach, meters.
         #[allow(clippy::cast_possible_truncation)]
@@ -267,8 +343,21 @@ fn field_with<T: Clone>(
                 below = (heights[i] - sum / n).max(0.0);
             }
         }
-        out.push(pair(inside, below));
-    }
+        pair(inside, below)
+    };
+    let mut out = vec![pair(-REACH, 0.0); count];
+    let per = side.div_ceil(threads.clamp(1, side)) * side;
+    in_bands(out.chunks_mut(per).enumerate().collect(), &|(
+        band,
+        values,
+    ): (
+        usize,
+        &mut [T],
+    )| {
+        for (k, v) in values.iter_mut().enumerate() {
+            *v = at(band * per + k);
+        }
+    });
     out
 }
 

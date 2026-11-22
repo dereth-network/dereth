@@ -1411,8 +1411,9 @@ impl Config {
             stream_budget: match self.stream_budget_ms {
                 Some(0) => None,
                 Some(ms) => Some(std::time::Duration::from_millis(u64::from(ms))),
-                // A camera flown fast is never held up for the landscape either.
-                None => (self.will_connect() || self.explore)
+                // A camera flown fast is never held up for the landscape either; one with no
+                // window to fly it in is a capture.
+                None => (self.will_connect() || (self.explore && !self.headless))
                     .then_some(std::time::Duration::from_millis(4)),
             },
             // `[Render] TerrainBlending`, the only control there is for it.
