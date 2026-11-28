@@ -112,7 +112,7 @@ struct FarJobs {
 
 /// The far pictures `base` and `normal` of `pack`, as textures.
 fn far_pictures(pack: &ArtPack, [base, normal]: [u32; 2]) -> Option<[TextureData; 2]> {
-    let read = |k: u32| texture_of(&pack.images.get(k as usize)?.image().ok()?);
+    let read = |k: u32| texture_of(pack.images.get(k as usize)?.image().ok()?);
     Some([read(base)?, read(normal)?])
 }
 
@@ -979,31 +979,31 @@ impl PackAssets {
         };
         if k >= MATERIAL_SURFACES {
             let m = self.pack.materials.get((k - MATERIAL_SURFACES) as usize)?;
-            return texture_of(&orm_of_surface(&read(&m.surface)?));
+            return texture_of(orm_of_surface(read(&m.surface)?));
         }
         if k >= MATERIAL_NORMALS {
             let m = self.pack.materials.get((k - MATERIAL_NORMALS) as usize)?;
-            return texture_of(&read(&m.normal)?);
+            return texture_of(read(&m.normal)?);
         }
         if k >= GROUND_DETAILS {
             let g = self.pack.grounds.get((k - GROUND_DETAILS) as usize)?;
-            return texture_of(&read(g.detail.as_ref()?)?);
+            return texture_of(read(g.detail.as_ref()?)?);
         }
         if k >= GROUND_SURFACES {
             let g = self.pack.grounds.get((k - GROUND_SURFACES) as usize)?;
-            return texture_of(&orm_of_surface(&read(&g.surface)?));
+            return texture_of(orm_of_surface(read(&g.surface)?));
         }
         if k >= GROUND_NORMALS {
             let g = self.pack.grounds.get((k - GROUND_NORMALS) as usize)?;
-            return texture_of(&read(&g.normal)?);
+            return texture_of(read(&g.normal)?);
         }
         if k >= GROUND_PICTURES {
             let g = self.pack.grounds.get((k - GROUND_PICTURES) as usize)?;
-            return texture_of(&read(&g.albedo)?);
+            return texture_of(read(&g.albedo)?);
         }
         if k >= MATERIAL_PICTURES {
             let m = self.pack.materials.get((k - MATERIAL_PICTURES) as usize)?;
-            return texture_of(&read(&m.albedo)?);
+            return texture_of(read(&m.albedo)?);
         }
         let made = self.pack.images.get(k as usize)?;
         let source = self.pack.image_sources.get(k as usize);
@@ -1019,7 +1019,7 @@ impl PackAssets {
             _ => made.image(),
         };
         match image {
-            Ok(image) => texture_of(&image),
+            Ok(image) => texture_of(image),
             Err(e) => {
                 tracing::warn!(target: "dereth::remaster", "an art pack picture is not drawn: {e}");
                 None
@@ -1150,9 +1150,14 @@ fn argb(c: [f32; 4]) -> u32 {
     byte(c[3]) << 24 | byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2])
 }
 
+/// A level of a picture, taken whole where nothing else holds it, and copied otherwise.
+fn level_of(level: Arc<Vec<u8>>) -> Vec<u8> {
+    Arc::try_unwrap(level).unwrap_or_else(|shared| shared.as_ref().clone())
+}
+
 /// A pack picture as the remaster's texture: its blocks as they are, or its texels in blue,
-/// green, red, alpha order.
-fn texture_of(image: &Image) -> Option<TextureData> {
+/// green, red, alpha order. Its levels are taken, not copied, where nothing else holds them.
+fn texture_of(image: Image) -> Option<TextureData> {
     let format = match image.format {
         Some(BlockFormat::Bc7) => TextureFormat::Bc7,
         Some(BlockFormat::Bc5) => TextureFormat::Bc5,
@@ -1161,9 +1166,9 @@ fn texture_of(image: &Image) -> Option<TextureData> {
     };
     let levels = image
         .levels
-        .iter()
+        .into_iter()
         .map(|l| {
-            let mut l = l.as_ref().clone();
+            let mut l = level_of(l);
             if format == TextureFormat::Bgra8 {
                 for t in l.as_chunks_mut::<4>().0 {
                     t.swap(0, 2);
@@ -1184,13 +1189,19 @@ fn texture_of(image: &Image) -> Option<TextureData> {
 /// loader makes a material's or a ground's) in glTF's layout: the occlusion in red, the roughness
 /// in green, and no metalness in blue. A block picture holds the two parts as two blocks of eight
 /// bytes, red's first, so swapping them swaps the parts exactly; blue reads as nothing.
-pub(crate) fn orm_of_surface(surface: &Image) -> Image {
-    let levels = surface
-        .levels
-        .iter()
+pub(crate) fn orm_of_surface(surface: Image) -> Image {
+    let Image {
+        width,
+        height,
+        srgb,
+        levels,
+        format,
+    } = surface;
+    let levels = levels
+        .into_iter()
         .map(|l| {
-            let mut l = l.as_ref().clone();
-            match surface.format {
+            let mut l = level_of(l);
+            match format {
                 Some(BlockFormat::Bc5) => {
                     for block in l.as_chunks_mut::<16>().0 {
                         let (red, green) = block.split_at_mut(8);
@@ -1208,8 +1219,11 @@ pub(crate) fn orm_of_surface(surface: &Image) -> Image {
         })
         .collect();
     Image {
+        width,
+        height,
+        srgb,
         levels,
-        ..surface.clone()
+        format,
     }
 }
 
@@ -1734,7 +1748,7 @@ mod tests {
             levels: vec![Arc::new(vec![10, 20, 30, 40])],
             format: None,
         };
-        let t = texture_of(&image).expect("a texture");
+        let t = texture_of(image.clone()).expect("a texture");
         assert_eq!(t.format, TextureFormat::Bgra8);
         assert_eq!(t.levels, vec![vec![30, 20, 10, 40]]);
         let bc7 = Image {
@@ -1744,7 +1758,7 @@ mod tests {
             height: 4,
             ..image
         };
-        let t = texture_of(&bc7).expect("a texture");
+        let t = texture_of(bc7).expect("a texture");
         assert_eq!((t.format, t.levels[0].len()), (TextureFormat::Bc7, 16));
     }
 
@@ -1989,8 +2003,8 @@ detail_strength = 0
         assert_eq!(blocks.format, Some(BlockFormat::Bc5));
         let before = dereth_render::block_codec::decode(BlockFormat::Bc5, 4, 4, &blocks.levels[0]);
         for (image, surface) in [
-            (orm_of_surface(&plain), rgba),
-            (orm_of_surface(&blocks), before),
+            (orm_of_surface(plain.clone()), rgba),
+            (orm_of_surface(blocks.clone()), before),
         ] {
             let texels = match image.format {
                 Some(f) => dereth_render::block_codec::decode(f, 4, 4, &image.levels[0]),

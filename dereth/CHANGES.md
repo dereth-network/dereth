@@ -49,6 +49,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Large data patches apply much faster, and show their progress.
 - dereth-art can build the AC2-in-AC1 world from your own installs.
 - The client uses about a gigabyte less memory with an art pack installed.
+- The remaster uses about 250 MB less memory.
 
 ## 0.4.23 (2026-11-23)
 - Horizon: fixed plugin windows over a moved party list not taking clicks or drags.

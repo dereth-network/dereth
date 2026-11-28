@@ -718,6 +718,48 @@ fn a_block_waits_for_the_pictures_its_splats_lay() {
     assert!(t.holds_texture(&tile));
 }
 
+/// **A texture's texels are let go once a sink has them**: held, a texture keeps its texels until
+/// it is uploaded, then only its size and format; held again after it has gone, it is read again
+/// and handed to the sink again.
+#[test]
+fn a_textures_texels_are_let_go_once_uploaded_and_read_again_when_held_again() {
+    let mut dats = Dats::default();
+    let mut t = AssetTables::new();
+    let mut dev = Device::default();
+    let b = block(0xA9B4);
+    t.block_in(&b, &mut dats);
+    let key = TextureKey::Dat {
+        picture: 4,
+        palette: 0,
+    };
+    assert_eq!(t.texture(&key).map(|x| x.levels.len()), Some(1), "held");
+    t.upload(&mut dev);
+    let uploaded = t.texture(&key).expect("still held");
+    assert!(uploaded.levels.is_empty(), "the sink holds its texels");
+    assert_eq!(
+        (uploaded.width, uploaded.format),
+        (4, TextureFormat::Bgra8),
+        "its size and format kept"
+    );
+    let handed = |dev: &Device| {
+        dev.log
+            .iter()
+            .filter(|l| **l == format!("texture {key:?}"))
+            .count()
+    };
+    assert_eq!(handed(&dev), 1);
+    t.apply(&SceneDelta::BlockOut(0xA9B4), &mut dats);
+    t.upload(&mut dev);
+    assert!(!t.holds_texture(&key));
+    let asked = dats.asked["texture"];
+    t.block_in(&b, &mut dats);
+    assert!(dats.asked["texture"] > asked, "read again");
+    assert_eq!(t.texture(&key).map(|x| x.levels.len()), Some(1));
+    t.upload(&mut dev);
+    assert_eq!(handed(&dev), 2, "and handed over again");
+    assert!(t.texture(&key).is_some_and(|x| x.levels.is_empty()));
+}
+
 /// **The sky is held once, whole**: a mesh for every sky object the source names, with its
 /// materials, and held again it replaces what it held.
 #[test]

@@ -854,6 +854,9 @@ impl AssetTables {
     /// Hand `sink` every entry made since the last upload that is still held (textures, then
     /// materials, then meshes, then the ground), then every entry it was handed before and that
     /// has gone since. An entry made and gone between two uploads is never handed over.
+    ///
+    /// A texture handed over keeps its size and format here but lets go of its texels: the sink
+    /// holds them now. One held again after it has gone is read again.
     pub fn upload(&mut self, sink: &mut dyn AssetSink) {
         let made = std::mem::take(&mut self.made);
         let rank = |k: &AssetKey| match k {
@@ -866,20 +869,29 @@ impl AssetTables {
         order.sort_by_key(|k| rank(k));
         for k in order {
             if self.uploaded.contains(k) {
-                // Made again after going: the sink still holds the old one until told below.
+                // Made again after going: the sink still holds the old one until told below, so
+                // this one's texels are not wanted.
+                if let AssetKey::Texture(t) = k {
+                    if let Some(tex) = self.textures.get_mut(t).and_then(|e| e.value.as_mut()) {
+                        tex.levels = Vec::new();
+                    }
+                }
                 continue;
             }
             let handed = match k {
-                AssetKey::Texture(t) => match self.textures.get(t).and_then(|e| e.value.as_ref()) {
-                    Some(tex) => {
-                        sink.texture(t, tex);
-                        self.uploads.textures += 1;
-                        self.uploads.bytes +=
-                            tex.levels.iter().map(|l| l.len() as u64).sum::<u64>();
-                        true
+                AssetKey::Texture(t) => {
+                    match self.textures.get_mut(t).and_then(|e| e.value.as_mut()) {
+                        Some(tex) => {
+                            sink.texture(t, tex);
+                            self.uploads.textures += 1;
+                            self.uploads.bytes +=
+                                tex.levels.iter().map(|l| l.len() as u64).sum::<u64>();
+                            tex.levels = Vec::new();
+                            true
+                        }
+                        None => false,
                     }
-                    None => false,
-                },
+                }
                 AssetKey::Material(m) => match self.materials.get(m) {
                     Some(e) => {
                         sink.material(m, &e.value);
@@ -952,7 +964,8 @@ impl AssetTables {
         self.textures.contains_key(key)
     }
 
-    /// A texture, when it is held and its picture decoded.
+    /// A texture, when it is held and its picture decoded: its texels until it is handed to a
+    /// sink ([`Self::upload`]), its size and format after.
     #[must_use]
     pub fn texture(&self, key: &TextureKey) -> Option<&Texture> {
         self.textures.get(key)?.value.as_ref()
