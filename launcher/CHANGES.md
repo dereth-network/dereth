@@ -9,6 +9,7 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- New Dereth is now offered.
 - New Dereth's Build says which data file is missing before it starts.
 
 ## 0.5.11 (2026-11-28)

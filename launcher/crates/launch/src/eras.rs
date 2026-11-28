@@ -94,21 +94,15 @@ pub fn label(era: Option<&str>) -> String {
     }
 }
 
-/// The environment variable that offers New Dereth in any build when it is `1`, and hides it in a
-/// development build when it is `0`.
+/// The environment variable that hides New Dereth when it is `0`.
 pub const NEW_DERETH_VARIABLE: &str = "DERETH_NEW_DERETH";
 
 /// Whether the launcher offers New Dereth: a hosted world may be set to play it, a world a player
-/// adds may be said to, the Library builds its data set and Lyceum fetches its world. On in a
-/// development build and off in a release, unless [`NEW_DERETH_VARIABLE`] (`variable`, its value
-/// when set) says otherwise.
+/// adds may be said to, the Library builds its data set and Lyceum fetches its world. On in every
+/// build, unless [`NEW_DERETH_VARIABLE`] (`variable`, its value when set) is `0`.
 #[must_use]
-pub fn offers_new_dereth(development: bool, variable: Option<&str>) -> bool {
-    match variable.map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => development,
-    }
+pub fn offers_new_dereth(variable: Option<&str>) -> bool {
+    variable.map(str::trim) != Some("0")
 }
 
 /// Every era a world can play, latest first: the end of retail is what most worlds play. New
@@ -297,17 +291,16 @@ mod tests {
             .all(|e| e.offered));
     }
 
-    /// A release offers New Dereth only when the variable is `1`; a development build offers it
-    /// unless the variable is `0`.
+    /// Every build offers New Dereth, a release as well as a development build, unless the
+    /// variable is `0`.
     #[test]
-    fn new_dereth_is_on_in_a_development_build_off_in_a_release_and_the_variable_says_otherwise() {
-        assert!(offers_new_dereth(true, None), "development");
-        assert!(!offers_new_dereth(false, None), "release");
-        assert!(offers_new_dereth(false, Some("1")));
-        assert!(offers_new_dereth(false, Some(" 1 ")));
-        assert!(!offers_new_dereth(false, Some("yes")), "only 1 turns it on");
-        assert!(!offers_new_dereth(true, Some("0")));
-        assert!(offers_new_dereth(true, Some("")));
+    fn new_dereth_is_offered_in_every_build_and_hidden_only_when_the_variable_is_0() {
+        assert!(offers_new_dereth(None), "every build, release ones too");
+        assert!(offers_new_dereth(Some("1")));
+        assert!(offers_new_dereth(Some("")));
+        assert!(offers_new_dereth(Some("yes")), "only 0 hides it");
+        assert!(!offers_new_dereth(Some("0")));
+        assert!(!offers_new_dereth(Some(" 0 ")));
     }
 
     /// A world may be set to an offered era, and keeps the one it plays even when that is no

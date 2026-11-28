@@ -991,9 +991,8 @@ fn main() {
         client_beside(&here).is_some() || !components::bundled_clients(&here).is_empty();
     let is_release = components::is_release(components::DEVELOPMENT, packaged_client);
     let checkout = components::uses_checkout(components::DEVELOPMENT, &args);
-    // New Dereth is offered in a development build, and in a release only when asked for.
+    // New Dereth is offered unless the launcher is started with it hidden.
     let new_dereth = dereth_launch::eras::offers_new_dereth(
-        components::DEVELOPMENT,
         std::env::var(dereth_launch::eras::NEW_DERETH_VARIABLE)
             .ok()
             .as_deref(),
