@@ -128,6 +128,9 @@ pub struct Statics {
     /// A line per object whose placements are left out for what it is (it draws nothing, it
     /// bends as it moves...), and how many.
     pub left_tsv: String,
+    /// The shapes each placed static's AC2 entity asks scenery to keep clear, in its own frame,
+    /// by its AC1 object: the first entity of that object that asks for any.
+    pub clearances: BTreeMap<u32, dereth_scenery::layer::Clearance>,
     /// The placements of objects that draw nothing but an effect, made AC1 objects that play
     /// its particles ([`effects`]), and of drawn objects that play effects too; and a line per
     /// such object and scale, and what it became.
@@ -641,6 +644,7 @@ pub fn place_statics(
             "ac2_object\tmade\tparts\tframes\tlooped\trest_from_first_frame_m\tplacements\n",
         ),
         left_tsv: String::from("ac2_object\twhy\tplacements\n"),
+        clearances: BTreeMap::new(),
         effects: 0,
         mesh_effects: 0,
         effects_tsv: String::from(
@@ -903,6 +907,28 @@ pub fn place_statics(
                         collision: model.collision.clone(),
                     });
                 } else {
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        st.clearances.entry(entry.id.raw())
+                    {
+                        let lookup = |id: u32| {
+                            auberean_world::place::PlaceRecords::entity(
+                                &wr,
+                                auberean_primitives::DataId(id),
+                            )
+                        };
+                        let kept = auberean_world::scenery::KeptClear::of_entity(
+                            offset.frame.origin,
+                            offset.frame.rotation,
+                            Some(&e.total_properties(&lookup)),
+                        )
+                        .layer();
+                        if !kept.boxes.is_empty() || !kept.cylinders.is_empty() {
+                            slot.insert(dereth_scenery::layer::Clearance {
+                                boxes: kept.boxes,
+                                cylinders: kept.cylinders,
+                            });
+                        }
+                    }
                     st.by_block.entry(block).or_default().push(entry);
                 }
                 st.footprints.push((

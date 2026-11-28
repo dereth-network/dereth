@@ -1564,6 +1564,7 @@ dependencies = [
  "dereth-primitives",
  "dereth-render-cpu",
  "dereth-scene",
+ "dereth-scenery",
  "dereth-terrain",
  "dereth-world-data",
  "dereth-world-render",

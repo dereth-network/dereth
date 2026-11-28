@@ -62,6 +62,11 @@ the same bytes on every build from the same files.
 The repository's `converter_args` choose these options:
 
 - `--names off` leaves out `places.tsv`.
+- The land grows by AC2's own scenery as its scenery layer (`docs/formats/50-scenery-layer.md`):
+  AC2's scenes on AC2's 10 m vertices, grown by the client and the server alike. `--scenery
+  scenes` grows AC1 scenes made of samples of AC2's cover instead.
+- `--scenery-omit FILE` lists the AC2 objects the land does not grow (New Dereth's lists the grass
+  and the small plants that spread over the ground); with one, every other frill grows.
 - `--frills on` grows all of AC2's small plants with the cover, and `--frills off` none of them. By
   default the cover is AC2's trees, bushes and rocks, and those of its small plants that stand on
   one stem or a narrow foot: its grass, leaf litter, roots and the plants that spread over the

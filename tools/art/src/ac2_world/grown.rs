@@ -242,6 +242,9 @@ pub struct Census {
     pub total: [u64; 2],
     pub uneven: u64,
     pub blocks: u64,
+    /// Placements by AC2 object, frill and shape ([`dereth_scenery::layer::aspect`]): the AC1
+    /// setups the scenery layer draws them with ([`crate::ac2_world::layer`]).
+    pub shapes: BTreeMap<(u32, bool, [i32; 2]), u64>,
 }
 
 impl Census {
@@ -266,6 +269,9 @@ impl Census {
         self.total[1] += o.total[1];
         self.uneven += o.uneven;
         self.blocks += o.blocks;
+        for (k, n) in o.shapes {
+            *self.shapes.entry(k).or_default() += n;
+        }
     }
 }
 
@@ -462,6 +468,10 @@ pub fn census(
                 e[usize::from(o.frill)] += 1;
                 c.total[usize::from(o.frill)] += 1;
                 c.uneven += u64::from(uneven(o.scale));
+                let s = dereth_primitives::Vec3::new(o.scale.x, o.scale.y, o.scale.z);
+                *c.shapes
+                    .entry((o.object.0, o.frill, dereth_scenery::layer::aspect(s)))
+                    .or_default() += 1;
                 let s = c.objects.entry(o.object.0).or_default();
                 s.placed += 1;
                 s.frill |= o.frill;
@@ -1018,7 +1028,7 @@ pub fn make_scenes(
 }
 
 /// The blended picture surfaces of `parts` (records in `out`) made cut-outs; how many.
-fn cut_out_blends(
+pub(crate) fn cut_out_blends(
     parts: &[dereth_primitives::DataId],
     out: &mut crate::ac2_world::art::Records,
 ) -> Result<usize, String> {

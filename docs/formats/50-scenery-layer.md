@@ -105,7 +105,9 @@ whose kind is known and whose picked scene is not none, the scene is grown at
   radius, and must not crowd anything already kept clear. Then its members grow relative to it,
   until it has placed its most objects.
 - **An object** is placed where its parent stands, at its parent's turn and scale. A frill keeps
-  nothing clear; any other object keeps its spot clear.
+  nothing clear; any other object keeps its spot clear. Object 0 is grown and keeps clear like any
+  other, and is drawn by nothing: a layer leaves an object out by it, keeping every other member's
+  seed.
 
 The world supplies the ground: the triangle under a point, the triangles near it, the road and each
 point's height. The world's placed objects keep their clearances (section 7) or their spots clear.
@@ -124,7 +126,28 @@ radius, `f32` × 5 each) an object keeps clear, in its own frame, when the world
 object with no entry keeps its spot alone clear. A box with no extent on any axis, and a cylinder
 of no radius, keep nothing clear.
 
-## 8. Example
+## 8. A layer made from AC2's world
+
+`dereth-art newdereth-world` writes New Dereth's layer from AC2's own files:
+
+- **The lattice** is AC2's vertices: 10 m apart from the world's origin, 16 squares a tile, so a
+  tile is one of AC2's landblocks and the hashes are AC2's own.
+- **A point's kind** is its vertex's scenery kind, as AC2 reads it from the vertex's terrain kind
+  and scene field.
+- **Kind names.** AC2 names no scenery kind: each is named for the terrain kind that reaches it at
+  the most points, with its scene field (`Grassland 2`), or the terrain kind alone for its default
+  scenery. A name two kinds share is followed by the kind's AC2 number.
+- **Water.** A point whose ground lies under its AC2 block's water grows nothing. The converted
+  land keeps no sea bed below its water line, so AC2's rules would read the sea as dry land; what
+  AC2 grows under its water (sea plants and boulders on the sea bed) is not grown. A tile's water
+  is AC2's, lowered with the land.
+- **Objects** are the AC1 setups made of AC2's, each standing at its origin. An object a world
+  leaves out (`--scenery-omit`) stays in its scene as object 0, which grows and keeps clear as
+  AC2's does and is drawn by nothing, so every other object keeps its place.
+- **Frills** are what a decoration group places, nested scenes and all: a scene a decoration
+  reaches is written again as its frill copy, under its id with the top bit set.
+
+## 9. Example
 
 A layer of one kind, "Lawn", whose scene 5 places object `0x02000001` two meters east and three
 north of its point, on a 10 m lattice from the world's origin with 16 squares a tile. Its head

@@ -4,7 +4,8 @@
 //!
 //! **Depends on** `dereth-primitives`, `dereth-dat` and `dereth-assets` (the retail files and
 //! their records), `dereth-world-data` (the interior cells and the buildings they belong to),
-//! `dereth-terrain` (the landblock mesh), `dereth-client-runtime` (a landblock's outdoor contents
+//! `dereth-terrain` (the landblock mesh), `dereth-scenery` (the scenery layer a converted world
+//! carries), `dereth-client-runtime` (a landblock's outdoor contents
 //! placed as the client places them, and the models' parts and triangles), `dereth-scene` (the
 //! pictures, decoded as the client decodes them, and an art pack opened and packed as the client
 //! opens it, with no device), `dereth-render-cpu` (the surface record's type bits and the

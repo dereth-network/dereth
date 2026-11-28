@@ -212,8 +212,10 @@ impl LandLayer {
             degrade: 1.0,
             water,
         };
+        // Object 0 grows and keeps clear like any other, and is drawn by nothing.
         grow_tile(&input, &ground, &self.layer)
             .into_iter()
+            .filter(|o| o.object != 0)
             .map(|o| Grown {
                 x: ox + f64::from(o.origin.x),
                 y: oy + f64::from(o.origin.y),
@@ -581,6 +583,22 @@ mod tests {
         assert_eq!(grown[0].cell, outside_cell_index(at.x, at.y));
         assert_eq!(grown[1].object, DataId(FRILL));
         assert!(grown[1].frill);
+    }
+
+    #[test]
+    fn object_zero_keeps_its_place_and_is_never_placed() {
+        // The layer's object is object 0: the scene still grows (its frill after it), but nothing
+        // is placed for the object itself.
+        let land = Flat::new(|x, y| (x, y) == (3, 4));
+        let lay = layer();
+        let mut head = lay.layer().head.clone();
+        let Member::Group(g) = &mut head.scenes[0].1.levels[0].members[0] else {
+            panic!("a group")
+        };
+        g.members[0] = Member::Object(0);
+        let grown = LandLayer::new(Layer::from_head(head)).block_scenery(&land.region, 0, 0, &land);
+        assert_eq!(grown.len(), 1, "{grown:?}");
+        assert!(grown[0].frill);
     }
 
     #[test]

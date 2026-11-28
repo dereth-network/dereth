@@ -107,6 +107,7 @@ pub use grown::Frills;
 mod iteration;
 mod joined;
 mod kinds;
+mod layer;
 mod ledges;
 mod map;
 mod names;
@@ -281,6 +282,13 @@ pub struct Args {
     /// that lie along the ground, unless asked (`--frills on` grows every one, `--frills off` none).
     /// The cover's trees, bushes and rocks grow either way.
     pub frills: grown::Frills,
+    /// Whether the land grows by AC2's own scenery as its scenery layer (`--scenery layer`, the
+    /// default: [`layer`]), or by AC1 scenes made of samples of it (`--scenery scenes`).
+    pub scenery_layer: bool,
+    /// The AC2 objects the land does not grow (`--scenery-omit`, a list read from the world
+    /// repository: [`layer::read_omit`]). With one, `--frills` grows every frill it does not name
+    /// unless asked otherwise.
+    pub scenery_omit: Option<PathBuf>,
     /// The sky: AC2's (`--sky ac2`, the default), every day or the `--sky-day`th alone, with its
     /// tints ([`sky`]); or AC1's own (`--sky ac1`).
     pub sky: bool,
@@ -323,10 +331,16 @@ pub const WORLD_USAGE: &str =
 const NOT_IN_CONVERTER_ARGS: [&str; 4] = ["--ac1", "--ac2", "--out", "--ledger"];
 
 /// The options whose value is a file, read from the world repository's folder.
-const FILE_OPTIONS: [&str; 4] = ["--vaults", "--placements", "--start", "--vista"];
+const FILE_OPTIONS: [&str; 5] = [
+    "--vaults",
+    "--placements",
+    "--start",
+    "--vista",
+    "--scenery-omit",
+];
 
 /// The options a world repository's `converter_args` may give.
-pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills upright|on|off] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
+pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills upright|on|off] [--scenery layer|scenes] [--scenery-omit FILE] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
 
 impl Args {
     /// The arguments after `newdereth-world`: the world repository's `world.toml` (`--world`),
@@ -449,7 +463,9 @@ impl Args {
         let mut placements = None;
         let mut start = None;
         let mut vista = None;
-        let mut frills = grown::Frills::Upright;
+        let mut frills = None;
+        let mut scenery_layer = true;
+        let mut scenery_omit = None;
         let (mut sky, mut sky_day) = (true, None);
         let mut ledger = None;
         let mut any_install = false;
@@ -469,9 +485,11 @@ impl Args {
                 "--out" => out = Some(PathBuf::from(v)),
                 "--table" if v == "fitted" || v == "ac2" => tab = v,
                 "--names" if v == "on" || v == "off" => names = v == "on",
-                "--frills" if v == "on" => frills = grown::Frills::On,
-                "--frills" if v == "off" => frills = grown::Frills::Off,
-                "--frills" if v == "upright" => frills = grown::Frills::Upright,
+                "--frills" if v == "on" => frills = Some(grown::Frills::On),
+                "--frills" if v == "off" => frills = Some(grown::Frills::Off),
+                "--frills" if v == "upright" => frills = Some(grown::Frills::Upright),
+                "--scenery" if v == "layer" || v == "scenes" => scenery_layer = v == "layer",
+                "--scenery-omit" => scenery_omit = Some(PathBuf::from(v)),
                 "--sky" if v == "ac2" || v == "ac1" => sky = v == "ac2",
                 "--sky-day" => {
                     sky_day = Some(
@@ -509,7 +527,13 @@ impl Args {
             placements,
             start,
             vista,
-            frills,
+            frills: frills.unwrap_or(if scenery_omit.is_some() {
+                grown::Frills::On
+            } else {
+                grown::Frills::Upright
+            }),
+            scenery_layer,
+            scenery_omit,
             sky,
             sky_day,
             ledger,
@@ -1354,142 +1378,230 @@ pub fn build(args: &Args) -> Result<u32, String> {
         census.uneven,
         census.vertices.len()
     );
-    let kind_table = grown::KindTable::new(&ac2_region);
     let wside = grid.side();
-    let spacing = grid.spacing();
-    let key_of = |i: usize, j: usize| {
-        g.nearest_vertex(i as f64 * spacing, j as f64 * spacing)
-            .and_then(|v| kind_table.key(&g, v))
+    let omit = match &args.scenery_omit {
+        Some(p) => layer::read_omit(
+            &std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+        )?,
+        None => std::collections::BTreeSet::new(),
     };
-    let mut corner_counts: BTreeMap<u16, BTreeMap<Key, usize>> = BTreeMap::new();
-    for row in crate::ac2_world::dense::par_map(wside.div_ceil(STEPS), |ci| {
-        let i = ci * STEPS;
-        let mut c: BTreeMap<(u16, Key), usize> = BTreeMap::new();
-        for j in (0..wside).step_by(STEPS) {
-            if let Some(k) = key_of(i, j) {
-                *c.entry(((w.vertex[i * wside + j].word >> 2) & 0x1F, k))
-                    .or_default() += 1;
+    let (
+        scene_info,
+        scene_lists,
+        cover_kinds_tsv,
+        cover_setups_tsv,
+        cover_samples_tsv,
+        cover_line,
+        layer_tsvs,
+    ) = if args.scenery_layer {
+        // The land grows by AC2's own scenery as its scenery layer: no vertex grows a scene of
+        // the region's, which keeps AC1's own.
+        for v in &mut w.vertex {
+            v.word = crate::ac2_world::clearing::without_scenery(v.word);
+        }
+        eprintln!("writing AC2's scenery as the land's scenery layer");
+        let made = layer::write_layer(
+            &census,
+            &ac2_world,
+            &ac2_region,
+            &g,
+            &on_dropped,
+            &layer::Grows {
+                frills: args.frills,
+                omit: &omit,
+            },
+            &statics.clearances,
+            &ac2_art,
+            &mut pictures,
+            &mut ids,
+            &mut art_records,
+            args.levels,
+        )?;
+        let line = format!(
+            "AC2's cover: {} objects and {} frills grown by AC2 on {} blocks, grown by the scenery layer: {} kinds, {} scenes ({} of them frill copies), {} setups ({} at uneven shapes) of {} models, {} placed objects' clearances; {} tiles ({} bytes) and a head of {} bytes; {} points under water grow nothing; not grown, by placements: {:?}; frills {}, {} objects omitted by list",
+            census.total[0],
+            census.total[1],
+            census.blocks,
+            made.kinds,
+            made.scenes,
+            made.frill_scenes,
+            made.setups,
+            made.variants,
+            made.models,
+            made.clearances,
+            made.tiles,
+            made.tile_bytes,
+            made.head_bytes,
+            made.under_water,
+            made.left_out,
+            match args.frills {
+                grown::Frills::Off => "off",
+                grown::Frills::Upright => "upright",
+                grown::Frills::On => "on",
+            },
+            omit.len(),
+        );
+        eprintln!("{line}");
+        let lists = (0..ac1_region.terrain_types.len())
+            .map(|_| vec![empty_scene; usize::from(crate::ac2_world::clearing::NO_SCENE) + 1])
+            .collect::<Vec<_>>();
+        (
+            ac1_region.scene_info.clone().unwrap_or_default(),
+            lists,
+            grown::kinds_tsv(&census, &BTreeMap::new()),
+            String::new(),
+            String::new(),
+            line,
+            Some((made.kinds_tsv, made.setups_tsv)),
+        )
+    } else {
+        let kind_table = grown::KindTable::new(&ac2_region);
+        let spacing = grid.spacing();
+        let key_of = |i: usize, j: usize| {
+            g.nearest_vertex(i as f64 * spacing, j as f64 * spacing)
+                .and_then(|v| kind_table.key(&g, v))
+        };
+        let mut corner_counts: BTreeMap<u16, BTreeMap<Key, usize>> = BTreeMap::new();
+        for row in crate::ac2_world::dense::par_map(wside.div_ceil(STEPS), |ci| {
+            let i = ci * STEPS;
+            let mut c: BTreeMap<(u16, Key), usize> = BTreeMap::new();
+            for j in (0..wside).step_by(STEPS) {
+                if let Some(k) = key_of(i, j) {
+                    *c.entry(((w.vertex[i * wside + j].word >> 2) & 0x1F, k))
+                        .or_default() += 1;
+                }
+            }
+            c
+        }) {
+            for ((slot, k), n) in row {
+                *corner_counts.entry(slot).or_default().entry(k).or_default() += n;
             }
         }
-        c
-    }) {
-        for ((slot, k), n) in row {
-            *corner_counts.entry(slot).or_default().entry(k).or_default() += n;
-        }
-    }
-    let slots = crate::ac2_world::scenes::Slots::from_counts(&corner_counts);
-    let indices = crate::ac2_world::dense::par_map(wside, |i| {
-        (0..wside)
-            .map(|j| slots.index((w.vertex[i * wside + j].word >> 2) & 0x1F, key_of(i, j)))
-            .collect::<Vec<u16>>()
-    });
-    let mut growing_corners = 0usize;
-    for (i, row) in indices.into_iter().enumerate() {
-        for (j, index) in row.into_iter().enumerate() {
-            let v = &mut w.vertex[i * wside + j];
-            v.word = (v.word & 0x07FF) | (index << 11);
-            growing_corners += usize::from(
-                i % STEPS == 0 && j % STEPS == 0 && index != crate::ac2_world::clearing::NO_SCENE,
-            );
-        }
-    }
-    let kept_keys = slots.all_keys();
-    eprintln!(
-        "AC2's cover: {} kinds kept on {} terrain types, {growing_corners} land cell corners grow one; folded into a kept kind: {:?}",
-        kept_keys.len(),
-        slots.keys.len(),
-        slots.folded
-    );
-    eprintln!("sampling AC2's cover");
-    let (samples, middles) = grown::tiles(&ac2_world, &ac2_region, &g, &census, &kept_keys);
-    let mut cover_samples_tsv = String::from(
-        "ac2_scenery_kind	under_water	sample	x_m	y_m	ac1_block	objects	frills
-",
-    );
-    for (k, list) in &middles {
-        for (n, &(x, y)) in list.iter().enumerate() {
-            let t = &samples[k][n];
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let _ = writeln!(
-                cover_samples_tsv,
-                "{:08X}	{}	{n}	{x:.1}	{y:.1}	{:02X}{:02X}	{}	{}",
-                k.0,
-                k.1,
-                (x / grid.cell_len / grid.cells as f64) as usize,
-                (y / grid.cell_len / grid.cells as f64) as usize,
-                t.iter().filter(|o| !o.frill).count(),
-                t.iter().filter(|o| o.frill).count()
-            );
-        }
-    }
-    let made = grown::make_scenes(
-        &samples,
-        &census,
-        &ac2_world,
-        &ac2_art,
-        &mut pictures,
-        &mut ids,
-        &mut art_records,
-        args.levels,
-        args.frills,
-    )?;
-    let cover_line = format!(
-        "AC2's cover: {} objects and {} frills grown by AC2 on {} blocks; {} kinds kept on {} terrain types ({growing_corners} land cell corners grow one); {} scenes of up to {} samples a kind, holding {} objects and {} frills ({} setups of {} models); made as built for their idle bends them: {:08X?}; frills' blended pictures cut out: {}; frills' pictures made brighter beside the ground: {}; frills' models drawn only near: {}; left out of the samples {:?}; frills {}",
-        census.total[0],
-        census.total[1],
-        census.blocks,
-        kept_keys.len(),
-        slots.keys.len(),
-        made.scenes,
-        grown::TILES_PER_KEY,
-        made.objects[0],
-        made.objects[1],
-        made.setups,
-        made.models,
-        made.bent,
-        made.cut_out,
-        made.brightened_pictures,
-        made.near_only,
-        made.left_out,
-        match args.frills {
-            grown::Frills::Off => "off",
-            grown::Frills::Upright => "upright",
-            grown::Frills::On => "on",
-        },
-    );
-    eprintln!("{cover_line}");
-    // The region's scene types: AC1's, then one for each kept kind (its samples' scenes, with the
-    // ambient sounds of the terrain type it is commonest on), and each terrain type's list.
-    let mut scene_info = ac1_region.scene_info.clone().unwrap_or_default();
-    let mut desc_of: BTreeMap<Key, i32> = BTreeMap::new();
-    for key in &kept_keys {
-        let Some(scenes) = made.scenes_of.get(key).filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let home = corner_counts
-            .iter()
-            .filter_map(|(slot, c)| c.get(key).map(|n| (*n, *slot)))
-            .max()
-            .map_or(0, |(_, slot)| slot);
-        let stb_index = ac1_region
-            .terrain_types
-            .get(usize::from(home))
-            .and_then(|t| t.scene_types.first())
-            .and_then(|&d| usize::try_from(d).ok())
-            .and_then(|d| scene_info.get(d))
-            .map_or(0, |d| d.stb_index);
-        desc_of.insert(*key, i32::try_from(scene_info.len()).unwrap_or(empty_scene));
-        scene_info.push(dereth_assets::region::SceneDesc {
-            stb_index,
-            scenes: scenes.clone(),
+        let slots = crate::ac2_world::scenes::Slots::from_counts(&corner_counts);
+        let indices = crate::ac2_world::dense::par_map(wside, |i| {
+            (0..wside)
+                .map(|j| slots.index((w.vertex[i * wside + j].word >> 2) & 0x1F, key_of(i, j)))
+                .collect::<Vec<u16>>()
         });
-    }
-    let scene_lists = slots.lists(
-        ac1_region.terrain_types.len(),
-        &|k| desc_of.get(&k).copied().unwrap_or(empty_scene),
-        empty_scene,
-    );
-    let cover_kinds_tsv = grown::kinds_tsv(&census, &samples);
+        let mut growing_corners = 0usize;
+        for (i, row) in indices.into_iter().enumerate() {
+            for (j, index) in row.into_iter().enumerate() {
+                let v = &mut w.vertex[i * wside + j];
+                v.word = (v.word & 0x07FF) | (index << 11);
+                growing_corners += usize::from(
+                    i % STEPS == 0
+                        && j % STEPS == 0
+                        && index != crate::ac2_world::clearing::NO_SCENE,
+                );
+            }
+        }
+        let kept_keys = slots.all_keys();
+        eprintln!(
+            "AC2's cover: {} kinds kept on {} terrain types, {growing_corners} land cell corners grow one; folded into a kept kind: {:?}",
+            kept_keys.len(),
+            slots.keys.len(),
+            slots.folded
+        );
+        eprintln!("sampling AC2's cover");
+        let (samples, middles) = grown::tiles(&ac2_world, &ac2_region, &g, &census, &kept_keys);
+        let mut cover_samples_tsv = String::from(
+            "ac2_scenery_kind	under_water	sample	x_m	y_m	ac1_block	objects	frills
+    ",
+        );
+        for (k, list) in &middles {
+            for (n, &(x, y)) in list.iter().enumerate() {
+                let t = &samples[k][n];
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let _ = writeln!(
+                    cover_samples_tsv,
+                    "{:08X}	{}	{n}	{x:.1}	{y:.1}	{:02X}{:02X}	{}	{}",
+                    k.0,
+                    k.1,
+                    (x / grid.cell_len / grid.cells as f64) as usize,
+                    (y / grid.cell_len / grid.cells as f64) as usize,
+                    t.iter().filter(|o| !o.frill).count(),
+                    t.iter().filter(|o| o.frill).count()
+                );
+            }
+        }
+        let made = grown::make_scenes(
+            &samples,
+            &census,
+            &ac2_world,
+            &ac2_art,
+            &mut pictures,
+            &mut ids,
+            &mut art_records,
+            args.levels,
+            args.frills,
+        )?;
+        let cover_line = format!(
+            "AC2's cover: {} objects and {} frills grown by AC2 on {} blocks; {} kinds kept on {} terrain types ({growing_corners} land cell corners grow one); {} scenes of up to {} samples a kind, holding {} objects and {} frills ({} setups of {} models); made as built for their idle bends them: {:08X?}; frills' blended pictures cut out: {}; frills' pictures made brighter beside the ground: {}; frills' models drawn only near: {}; left out of the samples {:?}; frills {}",
+            census.total[0],
+            census.total[1],
+            census.blocks,
+            kept_keys.len(),
+            slots.keys.len(),
+            made.scenes,
+            grown::TILES_PER_KEY,
+            made.objects[0],
+            made.objects[1],
+            made.setups,
+            made.models,
+            made.bent,
+            made.cut_out,
+            made.brightened_pictures,
+            made.near_only,
+            made.left_out,
+            match args.frills {
+                grown::Frills::Off => "off",
+                grown::Frills::Upright => "upright",
+                grown::Frills::On => "on",
+            },
+        );
+        eprintln!("{cover_line}");
+        // The region's scene types: AC1's, then one for each kept kind (its samples' scenes, with the
+        // ambient sounds of the terrain type it is commonest on), and each terrain type's list.
+        let mut scene_info = ac1_region.scene_info.clone().unwrap_or_default();
+        let mut desc_of: BTreeMap<Key, i32> = BTreeMap::new();
+        for key in &kept_keys {
+            let Some(scenes) = made.scenes_of.get(key).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let home = corner_counts
+                .iter()
+                .filter_map(|(slot, c)| c.get(key).map(|n| (*n, *slot)))
+                .max()
+                .map_or(0, |(_, slot)| slot);
+            let stb_index = ac1_region
+                .terrain_types
+                .get(usize::from(home))
+                .and_then(|t| t.scene_types.first())
+                .and_then(|&d| usize::try_from(d).ok())
+                .and_then(|d| scene_info.get(d))
+                .map_or(0, |d| d.stb_index);
+            desc_of.insert(*key, i32::try_from(scene_info.len()).unwrap_or(empty_scene));
+            scene_info.push(dereth_assets::region::SceneDesc {
+                stb_index,
+                scenes: scenes.clone(),
+            });
+        }
+        let scene_lists = slots.lists(
+            ac1_region.terrain_types.len(),
+            &|k| desc_of.get(&k).copied().unwrap_or(empty_scene),
+            empty_scene,
+        );
+        let cover_kinds_tsv = grown::kinds_tsv(&census, &samples);
+        (
+            scene_info,
+            scene_lists,
+            cover_kinds_tsv,
+            made.tsv,
+            cover_samples_tsv,
+            cover_line,
+            None,
+        )
+    };
     // The statics keep it off: every cell under a static, or within the margin, names nothing.
     let cells_side = grid.blocks * grid.cells;
     let mut cleared = std::collections::BTreeSet::new();
@@ -2778,7 +2890,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let _ = writeln!(readme, "overlay/creatures.tsv: AC2's creatures, every look of each family, and the setup, motion table, combat table, texture swaps and creature type a world's weenie names for each.");
     let _ = writeln!(readme, "overlay/ground-names.tsv: each of the land's grounds, its terrain type and variant, and its AC2 name in words, for a world builder's terrain brush.");
     let _ = writeln!(readme, "The converted blocks hold none of AC1's buildings, its cells (its dungeons' among them), its statics or its house restrictions (ac1-removed.tsv).");
-    let _ = writeln!(readme, "Beside it: stats.txt, dungeons.tsv (AC1's dungeon blocks, their cells taken off), dungeons-ac2.tsv (each AC2 dungeon and the AC1 block it lies under), dungeon-cells.tsv (each AC2 dungeon cell's AC1 cell), dungeons-left.tsv (AC2's cells left out, and why), buildings-ac2.tsv (each AC2 building with rooms: where it stands, its rooms, those beyond its block, its first doorway), doorways-ac2.tsv (each doorway out to the land: where it stands, its floor, and how far its ground stood over the floor before and after it was lowered), ac1-removed.tsv, worst-loss.tsv, kinds.tsv, map-picture.png (the map window's picture 0x0600127D, also in the portal overlay), ground.tsv (each terrain slot's AC2 ground picture), road-maps.tsv (each road alpha map's AC2 mask), cover-kinds.tsv (each of AC2's cover kinds: what AC2 grows on it, and its samples), cover-setups.tsv (each AC1 setup the cover's scenes place: its AC2 object, lift and least slope).");
+    let _ = writeln!(readme, "Beside it: stats.txt, dungeons.tsv (AC1's dungeon blocks, their cells taken off), dungeons-ac2.tsv (each AC2 dungeon and the AC1 block it lies under), dungeon-cells.tsv (each AC2 dungeon cell's AC1 cell), dungeons-left.tsv (AC2's cells left out, and why), buildings-ac2.tsv (each AC2 building with rooms: where it stands, its rooms, those beyond its block, its first doorway), doorways-ac2.tsv (each doorway out to the land: where it stands, its floor, and how far its ground stood over the floor before and after it was lowered), ac1-removed.tsv, worst-loss.tsv, kinds.tsv, map-picture.png (the map window's picture 0x0600127D, also in the portal overlay), ground.tsv (each terrain slot's AC2 ground picture), road-maps.tsv (each road alpha map's AC2 mask), cover-kinds.tsv (each of AC2's cover kinds: what AC2 grows on it, and its samples), cover-setups.tsv (each AC1 setup the cover's scenes place: its AC2 object, lift and least slope); with the scenery layer, layer-kinds.tsv (each of the layer's kinds: its name, its AC2 scenery kind and its points) and layer-setups.tsv (each AC1 setup the layer draws an AC2 object with: its shape, how many AC2 grows, whether it collides).");
     for (name, body) in [
         ("README.txt", &readme),
         ("stats.txt", &stats),
@@ -2789,7 +2901,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         ("ground.tsv", &ground.tsv),
         ("road-maps.tsv", &road_maps_tsv),
         ("cover-kinds.tsv", &cover_kinds_tsv),
-        ("cover-setups.tsv", &made.tsv),
+        ("cover-setups.tsv", &cover_setups_tsv),
         ("cover-samples.tsv", &cover_samples_tsv),
         ("statics.tsv", &statics.tsv),
         ("statics-blocks.tsv", &statics_blocks),
@@ -2813,6 +2925,12 @@ pub fn build(args: &Args) -> Result<u32, String> {
     ] {
         let p = beside.join(name);
         std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    if let Some((kinds, setups)) = &layer_tsvs {
+        for (name, body) in [("layer-kinds.tsv", kinds), ("layer-setups.tsv", setups)] {
+            let p = beside.join(name);
+            std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
     }
     eprint!("{stats}");
     stage_time("");
@@ -3121,6 +3239,35 @@ mod tests {
             args(&["--vista", "land/vista.toml"]).expect("reads").vista,
             Some(PathBuf::from("land/vista.toml"))
         );
+    }
+
+    /// The land grows by AC2's scenery as its scenery layer unless `--scenery scenes` asks for
+    /// AC1 scenes; an omit list read from the world makes the grass its to name, every other frill
+    /// growing unless `--frills` says otherwise.
+    #[test]
+    fn the_land_grows_by_its_scenery_layer_and_an_omit_list_names_the_grass() {
+        let args = |extra: &[&str]| {
+            let mut a: Vec<String> = ["--ac1", "a", "--ac2", "b", "--out", "w/overlay"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            a.extend(extra.iter().map(|s| (*s).to_owned()));
+            Args::parse(&a).expect("reads")
+        };
+        assert!(args(&[]).scenery_layer);
+        assert!(!args(&["--scenery", "scenes"]).scenery_layer);
+        assert_eq!(args(&[]).scenery_omit, None);
+        let listed = args(&["--scenery-omit", "land/scenery-omit.tsv"]);
+        assert_eq!(
+            listed.scenery_omit,
+            Some(PathBuf::from("land/scenery-omit.tsv"))
+        );
+        assert_eq!(listed.frills, grown::Frills::On);
+        assert_eq!(
+            args(&["--scenery-omit", "x", "--frills", "off"]).frills,
+            grown::Frills::Off
+        );
+        assert!(FILE_OPTIONS.contains(&"--scenery-omit"));
     }
 
     /// AC2's grass and the frills that lie along the ground are left out of the cover unless
