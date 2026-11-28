@@ -1985,6 +1985,69 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
     );
 }
 
+/// A line that names no layer serves the newest written layer of its release: a written patch over
+/// the base rather than the base, and not an unwritten patch above it; `--layer` still serves any
+/// other. With no patch written, it is the base.
+#[test]
+fn a_line_naming_no_layer_serves_the_newest_written_layer_of_its_release() {
+    use crate::fetch::Version;
+    use crate::fetch_repo::{fetch, RepoOptions};
+    let dir = Scratch::new("fetch-newest");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            (
+                "1999-12-sudden-season",
+                Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+            ),
+            (
+                "2000-01-dark-thaw",
+                Some("[[weenie]]\nclass = 12\nint = { Value = 9 }\n"),
+            ),
+        ],
+    );
+    keyed(&path);
+    let root = dir.0.join("releases");
+    // Nothing written over the base yet.
+    let m1 = released(&path, "v0.1.0", None, &root.join("v0.1.0")).expect("released");
+    let patch = |id: &str| dir.0.join("patches").join(id).join("patch.toml");
+    append(&patch("1999-12-sudden-season"), "status = \"written\"\n");
+    let m2 = released(&path, "v0.2.0", Some(&m1), &root.join("v0.2.0")).expect("released");
+    let net = Releases {
+        root: root.clone(),
+        newest: "v0.2.0".into(),
+        downloads: std::cell::RefCell::new(Vec::new()),
+    };
+    let cache = dir.0.join("cache");
+    let opts = |layer: &str, version: Version| RepoOptions {
+        line: line("", "", ""),
+        layer: layer.into(),
+        version,
+        dir: Some(cache.clone()),
+        out: None,
+    };
+    let pack = |m: &crate::world::release::Manifest, id: &str| {
+        let l = m.layers.iter().find(|l| l.id == id).expect("a layer");
+        cache.join(format!("test-world-{}.pack", l.dataset_id))
+    };
+    let newest = fetch(&opts("", Version::Pinned), &net).expect("fetched");
+    assert_eq!(newest, pack(&m2, "1999-12-sudden-season"));
+    assert_ne!(
+        newest,
+        pack(&m2, "base"),
+        "the written patch changes the world"
+    );
+    assert_eq!(
+        net.downloads.borrow().last().map(String::as_str),
+        Some("v0.2.0/1999-12-sudden-season.pack")
+    );
+    let base = fetch(&opts("base", Version::Pinned), &net).expect("fetched");
+    assert_eq!(base, pack(&m2, "base"));
+    let first = fetch(&opts("", Version::Tag("v0.1.0".into())), &net).expect("fetched");
+    assert_eq!(first, pack(&m1, "base"), "v0.1.0 has only its base written");
+}
+
 /// A checkpoint that names an era changes the world's from there on: each layer folds and builds
 /// in its own era, its pack records it, and the release's manifest says it, a layer that names
 /// none keeping the era of the one below.

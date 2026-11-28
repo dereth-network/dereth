@@ -7,8 +7,9 @@
 //!
 //! A line (`empyrean_common::world_release::WORLD_REPOS`) is a repository, a release pinned by its
 //! tag and its manifest's SHA-256 (none: its newest published release, checked against the
-//! SHA-256 GitHub publishes), and the layer it serves; `--layer` serves another of the world's
-//! layers, and `--version` or `--latest` another release, as for the other worlds.
+//! SHA-256 GitHub publishes), and the layer it serves (a layer it names, or the newest written
+//! layer of the release); `--layer` serves another of the world's layers, and `--version` or
+//! `--latest` another release, as for the other worlds.
 //!
 //! The release's `manifest.json` names every layer, its world's dataset id and era, and the release
 //! and asset holding its pack ([`crate::world::release`]). `fetch` reads it, refuses a manifest of
@@ -37,7 +38,8 @@ const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoOptions {
     pub line: &'static WorldRepo,
-    /// The layer served: the line's own unless `--layer` names another.
+    /// The layer served: the line's own unless `--layer` names another; empty for the newest
+    /// written layer of the release.
     pub layer: String,
     pub version: Version,
     /// Where to cache the pack instead of the per-user cache folder.
@@ -180,6 +182,24 @@ fn manifest_release(line: &WorldRepo, version: &Version, get: &dyn Get) -> Resul
     }
 }
 
+/// The newest written layer of `manifest`: the last of its layers whose rows are written.
+///
+/// # Errors
+/// A manifest with no written layer.
+pub fn newest_written(manifest: &Manifest) -> Result<&Layer, String> {
+    manifest
+        .layers
+        .iter()
+        .rev()
+        .find(|l| l.written)
+        .ok_or_else(|| {
+            format!(
+                "{} {} has no written layer",
+                manifest.world, manifest.release
+            )
+        })
+}
+
 /// The layer `id` of `manifest`, or an error listing the layers there are.
 ///
 /// # Errors
@@ -268,7 +288,11 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
             manifest.release
         ));
     }
-    let layer = layer_of(&manifest, &opts.layer)?;
+    let layer = if opts.layer.is_empty() {
+        newest_written(&manifest)?
+    } else {
+        layer_of(&manifest, &opts.layer)?
+    };
     let Some(pack) = &layer.pack else {
         return Err(format!(
             "layer {} of {} {} has no pack in any release: build it with `empyrean-import world build \
@@ -429,6 +453,9 @@ mod tests {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
         assert!(names_a_repo(&args(&["--world", "newdereth-emergence"])));
+        // New Dereth's line serves its release's newest written layer: its base places nothing.
+        let o = parse_args(&args(&["--world", "newdereth-emergence"])).expect("reads");
+        assert_eq!(o.layer, "");
         assert!(!names_a_repo(&args(&["--world", "patches"])));
         assert!(!names_a_repo(&args(&["--layer", "dereth-eor"])));
     }

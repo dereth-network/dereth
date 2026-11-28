@@ -144,7 +144,8 @@ pub struct WorldRepo {
     /// The SHA-256 of the pinned release's `manifest.json`, lowercase hex; empty with no pin. It
     /// pins every layer's pack at once, since the manifest names each pack's SHA-256.
     pub pinned_manifest_sha256: &'static str,
-    /// The layer served unless another is named.
+    /// The layer served unless another is named; empty for the newest written layer the release's
+    /// manifest names, so a later written patch is served with no change here.
     pub layer: &'static str,
 }
 
@@ -174,13 +175,14 @@ pub const DERETH_EOR: WorldRepo = WorldRepo {
     ..DERETH_LAUNCH
 };
 
-/// New Dereth at Emergence, its first day: its base.
+/// New Dereth from Emergence, its first day: its newest written layer. Its base is the library
+/// alone, which places nothing.
 pub const NEW_DERETH_EMERGENCE: WorldRepo = WorldRepo {
     id: "newdereth-emergence",
     repository: "dereth-network/empyrean-world-newdereth",
     pinned_tag: "",
     pinned_manifest_sha256: "",
-    layer: "base",
+    layer: "",
 };
 
 /// Every world repository line `fetch` knows. None is a default yet.
