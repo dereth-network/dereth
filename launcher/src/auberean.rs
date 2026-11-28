@@ -20,7 +20,7 @@
 //!   launch is kept as any launch is: the account for the world, the combination among the recent
 //!   ones, the running game Discord shows.
 //! - **Friends.** Before each launch the world is asked whether it serves its friends service
-//!   ([`dereth_launch::auberean::probe_friends`]); when it does, the client is given the friends
+//!   ([`probe_friends`]); when it does, the client is given the friends
 //!   options and its ticket, and the retail client the friends library the launcher carries.
 //! - **Athenaeum's worlds.** New World makes one with `athenaeum new` in the player's Documents and
 //!   opens the editor on it; Open World opens one by its folder. The editor finds Yalain and the

@@ -816,7 +816,7 @@ pub fn lock(b: &Shared) -> MutexGuard<'_, Backend> {
 impl Backend {
     /// Load the state from the settings folder and the last copy of the world list from the data
     /// folder, read the Dereth client at `dereth_exe`, and start. `list_sources` are where the list is
-    /// read from, in the order they are tried ([`serverlist::sources`]), and
+    /// read from, in the order they are tried ([`dereth_launch::serverlist::sources`]), and
     /// `client_preferences` the preferences file the Dereth client reads.
     ///
     /// A first run whose Dereth client has a full end-of-retail set beside it (a developer's

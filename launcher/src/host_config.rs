@@ -459,7 +459,7 @@ impl Federation {
 
 /// Whether the folder `dats` holds the data files a world of `era` is drawn from, by the client's
 /// rule: for an era before Throne of Destiny the Classic pair (`portal.dat` and `cell.dat`) whose
-/// iterations the era's server takes ([`dereth_primitives::EraId::expected_dats`]), the Modern
+/// iterations the era's server takes ([`datset::pair_era`]), the Modern
 /// files for any other.
 ///
 /// # Errors
