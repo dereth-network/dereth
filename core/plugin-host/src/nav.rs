@@ -110,6 +110,9 @@ pub const CHAIN_FRAMES: u32 = 2;
 /// And at most this long, in seconds, however few frames that is: at a low frame rate the
 /// plugin has the one frame it hears of the arrival in.
 pub const CHAIN_SECS: f64 = 0.1;
+/// How long, in seconds, a change of the run lock asked of the client stands for the lock
+/// before the client shows it: it takes the change a frame or more later.
+pub const LOCK_ASKED_SECS: f64 = 0.5;
 
 /// A movement.
 #[derive(Debug, Clone, PartialEq)]
@@ -231,6 +234,10 @@ pub struct Nav {
     travel_out: Vec<TravelRequest>,
     /// The plugin the run lock is on for, when the host set it: only this is let go.
     run_owner: Option<String>,
+    /// The run lock last asked of the client, and when, until the client shows it.
+    lock_asked: Option<(bool, f64)>,
+    /// The run lock the host wants and the client does not show yet.
+    lock_wanted: Option<bool>,
     /// The run lock a plugin asked for directly (`nav.autorun`), applied at the next step.
     asked_run: Option<(String, bool)>,
     /// A let-go of the run lock the host set, due at the next step.
@@ -732,15 +739,54 @@ impl Nav {
     /// Set the run lock on for `plugin`, or let go of it when the host set it.
     fn run(&mut self, frame: &mut HookFrame<'_>, plugin: &str, on: bool) {
         if on {
-            if !frame.places.autorun() {
-                frame.nav(NavRequest::Autorun(true));
-            }
+            self.set_lock(frame, true);
             self.run_owner = Some(plugin.to_owned());
         } else if self.run_owner.as_deref() == Some(plugin) {
-            if frame.places.autorun() {
-                frame.nav(NavRequest::Autorun(false));
-            }
+            self.set_lock(frame, false);
             self.run_owner = None;
+        }
+    }
+
+    /// The change of the run lock asked of the client that it has yet to show.
+    fn lock_asked(&mut self, frame: &HookFrame<'_>) -> Option<bool> {
+        let shown = frame.places.autorun();
+        match self.lock_asked {
+            Some((asked, at)) if asked != shown && frame.local_time - at < LOCK_ASKED_SECS => {
+                Some(asked)
+            }
+            _ => {
+                self.lock_asked = None;
+                None
+            }
+        }
+    }
+
+    /// Whether the run lock is on, or has been asked to be and the client has yet to show it.
+    fn lock(&mut self, frame: &HookFrame<'_>) -> bool {
+        self.lock_asked(frame)
+            .unwrap_or_else(|| frame.places.autorun())
+    }
+
+    /// Have the run lock on or off.
+    fn set_lock(&mut self, frame: &mut HookFrame<'_>, on: bool) {
+        self.lock_wanted = Some(on);
+        self.ask_lock(frame);
+    }
+
+    /// Ask the client for the run lock wanted, once it shows any change asked before: it turns
+    /// the lock over at an ask for the other state than it shows, so an ask made while a change
+    /// is on its way would be lost, or undo it.
+    fn ask_lock(&mut self, frame: &mut HookFrame<'_>) {
+        if self.lock_asked(frame).is_some() {
+            return;
+        }
+        match self.lock_wanted {
+            Some(on) if on != frame.places.autorun() => {
+                frame.nav(NavRequest::Autorun(on));
+                self.lock_asked = Some((on, frame.local_time));
+            }
+            Some(_) => self.lock_wanted = None,
+            None => {}
         }
     }
 
@@ -770,6 +816,8 @@ impl Nav {
             // whatever it held let go.
             self.player_moved = Some(now);
             self.run_owner = None;
+            self.lock_asked = None;
+            self.lock_wanted = None;
             self.release = false;
             self.asked_run = None;
             Self::let_go_of(frame, &mut self.held);
@@ -778,11 +826,12 @@ impl Nav {
                 .take()
                 .map(|r| settled(&r, Err("interrupted".into())));
         }
+        self.ask_lock(frame);
         if let Some((plugin, on)) = self.asked_run.take() {
             self.run(frame, &plugin, on);
         }
-        if std::mem::take(&mut self.release) && self.run_owner.is_none() && frame.places.autorun() {
-            frame.nav(NavRequest::Autorun(false));
+        if std::mem::take(&mut self.release) && self.run_owner.is_none() && self.lock(frame) {
+            self.set_lock(frame, false);
             stopping = true;
         }
         if let Some(mut c) = self.chain.take() {
@@ -1194,7 +1243,7 @@ impl Nav {
         let b = places::bearing(me, at);
         let off = places::turn(places::heading(me), b).abs();
         let plugin = r.plugin.clone();
-        let running = self.run_owner.as_deref() == Some(plugin.as_str()) && frame.places.autorun();
+        let running = self.run_owner.as_deref() == Some(plugin.as_str()) && self.lock(frame);
         // How near it passes, running on as it faces.
         let passes =
             places::ground_distance(me, at) * dereth_primitives::num::math::sin(off.to_radians());

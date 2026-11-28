@@ -1,7 +1,7 @@
 //! A follow behind a scripted leader, on a scripted body, at a fixed frame clock: the leader runs
 //! a course at a set pace and its place reaches the follower in updates a fifth of a second
-//! apart; the body runs and walks by the run lock and the walk key, turns with the turn keys at a
-//! set rate, and takes a heading at once.
+//! apart (or as far apart as a test sets); the body runs and walks by the run lock and the walk
+//! key, turns with the turn keys at a set rate, and takes a heading at once.
 
 use std::collections::BTreeSet;
 
@@ -155,14 +155,26 @@ struct Scene {
     run_speed: f64,
     walk_speed: f64,
     turn_rate: f64,
-    /// The leader's place as the follower's client last heard it.
+    /// The leader's place as the follower's client last heard it, and the seconds between the
+    /// updates of it.
     leader: Position,
+    every: f64,
+    /// Seconds over which the leader slows evenly to a stop at the course's end, rather than
+    /// stopping dead.
+    slowing: f64,
+    /// Metres of the course's end the follower's client does not show the leader at until this
+    /// many seconds after it stops (its place, corrected late).
+    held_back: (f64, f64),
     /// Walls, which stop the body and cut the line of sight; and whether lines of sight are
     /// known at all.
     walls: Vec<((f64, f64), (f64, f64))>,
     sight_known: bool,
     /// Times the body ran into a wall.
     blocked: u32,
+    /// Frames the client takes to turn the run lock over when asked, as its own control does,
+    /// and the turns asked and not yet made: frames left for each.
+    lock_lag: u32,
+    lock_turns: Vec<u32>,
 }
 
 impl Places for Scene {
@@ -196,9 +208,14 @@ impl Scene {
             walk_speed: 3.1,
             turn_rate: 135.0,
             leader: place(leader.0, leader.1, 0.0),
+            every: 0.2,
+            slowing: 0.0,
+            held_back: (0.0, 0.0),
             walls: Vec::new(),
             sight_known: true,
             blocked: 0,
+            lock_lag: 0,
+            lock_turns: Vec::new(),
         }
     }
 
@@ -242,6 +259,26 @@ impl Scene {
         self.me = place(nx, ny, h.rem_euclid(360.0));
     }
 
+    /// Turn the run lock over for each turn asked that is due.
+    fn turn_lock(&mut self, log: &mut Log, now: f64) {
+        let due = self.lock_turns.iter().filter(|&&f| f == 0).count();
+        self.lock_turns.retain(|&f| f > 0);
+        for _ in 0..due {
+            if self.autorun {
+                log.stops.push(now);
+            }
+            self.autorun = !self.autorun;
+        }
+    }
+
+    /// A frame gone by for the turns of the run lock asked.
+    fn lock_frame(&mut self, log: &mut Log, now: f64) {
+        for f in &mut self.lock_turns {
+            *f = f.saturating_sub(1);
+        }
+        self.turn_lock(log, now);
+    }
+
     /// What the follow asked of the body this frame.
     fn apply(&mut self, nav: &[NavRequest], log: &mut Log, now: f64) {
         for r in nav {
@@ -255,10 +292,12 @@ impl Scene {
                     self.me = place(x, y, f64::from(h));
                 }
                 NavRequest::Autorun(on) => {
-                    if self.autorun && !on {
-                        log.stops.push(now);
+                    // The client turns its run lock over when asked for the other state than
+                    // it shows, a few frames later.
+                    if self.autorun != on {
+                        self.lock_turns.push(self.lock_lag);
                     }
-                    self.autorun = on;
+                    self.turn_lock(log, now);
                 }
                 NavRequest::Hold(key, down) => {
                     if down {
@@ -288,6 +327,8 @@ struct Log {
     /// Per frame: the time, the gap to the leader's true place, whether the leader was moving,
     /// and whether the body ran.
     frames: Vec<(f64, f64, bool, bool)>,
+    /// Per frame: where the body was, metres east and north.
+    at: Vec<(f64, f64)>,
 }
 
 impl Log {
@@ -312,8 +353,8 @@ impl Log {
 }
 
 /// Follow `course`, run from `start` seconds at `pace` metres a second, within `range`, for
-/// `secs` seconds at `fps` frames a second: the leader's place reaches the follower every fifth
-/// of a second.
+/// `secs` seconds at `fps` frames a second: the leader's place reaches the follower every
+/// [`Scene::every`] seconds.
 fn follow(
     scene: &mut Scene,
     course: &Course,
@@ -342,15 +383,42 @@ fn follow(
             now
         )
         .is_none());
-    let along = |t: f64| ((t - start).max(0.0) * pace).min(course.length());
+    let (length, slowing) = (course.length(), scene.slowing);
+    // At the pace until the slowing down, then slower evenly to a stop at the end.
+    let cruise = (length - pace * slowing / 2.0) / pace;
+    let along = |t: f64| {
+        let t = (t - start).max(0.0);
+        if t <= cruise || slowing <= 0.0 {
+            (t * pace).min(length)
+        } else {
+            let into = (t - cruise).min(slowing);
+            (cruise * pace + pace * into - pace * into * into / (2.0 * slowing)).min(length)
+        }
+    };
+    let stopped = start + cruise + slowing;
+    let (held, held_for) = scene.held_back;
     while now < secs {
         now += dt;
+        scene.lock_frame(&mut log, now);
         scene.carry(dt);
         let s = along(now);
         let ((lx, ly), lh) = course.at(s);
         let moving = now > start && s < course.length();
-        if now - heard >= 0.2 {
-            scene.leader = place(lx, ly, lh);
+        if now - heard >= scene.every - 1e-9 {
+            // Put right over two frames.
+            let short = if now < stopped + held_for {
+                held
+            } else if now < stopped + held_for + 1.5 * dt {
+                held / 3.0
+            } else {
+                0.0
+            };
+            scene.leader = if s > length - short {
+                let ((hx, hy), hh) = course.at(length - short);
+                place(hx, hy, hh)
+            } else {
+                place(lx, ly, lh)
+            };
             heard = now;
         }
         let truth = place(lx, ly, lh);
@@ -366,6 +434,7 @@ fn follow(
             moving,
             scene.autorun,
         ));
+        log.at.push(xy(&scene.me));
     }
     log
 }
@@ -488,4 +557,186 @@ fn a_follower_goes_round_the_corner_its_leader_turned_behind_a_wall() {
         end <= 4.0,
         "it reaches the leader behind the wall: {end:.1} m"
     );
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_follower_stops_behind_a_leader_that_stops_dead_and_never_passes_it() {
+    // Heard of only every so often, a leader that stops dead is known to have stopped only once
+    // an update of its place is late; meanwhile the follower closes to no nearer than half its
+    // range of 3 m, less a little for its own stopping.
+    const LEAST: f64 = 1.0;
+    for (every, fps) in [(0.2, 30.0), (0.2, 10.0), (0.5, 30.0), (1.0, 30.0)] {
+        // Courses of a few lengths, so the stop falls at different points between updates.
+        for length in [50.0, 50.4, 50.8, 51.2, 51.6] {
+            let mut scene = Scene::new((0.0, -8.0, 0.0), (0.0, 0.0));
+            scene.every = every;
+            scene.lock_lag = 1;
+            let course = Course::legs((0.0, 0.0), 0.0, &[(0.0, length)]);
+            let stop = 0.5 + course.length() / 8.5;
+            let log = follow(&mut scene, &course, 0.5, 8.5, 3.0, stop + 5.0, fps);
+            let (end, _) = course.at(course.length());
+            let case = format!("updates {every} s apart at {fps} fps, {length} m");
+            let (closest, _) = log.gap(stop, stop + 5.0);
+            assert!(closest >= LEAST, "{case}: closest {closest:.2} m");
+            for (f, &(x, y)) in log.frames.iter().zip(&log.at).filter(|(f, _)| f.0 >= stop) {
+                assert!(
+                    y < end.1 - LEAST && x.abs() <= 0.5,
+                    "{case}: at {:.2} s it is at ({x:.2}, {y:.2}), not behind the leader on its \
+                     trail to ({:.1}, {:.1})",
+                    f.0,
+                    end.0,
+                    end.1
+                );
+            }
+            assert!(
+                log.frames
+                    .iter()
+                    .filter(|f| f.0 >= stop + 3.0)
+                    .all(|f| !f.3),
+                "{case}: it stands once the leader stands"
+            );
+        }
+    }
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_follower_stops_behind_a_leader_whose_stop_is_seen_short_and_corrected_late() {
+    // As a client sees another character stop: its place every frame, slowing over a few frames
+    // to a stop short of where it stopped, then put right a moment later over a couple of
+    // frames; and the client's run lock turning over two frames after it is asked.
+    const LEAST: f64 = 2.0;
+    for fps in [60.0, 30.0] {
+        for (held, held_for) in [(0.8, 0.6), (0.4, 0.5), (0.0, 0.0)] {
+            let mut scene = Scene::new((0.0, -8.0, 0.0), (0.0, 0.0));
+            scene.every = 0.0;
+            scene.lock_lag = 2;
+            scene.slowing = 0.4;
+            scene.held_back = (held, held_for);
+            let course = Course::legs((0.0, 0.0), 0.0, &[(0.0, 50.0)]);
+            let stop = 0.5 + course.length() / 8.5 + 0.2;
+            let log = follow(&mut scene, &course, 0.5, 8.5, 3.0, stop + 5.0, fps);
+            let case = format!("at {fps} fps, the stop seen {held} m short for {held_for} s");
+            let (end, _) = course.at(course.length());
+            let (closest, _) = log.gap(stop - 0.4, stop + 5.0);
+            let (_, last) = log.gap(stop + 4.0, stop + 5.0);
+            let furthest = log
+                .frames
+                .iter()
+                .zip(&log.at)
+                .filter(|(f, _)| f.0 >= stop - 0.4)
+                .map(|(_, a)| a.1)
+                .fold(f64::MIN, f64::max);
+            assert!(
+                closest >= LEAST && furthest < end.1 - LEAST,
+                "{case}: it stops short of the leader, closest {closest:.2} m, at most \
+                 {furthest:.2} m along to its {:.2}",
+                end.1
+            );
+            assert!(
+                last <= 4.0
+                    && log
+                        .frames
+                        .iter()
+                        .filter(|f| f.0 >= stop + 3.0)
+                        .all(|f| !f.3),
+                "{case}: it stands within reach of the leader, {last:.2} m"
+            );
+            assert!(
+                log.stops_while_moving(1.0)
+                    .iter()
+                    .all(|&t| t >= stop - scene.slowing),
+                "{case}: it stops only once the leader slows: stops at {:?}",
+                log.stops
+            );
+        }
+    }
+}
+
+/// One frame of a chase at 30 frames a second: the follower at `me` after the leader last seen
+/// at `seen`, within 3 m, with the line between clear.
+fn chase_frame(chase: &mut crate::chase::Chase, frame: u32, me: (f64, f64), seen: (f64, f64)) {
+    let now = f64::from(frame) / 30.0;
+    chase.step(
+        &place(me.0, me.1, 0.0),
+        place(seen.0, seen.1, 0.0),
+        3.0,
+        now,
+        |_, _| Some(true),
+    );
+}
+
+/// The leader's place, heard every sixth frame, running north at 8.5 m/s from the start until
+/// frame `stop` (an update frame), then standing `short` metres on: it stopped early in the
+/// update.
+fn heard_running(frame: u32, stop: u32, short: f64) -> (f64, f64) {
+    let heard = frame - frame % 6;
+    if heard < stop {
+        (0.0, 8.5 * f64::from(heard) / 30.0)
+    } else {
+        (0.0, 8.5 * f64::from(stop - 6) / 30.0 + short)
+    }
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_leader_seen_to_slow_sharply_is_taken_to_stand_where_last_seen_at_once() {
+    // Stopped a moment into an update: the update that shows it is a short step.
+    let stop = 60;
+    let (_, end) = heard_running(stop, stop, 0.3);
+    // Within range of where it stopped, the follower stands as soon as it is seen to have.
+    let mut near = crate::chase::Chase::default();
+    // Out of range, it heads for that place, not past it.
+    let mut far = crate::chase::Chase::default();
+    // From the update that shows the stop until the next is due.
+    for frame in 0..stop + 6 {
+        let seen = heard_running(frame, stop, 0.3);
+        chase_frame(&mut near, frame, (0.0, end - 2.5), seen);
+        chase_frame(&mut far, frame, (0.0, end - 8.0), seen);
+        if frame < stop {
+            continue;
+        }
+        assert!(near.standing(), "at frame {frame} it stands within range");
+        assert!(!far.standing());
+        let aim = far
+            .follower()
+            .and_then(|f| f.path().waypoints.last())
+            .map(|w| xy(&w.position))
+            .expect("on its way");
+        assert!(
+            aim.0.abs() < 0.05 && (aim.1 - end).abs() < 0.05,
+            "at frame {frame} it heads for where the leader was last seen, (0.00, {end:.2}), \
+             not ({:.2}, {:.2})",
+            aim.0,
+            aim.1
+        );
+    }
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_follower_standing_behind_a_stopped_leader_stays_put_when_its_place_is_put_right() {
+    // Seen every frame: running north, stopped at frame 60, then 0.6 s later put 0.8 m on and
+    // 0.1 m more the frame after.
+    let at = |frame: u32| -> (f64, f64) {
+        let y = 8.5 * f64::from(frame.min(60)) / 30.0;
+        match frame {
+            ..=77 => (0.0, y),
+            78 => (0.0, y + 0.8),
+            _ => (0.0, y + 0.9),
+        }
+    };
+    let stopped = at(60).1;
+    let mut chase = crate::chase::Chase::default();
+    for frame in 0..=120 {
+        chase_frame(&mut chase, frame, (0.0, stopped - 2.0), at(frame));
+        if frame >= 70 {
+            assert!(
+                chase.standing(),
+                "at frame {frame}, {:.1} m behind where it is seen, it stands",
+                at(frame).1 - stopped + 2.0
+            );
+        }
+    }
 }

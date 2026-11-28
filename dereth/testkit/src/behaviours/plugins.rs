@@ -887,8 +887,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "A follow turns while it runs and stops to turn only where the way turns more than \
                45 degrees; it aims where its object is going, eases off to a walk near its range \
                while the object moves away, stands only within range of an object that is not \
-               moving away, and goes round the corner the object turned when something stands \
-               between them.",
+               moving away, stops behind an object that stops without passing it, and goes round \
+               the corner the object turned when something stands between them.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-FOLLOW-PACE"),

@@ -3,7 +3,9 @@
 //!
 //! The host looks at the followed object's place every frame. From the places it changed to, and
 //! when, it reckons the object's pace, where it has got to between two updates of its place, and
-//! whether it stands. The character is steered by the journeys' follower over a route that keeps
+//! whether it stands. A stop shows at once, by a change of place much slower than the pace or one
+//! that comes late; from then the object is where it was last seen, and a change or two right
+//! after it stood (its stop put right) is not taken for it moving on. The character is steered by the journeys' follower over a route that keeps
 //! up with the object:
 //!
 //! - **While the line to it is clear,** straight at where it is going: its place a moment ahead
@@ -15,7 +17,7 @@
 //! The follower turns while it runs, and stops to turn only at a corner sharper than 45° (as a
 //! move along does). Near the range the character eases off to a walk while the object moves away,
 //! and runs again once it has fallen back a metre behind the range; it stands only within the
-//! range of an object that is not moving away, or far too close to it.
+//! range of where the object was last seen, when it is not moving away, or far too close to it.
 
 use std::collections::VecDeque;
 
@@ -58,6 +60,12 @@ pub const EASE_BAND: f64 = 1.0;
 pub const REST_BAND: f64 = 1.0;
 /// The pace, metres a second, at which an object counts as moving away.
 pub const AWAY_PACE: f64 = 0.5;
+/// The share of its pace below which the object's latest change of place counts as a stop or a
+/// sharp slowdown: from then the object is taken to be where it was last seen, and is aimed at
+/// there.
+pub const SLOW_SHARE: f64 = 0.5;
+/// Seconds an object's changes of place go on for after it stood before they show it moving on.
+pub const MOVING_SECS: f64 = 0.1;
 /// The share of the range within which the character stands whatever the object does.
 pub const TOO_CLOSE: f64 = 0.5;
 
@@ -79,6 +87,8 @@ pub struct Drive {
 pub struct Chase {
     /// The object's places as they changed, and when, the newest last.
     changes: VecDeque<(f64, Position)>,
+    /// When it first changed place after it last stood, or when the follow first saw it.
+    set_off: f64,
     /// The steering, once it has set out.
     follower: Option<Follower>,
     /// The last place laid on the trail.
@@ -145,7 +155,13 @@ impl Chase {
                 self.changes.clear();
                 self.start_again();
             }
+            // A change after the object has stood a while is where it is now, not a pace: a
+            // stop's late correction, or the first step of setting off.
+            Some(_) if self.spell().is_some() && self.late(now) => self.changes.clear(),
             _ => {}
+        }
+        if self.changes.is_empty() {
+            self.set_off = now;
         }
         self.changes.push_back((now, at));
         while self.changes.len() > 1
@@ -180,6 +196,40 @@ impl Chase {
         }
         let (dx, dy) = ground_from(p0, p1);
         (dx / (t1 - t0), dy / (t1 - t0))
+    }
+
+    /// The object's pace over its latest change of place alone, metres a second east and north.
+    fn latest_pace(&self) -> (f64, f64) {
+        let n = self.changes.len();
+        let (Some(&(t0, ref p0)), Some(&(t1, ref p1))) = (
+            n.checked_sub(2).and_then(|i| self.changes.get(i)),
+            self.changes.back(),
+        ) else {
+            return (0.0, 0.0);
+        };
+        if t1 <= t0 {
+            return (0.0, 0.0);
+        }
+        let (dx, dy) = ground_from(p0, p1);
+        (dx / (t1 - t0), dy / (t1 - t0))
+    }
+
+    /// Whether the object has stopped or sharply slowed at `now`: its next change of place is
+    /// late, or its latest change was much slower than its pace; or its changes since it stood
+    /// have not yet gone on long enough to show it moving on (a stop's correction may come as a
+    /// change or two in a row).
+    fn stopping(&self, now: f64) -> bool {
+        if self.late(now)
+            || self
+                .changes
+                .back()
+                .is_none_or(|&(t, _)| t - self.set_off < MOVING_SECS)
+        {
+            return true;
+        }
+        let (vx, vy) = self.pace(now);
+        let (sx, sy) = self.latest_pace();
+        (sx * sx + sy * sy).sqrt() < SLOW_SHARE * (vx * vx + vy * vy).sqrt()
     }
 
     /// Whether the object's next change of place is late at `now`.
@@ -219,27 +269,33 @@ impl Chase {
             self.start_again();
         }
         self.saw(at, now);
-        let late = self.late(now);
-        let (vx, vy) = if late { (0.0, 0.0) } else { self.pace(now) };
-        let leader = if late {
+        // A stop shows at once: by a change of place much slower than the pace, or a late one.
+        // From then the object is where it was last seen, neither carried on nor aimed ahead of.
+        let stopping = self.stopping(now);
+        let (vx, vy) = if stopping { (0.0, 0.0) } else { self.pace(now) };
+        let leader = if stopping {
             at
         } else {
             self.reckoned(now).unwrap_or(at)
         };
         let d = places::ground_distance(me, &leader);
-        let (ex, ey) = ground_from(me, &leader);
-        let away = if d > 0.01 {
-            (vx * ex + vy * ey) / d
+        // Whether it stands is decided by where the object was last seen, and whether it moves
+        // away by its latest change of place.
+        let seen = places::ground_distance(me, &at);
+        let (sx, sy) = self.latest_pace();
+        let (ex, ey) = ground_from(me, &at);
+        let away = if seen > 0.01 {
+            (sx * ex + sy * ey) / seen
         } else {
             0.0
         };
-        let moving_away = away > AWAY_PACE;
+        let moving_away = !stopping && away > AWAY_PACE;
         let rest = if self.standing {
             range + REST_BAND
         } else {
             range
         };
-        if d <= TOO_CLOSE * range || (d <= rest && !moving_away) {
+        if seen <= TOO_CLOSE * range || (seen <= rest && !moving_away) {
             self.standing = true;
             self.walking = false;
             if let Some(f) = self.follower.as_mut() {

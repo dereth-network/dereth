@@ -115,12 +115,15 @@ would:
 - **It aims where the object is going.** The object's place reaches the client in updates; the
   host reckons its pace from the places it changed to, and aims a moment ahead of it (half a
   second at its pace, 6 m at most) rather than at where it was last seen. An update that comes
-  late is taken as the object stopping.
+  late, or one that moves it much less than its pace, is taken as the object stopping: from then
+  it is aimed at where it was last seen, and one or two updates in a row after it stood (its stop
+  put right) do not set the character off again.
 - **It keeps pace near the range.** While the object moves away, the character walks (holding the
   walk key) from the range out to a metre past it, and runs again beyond, so a faster character
-  settles at the object's pace without stopping. It stands only within the range of an object
-  that is not moving away (a metre past the range before it sets off again), or within half the
-  range whatever the object does.
+  settles at the object's pace without stopping. It stands only within the range of where the
+  object was last seen, when it is not moving away (a metre past the range before it sets off
+  again), or within half the range whatever the object does; so it stops behind an object that
+  stops, and does not run on past it.
 - **It goes round the corner the object turned.** While the line to the object is clear
   (`nav.sight`), it heads straight for it. While something stands between, it follows the
   places the object went through, a step of 2 m apart, from the last place it saw the object at,
