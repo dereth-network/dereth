@@ -534,6 +534,10 @@ impl WorldDatabaseBase {
     pub fn get_world_keys(&self) -> Option<empyrean_common::world_keys::WorldKeys> {
         self.get(TableId::WORLD_KEYS, 1)
     }
+    /// Not ACE (V568): when the world's calendar starts, when its pack says.
+    pub fn get_world_calendar(&self) -> Option<empyrean_common::calendar::WorldCalendar> {
+        self.get(TableId::CALENDAR, 1)
+    }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {
         self.get(TableId::LOOT_POLICY, 1)

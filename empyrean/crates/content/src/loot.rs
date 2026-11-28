@@ -784,6 +784,22 @@ impl Codec for empyrean_common::world_rules::WorldRules {
     }
 }
 
+/// Not ACE: the world's calendar is a JSON record, as its rules are.
+impl Codec for empyrean_common::calendar::WorldCalendar {
+    fn put(&self, w: &mut Vec<u8>) {
+        serde_json::to_string(self)
+            .expect("calendar serializes")
+            .put(w);
+    }
+    fn get(c: &mut Cursor<'_>) -> Result<Self, PackError> {
+        let n = c.u32()? as usize;
+        let v: Self = serde_json::from_slice(c.bytes(n)?)
+            .map_err(|e| PackError::InvalidCalendar(e.to_string()))?;
+        v.check().map_err(PackError::InvalidCalendar)?;
+        Ok(v)
+    }
+}
+
 /// Not ACE: the world's keys are a JSON record, as its rules are.
 impl Codec for empyrean_common::world_keys::WorldKeys {
     fn put(&self, w: &mut Vec<u8>) {

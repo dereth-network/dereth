@@ -170,9 +170,10 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 
 /// A world's release: every layer folded and checked once, the packs of the written layers whose
 /// worlds aren't packed already written into `out`, and the manifest. `open` reads the world's
-/// layers afresh (once for the fold, then once for each pack); `key` is the world's own name (its
-/// `world.toml`'s `key`), `release` the release's tag, and `previous` the manifest of the release
-/// before.
+/// layers afresh (once for the fold, then once for each pack); `calendar_at` is when the world's
+/// calendar starts, for a layer played in an era ([`super::calendar_of`]); `key` is the world's own
+/// name (its `world.toml`'s `key`), `release` the release's tag, and `previous` the manifest of the
+/// release before.
 ///
 /// # Errors
 /// A world that doesn't read, any error a check finds, a manifest of another world, a layer whose
@@ -180,6 +181,9 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 pub fn release(
     open: &dyn Fn() -> Result<empyrean_world_db::layers::Folding, String>,
     keys_at: &dyn Fn(&str) -> Result<Option<empyrean_common::world_keys::WorldKeys>, String>,
+    calendar_at: &dyn Fn(
+        empyrean_common::era::EraId,
+    ) -> Result<Option<empyrean_common::calendar::WorldCalendar>, String>,
     key: &str,
     release: &str,
     previous: Option<&Manifest>,
@@ -261,7 +265,16 @@ pub fn release(
                 hex(&dataset)
             ));
         }
-        let p = pack_layer(&c, dataset, keys[n].as_ref(), &ids[n], release, out)?;
+        let calendar = calendar_at(c.era)?;
+        let p = pack_layer(
+            &c,
+            dataset,
+            keys[n].as_ref(),
+            calendar.as_ref(),
+            &ids[n],
+            release,
+            out,
+        )?;
         packed.insert(id.clone(), p);
     }
     let mut layers = Vec::with_capacity(ids.len());
@@ -342,12 +355,13 @@ fn pack_layer(
     c: &empyrean_content::WorldContent,
     dataset: [u8; 16],
     keys: Option<&empyrean_common::world_keys::WorldKeys>,
+    calendar: Option<&empyrean_common::calendar::WorldCalendar>,
     layer: &str,
     release: &str,
     out: &Path,
 ) -> Result<PackRef, String> {
     let (bytes, _) = c
-        .to_pack_keyed(dataset, keys)
+        .to_pack_keyed(dataset, keys, calendar)
         .map_err(|e| format!("{layer}: {e}"))?;
     let asset = format!("{layer}.pack");
     write(out, &asset, &bytes)?;
@@ -448,9 +462,11 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let key = key_of(&world)?;
     let open = || super::open(&world, dumps.as_deref(), &dats);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
+    let calendar_at = |era| super::calendar_of(&world, era);
     let m = release(
         &open,
         &keys_at,
+        &calendar_at,
         &key,
         &format!("v{version}"),
         previous.as_ref(),

@@ -37,10 +37,11 @@
 //!
 //! `build` folds the world up to `--layer` (the last, when left out), checks the layers up to it as
 //! `check` does and refuses on any error, numbers it by rule and writes its pack, the same bytes
-//! for the same rows; `--sql` also writes `world.sql` and `empyrean.sql`
-//! into the folder ([`crate::world_sql`]). Loaded into an empty database, in that order, they are
-//! the world; `empyrean-import --sql <an empty file> --patches world.sql --patches empyrean.sql`
-//! builds the same pack from them.
+//! for the same rows. A world whose era's calendar starts at its launch carries when it starts in
+//! its pack ([`calendar_of`]), so a server serving it needs no `[era] launched_at`. `--sql` also
+//! writes `world.sql` and `empyrean.sql` into the folder ([`crate::world_sql`]). Loaded into an
+//! empty database, in that order, they are the world; `empyrean-import --sql <an empty file>
+//! --patches world.sql --patches empyrean.sql` builds the same pack from them.
 //!
 //! `release` makes a release of the world: the packs of its written layers and a manifest of every
 //! layer ([`release`]).
@@ -52,6 +53,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use empyrean_common::calendar::WorldCalendar;
+use empyrean_common::era::{EraExt as _, EraId};
 use empyrean_common::world_keys::WorldKeys;
 use empyrean_content::pack::Pack;
 use empyrean_content::WorldContent;
@@ -97,22 +100,42 @@ pub fn open(world: &Path, dumps: Option<&Path>, dats: &[PathBuf]) -> Result<Fold
     Ok(f.with_dats(Dats::scan(dats)?))
 }
 
-/// The world's pack with no keys.
+/// The world's pack with no keys and no calendar.
 #[cfg(test)]
 pub fn pack_of(c: &WorldContent) -> Result<Vec<u8>, String> {
-    pack_keyed(c, None)
+    pack_keyed(c, None, None)
 }
 
 /// The world's pack, its dataset id from its rows, carrying `keys`, the keys its newest checkpoint
-/// gives its dump's placements (none when it re-keys none).
+/// gives its dump's placements (none when it re-keys none), and `calendar`, when its calendar
+/// starts ([`calendar_of`]).
 ///
 /// # Errors
 /// Content the pack refuses.
-pub fn pack_keyed(c: &WorldContent, keys: Option<&WorldKeys>) -> Result<Vec<u8>, String> {
+pub fn pack_keyed(
+    c: &WorldContent,
+    keys: Option<&WorldKeys>,
+    calendar: Option<&WorldCalendar>,
+) -> Result<Vec<u8>, String> {
     let files = empyrean_world_db::write(c, default_stamp())?;
-    c.to_pack_keyed(dataset_of(&files), keys)
+    c.to_pack_keyed(dataset_of(&files), keys, calendar)
         .map(|(bytes, _)| bytes)
         .map_err(|e| e.to_string())
+}
+
+/// When the world `world` (its `world.toml`) starts its calendar, for a layer played in `era`:
+/// what its world file says ([`WorldCalendar::of_world_file`]: its `[calendar] starts_at`, else
+/// the first moment of the month its base opens) when `era`'s calendar starts at the world's
+/// launch; `None` for another era, or a world file that names no start.
+///
+/// # Errors
+/// A world file that doesn't read, or a start that is not a moment in UTC.
+pub fn calendar_of(world: &Path, era: EraId) -> Result<Option<WorldCalendar>, String> {
+    if !era.rules().calendar.needs_launch() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(world).map_err(|e| format!("{}: {e}", world.display()))?;
+    WorldCalendar::of_world_file(&text).map_err(|e| format!("{}: {e}", world.display()))
 }
 
 /// One thing the check says of a layer: how bad, the item it is of and where it is written, when
@@ -332,7 +355,8 @@ fn run_build(args: &[String]) -> Result<bool, String> {
             .ok_or_else(|| format!("{}: no layers", world.display()))?,
     };
     let keys = cutover::keys_at(&world, &at)?.and_then(|(_, k)| k);
-    let bytes = pack_keyed(&c, keys.as_ref())?;
+    let calendar = calendar_of(&world, c.era)?;
+    let bytes = pack_keyed(&c, keys.as_ref(), calendar.as_ref())?;
     std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     let p = Pack::from_bytes(bytes).map_err(|e| e.to_string())?;
     let hash: String = p

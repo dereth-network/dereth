@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Fetching New Dereth's world gets its newest written patch, not the empty base.
+- Fixed New Dereth worlds not starting unless published.
 
 ## 0.3.19 (2026-11-28)
 - New era: New Dereth, on AC2's land from Leafcull 1, 498 P.Y.

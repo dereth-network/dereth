@@ -98,4 +98,8 @@ tables! {
     /// (`empyrean_common::world_keys`), singleton key 1; declared only by a world whose checkpoint
     /// re-keys some.
     WORLD_KEYS = 23, "world_keys";
+    /// When the world's calendar starts (`empyrean_common::calendar::WorldCalendar`), singleton
+    /// key 1; declared only by a world whose era's calendar starts at its launch and that says
+    /// when.
+    CALENDAR = 24, "calendar";
 }

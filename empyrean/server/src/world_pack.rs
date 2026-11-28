@@ -371,6 +371,20 @@ pub fn world_era(
     era.rules_over(content.get_world_rules().as_deref())
 }
 
+/// Not ACE (V568): the world's launch, for an era whose calendar starts at it: the operator's
+/// `[era] launched_at`, else the calendar start the world's pack carries
+/// ([`empyrean_common::calendar::WorldCalendar`]); `None` for an era whose calendar does not.
+///
+/// # Errors
+/// An era whose calendar starts at the world's launch with neither, said with what to add and
+/// where, or a start that is not a moment in UTC.
+pub fn world_launch(
+    era: &empyrean_common::era::EraConfiguration,
+    content: &dyn WorldDatabase,
+) -> Result<Option<empyrean_common::dotnet::datetime::DotNetDateTime>, String> {
+    era.launch(content.get_world_calendar().as_deref())
+}
+
 /// Not ACE: the shard at `shard` checked against the keys the world's newest checkpoint gives its
 /// dump's placements, when the world's pack carries them
 /// ([`empyrean_store::saved_placements::take_world_keys`]). A shard with a saved house, hook,

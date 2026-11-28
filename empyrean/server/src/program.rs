@@ -33,6 +33,7 @@ use std::time::Duration;
 use empyrean_common::clock::{Clock, ClockSnapshot, SystemClock};
 use empyrean_common::config_manager::{ConfigError, ConfigManager};
 use empyrean_common::config_paths::PathBase;
+use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_common::master_configuration::MasterConfiguration;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::WorldDatabase;
@@ -176,11 +177,6 @@ pub fn main(options: &Options) -> ExitCode {
     };
     apply_log_level(&config.server.log_level);
     log_paths(&config, &paths);
-    // Not ACE (V568): an era whose calendar starts at the world's launch is told when that was.
-    if let Err(why) = config.era.launch() {
-        log::error!("{why}");
-        return ExitCode::FAILURE;
-    }
     if config.era.profile == empyrean_common::era::EraId::Launch {
         log::warn!("A Launch world's rules and content are still being checked against 1999, and characters do not move between eras");
     }
@@ -363,6 +359,26 @@ pub fn main(options: &Options) -> ExitCode {
         log::error!("{message}");
         return ExitCode::FAILURE;
     }
+    // Not ACE (V568): an era whose calendar starts at the world's launch is told when that was: by
+    // the operator's `[era] launched_at`, else by the world's pack.
+    let launched_at = match world_pack::world_launch(&config.era, &*content) {
+        Ok(at) => at,
+        Err(why) => {
+            log::error!("{why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(at) = launched_at {
+        log::info!(
+            "The world's calendar starts at {}{}",
+            at.format("u"),
+            if config.era.launched_at.is_some() {
+                ", as empyrean.toml says"
+            } else {
+                ", as the world's pack says"
+            }
+        );
+    }
     // DatabaseManager.Shard and .Authentication: shard.db and auth.db (database.shard_db_path,
     // database.auth_db_path).
     let opened = database_manager::open_databases(
@@ -410,7 +426,7 @@ pub fn main(options: &Options) -> ExitCode {
         match std::thread::Builder::new()
             .name("World Manager".to_owned())
             .spawn(move || {
-                let mut world = new_world(&*clock, dats, content, &config, era);
+                let mut world = new_world(&*clock, dats, content, &config, era, launched_at);
                 world.dungeons_by_cells = rules.dungeons_by_cells;
                 let shutdown_initiated = world_thread_main(world, &*clock, &startup_rx);
                 loop_ended.store(true, Ordering::SeqCst);
@@ -1020,19 +1036,19 @@ fn open_dats(config: &MasterConfiguration, paths: &PathBase) -> Result<Arc<DatMa
     DatManager::initialize(Arc::new(source)).map_err(|e| e.to_string())
 }
 
-/// The world, its `Timers` started now, its world database `content`, its rules `era` (its
-/// era's, the pack's over them and the operator's keys over those), and its transport configured
-/// from `Config.Server.Network`.
+/// The world, its `Timers` started now (from its launch `launched_at`, for an era whose calendar
+/// starts at it), its world database `content`, its rules `era` (its era's, the pack's over them
+/// and the operator's keys over those), and its transport configured from `Config.Server.Network`.
 fn new_world(
     clock: &dyn Clock,
     dats: Arc<DatManager>,
     content: Arc<dyn WorldDatabase>,
     config: &MasterConfiguration,
     era: &'static empyrean_common::era::EraRules,
+    launched_at: Option<DotNetDateTime>,
 ) -> World {
-    // DIVERGE: V568 each era's calendar, checked at start (`EraConfiguration::launch`).
+    // DIVERGE: V568 each era's calendar, its launch checked at start (`world_pack::world_launch`).
     let calendar = era.calendar;
-    let launched_at = config.era.launch().ok().flatten();
     let timers = TimersState::for_era(clock, calendar, launched_at)
         .unwrap_or_else(|_| TimersState::new(clock));
     let now = ClockSnapshot::take(clock, timers.portal_year_ticks);

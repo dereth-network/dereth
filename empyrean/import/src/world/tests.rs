@@ -1585,7 +1585,15 @@ fn released(
 ) -> Result<super::release::Manifest, String> {
     let open = || super::open(path, None, &[]);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(path, layer)?.and_then(|(_, k)| k));
-    super::release::release(&open, &keys_at, "test-world", release, previous, out)
+    super::release::release(
+        &open,
+        &keys_at,
+        &|_| Ok(None),
+        "test-world",
+        release,
+        previous,
+        out,
+    )
 }
 
 fn file_names(dir: &Path) -> Vec<String> {
@@ -2123,8 +2131,16 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
     }
     let dir = Scratch::new("eras");
     let open = || Ok(folding.clone());
-    let m = super::release::release(&open, &|_| Ok(None), "test-world", "v0.1.0", None, &dir.0)
-        .expect("released");
+    let m = super::release::release(
+        &open,
+        &|_| Ok(None),
+        &|_| Ok(None),
+        "test-world",
+        "v0.1.0",
+        None,
+        &dir.0,
+    )
+    .expect("released");
     assert_eq!(
         m.layers.iter().map(|l| l.era.as_str()).collect::<Vec<_>>(),
         ["launch", "infiltration", "infiltration", "eor"]
@@ -2348,8 +2364,16 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
     let open = || super::open(&path, None, &[]);
     let out = dir.0.join("refused");
     let only_darkness = |l: &str| Ok(keys.clone().filter(|_| l == "2000-03-darkness"));
-    let e = super::release::release(&open, &only_darkness, "test-world", "v0.1.0", None, &out)
-        .expect_err("refused");
+    let e = super::release::release(
+        &open,
+        &only_darkness,
+        &|_| Ok(None),
+        "test-world",
+        "v0.1.0",
+        None,
+        &out,
+    )
+    .expect_err("refused");
     assert!(
         e.starts_with("2000-02-shadows and 2000-03-darkness have one world")
             && e.contains("(none against 2000-02-shadows's)"),
@@ -2358,8 +2382,16 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
     assert!(!file_names(&out).iter().any(|f| f.ends_with(".pack")));
     let out = dir.0.join("released");
     let from_shadows = |l: &str| Ok(keys.clone().filter(|_| l != "base"));
-    let m = super::release::release(&open, &from_shadows, "test-world", "v0.1.0", None, &out)
-        .expect("released");
+    let m = super::release::release(
+        &open,
+        &from_shadows,
+        &|_| Ok(None),
+        "test-world",
+        "v0.1.0",
+        None,
+        &out,
+    )
+    .expect("released");
     let pack = m.layers[1].pack.as_ref().expect("a pack");
     assert_eq!(m.layers[2].pack.as_ref(), Some(pack));
     let p = Pack::open(&out.join(&pack.asset)).expect("reads");
@@ -2490,4 +2522,70 @@ fn a_worlds_rules_are_carried_in_its_pack_and_through_its_sql() {
         found.len() == 1 && found[0].contains("max_level"),
         "{found:?}"
     );
+}
+
+/// A New Dereth world's pack carries when its calendar starts, as its world file says: its
+/// `[calendar] starts_at`, else the first moment of the month its base opens; neither changes the
+/// world's dataset id. A world of an era on ACE's calendar carries none, and a start that is not a
+/// moment in UTC refuses the build.
+#[test]
+fn a_new_dereth_worlds_pack_carries_when_its_calendar_starts() {
+    use empyrean_common::calendar::WorldCalendar;
+    use empyrean_common::era::EraId;
+    use empyrean_content::pack::TableId;
+    let dir = Scratch::new("calendar-pack");
+    let built = |name: &str, era: EraId, calendar: &str| {
+        let world_dir = dir.0.join(name);
+        let mut c = sample();
+        c.era = era;
+        let path = world(&world_dir, &c, &[]);
+        let mut text = std::fs::read_to_string(&path).expect("world.toml");
+        text.push_str(calendar);
+        std::fs::write(&path, text).expect("world.toml");
+        let out = world_dir.join("world.pack");
+        let args: Vec<String> = ["--world", path.to_str().expect("utf-8"), "--out"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .chain(std::iter::once(out.to_string_lossy().into_owned()))
+            .collect();
+        super::run_build(&args).map(|_| Pack::open(&out).expect("reads"))
+    };
+    let start = |p: &Pack| {
+        p.get::<WorldCalendar>(TableId::CALENDAR, 1)
+            .expect("reads")
+            .map(|c| c.starts_at)
+    };
+    let launched = built(
+        "launched",
+        EraId::NewDereth,
+        "[base]\nmonth = \"2026-12\"\n[calendar]\nstarts_at = \"2026-12-05T18:00:00Z\"\n",
+    )
+    .expect("builds");
+    assert_eq!(start(&launched).as_deref(), Some("2026-12-05T18:00:00Z"));
+    let opening = built(
+        "opening",
+        EraId::NewDereth,
+        "[base]\nmonth = \"2026-12\"\n[calendar]\nstarts_at = \"\"\n",
+    )
+    .expect("builds");
+    assert_eq!(start(&opening).as_deref(), Some("2026-12-01T00:00:00Z"));
+    assert_eq!(launched.header().dataset_id, opening.header().dataset_id);
+    let none = built("none", EraId::NewDereth, "").expect("builds");
+    assert_eq!(none.count(TableId::CALENDAR), 0);
+    assert_eq!(launched.header().dataset_id, none.header().dataset_id);
+    // ACE's calendar takes no start, whatever the world file says.
+    let eor = built(
+        "eor",
+        EraId::Eor,
+        "[calendar]\nstarts_at = \"2026-12-05T18:00:00Z\"\n",
+    )
+    .expect("builds");
+    assert_eq!(eor.count(TableId::CALENDAR), 0);
+    let refused = built(
+        "refused",
+        EraId::NewDereth,
+        "[calendar]\nstarts_at = \"soon\"\n",
+    )
+    .unwrap_err();
+    assert!(refused.contains("is not a moment in UTC"), "{refused}");
 }

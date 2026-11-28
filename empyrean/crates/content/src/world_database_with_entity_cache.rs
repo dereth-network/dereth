@@ -525,6 +525,10 @@ impl WorldDatabaseWithEntityCache {
     pub fn get_world_keys(&self) -> Option<Arc<empyrean_common::world_keys::WorldKeys>> {
         self.base.get_world_keys().map(Arc::new)
     }
+    /// Not ACE (V568): when the world's calendar starts, when its pack says.
+    pub fn get_world_calendar(&self) -> Option<Arc<empyrean_common::calendar::WorldCalendar>> {
+        self.base.get_world_calendar().map(Arc::new)
+    }
     pub fn get_source_loot_policy(&self) -> Option<Arc<SourceLootPolicy>> {
         let over = self
             .base

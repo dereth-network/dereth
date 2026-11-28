@@ -713,7 +713,8 @@ pub struct EraConfiguration {
     #[serde(rename = "MaxCharactersPerAccount")]
     pub max_characters_per_account: Option<u32>,
     /// The moment the world launched, in UTC (`2026-12-01T00:00:00Z`), for an era whose calendar
-    /// starts at its launch ([`Calendar::FromLaunch`]).
+    /// starts at its launch ([`Calendar::FromLaunch`]). Left out, the start the world's pack
+    /// carries ([`calendar::WorldCalendar`]).
     #[serde(rename = "LaunchedAt")]
     pub launched_at: Option<String>,
     /// The systems the world turns on or off over its era's table: one key per system, named as
@@ -723,24 +724,34 @@ pub struct EraConfiguration {
 }
 
 impl EraConfiguration {
-    /// The world's launch, for an era whose calendar starts at it; `None` for one that does not.
+    /// The world's launch, for an era whose calendar starts at it: the operator's `launched_at`,
+    /// else the start the world's pack carries, `world`; `None` for an era whose calendar does not.
     ///
     /// # Errors
-    /// An era whose calendar starts at the world's launch without `launched_at`, or a
-    /// `launched_at` that is not a moment in UTC.
-    pub fn launch(&self) -> Result<Option<DotNetDateTime>, String> {
+    /// An era whose calendar starts at the world's launch with neither, or a start that is not a
+    /// moment in UTC.
+    pub fn launch(
+        &self,
+        world: Option<&calendar::WorldCalendar>,
+    ) -> Result<Option<DotNetDateTime>, String> {
         if !self.profile.rules().calendar.needs_launch() {
             return Ok(None);
         }
-        let text = self.launched_at.as_deref().ok_or_else(|| {
+        if let Some(text) = self.launched_at.as_deref() {
+            return calendar::parse_utc(text)
+                .map(Some)
+                .map_err(|why| format!("[era] launched_at: {why}"));
+        }
+        let world = world.ok_or_else(|| {
             format!(
-                "a {} world's calendar starts at its launch: give [era] launched_at, the moment in UTC (\"2026-12-01T00:00:00Z\")",
+                "a {} world's calendar starts at its launch, and neither its world pack nor empyrean.toml says when: build the pack from a world whose world.toml gives [calendar] starts_at, or give [era] launched_at in empyrean.toml, the moment in UTC (\"2026-12-01T00:00:00Z\")",
                 self.profile.name()
             )
         })?;
-        calendar::parse_utc(text)
+        world
+            .start()
             .map(Some)
-            .map_err(|why| format!("[era] launched_at: {why}"))
+            .map_err(|why| format!("the world pack's calendar: {why}"))
     }
 
     /// The world's rules: the profile's, with the configured systems over its table.
@@ -1019,18 +1030,22 @@ mod tests {
             profile: EraId::NewDereth,
             ..EraConfiguration::default()
         };
-        let e = c.launch().unwrap_err();
+        let e = c.launch(None).unwrap_err();
         assert!(e.contains("give [era] launched_at"), "{e}");
+        assert!(e.contains("world.toml gives [calendar] starts_at"), "{e}");
         c.launched_at = Some("2026-12-01T18:00:00Z".into());
         assert_eq!(
-            c.launch(),
+            c.launch(None),
             Ok(Some(DotNetDateTime::new_hms(2026, 12, 1, 18, 0, 0)))
         );
         c.launched_at = Some("2026-02-30".into());
-        assert!(c.launch().unwrap_err().contains("is not a moment in UTC"));
+        assert!(c
+            .launch(None)
+            .unwrap_err()
+            .contains("is not a moment in UTC"));
         // An era on ACE's calendar takes no launch, and ignores one given.
         c.profile = EraId::Eor;
-        assert_eq!(c.launch(), Ok(None));
+        assert_eq!(c.launch(None), Ok(None));
     }
 
     /// Divergence: V458

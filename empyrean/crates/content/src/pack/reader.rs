@@ -244,6 +244,17 @@ impl Pack {
                 "the keys are one record, key 1".into(),
             ));
         }
+        // Not ACE: a world's calendar is one record, key 1, that reads.
+        if result.count(TableId::CALENDAR) > 0
+            && (result.count(TableId::CALENDAR) != 1
+                || result
+                    .get::<empyrean_common::calendar::WorldCalendar>(TableId::CALENDAR, 1)?
+                    .is_none())
+        {
+            return Err(PackError::InvalidCalendar(
+                "the calendar is one record, key 1".into(),
+            ));
+        }
         if policy {
             if result.count(TableId::LOOT_POLICY) != 1
                 || result

@@ -3,7 +3,8 @@
 //! World.pack path from config else default; a pack on disk is the world DB; start-up corrections
 //! line; missing/corrupt pack boots empty; another release's pack is refused with its rebuild
 //! command; default found beside the exe; overlay opened in front and resolves beside config; a
-//! pack keyed by its world's checkpoint refuses a shard saved under the numbering it re-keys.
+//! pack keyed by its world's checkpoint refuses a shard saved under the numbering it re-keys; a
+//! New Dereth world starts at the calendar start its pack carries unless its operator says otherwise.
 //! Fixture: isolated configuration paths and synthetic server state.
 
 use std::path::{Path, PathBuf};
@@ -457,7 +458,7 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
     let mem = MemContent::new().quest(quest(1, "F16QuestA"));
     let (bytes, _) = mem
         .content()
-        .to_pack_keyed([7; 16], Some(&keys))
+        .to_pack_keyed([7; 16], Some(&keys), None)
         .expect("pack");
     std::fs::write(&*path, &bytes).expect("write pack");
     let (content, status) = world_pack::open_world_database(&path);
@@ -513,6 +514,133 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
     );
     assert_eq!(
         world_pack::shard_against_world_keys(&*content, &shard),
+        Ok(None)
+    );
+    closed(content);
+}
+
+/// A pack built from `mem` for a New Dereth world, carrying when its calendar starts when given.
+fn new_dereth_pack(name: &str, starts_at: Option<&str>) -> TempPath {
+    use empyrean_common::calendar::WorldCalendar;
+    let path = temp_path(name);
+    let mut content = MemContent::new()
+        .quest(quest(1, "F16QuestA"))
+        .content()
+        .clone();
+    content.era = empyrean_common::era::EraId::NewDereth;
+    let calendar = starts_at.map(|s| WorldCalendar {
+        starts_at: s.to_owned(),
+    });
+    let (bytes, _) = content
+        .to_pack_keyed([7; 16], None, calendar.as_ref())
+        .expect("pack");
+    std::fs::write(&*path, &bytes).expect("write pack");
+    path
+}
+
+/// The `[era]` a configuration's text gives.
+fn era_of(text: &str) -> empyrean_common::era::EraConfiguration {
+    let parsed = empyrean_server::config_file::parse(text).expect("parses");
+    assert!(parsed.unknown_keys.is_empty(), "{:?}", parsed.unknown_keys);
+    parsed.config.era
+}
+
+/// The date game time is at the world's start, read on `clock`, for a world of `era` launched at
+/// `launched_at`: the month, day and year.
+fn date_at_start(
+    clock: &dyn empyrean_common::clock::Clock,
+    era: &empyrean_common::era::EraConfiguration,
+    launched_at: Option<empyrean_common::dotnet::datetime::DotNetDateTime>,
+) -> (empyrean_common::dereth_date_time::Months, i32, i32) {
+    let timers = empyrean_world::entity::timers::TimersState::for_era(
+        clock,
+        era.rules().calendar,
+        launched_at,
+    )
+    .expect("the world starts");
+    let d = empyrean_common::dereth_date_time::DerethDateTime::from_game_ticks(
+        timers.portal_year_ticks,
+    );
+    (d.month_name(), d.day(), d.year())
+}
+
+/// Divergence: V568
+/// A New Dereth world hosted from the era choice names no `[era] launched_at`: it starts at the
+/// calendar start its world pack carries, Leafcull 1, 498 P.Y. at that moment and a day on a day
+/// later. Without a start in the pack either, it refuses to start and says what to add and where.
+#[test]
+fn a_new_dereth_world_without_launched_at_starts_at_the_calendar_its_pack_carries() {
+    use empyrean_common::clock::VirtualClock;
+    use empyrean_common::dereth_date_time::Months;
+    use empyrean_common::dotnet::datetime::DotNetDateTime;
+    // What the launcher writes for a New Dereth world hosted from its era choice.
+    let era = era_of(
+        "[server]\nworld_pack_path = \"world.pack.newdereth\"\n\n[era]\nprofile = \"newdereth\"\n\n[dat_overlay]\npath = \"library/newdereth/overlay\"\npatching = true\n",
+    );
+    assert_eq!(era.launched_at, None);
+    let pack = new_dereth_pack("calendar.pack", Some("2026-12-01T00:00:00Z"));
+    let (content, status) = world_pack::open_world_database(&pack);
+    assert!(
+        matches!(status, WorldPackStatus::Loaded { .. }),
+        "{status:?}"
+    );
+    let start = DotNetDateTime::new_hms(2026, 12, 1, 0, 0, 0);
+    let launched_at = world_pack::world_launch(&era, &*content).expect("starts");
+    assert_eq!(launched_at, Some(start));
+    let clock = VirtualClock::new(start);
+    assert_eq!(
+        date_at_start(&clock, &era, launched_at),
+        (Months::Leafcull, 1, 498)
+    );
+    clock.advance(Duration::from_secs_f64(
+        empyrean_common::calendar::DAY_SECONDS,
+    ));
+    assert_eq!(
+        date_at_start(&clock, &era, launched_at),
+        (Months::Leafcull, 2, 498)
+    );
+    closed(content);
+
+    let bare = new_dereth_pack("bare.pack", None);
+    let (content, _) = world_pack::open_world_database(&bare);
+    let refused = world_pack::world_launch(&era, &*content).expect_err("refused");
+    assert!(
+        refused.contains("world.toml gives [calendar] starts_at")
+            && refused.contains("give [era] launched_at in empyrean.toml"),
+        "{refused}"
+    );
+    closed(content);
+}
+
+/// Divergence: V568
+/// An `empyrean-server` whose configuration gives `[era] launched_at` starts its New Dereth world
+/// then, over the calendar start its pack carries; a world of an era on ACE's calendar takes
+/// neither.
+#[test]
+fn the_operators_launched_at_wins_over_the_calendar_start_the_pack_carries() {
+    use empyrean_common::clock::VirtualClock;
+    use empyrean_common::dereth_date_time::Months;
+    use empyrean_common::dotnet::datetime::DotNetDateTime;
+    let pack = new_dereth_pack("operator.pack", Some("2026-12-01T00:00:00Z"));
+    let (content, _) = world_pack::open_world_database(&pack);
+    let era = era_of("[era]\nprofile = \"newdereth\"\nlaunched_at = \"2026-12-05T18:00:00Z\"\n");
+    let operators = DotNetDateTime::new_hms(2026, 12, 5, 18, 0, 0);
+    let launched_at = world_pack::world_launch(&era, &*content).expect("starts");
+    assert_eq!(launched_at, Some(operators));
+    // At the operator's moment the world is on its first day, not four days on.
+    let clock = VirtualClock::new(operators);
+    assert_eq!(
+        date_at_start(&clock, &era, launched_at),
+        (Months::Leafcull, 1, 498)
+    );
+    let refused = world_pack::world_launch(
+        &era_of("[era]\nprofile = \"newdereth\"\nlaunched_at = \"soon\"\n"),
+        &*content,
+    )
+    .expect_err("refused");
+    assert!(refused.starts_with("[era] launched_at: "), "{refused}");
+    assert_eq!(
+        world_pack::world_launch(&era_of("[era]\nprofile = \"eor\"\n"), &*content),
         Ok(None)
     );
     closed(content);

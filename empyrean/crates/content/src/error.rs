@@ -16,6 +16,9 @@ pub enum PackError {
     /// Not ACE: the world's keys don't read.
     #[error("invalid world keys: {0}")]
     InvalidWorldKeys(String),
+    /// Not ACE: the world's calendar doesn't read.
+    #[error("invalid world calendar: {0}")]
+    InvalidCalendar(String),
     #[error("magic {0:#018x}, expected {expected:#018x}", expected = crate::pack::format::MAGIC)]
     BadMagic(u64),
 

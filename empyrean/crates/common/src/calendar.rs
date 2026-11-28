@@ -6,8 +6,11 @@
 //! (Leafcull at day 210).
 //!
 //! An era starts its game time one of two ways ([`Calendar`]): ACE's, the seconds since the retail
-//! servers closed, or at a day of its own chosen for the world's launch, the moment `[era]
-//! launched_at` gives, game time running on with real time from there.
+//! servers closed, or at a day of its own chosen for the world's launch, game time running on with
+//! real time from there. The launch is the moment `[era] launched_at` gives, else the start the
+//! world's pack carries ([`WorldCalendar`]).
+
+use serde::{Deserialize, Serialize};
 
 use crate::dotnet::datetime::DotNetDateTime;
 
@@ -122,4 +125,95 @@ pub fn parse_utc(text: &str) -> Result<DotNetDateTime, String> {
         return Err(bad());
     }
     Ok(DotNetDateTime::new_hms(d[0], d[1], d[2], h[0], h[1], h[2]))
+}
+
+/// Not ACE (V568): when a world's calendar starts, as its world repository says, carried in its
+/// `world.pack`: the launch of a world whose era's calendar starts at it, unless the operator's
+/// `[era] launched_at` gives another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldCalendar {
+    /// The moment in UTC (`2026-12-01T00:00:00Z`).
+    pub starts_at: String,
+}
+
+impl WorldCalendar {
+    /// The calendar a world file (`world.toml`) gives: its `[calendar] starts_at`, else the first
+    /// moment of the month its base opens (`[base] month`); `None` when it names neither.
+    ///
+    /// # Errors
+    /// A file that is not TOML, or a start that is not a moment in UTC.
+    pub fn of_world_file(text: &str) -> Result<Option<Self>, String> {
+        let world: toml::Table = text.parse().map_err(|e| format!("{e}"))?;
+        let named = |table: &str, key: &str| {
+            world
+                .get(table)
+                .and_then(|t| t.get(key))
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        let Some(starts_at) = named("calendar", "starts_at")
+            .or_else(|| named("base", "month").map(|m| format!("{m}-01T00:00:00Z")))
+        else {
+            return Ok(None);
+        };
+        let calendar = Self { starts_at };
+        calendar.check()?;
+        Ok(Some(calendar))
+    }
+
+    /// The moment the calendar starts.
+    ///
+    /// # Errors
+    /// A start that is not a moment in UTC.
+    pub fn start(&self) -> Result<DotNetDateTime, String> {
+        parse_utc(&self.starts_at)
+    }
+
+    /// # Errors
+    /// A start that is not a moment in UTC.
+    pub fn check(&self) -> Result<(), String> {
+        self.start()
+            .map(|_| ())
+            .map_err(|why| format!("the calendar's start: {why}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Divergence: V568
+    /// A world file's calendar starts at its `[calendar] starts_at`, else at the first moment of the
+    /// month its base opens; a world naming neither has none, and a start that is not a moment in
+    /// UTC is refused.
+    #[test]
+    fn a_world_files_calendar_starts_at_its_starts_at_else_the_month_its_base_opens() {
+        let start = |text: &str| WorldCalendar::of_world_file(text).map(|c| c.map(|c| c.starts_at));
+        assert_eq!(
+            start(
+                "[base]\nmonth = \"2026-12\"\n[calendar]\nstarts_at = \"2026-12-05T18:00:00Z\"\n"
+            ),
+            Ok(Some("2026-12-05T18:00:00Z".to_owned()))
+        );
+        // Not launched yet: the month the base opens.
+        assert_eq!(
+            start("[base]\nmonth = \"2026-12\"\n[calendar]\nstarts_at = \"\"\n"),
+            Ok(Some("2026-12-01T00:00:00Z".to_owned()))
+        );
+        assert_eq!(
+            start("key = \"w\"\n[calendar]\ntable = \"ac1\"\n"),
+            Ok(None)
+        );
+        let refused = start("[calendar]\nstarts_at = \"December\"\n").unwrap_err();
+        assert!(refused.contains("is not a moment in UTC"), "{refused}");
+        assert_eq!(
+            WorldCalendar {
+                starts_at: "2026-12-01T00:00:00Z".into()
+            }
+            .start(),
+            Ok(DotNetDateTime::new_hms(2026, 12, 1, 0, 0, 0))
+        );
+    }
 }

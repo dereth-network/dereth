@@ -708,7 +708,8 @@ pub const SECTIONS: &[Section] = &[
                 ace: "LaunchedAt",
                 in_ace: false,
                 help: "A New Dereth world: the moment it launched, in UTC (\"2026-12-01T00:00:00Z\"), which is the\n\
-                       first day of Leafcull, 498 P.Y., in game. The world does not start without it.",
+                       first day of Leafcull, 498 P.Y., in game. Left out, the start its world.pack carries\n\
+                       (its world.toml's [calendar] starts_at); the world does not start without either.",
                 unset: "\"\"",
                 written: false,
             },
