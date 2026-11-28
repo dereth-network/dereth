@@ -1043,6 +1043,61 @@ pub const SECTIONS: &[Section] = &[
                 "HeritageOlthoiSpitter",
                 "A new character may be an Olthoi Spitter.",
             ),
+            system(
+                "character_restore",
+                "CharacterRestore",
+                "Restoring a deleted character within the hour its deletion takes.",
+            ),
+            system(
+                "squelch_filters",
+                "SquelchFilters",
+                "Account squelches, squelching chosen kinds of message, and @filter.",
+            ),
+            system(
+                "multi_strike_attacks",
+                "MultiStrikeAttacks",
+                "Weapons that strike two or three times in one attack.",
+            ),
+            system(
+                "salvaging",
+                "Salvaging",
+                "The Salvaging skill, and salvaging items of several materials at once.",
+            ),
+            system(
+                "two_handed_combat",
+                "TwoHandedCombat",
+                "The Two Handed Combat skill.",
+            ),
+            system(
+                "void_magic",
+                "VoidMagic",
+                "The Void Magic skill.",
+            ),
+            system(
+                "shield_skill",
+                "ShieldSkill",
+                "The Shield skill.",
+            ),
+            system(
+                "recklessness",
+                "Recklessness",
+                "The Recklessness skill.",
+            ),
+            system(
+                "sneak_attack",
+                "SneakAttack",
+                "The Sneak Attack skill.",
+            ),
+            system(
+                "dirty_fighting",
+                "DirtyFighting",
+                "The Dirty Fighting skill.",
+            ),
+            system(
+                "summoning",
+                "Summoning",
+                "The Summoning skill.",
+            ),
             e(
                 "any_dat_files",
                 "AnyDatFiles",

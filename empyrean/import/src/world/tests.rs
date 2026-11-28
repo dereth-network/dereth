@@ -330,6 +330,141 @@ fn every_layer_is_checked_and_a_layer_that_changes_nothing_has_the_world_below_i
     );
 }
 
+/// A world on disk whose patches list the era systems they turn on and off (`features.toml`): each
+/// layer has its era's systems, switched by every patch up to it, in order, so a 2008 layer has
+/// 2008's, not those of the era it last checkpointed in; Throne of Destiny's file starts the end of
+/// retail's era, and with it the later data files. A layer's pack carries the systems its era's
+/// table doesn't have as its rules' systems, which the server lays over the era's table under the
+/// operator's `[era]` keys; a layer whose systems are its era's (the base) carries none, as a pack
+/// from before dated systems carries none, and serves its era's table.
+#[test]
+fn each_layer_has_the_systems_its_patches_dates_give_it() {
+    use dereth_primitives::ContainerEra;
+    use empyrean_common::era::{EraConfiguration, EraExt as _, EraId};
+    use empyrean_common::world_rules::WorldRules;
+    use empyrean_content::pack::TableId;
+    let dir = Scratch::new("dated-systems");
+    let ids = [
+        "2000-09-twilights-gleaming",
+        "2005-07-throne-of-destiny",
+        "2008-05-introductions",
+        "2010-11-from-darkness-light",
+    ];
+    let path = world(&dir.0, &sample(), &ids.map(|id| (id, None)));
+    let features = |id: &str, text: &str| {
+        std::fs::write(dir.0.join("patches").join(id).join("features.toml"), text)
+            .expect("written");
+    };
+    features(ids[0], "features_on = [\"trade\"]\n");
+    features(
+        ids[1],
+        "features_on = [\"heritage_viamontian\"]\nfeatures_off = [\"swear_xp_cost\"]\nera = \"eor\"\n",
+    );
+    features(ids[3], "features_on = [\"luminance\", \"aetheria\"]\n");
+    let f = empyrean_world_db::world::open(&path, None).expect("read");
+    assert_eq!(
+        f.eras(),
+        [
+            EraId::Launch,
+            EraId::Launch,
+            EraId::Eor,
+            EraId::Eor,
+            EraId::Eor
+        ]
+    );
+    let on = |n: usize, name: &str| f.features(n).get(name).expect("a system");
+    // Before a system's patch the world lacks it; from its patch on it has it.
+    assert!(!on(0, "trade") && on(1, "trade") && on(3, "trade"));
+    assert!(!on(1, "heritage_viamontian") && on(2, "heritage_viamontian"));
+    assert!(on(1, "swear_xp_cost") && !on(3, "swear_xp_cost"));
+    // The 2008 layer: in the end of retail's era, on the later data files, but without what came
+    // later than it.
+    assert_eq!(EraId::Eor.container_era(), ContainerEra::Modern);
+    assert!(!on(3, "luminance") && !on(3, "aetheria"));
+    assert!(on(4, "luminance") && on(4, "aetheria"));
+    // A system no patch names is its era's.
+    assert_eq!(on(3, "ratings"), EraId::Eor.features().ratings);
+
+    let pack = |layer: &str| {
+        let c = content(&path, Some(layer), None, &[]).expect("builds");
+        let p = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+        let rules = p.get::<WorldRules>(TableId::RULES, 1).expect("reads");
+        (c.era, p.era(), rules)
+    };
+    let (era, pack_era, rules) = pack(ids[2]);
+    assert_eq!((era, pack_era), (EraId::Eor, EraId::Eor));
+    let rules = rules.expect("the systems its era's table doesn't have");
+    assert_eq!(rules.features.get("luminance"), Some(&false));
+    assert_eq!(rules.features.get("trade"), None, "the era's own");
+    let config = EraConfiguration {
+        profile: EraId::Eor,
+        ..EraConfiguration::default()
+    };
+    let served = config.rules_over(Some(&rules)).expect("known systems");
+    assert_eq!(served.features, f.features(3));
+    // The operator's `[era]` keys still win.
+    let mut operator = config.clone();
+    operator.features.set("luminance", true);
+    assert!(
+        operator
+            .rules_over(Some(&rules))
+            .expect("known")
+            .features
+            .luminance
+    );
+
+    // The base's systems are its era's: no rules, and the era's table served.
+    let (era, _, rules) = pack("base");
+    assert_eq!((era, rules.as_ref()), (EraId::Launch, None));
+    let launch = EraConfiguration {
+        profile: EraId::Launch,
+        ..EraConfiguration::default()
+    };
+    assert_eq!(
+        launch.rules_over(rules.as_ref()).expect("known").features,
+        EraId::Launch.rules().features
+    );
+}
+
+/// A patch's `features.toml` names only era systems, and switches each to what it isn't: a name
+/// that is no system's and a system turned on that is on already are refused, naming the patch. A
+/// world with no `features.toml` keeps every layer at its era's table.
+#[test]
+fn a_patch_switches_only_era_systems_and_only_to_what_they_are_not() {
+    use empyrean_common::era::EraId;
+    let dir = Scratch::new("dated-systems-refused");
+    let ids = ["2000-09-twilights-gleaming", "2001-04-a-reign-of-stone"];
+    let path = world(&dir.0, &sample(), &ids.map(|id| (id, None)));
+    let f = empyrean_world_db::world::open(&path, None).expect("read");
+    for n in 0..3 {
+        assert_eq!(f.features(n), EraId::Launch.features(), "layer {n}");
+    }
+    let refused = |id: &str, text: &str| {
+        let file = dir.0.join("patches").join(id).join("features.toml");
+        std::fs::write(&file, text).expect("written");
+        let e = empyrean_world_db::world::open(&path, None).expect_err("refused");
+        std::fs::remove_file(&file).expect("removed");
+        e
+    };
+    let e = refused(ids[0], "features_on = [\"fishing\"]\n");
+    assert!(
+        e.contains("2000-09-twilights-gleaming") && e.contains("fishing is no era system"),
+        "{e}"
+    );
+    std::fs::write(
+        dir.0.join("patches").join(ids[0]).join("features.toml"),
+        "features_on = [\"trade\"]\n",
+    )
+    .expect("written");
+    let e = refused(ids[1], "features_on = [\"trade\"]\n");
+    assert!(
+        e.contains("2001-04-a-reign-of-stone") && e.contains("trade is on already"),
+        "{e}"
+    );
+    let e = refused(ids[1], "features_off = [\"housing\"]\n");
+    assert!(e.contains("housing is off already"), "{e}");
+}
+
 #[test]
 fn a_build_refuses_a_layer_that_breaks_a_reference_and_every_layer_above_it() {
     let dir = Scratch::new("refuse");

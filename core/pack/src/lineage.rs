@@ -12,6 +12,7 @@
 //! patches/<yyyy-mm>-<name>/packs/<pack>/  the patch's packs, in the order patch.toml lists them
 //! patches/<yyyy-mm>-<name>/checkpoint.toml  for a checkpoint: the snapshot it pins
 //! patches/<yyyy-mm>-<name>/drift.toml       for a checkpoint: every disagreement, kept or given to the snapshot
+//! patches/<yyyy-mm>-<name>/features.toml    the game's systems it turns on or off, and the era it starts
 //! ```
 //!
 //! ```toml
@@ -66,6 +67,19 @@
 //! A layer's acknowledgement covers each drift that layer is the cause of: a field it set, a field it
 //! unset or an item it took away, and an item it set a field of that the snapshot doesn't have. An
 //! item's own acknowledgement comes before it.
+//!
+//! A patch's **systems** are the game's later systems, actions and rules it turns on or off, by the
+//! names the game gives them; a game reads them as its builder says ([`Features`]). The systems of
+//! the world at a layer are those of the base's era, each switched by every patch up to it that
+//! names it, in order ([`Features::apply`]). A patch may also start an era, the one the world is in
+//! from it on, as the game names its eras:
+//!
+//! ```toml
+//! # patches/2005-07-throne-of-destiny/features.toml
+//! features_on = ["heritage_viamontian", "augmentations"]
+//! features_off = ["swear_xp_cost"]
+//! era = "eor"                    # optional: the era from this patch on
+//! ```
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -112,6 +126,9 @@ pub struct LayerDef {
     pub checkpoint: Option<Pin>,
     /// A checkpoint's acknowledged drift.
     pub drift: Vec<Ack>,
+    /// The systems a patch turns on or off, and the era it starts; `None` for the base and a patch
+    /// with no `features.toml`.
+    pub features: Option<Features>,
 }
 
 impl LayerDef {
@@ -136,6 +153,69 @@ pub struct Patch {
     /// Whether its rows are written (`status = "written"`); a checkpoint is written whatever it
     /// says.
     pub written: bool,
+}
+
+/// A patch's `features.toml`, read: the game's systems it turns on and off, by the game's names
+/// for them, and the era the world is in from it on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Features {
+    /// The systems it turns on, in the order it lists them.
+    pub on: Vec<String>,
+    /// The systems it turns off.
+    pub off: Vec<String>,
+    /// The era the world is in from this patch on, as the game names it; `None` keeps the era of
+    /// the layer below.
+    pub era: Option<String>,
+}
+
+impl Features {
+    /// Whether the patch names `system`, on or off.
+    #[must_use]
+    pub fn names(&self, system: &str) -> bool {
+        self.on.iter().chain(&self.off).any(|n| n == system)
+    }
+
+    /// `set` with the patch's systems switched: each it names on or off. A system `set` has no word
+    /// for yet is as `before` says it was.
+    ///
+    /// # Errors
+    /// A system turned on that is on already, or off that is off, as a sentence naming them.
+    pub fn apply(
+        &self,
+        set: &mut BTreeMap<String, bool>,
+        before: &dyn Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut same = Vec::new();
+        for (names, on) in [(&self.on, true), (&self.off, false)] {
+            for name in names {
+                let was = set.get(name).copied().unwrap_or_else(|| before(name));
+                if was == on {
+                    same.push(format!(
+                        "{name} is {} already",
+                        if on { "on" } else { "off" }
+                    ));
+                }
+                set.insert(name.clone(), on);
+            }
+        }
+        if same.is_empty() {
+            Ok(())
+        } else {
+            Err(same.join(", "))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeaturesFile {
+    #[serde(default, rename = "format_version")]
+    _format_version: u32,
+    #[serde(default)]
+    features_on: Vec<String>,
+    #[serde(default)]
+    features_off: Vec<String>,
+    era: Option<String>,
 }
 
 /// What a checkpoint pins: the snapshot its rows are converted from.
@@ -336,8 +416,8 @@ impl Lineage {
     /// A patch listed twice or not named `<yyyy-mm>-<name>`; a `patch.toml` that does not read,
     /// names another id, comes `after` a layer other than the one before it, is dated outside
     /// its month or before the patch before it, or has a status other than `"written"` or
-    /// `"unwritten"`; an iteration that is not one; a pack folder that
-    /// is not a name; a `checkpoint.toml` or `drift.toml` that does not read; a drift that names
+    /// `"unwritten"`; an iteration that is not one; a pack folder that is not a name; a
+    /// `checkpoint.toml`, `drift.toml` or `features.toml` that does not read; a drift that names
     /// no item; a `drift.toml` beside no `checkpoint.toml`.
     pub fn read<D: Dialect>(
         store: &dyn SourceStore,
@@ -354,6 +434,7 @@ impl Lineage {
             overrides,
             checkpoint: None,
             drift: Vec::new(),
+            features: None,
         }];
         let world = Loc::new(&dir.join("world.toml"), 0);
         let mut last_date: Option<String> = None;
@@ -496,6 +577,7 @@ impl Lineage {
             } else {
                 Vec::new()
             };
+            let features = read_features::<D>(store, &pdir.join("features.toml"))?;
             layers.push(LayerDef {
                 id: id.clone(),
                 dir: pdir,
@@ -511,6 +593,7 @@ impl Lineage {
                 overrides,
                 checkpoint,
                 drift,
+                features,
             });
         }
         Ok(Self { layers })
@@ -521,6 +604,54 @@ impl Lineage {
     pub fn position(&self, id: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.id == id)
     }
+}
+
+/// The patch's systems at `path` (its `features.toml`), when it has the file.
+///
+/// # Errors
+/// A file that does not read; a system that is not a name (lowercase letters, digits and
+/// underscores), or is named twice; an era the game has no such name for.
+fn read_features<D: Dialect>(
+    store: &dyn SourceStore,
+    path: &Path,
+) -> Result<Option<Features>, Error> {
+    if !store.is_file(path) {
+        return Ok(None);
+    }
+    let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
+    crate::format::check::<D>(path, &text)?;
+    let file: FeaturesFile = toml::from_str(&text).map_err(|e| Error::toml(path, &text, &e))?;
+    let whole = Loc::new(path, 0);
+    let mut seen: Vec<&str> = Vec::new();
+    for name in file.features_on.iter().chain(&file.features_off) {
+        let plain = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !plain {
+            return Err(Error::source(
+                &whole,
+                format!(
+                    "{name:?} is not a system's name (lowercase letters, digits and underscores)"
+                ),
+            ));
+        }
+        if seen.contains(&name.as_str()) {
+            return Err(Error::source(
+                &whole,
+                format!("{name} is named twice: a patch turns a system on or off once"),
+            ));
+        }
+        seen.push(name);
+    }
+    if let Some(era) = &file.era {
+        D::era(Some(era)).map_err(|why| Error::source(&whole, format!("era: {why}")))?;
+    }
+    Ok(Some(Features {
+        on: file.features_on,
+        off: file.features_off,
+        era: file.era,
+    }))
 }
 
 /// The pin at `path`, when there is one.

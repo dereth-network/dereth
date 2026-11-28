@@ -559,7 +559,7 @@ mod tests {
                 "--era",
                 "infiltration",
                 "--era-features",
-                "6:0002def7fefff70000"
+                "8:0002def7fefff700000f00"
             ]
         );
         assert_eq!(
@@ -606,7 +606,7 @@ mod tests {
                 "--era",
                 "infiltration",
                 "--era-features",
-                "6:0000dff7fefff70000",
+                "8:0000dff7fefff700000f00",
                 "--logon-version",
                 "1802",
                 "--world-profile",

@@ -26,10 +26,10 @@ use empyrean_content::models::world::{Weenie, WeeniePropertiesBodyPart};
 use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::{
-    AttackType, CharacterOptions1, CombatBodyPart, CombatMode, CombatStyle, DamageType, EquipMask,
-    MotionCommand as Mc, MotionStance, PhysicsState, PropertyAttribute, PropertyAttribute2nd,
-    PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, PropertyString, Skill,
-    SkillAdvancementClass, Tolerance, WeenieType,
+    AttackHeight, AttackType, CharacterOptions1, CombatBodyPart, CombatMode, CombatStyle,
+    DamageType, EquipMask, MotionCommand as Mc, MotionStance, PhysicsState, PropertyAttribute,
+    PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, PropertyString,
+    Skill, SkillAdvancementClass, Tolerance, WeenieType,
 };
 use empyrean_entity::models::properties_attribute::PropertiesAttribute;
 use empyrean_entity::models::properties_attribute_2nd::PropertiesAttribute2nd;
@@ -74,6 +74,7 @@ const DRUDGE: u32 = 7;
 const BOW: u32 = 8;
 const ARROW: u32 = 9;
 const CORPSE: u32 = 21;
+const DOUBLE_SWORD: u32 = 22;
 
 // message kinds: the game-event type inside a 0xF7B0, else the opcode
 const ATTACK_DONE: u32 = 0x01A7;
@@ -206,9 +207,14 @@ fn world_dats() -> Arc<empyrean_dat::DatManager> {
         min_skill_level: 0,
         motion: Mc::SlashMed.0,
     };
+    let double = CombatManeuver {
+        attack_type: AttackType::DoubleSlash.0.cast_unsigned(),
+        motion: Mc::DoubleSlashMed.0,
+        ..maneuver(2)
+    };
     let cmt = CombatManeuverTable {
         id: DataId(CMT),
-        maneuvers: vec![maneuver(1), maneuver(2), maneuver(3)],
+        maneuvers: vec![maneuver(1), maneuver(2), maneuver(3), double],
     };
     dats::with_stat_tables(FakeDats::new().with_xp_table(empyrean_dat::fake::sample::xp_table()))
         .with_portal(MT, table)
@@ -330,6 +336,20 @@ fn content() -> MemContent {
                 .with_int(PropertyInt::AttackType, AttackType::Slash.0)
                 .with_int(PropertyInt::Damage, 40)
                 .with_float(PropertyFloat::DamageVariance, 0.1)
+                .with_int(PropertyInt::WeaponTime, 30)
+                .with_int(PropertyInt::EncumbranceVal, 700),
+        )
+        .weenie(
+            weenie(DOUBLE_SWORD, "Double Sword", WeenieType::MeleeWeapon)
+                .with_int(
+                    PropertyInt::ValidLocations,
+                    i32::try_from(EquipMask::MeleeWeapon.0).unwrap(),
+                )
+                .with_int(PropertyInt::DefaultCombatStyle, CombatStyle::OneHanded.0)
+                .with_int(PropertyInt::WeaponSkill, Skill::HeavyWeapons.0)
+                .with_int(PropertyInt::DamageType, DamageType::Slash.0)
+                .with_int(PropertyInt::AttackType, AttackType::DoubleSlash.0)
+                .with_int(PropertyInt::Damage, 40)
                 .with_int(PropertyInt::WeaponTime, 30)
                 .with_int(PropertyInt::EncumbranceVal, 700),
         )
@@ -836,6 +856,47 @@ fn a_player_attacks_a_drudge_with_a_sword_until_it_dies() {
         .into_iter()
         .find(|&(_, wcid)| wcid == CORPSE);
     assert!(corpse.is_some(), "a corpse was created");
+}
+
+/// Divergence: V581
+/// A double-strike sword swings its double slash where the world has multi-strike attacks
+/// (January 2001), and the single slash where it does not.
+#[test]
+fn a_world_without_multi_strike_attacks_swings_a_double_strike_sword_once() {
+    use empyrean_common::era::{with_features, EraExt as _, EraFeatures, EraId};
+    let mut ts = server();
+    let (id, _session) = enter(
+        &mut ts,
+        CharacterOptions1::default(),
+        &[(DOUBLE_SWORD, EquipMask::MeleeWeapon)],
+    );
+    ts.send_game_action(
+        id,
+        &CombatChangeCombatMode {
+            combat_mode: u32::try_from(CombatMode::Melee.0).unwrap(),
+        },
+    );
+    ts.advance(1.0);
+    assert_eq!(
+        player_melee::current_stance(&ts.world, PLAYER),
+        MotionStance::SwordCombat
+    );
+    let swing = |ts: &mut TestServer| {
+        player_melee::set_attack_height(&mut ts.world, PLAYER, Some(AttackHeight::Medium));
+        player_melee::set_power_level(&mut ts.world, PLAYER, 1.0);
+        player_melee::get_swing_animation(&mut ts.world, PLAYER)
+    };
+    assert_eq!(swing(&mut ts), Mc::DoubleSlashMed);
+    ts.world.era = with_features(
+        EraId::Eor.rules(),
+        EraFeatures {
+            multi_strike_attacks: false,
+            ..EraId::Eor.features()
+        },
+    );
+    assert_eq!(swing(&mut ts), Mc::SlashMed);
+    ts.world.era = EraId::Launch.rules();
+    assert_eq!(swing(&mut ts), Mc::SlashMed, "Launch has none");
 }
 
 /// The repeat-attack cadence and the attack queue (`Player.Attack`'s last action, `AttackQueue`):

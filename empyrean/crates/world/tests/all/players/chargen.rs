@@ -1039,6 +1039,55 @@ fn a_taboo_name_is_banned() {
     assert!(characters(&w).is_empty());
 }
 
+/// Divergence: V579
+/// A character pending deletion is restored where the world has character restore (May 2000).
+/// Where it has none, the restore is answered as for a character past its hour, and the character
+/// stays pending deletion.
+#[test]
+fn a_world_without_character_restore_refuses_restoring_a_deleted_character() {
+    use empyrean_common::era::{with_features, EraFeatures, EraId};
+    let mut w = world();
+    let sent = send(&mut w, &request("Aldric", 1, ABILITIES, standard_sacs()));
+    assert_eq!(sent.codes(), [Cgvr::Ok]);
+    // Deleted a moment ago: an hour to go, as a deletion leaves it.
+    let pending = {
+        let s = w.sessions.get_mut(S).expect("session");
+        s.characters[0].delete_time = 1_767_229_200;
+        s.characters[0].clone()
+    };
+    w.shard.save_character(pending, None);
+    for _ in 0..4 {
+        wm::run_shard_callbacks(&mut w);
+    }
+    let restore = |w: &mut World| {
+        let mut data = 0xF7D9u32.to_le_bytes().to_vec();
+        data.extend_from_slice(&FIRST_PLAYER.to_le_bytes());
+        send_raw(w, data)
+    };
+    let delete_time = |w: &World| w.sessions.get(S).expect("session").characters[0].delete_time;
+
+    w.era = with_features(
+        EraId::Eor.rules(),
+        EraFeatures {
+            character_restore: false,
+            ..EraId::Eor.features()
+        },
+    );
+    let sent = restore(&mut w);
+    assert_eq!(sent.opcodes(), [0xF659], "the character error alone");
+    assert_eq!(
+        u32::from_le_bytes(sent.0[0].1[..4].try_into().unwrap()),
+        0x0F,
+        "as for a character past its hour"
+    );
+    assert_eq!(delete_time(&w), 1_767_229_200, "still pending deletion");
+
+    w.era = EraId::Infiltration.rules();
+    let sent = restore(&mut w);
+    assert_eq!(sent.opcodes(), [0xF643], "the restore response");
+    assert_eq!(delete_time(&w), 0);
+}
+
 /// Divergence: V392
 #[test]
 fn an_infiltration_world_answers_a_later_heritage_pending_with_a_popup() {
@@ -1633,6 +1682,31 @@ fn an_infiltration_character_may_not_train_a_skill_from_after_the_2012_consolida
     // At the end of retail the same Dual Wield character is ACE's success.
     let mut w = world();
     let m = request("Aldric", 1, ABILITIES, sacs(&[(49, TRAINED), (6, TRAINED)]));
+    assert_eq!(create(&mut w, &m).0, CreateResult::Success);
+}
+
+/// Divergence: V583
+/// A character created trained in a later skill whose system the world lacks (Two Handed Combat,
+/// October 2009) is refused as one the files lack; where the world has it, the same character is
+/// ACE's success.
+#[test]
+fn a_world_without_a_later_skills_system_refuses_a_character_trained_in_it() {
+    use empyrean_common::era::{with_features, EraId};
+    let mut table = skill_table();
+    table.skills.insert(41, skill(8, 16));
+    let dats = || {
+        dats_builder()
+            .with_skill_table(table.clone())
+            .build()
+            .expect("dats")
+    };
+    let m = request("Aldric", 1, ABILITIES, sacs(&[(41, TRAINED), (6, TRAINED)]));
+    let mut without = EraId::Eor.features();
+    without.two_handed_combat = false;
+    let mut w = world_with(dats());
+    w.era = with_features(EraId::Eor.rules(), without);
+    assert_eq!(create(&mut w, &m).0, CreateResult::InvalidSkillRequested);
+    let mut w = world_with(dats());
     assert_eq!(create(&mut w, &m).0, CreateResult::Success);
 }
 

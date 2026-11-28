@@ -817,6 +817,50 @@ profile = "eor"
 # A new character may be an Olthoi Spitter.
 # heritage_olthoi_spitter = true
 
+# default: the profile's (Empyrean only)
+# Restoring a deleted character within the hour its deletion takes.
+# character_restore = true
+
+# default: the profile's (Empyrean only)
+# Account squelches, squelching chosen kinds of message, and @filter.
+# squelch_filters = true
+
+# default: the profile's (Empyrean only)
+# Weapons that strike two or three times in one attack.
+# multi_strike_attacks = true
+
+# default: the profile's (Empyrean only)
+# The Salvaging skill, and salvaging items of several materials at once.
+# salvaging = true
+
+# default: the profile's (Empyrean only)
+# The Two Handed Combat skill.
+# two_handed_combat = true
+
+# default: the profile's (Empyrean only)
+# The Void Magic skill.
+# void_magic = true
+
+# default: the profile's (Empyrean only)
+# The Shield skill.
+# shield_skill = true
+
+# default: the profile's (Empyrean only)
+# The Recklessness skill.
+# recklessness = true
+
+# default: the profile's (Empyrean only)
+# The Sneak Attack skill.
+# sneak_attack = true
+
+# default: the profile's (Empyrean only)
+# The Dirty Fighting skill.
+# dirty_fighting = true
+
+# default: the profile's (Empyrean only)
+# The Summoning skill.
+# summoning = true
+
 # default: false (Empyrean only)
 # Start even when the data files are not the ones the era expects (a Launch world on
 # later files, ...). The server logs which files it found.

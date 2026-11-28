@@ -956,7 +956,13 @@ pub fn get_swing_animation(w: &mut World, this: ObjectGuid) -> MotionCommand {
         if weapon_mod::is_thrust_slash(object(w, weapon)) {
             subdivision = 0.66;
         }
-        attack_type
+        // DIVERGE: a world without multi-strike attacks (`EraFeatures::multi_strike_attacks`)
+        // swings a double or triple strike weapon once, with the single strike of its kind (V581).
+        if w.era.features.multi_strike_attacks {
+            attack_type
+        } else {
+            weapon_mod::single_strike(attack_type, power_level)
+        }
     } else if power_level > KICK_THRESHOLD && !creature_melee::is_dual_wield_attack(w, this) {
         AttackType::Kick
     } else {

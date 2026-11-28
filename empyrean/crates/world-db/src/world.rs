@@ -248,6 +248,11 @@ fn read_layers(
     let mut era = m.era;
     for p in patches {
         let below = era;
+        // A patch may start an era (its `features.toml`), and a checkpoint name its own.
+        if let Some(name) = p.features.as_ref().and_then(|f| f.era.as_deref()) {
+            era = EraId::parse(name)
+                .ok_or_else(|| format!("{}: features.toml: era {name:?} is not an era", p.id))?;
+        }
         let packs = packs_of(p)?;
         spawns.extend(spawns_in(&packs));
         let mut checkpoint = None;
@@ -305,6 +310,7 @@ fn read_layers(
                 .map(|x| x.iterations.clone())
                 .unwrap_or_default(),
             written: p.patch.as_ref().is_some_and(|x| x.written),
+            features: p.features.clone(),
         });
     }
     layers.keying = keying;

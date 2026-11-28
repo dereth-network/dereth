@@ -593,6 +593,7 @@ pub fn create(
             if floor as u8 >= dereth_rules::chargen::SkillAdvancementClass::Trained as u8
                 && (shared_class(sac) as u8) < floor as u8
                 && w.era.creation_skills.is_none_or(|s| s.contains(&i_u32))
+                && w.era.features.has_skill(i_u32)
                 && !empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
                     .contains(&Skill(i_u32.cs_cast()))
             {
@@ -603,9 +604,11 @@ pub fn create(
                 // DIVERGE: an era's skill set (`EraRules.creation_skills`, ClassicACE's
                 // `SkillHelper.ValidSkills` for its ruleset): a trained or specialised skill
                 // outside it is refused as a skill the dats do not have is. The list is still the
-                // end-of-retail wire's 55.
+                // end-of-retail wire's 55. So is a later skill whose system the world lacks
+                // (`EraFeatures::has_skill`, V583).
                 if sac != SkillAdvancementClass::Untrained
-                    && w.era.creation_skills.is_some_and(|s| !s.contains(&i_u32))
+                    && (w.era.creation_skills.is_some_and(|s| !s.contains(&i_u32))
+                        || !w.era.features.has_skill(i_u32))
                 {
                     return (CreateResult::InvalidSkillRequested, p);
                 }

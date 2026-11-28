@@ -485,7 +485,7 @@ fn the_era_features_switch_takes_the_bitfield() {
         EraFeatures::count_at_version(1)
     );
     assert_eq!(old.era_features.get("pk_lite"), None, "left to the era");
-    let newer = parse(&["--era-features", "99:ffff5ffffffffff2ff"]).expect("parses");
+    let newer = parse(&["--era-features", "99:ffff5ffffffffff2ffff07"]).expect("parses");
     assert_eq!(
         newer.era_features.apply(EraFeatures::NONE),
         EraId::Eor.features()

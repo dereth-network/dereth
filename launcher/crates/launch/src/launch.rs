@@ -606,7 +606,7 @@ mod tests {
             crate::datset::SetKind::Modern,
             "drawn from the later files"
         );
-        assert_eq!(d.era_features.as_deref(), Some("6:0000dff7fefff70000"));
+        assert_eq!(d.era_features.as_deref(), Some("8:0000dff7fefff700000f00"));
         let words = d.args();
         assert_eq!(
             words[..4],
@@ -632,7 +632,7 @@ mod tests {
         let argv = plan(&req(&w, &i)).unwrap().argv("pw");
         assert_eq!(argv[argv.len() - 2..], ["--era", "infiltration"]);
         // And the systems its status lists, as the whole set over the era's table: Infiltration's
-        // `6:0000dff7fefff70000` with trade off and aetheria on.
+        // `8:0000dff7fefff700000f00` with trade off and aetheria on.
         w.era_features = Some("trade=false,aetheria=true".into());
         let argv = plan(&req(&w, &i)).unwrap().argv("pw");
         assert_eq!(
@@ -641,7 +641,7 @@ mod tests {
                 "--era",
                 "infiltration",
                 "--era-features",
-                "6:0002def7fefff70000"
+                "8:0002def7fefff700000f00"
             ]
         );
 
@@ -660,7 +660,7 @@ mod tests {
                 "--era",
                 "infiltration",
                 "--era-features",
-                "6:0002def7fefff70000"
+                "8:0002def7fefff700000f00"
             ]
         );
 

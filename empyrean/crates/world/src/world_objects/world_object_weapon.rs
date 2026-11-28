@@ -1150,6 +1150,41 @@ fn by_power(power_level: f32, or: bool, a: AttackType, b: AttackType) -> AttackT
     }
 }
 
+/// Not ACE (V581): `attack_type` with each double and triple strike taken as one strike of its
+/// kind, for a world without multi-strike attacks. A weapon left both thrusting and slashing takes
+/// the one the power bar picks, as [`get_attack_type`] does.
+#[must_use]
+pub fn single_strike(attack_type: AttackType, power_level: f32) -> AttackType {
+    let has = |mask: AttackType| (attack_type & mask) != AttackType::Undef;
+    let mut single = attack_type & !AttackType::MultiStrike;
+    for (multi, one) in [
+        (
+            AttackType::DoubleSlash | AttackType::TripleSlash,
+            AttackType::Slash,
+        ),
+        (
+            AttackType::DoubleThrust | AttackType::TripleThrust,
+            AttackType::Thrust,
+        ),
+        (
+            AttackType::OffhandDoubleSlash | AttackType::OffhandTripleSlash,
+            AttackType::OffhandSlash,
+        ),
+        (
+            AttackType::OffhandDoubleThrust | AttackType::OffhandTripleThrust,
+            AttackType::OffhandThrust,
+        ),
+    ] {
+        if has(multi) {
+            single |= one;
+        }
+    }
+    if single.contains(AttackType::Thrust | AttackType::Slash) {
+        single = by_power(power_level, false, AttackType::Slash, AttackType::Thrust);
+    }
+    single
+}
+
 // ACE: WorldObject.GetAttackType
 #[must_use]
 pub fn get_attack_type(

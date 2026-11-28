@@ -167,6 +167,7 @@ fn feature_label(name: &str) -> String {
         "allegiance_oath_confirmation" => "Oaths need the patron's yes".into(),
         "appraisal_without_skills" => "Appraising needs no skill".into(),
         "allegiance_officers_and_bans" => "Allegiance officers and bans".into(),
+        "multi_strike_attacks" => "Multi-strike attacks".into(),
         _ => {
             let words = name.replace('_', " ");
             let mut c = words.chars();

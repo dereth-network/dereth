@@ -208,6 +208,9 @@ pub fn handle_salvaging(w: &mut World, this: ObjectGuid, tool: u32, salvage_item
     let mut salvage_results = SalvageResults::new();
     // Not ACE (V535): the items found but not suitable for salvaging, which the result names.
     let mut not_salvagable: Vec<u32> = Vec::new();
+    // Not ACE (V582): without salvaging, the material of the first item salvaged, which every
+    // other item must share.
+    let mut one_material: Option<Option<MaterialType>> = None;
 
     for item_guid in salvage_items {
         let item = container::get_inventory_item(w, this, ObjectGuid::new(item_guid));
@@ -236,6 +239,17 @@ pub fn handle_salvaging(w: &mut World, this: ObjectGuid, tool: u32, salvage_item
         if obj_mut(w, item).workmanship().is_none() || obj(w, item).retained() {
             not_salvagable.push(item.full());
             continue;
+        }
+
+        // DIVERGE: a world without salvaging (`EraFeatures::salvaging`) salvages items of one
+        // material at a time: an item of another material than the first is left, and named among
+        // those not suitable (V582).
+        if !w.era.features.salvaging {
+            let material = obj(w, item).material_type();
+            if *one_material.get_or_insert(material) != material {
+                not_salvagable.push(item.full());
+                continue;
+            }
         }
 
         add_salvage(w, this, &mut salvage_bags, item, &mut salvage_results);
@@ -515,8 +529,13 @@ pub fn get_structure(
 
     // take augs into account for salvaging only
     let augs = obj(w, this).augmentation_bonus_salvage();
-    let salvage_amount =
-        calc_num_units(salvage_skill.cs_cast(), workmanship, augs).wrapping_mul(stack_size);
+    // DIVERGE: a world without salvaging (`EraFeatures::salvaging`) has no Salvaging skill to
+    // salvage with: only the best trained tinkering skill counts (V582).
+    let salvage_amount = if w.era.features.salvaging {
+        calc_num_units(salvage_skill.cs_cast(), workmanship, augs).wrapping_mul(stack_size)
+    } else {
+        0
+    };
     let mut tinkering_amount =
         calc_num_units(highest_trained_tinkering_skill.cs_cast(), workmanship, 0);
 

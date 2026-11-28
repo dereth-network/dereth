@@ -713,6 +713,13 @@ pub fn character_restore(
 ) -> HandlerResult {
     let guid = message.read_u32()?;
 
+    // DIVERGE: a world without character restore (`EraFeatures::character_restore`) refuses it,
+    // answered as a character past its hour is, and the character stays pending deletion (V579).
+    if !w.era.features.character_restore {
+        sessions::send_character_error(w, session, CharacterError::EnterGameCharacterNotOwned);
+        return Ok(());
+    }
+
     if w.server_manager.shutdown_in_progress {
         sessions::send_character_error(w, session, CharacterError::EnterGameCouldntPlaceCharacter);
         return Ok(());

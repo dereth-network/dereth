@@ -192,6 +192,19 @@ pub fn handle_action_modify_character_squelch(
 ) {
     //Console.WriteLine($"{Player.Name}.HandleActionModifyCharacterSquelch({squelch}, {playerGuid:X8}, {playerName}, {messageType})");
 
+    // DIVERGE: a world without the squelch filters (`EraFeatures::squelch_filters`) refuses a
+    // character squelch on one kind of message; squelching a character on every kind stays (V580).
+    if message_type != ChatMessageType::AllChannels
+        && !crate::world_objects::era_gates::has(
+            w,
+            this,
+            w.era.features.squelch_filters,
+            "squelching by kind of message",
+        )
+    {
+        return;
+    }
+
     if message_type != ChatMessageType::AllChannels && !is_legal_channel(message_type) {
         send_broadcast(
             w,
@@ -379,6 +392,17 @@ pub fn handle_action_modify_account_squelch(
 ) {
     //Console.WriteLine($"{Player.Name}.HandleActionModifyAccountSquelch({squelch}, {playerName})");
 
+    // DIVERGE: a world without the squelch filters (`EraFeatures::squelch_filters`) refuses an
+    // account squelch (V580).
+    if !crate::world_objects::era_gates::has(
+        w,
+        this,
+        w.era.features.squelch_filters,
+        "account squelches",
+    ) {
+        return;
+    }
+
     if is_null_or_white_space(player_name) {
         return;
     }
@@ -446,6 +470,20 @@ pub fn handle_action_modify_global_squelch(
     message_type: ChatMessageType,
 ) {
     //Console.WriteLine($"{Player.Name}.HandleActionModifyGlobalSquelch({squelch}, {messageType})");
+
+    // DIVERGE: a world without the squelch filters (`EraFeatures::squelch_filters`) refuses
+    // filtering any kind of message but local chat, which turning local chat off has always done
+    // (V580).
+    if message_type != ChatMessageType::Speech
+        && !crate::world_objects::era_gates::has(
+            w,
+            this,
+            w.era.features.squelch_filters,
+            "message filters",
+        )
+    {
+        return;
+    }
 
     let mask = message_type.to_mask();
 

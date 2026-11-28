@@ -115,6 +115,10 @@ appraisal without skills, trade notes cashing anywhere, allegiance officers and 
 allegiance's name. Versions 4 and 5 append ten more, for 62. Version 6 appends the heritages a new
 character may be beyond Aluvian, Gharu'ndim and Sho, one system each, for 72: Viamontian, Umbraen,
 Gear Knight, Aun Tumerok, Lugian, Empyrean, Penumbraen, Undead, Olthoi Soldier and Olthoi Spitter.
+Version 7 appends four, for 76: restoring a deleted character, the squelch filters, multi-strike
+attacks and the Salvaging skill.
+Version 8 appends seven later skills, one system each, for 83: Two Handed Combat, Void Magic,
+Shield, Recklessness, Sneak Attack, Dirty Fighting and Summoning.
 
 A reader takes only the systems its own table and the writer's version both have:
 
@@ -124,9 +128,10 @@ A reader takes only the systems its own table and the writer's version both have
 - version 0 names no table, so nothing is known.
 
 The same bitfield is what the Dereth client's `--era-features` takes, in text: the version in
-decimal, a colon, and the bytes in hex, first byte first. The end of retail is `6:ffff5ffffffffff2ff`;
-the February 2005 world is `6:0000dff7fefff70000`, and Launch `6:0000a0000000000d00`. Their first three
-bytes are what version 1 wrote for them (`ffff5f`, `0000df`).
+decimal, a colon, and the bytes in hex, first byte first. The end of retail is
+`8:ffff5ffffffffff2ffff07`; the February 2005 world is `8:0000dff7fefff700000f00`, and Launch
+`8:0000a0000000000d000000`. Their first three bytes are what version 1 wrote for them (`ffff5f`,
+`0000df`).
 
 ## 5. Limits and the switch
 

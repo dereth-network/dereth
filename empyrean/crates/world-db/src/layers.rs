@@ -30,13 +30,14 @@ use std::path::Path;
 use dereth_pack::conflict::{Item, Override};
 use dereth_pack::fold::{fold, fold_each, resolve, Folded, Input, Merge, Resolved, Snapshot};
 pub use dereth_pack::fold::{Finding, Severity};
-use dereth_pack::lineage::{Ack, BASE};
+use dereth_pack::lineage::{Ack, Features, BASE};
 use dereth_pack::pack::PackHeader;
 use dereth_pack::provenance::{Provenance, Source};
 use dereth_pack::records::{self, Kinds, RowKinds};
 use dereth_pack::Loc;
 use empyrean_common::dotnet::DotNetDateTime;
-use empyrean_common::era::EraId;
+use empyrean_common::era::{EraFeatures, EraId};
+use empyrean_common::world_rules::WorldRules;
 use empyrean_content::WorldContent;
 use toml::{Table, Value};
 
@@ -509,6 +510,8 @@ pub struct PatchLayer {
     /// Whether its rows are written: until they are, what its data files find is no error of its
     /// own ([`LayerCheck::warnings`]). A checkpoint is written.
     pub written: bool,
+    /// The era systems it turns on or off (its `features.toml`), and the era it starts.
+    pub features: Option<Features>,
 }
 
 /// A checkpoint's world as rows, and its acknowledged drift.
@@ -563,6 +566,61 @@ fn last_checkpoint(mut inputs: Vec<Input<Value>>) -> Vec<Input<Value>> {
     inputs
 }
 
+/// The systems each layer has by its patches' dates, the base first: every system some patch's
+/// `features.toml` names, at the base as the base's era (`base`) has it, then switched by each
+/// patch up to the layer, in order.
+///
+/// # Errors
+/// A name that is no system's, and a patch turning a system on that is on, or off that is off.
+fn dated_systems(
+    base: EraId,
+    patches: &[(String, Option<Features>)],
+) -> R<Vec<BTreeMap<String, bool>>> {
+    let table = base.features();
+    let mut named: BTreeMap<String, bool> = BTreeMap::new();
+    for (id, f) in patches {
+        for name in f.iter().flat_map(|f| f.on.iter().chain(&f.off)) {
+            let Some(on) = table.get(name) else {
+                return Err(format!(
+                    "{id}: features.toml: {name} is no era system; the systems are {}",
+                    EraFeatures::NAMES.join(", ")
+                ));
+            };
+            named.insert(name.clone(), on);
+        }
+    }
+    let mut out = vec![named.clone()];
+    let mut set = named;
+    for (id, f) in patches {
+        if let Some(f) = f {
+            f.apply(&mut set, &|name| table.get(name) == Some(true))
+                .map_err(|why| format!("{id}: features.toml: {why}"))?;
+        }
+        out.push(set.clone());
+    }
+    Ok(out)
+}
+
+/// `c`'s rules with the systems the layer has by date (`dated`) that its era's table hasn't: each
+/// one the world's own rules row doesn't set, which stands. A world whose dated systems are its
+/// era's gets no rules for them.
+fn with_dated_systems(c: &mut WorldContent, dated: Option<&BTreeMap<String, bool>>) {
+    let table = c.era.features();
+    let differ: Vec<(&String, bool)> = dated
+        .into_iter()
+        .flatten()
+        .filter(|(name, on)| table.get(name) != Some(**on))
+        .map(|(name, on)| (name, *on))
+        .collect();
+    if differ.is_empty() {
+        return;
+    }
+    let rules = c.rules.get_or_insert_with(WorldRules::default);
+    for (name, on) in differ {
+        rules.features.entry(name.clone()).or_insert(on);
+    }
+}
+
 /// A world's layers, read and merged, to fold at any of them.
 #[derive(Debug, Clone)]
 pub struct Folding {
@@ -577,6 +635,9 @@ pub struct Folding {
     authored_classes: Option<(u32, u32)>,
     /// The era each layer's world is in: the base's, until a layer changes it.
     eras: Vec<EraId>,
+    /// The systems each layer's world has by the patches' dates ([`Folding::features`]): every
+    /// system some patch turns on or off, as the patches up to the layer leave it.
+    dated: Vec<BTreeMap<String, bool>>,
     stamp: DotNetDateTime,
     /// Each layer's checkpoint still to read, and what keying it reads.
     pending: Vec<Option<Box<crate::world::PendingCheckpoint>>>,
@@ -656,6 +717,7 @@ impl Folding {
             snapshot_classes: vec![base_classes],
             authored_classes: layers.authored_classes,
             eras: vec![era],
+            dated: vec![BTreeMap::new()],
             stamp,
             pending: vec![None],
             keying: layers.keying,
@@ -663,9 +725,17 @@ impl Folding {
             written: vec![true],
             dats: None,
         };
+        let mut switches = Vec::with_capacity(layers.patches.len());
         for p in layers.patches {
             let iterations = p.iterations;
-            let era = p.era;
+            let era = match (p.era, p.features.as_ref().and_then(|f| f.era.as_deref())) {
+                (Some(e), _) => Some(e),
+                (None, Some(name)) => Some(EraId::parse(name).ok_or_else(|| {
+                    format!("{}: features.toml: era {name:?} is not an era", p.id)
+                })?),
+                (None, None) => None,
+            };
+            switches.push((p.id.clone(), p.features));
             let written = p.written || p.checkpoint.is_some() || p.pending.is_some();
             let (merge, k) =
                 delta_of(&p.packs, &p.overrides).map_err(|e| format!("{}: {e}", p.id))?;
@@ -704,7 +774,23 @@ impl Folding {
                 *f.eras.last_mut().expect("a layer was pushed") = e;
             }
         }
+        f.dated = dated_systems(era, &switches)?;
         Ok(f)
+    }
+
+    /// The systems the world at layer `n` has: its era's table, and over it every system some
+    /// patch turns on or off, as the patches up to the layer leave it. A system no patch names is
+    /// its era's.
+    ///
+    /// # Panics
+    /// A layer there isn't.
+    #[must_use]
+    pub fn features(&self, n: usize) -> EraFeatures {
+        let mut f = self.eras[n].features();
+        for (name, on) in &self.dated[n] {
+            f.set(name, *on);
+        }
+        f
     }
 
     /// The layers, a check looking each one's records up in `dats` ([`crate::closure`]).
@@ -725,9 +811,11 @@ impl Folding {
         self.pending.push(None);
         self.iterations.push(BTreeMap::new());
         self.written.push(true);
-        // A layer keeps the era of the one below it until told otherwise.
+        // A layer keeps the era of the one below it until told otherwise, and its systems.
         let below = self.eras.last().copied().unwrap_or_default();
         self.eras.push(below);
+        let systems = self.dated.last().cloned().unwrap_or_default();
+        self.dated.push(systems);
     }
 
     /// The era each layer's world is in, the base first.
@@ -748,8 +836,8 @@ impl Folding {
         self.inputs.is_empty()
     }
 
-    /// Whether layer `n` can change the world below it: the base, a checkpoint, or a delta with
-    /// rows or removals.
+    /// Whether layer `n` can change the world below it: the base, a checkpoint, a delta with
+    /// rows or removals, or a layer that starts an era or switches a system.
     #[must_use]
     pub fn changes(&self, n: usize) -> bool {
         self.inputs.get(n).is_some_and(|i| {
@@ -757,7 +845,15 @@ impl Folding {
                 || !matches!(i.kind, dereth_pack::fold::Kind::Delta)
                 || !i.change.edits.is_empty()
                 || !i.change.removals.is_empty()
-        })
+        }) || self.switches(n)
+    }
+
+    /// Whether layer `n` starts an era or switches a system: its world's rules differ from the
+    /// layer below's, whatever its rows.
+    fn switches(&self, n: usize) -> bool {
+        n > 0
+            && n < self.eras.len()
+            && (self.eras[n] != self.eras[n - 1] || self.dated.get(n) != self.dated.get(n - 1))
     }
 
     /// The world at layer `n` folded from `world`, whatever its layers' findings; and a weenie no
@@ -770,7 +866,10 @@ impl Folding {
         world: &Resolved<Value>,
     ) -> (R<WorldContent>, Vec<String>) {
         let era = self.eras.get(n).copied().unwrap_or_default();
-        let content = content_of(world, &read.kinds.borrow(), era, self.stamp);
+        let content = content_of(world, &read.kinds.borrow(), era, self.stamp).map(|mut c| {
+            with_dated_systems(&mut c, self.dated.get(n));
+            c
+        });
         let mut problems = Vec::new();
         if let (Ok(c), Some((first, last))) = (&content, self.authored_classes) {
             let classes = read.classes.borrow();
@@ -900,6 +999,7 @@ impl Folding {
                     || !matches!(inputs[n].kind, dereth_pack::fold::Kind::Delta)
                     || !inputs[n].change.edits.is_empty()
                     || !inputs[n].change.removals.is_empty()
+                    || self.switches(n)
             })
             .collect();
         // The last layer that changes the world: its world is the one at `upto`.

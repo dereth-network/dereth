@@ -1308,6 +1308,51 @@ fn raising_a_vital_to_max_rank_plays_the_fireworks() {
     assert!(take_sent().is_empty());
 }
 
+/// Divergence: V583
+/// A later skill whose system the world lacks (Void Magic, November 2010; Summoning, February
+/// 2013) is not trained for credits: refused, with nothing sent. Where the world has it, the same
+/// training is ACE's.
+#[test]
+fn a_world_without_a_later_skills_system_refuses_training_it() {
+    use empyrean_common::era::{with_features, EraExt as _, EraId};
+    let g = ObjectGuid::new(PLAYER);
+    // The synthetic table with both skills, each costing what Healing costs (6).
+    let (xp, mut skills, secondary) = tables();
+    let healing = skills.skills[&21].clone();
+    for id in [43, 54] {
+        skills.skills.insert(id, healing.clone());
+    }
+    let dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+        .with_xp_table(xp)
+        .with_skill_table(skills)
+        .with_portal(file_id::SECONDARY_ATTRIBUTE_TABLE, secondary)
+        .build()
+        .expect("fake dats");
+    for (skill, system) in [
+        (Skill::VoidMagic, "void_magic"),
+        (Skill::Summoning, "summoning"),
+    ] {
+        let mut w = player_world();
+        w.dats = Arc::clone(&dats);
+        let cost = healing.trained_cost;
+        let mut without = EraId::Eor.features();
+        assert!(without.set(system, false));
+        w.era = with_features(EraId::Eor.rules(), without);
+        start_capture();
+        assert!(
+            !player_skills::handle_action_train_skill(&mut w, g, skill, cost),
+            "{system}"
+        );
+        assert!(take_sent().is_empty(), "{system}");
+        w.era = EraId::Eor.rules();
+        assert!(
+            player_skills::handle_action_train_skill(&mut w, g, skill, cost),
+            "{system}"
+        );
+        take_sent();
+    }
+}
+
 /// Divergence: V536
 /// A trained skill is answered as the retail servers answered one: `0x02E2` with the player's own
 /// id, the skill and Trained, then the credits, and no chat line.

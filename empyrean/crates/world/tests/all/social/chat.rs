@@ -751,6 +751,81 @@ fn a_global_squelch_sets_squelch_global_and_filters_system_messages() {
     );
 }
 
+/// Divergence: V580
+/// A world without the squelch filters (July 2000) refuses an account squelch, a character squelch
+/// on one kind of message and filtering any kind but local chat, each telling the player; it still
+/// squelches a character on every kind and turns local chat off. With them, the account squelch
+/// is made.
+#[test]
+fn a_world_without_squelch_filters_squelches_whole_characters_and_local_chat_only() {
+    use empyrean_common::era::{with_features, EraExt as _, EraFeatures, EraId};
+    let mut w = world();
+    w.era = with_features(
+        EraId::Eor.rules(),
+        EraFeatures {
+            squelch_filters: false,
+            ..EraId::Eor.features()
+        },
+    );
+    let character = |t: ChatMessageType| CommunicationModifyCharacterSquelch {
+        add: 1,
+        character_id: ObjectId(0),
+        character_name: "Bravo".to_owned(),
+        msg_type: t.0,
+    };
+    let global = |t: ChatMessageType| CommunicationModifyGlobalSquelch {
+        add: 1,
+        msg_type: t.0,
+    };
+    let account = CommunicationModifyAccountSquelch {
+        add: 1,
+        character_name: "Charlie".to_owned(),
+    };
+
+    let sent = act(&mut w, SA, &account);
+    assert_eq!(kinds_to(&sent, SA), [CHAT]);
+    assert_eq!(
+        chat_text(&to(&sent, SA)[0]).0,
+        "This world has no account squelches."
+    );
+    let sent = act(&mut w, SA, &character(ChatMessageType::Tell));
+    assert_eq!(kinds_to(&sent, SA), [CHAT]);
+    assert_eq!(
+        chat_text(&to(&sent, SA)[0]).0,
+        "This world has no squelching by kind of message."
+    );
+    let sent = act(&mut w, SA, &global(ChatMessageType::Magic));
+    assert_eq!(kinds_to(&sent, SA), [CHAT]);
+    assert_eq!(
+        chat_text(&to(&sent, SA)[0]).0,
+        "This world has no message filters."
+    );
+    assert!(squelch_rows(&w, A).is_empty());
+    assert_eq!(
+        w.objects
+            .get(guid(A))
+            .unwrap()
+            .get_property(PropertyInt::SquelchGlobal),
+        None
+    );
+
+    let sent = act(&mut w, SA, &character(ChatMessageType::AllChannels));
+    assert_eq!(chat_text(&to(&sent, SA)[0]).0, "Bravo has been squelched.");
+    assert_eq!(squelch_rows(&w, A), [(B, 0, SquelchMask::AllChannels.0)]);
+    let sent = act(&mut w, SA, &global(ChatMessageType::Speech));
+    assert_eq!(
+        chat_text(&to(&sent, SA)[0]).0,
+        "The Speech channel has been squelched."
+    );
+
+    w.era = EraId::Infiltration.rules();
+    let sent = act(&mut w, SA, &account);
+    assert_eq!(
+        chat_text(&to(&sent, SA)[0]).0,
+        "Charlie's account has been squelched."
+    );
+}
+
 // ------------------------------------------------------------------ tells
 
 #[test]

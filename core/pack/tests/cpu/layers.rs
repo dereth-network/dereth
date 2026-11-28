@@ -857,6 +857,75 @@ fn a_patch_is_named_by_its_month_comes_after_the_one_before_it_and_is_dated_in_i
 }
 
 /// The test's rows: `[[class]]` by its `id`, its `int` a map.
+#[test]
+fn a_patch_lists_the_systems_it_turns_on_and_off_and_the_era_it_starts() {
+    let s = store();
+    s.write(
+        &w("patches/2005-02-later/features.toml"),
+        b"features_on = [\"trade\", \"housing\"]
+features_off = [\"spell_research\"]
+era = \"early\"
+",
+    )
+    .unwrap();
+    let l = read(&s).unwrap();
+    // The base, and a patch with no features.toml, switch nothing.
+    assert_eq!(l.layers[0].features, None);
+    assert_eq!(l.layers[1].features, None);
+    let f = l.layers[2].features.clone().expect("its features.toml");
+    assert_eq!(f.on, ["trade", "housing"]);
+    assert_eq!(f.off, ["spell_research"]);
+    assert_eq!(f.era.as_deref(), Some("early"));
+    assert!(f.names("spell_research") && !f.names("chess"));
+
+    // Folded over what the systems were before: each named one switched, the rest as they were.
+    let mut set = BTreeMap::new();
+    f.apply(&mut set, &|n| n == "spell_research").unwrap();
+    assert_eq!(
+        set,
+        BTreeMap::from([
+            ("housing".to_owned(), true),
+            ("spell_research".to_owned(), false),
+            ("trade".to_owned(), true),
+        ])
+    );
+    // Switching one to what it is already is refused, naming it.
+    let e = f.apply(&mut set, &|_| false).unwrap_err();
+    assert!(
+        e.contains("trade is on already") && e.contains("spell_research is off already"),
+        "{e}"
+    );
+
+    let bad = |text: &str, why: &str| {
+        let s = store();
+        s.write(&w("patches/2005-02-later/features.toml"), text.as_bytes())
+            .unwrap();
+        let e = read(&s).unwrap_err().to_string();
+        assert!(e.contains(why), "{text}: {e}");
+    };
+    bad(
+        "features_on = [\"Trade\"]
+",
+        "not a system's name",
+    );
+    bad(
+        "features_on = [\"trade\"]
+features_off = [\"trade\"]
+",
+        "trade is named twice",
+    );
+    bad(
+        "era = \"middle\"
+",
+        "era: \"middle\" is not an era",
+    );
+    bad(
+        "features = [\"trade\"]
+",
+        "unknown field",
+    );
+}
+
 struct Classes;
 
 impl RowKinds for Classes {

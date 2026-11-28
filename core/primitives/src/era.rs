@@ -391,6 +391,37 @@ era_features! {
     heritage_olthoi,
     /// Olthoi Spitter, for the Olthoi's player-killer island (November 2010).
     heritage_olthoi_spitter,
+    // Version 7 of the table starts here.
+    /// Restoring a deleted character from the character list within the hour its deletion
+    /// takes (May 2000). Without it a deleted character cannot be brought back.
+    character_restore,
+    /// Squelching every character of a player's account, squelching a character on chosen kinds
+    /// of message, and filtering kinds of message out altogether (July 2000). Without it a squelch
+    /// covers one character on every kind of message, and only local chat can be turned off.
+    squelch_filters,
+    /// Weapons that strike two or three times in one attack (January 2001). Without them such a
+    /// weapon strikes once.
+    multi_strike_attacks,
+    /// The Salvaging skill, and salvaging items of several materials in one go (October 2004).
+    /// Without it salvage yields what the best trained tinkering skill gives, and one salvage
+    /// takes items of one material.
+    salvaging,
+    // Version 8 of the table starts here: the later skills, each its own system. Without one a
+    // character can neither start with its skill nor train it.
+    /// The Two Handed Combat skill (October 2009).
+    two_handed_combat,
+    /// The Void Magic skill (November 2010).
+    void_magic,
+    /// The Shield skill (February 2012).
+    shield_skill,
+    /// The Recklessness skill (February 2012).
+    recklessness,
+    /// The Sneak Attack skill (February 2012).
+    sneak_attack,
+    /// The Dirty Fighting skill (February 2012).
+    dirty_fighting,
+    /// The Summoning skill (February 2013).
+    summoning,
 }
 
 /// The heritages every era lets a new character be: Aluvian, Gharu'ndim and Sho.
@@ -411,7 +442,29 @@ pub const LATER_HERITAGES: [(u32, &str); 10] = [
     (13, "heritage_olthoi_spitter"),
 ];
 
+/// Each skill that is a system of its own, by the number the skill table keys it by, with that
+/// system.
+pub const SYSTEM_SKILLS: [(u32, &str); 7] = [
+    (41, "two_handed_combat"),
+    (43, "void_magic"),
+    (48, "shield_skill"),
+    (50, "recklessness"),
+    (51, "sneak_attack"),
+    (52, "dirty_fighting"),
+    (54, "summoning"),
+];
+
 impl EraFeatures {
+    /// Whether a character may have the skill `skill` (by the skill table's number) with these
+    /// systems: every skill but one that is a system of its own ([`SYSTEM_SKILLS`]) the set lacks.
+    #[must_use]
+    pub fn has_skill(&self, skill: u32) -> bool {
+        SYSTEM_SKILLS
+            .iter()
+            .find(|(s, _)| *s == skill)
+            .is_none_or(|(_, name)| self.get(name) == Some(true))
+    }
+
     /// The heritages a new character may be with these systems: the first three, and each later
     /// one the set has, by number. `None` when the set has every later one: then character creation
     /// offers every heritage the data files define.
@@ -509,6 +562,10 @@ impl EraFeatures {
         fellowship_auto_accept: true,
         fellowship_open: true,
         allegiance_chat: true,
+        character_restore: true,
+        squelch_filters: true,
+        multi_strike_attacks: true,
+        salvaging: true,
         ..Self::NONE
     };
 
@@ -532,10 +589,11 @@ impl EraFeatures {
     /// The version of the systems' table, as [`EraFeatureBits`] carries it. Systems are only ever
     /// appended to the table, never moved or removed, so each version's systems are the first
     /// ones of every later version's; the version goes up by one whenever one is appended.
-    pub const TABLE_VERSION: u16 = 6;
+    pub const TABLE_VERSION: u16 = 8;
 
     /// How many systems each version of the table has, version 1 first.
-    pub const COUNT_BY_VERSION: [usize; Self::TABLE_VERSION as usize] = [24, 39, 52, 60, 62, 72];
+    pub const COUNT_BY_VERSION: [usize; Self::TABLE_VERSION as usize] =
+        [24, 39, 52, 60, 62, 72, 76, 83];
 
     /// How many systems version `version` of the table has, as far as this build can say: its own
     /// count for a version it knows, every system it has for a later one (whose first systems are
@@ -560,7 +618,7 @@ impl EraFeatures {
 /// off, and a bit past the reader's table (a newer writer) is skipped.
 ///
 /// Text form: the table version in decimal, a colon, and the bytes in hex, first byte first
-/// (`3:ffff5fffffff0f` is the end of retail).
+/// (`8:ffff5ffffffffff2ffff07` is the end of retail).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EraFeatureBits {
     /// The version of the table the bits were written against.
@@ -833,14 +891,15 @@ mod tests {
                 "allegiance_house_commands",
             ]
             .contains(&name)
-                || LATER_HERITAGES.iter().any(|(_, h)| *h == name);
+                || LATER_HERITAGES.iter().any(|(_, h)| *h == name)
+                || SYSTEM_SKILLS.iter().any(|(_, s)| *s == name);
             assert_eq!(
                 value,
                 !later_rule && (later_table || on.contains(&name)),
                 "{name}"
             );
         }
-        assert_eq!(EraFeatures::NAMES.len(), 72);
+        assert_eq!(EraFeatures::NAMES.len(), 83);
         assert_eq!(f, f.implied());
     }
 
@@ -953,7 +1012,7 @@ mod tests {
         assert!(text.contains(",chess=true,swear_xp_cost=true,"), "{text}");
         assert!(
             text.ends_with(
-                ",heritage_undead=false,heritage_olthoi=false,heritage_olthoi_spitter=false"
+                ",salvaging=true,two_handed_combat=false,void_magic=false,shield_skill=false,recklessness=false,sneak_attack=false,dirty_fighting=false,summoning=false"
             ),
             "{text}"
         );
@@ -1065,15 +1124,15 @@ mod tests {
         }
         assert_eq!(
             EraFeatureBits::of(EraFeatures::END_OF_RETAIL).to_string(),
-            "6:ffff5ffffffffff2ff"
+            "8:ffff5ffffffffff2ffff07"
         );
         assert_eq!(
             EraFeatureBits::of(EraFeatures::INFILTRATION).to_string(),
-            "6:0000dff7fefff70000"
+            "8:0000dff7fefff700000f00"
         );
         assert_eq!(
             EraFeatureBits::of(EraFeatures::LAUNCH).to_string(),
-            "6:0000a0000000000d00"
+            "8:0000a0000000000d000000"
         );
     }
 
@@ -1238,6 +1297,100 @@ mod tests {
         }
     }
 
+    /// A sixth-table peer reads a seventh-table announcement as it read a sixth one, and a
+    /// sixth-table announcement read here leaves character restore, the squelch filters,
+    /// multi-strike attacks and salvaging to the era's table: an older server playing Launch has
+    /// none of them, one playing February 2005 all four.
+    #[test]
+    fn a_sixth_table_peer_reads_the_seventh_table_as_it_read_the_sixth() {
+        let sixth_table = [
+            (
+                EraId::Eor,
+                [0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xf2, 0xff],
+            ),
+            (
+                EraId::Infiltration,
+                [0x00, 0x00, 0xdf, 0xf7, 0xfe, 0xff, 0xf7, 0x00, 0x00],
+            ),
+            (
+                EraId::Launch,
+                [0x00, 0x00, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00],
+            ),
+        ];
+        for (era, v6) in sixth_table {
+            let bits = EraFeatureBits::of(era.features());
+            for i in 0..72 {
+                let old = v6[i / 8] & (1 << (i % 8)) != 0;
+                assert_eq!(bits.bit(i), Some(old), "{era} bit {i}");
+            }
+            let over = EraFeatureBits {
+                table_version: 6,
+                bytes: v6.to_vec(),
+            }
+            .overrides();
+            for name in &EraFeatures::NAMES[72..] {
+                assert_eq!(over.get(name), None, "{era} {name} is unknown, never off");
+            }
+            assert_eq!(over.apply(era.features()), era.features(), "{era}");
+        }
+        let infiltration = EraId::Infiltration.features();
+        let launch = EraId::Launch.features();
+        for name in [
+            "character_restore",
+            "squelch_filters",
+            "multi_strike_attacks",
+            "salvaging",
+        ] {
+            assert_eq!(infiltration.get(name), Some(true), "{name}");
+            assert_eq!(launch.get(name), Some(false), "{name}");
+        }
+    }
+
+    /// A seventh-table peer reads an eighth-table announcement as it read a seventh one, and a
+    /// seventh-table announcement read here leaves the later skills to the era's table: none at
+    /// Launch or in February 2005, every one at the end of retail.
+    #[test]
+    fn a_seventh_table_peer_reads_the_eighth_table_as_it_read_the_seventh() {
+        let seventh_table = [
+            (
+                EraId::Eor,
+                [0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xf2, 0xff, 0x0f],
+            ),
+            (
+                EraId::Infiltration,
+                [0x00, 0x00, 0xdf, 0xf7, 0xfe, 0xff, 0xf7, 0x00, 0x00, 0x0f],
+            ),
+            (
+                EraId::Launch,
+                [0x00, 0x00, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00],
+            ),
+        ];
+        for (era, v7) in seventh_table {
+            let bits = EraFeatureBits::of(era.features());
+            for i in 0..76 {
+                let old = v7[i / 8] & (1 << (i % 8)) != 0;
+                assert_eq!(bits.bit(i), Some(old), "{era} bit {i}");
+            }
+            let over = EraFeatureBits {
+                table_version: 7,
+                bytes: v7.to_vec(),
+            }
+            .overrides();
+            for name in &EraFeatures::NAMES[76..] {
+                assert_eq!(over.get(name), None, "{era} {name} is unknown, never off");
+            }
+            assert_eq!(over.apply(era.features()), era.features(), "{era}");
+        }
+        for (skill, name) in SYSTEM_SKILLS {
+            assert!(EraFeatures::NAMES[76..].contains(&name), "{name}");
+            assert!(!EraId::Launch.features().has_skill(skill), "{name}");
+            assert!(!EraId::Infiltration.features().has_skill(skill), "{name}");
+            assert!(EraId::Eor.features().has_skill(skill), "{name}");
+        }
+        // A skill that is no system of its own is every world's.
+        assert!(EraFeatures::NONE.has_skill(6), "Melee Defense");
+    }
+
     /// Launch and February 2005 offer Aluvian, Gharu'ndim and Sho; the end of retail every
     /// heritage the files define; New Dereth its own peoples. Each later heritage is its own
     /// system, so a world that turns one on offers it too.
@@ -1275,7 +1428,9 @@ mod tests {
         // A newer writer: more systems, all on, past this table's last bit.
         let newer = EraFeatureBits {
             table_version: EraFeatures::TABLE_VERSION + 1,
-            bytes: vec![0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xf2, 0xff, 0xff],
+            bytes: vec![
+                0xff, 0xff, 0x5f, 0xff, 0xff, 0xff, 0xff, 0xf2, 0xff, 0xff, 0xff, 0xff,
+            ],
         };
         assert_eq!(
             newer.overrides().apply(EraFeatures::NONE),
@@ -1306,6 +1461,8 @@ mod tests {
         assert_eq!(EraFeatures::count_at_version(4), 60);
         assert_eq!(EraFeatures::count_at_version(5), 62);
         assert_eq!(EraFeatures::count_at_version(6), 72);
+        assert_eq!(EraFeatures::count_at_version(7), 76);
+        assert_eq!(EraFeatures::count_at_version(8), 83);
         assert_eq!(EraFeatures::count_at_version(u16::MAX), EraFeatures::COUNT);
     }
 
@@ -1315,7 +1472,7 @@ mod tests {
             assert!(EraFeatureBits::parse(bad).is_err(), "{bad}");
         }
         assert_eq!(
-            EraFeatureBits::parse(" 6:FFff5FfFfFfFfFf2fF "),
+            EraFeatureBits::parse(" 8:FFff5FfFfFfFfFf2fFfF07 "),
             Ok(EraFeatureBits::of(EraFeatures::END_OF_RETAIL))
         );
         assert_eq!(

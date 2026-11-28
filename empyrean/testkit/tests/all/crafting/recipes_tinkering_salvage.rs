@@ -923,3 +923,80 @@ fn a_world_without_tinkering_refuses_salvaging_and_tinkering_recipes() {
     });
     assert_eq!(sent, [MOTION, CONFIRM, USE_DONE], "{sent:04X?}");
 }
+
+/// Divergence: V582
+/// A world with tinkering but without salvaging (October 2004) salvages with the best trained
+/// tinkering skill alone, and one material at a time: of a Steel and an Iron sword, the Iron one is
+/// left and named as not suitable. With salvaging, the Iron sword salvages with the Salvaging skill.
+#[test]
+fn a_world_without_salvaging_salvages_one_material_with_the_tinkering_skill() {
+    use empyrean_common::era::{with_features, EraExt as _, EraFeatures, EraId};
+    let mut ts = server();
+    ts.world.era = with_features(
+        EraId::Eor.rules(),
+        EraFeatures {
+            salvaging: false,
+            ..EraId::Eor.features()
+        },
+    );
+    let (id, session) = join(&mut ts, "alpha", ALPHA, 100);
+    // Salvaging well above Weapon Tinkering, so that it wins wherever it counts.
+    ts.world
+        .objects
+        .get_mut(ObjectGuid::new(ALPHA))
+        .unwrap()
+        .biota
+        .properties_skill
+        .as_mut()
+        .unwrap()
+        .get_mut(&Skill::Salvaging)
+        .unwrap()
+        .init_level = 400;
+    let ust = give(&mut ts, UST);
+    let sword = |ts: &mut TestServer, material: MaterialType| {
+        let g = give(ts, SWORD);
+        let o = ts.world.objects.get_mut(g).unwrap();
+        o.set_item_workmanship(Some(5));
+        o.set_property(
+            PropertyInt::MaterialType,
+            i32::try_from(material.0).unwrap(),
+        );
+        g
+    };
+    let steel = sword(&mut ts, MaterialType::Steel);
+    let iron = sword(&mut ts, MaterialType::Iron);
+    ts.advance(0.1);
+    let salvage = |ts: &mut TestServer, items: &[u32]| {
+        let request = InventoryCreateTinkeringTool {
+            tool: ObjectId(ust.full()),
+            items: items.iter().map(|i| ObjectId(*i)).collect(),
+        };
+        let (_, g) = exchange(ts, id, session, 0.3, |ts| ts.send_game_action(id, &request));
+        all(&g, SALVAGE_RESULT)
+            .into_iter()
+            .map(|m| m.decode::<SalvageResultMessage>())
+            .collect::<Vec<_>>()
+    };
+
+    let both = salvage(&mut ts, &[steel.full(), iron.full()]);
+    assert_eq!(both.len(), 1, "the Steel sword's result alone");
+    assert_eq!(both[0].not_salvagable, [ObjectId(iron.full())]);
+    assert_eq!(
+        both[0].skill_used,
+        u32::try_from(Skill::WeaponTinkering.0).unwrap()
+    );
+    assert_eq!(both[0].results.len(), 1);
+    assert_eq!(both[0].results[0].material, MaterialType::Steel.0);
+    assert!(ts.world.objects.get(steel).is_none(), "salvaged");
+    assert!(ts.world.objects.get(iron).is_some(), "left");
+
+    ts.world.era = EraId::Eor.rules();
+    let iron_alone = salvage(&mut ts, &[iron.full()]);
+    assert_eq!(iron_alone.len(), 1);
+    assert!(iron_alone[0].not_salvagable.is_empty());
+    assert_eq!(
+        iron_alone[0].skill_used,
+        u32::try_from(Skill::Salvaging.0).unwrap(),
+        "the Salvaging skill counts again"
+    );
+}
