@@ -62,6 +62,7 @@ pub const SHARED: &[&str] = &[
     "dereth-progression",
     "dereth-protocol",
     "dereth-rules",
+    "dereth-scenery",
     "dereth-server-updater",
     "dereth-server-websocket",
     "dereth-terrain",

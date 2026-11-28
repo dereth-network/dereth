@@ -30,6 +30,7 @@ dereth-primitives.workspace = true
 dereth-world-data.workspace = true
 # Not ACE: the client's scenery placement, for a world on a finer land grid than retail's.
 dereth-terrain.workspace = true
+dereth-scenery.workspace = true
 dereth-landscape.workspace = true
 empyrean-entity.workspace = true
 empyrean-tables.workspace = true

@@ -134,6 +134,7 @@ pub fn placements(w: &World, landblock: u16) -> Vec<(DatStaticKind, CellStatic, 
         .cell_dat()
         .read_from_dat::<empyrean_dat::file_types::CellLandblock>(block.terrain_id().0)
     {
+        _ if scenery_layer(w).is_some() => layer_scenes(w, block),
         Some(land) if land.dense.is_some() => finer_grid_scenes(w, block, &land, info.as_deref()),
         _ => land_scenes(w, block, info.as_deref()),
     };
@@ -330,6 +331,125 @@ fn land_scenes(
         }
     }
     out
+}
+
+/// Not ACE (V583): the scenery of a world whose portal holds a scenery layer, which ACE cannot
+/// read. It is the client's own growth of the layer over the client's own meshes of the land
+/// (`dereth_terrain::layer`), the same objects at the same places, and every one a body but the
+/// frills, which only the client draws. Empty for a block the physics world does not hold.
+fn layer_scenes(w: &World, block: LandblockId) -> Vec<(CellStatic, f32)> {
+    let (Some(layer), Some(region)) = (scenery_layer(w), w.dats.portal_dat().try_region_desc())
+    else {
+        return Vec::new();
+    };
+    if w.physics.land().landblock(block).is_none() {
+        return Vec::new();
+    }
+    let land = WorldLand {
+        w,
+        region,
+        table: dereth_terrain::land::mesh::height_table(region),
+        squares: layer.layer().head.squares,
+    };
+    layer
+        .block_scenery(region, i32::from(block.x()), i32::from(block.y()), &land)
+        .into_iter()
+        .filter(|p| !p.frill)
+        .map(|p| (placed(block.cell(p.cell), p.object, p.frame), p.scale))
+        .collect()
+}
+
+/// Not ACE (V583): the scenery layer of the world's portal, read once for the world's files;
+/// `None` for a world with none, which is every retail world. The files read again (the overlay
+/// reloaded) read their own, with tiles grown afresh; files gone take their layer with them.
+pub fn scenery_layer(w: &World) -> Option<std::sync::Arc<dereth_terrain::layer::LandLayer>> {
+    use std::sync::{Arc, Weak};
+    type Kept = Vec<(
+        Weak<empyrean_dat::DatManager>,
+        Option<Arc<dereth_terrain::layer::LandLayer>>,
+    )>;
+    static LAYERS: std::sync::OnceLock<std::sync::Mutex<Kept>> = std::sync::OnceLock::new();
+    let mut kept = LAYERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A weak handle keeps its files' allocation, so files kept here are never mistaken for new
+    // ones made where they were.
+    kept.retain(|(d, _)| d.strong_count() > 0);
+    let ours = Arc::downgrade(&w.dats);
+    if let Some((_, layer)) = kept.iter().find(|(d, _)| Weak::ptr_eq(d, &ours)) {
+        return layer.clone();
+    }
+    let portal = w.dats.portal_dat();
+    let layer = portal
+        .get_reader_for_file(dereth_scenery::layer::HEAD)
+        .and_then(|head| match dereth_scenery::Layer::new(&head) {
+            Ok(layer) => Some(Arc::new(dereth_terrain::layer::LandLayer::new(layer))),
+            Err(e) => {
+                log::warn!("the world's scenery layer does not read: {e}");
+                None
+            }
+        });
+    kept.push((ours, layer.clone()));
+    layer
+}
+
+/// The world's land as its scenery layer stands on it: its landblocks at full detail, its tiles
+/// and what its landblocks place outside.
+struct WorldLand<'a> {
+    w: &'a World,
+    region: &'a dereth_assets::Region,
+    table: [f32; 256],
+    squares: u32,
+}
+
+impl dereth_terrain::layer::LandSource for WorldLand<'_> {
+    fn block(&self, bx: i32, by: i32) -> Option<std::sync::Arc<dereth_terrain::layer::LandBlock>> {
+        let (x, y) = (u8::try_from(bx).ok()?, u8::try_from(by).ok()?);
+        let id = LandblockId(u16::from(x) << 8 | u16::from(y));
+        let lb = self
+            .w
+            .dats
+            .cell_dat()
+            .read_from_dat::<empyrean_dat::file_types::CellLandblock>(id.terrain_id().0)?;
+        let mesh = dereth_terrain::land::mesh::generate_landblock_with_table(
+            &lb,
+            self.region,
+            &self.table,
+            bx,
+            by,
+            1,
+            dereth_landscape::Direction::InViewerBlock,
+        );
+        Some(std::sync::Arc::new(dereth_terrain::layer::LandBlock {
+            lb: (*lb).clone(),
+            mesh,
+        }))
+    }
+
+    fn tile(&self, tx: u32, ty: u32) -> Option<dereth_scenery::Tile> {
+        let id = dereth_scenery::layer::tile_record(tx, ty)?;
+        let bytes = self.w.dats.portal_dat().get_reader_for_file(id)?;
+        dereth_scenery::Tile::decode(&bytes, self.squares).ok()
+    }
+
+    fn placed(&self, bx: i32, by: i32) -> Vec<(DataId, Frame)> {
+        let (Ok(x), Ok(y)) = (u8::try_from(bx), u8::try_from(by)) else {
+            return Vec::new();
+        };
+        let id = LandblockId(u16::from(x) << 8 | u16::from(y));
+        self.w
+            .dats
+            .cell_dat()
+            .read_from_dat::<empyrean_dat::file_types::LandblockInfo>(id.info_id().0)
+            .map_or_else(Vec::new, |info| {
+                info.objects
+                    .iter()
+                    .map(|o| (o.id, o.frame))
+                    .chain(info.buildings.iter().map(|b| (b.id, b.frame)))
+                    .collect()
+            })
+    }
 }
 
 /// Not ACE: the scenery of a block laid on a finer land grid than retail's, which ACE cannot
