@@ -45,6 +45,9 @@ pub struct View {
     pub ac2_ok: bool,
     /// Asheron's Call's own files are here.
     pub ac1: bool,
+    /// The files the land is built from that either game's files lack, each said for the player
+    /// ([`dereth_launch::newdereth::missing_inputs`]): Build is not offered while there are any.
+    pub missing: Vec<String>,
     /// The New Dereth world's file, once it has been fetched.
     pub world: Option<String>,
     pub built: Option<BuiltView>,

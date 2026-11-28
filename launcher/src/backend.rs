@@ -3168,6 +3168,12 @@ impl Backend {
 
     fn newdereth_view(&self) -> crate::newdereth::View {
         let ac2 = self.state.auberean_default_set().map(|s| s.path.clone());
+        let missing = self
+            .state
+            .shared_set()
+            .zip(ac2.as_deref())
+            .map(|(dats, ac2)| dereth_launch::newdereth::missing_inputs(&dats.path, ac2))
+            .unwrap_or_default();
         let world = self.newdereth_world();
         let built = self.newdereth_built();
         // Out of date when the world pins a land and the set is not it.
@@ -3187,6 +3193,7 @@ impl Backend {
                 .is_some_and(|d| dereth_launch::auberean::check_install(d).ok),
             ac2: ac2.map(|d| d.display().to_string()),
             ac1: self.state.shared_set().is_some(),
+            missing,
             world: world.map(|w| w.display().to_string()),
             stale,
             built: built.map(|b| crate::newdereth::BuiltView {
@@ -3239,6 +3246,12 @@ impl Backend {
             let check = dereth_launch::auberean::check_install(&ac2);
             if !check.ok {
                 return Err(check.summary);
+            }
+            if let Some(first) = dereth_launch::newdereth::missing_inputs(&dats, &ac2)
+                .into_iter()
+                .next()
+            {
+                return Err(first);
             }
             let world = b.newdereth_world();
             let home = b.worlds_home.clone();
@@ -4403,6 +4416,61 @@ mod tests {
             .join(FOLDER)
             .join(FILE)
             .is_file());
+    }
+
+    /// Build is offered for the New Dereth data set only when both games' files hold every file
+    /// the land is built from: a set without its high-resolution textures is named on the page,
+    /// with where they come from, and a build is refused at once rather than minutes in.
+    #[test]
+    fn the_newdereth_set_is_not_built_from_files_without_the_high_resolution_textures() {
+        let (b, dir) = backend("newdereth-inputs");
+        let shared: Shared = Arc::new(Mutex::new(b));
+        let never: &crate::ac2_look::RunTool<'_> = &|_, _, _| Err("not run".into());
+        let no_fetch = |_: &Path| -> Result<PathBuf, String> { Err("not fetched".into()) };
+        let remember = |_: &Path, _: &Path| {};
+        std::fs::write(
+            dir.join("client").join(format!(
+                "{}{}",
+                dereth_launch::newdereth::PROGRAM,
+                std::env::consts::EXE_SUFFIX
+            )),
+            b"a stand-in",
+        )
+        .unwrap();
+        let ac2 = dir.join("ac2");
+        write_auberean_set(&ac2, dereth_launch::auberean::END_OF_RETAIL);
+        {
+            let mut b = lock(&shared);
+            let find = dereth_launch::auberean::read_folder(&ac2, &b.state);
+            library::add_find(&mut b.state, find);
+        }
+        assert!(lock(&shared).snapshot().newdereth.missing.is_empty());
+        let dats = lock(&shared).state.shared_set().unwrap().path.clone();
+        // The high-resolution textures of either game.
+        let high_res = |of_ac2: bool| {
+            dereth_launch::newdereth::INPUTS
+                .iter()
+                .find(|i| i.ac2 == of_ac2 && i.what.contains("high-resolution"))
+                .unwrap()
+                .name
+        };
+        std::fs::remove_file(dats.join(high_res(false))).unwrap();
+        let view = lock(&shared).snapshot().newdereth;
+        assert!(view.ac1 && view.ac2_ok, "both sets are there and check");
+        let said =
+            "Your Asheron's Call data files have no client_highres.dat, the high-resolution \
+                    textures. Download them again in the Library, or add a folder that has it.";
+        assert_eq!(view.missing, [said]);
+        assert_eq!(
+            Backend::build_newdereth(&shared, never, &no_fetch, &remember),
+            Err(said.into())
+        );
+        assert!(lock(&shared).snapshot().newdereth.progress.is_none());
+        // Asheron's Call 2's too, which its install can be without.
+        std::fs::remove_file(ac2.join(high_res(true))).unwrap();
+        let missing = lock(&shared).snapshot().newdereth.missing;
+        assert_eq!(missing.len(), 2);
+        assert!(missing[1].contains("Asheron's Call 2 data files have no highres.dat"));
     }
 
     /// The New Dereth data set builds through the art tool beside the client, from the Library's

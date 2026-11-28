@@ -9,6 +9,7 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- New Dereth's Build says which data file is missing before it starts.
 
 ## 0.5.11 (2026-11-28)
 - Worlds you host show their era while they're stopped.

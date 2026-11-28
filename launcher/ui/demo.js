@@ -497,7 +497,7 @@
   const newDerethView = () => {
     const set = (state.auberean?.dat_sets ?? []).find((d) => d.origin.kind === "shared");
     return {
-      tool: true, ac2: set?.path ?? null, ac2_ok: !!set, ac1: state.dat_sets.some((d) => d.kind === "modern"),
+      tool: true, ac2: set?.path ?? null, ac2_ok: !!set, ac1: state.dat_sets.some((d) => d.kind === "modern"), missing: [],
       world: "C:\\Users\\you\\Documents\\Lyceum\\New Dereth\\world.toml", built: newDerethBuilt, stale: false, progress: null,
       failed: newDerethFailed,
     };

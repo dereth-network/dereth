@@ -164,6 +164,72 @@ pub const LAND_FILES: [(&str, &str); 4] = [
     ("world.toml", "rules_sha256"),
 ];
 
+/// One file the land is built from, as the tool opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Input {
+    /// Whether it is one of Asheron's Call 2's files, else Asheron's Call's.
+    pub ac2: bool,
+    pub name: &'static str,
+    /// What it is, where its name doesn't say.
+    pub what: &'static str,
+}
+
+impl Input {
+    const fn ac1(dat: dereth_dat::ModernDat, what: &'static str) -> Self {
+        Self {
+            ac2: false,
+            name: dat.file_name(),
+            what,
+        }
+    }
+
+    const fn ac2(name: &'static str, what: &'static str) -> Self {
+        Self {
+            ac2: true,
+            name,
+            what,
+        }
+    }
+}
+
+/// What the high-resolution textures are called beside their file's name.
+const HIGH_RES: &str = ", the high-resolution textures";
+
+/// Every file the land is built from. The tool needs each of them; the high-resolution textures
+/// are the ones a set of either game can be without.
+pub const INPUTS: [Input; 8] = [
+    Input::ac1(dereth_dat::ModernDat::Cell, ""),
+    Input::ac1(dereth_dat::ModernDat::Portal, ""),
+    Input::ac1(dereth_dat::ModernDat::Local, ""),
+    Input::ac1(dereth_dat::ModernDat::HighRes, HIGH_RES),
+    Input::ac2("cell_1.dat", ""),
+    Input::ac2("portal.dat", ""),
+    Input::ac2("local_English.dat", ""),
+    Input::ac2("highres.dat", HIGH_RES),
+];
+
+/// The files of [`INPUTS`] that Asheron's Call's files `dats` and Asheron's Call 2's `ac2` don't
+/// have, each said for the player: which file, whose, and where it comes from. Empty when the land
+/// can be built from them.
+#[must_use]
+pub fn missing_inputs(dats: &Path, ac2: &Path) -> Vec<String> {
+    INPUTS
+        .iter()
+        .filter(|i| !(if i.ac2 { ac2 } else { dats }).join(i.name).is_file())
+        .map(|Input { ac2, name, what }| {
+            let game = if *ac2 {
+                "Asheron's Call 2"
+            } else {
+                "Asheron's Call"
+            };
+            format!(
+                "Your {game} data files have no {name}{what}. Download them again in the \
+                 Library, or add a folder that has it."
+            )
+        })
+        .collect()
+}
+
 /// The tool's arguments that build the data set for the world `world` (its `world.toml`) from
 /// Asheron's Call's files `dats` and Asheron's Call 2's `ac2` into the folder `out`.
 #[must_use]
@@ -286,6 +352,34 @@ pub fn stats_file(overlay: &Path, staging: &Path) -> Option<PathBuf> {
 mod tests {
     //! Behaviour: none (the launcher's half of building the New Dereth data set)
     use super::*;
+
+    /// Every file the tool reads is looked for in its own game's files, and each one missing is
+    /// named with its game and where to get it: the high-resolution textures as well.
+    #[test]
+    fn each_land_input_a_games_files_lack_is_named_with_where_it_comes_from() {
+        let dir = std::env::temp_dir().join(format!("newdereth-inputs-{}", std::process::id()));
+        let (dats, ac2) = (dir.join("ac1"), dir.join("ac2"));
+        for i in INPUTS {
+            let at = if i.ac2 { &ac2 } else { &dats };
+            std::fs::create_dir_all(at).unwrap();
+            std::fs::write(at.join(i.name), b"x").unwrap();
+        }
+        assert!(missing_inputs(&dats, &ac2).is_empty());
+        std::fs::remove_file(dereth_dat::ModernDat::HighRes.in_dir(&dats)).unwrap();
+        std::fs::remove_file(ac2.join(INPUTS[7].name)).unwrap();
+        assert_eq!(
+            missing_inputs(&dats, &ac2),
+            [
+                "Your Asheron's Call data files have no client_highres.dat, the high-resolution \
+                 textures. Download them again in the Library, or add a folder that has it.",
+                "Your Asheron's Call 2 data files have no highres.dat, the high-resolution \
+                 textures. Download them again in the Library, or add a folder that has it."
+            ]
+        );
+        // Each game's files are looked for in its own folder only.
+        assert_eq!(missing_inputs(&ac2, &dats).len(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_build_is_asked_for_the_world_both_games_files_and_its_folder() {

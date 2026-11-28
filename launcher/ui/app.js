@@ -2372,8 +2372,10 @@ function newDereth() {
     : n.stale ? "New Dereth's land has changed since this was built."
     : n.built ? `Built, generation ${n.built.generation}.` : "Not built yet.";
   const why = !n.tool ? "This Dereth has no art tool." : !n.ac1 ? "Add your Asheron's Call data files first." : "";
+  // Each file the land needs that either game's files lack, with where it comes from.
+  const missing = (n.missing ?? []).map((m) => `<div class="sub warn">${esc(m)}</div>`).join("");
   const label = !n.built ? "Build Data Set" : n.stale ? "Rebuild" : "";
-  const button = label ? `<button class="btn" data-act="newdereth-build" ${p || why || !n.ac2_ok ? "disabled" : ""}>${label}</button>` : "";
+  const button = label ? `<button class="btn" data-act="newdereth-build" ${p || why || missing || !n.ac2_ok ? "disabled" : ""}>${label}</button>` : "";
   const bar = p ? `<div class="get-bar">${stepBar(p)}</div>` : "";
   return `${caption}<div class="list">
       <div class="row static"><div class="grow"><div class="name">Asheron's Call 2 data files</div>
@@ -2381,7 +2383,7 @@ function newDereth() {
       <div class="row static"><div class="grow"><div class="name">New Dereth data set <span class="muted small">${said}</span></div>
         ${n.built ? `<div class="sub muted small path" title="${esc(n.built.overlay)}">${esc(n.built.overlay)}</div>` : ""}
         ${n.built?.converter ? `<div class="sub muted small">Converter ${esc(n.built.converter)}</div>` : ""}${bar}
-        ${why ? `<div class="sub warn">${why}</div>` : ""}
+        ${why ? `<div class="sub warn">${why}</div>` : missing}
         ${n.failed && !p ? `<div class="sub bad small said">The last build failed: ${esc(n.failed)}</div>` : ""}</div>
         <div class="btns">${button}</div></div></div>${setBelow("auberean")}`;
 }
