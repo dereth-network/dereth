@@ -52,6 +52,9 @@ pub struct View {
     pub update: crate::host_updates::View,
     /// It updates by itself while it runs ([`crate::host_updates::automatic`]).
     pub automatic_updates: bool,
+    /// For a world whose era plays a world repository: the layer and release it serves, their
+    /// change log entries, and a newer release found or downloaded.
+    pub world_release: Option<crate::host_world::View>,
     pub publication: Option<crate::host_publication::Publication>,
     /// Its folder, where its configuration, databases and log are.
     pub folder: PathBuf,
@@ -341,6 +344,10 @@ pub fn views(shared: &Shared) -> Vec<View> {
             service: crate::host_service::installed(&dir),
             update: crate::host_updates::view(&dir),
             automatic_updates: crate::host_updates::automatic(&dir),
+            world_release: match definition.game {
+                Game::Dereth => crate::host_world::view(&dir),
+                Game::Auberean => None,
+            },
             publication,
             unpublished_changes,
             source_gone,
@@ -689,6 +696,9 @@ pub fn prepare_host(
                         &output.stderr,
                     )));
                 }
+                // A world repository's layer, as the import tool named it: what the world serves,
+                // which its releases are compared with from now on.
+                crate::host_world::fetched(&dir, &String::from_utf8_lossy(&output.stdout))?;
                 // The release the world database was made from, as the import tool named it,
                 // kept beside it for the world's page.
                 match crate::host_config::fetched_dump(&String::from_utf8_lossy(&output.stdout)) {
@@ -1250,8 +1260,13 @@ fn check_update(shared: &Shared, id: &str) -> Result<(), String> {
     }
     let dir = begin(shared, id, "Checking for updates...")?;
     let result = crate::host_updates::check(&dir);
+    // The world's own releases too, for a world whose era plays a world repository.
+    let world = match host_runtime::read_definition(&dir).map(|d| d.game) {
+        Ok(Game::Dereth) => crate::host_world::check_now(&dir, None),
+        _ => Ok(()),
+    };
     finish(shared, id, Ok(()), "");
-    result
+    result.and(world)
 }
 
 /// While the launcher is open, look for server updates once an hour.
@@ -1350,6 +1365,80 @@ pub async fn rollback_host_update(
             .try_lock()
             .map_err(|_| "Stop the world before undoing its update.")?;
         crate::host_updates::rollback(&dir)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    finish(&shared, &id, result, "");
+    Ok(())
+}
+
+/// Take the newer world `release` found for the world `id`'s world repository: it downloads now,
+/// and goes in the next time the world stops or starts.
+#[tauri::command]
+pub async fn take_world_update(
+    shared: State<'_, Shared>,
+    id: String,
+    release: String,
+) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let dir = begin(
+        &shared,
+        &id,
+        &format!("Downloading the world's {release}..."),
+    )?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::host_world::check_now(&dir, Some(&release))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    finish(&shared, &id, result, "");
+    Ok(())
+}
+
+/// Drop the newer world downloaded for the world `id`.
+#[tauri::command]
+pub async fn cancel_world_update(shared: State<'_, Shared>, id: String) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let dir = begin(&shared, &id, "Canceling the world update...")?;
+    let result = tauri::async_runtime::spawn_blocking(move || crate::host_world::cancel(&dir))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    finish(&shared, &id, result, "");
+    Ok(())
+}
+
+/// Undo the stopped world `id`'s last world update: the world it played before goes back in.
+#[tauri::command]
+pub async fn undo_world_update(
+    app: tauri::AppHandle,
+    shared: State<'_, Shared>,
+    id: String,
+) -> Result<(), String> {
+    if !app
+        .dialog()
+        .message("Go back to the world this world played before its last world update? Characters keep what they did since.")
+        .title("Undo world update")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+        .blocking_show()
+    {
+        return Ok(());
+    }
+    let shared = shared.inner().clone();
+    let dir = begin(&shared, &id, "Undoing the world update...")?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let guard = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("run.lock"))
+            .map_err(|e| e.to_string())?;
+        guard
+            .try_lock()
+            .map_err(|_| "Stop the world before undoing its world update.")?;
+        crate::host_world::rollback(&dir).map(|_| ())
     })
     .await
     .map_err(|e| e.to_string())

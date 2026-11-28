@@ -36,6 +36,8 @@ empyrean-store.workspace = true
 
 [dev-dependencies]
 # The row schema's items, made as the shared pack format makes them.
+# A release's manifest read back as a host reads it.
+dereth-world-release.workspace = true
 
 [build-dependencies]
 sha2.workspace = true

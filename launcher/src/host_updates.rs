@@ -97,8 +97,9 @@ pub fn set_automatic(dir: &Path, on: bool) -> Result<(), String> {
 }
 
 /// Holds the world's update work to one process at a time: the launcher's check, and the one its
-/// supervisor runs while the world runs in the background. Waits for the other to finish.
-fn hold(dir: &Path) -> Result<std::fs::File, String> {
+/// supervisor runs while the world runs in the background, of its server and of its world
+/// repository ([`crate::host_world`]). Waits for the other to finish.
+pub(crate) fn hold(dir: &Path) -> Result<std::fs::File, String> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

@@ -4,7 +4,8 @@
 //! ```text
 //! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...
-//! empyrean-import world release --world <world.toml> --version <x.y.z> --out <folder> [--previous <manifest.json>] [--dumps <folder>] [--dats <folder>]...
+//! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...
+//! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! ```
 //!
@@ -44,7 +45,9 @@
 //! --patches world.sql --patches empyrean.sql` builds the same pack from them.
 //!
 //! `release` makes a release of the world: the packs of its written layers and a manifest of every
-//! layer ([`release`]).
+//! layer, numbered by the version rule ([`release`]). `plan` says, without folding anything, the
+//! version the next release after `--previous` takes and why, and each layer's digest
+//! ([`digest`]).
 //!
 //! `cutover` checks a server's shard database before the server is pointed at the world's layer:
 //! it refuses when a saved house, or a house permission, is under a guid the world's newest
@@ -378,7 +381,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z> --out <folder> [--previous <manifest.json>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {
@@ -386,6 +389,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("check") => run_check(&args[1..]),
         Some("build") => run_build(&args[1..]),
         Some("release") => release::run(&args[1..]),
+        Some("plan") => release::run_plan(&args[1..]),
         Some("cutover") => cutover::run(&args[1..]),
         _ => Err(USAGE.into()),
     };
@@ -400,6 +404,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 pub mod cutover;
+pub mod digest;
 pub mod release;
 
 #[cfg(test)]

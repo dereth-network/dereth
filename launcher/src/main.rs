@@ -26,6 +26,7 @@ mod host_publication;
 mod host_runtime;
 mod host_service;
 mod host_updates;
+mod host_world;
 mod host_yalain;
 mod hosts;
 mod join;
@@ -1248,6 +1249,9 @@ fn main() {
             hosts::cancel_host_update,
             hosts::approve_host_update,
             hosts::rollback_host_update,
+            hosts::take_world_update,
+            hosts::cancel_world_update,
+            hosts::undo_world_update,
             hosts::choose_host_dats,
             hosts::create_host,
             hosts::create_yalain_host,
@@ -2033,6 +2037,57 @@ mod tests {
             3,
             "every era it lists"
         );
+    }
+
+    /// Every button the page's click handler acts on is one it finds: the handler takes the
+    /// nearest element with one of the attributes it lists, so a button whose attribute is missing
+    /// from the list does nothing (as the world update buttons once did).
+    #[test]
+    fn every_button_the_click_handler_acts_on_is_one_it_finds() {
+        let page = include_str!("../ui/app.js");
+        let at = page
+            .find("document.addEventListener(\"click\", async (ev) => {")
+            .expect("the click handler");
+        let handler = &page[at..];
+        let handler = &handler[..handler
+            .find(
+                "
+});",
+            )
+            .expect("its end")];
+        let list = handler
+            .split_once("ev.target.closest(\"")
+            .and_then(|(_, r)| r.split_once("\")"))
+            .expect("the attributes it finds")
+            .0;
+        let mut acted = 0;
+        for part in handler.split("if (d.").skip(1) {
+            let name: String = part
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            let mut attribute = String::from("[data-");
+            for c in name.chars() {
+                if c.is_ascii_uppercase() {
+                    attribute.push('-');
+                }
+                attribute.push(c.to_ascii_lowercase());
+            }
+            attribute.push(']');
+            assert!(
+                list.contains(&attribute),
+                "{attribute} is acted on but never found"
+            );
+            acted += 1;
+        }
+        assert!(acted > 50, "{acted}");
+        for button in [
+            "[data-world-take]",
+            "[data-world-cancel]",
+            "[data-world-undo]",
+        ] {
+            assert!(list.contains(button), "{button}");
+        }
     }
 
     fn page_function(name: &str) -> &'static str {

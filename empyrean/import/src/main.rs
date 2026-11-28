@@ -34,6 +34,8 @@
 //! empyrean-import ac1999 dat-overlay --revision <sha> --base <dir> --out <dir> --world-key <name> [--source <repository>] [--with-events --reference <file>...]
 //! empyrean-import world check --world <world.toml> [--dumps <folder>]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>]
+//! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>]
+//! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import gdle --sql <dump.sql> --patches <dir|file>... [--now <YYYY-MM-DD HH:MM:SS>] --out <dir>
 //! empyrean-import --sql <dump.sql> [--patches …] [--json …] [--era <era>] --overlay <overlay.sqlite>

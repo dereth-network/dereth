@@ -690,6 +690,9 @@
     cancel_host_update: ({ id }) => { const h = hostBy(id); h.update.pending = false; h.update.message = "Update canceled."; },
     approve_host_update: ({ id }) => { const h = hostBy(id); h.update.pending = true; h.update.message = `Empyrean ${h.update.version} is downloaded. It goes in the next time this world stops or starts.`; },
     rollback_host_update: ({ id }) => { hostBy(id).update = { message: "Back on Empyrean 0.3.3, with the databases as they were before the update." }; },
+    take_world_update: ({ id, release }) => { const w = hostBy(id).world_release; if (w) { w.offered = null; w.pending = release; w.message = `${w.name} ${release} is downloaded. It goes in the next time this world stops or starts.`; } },
+    cancel_world_update: ({ id }) => { const w = hostBy(id).world_release; if (w) { w.offered = w.pending; w.pending = null; w.message = "World update canceled."; } },
+    undo_world_update: ({ id }) => { const w = hostBy(id).world_release; if (w) { w.release = w.undo; w.undo = null; w.message = `Back on ${w.release}.`; } },
     check_components: () => {
       for (const c of components) { const r = RELEASES[c.product]; c.latest = r.version; c.latest_notes = r.notes; c.latest_size = r.size; c.offer = offerOf(c); }
     },

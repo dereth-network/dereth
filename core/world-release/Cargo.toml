@@ -1,0 +1,18 @@
+[package]
+name = "dereth-world-release"
+description = "A world repository's release as a host reads it: its manifest, what a host serving one of its layers records, and what the newest release asks of that host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# Every test is a `#[cfg(test)]` module beside the code it tests.
+autotests = false
+
+[dependencies]
+# The manifest is JSON, and what a host serves is kept as JSON beside its world.
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

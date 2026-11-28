@@ -451,9 +451,12 @@ fn stop_word(game: Game) -> &'static [u8] {
 
 /// The world in `dir` as it starts: a downloaded update of its server's release put in first, then
 /// its definition read, so the start runs the program the update put in (a Yalain release takes
-/// the old one's place in the world's server folder).
+/// the old one's place in the world's server folder). A newer world downloaded from its world
+/// repository goes in too; one that won't leaves the world on the one it played, which starts as
+/// before.
 fn updated_definition(dir: &Path) -> Result<Definition, String> {
     crate::host_updates::apply_pending(dir)?;
+    let _ = crate::host_world::apply_pending(dir);
     read_definition(dir)
 }
 
@@ -586,11 +589,18 @@ fn watch_updates(dir: &Path, checkout: bool, log: &Log) -> Updates {
                             &format!("Could not check for updates: {error}"),
                         );
                     }
+                    if let Err(error) = crate::host_world::check_now(&dir, None) {
+                        push_log(
+                            &checks_log,
+                            &format!("Could not check the world's releases: {error}"),
+                        );
+                    }
                     let view = crate::host_updates::view(&dir);
+                    let world = crate::host_world::pending_release(&dir);
                     let mut raised = raised
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if raise(&view, &mut raised) {
+                    if raise(&view, world.as_deref(), &mut raised) {
                         ready.store(true, Ordering::SeqCst);
                     }
                 }
@@ -605,14 +615,42 @@ fn watch_updates(dir: &Path, checkout: bool, log: &Log) -> Updates {
     updates
 }
 
-/// Whether a check that found `view` begins the world's countdown: an update is downloaded, and it
-/// is not the one the countdown was last begun for (`raised`, which this then names).
-fn raise(view: &crate::host_updates::View, raised: &mut Option<String>) -> bool {
-    if !view.pending || *raised == view.version {
+/// Whether a check that found `view` (the server's updates) and `world` (the release of its world
+/// repository downloaded, if any) begins the world's countdown: an update is downloaded, and it is
+/// not what the countdown was last begun for (`raised`, which this then names).
+fn raise(
+    view: &crate::host_updates::View,
+    world: Option<&str>,
+    raised: &mut Option<String>,
+) -> bool {
+    let server = view
+        .pending
+        .then(|| view.version.clone().unwrap_or_default());
+    let waiting = match (server, world) {
+        (None, None) => return false,
+        (Some(s), None) => s,
+        (None, Some(w)) => format!("world {w}"),
+        (Some(s), Some(w)) => format!("{s}, world {w}"),
+    };
+    if raised.as_deref() == Some(waiting.as_str()) {
         return false;
     }
-    raised.clone_from(&view.version);
+    *raised = Some(waiting);
     true
+}
+
+/// What the world's countdown says it updates to: `Empyrean 0.3.20`, `New Dereth v0.2.0`, or both.
+fn updating_to(dir: &Path, server: &str) -> String {
+    let view = crate::host_updates::view(dir);
+    let release = view
+        .pending
+        .then(|| format!("{server} {}", view.version.unwrap_or_default()));
+    match (release, crate::host_world::pending_words(dir)) {
+        (Some(s), Some(w)) => format!("{s} and {w}"),
+        (Some(s), None) => s,
+        (None, Some(w)) => w,
+        (None, None) => server.to_owned(),
+    }
 }
 
 /// One run of the world's server: started, supervised, and stopped. Whether to start it again,
@@ -708,8 +746,8 @@ fn serve(
             }
         }
         if !stopping && countdown.is_none() && updates.ready.swap(false, Ordering::SeqCst) {
-            let version = crate::host_updates::view(dir).version.unwrap_or_default();
-            let line = format!("shutdown Updating to {server} {version}.");
+            let to = updating_to(dir, server);
+            let line = format!("shutdown Updating to {to}.");
             push_log(&log, &shown_command(&line));
             if let Some(input) = stdin.as_mut() {
                 if let Err(error) = writeln!(input, "{line}").and_then(|()| input.flush()) {
@@ -721,7 +759,7 @@ fn serve(
             }
             countdown = Some((
                 Instant::now(),
-                format!("Updating to {server} {version}: restarting after the countdown."),
+                format!("Updating to {to}: restarting after the countdown."),
             ));
         }
         // A countdown still going long after it should have ended was canceled at the console: the
@@ -808,6 +846,13 @@ fn serve(
     } else {
         Ok(())
     };
+    // A newer world downloaded from its world repository goes in as the world stops; one that
+    // won't is said, and the world keeps the one it played.
+    if clean {
+        if let Err(error) = crate::host_world::apply_pending(dir) {
+            push_log(&log, &error);
+        }
+    }
     // The world stopped for its own update, and nobody asked it to stop: it starts again, on the
     // new release or, when that did not go in, on the one it ran.
     let restart = clean && countdown.is_some() && !stopping;
@@ -1079,6 +1124,140 @@ mod tests {
         assert!(log.contains("> shutdown Updating to Empyrean"), "{log}");
     }
 
+    /// A world with a newer world downloaded from its world repository starts on it, the world it
+    /// played kept for Undo.
+    #[test]
+    fn a_world_restarts_into_the_newer_world_its_repository_released() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        write_json(
+            &dir.join("host.json"),
+            &Definition {
+                id: "host-test".into(),
+                version: "1.0.0".into(),
+                program: stand_in_server(dir),
+                wrapper: dir.join("wrapper"),
+                checkout: true,
+                game: dereth_launch::world::Game::Dereth,
+            },
+        )
+        .unwrap();
+        let settings = Settings {
+            dats: dir.to_path_buf(),
+            era: "newdereth".into(),
+            ..Settings::default()
+        };
+        std::fs::write(
+            dir.join("empyrean.toml"),
+            settings.update_config("").unwrap(),
+        )
+        .unwrap();
+        let pack = crate::host_publication::pack_path(dir);
+        std::fs::write(&pack, b"v0.1.0's world").unwrap();
+        std::fs::write(dir.join("world-update.pack"), b"v0.2.0's world").unwrap();
+        let served = |release: &str| dereth_world_release::Served {
+            world: "empyrean-world-newdereth".into(),
+            release: release.into(),
+            layer: "2026-12-emergence".into(),
+            dataset_id: release.into(),
+            ..Default::default()
+        };
+        write_json(
+            &dir.join(crate::host_world::RECORD),
+            &crate::host_world::Record {
+                served: Some(served("v0.1.0")),
+                pending: Some(crate::host_world::Offer {
+                    to: served("v0.2.0"),
+                    build: false,
+                    land_only: false,
+                    notes: String::new(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let stop = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let supervisor = scope.spawn(|| {
+                supervise(dir, &stop, None, |_| Updates {
+                    ready: Arc::new(AtomicBool::new(false)),
+                    raised: Arc::new(Mutex::new(None)),
+                    done: Arc::new(AtomicBool::new(false)),
+                })
+            });
+            let waited = Instant::now();
+            while starts(dir) < 1 && waited.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            stop.store(true, Ordering::SeqCst);
+            supervisor.join().unwrap()
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(std::fs::read(&pack).unwrap(), b"v0.2.0's world");
+        assert_eq!(
+            std::fs::read(dir.join("world.pack.newdereth.previous")).unwrap(),
+            b"v0.1.0's world",
+            "kept for Undo"
+        );
+        let record = crate::host_world::record(dir);
+        assert_eq!(record.served.map(|s| s.release).as_deref(), Some("v0.2.0"));
+        assert_eq!(record.undo.map(|s| s.release).as_deref(), Some("v0.1.0"));
+    }
+
+    /// The countdown names what it updates to: the server's release, the world's, or both.
+    #[test]
+    fn the_countdown_names_the_server_and_the_world_it_updates_to() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(
+            dir.join("empyrean.toml"),
+            "[server]
+[era]
+profile = \"newdereth\"
+",
+        )
+        .unwrap();
+        let world = |pending: Option<&str>| {
+            write_json(
+                &dir.join(crate::host_world::RECORD),
+                &crate::host_world::Record {
+                    pending: pending.map(|r| crate::host_world::Offer {
+                        to: dereth_world_release::Served {
+                            release: r.into(),
+                            ..Default::default()
+                        },
+                        build: false,
+                        land_only: false,
+                        notes: String::new(),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        let server = |pending: bool| {
+            write_json(
+                &dir.join("update.json"),
+                &crate::host_updates::View {
+                    version: Some("0.3.20".into()),
+                    pending,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        server(true);
+        world(None);
+        assert_eq!(updating_to(dir, "Empyrean"), "Empyrean 0.3.20");
+        world(Some("v0.2.0"));
+        assert_eq!(
+            updating_to(dir, "Empyrean"),
+            "Empyrean 0.3.20 and New Dereth v0.2.0"
+        );
+        server(false);
+        assert_eq!(updating_to(dir, "Empyrean"), "New Dereth v0.2.0");
+    }
+
     /// A check begins the countdown once for each downloaded update: not again while it counts
     /// down, nor once the world has restarted into it, and again for the next one.
     #[test]
@@ -1090,20 +1269,33 @@ mod tests {
         };
         let mut raised = None;
         assert!(
-            !raise(&view(false, "0.3.10"), &mut raised),
+            !raise(&view(false, "0.3.10"), None, &mut raised),
             "offered, not downloaded"
         );
-        assert!(raise(&view(true, "0.3.10"), &mut raised));
-        assert!(!raise(&view(true, "0.3.10"), &mut raised), "counting down");
+        assert!(raise(&view(true, "0.3.10"), None, &mut raised));
         assert!(
-            !raise(&view(false, "0.3.10"), &mut raised),
+            !raise(&view(true, "0.3.10"), None, &mut raised),
+            "counting down"
+        );
+        assert!(
+            !raise(&view(false, "0.3.10"), None, &mut raised),
             "restarted into it"
         );
-        assert!(raise(&view(true, "0.3.11"), &mut raised), "the next one");
+        assert!(
+            raise(&view(true, "0.3.11"), None, &mut raised),
+            "the next one"
+        );
         raised = None;
         assert!(
-            raise(&view(true, "0.3.11"), &mut raised),
+            raise(&view(true, "0.3.11"), None, &mut raised),
             "a canceled countdown is begun again"
+        );
+        // A newer world from the world's repository begins a countdown of its own, once.
+        assert!(raise(&view(false, "0.3.11"), Some("v0.2.0"), &mut raised));
+        assert!(!raise(&view(false, "0.3.11"), Some("v0.2.0"), &mut raised));
+        assert!(
+            raise(&view(true, "0.3.12"), Some("v0.2.0"), &mut raised),
+            "both"
         );
     }
 

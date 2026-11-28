@@ -1,4 +1,4 @@
-//! Behaviour: none (tooling: a world of layers checked layer by layer, built at a layer into its pack and ACE's world SQL, and released with a manifest of every layer, and a layer's pack fetched from those releases)
+//! Behaviour: none (tooling: a world of layers checked layer by layer, built at a layer into its pack and ACE's world SQL, and released with a manifest of every layer, each layer known by the digest of its files and numbered by the version rule, and a layer's pack fetched from those releases)
 //! A world folded at each layer is checked for what its fold finds and what it names but doesn't
 //! have; built at a layer, it is the pack its rows make, and its world SQL builds that pack back.
 //! Its loot is held to the swap from the source's to ACE's being whole, its records to the data
@@ -1576,6 +1576,34 @@ fn keyed(path: &Path) {
     .expect("written");
 }
 
+/// The world at `path` with one more patch, `id`, on top, with no packs and unwritten.
+fn add_patch(path: &Path, id: &str) {
+    let text = std::fs::read_to_string(path).expect("world.toml");
+    let (head, rest) = text.split_once("lineage = [").expect("a lineage");
+    let (list, tail) = rest.split_once(']').expect("a lineage");
+    let after = list
+        .rsplit(',')
+        .next()
+        .map(|s| s.trim().trim_matches('"').to_owned())
+        .unwrap_or_default();
+    let list = if list.trim().is_empty() {
+        format!("\"{id}\"")
+    } else {
+        format!("{list}, \"{id}\"")
+    };
+    std::fs::write(path, format!("{head}lineage = [{list}]{tail}")).expect("written");
+    let pdir = path.parent().expect("a folder").join("patches").join(id);
+    std::fs::create_dir_all(&pdir).expect("patch folder");
+    std::fs::write(
+        pdir.join("patch.toml"),
+        format!(
+            "id = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\npacks = []\n",
+            &id[..7]
+        ),
+    )
+    .expect("patch.toml");
+}
+
 /// A release of the world at `path` as `release`, after `previous`, into `out`.
 fn released(
     path: &Path,
@@ -1585,15 +1613,29 @@ fn released(
 ) -> Result<super::release::Manifest, String> {
     let open = || super::open(path, None, &[]);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(path, layer)?.and_then(|(_, k)| k));
+    let inputs = super::digest::inputs_of(path)?;
     super::release::release(
         &open,
         &keys_at,
         &|_| Ok(None),
-        "test-world",
-        release,
-        previous,
+        &release_of(&inputs, release, previous),
         out,
     )
+}
+
+/// Release `release` of `test-world`, whose files are `inputs`, after `previous`.
+fn release_of<'a>(
+    inputs: &'a super::digest::Inputs,
+    release: &'a str,
+    previous: Option<&'a super::release::Manifest>,
+) -> super::release::ReleaseOf<'a> {
+    super::release::ReleaseOf {
+        key: "test-world",
+        release,
+        builder: None,
+        inputs,
+        previous,
+    }
 }
 
 fn file_names(dir: &Path) -> Vec<String> {
@@ -1682,6 +1724,27 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
     );
     let text = std::fs::read_to_string(first.join("manifest.json")).expect("the manifest");
     assert_eq!(Manifest::parse(&text).expect("reads"), m);
+    // A host reads it with the shared reader alike, each pack naming the Empyrean that made it.
+    let host = dereth_world_release::Manifest::parse(&text).expect("a host reads it");
+    assert_eq!(host.release, m.release);
+    assert_eq!(host.layers.len(), m.layers.len());
+    for (l, h) in m.layers.iter().zip(&host.layers) {
+        assert_eq!(
+            (&h.id, &h.dataset_id, &h.digest, &h.version),
+            (&l.id, &l.dataset_id, &l.digest, &l.version)
+        );
+        assert_eq!(
+            h.pack
+                .as_ref()
+                .map(|p| (&p.release, &p.asset, &p.sha256, p.size)),
+            l.pack
+                .as_ref()
+                .map(|p| (&p.release, &p.asset, &p.sha256, p.size))
+        );
+        if let Some(p) = &h.pack {
+            assert_eq!(p.min_empyrean.as_deref(), Some(super::release::EMPYREAN));
+        }
+    }
     // Each pack is what `world build` makes at its layer: its bytes, its hash and its dataset id.
     for (n, layer) in [(0, "base"), (3, "2000-02-shadows")] {
         let bytes = std::fs::read(first.join(format!("{layer}.pack"))).expect("the pack");
@@ -1865,6 +1928,8 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
     append(&patch("2000-02-shadows"), "status = \"written\"\n");
     let root = dir.0.join("releases");
     let m1 = released(&path, "v0.1.0", None, &root.join("v0.1.0")).expect("released");
+    // The next release adds a layer that changes nothing: every world is one v0.1.0 packed.
+    add_patch(&path, "2000-03-darkness");
     let m2 = released(&path, "v0.2.0", Some(&m1), &root.join("v0.2.0")).expect("released");
     assert!(
         m2.layers.iter().all(|l| l.era == "launch"),
@@ -2131,13 +2196,26 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
     }
     let dir = Scratch::new("eras");
     let open = || Ok(folding.clone());
+    // A fold made in memory has no files: each layer's digest stands in for them.
+    let inputs = super::digest::Inputs {
+        format_version: 1,
+        layers: folding
+            .ids
+            .iter()
+            .zip(folding.written())
+            .map(|(id, &written)| super::digest::LayerInputs {
+                id: id.clone(),
+                written,
+                digest: format!("digest of {id}"),
+            })
+            .collect(),
+        land: None,
+    };
     let m = super::release::release(
         &open,
         &|_| Ok(None),
         &|_| Ok(None),
-        "test-world",
-        "v0.1.0",
-        None,
+        &release_of(&inputs, "v0.1.0", None),
         &dir.0,
     )
     .expect("released");
@@ -2364,13 +2442,12 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
     let open = || super::open(&path, None, &[]);
     let out = dir.0.join("refused");
     let only_darkness = |l: &str| Ok(keys.clone().filter(|_| l == "2000-03-darkness"));
+    let inputs = super::digest::inputs_of(&path).expect("digests");
     let e = super::release::release(
         &open,
         &only_darkness,
         &|_| Ok(None),
-        "test-world",
-        "v0.1.0",
-        None,
+        &release_of(&inputs, "v0.1.0", None),
         &out,
     )
     .expect_err("refused");
@@ -2386,9 +2463,7 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
         &open,
         &from_shadows,
         &|_| Ok(None),
-        "test-world",
-        "v0.1.0",
-        None,
+        &release_of(&inputs, "v0.1.0", None),
         &out,
     )
     .expect("released");
@@ -2588,4 +2663,440 @@ fn a_new_dereth_worlds_pack_carries_when_its_calendar_starts() {
     )
     .unwrap_err();
     assert!(refused.contains("is not a moment in UTC"), "{refused}");
+}
+
+/// The small world the digests are pinned on: a base of one pack (one file with Windows line
+/// endings, one in the world builder's own folder), patches with a pack and a note each, and a
+/// land built by a converter from a file it names and its ledger. Its world file's `lineage` is
+/// `lineage`.
+fn golden_world(dir: &Path, lineage: &[&str]) -> PathBuf {
+    let put = |rel: &str, text: &str| {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().expect("a folder")).expect("folder");
+        std::fs::write(p, text).expect("written");
+    };
+    let list = lineage
+        .iter()
+        .map(|id| format!("\"{id}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    put(
+        "world.toml",
+        &format!(
+            "# A world.\nformat_version = 1\nkey = \"golden\"\ngame = \"ac1\"\ntitle = \"Golden \\\"one\\\"\"\npacks = [\"base\"]\nlineage = [{list}]\n\n[land]\nconverter = \"dereth-art newdereth-world\"\nconverter_args = [\"--vaults\", \"land/vaults.txt\", \"--table\", \"fitted\"]\nledger = \"land/generations.tsv\"\ncell_iteration = 7\ncontent_sha256 = \"ab\"\ngeneration = 2\n"
+        ),
+    );
+    put("base/pack.toml", "name = \"base\"\n");
+    put("base/rows/weenie.toml", "[[weenie]]\r\nclass = 1\r\n");
+    put("base/records/kept.toml", "not = \"read\"\n");
+    put("land/vaults.txt", "a vault\n");
+    put("land/generations.tsv", "1\tab\n");
+    for (n, id) in lineage.iter().enumerate() {
+        let after = if n == 0 { "" } else { lineage[n - 1] };
+        put(
+            &format!("patches/{id}/patch.toml"),
+            &format!(
+                "id = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\npacks = [\"fix\"]\n",
+                &id[..7]
+            ),
+        );
+        put(&format!("patches/{id}/README.md"), "notes\n");
+        put(
+            &format!("patches/{id}/packs/fix/pack.toml"),
+            "name = \"fix\"\n",
+        );
+    }
+    dir.join("world.toml")
+}
+
+fn sha_hex(text: &str) -> String {
+    super::release::hex(&<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()))
+}
+
+/// A layer's digest is the definition's text hashed, whatever builds it: the base's of the world
+/// file as canonical JSON (no lineage, the land cut to its iterations) and its pack's files as
+/// their parsed values in canonical JSON, but not the world builder's own folder; a patch's of the
+/// digest below, its own `.toml` files and its packs', but not its notes. The land's is of
+/// `[land]` whole and the files it names, one that isn't TOML by its bytes. These values are
+/// pinned: the release script's own reading of the definition must reach the same ones.
+#[test]
+fn a_layers_digest_is_its_definitions_text_hashed_and_pinned() {
+    let dir = Scratch::new("digest-golden");
+    let path = golden_world(&dir.0, &["2000-01-first"]);
+    let i = super::digest::inputs_of(&path).expect("digests");
+    let f = |text: &str| sha_hex(text);
+    let base = format!(
+        "dereth-world-layer 1\nlayer base\nworld {}\nfile base/pack.toml {}\nfile base/rows/weenie.toml {}\n",
+        r#"{"format_version":1,"game":"ac1","key":"golden","land":{"cell_iteration":7},"packs":["base"],"title":"Golden \"one\""}"#,
+        f(r#"{"name":"base"}"#),
+        f(r#"{"weenie":[{"class":1}]}"#),
+    );
+    let first = format!(
+        "dereth-world-layer 1\nlayer 2000-01-first\nbelow {}\nfile patches/2000-01-first/patch.toml {}\nfile patches/2000-01-first/packs/fix/pack.toml {}\n",
+        f(&base),
+        f(r#"{"after":"","date":"2000-01-01","id":"2000-01-first","packs":["fix"],"title":"2000-01-first"}"#),
+        f(r#"{"name":"fix"}"#),
+    );
+    let land = format!(
+        "dereth-world-land 1\nland {}\nfile land/generations.tsv {}\nfile land/vaults.txt {}\n",
+        r#"{"cell_iteration":7,"content_sha256":"ab","converter":"dereth-art newdereth-world","converter_args":["--vaults","land/vaults.txt","--table","fitted"],"generation":2,"ledger":"land/generations.tsv"}"#,
+        f("1\tab\n"),
+        f("a vault\n"),
+    );
+    assert_eq!(i.format_version, 1);
+    assert_eq!(
+        i.layers
+            .iter()
+            .map(|l| (l.id.as_str(), l.written, l.digest.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("base", true, f(&base)),
+            ("2000-01-first", false, f(&first))
+        ]
+    );
+    let l = i.land.as_ref().expect("a land");
+    assert_eq!(
+        (l.digest.clone(), l.content_sha256.as_deref(), l.generation),
+        (f(&land), Some("ab"), Some(2))
+    );
+    // Pinned, so the definition can't move unseen.
+    assert_eq!(
+        (
+            i.layers[0].digest.as_str(),
+            i.layers[1].digest.as_str(),
+            l.digest.as_str()
+        ),
+        (GOLDEN_BASE, GOLDEN_FIRST, GOLDEN_LAND)
+    );
+}
+
+const GOLDEN_BASE: &str = "dac5c1c2a2fcb07247c24080275dbd99fb92aa50fccc4a7df7d7587855d60e5e";
+const GOLDEN_FIRST: &str = "af75e2fb94d2656ff9c93b3237ffe5d06f662f7e284f82f2ae036d2721b4a877";
+const GOLDEN_LAND: &str = "4789176a21eb0fe39873fefb0034f30ebd9c36b8c78d5dd3fe9d55f5ded3313b";
+
+/// A layer's digest moves when a file folded into it changes, its own or a layer's below, and
+/// only then: not for line endings, a note, the world builder's folder, a comment in the world
+/// file, a layer added above it, or the land's recipe; a data file's iteration in `[land]` is the
+/// base's, so it moves them all. The land's digest moves with the files its recipe names.
+#[test]
+fn a_layers_digest_moves_with_what_folds_into_it_and_nothing_else() {
+    let dir = Scratch::new("digest-moves");
+    let path = golden_world(&dir.0, &["2000-01-first", "2000-02-second"]);
+    let digests = || {
+        let i = super::digest::inputs_of(&path).expect("digests");
+        (
+            i.layers
+                .iter()
+                .map(|l| l.digest.clone())
+                .collect::<Vec<_>>(),
+            i.land.map(|l| l.digest),
+        )
+    };
+    let (start, land) = digests();
+    let edit = |rel: &str, f: &dyn Fn(String) -> String| {
+        let p = dir.0.join(rel);
+        let text = std::fs::read_to_string(&p).expect("read");
+        std::fs::write(&p, f(text)).expect("written");
+    };
+    // Nothing folded changes.
+    edit("base/pack.toml", &|t| t.replace('\n', "\r\n"));
+    edit("patches/2000-01-first/README.md", &|t| t + "more\n");
+    edit("base/records/kept.toml", &|t| t + "more = 1\n");
+    edit("world.toml", &|t| {
+        t.replace("# A world.", "# A world, said again.")
+    });
+    assert_eq!(digests(), (start.clone(), land.clone()));
+    // A third layer: the two below keep theirs.
+    let three = Scratch::new("digest-three");
+    let more = golden_world(
+        &three.0,
+        &["2000-01-first", "2000-02-second", "2000-03-third"],
+    );
+    let i = super::digest::inputs_of(&more).expect("digests");
+    assert_eq!(
+        i.layers[..2]
+            .iter()
+            .map(|l| l.digest.clone())
+            .collect::<Vec<_>>(),
+        start[..2],
+        "a layer added above changes none below"
+    );
+    // The first patch's rows: it and the layer above move, the base doesn't.
+    edit("patches/2000-01-first/packs/fix/pack.toml", &|t| {
+        t + "version = \"2\"\n"
+    });
+    let (now, l) = digests();
+    assert_eq!(now[0], start[0]);
+    assert!(now[1] != start[1] && now[2] != start[2]);
+    assert_eq!(l, land, "rows aren't the land's");
+    // The land's file: the land moves, no layer does.
+    edit("land/vaults.txt", &|t| t + "another\n");
+    let (after, l) = digests();
+    assert_eq!(after, now);
+    assert_ne!(l, land);
+    // A data file's iteration is the base's, and so every layer's.
+    edit("world.toml", &|t| {
+        t.replace("cell_iteration = 7", "cell_iteration = 8")
+    });
+    let (last, _) = digests();
+    assert!(last.iter().zip(&after).all(|(a, b)| a != b));
+}
+
+/// Canonical JSON orders a table's keys by their bytes, has no spaces, and escapes only quotes,
+/// backslashes and control characters; a date or time is written from its parts, a zero offset
+/// as `Z` and the fraction to the microsecond without trailing zeros.
+#[test]
+fn canonical_json_orders_keys_and_escapes_only_what_it_must() {
+    let v: toml::Value = toml::from_str(
+        "b = [1, true, \"t\\u0001\\\"\\\\\\n/\u{e9}\"]\na = { z = 1.5, y = 1979-05-27T07:32:00Z }\n",
+    )
+    .expect("toml");
+    assert_eq!(
+        super::digest::canonical(&v),
+        "{\"a\":{\"y\":{\"datetime\":\"1979-05-27T07:32:00Z\"},\"z\":{\"float\":\"3ff8000000000000\"}},\"b\":[1,true,\"t\\u0001\\\"\\\\\\n/\u{e9}\"]}"
+    );
+    let times: toml::Value = toml::from_str(
+        "a = 1979-05-27 07:32:00+00:00\nb = 1979-05-27T07:32:00.500000000-07:30\nc = 07:32:00.000001\nd = 1979-05-27\n",
+    )
+    .expect("toml");
+    assert_eq!(
+        super::digest::canonical(&times),
+        "{\"a\":{\"datetime\":\"1979-05-27T07:32:00Z\"},\"b\":{\"datetime\":\"1979-05-27T07:32:00.5-07:30\"},\"c\":{\"datetime\":\"07:32:00.000001\"},\"d\":{\"datetime\":\"1979-05-27\"}}"
+    );
+}
+
+/// A layer's digest is of what its TOML files say, not how: a comment, blank lines, spacing, the
+/// order of keys and another way to write the same value change no digest, while a changed value
+/// moves its layer's and every layer's above.
+#[test]
+fn a_comment_changes_no_digest_and_a_value_moves_it() {
+    let dir = Scratch::new("digest-comments");
+    let path = golden_world(&dir.0, &["2000-01-first", "2000-02-second"]);
+    let digests = || {
+        super::digest::inputs_of(&path)
+            .expect("digests")
+            .layers
+            .iter()
+            .map(|l| l.digest.clone())
+            .collect::<Vec<_>>()
+    };
+    let start = digests();
+    let write = |rel: &str, text: &str| std::fs::write(dir.0.join(rel), text).expect("written");
+    write(
+        "base/rows/weenie.toml",
+        "# the weenies\n\n[[weenie]]   # one\nclass = 0x1   # in hex\n",
+    );
+    write(
+        "patches/2000-01-first/patch.toml",
+        "# the first patch\npacks = [ \"fix\", ]\nafter = ''\ndate = \"2000-01-01\"\ntitle = \"2000-01-first\"\nid = \"2000-01-first\"\n",
+    );
+    write(
+        "patches/2000-02-second/packs/fix/pack.toml",
+        "name = \"fix\" # a note\n",
+    );
+    assert_eq!(digests(), start, "comments and layout change nothing");
+    write(
+        "patches/2000-01-first/packs/fix/pack.toml",
+        "name = \"fix\"\nversion = \"2\"\n",
+    );
+    let after = digests();
+    assert_eq!(after[0], start[0]);
+    assert!(
+        after[1] != start[1] && after[2] != start[2],
+        "a value moves it"
+    );
+}
+
+/// The shape of a world the version rule reads.
+fn shape(format: u64, layers: &[(&str, bool, &str)], land: Option<&str>) -> super::release::Shape {
+    super::release::Shape {
+        format_version: format,
+        layers: layers
+            .iter()
+            .map(|(id, w, d)| ((*id).to_owned(), *w, Some((*d).to_owned())))
+            .collect(),
+        land: land.map(str::to_owned),
+    }
+}
+
+/// The version moves by one rule: the first release is 0.1.0; a grown format moves the major
+/// number; a layer added, taken away, moved, or newly written or unwritten moves the minor; any
+/// other change of a layer's digest or the land's moves the patch; nothing changed is nothing to
+/// release; a format that went back is refused.
+#[test]
+fn the_version_moves_by_one_rule() {
+    use super::release::{change, next_version, Change};
+    let was = shape(1, &[("base", true, "a"), ("2000-01-x", false, "b")], None);
+    let m = |release: &str| super::release::Manifest {
+        world: "w".into(),
+        release: release.into(),
+        layers: Vec::new(),
+        previous: None,
+        format_version: Some(1),
+        builder: None,
+        land: None,
+    };
+    let next = |now: &super::release::Shape| -> Option<String> {
+        change(Some(&was), now)
+            .expect("a change")
+            .map(|c| next_version(Some(&m("v1.4.2")), &c).expect("numbered"))
+    };
+    assert_eq!(change(None, &was).expect("first"), Some(Change::First));
+    assert_eq!(next_version(None, &Change::First).expect("first"), "0.1.0");
+    assert_eq!(next(&was), None, "nothing changed");
+    assert_eq!(
+        next(&shape(
+            2,
+            &[("base", true, "a"), ("2000-01-x", false, "b")],
+            None
+        ))
+        .as_deref(),
+        Some("2.0.0")
+    );
+    for (layers, why) in [
+        (
+            vec![
+                ("base", true, "a"),
+                ("2000-01-x", false, "b"),
+                ("2000-02-y", false, "c"),
+            ],
+            "a layer added",
+        ),
+        (vec![("base", true, "a")], "a layer taken away"),
+        (
+            vec![("base", true, "a"), ("2000-01-x", true, "b")],
+            "newly written",
+        ),
+        (
+            vec![("2000-01-x", false, "b"), ("base", true, "a")],
+            "moved",
+        ),
+    ] {
+        assert_eq!(
+            next(&shape(1, &layers, None)).as_deref(),
+            Some("1.5.0"),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        next(&shape(
+            1,
+            &[("base", true, "a"), ("2000-01-x", false, "B")],
+            None
+        ))
+        .as_deref(),
+        Some("1.4.3")
+    );
+    assert_eq!(
+        next(&shape(
+            1,
+            &[("base", true, "a"), ("2000-01-x", false, "b")],
+            Some("l")
+        ))
+        .as_deref(),
+        Some("1.4.3"),
+        "the land's recipe"
+    );
+    let e = change(Some(&shape(2, &[], None)), &shape(1, &[], None)).expect_err("refused");
+    assert!(e.contains("went back"), "{e}");
+}
+
+/// The release follows the rule: a version that isn't the rule's, and a release with nothing
+/// changed, are refused before anything is folded or written; a layer keeps the version it had
+/// while its files and pack stand, and takes the release's when either moves. A manifest from
+/// before layers had digests reads, and every layer after it takes the new version.
+#[test]
+fn a_release_is_numbered_by_the_rule_and_each_layer_by_its_last_change() {
+    use super::release::{version_faults, Manifest};
+    let dir = Scratch::new("release-versions");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            (
+                "1999-12-sudden-season",
+                Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+            ),
+            ("2000-01-dark-thaw", None),
+        ],
+    );
+    keyed(&path);
+    let e = released(&path, "v0.2.0", None, &dir.0.join("x")).expect_err("refused");
+    assert!(e.contains("the rule gives v0.1.0"), "{e}");
+    assert!(!dir.0.join("x").exists(), "nothing written");
+    let m1 = released(&path, "v0.1.0", None, &dir.0.join("v0.1.0")).expect("released");
+    assert_eq!(m1.previous, None);
+    assert_eq!(m1.format_version, Some(1));
+    assert!(m1
+        .layers
+        .iter()
+        .all(|l| l.version.as_deref() == Some("0.1.0") && l.digest.is_some()));
+    let e = released(&path, "v0.1.1", Some(&m1), &dir.0.join("y")).expect_err("refused");
+    assert!(e.contains("nothing to release"), "{e}");
+    // A comment is nothing to release; the top patch's title is: a patch release, and only that
+    // layer moves.
+    let top = dir
+        .0
+        .join("patches")
+        .join("2000-01-dark-thaw")
+        .join("patch.toml");
+    append(&top, "# reviewed\n");
+    let e = released(&path, "v0.1.1", Some(&m1), &dir.0.join("y")).expect_err("refused");
+    assert!(e.contains("nothing to release"), "{e}");
+    let text = std::fs::read_to_string(&top).expect("patch.toml");
+    std::fs::write(
+        &top,
+        text.replace("title = \"2000-01-dark-thaw\"", "title = \"Dark Thaw\""),
+    )
+    .expect("written");
+    let e = released(&path, "v0.2.0", Some(&m1), &dir.0.join("z")).expect_err("refused");
+    assert!(e.contains("the rule gives v0.1.1"), "{e}");
+    let m2 = released(&path, "v0.1.1", Some(&m1), &dir.0.join("v0.1.1")).expect("released");
+    assert_eq!(m2.previous.as_deref(), Some("v0.1.0"));
+    assert_eq!(
+        m2.layers
+            .iter()
+            .map(|l| l.version.as_deref().unwrap_or(""))
+            .collect::<Vec<_>>(),
+        ["0.1.0", "0.1.0", "0.1.1"]
+    );
+    let text = std::fs::read_to_string(dir.0.join("v0.1.1").join("manifest.json")).expect("read");
+    assert_eq!(Manifest::parse(&text).expect("reads"), m2);
+    assert!(version_faults(Some(&m1), &m2).is_empty());
+    // A pack that changed under a version that didn't move is refused, as is a wrong number.
+    let mut stale = m2.clone();
+    stale.layers[0].pack.as_mut().expect("a pack").sha256 = "0".repeat(64);
+    let faults = version_faults(Some(&m1), &stale);
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.starts_with("base: its pack changed since v0.1.0")),
+        "{faults:?}"
+    );
+    let mut wrong = m2.clone();
+    wrong.release = "v0.2.0".into();
+    let faults = version_faults(Some(&m1), &wrong);
+    assert!(
+        faults.iter().any(|f| f.contains("should be v0.1.1")),
+        "{faults:?}"
+    );
+    // A manifest of the format before digests: it reads, and every layer moves after it.
+    let mut old: serde_json::Value = serde_json::from_str(&m1.to_json()).expect("json");
+    for k in ["version", "previous", "format_version", "builder", "land"] {
+        old.as_object_mut().expect("an object").remove(k);
+    }
+    for l in old["layers"].as_array_mut().expect("layers") {
+        l.as_object_mut().expect("a layer").remove("digest");
+        l.as_object_mut().expect("a layer").remove("version");
+    }
+    let old = Manifest::parse(&old.to_string()).expect("reads");
+    assert_eq!(
+        (old.layers[0].digest.as_ref(), old.format_version),
+        (None, None)
+    );
+    let m3 = released(&path, "v0.1.1", Some(&old), &dir.0.join("after-old")).expect("released");
+    assert!(m3
+        .layers
+        .iter()
+        .all(|l| l.version.as_deref() == Some("0.1.1")));
 }

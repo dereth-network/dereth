@@ -975,6 +975,26 @@ function updatesBlock(h) {
       <p class="muted small">${h.game === "auberean" ? "Its accounts and characters are backed up first, and Undo last update puts them and the previous Yalain back." : "The databases are backed up first. If the new version does not start, everything is put back."}</p>` : ""}`;
 }
 
+// The world's own releases, for a world whose era plays a world repository: the layer and release
+// it serves with that release's change log, and a newer one found or downloaded. A world that
+// updates by itself takes them as it takes its server's updates.
+function worldBlock(h) {
+  const w = h.world_release;
+  if (!w) return "";
+  const running = isRunning(h);
+  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}, ${esc(w.layer ?? "")}` : esc(w.name);
+  const found = w.offered ? stateMark("starting", `${esc(w.name)} ${esc(w.offered)} is out`)
+    : w.pending ? stateMark("starting", `${esc(w.name)} ${esc(w.pending)} goes in at the next start`) : "";
+  const said = w.message && !w.offered && !w.pending ? `<p class="small muted">${esc(w.message)}</p>` : "";
+  return `<div class="share-row"><span>World: ${serving}</span>${found}
+      ${w.offered ? `<button class="btn mini-btn" data-world-take="${h.id}" data-release="${esc(w.offered)}" ${h.busy ? "disabled" : ""}>Update to ${esc(w.offered)}</button>` : ""}
+      ${w.pending ? `<button class="btn mini-btn" data-world-cancel="${h.id}" ${h.busy ? "disabled" : ""}>Cancel world update</button>` : ""}
+      ${w.undo ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo world update</button>` : ""}</div>
+    ${said}
+    ${w.offered ? `<details class="notes" open><summary>What's new in ${esc(w.offered)}</summary><pre>${linkify(w.offered_notes ?? "")}</pre></details>` : ""}
+    ${w.release && w.notes ? `<details class="notes"><summary>Change log</summary><pre>${linkify(w.notes)}</pre></details>` : ""}`;
+}
+
 // Run via System Service, or Disable System Service, and whether it runs as one.
 function serviceRow(h, running) {
   const why = h.checkout ? "A world on a local build runs only while the launcher is open."
@@ -1072,6 +1092,7 @@ function serverPage() {
   const empyrean = (h.game ?? "dereth") === "dereth";
   const server = serverOf(h.game).name;
   const advanced = `<div class="aligned">${updatesBlock(h)}
+    ${worldBlock(h)}
     <div class="share-row"><button class="btn mini-btn" data-srv-folder="${h.id}" title="${esc(h.folder)}">Open world folder</button></div>
     ${serviceRow(h, running)}
     ${listRow(h)}
@@ -3004,7 +3025,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-world-take],[data-world-cancel],[data-world-undo],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3100,6 +3121,9 @@ document.addEventListener("click", async (ev) => {
   if (d.srvCancelUpdate) { await act("cancel_host_update", { id: d.srvCancelUpdate }); return; }
   if (d.srvApprove) { await act("approve_host_update", { id: d.srvApprove, version: d.version }); return; }
   if (d.srvRollback) { await act("rollback_host_update", { id: d.srvRollback }); return; }
+  if (d.worldTake) { await act("take_world_update", { id: d.worldTake, release: d.release }); return; }
+  if (d.worldCancel) { await act("cancel_world_update", { id: d.worldCancel }); return; }
+  if (d.worldUndo) { await act("undo_world_update", { id: d.worldUndo }); return; }
   if (d.confirmDelete) { ui.confirmDelete = d.confirmDelete; render(); return; }
   if (d.srvDelete) {
     ui.confirmDelete = null;

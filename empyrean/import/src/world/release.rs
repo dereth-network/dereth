@@ -1,7 +1,8 @@
 //! `empyrean-import world release`: a world's release, its packs and its manifest.
 //!
 //! ```text
-//! empyrean-import world release --world <world.toml> --version <x.y.z> --out <folder> [--previous <manifest.json>] [--dumps <folder>] [--dats <folder>]...
+//! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...
+//! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! ```
 //!
 //! The world is folded once, every layer checked as `world check` checks it (an error refuses the
@@ -18,20 +19,42 @@
 //! {
 //!   "format": 2,
 //!   "world": "empyrean-world",
-//!   "release": "v0.1.0",
+//!   "release": "v0.2.0",
+//!   "version": "0.2.0",
+//!   "previous": "v0.1.0",
+//!   "format_version": 1,
+//!   "builder": "<the dereth commit that built it>",
+//!   "land": null,
 //!   "layers": [
 //!     { "id": "base", "dataset_id": "…", "era": "launch", "written": true,
+//!       "digest": "…", "version": "0.1.0",
 //!       "pack": { "release": "v0.1.0", "asset": "base.pack", "sha256": "…", "size": 116000000,
-//!                 "sql": ["base.world.sql", "base.empyrean.sql"] } },
+//!                 "sql": ["base.world.sql", "base.empyrean.sql"], "min_empyrean": "0.3.19" } },
 //!     { "id": "1999-12-sudden-season", "dataset_id": "…", "era": "launch", "written": false,
+//!       "digest": "…", "version": "0.2.0",
 //!       "pack": { "release": "v0.1.0", "asset": "base.pack", … } },
-//!     { "id": "…", "dataset_id": "…", "era": "launch", "written": false, "pack": null }
+//!     { "id": "…", "dataset_id": "…", "era": "launch", "written": false, "digest": "…",
+//!       "version": "0.2.0", "pack": null }
 //!   ]
 //! }
 //! ```
 //!
 //! so one manifest, the newest, says where every layer's world is, and fetching a layer is
-//! downloading one pack. A layer's `era` is the era its world's pack records. `SHA256SUMS` lists every file written.
+//! downloading one pack. A layer's `era` is the era its world's pack records; its `digest` is of
+//! the files folded into it ([`super::digest`]), the same whatever builds it; its `version` is the
+//! release its digest or its pack last changed in; a pack's `min_empyrean` is the version of the
+//! Empyrean whose import tool made it ([`EMPYREAN`]), the oldest a host may serve it on, and a
+//! host on an older one waits for its server's update. `land`, for a world whose land is built by a
+//! converter, is `{ "digest", "content_sha256", "generation" }`: the digest of its recipe (the
+//! converter's pins and the files they name) and what the recipe builds. `SHA256SUMS` lists every
+//! file written.
+//!
+//! **The version** moves by one rule, from the release before (`--previous`; none: `0.1.0`):
+//! the world's `format_version` grew, the major number; a layer added, taken away, renamed, moved
+//! or newly written or unwritten, the minor; any other layer's digest or the land's changed, the
+//! patch. When nothing did there is nothing to release, and `--version next` says so. A release
+//! whose version isn't the rule's, or with a layer whose pack or digest changed but whose version
+//! didn't, is refused. `plan` says what the next release would be without folding anything.
 //!
 //! Memory is kept to a check's: the one fold holds one layer's world at a time and packs nothing;
 //! each pack is made afterwards, its layer's world folded again on its own, and its dataset id
@@ -46,10 +69,16 @@ use sha2::{Digest, Sha256};
 use empyrean_world_db::compare::dataset_of;
 use empyrean_world_db::files::default_stamp;
 
-/// The manifest's format: 2 gives each layer its era.
+use super::digest::{Inputs, Land};
+
+/// The manifest's format: 2 gives each layer its era. The fields added since (`version`,
+/// `previous`, `format_version`, `builder`, `land`, a layer's `digest` and `version`, and a pack's
+/// `min_empyrean`) are left out of older manifests, and a reader that doesn't know them passes
+/// them over.
 pub const FORMAT: u64 = 2;
 
-/// Where a world's pack is: the release holding it, its asset, its SHA-256 and size, and its SQL.
+/// Where a world's pack is: the release holding it, its asset, its SHA-256 and size, its SQL, and
+/// the oldest Empyrean that serves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackRef {
     pub release: String,
@@ -57,10 +86,18 @@ pub struct PackRef {
     pub sha256: String,
     pub size: u64,
     pub sql: Vec<String>,
+    /// The version of the Empyrean whose import tool made the pack ([`EMPYREAN`]); `None` in a
+    /// manifest made before packs had one.
+    pub min_empyrean: Option<String>,
 }
 
+/// The version of the Empyrean this import tool is part of: the oldest that serves a pack it makes,
+/// as far as a release can say.
+pub const EMPYREAN: &str = env!("CARGO_PKG_VERSION");
+
 /// One layer of the manifest: its id, its world's dataset id and era, whether its rows are written,
-/// and the pack holding its world, if any does.
+/// the pack holding its world, if any does, the digest of its files and the release that last
+/// changed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layer {
     pub id: String,
@@ -69,43 +106,90 @@ pub struct Layer {
     pub era: String,
     pub written: bool,
     pub pack: Option<PackRef>,
+    /// `None` in a manifest made before layers had one.
+    pub digest: Option<String>,
+    /// The version of the release its digest or its pack last changed in; `None` in a manifest
+    /// made before layers had one.
+    pub version: Option<String>,
 }
 
-/// A release's manifest: the world it is of, the release, and every layer.
+/// A release's manifest: the world it is of, the release, every layer, and what made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub world: String,
     pub release: String,
     pub layers: Vec<Layer>,
+    /// The release before, when there was one.
+    pub previous: Option<String>,
+    /// The world's `format_version`; `None` in a manifest made before it was recorded.
+    pub format_version: Option<u64>,
+    /// The dereth commit that built it, when it was named.
+    pub builder: Option<String>,
+    pub land: Option<Land>,
 }
 
 impl Manifest {
-    /// The manifest as JSON, two spaces deep.
+    /// The release's version: its tag without the `v`.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        self.release.strip_prefix('v').unwrap_or(&self.release)
+    }
+
+    /// The version layer `l` last changed in: its own, else (a manifest made before layers had
+    /// one) the release's.
+    #[must_use]
+    pub fn layer_version<'a>(&'a self, l: &'a Layer) -> &'a str {
+        l.version.as_deref().unwrap_or_else(|| self.version())
+    }
+
+    /// The manifest as JSON, two spaces deep, its keys in order.
     #[must_use]
     pub fn to_json(&self) -> String {
         let layers: Vec<Value> = self
             .layers
             .iter()
             .map(|l| {
-                json!({
+                let mut o = json!({
                     "id": l.id,
                     "dataset_id": l.dataset_id,
                     "era": l.era,
                     "written": l.written,
-                    "pack": l.pack.as_ref().map(|p| json!({
-                        "release": p.release,
-                        "asset": p.asset,
-                        "sha256": p.sha256,
-                        "size": p.size,
-                        "sql": p.sql,
-                    })),
-                })
+                    "pack": l.pack.as_ref().map(|p| {
+                        let mut o = json!({
+                            "release": p.release,
+                            "asset": p.asset,
+                            "sha256": p.sha256,
+                            "size": p.size,
+                            "sql": p.sql,
+                        });
+                        if let Some(v) = &p.min_empyrean {
+                            o["min_empyrean"] = v.clone().into();
+                        }
+                        o
+                    }),
+                });
+                if let Some(d) = &l.digest {
+                    o["digest"] = d.clone().into();
+                }
+                if let Some(v) = &l.version {
+                    o["version"] = v.clone().into();
+                }
+                o
             })
             .collect();
         let v = json!({
             "format": FORMAT,
             "world": self.world,
             "release": self.release,
+            "version": self.version(),
+            "previous": self.previous,
+            "format_version": self.format_version,
+            "builder": self.builder,
+            "land": self.land.as_ref().map(|l| json!({
+                "digest": l.digest,
+                "content_sha256": l.content_sha256,
+                "generation": l.generation,
+            })),
             "layers": layers,
         });
         let mut text = serde_json::to_string_pretty(&v).unwrap_or_default();
@@ -113,7 +197,8 @@ impl Manifest {
         text
     }
 
-    /// A manifest read back from its JSON.
+    /// A manifest read back from its JSON, of this format whether or not it has the fields added
+    /// since the format began.
     ///
     /// # Errors
     /// JSON that isn't a manifest of this format.
@@ -127,6 +212,7 @@ impl Manifest {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("no {k}"))
         };
+        let opt = |v: &Value, k: &str| v[k].as_str().map(str::to_owned);
         let mut layers = Vec::new();
         for l in v["layers"].as_array().ok_or("no layers")? {
             let pack = match &l["pack"] {
@@ -145,6 +231,7 @@ impl Manifest {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    min_empyrean: opt(p, "min_empyrean"),
                 }),
             };
             layers.push(Layer {
@@ -153,14 +240,280 @@ impl Manifest {
                 era: s(l, "era")?,
                 written: l["written"].as_bool().unwrap_or(false),
                 pack,
+                digest: opt(l, "digest"),
+                version: opt(l, "version"),
             });
         }
+        let land = match &v["land"] {
+            Value::Object(_) => Some(Land {
+                digest: s(&v["land"], "digest")?,
+                content_sha256: opt(&v["land"], "content_sha256"),
+                generation: v["land"]["generation"].as_u64(),
+            }),
+            _ => None,
+        };
         Ok(Self {
             world: s(&v, "world")?,
             release: s(&v, "release")?,
             layers,
+            previous: opt(&v, "previous"),
+            format_version: v["format_version"].as_u64(),
+            builder: opt(&v, "builder"),
+            land,
         })
     }
+}
+
+/// A version, `<major>.<minor>.<patch>`, as its three numbers.
+#[must_use]
+pub fn version_numbers(v: &str) -> Option<(u64, u64, u64)> {
+    let mut it = v.split('.');
+    let mut n = || -> Option<u64> {
+        let p = it.next()?;
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse().ok())
+            .flatten()
+    };
+    let out = (n()?, n()?, n()?);
+    it.next().is_none().then_some(out)
+}
+
+/// What the version rule reads of a world, from its files or a manifest: its format, and each
+/// layer's id, whether it is written and its digest; and its land's digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shape {
+    pub format_version: u64,
+    pub layers: Vec<(String, bool, Option<String>)>,
+    pub land: Option<String>,
+}
+
+impl Shape {
+    /// A world as its files make it.
+    #[must_use]
+    pub fn of_inputs(i: &Inputs) -> Self {
+        Self {
+            format_version: i.format_version,
+            layers: i
+                .layers
+                .iter()
+                .map(|l| (l.id.clone(), l.written, Some(l.digest.clone())))
+                .collect(),
+            land: i.land.as_ref().map(|l| l.digest.clone()),
+        }
+    }
+
+    /// A world as a manifest says it was; a manifest from before the format was recorded is of
+    /// format 1.
+    #[must_use]
+    pub fn of_manifest(m: &Manifest) -> Self {
+        Self {
+            format_version: m.format_version.unwrap_or(1),
+            layers: m
+                .layers
+                .iter()
+                .map(|l| (l.id.clone(), l.written, l.digest.clone()))
+                .collect(),
+            land: m.land.as_ref().map(|l| l.digest.clone()),
+        }
+    }
+}
+
+/// Which number of the version a release moves, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// The first release.
+    First,
+    /// The world's format grew.
+    Major(String),
+    /// Its layers changed: one added, taken away, renamed, moved, or written or unwritten.
+    Minor(String),
+    /// A layer's files, or the land's, changed.
+    Patch(String),
+}
+
+/// What changed from the world `previous` describes to `now`, and so which number moves; `None`
+/// when nothing did.
+///
+/// # Errors
+/// A world whose format went back.
+pub fn change(previous: Option<&Shape>, now: &Shape) -> Result<Option<Change>, String> {
+    let Some(p) = previous else {
+        return Ok(Some(Change::First));
+    };
+    if now.format_version < p.format_version {
+        return Err(format!(
+            "the world's format_version went back from {} to {}",
+            p.format_version, now.format_version
+        ));
+    }
+    if now.format_version > p.format_version {
+        return Ok(Some(Change::Major(format!(
+            "format_version {} to {}",
+            p.format_version, now.format_version
+        ))));
+    }
+    let ids = |s: &Shape| s.layers.iter().map(|l| l.0.clone()).collect::<Vec<_>>();
+    let (was, is) = (ids(p), ids(now));
+    if was != is {
+        let added: Vec<&String> = is.iter().filter(|i| !was.contains(i)).collect();
+        let gone: Vec<&String> = was.iter().filter(|i| !is.contains(i)).collect();
+        let why = match (added.is_empty(), gone.is_empty()) {
+            (false, true) => format!("layers added: {}", join(&added)),
+            (true, false) => format!("layers taken away: {}", join(&gone)),
+            (false, false) => format!(
+                "layers added: {}; taken away: {}",
+                join(&added),
+                join(&gone)
+            ),
+            (true, true) => "the layers' order changed".to_owned(),
+        };
+        return Ok(Some(Change::Minor(why)));
+    }
+    let flipped: Vec<&String> = p
+        .layers
+        .iter()
+        .zip(&now.layers)
+        .filter(|(a, b)| a.1 != b.1)
+        .map(|(_, b)| &b.0)
+        .collect();
+    if !flipped.is_empty() {
+        return Ok(Some(Change::Minor(format!(
+            "written or unwritten: {}",
+            join(&flipped)
+        ))));
+    }
+    let changed: Vec<&String> = p
+        .layers
+        .iter()
+        .zip(&now.layers)
+        .filter(|(a, b)| a.2.is_none() || a.2 != b.2)
+        .map(|(_, b)| &b.0)
+        .collect();
+    let land = p.land != now.land;
+    if changed.is_empty() && !land {
+        return Ok(None);
+    }
+    let mut why = Vec::new();
+    if !changed.is_empty() {
+        why.push(format!("layers changed: {}", short_list(&changed)));
+    }
+    if land {
+        why.push("the land's recipe changed".to_owned());
+    }
+    Ok(Some(Change::Patch(why.join("; "))))
+}
+
+fn join(ids: &[&String]) -> String {
+    ids.iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `ids`, the first few and how many more.
+fn short_list(ids: &[&String]) -> String {
+    const SHOWN: usize = 6;
+    if ids.len() <= SHOWN {
+        return join(ids);
+    }
+    format!("{} and {} more", join(&ids[..SHOWN]), ids.len() - SHOWN)
+}
+
+/// The version after `previous`'s for `change`.
+///
+/// # Errors
+/// A previous release whose version isn't `<major>.<minor>.<patch>`.
+pub fn next_version(previous: Option<&Manifest>, change: &Change) -> Result<String, String> {
+    let (a, b, c) = match previous {
+        None => return Ok("0.1.0".to_owned()),
+        Some(p) => version_numbers(p.version())
+            .ok_or_else(|| format!("the previous release {} isn't vX.Y.Z", p.release))?,
+    };
+    Ok(match change {
+        Change::First => "0.1.0".to_owned(),
+        Change::Major(_) => format!("{}.0.0", a + 1),
+        Change::Minor(_) => format!("{a}.{}.0", b + 1),
+        Change::Patch(_) => format!("{a}.{b}.{}", c + 1),
+    })
+}
+
+/// What a release must be after `previous` for the world `now`: its version and why; `None` when
+/// nothing changed.
+///
+/// # Errors
+/// A world whose format went back, or a previous release that isn't numbered.
+pub fn planned(
+    previous: Option<&Manifest>,
+    now: &Shape,
+) -> Result<Option<(String, Change)>, String> {
+    let shape = previous.map(Shape::of_manifest);
+    match change(shape.as_ref(), now)? {
+        None => Ok(None),
+        Some(c) => Ok(Some((next_version(previous, &c)?, c))),
+    }
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::First => f.write_str("the first release"),
+            Self::Major(w) => write!(f, "major: {w}"),
+            Self::Minor(w) => write!(f, "minor: {w}"),
+            Self::Patch(w) => write!(f, "patch: {w}"),
+        }
+    }
+}
+
+/// What is wrong with release `now` after `previous`: a version that isn't the rule's, and a
+/// layer whose pack or digest changed but whose version didn't move, or that names a version
+/// after the release's. Empty when nothing is.
+#[must_use]
+pub fn version_faults(previous: Option<&Manifest>, now: &Manifest) -> Vec<String> {
+    let mut out = Vec::new();
+    match planned(previous, &Shape::of_manifest(now)) {
+        Err(e) => out.push(e),
+        Ok(None) => out.push(format!(
+            "nothing changed since {}, so there is nothing to release",
+            previous.map_or("the last release", |p| p.release.as_str())
+        )),
+        Ok(Some((v, why))) if v != now.version() => out.push(format!(
+            "{} should be v{v} ({why}), by the version rule",
+            now.release
+        )),
+        Ok(Some(_)) => {}
+    }
+    let Some(released) = version_numbers(now.version()) else {
+        out.push(format!("{} isn't vX.Y.Z", now.release));
+        return out;
+    };
+    for l in &now.layers {
+        let v = now.layer_version(l);
+        match version_numbers(v) {
+            Some(n) if n > released => out.push(format!(
+                "{}: version {v} is after the release's {}",
+                l.id,
+                now.version()
+            )),
+            Some(_) => {}
+            None => out.push(format!("{}: version {v} isn't X.Y.Z", l.id)),
+        }
+        let Some(p) = previous else { continue };
+        let Some(was) = p.layers.iter().find(|w| w.id == l.id) else {
+            continue;
+        };
+        let sha = |l: &Layer| l.pack.as_ref().map(|p| p.sha256.clone());
+        let moved = sha(was) != sha(l) || was.digest.is_none() || was.digest != l.digest;
+        let then = p.layer_version(was);
+        if moved && version_numbers(v) <= version_numbers(then) {
+            out.push(format!(
+                "{}: its {} changed since {} but its version {v} didn't move past {then}",
+                l.id,
+                if sha(was) == sha(l) { "files" } else { "pack" },
+                p.release
+            ));
+        }
+    }
+    out
 }
 
 /// Lowercase hex.
@@ -168,27 +521,38 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What a release is: the world's own name (its `world.toml`'s `key`), the release's tag, the
+/// dereth commit building it when named, the world's files' digests, and the manifest of the
+/// release before.
+#[derive(Debug, Clone, Copy)]
+pub struct ReleaseOf<'a> {
+    pub key: &'a str,
+    pub release: &'a str,
+    pub builder: Option<&'a str>,
+    pub inputs: &'a Inputs,
+    pub previous: Option<&'a Manifest>,
+}
+
 /// A world's release: every layer folded and checked once, the packs of the written layers whose
 /// worlds aren't packed already written into `out`, and the manifest. `open` reads the world's
 /// layers afresh (once for the fold, then once for each pack); `calendar_at` is when the world's
-/// calendar starts, for a layer played in an era ([`super::calendar_of`]); `key` is the world's own
-/// name (its `world.toml`'s `key`), `release` the release's tag, and `previous` the manifest of the
-/// release before.
+/// calendar starts, for a layer played in an era ([`super::calendar_of`]); `of` says which world and
+/// release it is, and what came before.
 ///
 /// # Errors
-/// A world that doesn't read, any error a check finds, a manifest of another world, a layer whose
-/// world folds otherwise the second time, and files that can't be written.
+/// A version that isn't the rule's, a world that doesn't read, any error a check finds, a
+/// manifest of another world, a layer whose world folds otherwise the second time, digests of
+/// other layers than the fold's, and files that can't be written.
 pub fn release(
     open: &dyn Fn() -> Result<empyrean_world_db::layers::Folding, String>,
     keys_at: &dyn Fn(&str) -> Result<Option<empyrean_common::world_keys::WorldKeys>, String>,
     calendar_at: &dyn Fn(
         empyrean_common::era::EraId,
     ) -> Result<Option<empyrean_common::calendar::WorldCalendar>, String>,
-    key: &str,
-    release: &str,
-    previous: Option<&Manifest>,
+    of: &ReleaseOf<'_>,
     out: &Path,
 ) -> Result<Manifest, String> {
+    let (key, release, previous) = (of.key, of.release, of.previous);
     if let Some(p) = previous {
         if p.world != key {
             return Err(format!(
@@ -200,10 +564,41 @@ pub fn release(
             return Err(format!("the previous manifest is of {release} itself"));
         }
     }
+    let version = release
+        .strip_prefix('v')
+        .filter(|v| version_numbers(v).is_some())
+        .ok_or_else(|| format!("{release} isn't vX.Y.Z"))?;
+    match planned(previous, &Shape::of_inputs(of.inputs))? {
+        None => {
+            return Err(format!(
+                "nothing changed since {}, so there is nothing to release",
+                previous.map_or("the last release", |p| p.release.as_str())
+            ))
+        }
+        Some((v, _)) if v != version => {
+            return Err(format!(
+                "{release} isn't the next version: the rule gives v{v} after {}",
+                previous.map_or("no release", |p| p.release.as_str())
+            ))
+        }
+        Some(_) => {}
+    }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let folding = open()?;
     let ids = folding.ids.clone();
     let written = folding.written().to_vec();
+    let digests: Vec<&str> = of.inputs.layers.iter().map(|l| l.id.as_str()).collect();
+    if digests != ids.iter().map(String::as_str).collect::<Vec<_>>()
+        || of
+            .inputs
+            .layers
+            .iter()
+            .map(|l| l.written)
+            .collect::<Vec<_>>()
+            != written
+    {
+        return Err("the world's files name other layers than its fold has".into());
+    }
     // Every world packed already, by its dataset id: the previous release's, then this one's.
     let mut packed: BTreeMap<String, PackRef> = BTreeMap::new();
     if let Some(p) = previous {
@@ -285,12 +680,27 @@ pub fn release(
             .clone()
             .or_else(|| below.clone())
             .ok_or_else(|| format!("{id}: no world"))?;
+        let pack = packed.get(&dataset).cloned();
+        let digest = of.inputs.layers[n].digest.clone();
+        // It keeps the version it had while neither its files nor its pack changed.
+        let kept = previous.and_then(|p| {
+            p.layers
+                .iter()
+                .find(|l| {
+                    l.id == *id
+                        && l.digest.as_deref() == Some(digest.as_str())
+                        && l.pack.as_ref().map(|p| &p.sha256) == pack.as_ref().map(|p| &p.sha256)
+                })
+                .map(|l| p.layer_version(l).to_owned())
+        });
         layers.push(Layer {
             id: id.clone(),
             dataset_id: dataset.clone(),
             era: era.to_owned(),
             written: written.get(n).copied().unwrap_or(false),
-            pack: packed.get(&dataset).cloned(),
+            pack,
+            digest: Some(digest),
+            version: Some(kept.unwrap_or_else(|| version.to_owned())),
         });
         below = Some((dataset, era));
     }
@@ -298,7 +708,15 @@ pub fn release(
         world: key.to_owned(),
         release: release.to_owned(),
         layers,
+        previous: previous.map(|p| p.release.clone()),
+        format_version: Some(of.inputs.format_version),
+        builder: of.builder.map(str::to_owned),
+        land: of.inputs.land.clone(),
     };
+    let faults = version_faults(previous, &manifest);
+    if !faults.is_empty() {
+        return Err(format!("nothing released:\n{}", faults.join("\n")));
+    }
     write(out, "manifest.json", manifest.to_json().as_bytes())?;
     write_sums(out)?;
     Ok(manifest)
@@ -381,6 +799,7 @@ fn pack_layer(
         sha256,
         size,
         sql,
+        min_empyrean: Some(EMPYREAN.to_owned()),
     })
 }
 
@@ -425,11 +844,86 @@ pub fn key_of(world: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{}: no key", world.display()))
 }
 
+/// The manifest at `path`.
+fn read_manifest(path: &Path) -> Result<Manifest, String> {
+    std::fs::read_to_string(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+        .and_then(|t| Manifest::parse(&t).map_err(|e| format!("{}: {e}", path.display())))
+}
+
+/// What `plan` prints: the version the next release takes and why (`null` when nothing changed),
+/// and every layer's digest, whether it is written and whether it changed since `previous`.
+///
+/// # Errors
+/// A world whose format went back, or a previous release that isn't numbered.
+pub fn plan_json(
+    key: &str,
+    previous: Option<&Manifest>,
+    inputs: &Inputs,
+) -> Result<String, String> {
+    let now = Shape::of_inputs(inputs);
+    let plan = planned(previous, &now)?;
+    let was = |id: &str| previous.and_then(|p| p.layers.iter().find(|l| l.id == id));
+    let layers: Vec<Value> = inputs
+        .layers
+        .iter()
+        .map(|l| {
+            let changed = was(&l.id).is_none_or(|w| w.digest.as_deref() != Some(&l.digest));
+            json!({ "id": l.id, "written": l.written, "digest": l.digest, "changed": changed })
+        })
+        .collect();
+    let (version, why) = match &plan {
+        None => (Value::Null, Value::Null),
+        Some((v, c)) => (Value::from(v.clone()), Value::from(c.to_string())),
+    };
+    let v = json!({
+        "world": key,
+        "previous": previous.map(|p| p.release.clone()),
+        "version": version,
+        "why": why,
+        "format_version": inputs.format_version,
+        "land": inputs.land.as_ref().map(|l| json!({
+            "digest": l.digest,
+            "content_sha256": l.content_sha256,
+            "generation": l.generation,
+        })),
+        "layers": layers,
+    });
+    let mut text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+pub(super) fn run_plan(args: &[String]) -> Result<bool, String> {
+    let mut world: Option<PathBuf> = None;
+    let mut previous: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{a} needs a value"))
+        };
+        match a.as_str() {
+            "--world" => world = Some(value()?.into()),
+            "--previous" => previous = Some(value()?.into()),
+            _ => return Err(super::USAGE.into()),
+        }
+    }
+    let world = world.ok_or(super::USAGE)?;
+    let previous = previous.map(|p| read_manifest(&p)).transpose()?;
+    let key = key_of(&world)?;
+    let inputs = super::digest::inputs_of(&world)?;
+    print!("{}", plan_json(&key, previous.as_ref(), &inputs)?);
+    Ok(true)
+}
+
 pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let mut world: Option<PathBuf> = None;
     let mut version: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut previous: Option<PathBuf> = None;
+    let mut builder: Option<String> = None;
     let mut dumps: Option<PathBuf> = None;
     let mut dats: Vec<PathBuf> = Vec::new();
     let mut it = args.iter();
@@ -444,6 +938,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
             "--version" => version = Some(value()?),
             "--out" => out = Some(value()?.into()),
             "--previous" => previous = Some(value()?.into()),
+            "--builder" => builder = Some(value()?),
             "--dumps" => dumps = Some(value()?.into()),
             "--dats" => dats.push(value()?.into()),
             _ => return Err(super::USAGE.into()),
@@ -452,24 +947,39 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let (Some(world), Some(version), Some(out)) = (world, version, out) else {
         return Err(super::USAGE.into());
     };
-    let previous = previous
-        .map(|p| {
-            std::fs::read_to_string(&p)
-                .map_err(|e| format!("{}: {e}", p.display()))
-                .and_then(|t| Manifest::parse(&t).map_err(|e| format!("{}: {e}", p.display())))
-        })
-        .transpose()?;
+    let previous = previous.map(|p| read_manifest(&p)).transpose()?;
     let key = key_of(&world)?;
+    let inputs = super::digest::inputs_of(&world)?;
+    let version = if version == "next" {
+        match planned(previous.as_ref(), &Shape::of_inputs(&inputs))? {
+            Some((v, _)) => v,
+            None => {
+                return Err(format!(
+                    "nothing changed since {}, so there is nothing to release",
+                    previous
+                        .as_ref()
+                        .map_or("the last release", |p| p.release.as_str())
+                ))
+            }
+        }
+    } else {
+        version
+    };
     let open = || super::open(&world, dumps.as_deref(), &dats);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
     let calendar_at = |era| super::calendar_of(&world, era);
+    let tag = format!("v{version}");
     let m = release(
         &open,
         &keys_at,
         &calendar_at,
-        &key,
-        &format!("v{version}"),
-        previous.as_ref(),
+        &ReleaseOf {
+            key: &key,
+            release: &tag,
+            builder: builder.as_deref(),
+            inputs: &inputs,
+            previous: previous.as_ref(),
+        },
         &out,
     )?;
     let new = m

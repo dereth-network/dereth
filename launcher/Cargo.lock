@@ -966,6 +966,7 @@ dependencies = [
  "dereth-places",
  "dereth-plugin-package",
  "dereth-plugin-template",
+ "dereth-world-release",
  "flate2",
  "gilrs",
  "glib",
@@ -1063,6 +1064,14 @@ name = "dereth-world-places"
 version = "0.0.0"
 dependencies = [
  "dereth-primitives",
+]
+
+[[package]]
+name = "dereth-world-release"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

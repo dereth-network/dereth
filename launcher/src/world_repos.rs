@@ -155,7 +155,7 @@ pub fn fetched(dir: &Path) -> Option<Fetched> {
 
 /// Unpack archive `tar_gz` into the new folder `into`, its top folder taken off: each file's
 /// SHA-256 by its path there. A path that would leave the folder is refused.
-fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tar_gz));
     let entries = archive.entries().map_err(|e| e.to_string())?;

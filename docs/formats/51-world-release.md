@@ -1,0 +1,183 @@
+# World release (manifest format 2)
+
+**Not a retail format.** A world repository (rows and recipes kept as layers: a base, then one
+patch per month, listed in its `world.toml`) is released as a set of files: the packs of its
+written layers, their world SQL, `manifest.json` and `SHA256SUMS`. This page is what a host, a
+launcher or a test reads from a release, and how the release's numbers move.
+
+**Writer:** `empyrean-import world release` (and `world plan`, which says what the next release
+would be). **Tests:** `empyrean-import`'s `world::tests` (the manifest, the layer digests pinned on
+a small world, the version rule, and fetching a layer's pack from releases).
+**Reader for hosts:** `dereth-world-release` (the manifest, and what the newest release asks of a
+host), which the launcher follows releases with (its `host_world`).
+
+## 1. The files
+
+| file | what it is |
+|---|---|
+| `<layer>.pack` | The world at a written layer, as the server loads it. A release packs only worlds no earlier release packed: a later manifest names the earlier release's pack. |
+| `<layer>.world.sql`, `<layer>.empyrean.sql` | The same world as ACE's world SQL and Empyrean's own tables, loaded in that order into an empty database. |
+| `manifest.json` | Every layer of the world, in order, and where its world is. |
+| `SHA256SUMS` | Every other file's SHA-256, as `sha256sum` writes it. |
+
+Old releases are never deleted: the newest manifest may name a pack in any of them.
+
+## 2. `manifest.json`
+
+A JSON object, two spaces deep, its keys in order. Fields marked *added* were added within format
+2: an older manifest lacks them, and a reader passes over keys it doesn't know.
+
+| field | type | meaning |
+|---|---|---|
+| `format` | number | `2`. |
+| `world` | string | The world's own name, its `world.toml`'s `key` (the repository's name). |
+| `release` | string | The release's tag, `v<version>`. |
+| `version` | string | *Added.* The release's version, `<major>.<minor>.<patch>`. |
+| `previous` | string or null | *Added.* The tag of the release before, which this one was built after. |
+| `format_version` | number | *Added.* The world's `format_version`. |
+| `builder` | string or null | *Added.* The commit of the program that built the release. |
+| `land` | object or null | *Added.* For a world whose land is built by a converter (its `[land]` names one): `digest`, the land recipe's digest (section 3); `content_sha256` and `generation`, what `[land]` says the recipe builds (each null when it doesn't say). |
+| `layers` | array | Every layer, the base first. |
+
+Each layer:
+
+| field | type | meaning |
+|---|---|---|
+| `id` | string | `base`, or the patch's id, `<yyyy-mm>-<name>`. |
+| `dataset_id` | string | The world at the layer, by the hash of its rows as the builder writes them (32 hex digits). A layer that changes nothing has the world below it. |
+| `era` | string | The era its world's pack records (`launch`, `infiltration`, `eor`, `newdereth`, ...). |
+| `written` | bool | Whether its rows are written: the base, a checkpoint, a patch whose `patch.toml` says `status = "written"`. Only written layers are packed. |
+| `digest` | string | *Added.* The layer's digest (section 3): what it is made of, the same whatever builds it. |
+| `version` | string | *Added.* The version of the release its digest or its pack last changed in. |
+| `pack` | object or null | Where its world is packed: `release` (the tag holding it), `asset` (its file name there), `sha256`, `size` (bytes) and `sql` (its two SQL files' names); *added*, `min_empyrean`, the version of the Empyrean whose import tool made the pack, the oldest a host serves it on. Null when no written layer has its world. |
+
+A host compares what it serves with a release as section 5 says. `dataset_id` and a pack's `sha256`
+depend on the builder as well as the rows. Fetching a layer is downloading the one asset its `pack`
+names, from the release `release` names, and checking its SHA-256.
+
+## 3. Digests
+
+Each digest is the SHA-256, in lowercase hex, of a text of lines, each ending in a newline.
+
+**A layer.** The base:
+
+```text
+dereth-world-layer 1
+layer base
+world <world.toml as canonical JSON, without lineage, its [land] cut to its *_iteration keys>
+file <path> <SHA-256 of the file>
+...
+```
+
+and each patch above it:
+
+```text
+dereth-world-layer 1
+layer <id>
+below <the digest of the layer below>
+file <path> <SHA-256 of the file>
+...
+```
+
+A path is from the world file's folder, with `/` between its parts. A TOML file (`world.lock`,
+and every `*.toml`) is hashed as its parsed values: the SHA-256 of the whole file as canonical
+JSON, so its comments, blank lines, spacing, the order of its keys and the way a value is written
+(`0x1` or `1`, `'a'` or `"a"`) change nothing. Any other file is hashed as its bytes, each carriage
+return and line feed pair read as a line feed. The base's files are `world.lock` and
+`FEATURES.toml` when the world has them, then each base pack (`world.toml`'s `packs`) in order. A
+patch's files are its own folder's `*.toml` files by name (`patch.toml`, `checkpoint.toml`,
+`drift.toml`, `keys.toml`, `features.toml`, ...), then each of its packs (`patch.toml`'s `packs`)
+in order. A pack's files are every `.toml` file under its folder, except under its `records`,
+`edits` and `art` folders, by path. So a layer's digest moves when a value folded into it moves,
+in its own files or a layer's below, and only then: not with a comment, the builder, a note, line
+endings, or a layer added above it. A push that changes only comments makes no release.
+
+**The land.**
+
+```text
+dereth-world-land 1
+land <[land] as canonical JSON>
+file <path> <SHA-256 of the file>
+...
+```
+
+The files are the ones `[land]` names that the world holds: its `ledger`, and each word of
+`converter_args` that names a file, by path. The converter's commit, its arguments and inputs, and
+lists such as an omit list all move it.
+
+**Canonical JSON** has no spaces. A table's keys are in order of their UTF-8 bytes. A string
+escapes `"` and `\` with a backslash, the backspace, form feed, line feed, carriage return and tab
+as `\b`, `\f`, `\n`, `\r` and `\t`, every other character below U+0020 as `\u00xx`, and nothing
+else. An integer is written in decimal, `true` and `false` as themselves; a float is
+`{"float":"<its 64 bits in hex>"}`. A date or time is `{"datetime":"<text>"}`, the text built
+from its parts: the date as `YYYY-MM-DD`; the time as `HH:MM:SS`, then a point and the fraction of a
+second to the microsecond with its trailing zeros dropped, when any is left; the two joined by `T`;
+then the offset, `Z` when it is zero (however the file wrote it), else `+HH:MM` or `-HH:MM`. So
+`1979-05-27 07:32:00.500+00:00` is `1979-05-27T07:32:00.5Z`.
+
+## 4. The version
+
+A release's version moves by one rule from the release before (the first is `0.1.0`):
+
+| what changed | number |
+|---|---|
+| the world's `format_version` grew | major (`1.4.2` to `2.0.0`) |
+| a layer added, taken away, renamed or moved, or newly written or unwritten | minor (`1.4.2` to `1.5.0`) |
+| any other layer's digest, or the land's | patch (`1.4.2` to `1.4.3`) |
+| nothing | no release |
+
+A layer keeps the version it had while its digest and its pack stand, and takes the release's when
+either moves. A release whose version isn't the rule's, or with a layer whose pack or digest
+changed but whose version didn't move past the one it had, is refused.
+
+## 5. A host following releases
+
+A host serves one layer of a world: one it names, or the newest written layer of each release. It
+follows the newest release (GitHub's `releases/latest`, one answer, never a list of releases): it
+reads that release's `manifest.json`, checks it against the SHA-256 GitHub publishes for it and that
+it names that release, and compares the layer it serves with it.
+
+| what the newest release has for the layer | what the host does |
+|---|---|
+| the same pack (or, with no pack, the same `dataset_id`), the same land `digest`, the same layer `digest` | nothing |
+| the same pack and land, another layer `digest` (its text changed, its world did not) | records the new release and digest; swaps nothing |
+| another pack (or, with no pack, another `dataset_id`) | downloads the pack (or builds the layer from the release's rows), checks its SHA-256, and swaps it in |
+| another land `digest` | builds its land again, then swaps |
+
+A pack whose `min_empyrean` is newer than the host's Empyrean waits for the server's own update. A
+world that plays the host's own edits (a published Lyceum world, or changes made in the world over
+the database it plays), or a world database or land of its own, is never overwritten. A swap keeps
+the world database it replaces, so it can be undone; anything that fails on the way leaves the
+world on the one it played.
+
+## 6. Example
+
+A world of a base and two patches, the second written, at its second release, where only the
+second patch changed:
+
+```json
+{
+  "builder": "0123456789abcdef0123456789abcdef01234567",
+  "format": 2,
+  "format_version": 1,
+  "land": null,
+  "layers": [
+    { "dataset_id": "11111111111111111111111111111111", "digest": "aa…", "era": "launch", "id": "base",
+      "pack": { "asset": "base.pack", "release": "v0.1.0", "sha256": "cc…", "size": 2048,
+                "sql": ["base.world.sql", "base.empyrean.sql"] },
+      "version": "0.1.0", "written": true },
+    { "dataset_id": "11111111111111111111111111111111", "digest": "ab…", "era": "launch",
+      "id": "2000-01-first", "pack": { "asset": "base.pack", "release": "v0.1.0", "sha256": "cc…",
+      "size": 2048, "sql": ["base.world.sql", "base.empyrean.sql"] }, "version": "0.1.0",
+      "written": false },
+    { "dataset_id": "22222222222222222222222222222222", "digest": "ad…", "era": "launch",
+      "id": "2000-02-second", "pack": { "asset": "2000-02-second.pack", "release": "v0.1.1",
+      "sha256": "dd…", "size": 2100, "sql": ["2000-02-second.world.sql", "2000-02-second.empyrean.sql"] },
+      "version": "0.1.1", "written": true }
+  ],
+  "previous": "v0.1.0",
+  "release": "v0.1.1",
+  "version": "0.1.1",
+  "world": "example-world"
+}
+```

@@ -69,6 +69,7 @@ pub const SHARED: &[&str] = &[
     "dereth-transport",
     "dereth-world-data",
     "dereth-world-places",
+    "dereth-world-release",
 ];
 
 /// `(server crate, client-only crate)` pairs allowed as dev-dependencies only. Empty: the one pair

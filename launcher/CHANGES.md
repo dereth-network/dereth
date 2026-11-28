@@ -10,6 +10,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 - New Dereth is now offered.
+- Hosted New Dereth worlds take new world releases by themselves, with undo.
 - New Dereth's Build says which data file is missing before it starts.
 - Fixed Play failing for a New Dereth world you host.
 

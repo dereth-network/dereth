@@ -42,6 +42,9 @@ members = [
     # A world's places read from its world database: the documents a server publishes and a
     # launcher builds from the public database of a world's era.
     "core/world-places",
+    # A world repository's release as a host reads it: its manifest, and what the newest release
+    # asks of a host serving one of its layers.
+    "core/world-release",
     # The world builders' shared machinery: the pack format (worlds, packs, symbols, the
     # lockfile and conflicts), each game's vocabulary supplied by its builder.
     "core/pack",
@@ -332,6 +335,7 @@ dereth-web-store = { path = "dereth/web/store" }
 dereth-web-dev = { path = "tools/web-dev" }
 dereth-web-relay = { path = "tools/web-relay" }
 dereth-world-places = { path = "core/world-places" }
+dereth-world-release = { path = "core/world-release" }
 dereth-places = { path = "tools/places", default-features = false }
 dereth-world-data = { path = "core/world-data" }
 dereth-world-render = { path = "dereth/client/crates/world-render" }

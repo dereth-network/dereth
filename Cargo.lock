@@ -2714,6 +2714,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-world-release"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dereth-world-render"
 version = "0.0.0"
 dependencies = [
@@ -3018,6 +3026,7 @@ dependencies = [
  "dereth-dat",
  "dereth-pack",
  "dereth-primitives",
+ "dereth-world-release",
  "empyrean-common",
  "empyrean-content",
  "empyrean-dat",
