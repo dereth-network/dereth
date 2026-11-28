@@ -3,9 +3,10 @@
 //!
 //! **Depends on** the records (`auberean-assets`, `auberean-dat`), `auberean-primitives`, and the
 //! landscape core shared with Dereth: `dereth-landscape` (the grid and the block window),
-//! `dereth-terrain` (vertices, splits, triangles and holes on any grid, the height table) and
-//! `dereth-primitives`. **Used by** drawing (`auberean-draw`), physics (`auberean-physics`) and the
-//! server (`yalain`), which need the same ground.
+//! `dereth-terrain` (vertices, splits, triangles and holes on any grid, the height table),
+//! `dereth-scenery` (the scenery layer's generator, which grows this world's scenery from its
+//! records) and `dereth-primitives`. **Used by** drawing (`auberean-draw`), physics
+//! (`auberean-physics`) and the server (`yalain`), which need the same ground.
 //!
 //! - [`land`]: the landscape constants and the terrain rules built from them.
 //! - [`terrain`]: a landblock's ground, normals, surfaces, colors and per-square layers.

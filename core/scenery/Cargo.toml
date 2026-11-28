@@ -1,0 +1,27 @@
+[package]
+name = "dereth-scenery"
+description = "A world's scenery layer and the generator that grows it: a lattice of scenery kinds independent of the terrain grid, its scenes and their placement rules, the trees, rocks and plants they place, and the layer's record format."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[features]
+# Tier switch: selects the `dat` test binary, which reads the retail files.
+retail-dats = []
+
+[dependencies]
+dereth-primitives.workspace = true
+
+[dev-dependencies]
+dereth-dat = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "dat"
+path = "tests/dat.rs"
+required-features = ["retail-dats"]
+
+[lints]
+workspace = true

@@ -20,6 +20,7 @@ auberean-assets.workspace = true
 # with Dereth: the same algorithms on this world's grid.
 dereth-landscape.workspace = true
 dereth-terrain.workspace = true
+dereth-scenery.workspace = true
 dereth-primitives.workspace = true
 
 [dev-dependencies]

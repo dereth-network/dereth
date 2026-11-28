@@ -16,6 +16,7 @@ members = [
     "core/world-data",
     "core/landscape",
     "core/terrain",
+    "core/scenery",
     "core/physics",
     "core/animation",
     "core/transport",
@@ -315,6 +316,7 @@ dereth-scene = { path = "dereth/client/crates/scene", default-features = false }
 dereth-server-updater = { path = "core/server-updater" }
 dereth-server-websocket = { path = "core/server-websocket" }
 dereth-terrain = { path = "core/terrain" }
+dereth-scenery = { path = "core/scenery" }
 dereth-testkit = { path = "dereth/testkit" }
 dereth-text = { path = "core/text" }
 dereth-transport = { path = "core/transport" }

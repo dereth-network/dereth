@@ -6,6 +6,7 @@ mod chargen;
 mod clearance;
 mod common;
 mod entities;
+mod golden;
 mod inside;
 mod looks;
 mod named;

@@ -28,6 +28,7 @@ Read the first three in order; the rest stand alone.
 | [31-skill-xp-tables.md](31-skill-xp-tables.md) | Skills, the vital formulas and the experience curves. |
 | [40-before-throne-of-destiny.md](40-before-throne-of-destiny.md) | The record layouts of the two data files from before Throne of Destiny, type by type, from October 1999 to February 2005. |
 | [41-older-records-in-the-later-files.md](41-older-records-in-the-later-files.md) | The three record types whose layout changed inside the later files, and how a reader tells the layouts apart. |
+| [50-scenery-layer.md](50-scenery-layer.md) | Not retail: a world's scenery layer, a lattice of scenery kinds of its own, and how a tile of it grows. |
 
 ## Conventions used on these pages
 

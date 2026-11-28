@@ -78,6 +78,8 @@ pub const SHARED: &[&str] = &[
     "dereth-dat",
     "dereth-landscape",
     "dereth-terrain",
+    // The scenery layer's generator, which grows both games' land.
+    "dereth-scenery",
     "dereth-physics",
     "dereth-transport",
     "dereth-client-net",

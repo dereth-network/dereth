@@ -858,6 +858,7 @@ dependencies = [
  "auberean-testkit",
  "dereth-landscape",
  "dereth-primitives",
+ "dereth-scenery",
  "dereth-terrain",
 ]
 
@@ -2461,6 +2462,14 @@ dependencies = [
  "toml",
  "tracing",
  "web-time",
+]
+
+[[package]]
+name = "dereth-scenery"
+version = "0.0.0"
+dependencies = [
+ "dereth-dat",
+ "dereth-primitives",
 ]
 
 [[package]]
