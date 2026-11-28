@@ -68,9 +68,11 @@ pub struct Status {
     pub started: Option<u64>,
 }
 pub fn read_definition(dir: &Path) -> Result<Definition, String> {
-    let definition: Definition =
-        serde_json::from_slice(&std::fs::read(dir.join("host.json")).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+    let file = dir.join("host.json");
+    let definition: Definition = serde_json::from_slice(
+        &std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?,
+    )
+    .map_err(|e| e.to_string())?;
     if definition.id.is_empty()
         || !definition
             .id

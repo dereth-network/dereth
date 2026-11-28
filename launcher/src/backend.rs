@@ -1802,7 +1802,7 @@ impl Backend {
             .spawn()
         {
             Ok(c) => c,
-            Err(e) => return err(format!("Could not start: {e}")),
+            Err(e) => return err(format!("Could not start {}: {e}", plan.exe.display())),
         };
 
         // Remember what worked. The password goes in the vault only when asked to.
@@ -7293,6 +7293,54 @@ Interface=Horizon
             matches!(b.launch(choice(None)), LaunchOutcome::NeedPassword { .. }),
             "past the check"
         );
+        drop(guard);
+    }
+
+    /// A New Dereth world hosted here, which plays the Library's New Dereth data set and has
+    /// published nothing, is played: Play goes on to the password.
+    #[test]
+    fn play_starts_a_hosted_new_dereth_world_that_plays_the_data_set() {
+        let (mut b, dir) = backend("host-newdereth");
+        let host = b.folders.data.join("hosts/host-test");
+        std::fs::create_dir_all(&host).unwrap();
+        let set = b.folders.data.join(dereth_launch::newdereth::FOLDER);
+        let land = set.join(dereth_launch::newdereth::OVERLAY);
+        std::fs::create_dir_all(&land).unwrap();
+        std::fs::write(set.join(dereth_launch::newdereth::MARKER), "{}").unwrap();
+        let settings = crate::host_config::Settings {
+            dats: dir.join("client"),
+            era: "newdereth".into(),
+            port: 9000,
+            ..Default::default()
+        };
+        let config = settings.update_config("").unwrap();
+        let config = crate::host_config::with_data_set(&config, &host, Some(&land)).unwrap();
+        std::fs::write(host.join("empyrean.toml"), config).unwrap();
+        crate::host_runtime::write_json(
+            &host.join("host.json"),
+            &crate::host_runtime::Definition {
+                id: "host-test".into(),
+                version: "1.0.0".into(),
+                program: host.join("server"),
+                wrapper: host.join("wrapper"),
+                checkout: false,
+                game: dereth_launch::world::Game::Dereth,
+            },
+        )
+        .unwrap();
+        let guard = std::fs::File::create(host.join("run.lock")).unwrap();
+        guard.lock().unwrap();
+        crate::host_runtime::write_json(
+            &host.join("status.json"),
+            &crate::host_runtime::Status {
+                phase: "running".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::host_publication::register_player(&b.folders.data, "host-test", "eulmore").unwrap();
+        let out = b.launch(choice(None));
+        assert!(matches!(out, LaunchOutcome::NeedPassword { .. }), "{out:?}");
         drop(guard);
     }
 

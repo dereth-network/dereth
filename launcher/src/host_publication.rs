@@ -55,7 +55,7 @@ pub fn next_revision(last: Option<&Publication>, build: &str) -> u32 {
 
 fn digest(path: &Path) -> Result<String, String> {
     use std::io::Read;
-    let mut input = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut input = std::fs::File::open(path).map_err(|e| at(path, &e))?;
     let mut hash = Sha256::new();
     let mut buf = [0; 65536];
     loop {
@@ -99,6 +99,12 @@ fn resolved(dir: &Path, path: &str) -> PathBuf {
     } else {
         dir.join(path)
     }
+}
+
+/// The system's error `e` for `path`, with the path named: its words alone do not say which file
+/// is missing.
+fn at(path: &Path, e: &std::io::Error) -> String {
+    format!("{}: {e}", path.display())
 }
 
 /// Why the world in `dir` may not change its world database now: it keeps a content overlay
@@ -195,7 +201,8 @@ pub fn pack_path(dir: &Path) -> PathBuf {
 }
 
 /// The published snapshot the world in `dir` plays, and its publication, when it plays one: a
-/// Lyceum world's data overlay, or (a Yalain world) an Athenaeum world's served folder.
+/// Lyceum world's data overlay, or (a Yalain world) an Athenaeum world's served folder. The New
+/// Dereth data set the Library built, which a New Dereth world plays, is no publication.
 ///
 /// # Errors
 /// A configuration that does not read, or an overlay outside the world's published snapshots.
@@ -203,7 +210,8 @@ pub fn selected(dir: &Path) -> Result<Option<(PathBuf, Publication)>, String> {
     if dir.join(crate::host_yalain::CONFIG).is_file() {
         return Ok(selected_athenaeum(dir));
     }
-    let config = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
+    let file = dir.join("empyrean.toml");
+    let config = std::fs::read_to_string(&file).map_err(|e| at(&file, &e))?;
     let doc = config.parse::<DocumentMut>().map_err(|e| e.to_string())?;
     let Some(overlay) = doc
         .get("dat_overlay")
@@ -213,19 +221,19 @@ pub fn selected(dir: &Path) -> Result<Option<(PathBuf, Publication)>, String> {
         return Ok(None);
     };
     let overlay = resolved(dir, overlay);
+    if dereth_launch::newdereth::is_data_set(&overlay) {
+        return Ok(None);
+    }
     let folder = overlay.parent().ok_or("Invalid published overlay path")?;
-    let root = dir
-        .join("published")
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let published = dir.join("published");
+    let root = published.canonicalize().map_err(|e| at(&published, &e))?;
+    let folder = folder.canonicalize().map_err(|e| at(folder, &e))?;
     if !folder.starts_with(root) {
         return Err("The published Lyceum world is outside this world's folder.".into());
     }
-    let publication = serde_json::from_slice(
-        &std::fs::read(folder.join("publication.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let file = folder.join("publication.json");
+    let publication = serde_json::from_slice(&std::fs::read(&file).map_err(|e| at(&file, &e))?)
+        .map_err(|e| e.to_string())?;
     Ok(Some((folder, publication)))
 }
 
@@ -1210,8 +1218,8 @@ fn verify_files(folder: &Path, publication: &Publication) -> Result<(), String> 
         let file = folder.join(path);
         if !file
             .canonicalize()
-            .map_err(|e| e.to_string())?
-            .starts_with(folder.canonicalize().map_err(|e| e.to_string())?)
+            .map_err(|e| at(&file, &e))?
+            .starts_with(folder.canonicalize().map_err(|e| at(folder, &e))?)
             || digest(&file)? != *expected
         {
             return Err("The published snapshot changed. Publish it again before playing.".into());
@@ -1342,8 +1350,9 @@ pub fn play_inputs(root: &Path, slug: &str) -> Result<Option<PlayInputs>, String
     if !host_runtime::active(&dir) || host_runtime::status(&dir).phase != "running" {
         return Err("Start this world and wait until it is running before playing.".into());
     }
+    let file = dir.join("empyrean.toml");
     let settings = host_config::Settings::from_config(
-        &std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?,
+        &std::fs::read_to_string(&file).map_err(|e| at(&file, &e))?,
     )?;
     let mut args = Vec::new();
     let mut world_key = None;
@@ -1352,7 +1361,7 @@ pub fn play_inputs(root: &Path, slug: &str) -> Result<Option<PlayInputs>, String
         // The world patches the client to what it publishes; the client keeps what it is sent in
         // a folder of its own, so a later publish sends only what changed.
         let patches = patch_folder(&dir, &publication.key, &settings.dats);
-        std::fs::create_dir_all(&patches).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&patches).map_err(|e| at(&patches, &e))?;
         // Copies of a published overlay that earlier launchers gave the client instead.
         let _ = std::fs::remove_dir_all(dir.join("player-overlays"));
         args.extend([
@@ -1652,6 +1661,44 @@ packs = [\"town\"]
         assert_ne!(other, patches);
         assert_ne!(elsewhere, patches);
         assert_eq!(patch_folder(&dir, "test", root.path()), patches);
+    }
+    /// A New Dereth world that plays the Library's New Dereth data set has published nothing: Play
+    /// gives the client no folder of the world's, and the server patches it with the land as it
+    /// joins. A published overlay whose files are gone is refused naming the folder it looked for.
+    #[test]
+    fn a_new_dereth_world_playing_the_data_set_plays_without_a_publication() {
+        let (root, dir) = host_of("newdereth");
+        let set = root
+            .path()
+            .join("library")
+            .join(dereth_launch::newdereth::FOLDER);
+        let land = set.join(dereth_launch::newdereth::OVERLAY);
+        std::fs::create_dir_all(&land).unwrap();
+        std::fs::write(set.join(dereth_launch::newdereth::MARKER), "{}").unwrap();
+        let config = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+        let config = host_config::with_data_set(&config, &dir, Some(&land)).unwrap();
+        std::fs::write(dir.join("empyrean.toml"), &config).unwrap();
+        let _guard = running(root.path(), &dir);
+        assert!(!dir.join("published").exists(), "never published");
+        assert!(selected(&dir).unwrap().is_none());
+        let inputs = play_inputs(root.path(), "custom-1").unwrap().unwrap();
+        assert_eq!(inputs.era, "newdereth");
+        assert!(inputs.args.is_empty(), "{:?}", inputs.args);
+        assert_eq!(inputs.world_key, None);
+        // An overlay under `published/` that is not there names what is missing.
+        let mut doc = config.parse::<DocumentMut>().unwrap();
+        doc["dat_overlay"]["path"] = value("published/snapshot-0/overlay");
+        std::fs::write(dir.join("empyrean.toml"), doc.to_string()).unwrap();
+        let refused = play_inputs(root.path(), "custom-1").unwrap_err();
+        let looked_for = root
+            .path()
+            .join("hosts")
+            .join("host-test")
+            .join("published");
+        assert!(
+            refused.starts_with(&format!("{}: ", looked_for.display())),
+            "{refused}"
+        );
     }
     /// An empty snapshot folder `n`, published as the world `key`.
     fn numbered(dir: &Path, n: u32, key: &str) -> PathBuf {
