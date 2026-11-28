@@ -2807,6 +2807,7 @@ fn a_selected_generator_shows_where_it_makes_things_and_its_ring_moves_with_it()
         sql: true,
         rows: false,
         tables: false,
+        tiles: std::collections::BTreeSet::new(),
     })
     .unwrap();
     let s = ed

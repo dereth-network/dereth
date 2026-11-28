@@ -45,8 +45,8 @@ use dereth_primitives::{DataId, Frame, Quat, Vec3};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use crate::compile::{
-    self, copies, gather_vertices, read_compiled, Compiled, Field, Records, Staged, StaticOrigin,
-    VertexSets, NEW_RECORD_VERSION,
+    self, copies, gather_vertices, read_compiled, Compiled, Field, PointSets, Records, Staged,
+    StaticOrigin, VertexSets, NEW_RECORD_VERSION,
 };
 use crate::dats::DatSet;
 use crate::error::{Error, Loc};
@@ -95,6 +95,17 @@ pub struct VertexSet {
     pub value: u16,
 }
 
+/// One point of the world's scenery layer set to a kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointSet {
+    /// The lattice point, counted from the layer's origin: `tile x * squares + x in the tile`, the
+    /// same for y, where a tile side has `squares` points ([`Session::scenery_layer`]).
+    pub px: u32,
+    pub py: u32,
+    /// The kind, by its name in the layer; `None` grows nothing there.
+    pub kind: Option<String>,
+}
+
 /// A change to the world, as the editor asks for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -122,6 +133,11 @@ pub enum Op {
     /// Take the target pack's own setting of fields of world vertices away (where a row sets that
     /// one vertex): each then shows what the packs under it and the world set.
     UnsetVertices(Vec<(u32, u32, Field)>),
+    /// Set points of the world's scenery layer to kinds.
+    SetPoints(Vec<PointSet>),
+    /// Take the target pack's own setting of points of the world's scenery layer away (where a
+    /// row sets that one point): each then grows what the packs under it and the world set.
+    UnsetPoints(Vec<(u32, u32)>),
     /// Place an instance of `weenie` in `landblock` at `origin` (landblock meters), facing
     /// `heading` degrees clockwise from north.
     PlaceSpawn {
@@ -330,11 +346,15 @@ pub struct Touched {
     pub rows: bool,
     /// Whether the rows of the game's tables changed.
     pub tables: bool,
+    /// The tiles of the world's scenery layer whose records may have changed: to write again.
+    /// The landblocks whose scenery they grow are among [`Self::landblocks`].
+    pub tiles: BTreeSet<(u16, u16)>,
 }
 
 impl Touched {
     pub(crate) fn add(&mut self, o: Self) {
         self.landblocks.extend(o.landblocks);
+        self.tiles.extend(o.tiles);
         self.sql |= o.sql;
         self.rows |= o.rows;
         self.tables |= o.tables;
@@ -489,6 +509,8 @@ pub struct Session {
     /// What the record checks found of each record when the world was last checked, and what the
     /// session has changed since ([`Self::check`]).
     record_checks: std::cell::RefCell<RecordChecks>,
+    /// The world's scenery layer, read from its head once: the imports set it, and no edit does.
+    scenery: std::cell::OnceCell<Option<std::sync::Arc<dereth_scenery::Layer>>>,
     region: Option<Region>,
     /// Every source file the session has read or changed: its text now, and on disk as last
     /// read or saved.
@@ -1263,6 +1285,17 @@ fn hex16(n: u16) -> Value {
 }
 
 /// A document's text.
+/// A scenery point's tile, and its place in the tile.
+type PointInTile = ((u16, u16), (u32, u32));
+
+/// A scenery row's `at` or `to`, `[x, y]`.
+fn point_xy(item: Option<&Item>) -> Option<(u32, u32)> {
+    let a = item?.as_array()?;
+    let x = u32::try_from(a.get(0)?.as_integer()?).ok()?;
+    let y = u32::try_from(a.get(1)?.as_integer()?).ok()?;
+    Some((x, y))
+}
+
 fn render(doc: &DocumentMut) -> String {
     doc.to_string()
 }
@@ -1500,6 +1533,7 @@ impl Session {
             pack_class_facts: std::cell::OnceCell::new(),
             pack_weenie_facts: std::cell::OnceCell::new(),
             record_checks: std::cell::RefCell::default(),
+            scenery: std::cell::OnceCell::new(),
             ac2,
         })
     }
@@ -3019,6 +3053,69 @@ impl Session {
         Some(compile::ground(&t, self.region.as_ref()?, lb, x, y))
     }
 
+    /// The world's scenery layer, read from its head: `None` for a world without one.
+    #[must_use]
+    pub fn scenery_layer(&self) -> Option<std::sync::Arc<dereth_scenery::Layer>> {
+        self.scenery
+            .get_or_init(|| {
+                let head = compile::portal_record(
+                    &self.base,
+                    &self.compiled,
+                    dereth_scenery::layer::HEAD,
+                )?;
+                dereth_scenery::Layer::new(&head)
+                    .ok()
+                    .map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+
+    /// Tile `(tx, ty)` of the world's scenery layer as the compiled world holds it: `None` where
+    /// it has no record, which grows nothing.
+    #[must_use]
+    pub fn scenery_tile(&self, tx: u32, ty: u32) -> Option<dereth_scenery::Tile> {
+        let layer = self.scenery_layer()?;
+        let id = dereth_scenery::layer::tile_record(tx, ty)?;
+        let bytes = compile::portal_record(&self.base, &self.compiled, id)?;
+        dereth_scenery::Tile::decode(&bytes, layer.head.squares).ok()
+    }
+
+    /// The landblocks whose scenery the scenery tiles `tiles` grow: every landblock under each
+    /// tile, or under a tile west, south or south-west of it, which reads its edge points.
+    #[must_use]
+    pub fn scenery_landblocks(&self, tiles: &BTreeSet<(u16, u16)>) -> BTreeSet<u16> {
+        let mut out = BTreeSet::new();
+        let Some(layer) = self.scenery_layer() else {
+            return out;
+        };
+        let head = &layer.head;
+        let len = layer.tile_length();
+        let grid = self.compiled.grid;
+        #[allow(clippy::cast_precision_loss)]
+        let block = grid.squares_per_side() as f32 * grid.vertex_spacing();
+        let blocks = |a: f32| {
+            // LINT-OK: a landblock of the world, 0 to 254 a side.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let at = |v: f32| (v / block).floor().clamp(0.0, 254.0) as u16;
+            at(a)..=at(a + len - 0.001)
+        };
+        for &(tx, ty) in tiles {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (Some(t), Some(u)) = (tx.checked_sub(dx), ty.checked_sub(dy)) else {
+                    continue;
+                };
+                let x = head.origin[0] + f32::from(t) * len;
+                let y = head.origin[1] + f32::from(u) * len;
+                for bx in blocks(x) {
+                    for by in blocks(y) {
+                        out.insert((bx << 8) | by);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// World vertex `(gx, gy)` as the compiled world holds it.
     #[must_use]
     pub fn vertex(&self, gx: u32, gy: u32) -> Option<Vertex> {
@@ -3673,6 +3770,132 @@ impl Session {
             && path.extension().and_then(|e| e.to_str()) == Some("toml")
     }
 
+    fn is_scenery_file(&self, path: &Path) -> bool {
+        path.parent() == Some(self.pack_dir().join("edits").join("scenery").as_path())
+            && path.extension().and_then(|e| e.to_str()) == Some("toml")
+    }
+
+    /// The target pack's file for scenery tile `tile`, among the files drafted in `out`, else
+    /// the one it has, else a new one.
+    fn scenery_file(&self, tile: (u16, u16), out: &BTreeMap<PathBuf, Option<String>>) -> PathBuf {
+        out.keys()
+            .find(|p| self.is_scenery_file(p) && source::tile_of_file(p).ok() == Some(tile))
+            .cloned()
+            .or_else(|| {
+                self.packs[self.target]
+                    .scenery
+                    .iter()
+                    .find(|e| e.tile == tile)
+                    .map(|e| e.file.clone())
+            })
+            .unwrap_or_else(|| {
+                self.pack_dir()
+                    .join("edits")
+                    .join("scenery")
+                    .join(source::scenery_file_name(tile))
+            })
+    }
+
+    /// Scenery point `(px, py)`'s tile, and its place in the tile.
+    fn point_tile(&self, px: u32, py: u32) -> Result<PointInTile, Error> {
+        let n = self
+            .scenery_layer()
+            .map(|l| l.head.squares)
+            .ok_or_else(|| Error::Refused("the world has no scenery layer".into()))?;
+        let tile = (u16::try_from(px / n), u16::try_from(py / n));
+        match tile {
+            (Ok(tx), Ok(ty))
+                if dereth_scenery::layer::tile_record(u32::from(tx), u32::from(ty)).is_some() =>
+            {
+                Ok(((tx, ty), (px % n, py % n)))
+            }
+            _ => Err(Error::Refused(format!(
+                "scenery point {px},{py} is past the layer's last tile"
+            ))),
+        }
+    }
+
+    /// Set scenery point `s` in the target pack's file of its tile: the rows that set that one
+    /// point are changed, and a row for it is added after a rectangle that covers it last.
+    fn set_point(
+        &mut self,
+        out: &mut BTreeMap<PathBuf, Option<String>>,
+        s: &PointSet,
+    ) -> Result<(), Error> {
+        let (tile, (i, j)) = self.point_tile(s.px, s.py)?;
+        let path = self.scenery_file(tile, out);
+        let mut doc = self.doc(&path, out)?;
+        let value = Item::Value(Value::from(s.kind.as_deref().unwrap_or(source::NO_KIND)));
+        let mut singles = Vec::new();
+        let mut last_single = false;
+        if let Some(rows) = doc.get("point").and_then(Item::as_array_of_tables) {
+            for (k, t) in rows.iter().enumerate() {
+                let Some(from) = point_xy(t.get("at")) else {
+                    continue;
+                };
+                let till = point_xy(t.get("to")).unwrap_or(from);
+                if (from.0..=till.0).contains(&i) && (from.1..=till.1).contains(&j) {
+                    let single = !t.contains_key("to");
+                    if single {
+                        singles.push(k);
+                    }
+                    last_single = single;
+                }
+            }
+        }
+        for k in &singles {
+            tables(&mut doc, "point")
+                .get_mut(*k)
+                .expect("found")
+                .insert("kind", value.clone());
+        }
+        if !last_single {
+            let mut t = entry();
+            t.insert("at", Item::Value(parse_value(&format!("[{i}, {j}]"))));
+            t.insert("kind", value);
+            push(&mut doc, "point", t);
+        }
+        out.insert(path, Some(render(&doc)));
+        Ok(())
+    }
+
+    /// Take the target pack's setting of scenery point `(px, py)` away, from every row of its
+    /// tile's file that sets that one point; a file left setting nothing goes.
+    fn unset_point(
+        &mut self,
+        out: &mut BTreeMap<PathBuf, Option<String>>,
+        px: u32,
+        py: u32,
+    ) -> Result<(), Error> {
+        let (tile, (i, j)) = self.point_tile(px, py)?;
+        let path = self.scenery_file(tile, out);
+        if self.text(&path).is_none() && !out.contains_key(&path) {
+            return Ok(());
+        }
+        let mut doc = self.doc(&path, out)?;
+        let Some(rows) = doc.get("point").and_then(Item::as_array_of_tables) else {
+            return Ok(());
+        };
+        let gone: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.contains_key("to") && point_xy(t.get("at")) == Some((i, j)))
+            .map(|(k, _)| k)
+            .collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        for k in gone.into_iter().rev() {
+            remove_table(&mut doc, "point", k);
+        }
+        let empty = doc
+            .get("point")
+            .and_then(Item::as_array_of_tables)
+            .is_none_or(ArrayOfTables::is_empty);
+        out.insert(path, (!empty).then(|| render(&doc)));
+        Ok(())
+    }
+
     /// The target pack's file for landblock `lb`'s operations: the one it has, else a new one.
     fn edits_file(&self, lb: u16) -> PathBuf {
         self.packs[self.target]
@@ -3729,6 +3952,18 @@ impl Session {
                             .collect::<Vec<_>>()
                     });
                 }
+            } else if self.is_scenery_file(path) {
+                let parsed = match text {
+                    Some(text) => Some(source::parse_scenery(path, text)?),
+                    None => None,
+                };
+                let tile = source::tile_of_file(path)?;
+                let scenery = &mut self.packs[self.target].scenery;
+                scenery.retain(|e| e.tile != tile);
+                if let Some(e) = parsed {
+                    scenery.push(e);
+                    scenery.sort_by_key(|e| e.tile);
+                }
             } else {
                 let parsed = match text {
                     Some(text) => Some(source::parse_edits(&self.packs[self.target], path, text)?),
@@ -3759,21 +3994,32 @@ impl Session {
         out
     }
 
+    /// The scenery tiles a change of the points from `before` to `after` reaches.
+    fn point_change(before: &PointSets, after: &PointSets) -> BTreeSet<(u16, u16)> {
+        let keys: BTreeSet<&(u16, u16, u8, u8)> = before.keys().chain(after.keys()).collect();
+        keys.into_iter()
+            .filter(|k| before.get(k).map(|v| &v.0) != after.get(k).map(|v| &v.0))
+            .map(|k| (k.0, k.1))
+            .collect()
+    }
+
     /// Change the files to `texts` and compile what that reaches; on any error, put them back.
     fn change(&mut self, texts: &BTreeMap<PathBuf, Option<String>>) -> Result<Touched, Error> {
         let before: BTreeMap<PathBuf, Option<String>> =
             texts.keys().map(|p| (p.clone(), self.text(p))).collect();
         let grid = self.compiled.grid;
         let vertices_before = gather_vertices(&self.packs, &self.compiled.overrides, &grid).0;
+        let points_before = compile::gather_world_points(&self.packs, &self.base, &self.compiled).0;
         let compiled_before = self.compiled.clone();
         let result = (|| {
             self.set_texts(texts)?;
             let vertices_after = gather_vertices(&self.packs, &self.compiled.overrides, &grid).0;
+            let points_after =
+                compile::gather_world_points(&self.packs, &self.base, &self.compiled).0;
             let mut touched = Touched {
                 landblocks: Self::vertex_change(&grid, &vertices_before, &vertices_after),
-                sql: false,
-                rows: false,
-                tables: false,
+                tiles: Self::point_change(&points_before, &points_after),
+                ..Touched::default()
             };
             let sql_dir = self.pack_dir().join("server").join("sql");
             for path in texts.keys() {
@@ -3783,6 +4029,8 @@ impl Session {
                     touched.tables = true;
                 } else if path.starts_with(&sql_dir) {
                     touched.sql = true;
+                } else if self.is_scenery_file(path) {
+                    touched.tiles.insert(source::tile_of_file(path)?);
                 } else {
                     touched.landblocks.insert(source::landblock_of_file(path)?);
                 }
@@ -3831,6 +4079,12 @@ impl Session {
             if touched.tables {
                 compile::recompile_tables(&self.packs, &self.base, &mut self.compiled)?;
             }
+            compile::recompile_scenery(
+                &self.packs,
+                &self.base,
+                &mut self.compiled,
+                &touched.tiles,
+            )?;
             // The record checks run again over what this compiled again: the landblocks' records,
             // and the tables' when their rows changed.
             {
@@ -3853,6 +4107,9 @@ impl Session {
             if !new.is_empty() {
                 return Err(Error::Conflicts(new));
             }
+            // The scenery the changed tiles grow is drawn again with its landblocks.
+            let grown = self.scenery_landblocks(&touched.tiles);
+            touched.landblocks.extend(grown);
             Ok(touched)
         })();
         if result.is_err() {
@@ -4866,6 +5123,16 @@ impl Session {
             Op::UnsetVertices(list) => {
                 for (gx, gy, field) in list {
                     self.unset_vertex(out, *gx, *gy, *field)?;
+                }
+            }
+            Op::SetPoints(sets) => {
+                for s in sets {
+                    self.set_point(out, s)?;
+                }
+            }
+            Op::UnsetPoints(list) => {
+                for (px, py) in list {
+                    self.unset_point(out, *px, *py)?;
                 }
             }
             Op::RemoveBuilding { .. } | Op::Batch(_) => {

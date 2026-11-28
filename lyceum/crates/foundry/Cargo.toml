@@ -27,6 +27,8 @@ dereth-primitives.workspace = true
 dereth-assets.workspace = true
 # The terrain under a static placed on the ground.
 dereth-terrain.workspace = true
+# The world's scenery layer: its records, and its growth for the scenery brush.
+dereth-scenery.workspace = true
 # The world's grid of vertices, which the brushes, the map and the terrain edits work in.
 dereth-landscape.workspace = true
 # A model's collision walked into by the client's own movement.

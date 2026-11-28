@@ -294,6 +294,7 @@ fn a_generators_treasure_entry_shows_as_the_loot_table_it_names_and_opens_it_in_
         sql: true,
         rows: false,
         tables: false,
+        tiles: std::collections::BTreeSet::new(),
     })
     .unwrap();
     let s = ed

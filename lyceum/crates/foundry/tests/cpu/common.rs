@@ -76,8 +76,44 @@ pub struct Fixture {
     pub dir: ScratchDir,
 }
 
+/// The scenery layer [`Fixture::with_layer`] gives its world: a lattice of 10 m from the south-west
+/// corner of [`HOME`], 16 squares a tile, its kinds named `kinds` (no scenes: nothing here grows
+/// them).
+pub fn layer_head(kinds: &[&str]) -> dereth_scenery::layer::Head {
+    dereth_scenery::layer::Head {
+        spacing: 10.0,
+        origin: [192.0, 192.0],
+        squares: 16,
+        kinds: kinds
+            .iter()
+            .map(|k| ((*k).to_owned(), dereth_scenery::SceneryKind::default()))
+            .collect(),
+        scenes: Vec::new(),
+        variants: Vec::new(),
+        clearances: Vec::new(),
+    }
+}
+
 impl Fixture {
     pub fn new(tag: &str) -> Self {
+        Self::with_portal(tag, &[])
+    }
+
+    /// [`Self::new`], its world with a scenery layer: [`layer_head`] of `kinds`, and tile
+    /// `(0, 0)` as `tile` (tile `(1, 0)` has no record).
+    pub fn with_layer(tag: &str, kinds: &[&str], tile: &dereth_scenery::Tile) -> Self {
+        let tile_id = dereth_scenery::layer::tile_record(0, 0).unwrap();
+        Self::with_portal(
+            tag,
+            &[
+                (tile_id, tile.encode()),
+                (dereth_scenery::layer::HEAD, layer_head(kinds).encode()),
+            ],
+        )
+    }
+
+    /// [`Self::new`], with the records `extra` in the portal file too.
+    pub fn with_portal(tag: &str, extra: &[(u32, Vec<u8>)]) -> Self {
         let dir = ScratchDir::new(tag).unwrap();
         let dats = dir.path().join("dats");
         std::fs::create_dir_all(&dats).unwrap();
@@ -109,18 +145,16 @@ impl Fixture {
             diffuse: 1.0,
         }
         .encode();
-        container(
-            &ModernDat::Portal.in_dir(&dats),
-            1,
-            &[
-                (GFXOBJ, vec![1; 16]),
-                (SETUP, vec![2; 16]),
-                (TEXTURE, texture),
-                (PICTURE, picture),
-                (SURFACE, surface),
-            ],
-            &[1, 2],
-        );
+        let mut portal = vec![
+            (GFXOBJ, vec![1; 16]),
+            (SETUP, vec![2; 16]),
+            (TEXTURE, texture),
+            (PICTURE, picture),
+            (SURFACE, surface),
+        ];
+        portal.extend(extra.iter().cloned());
+        portal.sort_by_key(|(id, _)| *id);
+        container(&ModernDat::Portal.in_dir(&dats), 1, &portal, &[1, 2]);
         let mut cell = vec![((u32::from(HOME) << 16) | 0xFFFE, home_statics().encode())];
         for lb in [0x0101u16, 0x0102, 0x0201, 0x0202] {
             cell.push((

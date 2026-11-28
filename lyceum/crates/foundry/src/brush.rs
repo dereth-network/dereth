@@ -6,12 +6,16 @@
 //! corner changes every copy of the vertices it covers. Heights move over the region's height
 //! table: raising by one is the next entry of the table, and smoothing settles each vertex on the
 //! entry nearest the mean of it and its eight neighbors.
+//!
+//! The scenery brush paints the world's scenery layer instead: a kind at every point of the
+//! layer's own lattice within its radius ([`scenery_dab`]), which steps in the layer's spacing
+//! whatever the land's spacing is.
 
 use dereth_landscape::WorldGrid;
 use dereth_primitives::land_grid::LandGrid;
 
 use crate::compile::Field;
-use crate::edit::{Session, VertexSet};
+use crate::edit::{PointSet, Session, VertexSet};
 
 /// The world's landblocks and land cells: 255 landblocks a side, each 8 cells of 24 meters, with a
 /// vertex at every cell corner. Every world's blocks and cells are these; a finer land cuts the
@@ -41,6 +45,9 @@ pub enum Brush {
     Scene(u16),
     /// A road (any value but 0; a vertex on a road already keeps its own), or none (0).
     Road(u16),
+    /// A kind of the world's scenery layer, by its number in the layer (1 the first), or none
+    /// (0), at each point of the layer's lattice ([`scenery_dab`]).
+    Scenery(u8),
 }
 
 impl Brush {
@@ -79,6 +86,120 @@ pub fn chosen_radius(grid: &LandGrid, from: Brush, to: Brush, r: f32) -> f32 {
     }
 }
 
+/// The radius the scenery brush takes from `r` meters moved `steps` steps over a layer of
+/// lattice spacing `spacing`: whole points, from none (the one point under it) to ten.
+#[must_use]
+pub fn step_scenery_radius(spacing: f32, r: f32, steps: i32) -> f32 {
+    #[allow(clippy::cast_precision_loss)] // a few steps
+    let steps = steps as f32;
+    ((r / spacing).round() * spacing + steps * spacing).clamp(0.0, 10.0 * spacing)
+}
+
+/// The point of the scenery layer `layer` nearest world meters `(x, y)`, counted from its origin
+/// as [`PointSet`] counts them; `None` west or south of the layer.
+#[must_use]
+pub fn nearest_point(layer: &dereth_scenery::Layer, x: f32, y: f32) -> Option<(u32, u32)> {
+    let h = &layer.head;
+    let at = |v: f32, o: f32| {
+        let p = ((v - o) / h.spacing).round();
+        // LINT-OK: lattice points, a few hundred thousand at most.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        (p >= 0.0).then_some(p as u32)
+    };
+    Some((at(x, h.origin[0])?, at(y, h.origin[1])?))
+}
+
+/// World meters of scenery point `p` of `layer`.
+#[must_use]
+pub fn point_meters(layer: &dereth_scenery::Layer, p: (u32, u32)) -> (f32, f32) {
+    let h = &layer.head;
+    #[allow(clippy::cast_precision_loss)]
+    (
+        h.origin[0] + p.0 as f32 * h.spacing,
+        h.origin[1] + p.1 as f32 * h.spacing,
+    )
+}
+
+/// Every point of the scenery layer `layer` within `radius` meters of world meters `(x, y)`
+/// (with radius 0, the nearest), nearest the center first, ties by lattice order.
+#[must_use]
+pub fn covered_points(
+    layer: &dereth_scenery::Layer,
+    x: f32,
+    y: f32,
+    radius: f32,
+) -> Vec<(u32, u32)> {
+    let Some(center) = nearest_point(layer, x, y) else {
+        return Vec::new();
+    };
+    // LINT-OK: ten points at most.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let reach = (radius / layer.head.spacing).ceil().max(0.0) as i64 + 1;
+    let mut out = Vec::new();
+    for dx in -reach..=reach {
+        for dy in -reach..=reach {
+            let (Ok(px), Ok(py)) = (
+                u32::try_from(i64::from(center.0) + dx),
+                u32::try_from(i64::from(center.1) + dy),
+            ) else {
+                continue;
+            };
+            let (mx, my) = point_meters(layer, (px, py));
+            let d = dereth_primitives::num::math::hypotf(mx - x, my - y);
+            if (px, py) == center || d <= radius + 0.001 {
+                out.push((d, (px, py)));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The kind of scenery point `p` as `session`'s compiled world holds it: 0 for none.
+#[must_use]
+pub fn point_kind(session: &Session, layer: &dereth_scenery::Layer, p: (u32, u32)) -> u8 {
+    let n = layer.head.squares;
+    session
+        .scenery_tile(p.0 / n, p.1 / n)
+        .and_then(|t| {
+            t.kinds
+                .get(usize::try_from((p.0 % n) * n + p.1 % n).ok()?)
+                .copied()
+        })
+        .unwrap_or(0)
+}
+
+/// What one dab of the scenery brush painting kind `kind` (its number in the layer, 0 for none)
+/// at world meters `(x, y)` with radius `radius` sets: one entry for each covered point whose
+/// kind it changes, and none for one it leaves as it is. Nothing in a world without a layer.
+#[must_use]
+pub fn scenery_dab(session: &Session, kind: u8, x: f32, y: f32, radius: f32) -> Vec<PointSet> {
+    let Some(layer) = session.scenery_layer() else {
+        return Vec::new();
+    };
+    let name = (kind != 0)
+        .then(|| {
+            layer
+                .head
+                .kinds
+                .get(usize::from(kind) - 1)
+                .map(|(n, _)| n.clone())
+        })
+        .flatten();
+    if kind != 0 && name.is_none() {
+        return Vec::new();
+    }
+    covered_points(&layer, x, y, radius)
+        .into_iter()
+        .filter(|p| point_kind(session, &layer, *p) != kind)
+        .map(|(px, py)| PointSet {
+            px,
+            py,
+            kind: name.clone(),
+        })
+        .collect()
+}
+
 /// The vertex of land grid `grid` nearest world meters `(x, y)`, in world meters.
 #[must_use]
 pub fn nearest_vertex(grid: &LandGrid, x: f32, y: f32) -> (f32, f32) {
@@ -109,6 +230,10 @@ pub fn nearest_height(table: &[f32], z: f32) -> u8 {
 /// covered vertex whose value it changes, and none for one it leaves as it is.
 #[must_use]
 pub fn dab(session: &Session, brush: Brush, x: f32, y: f32, radius: f32) -> Vec<VertexSet> {
+    if matches!(brush, Brush::Scenery(_)) {
+        // The scenery layer is painted by [`scenery_dab`].
+        return Vec::new();
+    }
     let table = session
         .region()
         .map(dereth_terrain::land::mesh::height_table);
@@ -182,6 +307,7 @@ pub fn dab(session: &Session, brush: Brush, x: f32, y: f32, radius: f32) -> Vec<
                 }));
                 continue;
             }
+            Brush::Scenery(_) => continue,
         };
         if now != new {
             out.push(VertexSet {

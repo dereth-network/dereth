@@ -6,7 +6,8 @@
 //! `dereth-dat` (the containers, the overlay and its writer), `dereth-builder` (the trees a new
 //! model or room needs), `dereth-assets` (every
 //! record's decoder and the world builder's encoders), `dereth-terrain` (the ground under a static
-//! placed on it), `dereth-landscape` (the world's grid of vertices the brushes, the map and the
+//! placed on it), `dereth-scenery` (the world's scenery layer, its records
+//! and its growth, which the scenery brush paints), `dereth-landscape` (the world's grid of vertices the brushes, the map and the
 //! terrain edits work in), `dereth-gltf` (a model's glTF scene, read), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
 //! fit is checked against), `dereth-world-data` (a setup's bounds), `png`, `toml_edit` (a source
 //! edited in place), and `serde_json` (the server's names for the content forms). **Used by**

@@ -16,10 +16,11 @@
 //! at = [26.0, 24.0, "ground"]
 //!
 //! [[edit]]
-//! do = "brush"                     # raise, lower, flatten, smooth, terrain, scene, road
+//! do = "brush"                     # raise, lower, flatten, smooth, terrain, scene, road, scenery
 //! brush = "raise"
 //! amount = 2                       # raise and lower: entries of the height table
-//! value = 4                        # flatten (an entry), terrain, scene, road
+//! value = 4                        # flatten (an entry), terrain, scene, road; scenery: a kind
+//!                                  # of the world's scenery layer by its number (0 for none)
 //! landblock = "A9B4"
 //! at = [30.0, 40.0]                # the center, landblock meters
 //! radius = 30.0
@@ -307,7 +308,8 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
         },
         "brush" => {
             let kind = t.get("brush").and_then(toml::Value::as_str).ok_or(
-                "a brush names its kind: raise, lower, flatten, smooth, terrain, scene, road",
+                "a brush names its kind: raise, lower, flatten, smooth, terrain, scene, road, \
+                 scenery",
             )?;
             let amount = || -> Result<u8, String> {
                 u8::try_from(small(t, "amount", 255)?).map_err(|e| e.to_string())
@@ -325,6 +327,7 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
                 "terrain" => Brush::Terrain(small(t, "value", i64::from(crate::land::GROUND_MAX))?),
                 "scene" => Brush::Scene(small(t, "value", 31)?),
                 "road" => Brush::Road(small(t, "value", 3)?),
+                "scenery" => Brush::Scenery(u8::try_from(small(t, "value", 255)?).unwrap_or(0)),
                 other => return Err(format!("{other:?} is not a brush")),
             };
             let at = place(t)?.ok_or("a brush says where: at = [x, y]")?;
@@ -586,6 +589,10 @@ impl Session {
                 radius,
             } => {
                 let o = crate::pick::block_origin(*landblock);
+                if let Brush::Scenery(kind) = brush {
+                    let sets = brush::scenery_dab(self, *kind, o.x + x, o.y + y, *radius);
+                    return self.apply(&Op::SetPoints(sets));
+                }
                 let sets = brush::dab(self, *brush, o.x + x, o.y + y, *radius);
                 self.apply(&Op::SetVertices(sets))
             }

@@ -7,6 +7,7 @@
 //!   records/*.toml               new records: render surfaces, surface textures, surfaces; the
 //!                                game's tables, changed field by field ([`crate::tables`])
 //!   edits/landblocks/XXYY.toml   operations on one landblock: statics and terrain vertices
+//!   edits/scenery/XXXYYY.toml    the kinds of one tile of the world's scenery layer
 //!   server/sql/**/*.sql          ACE's SQL, with {{kind:symbol}} where an id goes
 //! ```
 //!
@@ -119,6 +120,16 @@
 //! scene = 0                      # 0 to 31
 //! road = 0                       # 0 to 3
 //! ```
+//!
+//! **Scenery** (`edits/scenery/XXXYYY.toml`, one file per tile of the world's scenery layer, the
+//! tile's two numbers in three hex digits each; `docs/formats/50-scenery-layer.md`):
+//!
+//! ```toml
+//! [[point]]                      # one point of the tile's lattice, or every point of at..=to
+//! at = [4, 3]                    # 0 to the tile's squares a side less one
+//! to = [5, 4]
+//! kind = "Grassland 2"           # a kind of the layer, by its name; "none" grows nothing there
+//! ```
 
 use std::path::{Path, PathBuf};
 
@@ -145,6 +156,8 @@ pub struct Pack {
     pub records: Vec<Located<NewRecord>>,
     /// The operations, one entry per landblock file, ascending by landblock.
     pub edits: Vec<LandblockEdits>,
+    /// The tiles of the world's scenery layer it changes, one file a tile, in tile order.
+    pub scenery: Vec<SceneryEdits>,
     /// The SQL files, in path order.
     pub sql: Vec<SqlFile>,
     /// The new records' rows that say where they came from (a landblock's are its edits').
@@ -382,6 +395,30 @@ pub struct VertexEdit {
     pub scene: Option<u16>,
     pub road: Option<u16>,
 }
+
+/// Set the kind of every point of a rectangle of one tile's scenery lattice, tile-local,
+/// `from..=to`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointEdit {
+    pub from: (u8, u8),
+    pub to: (u8, u8),
+    /// The kind, by its name in the layer; `None` grows nothing there.
+    pub kind: Option<String>,
+}
+
+/// The points of one tile of the world's scenery layer a pack sets.
+#[derive(Clone, Debug)]
+pub struct SceneryEdits {
+    /// The tile, `(tx, ty)`.
+    pub tile: (u16, u16),
+    pub file: PathBuf,
+    pub points: Vec<Located<PointEdit>>,
+    /// The rows that say where they came from.
+    pub provenance: Rows,
+}
+
+/// The word a scenery point's `kind` takes to grow nothing.
+pub const NO_KIND: &str = "none";
 
 /// Where a new cell's portal leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -966,6 +1003,24 @@ struct VertexRow {
     prov: Option<Provenance>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneryFile {
+    #[serde(default)]
+    point: Vec<Spanned<PointRow>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointRow {
+    at: Vec<i64>,
+    to: Option<Vec<i64>>,
+    kind: String,
+    /// Where the row came from; left out, a person wrote it.
+    #[serde(default)]
+    prov: Option<Provenance>,
+}
+
 fn read_text(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|e| Error::io(path, e))
 }
@@ -1427,6 +1482,92 @@ fn vertex_at(at: &Loc, v: &[i64]) -> Result<(u8, u8), Error> {
             format!("a vertex is [x, y], each 0 to 8, or to {last} on a finer land"),
         )),
     }
+}
+
+/// The scenery tile `path` names, by its file name (`01A03F.toml`).
+///
+/// # Errors
+/// A name that is not six hex digits naming a tile the layer can hold.
+pub fn tile_of_file(path: &Path) -> Result<(u16, u16), Error> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let max = dereth_scenery::layer::MAX_TILES;
+    (stem.len() == 6 && stem.is_ascii())
+        .then(|| {
+            let tx = u16::from_str_radix(&stem[..3], 16).ok()?;
+            let ty = u16::from_str_radix(&stem[3..], 16).ok()?;
+            (u32::from(tx) < max && u32::from(ty) < max).then_some((tx, ty))
+        })
+        .flatten()
+        .ok_or_else(|| {
+            Error::source(
+                &Loc::new(path, 0),
+                "a scenery tile's file is named for it, its two numbers in three hex digits each \
+                 as 01A03F.toml",
+            )
+        })
+}
+
+/// The file name of scenery tile `(tx, ty)`, as [`tile_of_file`] reads it.
+#[must_use]
+pub fn scenery_file_name(tile: (u16, u16)) -> String {
+    format!("{:03X}{:03X}.toml", tile.0, tile.1)
+}
+
+fn point_at(at: &Loc, v: &[i64]) -> Result<(u8, u8), Error> {
+    match v {
+        [x, y] => match (u8::try_from(*x), u8::try_from(*y)) {
+            (Ok(x), Ok(y)) if x < u8::MAX && y < u8::MAX => Ok((x, y)),
+            _ => Err(Error::source(
+                at,
+                "a scenery point is [x, y], each 0 to 254",
+            )),
+        },
+        _ => Err(Error::source(at, "a scenery point is [x, y]")),
+    }
+}
+
+/// One scenery tile's points, read from `text`, the file `path`.
+///
+/// # Errors
+/// A file name that names no tile, or a row the format does not allow.
+pub fn parse_scenery(path: &Path, text: &str) -> Result<SceneryEdits, Error> {
+    let tile = tile_of_file(path)?;
+    let file: SceneryFile = parse_toml(path, text)?;
+    let mut edits = SceneryEdits {
+        tile,
+        file: path.to_path_buf(),
+        points: Vec::new(),
+        provenance: Rows::default(),
+    };
+    for row in &file.point {
+        let at = Loc::at(path, text, row.span().start);
+        let r = row.get_ref();
+        edits.provenance.note(&at, r.prov.as_ref());
+        let from = point_at(&at, &r.at)?;
+        let to =
+            r.to.as_deref()
+                .map(|v| point_at(&at, v))
+                .transpose()?
+                .unwrap_or(from);
+        if to.0 < from.0 || to.1 < from.1 {
+            return Err(Error::source(&at, "to is at or north-east of at"));
+        }
+        if r.kind.is_empty() {
+            return Err(Error::source(
+                &at,
+                format!("a scenery point's kind is a kind's name, or \"{NO_KIND}\""),
+            ));
+        }
+        let kind = (r.kind != NO_KIND).then(|| r.kind.clone());
+        edits.points.push(Located {
+            at,
+            item: PointEdit { from, to, kind },
+        });
+    }
+    Ok(edits)
 }
 
 fn read_edits(pack: &Pack, path: &Path) -> Result<LandblockEdits, Error> {
@@ -2124,6 +2265,7 @@ pub fn read_pack(dir: &Path) -> Result<Pack, Error> {
         description: meta.description,
         records: Vec::new(),
         edits: Vec::new(),
+        scenery: Vec::new(),
         sql: Vec::new(),
         provenance: Rows::default(),
         ac2_kits: Vec::new(),
@@ -2154,6 +2296,11 @@ pub fn read_pack(dir: &Path) -> Result<Pack, Error> {
         pack.edits.push(edits);
     }
     pack.edits.sort_by_key(|e| e.landblock);
+    for path in files_in(&dir.join("edits").join("scenery"), "toml")? {
+        let text = read_text(&path)?;
+        pack.scenery.push(parse_scenery(&path, &text)?);
+    }
+    pack.scenery.sort_by_key(|e| e.tile);
     for (rel, path) in sql_files(&dir.join("server").join("sql"))? {
         let text = read_text(&path)?;
         pack.sql.push(SqlFile::new(rel, path, text));

@@ -3,8 +3,9 @@
 //! Two folders take turns. Each edit is written into the folder the drawn store is not reading,
 //! and only what the edits since that folder was last written reached goes into it: each reached
 //! landblock's terrain and statics records (with the spawns' previews, [`Session::scratch_records`])
-//! are put in, but those the folder holds as they are, and one that is the base's again is taken
-//! out. Then the store is laid over that
+//! and each reached tile of the world's scenery layer ([`Scratch::pend_tiles`]) are put in, but
+//! those the folder holds as they are, and one that is the base's again is taken out. Then the
+//! store is laid over that
 //! folder, and the next edit goes into the other. So the folder a store reads is never written
 //! while it reads it, and an edit writes a few records, not the whole overlay.
 //!
@@ -51,6 +52,18 @@ struct Folder {
     pending: BTreeSet<u16>,
     /// Its cell container's writer, as its last write left it: kept for its next.
     writer: Option<OverlayWriter>,
+    /// The scenery tiles painted since it was last written.
+    pending_tiles: BTreeSet<(u16, u16)>,
+    /// Its portal container's writer, kept as the cell container's is.
+    portal_writer: Option<OverlayWriter>,
+}
+
+impl Folder {
+    /// Forget the folder's writers: its containers are written otherwise.
+    fn drop_writers(&mut self) {
+        self.writer = None;
+        self.portal_writer = None;
+    }
 }
 
 /// The two folders of an editor's scratch overlay.
@@ -74,6 +87,8 @@ impl Scratch {
             written: false,
             pending: BTreeSet::new(),
             writer: None,
+            pending_tiles: BTreeSet::new(),
+            portal_writer: None,
         };
         let mut me = Self {
             folders: [folder("overlay-a"), folder("overlay-b")],
@@ -84,7 +99,7 @@ impl Scratch {
         let written = me.finish(writing.run())?;
         // The other folder made a copy now, so that the first edit doesn't write it whole.
         let other = 1 - me.current;
-        me.folders[other].writer = None;
+        me.folders[other].drop_writers();
         copy_folder(&me.folders[me.current].dir, &me.folders[other].dir)?;
         me.folders[other].written = true;
         Ok((me, written))
@@ -95,7 +110,15 @@ impl Scratch {
     pub fn invalidate(&mut self) {
         for f in &mut self.folders {
             f.written = false;
-            f.writer = None;
+            f.drop_writers();
+        }
+    }
+
+    /// Have the scenery tiles `tiles` written with the landblocks of the next update: an edit
+    /// that painted them ([`crate::edit::Touched::tiles`]).
+    pub fn pend_tiles(&mut self, tiles: &BTreeSet<(u16, u16)>) {
+        for f in &mut self.folders {
+            f.pending_tiles.extend(tiles.iter().copied());
         }
     }
 
@@ -134,13 +157,14 @@ impl Scratch {
         {
             // The folder the store reads holds a whole write: the other starts as its copy, and
             // takes the landblocks edited since it was written (all of them: it never was).
-            self.folders[which].writer = None;
+            self.folders[which].drop_writers();
             copy_folder(&self.folders[self.current].dir, &self.folders[which].dir)?;
             self.folders[which].written = true;
         }
         let whole = !self.folders[which].written || *tombstones != self.tombstones;
         let dir = self.folders[which].dir.clone();
         let pending = std::mem::take(&mut self.folders[which].pending);
+        let pending_tiles = std::mem::take(&mut self.folders[which].pending_tiles);
         let mut written = Written {
             dir: dir.clone(),
             whole,
@@ -150,7 +174,8 @@ impl Scratch {
         };
         if whole {
             // Rare (a folder's first write): written whole now.
-            self.folders[which].writer = None;
+            self.folders[which].drop_writers();
+            self.folders[which].pending_tiles.clear();
             session.write_scratch(&dir)?;
             self.folders[which].written = true;
             self.tombstones.clone_from(tombstones);
@@ -159,7 +184,7 @@ impl Scratch {
                 work: Work::Done(written),
             });
         }
-        if pending.is_empty() {
+        if pending.is_empty() && pending_tiles.is_empty() {
             return Ok(Writing {
                 which,
                 work: Work::Done(written),
@@ -183,6 +208,36 @@ impl Scratch {
                 0,
             )?,
         };
+        let tiles = if pending_tiles.is_empty() {
+            None
+        } else {
+            let Some(file) = base.file(ModernDat::Portal) else {
+                return Err(Error::Dat("the files have no portal file".into()));
+            };
+            let portal = session.compiled().records.get(&ModernDat::Portal);
+            let records = pending_tiles
+                .iter()
+                .filter_map(|t| dereth_scenery::layer::tile_record(u32::from(t.0), u32::from(t.1)))
+                .map(|id| (id, portal.and_then(|r| r.get(&id)).cloned()))
+                .collect();
+            let path = dir.join(container_name(ModernDat::Portal));
+            let w = match self.folders[which].portal_writer.take() {
+                Some(w) => w,
+                None => OverlayWriter::open_or_create(
+                    &path,
+                    file,
+                    ModernDat::Portal.file_name(),
+                    &session.world().key,
+                    0,
+                )?,
+            };
+            Some(TilePuts {
+                w,
+                path,
+                records,
+                revision: decompose::revision_over(file),
+            })
+        };
         written.dir = dir;
         Ok(Writing {
             which,
@@ -193,6 +248,7 @@ impl Scratch {
                 cells,
                 revision,
                 written,
+                tiles,
             })),
         })
     }
@@ -206,9 +262,11 @@ impl Scratch {
             which,
             written,
             writer,
+            portal_writer,
         } = done?;
         self.current = which;
         self.folders[which].writer = writer;
+        self.folders[which].portal_writer = portal_writer;
         Ok(written)
     }
 }
@@ -240,6 +298,18 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// A container's writer after a write, to keep for the next; a container left holding nothing of
+/// the world's is one a whole write would not make, and goes.
+fn kept(w: OverlayWriter, path: &Path) -> Result<Option<OverlayWriter>, Error> {
+    if w.manifest().hashes.is_empty() && w.tombstones().is_empty() {
+        drop(w);
+        std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
+        Ok(None)
+    } else {
+        Ok(Some(w))
+    }
+}
+
 /// A write [`Writing::run`] did, for [`Scratch::finish`]: its folder, what it wrote, and the
 /// folder's writer, kept for its next write.
 #[derive(Debug)]
@@ -247,6 +317,7 @@ pub struct Done {
     which: usize,
     written: Written,
     writer: Option<OverlayWriter>,
+    portal_writer: Option<OverlayWriter>,
 }
 
 /// A write of a scratch folder [`Scratch::begin`] began.
@@ -276,6 +347,16 @@ struct Puts {
     cells: BTreeMap<u32, crate::compile::Staged>,
     revision: u32,
     written: Written,
+    tiles: Option<TilePuts>,
+}
+
+/// The scenery tiles a write puts in its folder's portal container: each tile's record as the
+/// session compiles it, or none (the base's again).
+struct TilePuts {
+    w: OverlayWriter,
+    path: PathBuf,
+    records: Vec<(u32, Option<crate::compile::Staged>)>,
+    revision: u32,
 }
 
 impl Writing {
@@ -291,6 +372,7 @@ impl Writing {
                     which,
                     written,
                     writer: None,
+                    portal_writer: None,
                 })
             }
             Work::Puts(p) => *p,
@@ -302,6 +384,7 @@ impl Writing {
             cells,
             revision,
             mut written,
+            tiles,
         } = p;
         for lb in &pending {
             // The landblock's two records, its cells the overlay holds, and those it has now.
@@ -335,19 +418,41 @@ impl Writing {
         }
         w.add_iteration(revision, 0)?;
         w.flush(0)?;
-        // A container left holding nothing of the world's is one a whole write would not make.
-        let empty = w.manifest().hashes.is_empty() && w.tombstones().is_empty();
-        let writer = if empty {
-            drop(w);
-            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
-            None
-        } else {
-            Some(w)
+        let writer = kept(w, &path)?;
+        let portal_writer = match tiles {
+            None => None,
+            Some(TilePuts {
+                mut w,
+                path,
+                records,
+                revision,
+            }) => {
+                for (id, s) in records {
+                    match s {
+                        Some(s) if w.manifest().hashes.get(&id) == Some(&record_hash(&s.bytes)) => {
+                            written.kept += 1;
+                        }
+                        Some(s) => {
+                            w.put(DataId(id), &s.bytes, s.version, revision, 0)?;
+                            written.put += 1;
+                        }
+                        None => {
+                            if w.revert(DataId(id))? {
+                                written.reverted += 1;
+                            }
+                        }
+                    }
+                }
+                w.add_iteration(revision, 0)?;
+                w.flush(0)?;
+                kept(w, &path)?
+            }
         };
         Ok(Done {
             which,
             written,
             writer,
+            portal_writer,
         })
     }
 }

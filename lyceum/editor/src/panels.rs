@@ -568,6 +568,9 @@ impl EditorApp {
             }
             ui.menu_button(t.get("status.view"), |ui| {
                 ui.checkbox(&mut self.panels.show_grid, t.get("status.grid"));
+                if self.scenery_spacing().is_some() {
+                    ui.checkbox(&mut self.panels.show_scenery, t.get("status.scenery"));
+                }
                 ui.checkbox(&mut self.panels.show_bounds, t.get("status.bounds"));
             });
             if edits > 0 {
@@ -1083,15 +1086,24 @@ impl EditorApp {
                 }
             }
             ui.separator();
+            // A world with a scenery layer grows its scenery from the layer's points, not from
+            // the land's vertices: its scenery brush paints the layer.
+            let spacing = self.scenery_spacing();
+            let scenery = match spacing {
+                Some(_) => ("brush.layer", Brush::Scenery(kind_of(b))),
+                None => ("brush.scene", Brush::Scene(value_of(b))),
+            };
             for (label, brush) in [
                 ("brush.terrain", Brush::Terrain(value_of(b))),
-                ("brush.scene", Brush::Scene(value_of(b))),
+                scenery,
                 ("brush.road", Brush::Road(1)),
             ] {
                 let on = std::mem::discriminant(&b) == std::mem::discriminant(&brush);
-                let r = ui
-                    .selectable_label(on, t.get(label))
-                    .on_hover_text(t.get(&format!("{label}_tip")));
+                let tip = t.fill(
+                    &format!("{label}_tip"),
+                    &[("m", &format!("{:.0}", spacing.unwrap_or_default()))],
+                );
+                let r = ui.selectable_label(on, t.get(label)).on_hover_text(tip);
                 self.brush_rects.push((brush, r.rect));
                 if r.clicked() {
                     out.push(UiAction::Brush(brush));
@@ -1106,19 +1118,27 @@ impl EditorApp {
             if ui.small_button("-").clicked() {
                 out.push(UiAction::Radius(-1));
             }
-            let g = self.session.grid().vertex_spacing();
+            let layer = self
+                .scenery_spacing()
+                .filter(|_| matches!(b, Brush::Scenery(_)));
+            let g = layer.unwrap_or_else(|| self.session.grid().vertex_spacing());
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // ten at most
             let n = (self.panels.radius / g).round().max(0.0) as u32;
-            ui.monospace(match n {
-                0 => t.fill(
-                    "brush.radius_under",
-                    &[("m", &format!("{:.0}", self.panels.radius))],
-                ),
-                1 => t.fill("brush.radius_one", &[("m", &format!("{g:.0}"))]),
-                _ => t.fill(
-                    "brush.radius_n",
-                    &[("n", &n), ("m", &format!("{:.0}", self.panels.radius))],
-                ),
+            let m = format!("{:.0}", self.panels.radius);
+            ui.monospace(match (layer, n) {
+                (Some(_), 0) => t.get("brush.layer_radius_under").to_owned(),
+                (Some(_), _) => t.fill("brush.layer_radius_n", &[("n", &n), ("m", &m)]),
+                (None, n) => match n {
+                    0 => t.fill(
+                        "brush.radius_under",
+                        &[("m", &format!("{:.0}", self.panels.radius))],
+                    ),
+                    1 => t.fill("brush.radius_one", &[("m", &format!("{g:.0}"))]),
+                    _ => t.fill(
+                        "brush.radius_n",
+                        &[("n", &n), ("m", &format!("{:.0}", self.panels.radius))],
+                    ),
+                },
             });
             if ui.small_button("+").clicked() {
                 out.push(UiAction::Radius(1));
@@ -1146,9 +1166,13 @@ impl EditorApp {
         if let Brush::Scene(v) = b {
             self.scene_picker(ui, v, out);
         }
+        if let Brush::Scenery(k) = b {
+            self.scenery_picker(ui, k, out);
+        }
         let (label, value) = match b {
             Brush::Raise(n) | Brush::Lower(n) => (t.get("brush.steps"), n.to_string()),
-            Brush::Scene(_)
+            Brush::Scenery(_)
+            | Brush::Scene(_)
             | Brush::Terrain(_)
             | Brush::Road(_)
             | Brush::Flatten(_)
@@ -1167,6 +1191,39 @@ impl EditorApp {
             });
         }
         let _ = step_brush;
+    }
+
+    /// The scenery brush's kind: one dropdown of the layer's kinds by name, and nothing.
+    fn scenery_picker(&mut self, ui: &mut egui::Ui, chosen: u8, out: &mut Vec<UiAction>) {
+        let t = self.text.table();
+        let Some(layer) = self.session.scenery_layer() else {
+            return;
+        };
+        let name = |k: u8| {
+            if k == 0 {
+                t.get("brush.layer_none").to_owned()
+            } else {
+                layer
+                    .head
+                    .kinds
+                    .get(usize::from(k) - 1)
+                    .map_or_else(|| k.to_string(), |(n, _)| n.clone())
+            }
+        };
+        ui.separator();
+        egui::ComboBox::from_id_salt("scenery brush")
+            .selected_text(egui::RichText::new(name(chosen)).color(kind_color(chosen)))
+            .width(ui.available_width() - 8.0)
+            .height(420.0)
+            .show_ui(ui, |ui| {
+                let kinds = u8::try_from(layer.head.kinds.len()).unwrap_or(u8::MAX);
+                for k in 0..=kinds {
+                    let text = egui::RichText::new(name(k)).color(kind_color(k));
+                    if ui.selectable_label(k == chosen, text).clicked() {
+                        out.push(UiAction::Brush(Brush::Scenery(k)));
+                    }
+                }
+            });
     }
 
     /// The terrain brush's terrain: one dropdown of the region's terrains, each by its picture
@@ -2211,6 +2268,7 @@ impl EditorApp {
                 }
             }
         }
+        self.scenery_marks(painter, &view);
         // A selected generator: the ground it scatters over, the places it makes things at,
         // and lines to what it owns.
         self.generator_marks = super::GeneratorMarks::default();
@@ -2346,6 +2404,11 @@ impl EditorApp {
         }
         if !in_world {
             self.vertex_marks.clear();
+        } else if self.mode == Mode::Terrain
+            && self.look.is_none()
+            && matches!(self.panels.brush, Brush::Scenery(_))
+        {
+            self.scenery_brush_marks(painter, &view, pointer);
         } else if self.mode == Mode::Terrain && self.look.is_none() && self.panels.brush.by_vertex()
         {
             // Each vertex the brush covers: filled where a dab changes it.
@@ -2421,6 +2484,121 @@ impl EditorApp {
                     line(w[0], w[1], 2.0, mark::BRUSH);
                 }
             }
+        }
+    }
+
+    /// World meters `(x, y)` on the ground, a little above it: `None` off the world's land.
+    fn on_ground(&self, x: f32, y: f32, above: f32) -> Option<Vec3> {
+        let block = 192.0;
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        // LINT-OK: a landblock of the world, 0 to 254 a side.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (bx, by) = ((x / block) as u16, (y / block) as u16);
+        if bx > 254 || by > 254 {
+            return None;
+        }
+        let (lx, ly) = (x - f32::from(bx) * block, y - f32::from(by) * block);
+        let z = self.session.ground((bx << 8) | by, lx, ly)?;
+        Some(Vec3::new(x, y, z + above))
+    }
+
+    /// Each point of the world's scenery layer in the landblock the camera works in, a dot
+    /// colored by its kind, when the view or the scenery brush asks for them.
+    fn scenery_marks(&mut self, painter: &egui::Painter, view: &View) {
+        let brushing = self.mode == Mode::Terrain && matches!(self.panels.brush, Brush::Scenery(_));
+        if !(self.panels.show_scenery || brushing) || self.dungeon.is_some() {
+            return;
+        }
+        let (Some(layer), Some((lb, ..))) = (self.session.scenery_layer(), self.work_block())
+        else {
+            return;
+        };
+        let h = &layer.head;
+        let block = 192.0;
+        let (x0, y0) = (f32::from(lb >> 8) * block, f32::from(lb & 0xFF) * block);
+        // LINT-OK: lattice points of one landblock.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let span = |a: f32, o: f32| {
+            let lo = ((a - o) / h.spacing).ceil().max(0.0) as u32;
+            let hi = ((a + block - o) / h.spacing).floor().max(0.0) as u32;
+            lo..=hi
+        };
+        let n = h.squares;
+        let mut tiles = std::collections::HashMap::new();
+        for px in span(x0, h.origin[0]) {
+            for py in span(y0, h.origin[1]) {
+                let tile = tiles
+                    .entry((px / n, py / n))
+                    .or_insert_with(|| self.session.scenery_tile(px / n, py / n));
+                let kind = tile
+                    .as_ref()
+                    .and_then(|t| t.kinds.get(((px % n) * n + py % n) as usize).copied())
+                    .unwrap_or(0);
+                let (x, y) = lyceum_foundry::brush::point_meters(&layer, (px, py));
+                let Some(s) = self.on_ground(x, y, 0.15).and_then(|at| view.project(at)) else {
+                    continue;
+                };
+                let r = if kind == 0 { 2.0 } else { 3.5 };
+                painter.circle_filled(egui::pos2(s.0, s.1), r, kind_color(kind));
+            }
+        }
+    }
+
+    /// The scenery brush under the pointer: each point it covers, filled where a dab changes it,
+    /// and the kind of the point under it.
+    fn scenery_brush_marks(&mut self, painter: &egui::Painter, view: &View, pointer: (f32, f32)) {
+        let (Some(layer), Some((x, y))) =
+            (self.session.scenery_layer(), self.brush_center(pointer))
+        else {
+            return;
+        };
+        let Brush::Scenery(kind) = self.panels.brush else {
+            return;
+        };
+        let changes: Vec<(u32, u32)> =
+            lyceum_foundry::brush::scenery_dab(&self.session, kind, x, y, self.panels.radius)
+                .iter()
+                .map(|s| (s.px, s.py))
+                .collect();
+        for p in lyceum_foundry::brush::covered_points(&layer, x, y, self.panels.radius) {
+            let (mx, my) = lyceum_foundry::brush::point_meters(&layer, p);
+            let Some(s) = self.on_ground(mx, my, 0.2).and_then(|at| view.project(at)) else {
+                continue;
+            };
+            let r = egui::Rect::from_center_size(egui::pos2(s.0, s.1), egui::vec2(9.0, 9.0));
+            if changes.contains(&p) {
+                painter.rect_filled(r, 1.0, mark::BRUSH);
+            } else {
+                painter.rect_stroke(
+                    r,
+                    1.0,
+                    egui::Stroke::new(1.5, mark::BRUSH),
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+        // The kind the point under the brush grows.
+        if let Some(p) = lyceum_foundry::brush::nearest_point(&layer, x, y) {
+            let k = lyceum_foundry::brush::point_kind(&self.session, &layer, p);
+            let t = self.text.table();
+            let name = if k == 0 {
+                t.get("brush.layer_none").to_owned()
+            } else {
+                layer
+                    .head
+                    .kinds
+                    .get(usize::from(k) - 1)
+                    .map_or_else(|| k.to_string(), |(n, _)| n.clone())
+            };
+            painter.text(
+                egui::pos2(pointer.0 + 14.0, pointer.1 - 14.0),
+                egui::Align2::LEFT_BOTTOM,
+                t.fill("brush.layer_point", &[("kind", &name)]),
+                egui::FontId::proportional(14.0),
+                kind_color(k),
+            );
         }
     }
 
@@ -2942,6 +3120,23 @@ fn picker_cell(
     let x = rect.center().x - galley.size().x.min(cell.x) / 2.0;
     painter.galley(egui::pos2(x, at.max.y + 1.0), galley, egui::Color32::WHITE);
     (r, at)
+}
+
+/// The scenery brush's kind of brush `b`: the one it paints, else the layer's first.
+const fn kind_of(b: Brush) -> u8 {
+    match b {
+        Brush::Scenery(k) => k,
+        _ => 1,
+    }
+}
+
+/// Scenery kind `k`'s color in the editor: a hue of its own for each (gray for none).
+fn kind_color(k: u8) -> egui::Color32 {
+    if k == 0 {
+        return egui::Color32::from_gray(0x90);
+    }
+    let hue = (f32::from(k) * 0.618_034).fract();
+    egui::ecolor::Hsva::new(hue, 0.75, 0.95, 1.0).into()
 }
 
 #[cfg(test)]

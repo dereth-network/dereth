@@ -1789,6 +1789,7 @@ impl EditorApp {
                 sql: false,
                 rows: false,
                 tables: false,
+                tiles: std::collections::BTreeSet::new(),
             }
         };
         self.layout.target = None;

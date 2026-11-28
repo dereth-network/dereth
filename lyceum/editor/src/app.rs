@@ -283,6 +283,7 @@ fn world_models(session: &Session) -> Vec<DataId> {
 fn gather(queued: &mut Option<(Touched, bool)>, touched: &Touched, checks_later: bool) {
     let (all, later) = queued.get_or_insert_with(Default::default);
     all.landblocks.extend(touched.landblocks.iter().copied());
+    all.tiles.extend(touched.tiles.iter().copied());
     all.sql |= touched.sql;
     all.rows |= touched.rows;
     all.tables |= touched.tables;
@@ -437,6 +438,9 @@ pub struct Panels {
     pub map_zoom: f32,
     pub map_min_zoom: f32,
     pub show_grid: bool,
+    /// Whether each point of the world's scenery layer near the camera is drawn, colored by its
+    /// kind.
+    pub show_scenery: bool,
     /// Whether the map frames the world's land as the game's own map does, when the land does not
     /// fill it.
     pub map_crop: bool,
@@ -1312,6 +1316,7 @@ impl EditorApp {
                 map_zoom: 1.0,
                 map_min_zoom: 1.0,
                 show_grid: false,
+                show_scenery: false,
                 map_crop: true,
                 show_bounds: true,
                 show_hints: true,
@@ -1699,6 +1704,7 @@ impl EditorApp {
             sql: false,
             rows: false,
             tables: false,
+            tiles: std::collections::BTreeSet::new(),
         })
     }
 
@@ -1820,6 +1826,7 @@ impl EditorApp {
     /// # Errors
     /// An overlay that will not write or open.
     fn start_write(&mut self, touched: &Touched, checks_later: bool) -> Result<(), String> {
+        self.scratch.pend_tiles(&touched.tiles);
         let writing = self
             .scratch
             .begin(&self.session, &touched.landblocks)
@@ -2224,6 +2231,7 @@ impl EditorApp {
                 sql: false,
                 rows: false,
                 tables: false,
+                tiles: std::collections::BTreeSet::new(),
             }) {
                 self.panels.message = e;
             }
@@ -2645,23 +2653,37 @@ impl EditorApp {
             }
             UiAction::Model(m) => self.choose_model(m),
             UiAction::Brush(b) => {
-                self.panels.radius = lyceum_foundry::brush::chosen_radius(
-                    &self.session.grid(),
-                    self.panels.brush,
-                    b,
-                    self.panels.radius,
-                );
+                self.panels.radius = match (self.scenery_spacing(), b) {
+                    (Some(spacing), Brush::Scenery(_)) => {
+                        lyceum_foundry::brush::step_scenery_radius(spacing, self.panels.radius, 0)
+                    }
+                    _ => lyceum_foundry::brush::chosen_radius(
+                        &self.session.grid(),
+                        self.panels.brush,
+                        b,
+                        self.panels.radius,
+                    ),
+                };
                 self.panels.brush = b;
                 self.mode = Mode::Terrain;
                 Ok(())
             }
             UiAction::Radius(steps) => {
-                self.panels.radius = lyceum_foundry::brush::step_radius(
-                    &self.session.grid(),
-                    self.panels.brush,
-                    self.panels.radius,
-                    steps,
-                );
+                self.panels.radius = match (self.scenery_spacing(), self.panels.brush) {
+                    (Some(spacing), Brush::Scenery(_)) => {
+                        lyceum_foundry::brush::step_scenery_radius(
+                            spacing,
+                            self.panels.radius,
+                            steps,
+                        )
+                    }
+                    _ => lyceum_foundry::brush::step_radius(
+                        &self.session.grid(),
+                        self.panels.brush,
+                        self.panels.radius,
+                        steps,
+                    ),
+                };
                 Ok(())
             }
             UiAction::Amount(d) => {
@@ -4013,6 +4035,11 @@ impl EditorApp {
         let (lb, at) = self.ground_at(p)?;
         let o = pick::block_origin(lb);
         let (x, y) = (o.x + at.x, o.y + at.y);
+        if let Brush::Scenery(_) = self.panels.brush {
+            let layer = self.session.scenery_layer()?;
+            let point = lyceum_foundry::brush::nearest_point(&layer, x, y)?;
+            return Some(lyceum_foundry::brush::point_meters(&layer, point));
+        }
         Some(if self.panels.brush.by_vertex() {
             lyceum_foundry::brush::nearest_vertex(&self.session.grid(), x, y)
         } else {
@@ -4020,19 +4047,39 @@ impl EditorApp {
         })
     }
 
+    /// The spacing of the world's scenery lattice, when it has a scenery layer.
+    pub fn scenery_spacing(&self) -> Option<f32> {
+        self.session.scenery_layer().map(|l| l.head.spacing)
+    }
+
     fn brush_at(&mut self, p: (f32, f32)) -> Result<(), String> {
         let Some((x, y)) = self.brush_center(p) else {
             return Ok(());
         };
-        let sets =
-            lyceum_foundry::brush::dab(&self.session, self.panels.brush, x, y, self.panels.radius);
-        if sets.is_empty() {
-            return Ok(());
-        }
+        let op = if let Brush::Scenery(kind) = self.panels.brush {
+            let sets =
+                lyceum_foundry::brush::scenery_dab(&self.session, kind, x, y, self.panels.radius);
+            if sets.is_empty() {
+                return Ok(());
+            }
+            Op::SetPoints(sets)
+        } else {
+            let sets = lyceum_foundry::brush::dab(
+                &self.session,
+                self.panels.brush,
+                x,
+                y,
+                self.panels.radius,
+            );
+            if sets.is_empty() {
+                return Ok(());
+            }
+            Op::SetVertices(sets)
+        };
         let into = self.stroke;
         // The world is checked once, when the stroke ends, not after every dab.
         self.dabbing = true;
-        let applied = self.apply(&Op::SetVertices(sets), into);
+        let applied = self.apply(&op, into);
         self.dabbing = false;
         applied?;
         self.stroke = true;
@@ -4488,6 +4535,7 @@ impl EditorApp {
                     sql: false,
                     rows: false,
                     tables: false,
+                    tiles: std::collections::BTreeSet::new(),
                 })?;
             }
         }

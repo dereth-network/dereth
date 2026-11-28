@@ -415,6 +415,7 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
             "terrain" => Brush::Terrain(value()?),
             "scene" => Brush::Scene(value()?),
             "road" => Brush::Road(value()?),
+            "scenery" => Brush::Scenery(u8::try_from(value()?).map_err(|e| e.to_string())?),
             other => return Err(format!("{other:?} is not a brush")),
         };
         s.brush = Some(BrushChoice {

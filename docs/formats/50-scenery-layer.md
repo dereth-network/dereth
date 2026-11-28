@@ -147,7 +147,16 @@ of no radius, keep nothing clear.
 - **Frills** are what a decoration group places, nested scenes and all: a scene a decoration
   reaches is written again as its frill copy, under its id with the top bit set.
 
-## 9. Example
+## 9. A layer painted
+
+A world builder changes a layer by its points' kinds alone; the head, its kinds and its scenes stay
+as the land made them. A painted tile is written whole, its water kept, and only the tiles painted
+are written: the others stay the land's. Kinds are kept by name in a world's sources, so painting
+survives a new land whose kinds are numbered otherwise. A painted tile regrows at once in the
+client and the server alike, as any tile grows (section 5), and so do the tiles west, south and
+south-west of it, whose east and north edges it holds.
+
+## 10. Example
 
 A layer of one kind, "Lawn", whose scene 5 places object `0x02000001` two meters east and three
 north of its point, on a 10 m lattice from the world's origin with 16 squares a tile. Its head

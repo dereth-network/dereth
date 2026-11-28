@@ -13,6 +13,7 @@ mypack/
   art/*.png                    pictures for new textures
   records/*.toml               new records: pictures, textures, surfaces, models, pieces; the game's tables
   edits/landblocks/XXYY.toml   changes to one landblock
+  edits/scenery/XXXYYY.toml    what grows on one tile of the world's scenery layer
   server/sql/**/*.sql          the server's content, as ACE's SQL
 ```
 
@@ -313,6 +314,28 @@ or 24 at 12 or 8 m, and a world vertex (`vertex 1354,1440 height`) counts on tha
 A vertex on a landblock's edge is shared with its neighbors, and the build changes every copy. Two
 packs that set the same vertex differently stop the build, naming both files.
 
+### What grows: the scenery layer
+
+A world whose land has a scenery layer (`docs/formats/50-scenery-layer.md`) grows its trees,
+rocks and plants from the layer's own lattice of points, not from the land's vertices: each point
+has a kind, and each kind its scenes. Lyceum paints the points' kinds; the layer's spacing
+(10 m on New Dereth) is the brush's step, whatever the land's is.
+
+In `edits/scenery/XXXYYY.toml`, one file per tile of the layer, named for the tile's two numbers
+in three hex digits each (`01A03F.toml`). Points count from the tile's south-west corner.
+
+```toml
+[[point]]                    # one point, or every point from at to to
+at = [4, 3]                  # 0 to the tile's squares less one (15 on a tile of 16)
+to = [5, 4]
+kind = "Grassland 2"         # a kind of the layer, by its name; "none" grows nothing there
+```
+
+Kinds are named, not numbered, so a pack's points keep their kinds over a new land generation.
+A later row of a file wins for the points it sets. Two packs that set the same point differently
+stop the build, naming both files. A tile the land has no record of starts with no kinds and no
+water. The build writes only the tiles a pack changes.
+
 ### The server's content
 
 ACE's SQL, one file per object as ACE's `export-sql` writes it, with `{{kind:symbol}}` wherever an
@@ -353,9 +376,10 @@ static = "stone-west"            # a pack's static by its symbol, or: index = 3 
 at = [20.0, 26.0, "ground"]
 
 [[edit]]
-do = "brush"                     # raise, lower, flatten, smooth, terrain, scene, road
+do = "brush"                     # raise, lower, flatten, smooth, terrain, scene, road, scenery
 brush = "raise"
-amount = 3                       # raise and lower; flatten, terrain, scene and road take value
+amount = 3                       # raise and lower; flatten, terrain, scene and road take value;
+                                 # scenery takes a kind of the layer by its number, 0 for none
 landblock = "A9B4"
 at = [0.0, 72.0]                 # the center, landblock meters
 radius = 30.0
