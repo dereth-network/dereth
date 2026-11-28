@@ -1,7 +1,7 @@
 # New Dereth's land
 
 New Dereth's land is Asheron's Call 2's landmass, rebuilt in Asheron's Call's own formats: AC2's
-ground, water and roads at their true size, its trees, plants, rocks and grass, its placed objects
+ground, water and roads at their true size, its trees, plants, ferns and rocks, its placed objects
 and buildings, every one of its dungeons, its map names, and one starting area by Cragstone.
 Asheron's Call's own landblocks are replaced, its dungeons with them: a world that wants one of
 AC1's copies it in from your AC1 files (Lyceum's `pull-dungeon`). The world is a **data overlay**:
@@ -62,7 +62,8 @@ the same bytes on every build from the same files.
 The repository's `converter_args` choose these options:
 
 - `--names off` leaves out `places.tsv`.
-- `--frills off` grows the cover without AC2's small grass and plants.
+- `--frills on` grows AC2's grass with the cover too, and `--frills off` leaves out its small plants
+  as well. By default the cover is AC2's trees, bushes, rocks, ferns and flowers, without its grass.
 - `--sky ac1` keeps AC1's own sky. By default the world has AC2's: its seven days, its sun, moon,
   stars and clouds, colored by the hour as AC2 colors them (the overlay's sky tints, which Dereth
   draws). `--sky-day 1` to `7` keeps one of AC2's days alone.

@@ -678,9 +678,49 @@ fn aspect(s: auberean_primitives::Vec3) -> [i32; 3] {
     [q(s.x), q(s.y), 1000]
 }
 
+/// AC2's frills made of grass blades: its grass mats, tufts and clumps, wild grass in seed and its
+/// dry and red grasses. The rest of its frills are ferns, flowers, leafy plants, reeds, vines,
+/// leaf litter and mushrooms.
+pub const GRASS: [u32; 11] = [
+    0x4700_0006, // the low mat
+    0x4700_0026, // the tall clump
+    0x0400_00FC, // the tall clump's own setup
+    0x4700_000C, // wild grass in seed
+    0x0400_000D, // wild grass in seed, its own setup
+    0x4700_00AC, // the low tuft
+    0x4700_00AA, // the tall dense clump
+    0x4700_002B, // red grass
+    0x0400_00C1, // red grass, its own setup
+    0x4700_0274, // tall golden grass
+    0x4700_02EF, // dry grass in seed
+];
+
+/// Which of AC2's frills are grown with the cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frills {
+    /// None: the cover is AC2's trees, bushes, rocks and flowers alone.
+    Off,
+    /// Every frill but the grass ([`GRASS`]).
+    NoGrass,
+    /// Every frill.
+    On,
+}
+
+impl Frills {
+    /// Whether frill `object` grows.
+    #[must_use]
+    pub fn grows(self, object: u32) -> bool {
+        match self {
+            Self::Off => false,
+            Self::NoGrass => !GRASS.contains(&object),
+            Self::On => true,
+        }
+    }
+}
+
 /// Every sample made an AC1 scene: each object an AC1 setup of its AC2 model (one per object and
 /// shape, raised by the object's lift, at its least slope), placed where the sample places it about
-/// the corner, at its heading and its height scale. Frills are left out unless `frills`.
+/// the corner, at its heading and its height scale. Frills grow as `frills` says.
 #[allow(clippy::too_many_arguments)]
 pub fn make_scenes(
     tiles: &Samples,
@@ -691,7 +731,7 @@ pub fn make_scenes(
     ids: &mut crate::ac2_world::art::Ids,
     out: &mut crate::ac2_world::art::Records,
     levels: usize,
-    frills: bool,
+    frills: Frills,
 ) -> Result<Made, String> {
     use dereth_primitives::{Frame, Vec3};
     let mut made = Made {
@@ -723,8 +763,13 @@ pub fn make_scenes(
         for tile in list {
             let mut objects = Vec::with_capacity(tile.len());
             for t in tile {
-                if t.frill && !frills {
-                    *made.left_out.entry("a frill, frills off").or_default() += 1;
+                if t.frill && !frills.grows(t.object) {
+                    let why = if frills == Frills::Off {
+                        "a frill, frills off"
+                    } else {
+                        "grass"
+                    };
+                    *made.left_out.entry(why).or_default() += 1;
                     continue;
                 }
                 let mk = (t.object, t.frill);
@@ -1130,6 +1175,135 @@ mod tests {
                 .surface_type
         };
         assert_eq!((t(0x0800_C000), t(0x0800_C001)), (4, 2));
+    }
+
+    /// Each object the scenes of `samples` place, by AC2 object, frill or not, where it stands
+    /// and its scale: the scenes made with frills or without.
+    fn placed_by_scenes(samples: &Samples, frills: Frills) -> Vec<(u32, bool, [u32; 3])> {
+        use dereth_assets::Decode as _;
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = crate::ac2_world::statics::world_records(&dir).expect("AC2's world");
+        let ac2 = crate::ac2_look::source::Ac2::open(&dir).expect("AC2's art");
+        let (mut ids, mut pictures, mut out) = (
+            crate::ac2_world::art::Ids::default(),
+            crate::ac2_world::art::Pictures::default(),
+            crate::ac2_world::art::Records::default(),
+        );
+        let made = make_scenes(
+            samples,
+            &Census::default(),
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            1,
+            frills,
+        )
+        .expect("made");
+        // Each AC1 setup's AC2 object, from the setups' report.
+        let of: BTreeMap<u32, (u32, bool)> = made
+            .tsv
+            .lines()
+            .skip(1)
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                Some((
+                    u32::from_str_radix(f.get(4)?, 16).ok()?,
+                    (u32::from_str_radix(f[0], 16).ok()?, f[1] == "true"),
+                ))
+            })
+            .collect();
+        let mut placed = Vec::new();
+        for scene in made.scenes_of.values().flatten() {
+            let s = dereth_assets::world::Scene::decode_payload(*scene, &out.0[scene])
+                .expect("a scene");
+            for o in s.objects {
+                let (object, frill) = of[&o.obj_id.raw()];
+                let p = o.base_loc.origin;
+                placed.push((
+                    object,
+                    frill,
+                    [p.x.to_bits(), p.y.to_bits(), o.max_scale.to_bits()],
+                ));
+            }
+        }
+        placed.sort_unstable();
+        placed
+    }
+
+    /// By default AC2's grass frills are left out of the converted cover, and its ferns and flowers
+    /// grow where they grew with every frill; without frills none grows. Its trees, bushes and rocks
+    /// are placed the same either way.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn by_default_no_grass_is_placed_and_the_ferns_flowers_and_trees_are_unchanged() {
+        let one = |object: u32, dx: f32, dy: f32, frill: bool| TileObject {
+            object,
+            dx,
+            dy,
+            rotation: auberean_primitives::Quat {
+                w: 1.0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            scale: auberean_primitives::Vec3::new(1.2, 1.2, 1.2),
+            frill,
+        };
+        // Two of AC2's commonest grown plants and rocks; two of its grasses, a fern and a flower.
+        let (tree, rock) = (0x4700_02EC, 0x4700_03BA);
+        let (mat, tuft) = (0x4700_0006, 0x4700_000C);
+        let (fern, flower) = (0x4700_00D6, 0x4700_0405);
+        assert!(GRASS.contains(&mat) && GRASS.contains(&tuft));
+        assert!(!GRASS.contains(&fern) && !GRASS.contains(&flower));
+        let mut samples = Samples::new();
+        samples.insert(
+            (0x8000_0001, false),
+            vec![
+                vec![
+                    one(tree, -3.0, 4.0, false),
+                    one(mat, 1.0, 1.0, true),
+                    one(rock, 6.0, -2.0, false),
+                    one(fern, -8.0, -8.0, true),
+                ],
+                vec![
+                    one(tuft, 2.0, 2.0, true),
+                    one(tree, 5.0, 5.0, false),
+                    one(flower, -4.0, 7.0, true),
+                ],
+            ],
+        );
+        let every = placed_by_scenes(&samples, Frills::On);
+        let default = placed_by_scenes(&samples, Frills::NoGrass);
+        let none = placed_by_scenes(&samples, Frills::Off);
+        let of = |v: &[(u32, bool, [u32; 3])], o: u32| v.iter().filter(|p| p.0 == o).count();
+        assert!(of(&every, mat) >= 1 && of(&every, tuft) >= 1, "{every:?}");
+        assert_eq!(
+            (of(&default, mat), of(&default, tuft)),
+            (0, 0),
+            "{default:?}"
+        );
+        // The default keeps exactly what every frill grows, less the grass.
+        let less_grass: Vec<_> = every
+            .iter()
+            .filter(|p| !GRASS.contains(&p.0))
+            .copied()
+            .collect();
+        assert_eq!(default, less_grass);
+        assert!(of(&default, fern) >= 1 && of(&default, flower) >= 1);
+        // Without frills, the trees and rocks alone, as with them.
+        assert!(none.iter().all(|p| !p.1), "{none:?}");
+        let rest: Vec<_> = every.iter().filter(|p| !p.1).copied().collect();
+        assert_eq!(rest.len(), 3);
+        assert_eq!(rest, none);
+        assert_eq!(
+            none.iter().map(|p| p.0).collect::<Vec<_>>(),
+            vec![tree, tree, rock]
+        );
     }
 
     #[test]

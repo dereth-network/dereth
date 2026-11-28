@@ -103,6 +103,7 @@ mod effects;
 mod frills;
 mod ground;
 mod grown;
+pub use grown::Frills;
 mod iteration;
 mod joined;
 mod kinds;
@@ -276,8 +277,9 @@ pub struct Args {
     /// folder; none unless given.
     pub vista: Option<PathBuf>,
     /// Whether AC2's frills (its grass and small plants, drawn only near the viewer in AC2) are
-    /// grown with its cover ([`grown`]); on unless asked.
-    pub frills: bool,
+    /// grown with its cover ([`grown`]): all but the grass unless asked (`--frills on` grows every
+    /// one, `--frills off` none). The cover's trees, bushes and rocks grow either way.
+    pub frills: grown::Frills,
     /// The sky: AC2's (`--sky ac2`, the default), every day or the `--sky-day`th alone, with its
     /// tints ([`sky`]); or AC1's own (`--sky ac1`).
     pub sky: bool,
@@ -323,7 +325,7 @@ const NOT_IN_CONVERTER_ARGS: [&str; 4] = ["--ac1", "--ac2", "--out", "--ledger"]
 const FILE_OPTIONS: [&str; 4] = ["--vaults", "--placements", "--start", "--vista"];
 
 /// The options a world repository's `converter_args` may give.
-pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills on|off] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
+pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills no-grass|on|off] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
 
 impl Args {
     /// The arguments after `newdereth-world`: the world repository's `world.toml` (`--world`),
@@ -446,7 +448,7 @@ impl Args {
         let mut placements = None;
         let mut start = None;
         let mut vista = None;
-        let mut frills = true;
+        let mut frills = grown::Frills::NoGrass;
         let (mut sky, mut sky_day) = (true, None);
         let mut ledger = None;
         let mut any_install = false;
@@ -466,7 +468,9 @@ impl Args {
                 "--out" => out = Some(PathBuf::from(v)),
                 "--table" if v == "fitted" || v == "ac2" => tab = v,
                 "--names" if v == "on" || v == "off" => names = v == "on",
-                "--frills" if v == "on" || v == "off" => frills = v == "on",
+                "--frills" if v == "on" => frills = grown::Frills::On,
+                "--frills" if v == "off" => frills = grown::Frills::Off,
+                "--frills" if v == "no-grass" => frills = grown::Frills::NoGrass,
                 "--sky" if v == "ac2" || v == "ac1" => sky = v == "ac2",
                 "--sky-day" => {
                     sky_day = Some(
@@ -1446,7 +1450,11 @@ pub fn build(args: &Args) -> Result<u32, String> {
         made.brightened_pictures,
         made.near_only,
         made.left_out,
-        if args.frills { "on" } else { "off" },
+        match args.frills {
+            grown::Frills::Off => "off",
+            grown::Frills::NoGrass => "no-grass",
+            grown::Frills::On => "on",
+        },
     );
     eprintln!("{cover_line}");
     // The region's scene types: AC1's, then one for each kept kind (its samples' scenes, with the
@@ -3112,6 +3120,27 @@ mod tests {
             args(&["--vista", "land/vista.toml"]).expect("reads").vista,
             Some(PathBuf::from("land/vista.toml"))
         );
+    }
+
+    /// AC2's grass is left out of the cover unless `--frills on` asks for it; its other frills grow
+    /// unless `--frills off` leaves them out.
+    #[test]
+    fn the_cover_grows_without_grass_unless_asked() {
+        let args = |extra: &[&str]| {
+            let mut a: Vec<String> = ["--ac1", "a", "--ac2", "b", "--out", "w/overlay"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            a.extend(extra.iter().map(|s| (*s).to_owned()));
+            Args::parse(&a).expect("reads")
+        };
+        assert_eq!(args(&[]).frills, grown::Frills::NoGrass);
+        assert_eq!(
+            args(&["--frills", "no-grass"]).frills,
+            grown::Frills::NoGrass
+        );
+        assert_eq!(args(&["--frills", "on"]).frills, grown::Frills::On);
+        assert_eq!(args(&["--frills", "off"]).frills, grown::Frills::Off);
     }
 
     /// A world's view behind character select is taken as written when it reads as Dereth reads
