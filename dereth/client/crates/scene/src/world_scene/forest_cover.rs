@@ -173,10 +173,12 @@ pub(crate) fn cover_models(pack: &crate::art_pack::ArtPack) -> HashMap<u32, Cove
             half = half.max(v[0].abs());
             top = top.max(v[2]);
         }
+        // Read from the pack here, on the forest cover's own thread, and let go.
         let Some(image) = p
             .material
             .base_color_image
             .and_then(|i| pack.images.get(i as usize))
+            .and_then(|picture| picture.image().ok())
         else {
             continue;
         };

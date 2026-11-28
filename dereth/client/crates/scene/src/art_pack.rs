@@ -41,6 +41,7 @@ pub mod gltf;
 pub mod images;
 pub mod materials;
 pub mod packed;
+pub mod pictures;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,6 +58,7 @@ use dereth_primitives::{DataId, Frame};
 pub use gltf::VERTEX_FLOATS;
 pub use images::Image;
 pub use materials::TextureMaterial;
+pub use pictures::Picture;
 
 /// Which look draws an outdoor object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -248,19 +250,23 @@ pub struct PackGround {
     /// The retail grounds it is drawn for.
     pub grounds: Vec<Ground>,
     /// The base colour, in the display's encoding, with the height in alpha.
-    pub albedo: Image,
+    pub albedo: Picture,
     /// The normal's east and north parts (-1..1 as 0..1), in red and green, the base colour's
     /// size.
-    pub normal: Image,
+    pub normal: Picture,
     /// The roughness and the ambient occlusion, in red and green, half the base colour's size.
-    pub surface: Image,
+    pub surface: Picture,
+    /// The texels a side of its base color.
+    pub side: u32,
+    /// The mean of its base color, in the display's encoding: its smallest level.
+    pub color: [f32; 4],
     /// How many metres one repeat of the pictures covers.
     pub size: f32,
     /// How strongly the normal picture bends the normal.
     pub normal_scale: f32,
     /// Its detail picture, a fine grain multiplied in at twice its value close by, with its
     /// levels and compressed; grounds naming the same picture share it.
-    pub detail: Option<Image>,
+    pub detail: Option<Picture>,
     /// How many meters one repeat of the detail picture covers.
     pub detail_size: f32,
     /// How strongly the detail picture changes the ground: 1 as made, 0 not at all.
@@ -275,14 +281,16 @@ pub struct PackGround {
 
 impl PackGround {
     /// The ground material `entry` drawn with `pictures`: its base colour, normal and surface, as
-    /// [`ground`] makes them.
-    fn with_pictures(entry: &ManifestGround, pictures: [Image; 3]) -> Self {
+    /// [`ground`] makes them (`made`), held or read again when asked for.
+    fn with_pictures(entry: &ManifestGround, made: &[Image; 3], pictures: [Picture; 3]) -> Self {
         let [albedo, normal, surface] = pictures;
         Self {
             grounds: entry.grounds.clone(),
             albedo,
             normal,
             surface,
+            side: made[0].width,
+            color: mean_color(&made[0]),
             size: entry.size,
             normal_scale: entry.normal_scale,
             detail: None,
@@ -293,6 +301,21 @@ impl PackGround {
             credit: entry.credit.clone(),
         }
     }
+}
+
+/// The color of `image`'s smallest level, red, green and blue from 0 to 1, with an alpha of 1.
+fn mean_color(image: &Image) -> [f32; 4] {
+    let (k, level) = (image.levels.len().saturating_sub(1), image.levels.last());
+    let texel: Vec<u8> = match (level, image.format) {
+        (Some(level), Some(f)) => {
+            let (w, h) = ((image.width >> k).max(1), (image.height >> k).max(1));
+            dereth_render::block_codec::decode(f, w, h, level)
+        }
+        (Some(level), None) => level.as_ref().clone(),
+        (None, _) => Vec::new(),
+    };
+    let c = |i: usize| f32::from(*texel.get(i).unwrap_or(&128)) / 255.0;
+    [c(0), c(1), c(2), 1.0]
 }
 
 /// A ground's detail picture from its file: its own size, with its levels averaged as data (a
@@ -399,13 +422,14 @@ impl GroundFiles {
     }
 }
 
-/// The ground material `entry` from its `files`, its pictures brought to `size` by `size` texels
-/// (its base colour's own size when `size` is `None`).
+/// The pictures of the ground material `entry` from its `files`, its base color, normal and
+/// surface, brought to `size` by `size` texels (its base color's own size when `size` is
+/// `None`).
 fn ground(
     entry: &ManifestGround,
     files: &GroundFiles,
     size: Option<u32>,
-) -> Result<PackGround, String> {
+) -> Result<[Image; 3], String> {
     let picture = |bytes: &[u8], path: &str| -> Result<(u32, u32, Vec<u8>), String> {
         images::decode_png(bytes).map_err(|e| format!("{path}: {e}"))
     };
@@ -454,10 +478,7 @@ fn ground(
             255,
         ]);
     }
-    Ok(PackGround::with_pictures(
-        entry,
-        ground_pictures(side, albedo, bent, &surface),
-    ))
+    Ok(ground_pictures(side, albedo, bent, &surface))
 }
 
 /// The terrain types drawn as water, whose retail pictures keep a wet sheen when the pack has no
@@ -559,7 +580,7 @@ impl RetailGround {
                 ));
             }
         }
-        let size = pack.grounds.first().map_or(512, |g| g.albedo.width);
+        let size = pack.grounds.first().map_or(512, |g| g.side);
         // Each retail picture once, decoded with its levels.
         let mut decoded: Vec<(DataId, Option<Decoded>)> = Vec::new();
         let mut broad = Vec::with_capacity(33);
@@ -655,7 +676,9 @@ impl RetailGround {
     }
 }
 
-/// An open art pack: its models and their pictures, decoded.
+/// An open art pack: its models, and its pictures, held where they were made from files handed to
+/// [`ArtPack::open`] and otherwise read from the pack each time they are asked for
+/// ([`Picture`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtPack {
     /// The pack's name.
@@ -673,7 +696,7 @@ pub struct ArtPack {
     /// Whether an object that has held a launcher keeps its own parts.
     pub keep_launchers: bool,
     /// The pictures the materials name.
-    pub images: Vec<Image>,
+    pub images: Vec<Picture>,
     /// Where each of [`Self::images`] was made from, in their order.
     pub image_sources: Vec<ImageSource>,
     /// The ground materials that read, all their pictures one size.
@@ -740,10 +763,36 @@ impl PendingPicture {
 /// Where an opening pack's pictures come from.
 #[derive(Clone, Copy)]
 enum Pictures<'a> {
-    /// Made from the files they are made from, as those are read: a folder.
+    /// Made from the files they are made from, as those are read, and held.
     Made,
-    /// Read from a packed file, as they were made when it was packed.
-    Packed(&'a packed::PackedFile),
+    /// Made from the files of the folder, as those are read, and made again from them each time
+    /// one is asked for.
+    Folder(&'a Path),
+    /// Read from a packed file, as they were made when it was packed, each time one is asked
+    /// for.
+    Packed(&'a Arc<packed::PackedFile>),
+}
+
+impl Pictures<'_> {
+    /// Whether the pictures are made from files as the pack opens.
+    fn made(self) -> bool {
+        !matches!(self, Self::Packed(_))
+    }
+}
+
+/// The file at `path` in the folder `dir`, for a picture made again from it.
+fn folder_file(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(dir.join(path)).map_err(|e| format!("{path}: {e}"))
+}
+
+/// What names a picture read from where `pictures` says, under the packed key `key`: the pack's
+/// file or folder, and the key.
+fn picture_name(pictures: Pictures<'_>, key: &str) -> String {
+    match pictures {
+        Pictures::Made => key.to_owned(),
+        Pictures::Folder(dir) => format!("{}#{key}", dir.display()),
+        Pictures::Packed(file) => format!("{}#{key}", file.name()),
+    }
 }
 
 /// What opening a pack read and made, kept while it is packed into one file.
@@ -899,22 +948,40 @@ impl ArtPack {
         }
     }
 
+    /// The manifest of the pack at `path`, a folder or the file it was packed into, read alone:
+    /// whether it is a pack, without opening it.
+    ///
+    /// # Errors
+    /// No manifest reads there, or the file is not a packed pack ([`Self::open_packed`]).
+    pub fn manifest_at(path: &Path) -> Result<ArtPackManifest, OpenError> {
+        let text = if path.is_dir() {
+            let at = path.join(MANIFEST_FILE);
+            std::fs::read_to_string(&at).map_err(|e| format!("{}: {e}", at.display()))?
+        } else {
+            let file = packed::PackedFile::open(path)?;
+            String::from_utf8(file.file(MANIFEST_FILE)?)
+                .map_err(|_| format!("{}: its manifest is not text", file.name()))?
+        };
+        ArtPackManifest::parse(&text).map_err(|e| e.to_string())
+    }
+
     /// The pack packed into the file at `path` ([`packed`]).
     ///
     /// # Errors
     /// The file is not a packed pack, was packed for another layout or manifest format, or is
-    /// damaged: a record that will not read, or is not the bytes it was packed with. A damaged
-    /// pack is refused whole.
+    /// damaged: a record read as it opens (its manifest, its models' files and its grounds'
+    /// pictures) that will not read, or is not the bytes it was packed with. A damaged pack is
+    /// refused whole.
     pub fn open_packed(path: &Path) -> Result<Self, OpenError> {
-        Self::from_packed(&packed::PackedFile::open(path)?)
+        Self::from_packed(&Arc::new(packed::PackedFile::open(path)?))
     }
 
     /// The pack in the packed file `file`, opened as [`Self::open`] opens a folder's, its
-    /// pictures read as they were made when it was packed.
+    /// pictures read as they were made when it was packed, each time one is asked for.
     ///
     /// # Errors
     /// As [`Self::open_packed`].
-    pub fn from_packed(file: &packed::PackedFile) -> Result<Self, OpenError> {
+    pub fn from_packed(file: &Arc<packed::PackedFile>) -> Result<Self, OpenError> {
         let manifest = String::from_utf8(file.file(MANIFEST_FILE)?)
             .map_err(|_| format!("{}: its manifest is not text", file.name()))?;
         let pack = Self::open_from(
@@ -945,8 +1012,8 @@ impl ArtPack {
         let mut pack = Self::open_manifest(
             text,
             manifest,
-            &mut |path| std::fs::read(dir.join(path)).map_err(|e| format!("{path}: {e}")),
-            Pictures::Made,
+            &mut |path| folder_file(dir, path),
+            Pictures::Folder(dir),
             None,
         )?;
         for s in &mut pack.image_sources {
@@ -957,7 +1024,7 @@ impl ArtPack {
 
     /// The packed pack in `file`, whose manifest's text is `text`, opened as `manifest` says.
     fn open_packed_with(
-        file: &packed::PackedFile,
+        file: &Arc<packed::PackedFile>,
         text: &str,
         manifest: ArtPackManifest,
     ) -> Result<Self, OpenError> {
@@ -990,7 +1057,7 @@ impl ArtPack {
         /// Where one pack of the stack is read from.
         enum Layer {
             Folder(PathBuf),
-            Packed(Box<packed::PackedFile>),
+            Packed(Arc<packed::PackedFile>),
         }
         let mut problems = Vec::new();
         let mut layers: Vec<(Layer, String)> = Vec::new();
@@ -1006,7 +1073,7 @@ impl ArtPack {
                     let file = packed::PackedFile::open(path)?;
                     let text = String::from_utf8(file.file(MANIFEST_FILE)?)
                         .map_err(|_| "its manifest is not text".to_owned())?;
-                    (Layer::Packed(Box::new(file)), text)
+                    (Layer::Packed(Arc::new(file)), text)
                 };
                 let manifest = ArtPackManifest::parse(&text).map_err(|e| e.to_string())?;
                 Ok((layer, text, manifest))
@@ -1200,9 +1267,10 @@ impl ArtPack {
                 if let Some(i) = by_path.get(&(path.clone(), srgb, views)) {
                     return Ok(Some(*i));
                 }
-                let bytes = match pictures {
-                    Pictures::Made => Some(reader.for_picture(path)?),
-                    Pictures::Packed(_) => None,
+                let bytes = if pictures.made() {
+                    Some(reader.for_picture(path)?)
+                } else {
+                    None
                 };
                 let i = u32::try_from(pending.len()).map_err(|_| "too many pictures".to_owned())?;
                 pending.push(PendingPicture {
@@ -1301,9 +1369,10 @@ impl ArtPack {
                 if let Some(i) = by_path.get(&(path.clone(), srgb, false)) {
                     return Ok(Some(*i));
                 }
-                let bytes = match pictures {
-                    Pictures::Made => Some(reader.for_picture(path)?),
-                    Pictures::Packed(_) => None,
+                let bytes = if pictures.made() {
+                    Some(reader.for_picture(path)?)
+                } else {
+                    None
                 };
                 let i = u32::try_from(pending.len()).map_err(|_| "too many pictures".to_owned())?;
                 pending.push(PendingPicture {
@@ -1421,14 +1490,22 @@ impl ArtPack {
                 folder: None,
             })
             .collect();
+        // A packed pack's pictures are not read as it opens: only that it holds each.
         let decoded = images::par_map(pending, &|p| match (pictures, &p.bytes) {
-            (Pictures::Packed(file), _) => file.picture(&p.key()),
-            (Pictures::Made, Some(bytes)) => p.make(bytes),
-            (Pictures::Made, None) => Err(format!("{}: not read", p.path)),
+            (Pictures::Packed(file), _) => {
+                let key = p.key();
+                if file.holds_pictures(&key) {
+                    Ok(None)
+                } else {
+                    Err(format!("{key}: not in {}", file.name()))
+                }
+            }
+            (_, Some(bytes)) => p.make(bytes).map(Some),
+            (_, None) => Err(format!("{}: not read", p.path)),
         });
         if let Some(r) = recording.as_deref_mut() {
             for (key, made) in keys.into_iter().zip(&decoded) {
-                if let Ok(image) = made {
+                if let Ok(Some(image)) = made {
                     r.pictures.insert(key, vec![image.clone()]);
                 }
             }
@@ -1480,9 +1557,36 @@ impl ArtPack {
             problems.push(format!("{}: {e}", gltf::label(k.setup)));
             false
         });
-        let images: Vec<Image> = decoded
+        let images: Vec<Picture> = decoded
             .into_iter()
-            .map(|d| d.unwrap_or_else(|_| images::with_levels(1, 1, vec![0; 4], false, None)))
+            .zip(&image_sources)
+            .map(|(d, s)| {
+                let key = packed::model_key(&s.path, s.srgb, s.cutoff, s.views);
+                let name = picture_name(pictures, &key);
+                match (pictures, d) {
+                    (Pictures::Made, Ok(Some(image))) => Picture::held(image),
+                    (Pictures::Folder(dir), Ok(Some(_))) => {
+                        let (dir, s) = (dir.to_path_buf(), s.clone());
+                        Picture::asked(
+                            &name,
+                            0,
+                            Arc::new(move |_| {
+                                let bytes = folder_file(&dir, &s.path)?;
+                                PendingPicture {
+                                    path: s.path.clone(),
+                                    bytes: None,
+                                    srgb: s.srgb,
+                                    cutoff: s.cutoff,
+                                    views: s.views,
+                                }
+                                .make(&bytes)
+                            }),
+                        )
+                    }
+                    (Pictures::Packed(file), Ok(_)) => Picture::asked(&name, 0, file.source(&key)),
+                    _ => Picture::held(images::with_levels(1, 1, vec![0; 4], false, None)),
+                }
+            })
             .collect();
         if models.is_empty() && !manifest.models.is_empty() {
             return Err(format!(
@@ -1491,9 +1595,10 @@ impl ArtPack {
             ));
         }
         // Every ground at the first one's size, so they are drawn from one array: the files read
-        // here, the pictures made on every thread at once (or read as packed).
-        let made: Vec<(&ManifestGround, Result<PackGround, String>)> = match pictures {
-            Pictures::Made => {
+        // here, the pictures made on every thread at once (or read as packed, for their size and
+        // color, and let go).
+        let (made, side): (Vec<(&ManifestGround, Made3)>, _) = match pictures {
+            Pictures::Made | Pictures::Folder(_) => {
                 let files: Vec<(&ManifestGround, Result<GroundFiles, String>)> = manifest
                     .grounds
                     .iter()
@@ -1506,22 +1611,22 @@ impl ArtPack {
                     let (w, h) = images::png_size(&f.as_ref().ok()?.base).ok()?;
                     Some(w.max(h))
                 });
-                images::par_map(files, &|(entry, f)| {
+                let made = images::par_map(files, &|(entry, f)| {
                     (entry, f.and_then(|f| ground(entry, &f, side)))
-                })
+                });
+                (made, side)
             }
             Pictures::Packed(file) => {
-                images::par_map(manifest.grounds.iter().collect(), &|entry| {
-                    let made = file.three(&packed::ground_key(entry));
-                    (entry, made.map(|p| PackGround::with_pictures(entry, p)))
-                })
+                let made = images::par_map(manifest.grounds.iter().collect(), &|entry| {
+                    (entry, file.three(&packed::ground_key(entry)))
+                });
+                (made, None)
             }
         };
         if let Some(r) = recording.as_deref_mut() {
             for (entry, g) in &made {
                 if let Ok(g) = g {
-                    let made = vec![g.albedo.clone(), g.normal.clone(), g.surface.clone()];
-                    r.pictures.insert(packed::ground_key(entry), made);
+                    r.pictures.insert(packed::ground_key(entry), g.to_vec());
                 }
             }
         }
@@ -1534,34 +1639,77 @@ impl ArtPack {
                 .filter(|p| seen.insert(*p))
                 .collect()
         };
-        let details: HashMap<&str, Result<Image, String>> = match pictures {
-            Pictures::Made => {
+        let details: HashMap<&str, Result<Picture, String>> = match pictures {
+            Pictures::Made | Pictures::Folder(_) => {
                 let files: Vec<(&str, Result<Vec<u8>, String>)> = detail_paths
                     .iter()
                     .map(|p| (*p, reader.for_picture(p)))
                     .collect();
-                images::par_map(files, &|(p, bytes)| {
+                let made = images::par_map(files, &|(p, bytes)| {
                     (p, bytes.and_then(|b| detail_picture(&b, p)))
-                })
+                });
+                made.into_iter()
+                    .map(|(p, d)| {
+                        if let (Some(r), Ok(d)) = (recording.as_deref_mut(), &d) {
+                            r.pictures.insert(packed::detail_key(p), vec![d.clone()]);
+                        }
+                        let picture = d.map(|d| match pictures {
+                            Pictures::Folder(dir) => {
+                                let (dir, path) = (dir.to_path_buf(), p.to_owned());
+                                Picture::asked(
+                                    &picture_name(pictures, &packed::detail_key(p)),
+                                    0,
+                                    Arc::new(move |_| {
+                                        detail_picture(&folder_file(&dir, &path)?, &path)
+                                    }),
+                                )
+                            }
+                            _ => Picture::held(d),
+                        });
+                        (p, picture)
+                    })
+                    .collect()
             }
             Pictures::Packed(file) => detail_paths
                 .iter()
-                .map(|p| (*p, file.picture(&packed::detail_key(p))))
+                .map(|p| {
+                    let key = packed::detail_key(p);
+                    let picture = if file.holds_pictures(&key) {
+                        Ok(Picture::asked(
+                            &picture_name(pictures, &key),
+                            0,
+                            file.source(&key),
+                        ))
+                    } else {
+                        Err(format!("{key}: not in {}", file.name()))
+                    };
+                    (*p, picture)
+                })
                 .collect(),
-        }
-        .into_iter()
-        .collect();
-        if let Some(r) = recording.as_deref_mut() {
-            for (path, d) in &details {
-                if let Ok(d) = d {
-                    r.pictures.insert(packed::detail_key(path), vec![d.clone()]);
-                }
-            }
-        }
+        };
         let mut grounds: Vec<PackGround> = Vec::with_capacity(made.len());
         for (entry, g) in made {
             match g {
-                Ok(mut g) => {
+                Ok(three) => {
+                    let key = packed::ground_key(entry);
+                    let held = match pictures {
+                        Pictures::Made => three.clone().map(Picture::held),
+                        Pictures::Folder(dir) => {
+                            let (dir, entry) = (dir.to_path_buf(), entry.clone());
+                            let source = pictures::made_together(move || {
+                                let files =
+                                    GroundFiles::read(&entry, &mut |p| folder_file(&dir, p))?;
+                                ground(&entry, &files, side).map(Vec::from)
+                            });
+                            let name = picture_name(pictures, &key);
+                            [0, 1, 2].map(|i| Picture::asked(&name, i, Arc::clone(&source)))
+                        }
+                        Pictures::Packed(file) => {
+                            let (name, source) = (picture_name(pictures, &key), file.source(&key));
+                            [0, 1, 2].map(|i| Picture::asked(&name, i, Arc::clone(&source)))
+                        }
+                    };
+                    let mut g = PackGround::with_pictures(entry, &three, held);
                     if let Some(path) = entry.detail.as_deref() {
                         match details.get(path) {
                             Some(Ok(d)) => g.detail = Some(d.clone()),
@@ -1578,9 +1726,9 @@ impl ArtPack {
             }
         }
         // The materials for retail pictures: the files read here, the pictures made on every
-        // thread at once (or read as packed).
+        // thread at once (or, for a packed pack, only that it holds them).
         let made: Vec<(_, Result<TextureMaterial, String>)> = match pictures {
-            Pictures::Made => {
+            Pictures::Made | Pictures::Folder(_) => {
                 let files: Vec<_> = manifest
                     .materials
                     .iter()
@@ -1590,25 +1738,51 @@ impl ArtPack {
                         (entry, files)
                     })
                     .collect();
-                images::par_map(files, &|(entry, f)| {
-                    (entry, f.and_then(|f| materials::material(entry, &f)))
-                })
+                let made = images::par_map(files, &|(entry, f)| {
+                    (entry, f.and_then(|f| materials::made(entry, &f)))
+                });
+                made.into_iter()
+                    .map(|(entry, m)| {
+                        let key = packed::material_key(entry);
+                        if let (Some(r), Ok(m)) = (recording.as_deref_mut(), &m) {
+                            r.pictures.insert(key.clone(), m.to_vec());
+                        }
+                        let held = m.map(|three| match pictures {
+                            Pictures::Folder(dir) => {
+                                let (dir, entry) = (dir.to_path_buf(), entry.clone());
+                                let source = pictures::made_together(move || {
+                                    let files = materials::MaterialFiles::read(&entry, &mut |p| {
+                                        folder_file(&dir, p)
+                                    })?;
+                                    materials::made(&entry, &files).map(Vec::from)
+                                });
+                                let name = picture_name(pictures, &key);
+                                [0, 1, 2].map(|i| Picture::asked(&name, i, Arc::clone(&source)))
+                            }
+                            _ => three.map(Picture::held),
+                        });
+                        (entry, held.map(|p| materials::with_pictures(entry, p)))
+                    })
+                    .collect()
             }
-            Pictures::Packed(file) => {
-                images::par_map(manifest.materials.iter().collect(), &|entry| {
-                    let made = file.three(&packed::material_key(entry));
-                    (entry, made.map(|p| materials::with_pictures(entry, p)))
+            Pictures::Packed(file) => manifest
+                .materials
+                .iter()
+                .map(|entry| {
+                    let key = packed::material_key(entry);
+                    let material = if file.holds_pictures(&key) {
+                        let (name, source) = (picture_name(pictures, &key), file.source(&key));
+                        Ok(materials::with_pictures(
+                            entry,
+                            [0, 1, 2].map(|i| Picture::asked(&name, i, Arc::clone(&source))),
+                        ))
+                    } else {
+                        Err(format!("{key}: not in {}", file.name()))
+                    };
+                    (entry, material)
                 })
-            }
+                .collect(),
         };
-        if let Some(r) = recording.as_deref_mut() {
-            for (entry, m) in &made {
-                if let Ok(m) = m {
-                    let made = vec![m.albedo.clone(), m.normal.clone(), m.surface.clone()];
-                    r.pictures.insert(packed::material_key(entry), made);
-                }
-            }
-        }
         let mut retextured: Vec<TextureMaterial> = Vec::with_capacity(made.len());
         for (entry, m) in made {
             match m {
@@ -1627,7 +1801,7 @@ impl ArtPack {
         // A packed pack is named by the hash of the folder it was packed from.
         let hash = match pictures {
             Pictures::Packed(file) => file.hash().to_owned(),
-            Pictures::Made => reader.hash.finish(),
+            Pictures::Made | Pictures::Folder(_) => reader.hash.finish(),
         };
         if let Some(r) = recording {
             r.files = reader.kept.take().unwrap_or_default();
@@ -1695,6 +1869,116 @@ impl ArtPack {
             .flat_map(|l| &l.primitives)
             .map(|p| p.indices.len() / 3)
             .sum()
+    }
+}
+
+/// A ground's or a material's three pictures as made or read, or why they would not be.
+type Made3 = Result<[Image; 3], String>;
+
+/// What opening the packs gave, and how long it took, in seconds.
+type Opened = (Result<ArtPack, OpenError>, f64);
+
+/// The art packs an application named, opened as one the first time they are wanted, on a thread
+/// of their own ([`Self::want`]), and handed over once ([`Self::take`]): a pack that is not drawn
+/// is never opened.
+#[derive(Debug, Default)]
+pub struct PackOpening {
+    paths: Vec<PathBuf>,
+    /// Whether any of them reads as a pack: its manifest, and a packed file's contents.
+    named: bool,
+    state: Opening,
+}
+
+/// How far the packs are opened.
+#[derive(Debug, Default)]
+enum Opening {
+    #[default]
+    Unasked,
+    Started(std::sync::mpsc::Receiver<Opened>),
+    Taken,
+}
+
+impl PackOpening {
+    /// The packs at `paths`, bottom first ([`ArtPack::open_stack`]), not yet opened; each one's
+    /// manifest, and a packed file's contents, read to say whether it is a pack.
+    #[must_use]
+    pub fn new(paths: &[PathBuf]) -> Self {
+        let named = paths.iter().any(|p| ArtPack::manifest_at(p).is_ok());
+        Self {
+            paths: paths.to_vec(),
+            named,
+            state: Opening::Unasked,
+        }
+    }
+
+    /// Whether a pack was named that reads as one, and will be drawn when it is wanted.
+    #[must_use]
+    pub fn named(&self) -> bool {
+        self.named
+    }
+
+    /// Whether the packs are being opened.
+    #[must_use]
+    pub fn opening(&self) -> bool {
+        matches!(self.state, Opening::Started(_))
+    }
+
+    /// Open the packs on a thread of their own, the first time they are wanted; after that,
+    /// nothing. Where no thread can be started, they are opened here.
+    pub fn want(&mut self) {
+        if !matches!(self.state, Opening::Unasked) || self.paths.is_empty() {
+            return;
+        }
+        let (send, opened) = std::sync::mpsc::channel::<Opened>();
+        let paths = self.paths.clone();
+        let open = move || {
+            let started = web_time::Instant::now();
+            let pack = ArtPack::open_stack(&paths);
+            let _ = send.send((pack, started.elapsed().as_secs_f64()));
+        };
+        let open = std::sync::Arc::new(std::sync::Mutex::new(Some(open)));
+        let on_thread = std::sync::Arc::clone(&open);
+        let spawned = crate::workers::spawn("art pack", move || {
+            if let Some(open) = on_thread.lock().ok().and_then(|mut o| o.take()) {
+                open();
+            }
+        });
+        if spawned.is_err() {
+            if let Some(open) = open.lock().ok().and_then(|mut o| o.take()) {
+                open();
+            }
+        }
+        self.state = Opening::Started(opened);
+    }
+
+    /// The packs opened as one, waited for: for a test. The wait guards only against a hang.
+    #[cfg(test)]
+    fn wait(&mut self) -> Option<Opened> {
+        let Opening::Started(opened) = &self.state else {
+            return None;
+        };
+        let got = opened
+            .recv_timeout(std::time::Duration::from_secs(300))
+            .ok();
+        self.state = Opening::Taken;
+        got
+    }
+
+    /// The packs opened as one, and how long that took in seconds, once they are: handed over
+    /// once, or why they would not open.
+    pub fn take(&mut self) -> Option<Opened> {
+        let Opening::Started(opened) = &self.state else {
+            return None;
+        };
+        let got = match opened.try_recv() {
+            Ok(got) => got,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                (Err("the art pack's thread ended".to_owned()), 0.0)
+            }
+        };
+        self.state = Opening::Taken;
+        Some(got)
     }
 }
 
@@ -1830,10 +2114,13 @@ file = "rock/missing.gltf"
             tree.lods[1].primitives[0].material.base_color_image,
             Some(0)
         );
-        assert!(pack.images[0].srgb);
+        assert!(pack.images[0].im().srgb);
         // One texel: stretched to a whole block and compressed.
-        assert_eq!(pack.images[0].format, Some(images::BlockFormat::Bc7));
-        assert_eq!((pack.images[0].width, pack.images[0].height), (4, 4));
+        assert_eq!(pack.images[0].im().format, Some(images::BlockFormat::Bc7));
+        assert_eq!(
+            (pack.images[0].im().width, pack.images[0].im().height),
+            (4, 4)
+        );
         assert_eq!(pack.triangles(), 2);
         // The triangle stands three metres high, upright.
         let (centre, radius) = tree.bounds;
@@ -1903,9 +2190,9 @@ license = "CC0-1.0"
         .expect("the pack opens");
         assert_eq!(pack.materials.len(), 1, "{:?}", pack.problems);
         let wall = &pack.materials[0];
-        assert_eq!((wall.albedo.width, wall.albedo.height), (16, 16));
-        assert_eq!((wall.normal.width, wall.normal.height), (4, 4));
-        assert_eq!((wall.surface.width, wall.surface.height), (4, 4));
+        assert_eq!((wall.albedo.im().width, wall.albedo.im().height), (16, 16));
+        assert_eq!((wall.normal.im().width, wall.normal.im().height), (4, 4));
+        assert_eq!((wall.surface.im().width, wall.surface.im().height), (4, 4));
     }
 
     #[test]
@@ -1977,13 +2264,13 @@ license = "CC0-1.0"
         assert_eq!(pack.material_of(DataId(0x0500_1CB4)), None);
         let wall = &pack.materials[0];
         // Read as stored, as the retail picture is, and compressed in blocks.
-        assert!(!wall.albedo.srgb);
-        assert_eq!(wall.albedo.format, Some(images::BlockFormat::Bc7));
+        assert!(!wall.albedo.im().srgb);
+        assert_eq!(wall.albedo.im().format, Some(images::BlockFormat::Bc7));
         let texels = dereth_render::block_codec::decode(
             images::BlockFormat::Bc7,
             8,
             8,
-            &wall.albedo.levels[0],
+            &wall.albedo.im().levels[0],
         );
         // The cut-away half keeps its alpha, the rest its color.
         for y in 0..8 {
@@ -2002,17 +2289,17 @@ license = "CC0-1.0"
             images::BlockFormat::Bc5,
             8,
             8,
-            &wall.normal.levels[0],
+            &wall.normal.im().levels[0],
         );
         let x = f32::from(normal[0]) / 255.0 * 2.0 - 1.0;
         assert!((x - 0.5).abs() < 0.04, "{x}");
         // The roughness and occlusion at half the size; occlusion none where it names none.
-        assert_eq!((wall.surface.width, wall.surface.height), (4, 4));
+        assert_eq!((wall.surface.im().width, wall.surface.im().height), (4, 4));
         let surface = dereth_render::block_codec::decode(
             images::BlockFormat::Bc5,
             4,
             4,
-            &wall.surface.levels[0],
+            &wall.surface.im().levels[0],
         );
         assert!(
             surface[0].abs_diff(50) <= 3 && surface[1] > 250,
@@ -2020,7 +2307,7 @@ license = "CC0-1.0"
             &surface[..4]
         );
         let floor = &pack.materials[1];
-        assert_eq!((floor.albedo.width, floor.albedo.height), (8, 8));
+        assert_eq!((floor.albedo.im().width, floor.albedo.im().height), (8, 8));
     }
 
     #[test]
@@ -2089,18 +2376,21 @@ license = "CC0-1.0"
         );
         // Two texels a side are not whole blocks: the pictures stay four bytes a texel.
         let grass = pack.ground(Ground::Type(9)).expect("type 9");
-        assert_eq!(&grass.albedo.levels[0][..4], &[200, 100, 50, 90]);
-        assert_eq!(&grass.normal.levels[0][..4], &[140, 120, 0, 255]);
+        assert_eq!(&grass.albedo.im().levels[0][..4], &[200, 100, 50, 90]);
+        assert_eq!(&grass.normal.im().levels[0][..4], &[140, 120, 0, 255]);
         // The roughness and occlusion at half the size: one texel.
-        assert_eq!((grass.surface.width, grass.surface.height), (1, 1));
-        assert_eq!(&grass.surface.levels[0][..4], &[230, 255, 0, 255]);
-        assert!(grass.albedo.srgb && !grass.normal.srgb && !grass.surface.srgb);
-        assert_eq!(grass.albedo.format, None);
+        assert_eq!(
+            (grass.surface.im().width, grass.surface.im().height),
+            (1, 1)
+        );
+        assert_eq!(&grass.surface.im().levels[0][..4], &[230, 255, 0, 255]);
+        assert!(grass.albedo.im().srgb && !grass.normal.im().srgb && !grass.surface.im().srgb);
+        assert_eq!(grass.albedo.im().format, None);
         let road = pack.ground(Ground::Road).expect("the road");
-        assert_eq!((road.albedo.width, road.albedo.height), (2, 2));
-        assert_eq!(&road.albedo.levels[0][..4], &[10, 20, 30, 128]);
-        assert_eq!(&road.normal.levels[0][..4], &[128, 128, 0, 255]);
-        assert_eq!(&road.surface.levels[0][..4], &[60, 255, 0, 255]);
+        assert_eq!((road.albedo.im().width, road.albedo.im().height), (2, 2));
+        assert_eq!(&road.albedo.im().levels[0][..4], &[10, 20, 30, 128]);
+        assert_eq!(&road.normal.im().levels[0][..4], &[128, 128, 0, 255]);
+        assert_eq!(&road.surface.im().levels[0][..4], &[60, 255, 0, 255]);
         assert!(pack.ground(Ground::Type(3)).is_none());
     }
 
@@ -2145,15 +2435,15 @@ license = "CC0-1.0"
         })
         .expect("the pack opens");
         let g = pack.ground(Ground::Type(1)).expect("type 1");
-        assert_eq!(g.albedo.format, Some(BlockFormat::Bc7));
-        assert_eq!(g.normal.format, Some(BlockFormat::Bc5));
-        assert_eq!(g.surface.format, Some(BlockFormat::Bc5));
-        assert_eq!((g.surface.width, g.albedo.width), (4, 8));
+        assert_eq!(g.albedo.im().format, Some(BlockFormat::Bc7));
+        assert_eq!(g.normal.im().format, Some(BlockFormat::Bc5));
+        assert_eq!(g.surface.im().format, Some(BlockFormat::Bc5));
+        assert_eq!((g.surface.im().width, g.albedo.im().width), (4, 8));
         // A quarter of four bytes a texel: two by two blocks of sixteen bytes; the half-size
         // surface one block; every level down to one texel, a block each.
-        assert_eq!(g.albedo.levels[0].len(), 4 * 16);
-        assert_eq!(g.albedo.levels.len(), 4);
-        assert_eq!(g.surface.levels[0].len(), 16);
+        assert_eq!(g.albedo.im().levels[0].len(), 4 * 16);
+        assert_eq!(g.albedo.im().levels.len(), 4);
+        assert_eq!(g.surface.im().levels[0].len(), 16);
         let decode = |i: &Image| {
             dereth_render::block_codec::decode(
                 i.format.expect("blocks"),
@@ -2174,11 +2464,11 @@ license = "CC0-1.0"
             .zip(height.chunks(4))
             .flat_map(|(c, h)| [c[0], c[1], c[2], h[0]])
             .collect();
-        assert!(close(&decode(&g.albedo), &want, &[0, 1, 2, 3]));
+        assert!(close(&decode(&g.albedo.im()), &want, &[0, 1, 2, 3]));
         let normal = ramp([110, 150, 255]);
-        assert!(close(&decode(&g.normal), &normal, &[0, 1]));
+        assert!(close(&decode(&g.normal.im()), &normal, &[0, 1]));
         // The roughness in red, nothing of the occlusion named: whole in green.
-        let surface = decode(&g.surface);
+        let surface = decode(&g.surface.im());
         assert!(surface.chunks(4).all(|t| t[1] >= 254));
     }
 
@@ -2235,9 +2525,11 @@ license = "CC0-1.0"
         let one = images::with_levels(4, 4, vec![9; 64], true, None);
         pack.grounds.push(PackGround {
             grounds: vec![Ground::Type(1), Ground::Road],
-            albedo: one.clone(),
-            normal: one.clone(),
-            surface: one,
+            albedo: Picture::held(one.clone()),
+            normal: Picture::held(one.clone()),
+            surface: Picture::held(one),
+            side: 4,
+            color: [0.0; 4],
             size: 4.0,
             normal_scale: 1.0,
             detail: None,
@@ -2333,6 +2625,66 @@ license = "CC0-1.0"
     }
 
     const CREDIT: &str = "author = \"a\"\ntool = \"t\"\nlicense = \"CC0-1.0\"\n";
+    #[test]
+    fn a_named_pack_is_read_only_for_its_manifest_until_it_is_wanted_then_opened_once() {
+        let dir = folder("wanted");
+        write_pack(&dir, MANIFEST, &files().into_iter().collect::<Vec<_>>());
+        let mut opening = PackOpening::new(std::slice::from_ref(&dir));
+        assert!(opening.named(), "its manifest reads");
+        // Not wanted (the remaster off): nothing opened, however often it is looked at.
+        for _ in 0..3 {
+            assert!(opening.take().is_none());
+        }
+        assert!(!opening.opening());
+        opening.want();
+        assert!(opening.opening());
+        let (pack, seconds) = opening.wait().expect("it opens");
+        let pack = pack.expect("the pack");
+        assert_eq!(pack.name, "Test");
+        assert!(seconds >= 0.0);
+        // Wanted again: not opened again.
+        opening.want();
+        assert!(!opening.opening() && opening.take().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+        // Where no pack is, none is named, and wanting it opens nothing.
+        let mut none = PackOpening::new(&[dir.join("nowhere")]);
+        assert!(!none.named());
+        assert!(!PackOpening::new(&[]).named());
+        none.want();
+        assert!(matches!(none.wait(), Some((Err(_), _))));
+    }
+
+    #[test]
+    fn a_folder_packs_pictures_are_made_again_from_its_files_each_time_they_are_asked_for() {
+        let dir = folder("pictures");
+        let files = files();
+        write_pack(
+            &dir,
+            MANIFEST,
+            &files.clone().into_iter().collect::<Vec<_>>(),
+        );
+        let pack = ArtPack::open_dir(&dir).expect("the folder opens");
+        let held = ArtPack::open(MANIFEST, &mut |p| {
+            files.get(p).cloned().ok_or_else(|| format!("{p}: missing"))
+        })
+        .expect("opens");
+        assert!(held.images.iter().all(Picture::is_held));
+        assert!(pack.images.iter().all(|p| !p.is_held()), "none held");
+        assert_eq!(pack.images, held.images, "made as the files make them");
+        // The file changed: the picture asked for again is made from it as it is now.
+        let mut green = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut green, 1, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().expect("header");
+            w.write_image_data(&[20, 200, 50, 255]).expect("data");
+        }
+        std::fs::write(dir.join("tree/bark.png"), green).expect("the file");
+        let again = pack.images[0].image().expect("made again");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(again, held.images[0].im());
+    }
 
     #[test]
     fn a_later_pack_in_a_stack_takes_what_it_claims_out_of_the_packs_below_it() {

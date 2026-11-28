@@ -8,10 +8,11 @@
 //!   its part's color factor;
 //! - a part's material becomes a surface: its base color picture, its cut, both its faces where
 //!   it is foliage or two-sided, drawn under its vertices' colors;
-//! - a picture becomes a texture. A cut-out picture is made again from its file when the pack it
-//!   came from is a folder, its cut-away texels filled from its edge first
-//!   ([`dereth_remaster::assets::pack::fill_cut_away`]), on a thread of its own from when the pack
-//!   is given, and kept; any other picture is taken as the pack made it.
+//! - a picture becomes a texture, read from the pack when it is asked for and held by no one here
+//!   once it is handed over. A cut-out picture is made again from its file when the pack it came
+//!   from is a folder, its cut-away texels filled from its edge first
+//!   ([`dereth_remaster::assets::pack::fill_cut_away`]); any other picture is taken as the pack
+//!   made it.
 //!
 //! A retail surface whose picture the pack draws a material for takes the material's picture,
 //! while the materials' switch is on.
@@ -25,7 +26,7 @@
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 use crate::art_pack::images::{self, BlockFormat};
 use crate::art_pack::{ArtPack, Image};
@@ -81,19 +82,98 @@ fn picture_key(picture: u32) -> TextureKey {
 /// Where the remaster reads the pack's far pictures from: each far model's own level of pictures
 /// (its color and normal pictures, by their place in the pack), in the far models' order; `None`
 /// for a tree whose pictures are made on the device from its nearest level.
+///
+/// Made `ahead`, a model's pictures are read on a thread of their own when they are first asked
+/// for, and handed over once they are ready; otherwise they are read when asked for.
 #[derive(Debug)]
 struct PackFarPictures {
     pack: Arc<ArtPack>,
     images: Vec<Option<[u32; 2]>>,
+    ahead: bool,
+    /// The thread's jobs, once it is started: it ends once they are let go, with this.
+    jobs: Mutex<FarJobs>,
+    /// Each model asked for of the thread: being read (`None`), or read (`None` within where its
+    /// pictures will not read).
+    asked: Arc<Mutex<HashMap<usize, FarRead>>>,
+}
+
+/// A far model's pictures, being read or read (`None` where they will not read).
+type FarRead = Option<Option<[TextureData; 2]>>;
+
+/// A far model and its two pictures' places in the pack.
+type FarJob = (usize, [u32; 2]);
+
+/// The far pictures' thread: whether it has been started, and its jobs, where it was.
+#[derive(Debug, Default)]
+struct FarJobs {
+    tried: bool,
+    send: Option<mpsc::Sender<FarJob>>,
+}
+
+/// The far pictures `base` and `normal` of `pack`, as textures.
+fn far_pictures(pack: &ArtPack, [base, normal]: [u32; 2]) -> Option<[TextureData; 2]> {
+    let read = |k: u32| texture_of(&pack.images.get(k as usize)?.image().ok()?);
+    Some([read(base)?, read(normal)?])
+}
+
+impl PackFarPictures {
+    /// The thread that reads the pictures asked for ahead; `None` where it cannot be started.
+    fn start(&self) -> Option<mpsc::Sender<FarJob>> {
+        let (send, jobs) = mpsc::channel::<FarJob>();
+        let (pack, asked) = (Arc::clone(&self.pack), Arc::clone(&self.asked));
+        crate::workers::spawn("remaster far pack pictures", move || {
+            for (model, pictures) in jobs {
+                let read = far_pictures(&pack, pictures);
+                if let Ok(mut a) = asked.lock() {
+                    a.insert(model, Some(read));
+                }
+            }
+        })
+        .ok()?;
+        Some(send)
+    }
 }
 
 impl dereth_remaster::scene::FarPictures for PackFarPictures {
     fn pictures(&self, model: usize) -> Option<[TextureData; 2]> {
-        let [base, normal] = (*self.images.get(model)?)?;
-        Some([
-            texture_of(self.pack.images.get(base as usize)?)?,
-            texture_of(self.pack.images.get(normal as usize)?)?,
-        ])
+        let pictures = (*self.images.get(model)?)?;
+        if !self.ahead {
+            return far_pictures(&self.pack, pictures);
+        }
+        {
+            let mut asked = self.asked.lock().ok()?;
+            match asked.remove(&model) {
+                // Read: handed over, and read again if asked for again.
+                Some(Some(Some(read))) => return Some(read),
+                // Still being read, or will not read: asked for again on a later frame.
+                Some(waiting) => {
+                    asked.insert(model, waiting);
+                    return None;
+                }
+                None => {}
+            }
+        }
+        let mut jobs = self.jobs.lock().ok()?;
+        if !jobs.tried {
+            jobs.tried = true;
+            jobs.send = self.start();
+        }
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.insert(model, None);
+        }
+        let sent = jobs
+            .send
+            .as_ref()
+            .is_some_and(|send| send.send((model, pictures)).is_ok());
+        if sent {
+            return None;
+        }
+        jobs.send = None;
+        drop(jobs);
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.remove(&model);
+        }
+        far_pictures(&self.pack, pictures)
     }
 }
 
@@ -135,9 +215,6 @@ pub(crate) struct PackAssets {
     by_texture: HashMap<u32, u32>,
     /// Each model's levels drawn into the view, by their place among its levels.
     view_levels: Vec<Vec<usize>>,
-    /// The cut-out pictures made again, by their place in the pack: made on a thread of their own
-    /// from when the pack is given, and here whenever an entry needs one first.
-    filled: Arc<Mutex<HashMap<u32, Arc<Image>>>>,
     /// Each body's place in the pack and the palettes it is drawn for, by the setup it is drawn
     /// for, in the pack's order.
     skin_by_setup: HashMap<u32, Vec<(Vec<u32>, u32)>>,
@@ -156,17 +233,13 @@ pub(crate) struct PackAssets {
 
 /// Each of `grounds`' detail pictures as the place of the first ground drawn with the same one.
 fn detail_slots(grounds: &[crate::art_pack::PackGround]) -> Vec<Option<u32>> {
-    let same = |a: &Image, b: &Image| match (a.levels.first(), b.levels.first()) {
-        (Some(x), Some(y)) => Arc::ptr_eq(x, y) || a == b,
-        _ => a == b,
-    };
     grounds
         .iter()
         .map(|g| {
             let d = g.detail.as_ref()?;
             let first = grounds
                 .iter()
-                .position(|o| o.detail.as_ref().is_some_and(|od| same(od, d)))?;
+                .position(|o| o.detail.as_ref().is_some_and(|od| od.same(d)))?;
             u32::try_from(first).ok()
         })
         .collect()
@@ -206,42 +279,7 @@ impl PackAssets {
                     .collect()
             })
             .collect();
-        let filled = Arc::new(Mutex::new(HashMap::new()));
         let detail_slots = detail_slots(&pack.grounds);
-        if folder.is_some() || pack.image_sources.iter().any(|s| s.folder.is_some()) {
-            let folder = folder.clone();
-            // Every cut-out picture made again ahead of the frames that will want it.
-            let (pack, filled) = (Arc::clone(&pack), Arc::clone(&filled));
-            let made = std::thread::Builder::new()
-                .name("remaster pack pictures".to_owned())
-                .spawn(move || {
-                    for (k, s) in (0u32..).zip(&pack.image_sources) {
-                        if s.cutoff.is_none() || s.views {
-                            continue;
-                        }
-                        let have = filled.lock().map_or(
-                            true,
-                            |f: std::sync::MutexGuard<'_, HashMap<u32, Arc<Image>>>| {
-                                f.contains_key(&k)
-                            },
-                        );
-                        if have {
-                            continue;
-                        }
-                        let Some(folder) = s.folder.as_ref().or(folder.as_ref()) else {
-                            continue;
-                        };
-                        if let Ok(image) = Self::filled(folder, &s.path, s.srgb, s.cutoff) {
-                            if let Ok(mut f) = filled.lock() {
-                                f.entry(k).or_insert_with(|| Arc::new(image));
-                            }
-                        }
-                    }
-                });
-            if let Err(e) = made {
-                tracing::warn!(target: "dereth::remaster", "the pack's pictures are made as they are wanted: {e}");
-            }
-        }
         let mut skin_by_setup: HashMap<u32, Vec<(Vec<u32>, u32)>> = HashMap::new();
         for (k, i) in pack.skins.iter().zip(0u32..) {
             skin_by_setup
@@ -255,7 +293,6 @@ impl PackAssets {
             by_id,
             by_texture,
             view_levels,
-            filled,
             skin_by_setup,
             skin_models: Mutex::new(HashMap::new()),
             skin_tops: Mutex::new(HashMap::new()),
@@ -340,9 +377,10 @@ impl PackAssets {
     }
 
     /// The pack's far pictures: of each model, the last level of pictures with a quad to draw and
-    /// both its pictures; and of each tree with no level of pictures, its nearest level drawn into
-    /// the view, whose pictures are made on the device as retail's own trees' are.
-    pub(crate) fn far_pack(&self) -> dereth_remaster::scene::FarPack {
+    /// both its pictures, read on a thread of their own when they are made `ahead`; and of each
+    /// tree with no level of pictures, its nearest level drawn into the view, whose pictures are
+    /// made on the device as retail's own trees' are.
+    pub(crate) fn far_pack(&self, ahead: bool) -> dereth_remaster::scene::FarPack {
         let mut models = Vec::new();
         let mut images = Vec::new();
         for (index, m) in (0u32..).zip(&self.pack.models) {
@@ -404,6 +442,9 @@ impl PackAssets {
             pictures: Arc::new(PackFarPictures {
                 pack: Arc::clone(&self.pack),
                 images,
+                ahead,
+                jobs: Mutex::new(FarJobs::default()),
+                asked: Arc::new(Mutex::new(HashMap::new())),
             }),
         }
     }
@@ -763,15 +804,7 @@ impl PackAssets {
     /// The mean color of the pack's tile for the retail ground `ground` (a terrain type), in
     /// display values, when the pack lays that ground: its smallest level.
     pub(crate) fn ground_color(&self, ground: u32) -> Option<[f32; 4]> {
-        let g = &self.pack.grounds[self.ground_of(ground)?];
-        let k = g.albedo.levels.len().checked_sub(1)?;
-        let level = g.albedo.levels.get(k)?;
-        let texel: Vec<u8> = match g.albedo.format {
-            Some(f) => dereth_render::block_codec::decode(f, 1, 1, level),
-            None => level.as_ref().clone(),
-        };
-        let c = |i: usize| f32::from(*texel.get(i).unwrap_or(&128)) / 255.0;
-        Some([c(0), c(1), c(2), 1.0])
+        Some(self.pack.grounds[self.ground_of(ground)?].color)
     }
 
     /// The normal and surface pictures of the pack's tile for the retail ground `ground`, laid
@@ -934,63 +967,63 @@ impl PackAssets {
         }
     }
 
-    /// The texture a pack picture id names.
+    /// The texture a pack picture id names, read from the pack now.
     pub(crate) fn texture(&self, id: u32) -> Option<TextureData> {
         let k = of_pack_picture(id)?;
+        let read = |p: &crate::art_pack::Picture| match p.image() {
+            Ok(image) => Some(image),
+            Err(e) => {
+                tracing::warn!(target: "dereth::remaster", "an art pack picture is not drawn: {e}");
+                None
+            }
+        };
         if k >= MATERIAL_SURFACES {
             let m = self.pack.materials.get((k - MATERIAL_SURFACES) as usize)?;
-            return texture_of(&orm_of_surface(&m.surface));
+            return texture_of(&orm_of_surface(&read(&m.surface)?));
         }
         if k >= MATERIAL_NORMALS {
             let m = self.pack.materials.get((k - MATERIAL_NORMALS) as usize)?;
-            return texture_of(&m.normal);
+            return texture_of(&read(&m.normal)?);
         }
         if k >= GROUND_DETAILS {
             let g = self.pack.grounds.get((k - GROUND_DETAILS) as usize)?;
-            return texture_of(g.detail.as_ref()?);
+            return texture_of(&read(g.detail.as_ref()?)?);
         }
         if k >= GROUND_SURFACES {
             let g = self.pack.grounds.get((k - GROUND_SURFACES) as usize)?;
-            return texture_of(&orm_of_surface(&g.surface));
+            return texture_of(&orm_of_surface(&read(&g.surface)?));
         }
         if k >= GROUND_NORMALS {
             let g = self.pack.grounds.get((k - GROUND_NORMALS) as usize)?;
-            return texture_of(&g.normal);
+            return texture_of(&read(&g.normal)?);
         }
         if k >= GROUND_PICTURES {
             let g = self.pack.grounds.get((k - GROUND_PICTURES) as usize)?;
-            return texture_of(&g.albedo);
+            return texture_of(&read(&g.albedo)?);
         }
         if k >= MATERIAL_PICTURES {
             let m = self.pack.materials.get((k - MATERIAL_PICTURES) as usize)?;
-            return texture_of(&m.albedo);
+            return texture_of(&read(&m.albedo)?);
         }
         let made = self.pack.images.get(k as usize)?;
         let source = self.pack.image_sources.get(k as usize);
         let folder = source.and_then(|s| s.folder.as_ref().or(self.folder.as_ref()));
-        match (source, folder) {
+        let image = match (source, folder) {
+            // A cut-out picture made again from its file, its cut-away texels filled first.
             (Some(s), Some(folder)) if s.cutoff.is_some() && !s.views => {
-                // A cut-out picture made again from its file, its cut-away texels filled first:
-                // as the thread made it, or here when it has not yet.
-                let ready = self.filled.lock().ok().and_then(|f| f.get(&k).cloned());
-                if let Some(image) = ready {
-                    return texture_of(&image);
-                }
-                match Self::filled(folder, &s.path, s.srgb, s.cutoff) {
-                    Ok(image) => {
-                        let image = Arc::new(image);
-                        if let Ok(mut f) = self.filled.lock() {
-                            f.insert(k, Arc::clone(&image));
-                        }
-                        texture_of(&image)
-                    }
-                    Err(e) => {
-                        tracing::warn!(target: "dereth::remaster", "{e}; drawn as the pack made it");
-                        texture_of(made)
-                    }
-                }
+                Self::filled(folder, &s.path, s.srgb, s.cutoff).or_else(|e| {
+                    tracing::warn!(target: "dereth::remaster", "{e}; drawn as the pack made it");
+                    made.image()
+                })
             }
-            _ => texture_of(made),
+            _ => made.image(),
+        };
+        match image {
+            Ok(image) => texture_of(&image),
+            Err(e) => {
+                tracing::warn!(target: "dereth::remaster", "an art pack picture is not drawn: {e}");
+                None
+            }
         }
     }
 
@@ -1218,6 +1251,22 @@ impl SceneDraw {
             .filter(|_| view.packs.any())
             .and_then(|p| p.lighting());
         view.looks.set(Layer::ArtPack, lighting);
+    }
+
+    /// The art pack the application opened once the remaster was on: drawn from now, as its
+    /// switches say, the remaster started again to draw it while it is on.
+    pub fn offer_remaster_pack(&mut self, pack: Arc<ArtPack>, gpu: &mut Gpu) {
+        self.set_remaster_pack(Some(pack), None);
+        let view = self.remaster_view.get_mut();
+        let (drawn, store) = (view.packs.any(), view.store.clone());
+        if let (true, true, Some(store)) = (drawn, self.remaster_on(), store) {
+            let restart = self
+                .set_remaster(false, &store, gpu)
+                .and_then(|()| self.set_remaster(true, &store, gpu));
+            if let Err(e) = restart {
+                tracing::warn!(target: "dereth::remaster", "the remaster did not start again: {e:?}");
+            }
+        }
     }
 
     /// What of the art pack the remaster draws. A change remakes the remaster's scene, so every
@@ -1528,13 +1577,13 @@ mod tests {
             skins: Vec::new(),
             keep: std::collections::BTreeSet::new(),
             keep_launchers: false,
-            images: vec![Image {
+            images: vec![crate::art_pack::Picture::held(Image {
                 width: 4,
                 height: 4,
                 srgb: true,
                 levels: vec![Arc::new(rgba)],
                 format: None,
-            }],
+            })],
             image_sources: Vec::new(),
             grounds: Vec::new(),
             materials: Vec::new(),
@@ -1550,7 +1599,7 @@ mod tests {
     #[test]
     fn a_pack_tree_with_no_pictures_of_its_own_is_drawn_far_off_from_its_nearest_level() {
         let assets = PackAssets::new(Arc::new(pack_of_a_tree_and_a_rock()), None);
-        let far = assets.far_pack();
+        let far = assets.far_pack(false);
         assert_eq!(far.models.len(), 1, "the tree alone");
         let m = &far.models[0];
         assert_eq!(m.id, 0x0200_0258);
@@ -1569,6 +1618,41 @@ mod tests {
             assets.pack().models.len(),
             2,
             "the pack itself is as it was"
+        );
+    }
+
+    /// Made ahead, a far model's pictures are read on a thread of their own: asked for, they are
+    /// not ready at once, then handed over once, and asked for again they are read again. Not
+    /// made ahead, they are read when asked for.
+    #[test]
+    fn a_far_models_pictures_made_ahead_are_read_on_a_thread_and_handed_over_once() {
+        let pack = Arc::new(pack_of_a_tree_and_a_rock());
+        let far = |ahead| PackFarPictures {
+            pack: Arc::clone(&pack),
+            images: vec![Some([0, 0]), None],
+            ahead,
+            jobs: Mutex::new(FarJobs::default()),
+            asked: Arc::new(Mutex::new(HashMap::new())),
+        };
+        use dereth_remaster::scene::FarPictures as _;
+        let now = far(false);
+        assert!(now.pictures(0).is_some(), "read when asked for");
+        assert!(now.pictures(1).is_none(), "a model with none");
+        let ahead = far(true);
+        assert!(ahead.pictures(0).is_none(), "not ready at once");
+        // The guard only stops a hang; the pictures come when the thread has read them.
+        let started = std::time::Instant::now();
+        let got = loop {
+            if let Some(got) = ahead.pictures(0) {
+                break got;
+            }
+            assert!(started.elapsed().as_secs() < 300, "the pictures never came");
+            std::thread::yield_now();
+        };
+        assert_eq!(got[0].levels, now.pictures(0).expect("read")[0].levels);
+        assert!(
+            ahead.pictures(0).is_none(),
+            "handed over once, then read again"
         );
     }
 
@@ -1774,6 +1858,74 @@ detail_strength = 0
             assert!((got * 255.0 - want).abs() < 3.0, "{c:?}");
         }
         assert_eq!(p.ground_color(3), None, "a ground the pack does not lay");
+    }
+
+    /// A packed pack's pictures are read from its file each time the remaster asks for one, as
+    /// its folder made them, and the pack holds none of them: a scene made again (the remaster
+    /// started again, a switch changed) reads them again. A ground's color far off is known
+    /// without reading its pictures.
+    #[test]
+    fn a_packed_packs_pictures_are_read_from_its_file_each_time_the_remaster_asks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Debug)]
+        struct Counted(Vec<u8>, Arc<AtomicUsize>);
+        impl dereth_dat::DatStorage for Counted {
+            fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.read_exact_at(offset, buf)
+            }
+        }
+        let png = |rgba: &[u8]| {
+            let mut bytes = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut bytes, 8, 8);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                let mut w = enc.write_header().expect("header");
+                w.write_image_data(rgba).expect("data");
+            }
+            bytes
+        };
+        let manifest = "[pack]\nname = \"Grounds\"\nformat = 1\n[[terrain]]\nground = 1\n\
+                        base_color = \"g/red.png\"\nsize = 4\ndetail = \"g/grain.png\"\n\
+                        author = \"a\"\ntool = \"t\"\nlicense = \"CC0-1.0\"\n";
+        let red = png(&[200, 40, 20, 255].repeat(64));
+        let grain = png(&[128, 128, 128, 255].repeat(64));
+        let packed = crate::art_pack::packed::pack(manifest, &mut |p: &str| match p {
+            "g/red.png" => Ok(red.clone()),
+            "g/grain.png" => Ok(grain.clone()),
+            _ => Err(format!("{p}: missing")),
+        })
+        .expect("the pack packs");
+        let reads = Arc::new(AtomicUsize::new(0));
+        let storage = Counted(packed.bytes.clone(), Arc::clone(&reads));
+        let file = crate::art_pack::packed::PackedFile::from_storage("t.dat", Box::new(storage))
+            .expect("the file opens");
+        let opened = ArtPack::from_packed(&Arc::new(file)).expect("the pack opens");
+        let held = PackAssets::new(Arc::new(packed.pack), None);
+        let p = PackAssets::new(Arc::new(opened), None);
+        assert_eq!(p.ground_color(1), held.ground_color(1));
+        let cell = dereth_terrain::consts::CELL_SIZE;
+        let Some(TextureKey::Dat { picture, .. }) = p.ground_maps(1, cell).and_then(|m| m.detail)
+        else {
+            panic!("the ground's detail picture");
+        };
+        let before = reads.load(Ordering::SeqCst);
+        let first = p.texture(picture).expect("read");
+        let between = reads.load(Ordering::SeqCst);
+        assert!(between > before, "read when asked for");
+        let second = p.texture(picture).expect("read again");
+        assert!(
+            reads.load(Ordering::SeqCst) > between,
+            "read again when asked again"
+        );
+        let want = held.texture(picture).expect("as the folder made it");
+        for t in [&first, &second] {
+            assert_eq!(
+                (t.width, t.height, t.format, &t.levels),
+                (want.width, want.height, want.format, &want.levels)
+            );
+        }
     }
 
     /// The presentation's pebbles lie on every ground but those whose pack material keeps them

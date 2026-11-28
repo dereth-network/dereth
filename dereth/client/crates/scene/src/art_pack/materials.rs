@@ -11,6 +11,7 @@ use dereth_assets::art_pack::{Credit, ManifestMaterial};
 use dereth_primitives::DataId;
 
 use super::images::{self, BlockFormat, Image};
+use super::pictures::Picture;
 
 /// One material drawn in place of retail pictures, its pictures packed for drawing.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,14 +19,14 @@ pub struct TextureMaterial {
     /// The retail pictures (texture records) it is drawn in place of.
     pub textures: Vec<DataId>,
     /// The base color with the retail picture's alpha, read as stored (see the module).
-    pub albedo: Image,
+    pub albedo: Picture,
     /// The normal's parts along the picture's width and up it (-1..1 as 0..1), in red and green,
     /// bent by the material's normal scale; the base color's size, or one block for a material
     /// with only a base color.
-    pub normal: Image,
+    pub normal: Picture,
     /// The roughness and the ambient occlusion, in red and green, half the base color's size, or
     /// one block for a material with only a base color.
-    pub surface: Image,
+    pub surface: Picture,
     /// Who made it, with what, and under which license.
     pub credit: Credit,
 }
@@ -68,8 +69,8 @@ fn bent(v: u8, scale: f32) -> f32 {
 }
 
 /// The material `entry` drawn with `pictures`: its base color, normal and surface, as
-/// [`material`] makes them.
-pub(super) fn with_pictures(entry: &ManifestMaterial, pictures: [Image; 3]) -> TextureMaterial {
+/// [`made`] makes them.
+pub(super) fn with_pictures(entry: &ManifestMaterial, pictures: [Picture; 3]) -> TextureMaterial {
     let [albedo, normal, surface] = pictures;
     TextureMaterial {
         textures: entry.textures.clone(),
@@ -80,12 +81,10 @@ pub(super) fn with_pictures(entry: &ManifestMaterial, pictures: [Image; 3]) -> T
     }
 }
 
-/// The material `entry` from its `files`: every picture brought to the base color's size, made
-/// whole blocks of four, with its levels, and compressed.
-pub(super) fn material(
-    entry: &ManifestMaterial,
-    files: &MaterialFiles,
-) -> Result<TextureMaterial, String> {
+/// The pictures of the material `entry` from its `files`, its base color, normal and surface:
+/// every picture brought to the base color's size, made whole blocks of four, with its levels,
+/// and compressed.
+pub(super) fn made(entry: &ManifestMaterial, files: &MaterialFiles) -> Result<[Image; 3], String> {
     let picture = |bytes: &[u8], path: &str| -> Result<(u32, u32, Vec<u8>), String> {
         images::decode_png(bytes).map_err(|e| format!("{path}: {e}"))
     };
@@ -145,18 +144,15 @@ pub(super) fn material(
             BlockFormat::Bc7,
         )
     };
-    Ok(with_pictures(
-        entry,
-        [
-            albedo,
-            images::compressed(
-                images::with_levels(mw, mh, bends, false, None),
-                BlockFormat::Bc5,
-            ),
-            images::compressed(
-                images::with_levels(hw, hh, surface, false, None),
-                BlockFormat::Bc5,
-            ),
-        ],
-    ))
+    Ok([
+        albedo,
+        images::compressed(
+            images::with_levels(mw, mh, bends, false, None),
+            BlockFormat::Bc5,
+        ),
+        images::compressed(
+            images::with_levels(hw, hh, surface, false, None),
+            BlockFormat::Bc5,
+        ),
+    ])
 }

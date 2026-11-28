@@ -104,10 +104,13 @@ mod imp {
         /// look with them.
         object_identity:
             Option<std::sync::Arc<dereth_client_runtime::object_identity::ObjectIdentity>>,
-        /// The art pack the application named ([`Self::offer_art_packs`]), once it is open: every
-        /// world loaded after is baked for it, and the remaster draws it as its switches say.
+        /// The art pack the application named ([`Self::offer_art_packs`]), once it is open: the
+        /// remaster of the world loaded now and of every one after draws it as its switches say.
         #[cfg(feature = "remaster")]
         art_pack: Option<std::sync::Arc<crate::art_pack::ArtPack>>,
+        /// The art packs the application named, opened the first time the remaster is on.
+        #[cfg(feature = "remaster")]
+        art_pack_opening: crate::art_pack::PackOpening,
         /// The marks drawn in the world this frame, after it and against its depth. The front
         /// end replaces them every frame.
         pub world_marks: Vec<crate::marks::WorldMark>,
@@ -205,11 +208,12 @@ mod imp {
             crate::world_scene::remaster_dlss_carried()
         }
 
-        /// Whether an art pack is open, which the remaster's art pack box draws.
+        /// Whether an art pack is open, or named and read as one to be opened when the remaster
+        /// is first on: what the remaster's art pack box draws.
         #[cfg(feature = "remaster")]
         #[must_use]
         pub fn art_pack_open(&self) -> bool {
-            self.art_pack.is_some()
+            self.art_pack.is_some() || self.art_pack_opening.named()
         }
 
         /// How the frame is drawn, for `@report` and `@perfcapture`: the renderer and the
@@ -331,6 +335,8 @@ mod imp {
                 object_identity: None,
                 #[cfg(feature = "remaster")]
                 art_pack: None,
+                #[cfg(feature = "remaster")]
+                art_pack_opening: crate::art_pack::PackOpening::default(),
                 world_marks: Vec::new(),
                 marks_white: None,
                 #[cfg(feature = "remaster")]
@@ -482,7 +488,45 @@ mod imp {
             let (Some(world), Some(ws)) = (self.world.as_mut(), ws) else {
                 return Ok(dereth_client_runtime::frame_events::RenderPrefWork::default());
             };
-            world.update_from_preferences(ws, store, &mut self.gpu)
+            let work = world.update_from_preferences(ws, store, &mut self.gpu);
+            #[cfg(feature = "remaster")]
+            self.poll_art_pack();
+            work
+        }
+
+        /// The art packs the application named: opened, on a thread of their own, the first time
+        /// the remaster is on, and handed to the world once they are, its remaster started again
+        /// to draw them.
+        #[cfg(feature = "remaster")]
+        fn poll_art_pack(&mut self) {
+            let Some(world) = self.world.as_mut() else {
+                return;
+            };
+            if world.remaster_on() {
+                self.art_pack_opening.want();
+            }
+            let Some((opened, seconds)) = self.art_pack_opening.take() else {
+                return;
+            };
+            match opened {
+                Ok(pack) => {
+                    for problem in &pack.problems {
+                        tracing::warn!("art pack {:?}: {problem}", pack.name);
+                    }
+                    tracing::info!(
+                        "art pack {:?}: {} models, {} triangles, {} pictures, opened in {:.2} s",
+                        pack.name,
+                        pack.models.len(),
+                        pack.triangles(),
+                        pack.images.len(),
+                        seconds
+                    );
+                    let pack = std::sync::Arc::new(pack);
+                    self.art_pack = Some(std::sync::Arc::clone(&pack));
+                    world.offer_remaster_pack(pack, &mut self.gpu);
+                }
+                Err(e) => tracing::warn!("the art pack is not drawn: {e}"),
+            }
         }
 
         /// The renderer's half of the smart-box reset on a second login.
@@ -516,39 +560,26 @@ mod imp {
             self.world.as_mut()
         }
 
-        /// Open the art packs at `paths`, each a folder or the file it was packed into, bottom
-        /// first, as one stack for every world loaded from now on: a later pack's models,
-        /// grounds, materials and lighting win over an earlier one's. A pack that will not open
-        /// (a packed file that is damaged among them) is reported and left out, and with none the
-        /// world is drawn without one; a model that will not read is reported and left out.
+        /// The art packs at `paths`, each a folder or the file it was packed into, bottom first,
+        /// as one stack for every world loaded from now on: a later pack's models, grounds,
+        /// materials and lighting win over an earlier one's. They are opened the first time the
+        /// remaster is on, on a thread of their own, and drawn once they are: until then, and
+        /// while the remaster is off, nothing of them is read but their manifests. A pack that
+        /// will not open (a packed file that is damaged among them) is reported and left out, and
+        /// with none the world is drawn without one; a model that will not read is reported and
+        /// left out.
         #[cfg(feature = "remaster")]
         pub fn offer_art_packs(&mut self, paths: &[std::path::PathBuf]) {
-            let started = web_time::Instant::now();
             let from = paths
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            match crate::art_pack::ArtPack::open_stack(paths) {
-                Ok(pack) => {
-                    for problem in &pack.problems {
-                        tracing::warn!("art pack {from}: {problem}");
-                    }
-                    tracing::info!(
-                        "art pack {:?} from {}: {} models, {} triangles, {} pictures, opened in \
-                         {:.2} s",
-                        pack.name,
-                        from,
-                        pack.models.len(),
-                        pack.triangles(),
-                        pack.images.len(),
-                        started.elapsed().as_secs_f64()
-                    );
-                    self.art_pack = Some(std::sync::Arc::new(pack));
-                }
-                Err(e) => {
-                    tracing::warn!("the art pack {from} is not drawn: {e}");
-                }
+            self.art_pack_opening = crate::art_pack::PackOpening::new(paths);
+            if self.art_pack_opening.named() {
+                tracing::info!("art pack {from}: opened when the remaster is on");
+            } else {
+                tracing::warn!("the art pack {from} is not drawn: no pack reads there");
             }
         }
 

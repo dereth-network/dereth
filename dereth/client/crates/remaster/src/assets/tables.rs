@@ -125,6 +125,8 @@ pub struct AssetTables {
     staged_meshes: BTreeMap<MeshKey, Option<Mesh>>,
     /// Materials read ahead, and the use each was first read for.
     staged_materials: BTreeMap<MaterialKey, (Use, Material)>,
+    /// Splats read ahead.
+    staged_splats: BTreeMap<u64, Option<Splat>>,
 }
 
 impl AssetTables {
@@ -150,8 +152,9 @@ impl AssetTables {
 
     /// The pictures `delta` would have these tables hold that they do not hold yet, each once,
     /// with the clip map its first material names: what a change waits for while its pictures are
-    /// made ahead of it ([`AssetSource::prepare`]). The meshes and materials it is found from are
-    /// read now and kept for the change. The ground's own pictures are not among them.
+    /// made ahead of it ([`AssetSource::prepare`]). The meshes, materials and splats it is found
+    /// from are read now and kept for the change. Of the ground's own pictures, only those its
+    /// splats lay are among them, while the ground is held as its splats' layers.
     pub fn pictures_wanted(
         &mut self,
         delta: &SceneDelta,
@@ -187,6 +190,7 @@ impl AssetTables {
                 for p in &block.placements {
                     placement(self, p, src, &mut materials);
                 }
+                self.ground_wanted(block.block, &block.terrain, src, &mut seen, &mut out);
                 for cell in &block.rooms {
                     let key = MeshKey::CellPiece(CellPieceKey {
                         environment: cell.environment,
@@ -208,6 +212,9 @@ impl AssetTables {
                         placement(self, p, src, &mut materials);
                     }
                 }
+            }
+            SceneDelta::GroundChanged(g) => {
+                self.ground_wanted(g.block, &g.terrain, src, &mut seen, &mut out);
             }
             SceneDelta::ObjectBuilt(object) | SceneDelta::ObjectChanged(object) => {
                 for part in &object.parts {
@@ -267,6 +274,40 @@ impl AssetTables {
         }
     }
 
+    /// The pictures the splats of a block's ground cells lay that these tables do not hold yet,
+    /// onto `out`, each once (`seen`), while the ground is held as its splats' layers. The splats
+    /// not held are read now and kept for the change that holds them.
+    fn ground_wanted(
+        &mut self,
+        block: BlockId,
+        terrain: &crate::scene::Terrain,
+        src: &mut dyn AssetSource,
+        seen: &mut BTreeSet<TextureKey>,
+        out: &mut Vec<(TextureKey, bool)>,
+    ) {
+        if !self.splat {
+            return;
+        }
+        let keys: BTreeSet<u64> = src
+            .terrain_cells(block, terrain)
+            .iter()
+            .filter_map(|c| c.texture.ground_key())
+            .map(terrain::splat_key)
+            .filter(|k| !self.splats.contains_key(k))
+            .collect();
+        for key in keys {
+            let splat = self
+                .staged_splats
+                .entry(key)
+                .or_insert_with(|| src.splat(key));
+            for t in splat.iter().flat_map(splat_textures) {
+                if !self.textures.contains_key(&t) && seen.insert(t.clone()) {
+                    out.push((t, false));
+                }
+            }
+        }
+    }
+
     /// The pictures holding the GfxObj `id` for the pictures made of it ([`Self::impostor_in`])
     /// would have these tables hold that they do not hold yet, as [`Self::pictures_wanted`]
     /// finds a change's.
@@ -305,6 +346,7 @@ impl AssetTables {
     pub fn forget_staged(&mut self) {
         self.staged_meshes.clear();
         self.staged_materials.clear();
+        self.staged_splats.clear();
     }
 
     /// A GfxObj's mesh read ahead where it is not held, and the materials its subsets draw with
@@ -670,7 +712,10 @@ impl AssetTables {
                 e.value.clone()
             }
             None => {
-                let value = src.splat(key);
+                let value = match self.staged_splats.remove(&key) {
+                    Some(staged) => staged,
+                    None => src.splat(key),
+                };
                 if value.is_some() {
                     self.made.push(AssetKey::Splat(key));
                 }
@@ -685,34 +730,7 @@ impl AssetTables {
             }
         };
         if let Some(s) = value {
-            let maps = |m: &Option<terrain::GroundMaps>| {
-                m.iter()
-                    .flat_map(|m| m.normal.iter().chain(&m.surface).chain(&m.detail))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            let mut held: Vec<TextureKey> = s.base.iter().cloned().collect();
-            held.extend(maps(&s.base_maps));
-            held.extend(s.base_broad.iter().map(|b| b.picture.clone()));
-            for o in &s.overlays {
-                held.push(o.alpha.clone());
-                held.extend(o.tile.iter().cloned());
-                held.extend(maps(&o.maps));
-                held.extend(o.broad.iter().map(|b| b.picture.clone()));
-            }
-            for l in &s.slopes {
-                for t in [&l.scree, &l.rock].into_iter().flatten() {
-                    held.push(t.tile.clone());
-                    held.extend(maps(&t.maps));
-                }
-            }
-            if let Some(b) = &s.bank {
-                for t in [&b.grass, &b.land, &b.bed] {
-                    held.push(t.tile.clone());
-                    held.extend(maps(&t.maps));
-                }
-            }
-            for t in &held {
+            for t in &splat_textures(&s) {
                 self.hold_texture(h, t, false, src);
             }
         }
@@ -1056,6 +1074,39 @@ fn read_mesh(key: MeshKey, src: &mut dyn AssetSource) -> Option<Mesh> {
         MeshKey::CellPiece(piece) => src.cell_piece(piece),
         MeshKey::Sky(id) => src.sky(id),
     }
+}
+
+/// Every picture a splat lays: its base's, its overlays', its slopes' and its bank's, with their
+/// maps and broad pictures.
+fn splat_textures(s: &Splat) -> Vec<TextureKey> {
+    let maps = |m: &Option<terrain::GroundMaps>| {
+        m.iter()
+            .flat_map(|m| m.normal.iter().chain(&m.surface).chain(&m.detail))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut held: Vec<TextureKey> = s.base.iter().cloned().collect();
+    held.extend(maps(&s.base_maps));
+    held.extend(s.base_broad.iter().map(|b| b.picture.clone()));
+    for o in &s.overlays {
+        held.push(o.alpha.clone());
+        held.extend(o.tile.iter().cloned());
+        held.extend(maps(&o.maps));
+        held.extend(o.broad.iter().map(|b| b.picture.clone()));
+    }
+    for l in &s.slopes {
+        for t in [&l.scree, &l.rock].into_iter().flatten() {
+            held.push(t.tile.clone());
+            held.extend(maps(&t.maps));
+        }
+    }
+    if let Some(b) = &s.bank {
+        for t in [&b.grass, &b.land, &b.bed] {
+            held.push(t.tile.clone());
+            held.extend(maps(&t.maps));
+        }
+    }
+    held
 }
 
 fn drop_one<K: Ord, T>(map: &mut BTreeMap<K, Held<T>>, key: &K) -> bool {

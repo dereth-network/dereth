@@ -49,6 +49,7 @@ use dereth_dat::{DatFile, DatStorage};
 use dereth_primitives::DataId;
 
 use super::images::{BlockFormat, Image};
+use super::pictures::Source;
 use super::{ArtPack, Pictures, Recording};
 
 use dereth_assets::packed_art::CONTENTS;
@@ -216,6 +217,9 @@ pub struct PackedFile {
     files: HashMap<String, usize>,
     pictures: HashMap<String, usize>,
     damage: Mutex<Option<String>>,
+    /// The last record of several pictures read, by its key: a ground's or a material's three
+    /// are asked for one after another.
+    recent: Mutex<Option<(String, Vec<Image>)>>,
 }
 
 impl PackedFile {
@@ -282,6 +286,7 @@ impl PackedFile {
             files,
             pictures,
             damage: Mutex::new(None),
+            recent: Mutex::new(None),
         })
     }
 
@@ -341,13 +346,50 @@ impl PackedFile {
     }
 
     fn pictures<const N: usize>(&self, key: &str) -> Result<[Image; N], String> {
+        <[Image; N]>::try_from(self.all_pictures(key)?)
+            .map_err(|_| self.damaged(format!("{key} does not hold {N} pictures")))
+    }
+
+    /// Whether the pack holds pictures under `key`, without reading them.
+    #[must_use]
+    pub fn holds_pictures(&self, key: &str) -> bool {
+        self.pictures.contains_key(key)
+    }
+
+    /// Every picture kept under `key`, read now.
+    ///
+    /// # Errors
+    /// As [`Self::three`].
+    pub fn all_pictures(&self, key: &str) -> Result<Vec<Image>, String> {
+        let recent = || self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((k, made)) = recent().as_ref() {
+            if k == key {
+                return Ok(made.clone());
+            }
+        }
         let at = self.pictures.get(key).copied();
         let bytes = self
             .record(at)?
             .ok_or_else(|| format!("{key}: not in {}", self.name))?;
-        decode_pictures(&bytes)
-            .and_then(|p| <[Image; N]>::try_from(p).ok())
-            .ok_or_else(|| self.damaged(format!("{key} does not hold {N} pictures")))
+        let made = decode_pictures(&bytes)
+            .ok_or_else(|| self.damaged(format!("{key} does not hold its pictures")))?;
+        if made.len() > 1 {
+            *recent() = Some((key.to_owned(), made.clone()));
+        }
+        Ok(made)
+    }
+
+    /// Where the pictures kept under `key` are read from, each time one is asked for.
+    pub(crate) fn source(self: &std::sync::Arc<Self>, key: &str) -> Source {
+        let (file, key) = (std::sync::Arc::clone(self), key.to_owned());
+        std::sync::Arc::new(move |i| {
+            let mut all = file.all_pictures(&key)?;
+            if i < all.len() {
+                Ok(all.swap_remove(i))
+            } else {
+                Err(file.damaged(format!("{key} does not hold {} pictures", i + 1)))
+            }
+        })
     }
 
     /// The bytes of the record at `at` in the contents, checked against its hash; `None` for no
@@ -649,7 +691,7 @@ license = "CC0-1.0"
 
     fn open(bytes: &[u8]) -> Result<ArtPack, String> {
         let file = PackedFile::from_storage("test.dat", Box::new(bytes.to_vec()))?;
-        ArtPack::from_packed(&file)
+        ArtPack::from_packed(&std::sync::Arc::new(file))
     }
 
     #[test]
@@ -660,26 +702,24 @@ license = "CC0-1.0"
         // pictures, and the far level's two more; four grounds and three materials; and what
         // will not read left out.
         assert_eq!(folder.images.len(), 4);
-        assert!(folder.images.iter().all(|i| i.format.is_some()));
-        assert!(folder.images[2].srgb && !folder.images[3].srgb);
+        assert!(folder.images.iter().all(|i| i.im().format.is_some()));
+        assert!(folder.images[2].im().srgb && !folder.images[3].im().srgb);
         assert_eq!(folder.grounds.len(), 4);
         // Two grounds name one detail picture: made once, both drawn with it.
-        let details: Vec<&Image> = folder
+        let details: Vec<&super::super::Picture> = folder
             .grounds
             .iter()
             .filter_map(|g| g.detail.as_ref())
             .collect();
         assert_eq!(details.len(), 2);
-        assert!(std::sync::Arc::ptr_eq(
-            &details[0].levels[0],
-            &details[1].levels[0]
-        ));
-        assert_eq!(details[0].format, Some(BlockFormat::Bc7));
+        assert!(details[0].same(details[1]));
+        assert_eq!(details[0].im().format, Some(BlockFormat::Bc7));
         assert_eq!(folder.materials.len(), 3);
         assert_eq!(folder.problems.len(), 2, "{:?}", folder.problems);
         let packed = packed();
-        let file =
-            PackedFile::from_storage("test.dat", Box::new(packed.bytes.clone())).expect("opens");
+        let file = std::sync::Arc::new(
+            PackedFile::from_storage("test.dat", Box::new(packed.bytes.clone())).expect("opens"),
+        );
         // The packed file holds no picture's file, only the pictures made from them: nothing is
         // decoded or compressed as it opens.
         let records = &file.contents().records;
@@ -707,9 +747,35 @@ license = "CC0-1.0"
             "named as the folder it was packed from"
         );
         assert_eq!(opened.models, folder.models);
+        // Opened, it holds none of its pictures: each is read from the file when it is asked
+        // for, as its folder made it.
+        let pictures = || {
+            opened
+                .images
+                .iter()
+                .chain(opened.grounds.iter().flat_map(|g| {
+                    [&g.albedo, &g.normal, &g.surface]
+                        .into_iter()
+                        .chain(g.detail.as_ref())
+                }))
+        };
+        assert!(pictures().all(|p| !p.is_held()));
+        assert!(opened
+            .materials
+            .iter()
+            .all(|m| [&m.albedo, &m.normal, &m.surface]
+                .iter()
+                .all(|p| !p.is_held())));
         assert_eq!(opened.images, folder.images);
         assert_eq!(opened.grounds, folder.grounds);
         assert_eq!(opened.materials, folder.materials);
+        // Two grounds read their detail picture from the one record.
+        let details: Vec<_> = opened
+            .grounds
+            .iter()
+            .filter_map(|g| g.detail.as_ref())
+            .collect();
+        assert!(details[0].same(details[1]));
         // What the folder left out, the packed pack leaves out too.
         assert_eq!(opened.problems.len(), 2, "{:?}", opened.problems);
         assert!(
@@ -740,13 +806,15 @@ license = "CC0-1.0"
         std::fs::write(&file, packed().bytes).expect("the packed file");
         let from_folder = ArtPack::open_path(&dir);
         let from_file = ArtPack::open_path(&file);
-        let _ = std::fs::remove_dir_all(&root);
         let (from_folder, from_file) = (
             from_folder.expect("the folder opens"),
             from_file.expect("the packed file opens"),
         );
         assert_eq!(from_file.models, from_folder.models);
-        assert_eq!(from_file.images, from_folder.images);
+        // Each picture read from where it is kept, as it is asked for.
+        let same = from_file.images == from_folder.images;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(same);
         assert_eq!(from_file.hash, from_folder.hash);
     }
 
@@ -773,7 +841,7 @@ license = "CC0-1.0"
     }
 
     #[test]
-    fn a_damaged_or_mismatched_packed_file_is_refused_whole() {
+    fn a_damaged_or_mismatched_packed_file_is_refused_whole_or_its_damaged_picture_when_read() {
         let packed = packed();
         let file =
             PackedFile::from_storage("test.dat", Box::new(packed.bytes.clone())).expect("opens");
@@ -785,15 +853,29 @@ license = "CC0-1.0"
                 .expect("the record")
                 .id
         };
-        // One texel of one picture changed: the whole pack is refused, not the one model.
+        // One texel of one model's picture changed: the pack opens, as its pictures are not
+        // read as it opens, and the picture is refused when it is read, the pack named damaged.
         let picture = id_of(Kind::Pictures, "far.png");
-        let e = open(&changed(&packed.bytes, picture, 40)).expect_err("a damaged picture");
+        let damaged = open(&changed(&packed.bytes, picture, 40)).expect("opens unread");
+        let e = damaged
+            .images
+            .iter()
+            .find_map(|p| p.image().err())
+            .expect("the damaged picture");
         assert!(e.contains("is damaged") && e.contains("far.png"), "{e}");
-        // One of a material's pictures changed: the pack is refused, though it would draw
-        // without the material.
+        // One of a material's pictures changed: the same, when the material is read.
         let material = id_of(Kind::Pictures, "material:m/wall.png::");
-        let e = open(&changed(&packed.bytes, material, 40)).expect_err("a damaged material");
+        let damaged = open(&changed(&packed.bytes, material, 40)).expect("opens unread");
+        let e = damaged
+            .materials
+            .iter()
+            .find_map(|m| m.albedo.image().err())
+            .expect("the damaged material");
         assert!(e.contains("is damaged") && e.contains("m/wall.png"), "{e}");
+        // One of a ground's pictures changed: read as the pack opens, so the pack is refused.
+        let ground = id_of(Kind::Pictures, "ground:g/b.png");
+        let e = open(&changed(&packed.bytes, ground, 40)).expect_err("a damaged ground");
+        assert!(e.contains("is damaged") && e.contains("g/b.png"), "{e}");
         // A model's file changed.
         let model = id_of(Kind::File, "lod0.gltf");
         let e = open(&changed(&packed.bytes, model, 10)).expect_err("a damaged model");

@@ -1693,9 +1693,13 @@ fn forest(draw: &SceneDraw, sh: &mut Shadow) -> Option<rm::Forest> {
             .as_ref()
             .map(|p| p.swapped(view.packs))
             .unwrap_or_default();
-        sh.far_pack =
-            super::far_retail::far_pack(pack.map(|p| p.far_pack()), retail, &swapped, serial)
-                .map(std::sync::Arc::new);
+        sh.far_pack = super::far_retail::far_pack(
+            pack.map(|p| p.far_pack(draw.cfg.stream_budget.is_some())),
+            retail,
+            &swapped,
+            serial,
+        )
+        .map(std::sync::Arc::new);
     }
     if sh.far_trees.as_ref().is_none_or(|t| t.serial != far.serial) {
         let blocks = far

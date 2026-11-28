@@ -20,6 +20,8 @@ struct Dats {
     slow: std::collections::BTreeSet<u32>,
     /// How often a surface's look was asked for.
     appearances: u32,
+    /// The picture each splat's overlay lays in place of its own tile, as an art pack's tile.
+    pack_tile: Option<u32>,
 }
 
 impl Dats {
@@ -169,7 +171,13 @@ impl AssetSource for Dats {
             overlays: vec![terrain::SplatOverlay {
                 alpha: source(1000),
                 rotation: 1,
-                tile: Some(source(key + 1)),
+                tile: Some(self.pack_tile.map_or_else(
+                    || source(key + 1),
+                    |picture| TextureKey::Dat {
+                        picture,
+                        palette: 0,
+                    },
+                )),
                 tiling: 2,
                 ground: None,
                 maps: None,
@@ -663,6 +671,51 @@ fn a_change_waits_for_its_pictures_and_the_rest_go_on() {
         "{taken:?}"
     );
     assert_eq!(w.len(), 0, "what waited of the block goes with it");
+}
+
+/// **A block waits for the pictures its splats lay while they are made ahead**: with the ground
+/// held as its splats' layers, an art pack's tile that a splat lays is among the pictures the
+/// block's change waits for, and the change is taken, its tile held, once the tile is made. With
+/// the ground held as composites, its splats lay nothing to wait for.
+#[test]
+fn a_block_waits_for_the_pictures_its_splats_lay() {
+    use crate::render::waiting::Waiting;
+    let tile = TextureKey::Dat {
+        picture: 77,
+        palette: 0,
+    };
+    let mut dats = Dats {
+        pack_tile: Some(77),
+        ..Dats::default()
+    };
+    dats.slow.insert(77);
+    let mut b = block(0xA9B4);
+    b.placements.clear();
+    b.rooms.clear();
+    let delta = SceneDelta::BlockIn(Box::new(b));
+    let mut t = AssetTables::new();
+    assert!(
+        t.pictures_wanted(&delta, &mut dats).is_empty(),
+        "composites lay no splat"
+    );
+    t.set_splat(true, &mut dats);
+    assert!(t
+        .pictures_wanted(&delta, &mut dats)
+        .contains(&(tile.clone(), false)));
+    let mut w = Waiting::default();
+    let mut levels = Vec::new();
+    let taken = w.admit(vec![delta], &mut levels, &mut t, &mut dats);
+    assert!(taken.is_empty(), "{taken:?}");
+    assert!(w
+        .admit(Vec::new(), &mut levels, &mut t, &mut dats)
+        .is_empty());
+    dats.slow.clear();
+    let taken = w.admit(Vec::new(), &mut levels, &mut t, &mut dats);
+    assert!(matches!(taken[..], [SceneDelta::BlockIn(_)]), "{taken:?}");
+    for d in &taken {
+        t.apply(d, &mut dats);
+    }
+    assert!(t.holds_texture(&tile));
 }
 
 /// **The sky is held once, whole**: a mesh for every sky object the source names, with its
