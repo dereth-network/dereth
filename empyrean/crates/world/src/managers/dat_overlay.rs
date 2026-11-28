@@ -45,9 +45,11 @@ pub fn reopen(w: &mut crate::World, overlay: Option<&Path>) -> Result<(), String
     let dats = w.dats.reopen(overlay)?;
     crate::physics::phys_ext::use_dats(w, &dats);
     w.dats = Arc::clone(&dats);
-    // The patches list the new files' revisions, when the overlay is patched into clients.
+    // The patches list the new files' revisions, when the overlay is patched into clients: by the
+    // setting, or for a world on a built land, to the clients that hold the land.
     let patching = empyrean_common::config_manager::ConfigManager::try_config()
-        .is_some_and(|c| c.dat_overlay.patching);
+        .is_some_and(|c| c.dat_overlay.patching)
+        || on_built_land(&dats);
     if patching {
         let debug = w.ddd_manager.debug;
         w.ddd_manager = crate::managers::ddd_manager::DddManagerState::new();
@@ -187,6 +189,68 @@ pub fn overlaid(dats: &DatManager) -> Vec<DatDatabaseType> {
         .filter(|db| !(same_file && *db == DatDatabaseType::Language))
         .filter(|db| database(dats, *db).is_some_and(|d| d.overlay().is_some()))
         .collect()
+}
+
+/// Not ACE (V437): whether the world is served on a built land (its overlay names its world
+/// `<key> land <n>`): its patch is made ready whatever `[dat_overlay] patching` says, for the
+/// clients that hold the land ([`holds_land`]).
+#[must_use]
+pub fn on_built_land(dats: &DatManager) -> bool {
+    dats.portal_dat()
+        .overlay_world_key()
+        .is_some_and(|k| empyrean_dat::data_overlay::split_land(&k).is_some())
+}
+
+/// Not ACE (V437): whether a client holds the land this world is served on, a world on a built
+/// land (`<key> land <n>`): it answered for this very world, and its lists hold, for every file
+/// the overlay changes, the land's own iteration (the overlay's first). Such a client built that
+/// land itself or was sent it before; what is served over the land is sent to it even with
+/// patching off, which turns away only the clients the land would have to be sent to.
+#[must_use]
+pub fn holds_land(dats: &DatManager, answer: &proto::DddInterrogationResponse) -> bool {
+    let world = dats.portal_dat().overlay_world_key().unwrap_or_default();
+    if empyrean_dat::data_overlay::split_land(&world).is_none()
+        || answer.world() != Some(empyrean_dat::data_overlay::world_hash(&world))
+    {
+        return false;
+    }
+    let files = overlaid(dats);
+    !files.is_empty()
+        && files.iter().all(|db| {
+            let Some(land) = database(dats, *db)
+                .and_then(DatDatabase::overlay)
+                .and_then(|l| l.own_iterations().iter().copied().min())
+            else {
+                return false;
+            };
+            let (t, id) = wire_pair(*db);
+            answer
+                .iters_with_keys
+                .iter()
+                .find(|l| l.dat_file_type == t && l.dat_file_id == id)
+                .is_some_and(|l| holds(&l.iterations, land))
+        })
+}
+
+/// Whether a client's iteration list holds iteration `n`: a negative entry is a run's length,
+/// its first iteration after it; any other entry is one iteration.
+fn holds(set: &proto::MostlyConsecutiveIntSet, n: u32) -> bool {
+    let n = i64::from(n);
+    let mut ints = set.ints.iter().copied();
+    while let Some(v) = ints.next() {
+        if v < 0 {
+            let Some(first) = ints.next() else {
+                return false;
+            };
+            let (first, len) = (i64::from(first), -i64::from(v));
+            if (first..first + len).contains(&n) {
+                return true;
+            }
+        } else if i64::from(v) == n {
+            return true;
+        }
+    }
+    false
 }
 
 /// What a client that keeps overlays says of its files in its `0xF7E6`.

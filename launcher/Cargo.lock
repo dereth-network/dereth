@@ -941,6 +941,7 @@ dependencies = [
  "dereth-dat",
  "dereth-datfetch",
  "dereth-input",
+ "dereth-pack",
  "dereth-places",
  "dereth-plugin-api",
  "dereth-plugin-package",
@@ -963,6 +964,7 @@ dependencies = [
  "ctrlc",
  "dereth-datfetch",
  "dereth-launch",
+ "dereth-pack",
  "dereth-places",
  "dereth-plugin-package",
  "dereth-plugin-template",
@@ -989,6 +991,16 @@ dependencies = [
  "ureq",
  "windows-sys 0.61.2",
  "zip 4.6.1",
+]
+
+[[package]]
+name = "dereth-pack"
+version = "0.0.0"
+dependencies = [
+ "dereth-dat",
+ "serde",
+ "toml 1.1.6+spec-1.1.0",
+ "toml_edit 0.25.15+spec-1.1.0",
 ]
 
 [[package]]

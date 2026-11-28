@@ -88,6 +88,8 @@ impl Releases for Stand {
 struct Fetch<'a> {
     stand: &'a Stand,
     fail: bool,
+    /// The land can be built again here.
+    land: bool,
 }
 
 impl Fetcher for Fetch<'_> {
@@ -109,6 +111,10 @@ impl Fetcher for Fetch<'_> {
 
     fn build(&self, _line: &Line, _to: &Served, _out: &Path) -> Result<(), String> {
         Err("no build here".into())
+    }
+
+    fn builds_land(&self) -> bool {
+        self.land
     }
 }
 
@@ -190,7 +196,11 @@ fn check_at(dir: &Path, stand: &Stand, fail: bool, automatic: bool) -> Result<()
     check(
         dir,
         stand,
-        &Fetch { stand, fail },
+        &Fetch {
+            stand,
+            fail,
+            land: false,
+        },
         automatic,
         None,
         1_800_000_000,
@@ -315,6 +325,7 @@ fn a_world_that_doesnt_update_by_itself_waits_for_the_host_to_take_a_new_world()
         &Fetch {
             stand: &stand,
             fail: false,
+            land: false,
         },
         false,
         Some("v0.2.0"),
@@ -501,6 +512,7 @@ fn a_manifest_that_isnt_the_one_github_published_is_refused() {
         &Fetch {
             stand: &stand,
             fail: false,
+            land: false,
         },
         true,
         None,
@@ -526,4 +538,179 @@ fn a_world_whose_era_plays_no_world_repository_is_left_alone() {
     check_at(dir, &stand, false, true).unwrap();
     assert_eq!(record(dir), before);
     assert_eq!(view(dir), None);
+}
+
+/// A land of format 1 made from recipe `recipe`, as the converter says it beside the New Dereth data
+/// set's overlay in `set`.
+fn write_land(set: &Path, recipe: &str) {
+    let overlay = set.join("overlay");
+    std::fs::create_dir_all(&overlay).unwrap();
+    std::fs::write(set.join(dereth_launch::newdereth::MARKER), "{}").unwrap();
+    let built = dereth_pack::land::BuiltLand {
+        format: 1,
+        revision: 1,
+        recipe: recipe.into(),
+        recipe_generation: 1,
+        land: 1001,
+        world: "empyrean-world-newdereth land 1001".into(),
+        content: "00".into(),
+    };
+    std::fs::write(overlay.join(dereth_pack::land::BUILT), built.text()).unwrap();
+}
+
+/// [`manifest`], its land the one made from recipe `recipe` in land format 1.
+fn manifest_on_land(tag: &str, digest: &str, pack: (&str, &[u8]), recipe: &str) -> String {
+    let mut m: serde_json::Value =
+        serde_json::from_str(&manifest(tag, digest, pack, None)).unwrap();
+    m["land"] = serde_json::json!({
+        "digest": dereth_pack::land::land_digest(1, recipe),
+        "content_sha256": null,
+        "generation": 1001,
+    });
+    m.to_string()
+}
+
+/// A New Dereth world on the data set in `set`, which serves v0.1.0's land (recipe `aa`), and a
+/// v0.2.0 whose pack and land (recipe `bb`) both changed.
+fn world_on_land(stand: &Stand) -> (tempfile::TempDir, PathBuf) {
+    let set = tempfile::tempdir().unwrap().keep();
+    write_land(&set, "aa");
+    let config = format!(
+        "[dat_overlay]\npath = \"{}\"\n",
+        set.join("overlay").display().to_string().replace('\\', "/")
+    );
+    let temp = world(stand, &config);
+    // v0.1.0's land, as the world recorded it.
+    let mut r = record(temp.path());
+    if let Some(served) = r.served.as_mut() {
+        served.land = Some(dereth_pack::land::land_digest(1, "aa"));
+    }
+    save(temp.path(), &r).unwrap();
+    stand.publish(
+        "v0.2.0",
+        "- The land grows.",
+        &manifest_on_land("v0.2.0", "d2", ("v0.2.0", NEW), "bb"),
+        &[("2026-12-emergence.pack", NEW)],
+    );
+    (temp, set)
+}
+
+/// A release whose land changed, on a world whose land can be built here: the update is offered
+/// with the land to build, and as it goes in the land is built first. A land built as the release
+/// names it lets the world in; one built otherwise (another recipe) holds it, the world playing
+/// what it played.
+#[test]
+fn a_release_that_changes_the_land_builds_it_before_the_world_goes_in() {
+    let stand = Stand::default();
+    let (temp, set) = world_on_land(&stand);
+    let dir = temp.path();
+    let fetch = Fetch {
+        stand: &stand,
+        fail: false,
+        land: true,
+    };
+    assert_eq!(
+        land_is_built(
+            &Manifest::parse(
+                &String::from_utf8(stand.file("v0.2.0", "manifest.json").unwrap()).unwrap()
+            )
+            .unwrap()
+            .land
+            .unwrap(),
+            &std::fs::read_to_string(dir.join("empyrean.toml")).unwrap(),
+            dir
+        ),
+        Some(false),
+        "the data set plays recipe aa"
+    );
+    check(dir, &stand, &fetch, true, None, 1_800_000_000).unwrap();
+    let pending = record(dir).pending.expect("an update");
+    assert_eq!(
+        pending.land.as_deref(),
+        Some(dereth_pack::land::land_digest(1, "bb").as_str())
+    );
+    // Built otherwise: held, the world as it was.
+    let wrong = |s: &Path| write_land(s, "cc");
+    let set_for = set.clone();
+    let err = apply_pending_with(
+        dir,
+        Some(&move || {
+            wrong(&set_for);
+            Ok(())
+        }),
+    )
+    .unwrap_err();
+    assert!(err.contains("isn't the one"), "{err}");
+    assert_eq!(pack(dir), OLD);
+    // Taken again, and built as the release names it: in.
+    write_land(&set, "aa");
+    check(dir, &stand, &fetch, true, Some("v0.2.0"), 1_800_000_100).unwrap();
+    let set_for = set.clone();
+    apply_pending_with(
+        dir,
+        Some(&move || {
+            write_land(&set_for, "bb");
+            Ok(())
+        }),
+    )
+    .unwrap();
+    assert_eq!(pack(dir), NEW);
+    assert_eq!(
+        record(dir).served.map(|s| s.release).as_deref(),
+        Some("v0.2.0")
+    );
+    let _ = std::fs::remove_dir_all(&set);
+}
+
+/// A release whose land changed, where the land can't be built here: the world waits, saying to
+/// build the data set again.
+#[test]
+fn a_release_that_changes_the_land_waits_where_the_land_cant_be_built() {
+    let stand = Stand::default();
+    let (temp, set) = world_on_land(&stand);
+    let dir = temp.path();
+    check_at(dir, &stand, false, true).unwrap();
+    let r = record(dir);
+    assert_eq!(r.pending, None);
+    assert!(
+        r.message
+            .as_deref()
+            .is_some_and(|m| m.contains("changes the land")),
+        "{:?}",
+        r.message
+    );
+    assert_eq!(pack(dir), OLD);
+    let _ = std::fs::remove_dir_all(&set);
+}
+
+/// A folder of releases ([`RELEASES_VAR`]) is followed as GitHub's are: its newest release by
+/// version, its manifest, and the pack it names, from the release folder that holds it.
+#[test]
+fn a_folder_of_releases_is_followed_as_githubs_are() {
+    let stand = Stand::default();
+    let temp = world(&stand, "");
+    let dir = temp.path();
+    let folder = tempfile::tempdir().unwrap();
+    for (tag, bytes, notes) in [
+        ("v0.1.0", OLD, "- Emergence opens."),
+        ("v0.2.0", NEW, "- The cave opens."),
+    ] {
+        let d = folder.path().join(tag);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("manifest.json"),
+            manifest(tag, &format!("d{tag}"), (tag, bytes), None),
+        )
+        .unwrap();
+        std::fs::write(d.join("2026-12-emergence.pack"), bytes).unwrap();
+        std::fs::write(d.join("NOTES.md"), notes).unwrap();
+    }
+    let releases = Folder(folder.path().to_path_buf());
+    check(dir, &releases, &releases, true, None, 1_800_000_000).unwrap();
+    assert_eq!(pending_release(dir).as_deref(), Some("v0.2.0"));
+    apply_pending(dir).unwrap();
+    assert_eq!(pack(dir), NEW);
+    assert_eq!(record(dir).notes, "- The cave opens.");
+    assert_eq!(rollback(dir).unwrap(), "v0.1.0");
+    assert_eq!(pack(dir), OLD);
 }

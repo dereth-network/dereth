@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::dialect::Ac1;
 use crate::Error;
 
-pub use dereth_pack::format::CURRENT;
+pub use dereth_pack::format::{CURRENT, UPGRADED};
 
 /// Checks the format before interpreting the rest of a source file.
 ///

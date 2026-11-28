@@ -105,6 +105,20 @@ The files are the ones `[land]` names that the world holds: its `ledger`, and ea
 `converter_args` that names a file, by path. The converter's commit, its arguments and inputs, and
 lists such as an omit list all move it.
 
+A world of source format 2 names its land by format and recipe
+([52-converted-land.md](52-converted-land.md)), and its land's digest is of those alone:
+
+```text
+dereth-world-land 2
+format <[land] land_format>
+recipe <the recipe's digest, hex>
+```
+
+So the land a release names moves with the land format or the recipe (the converter's arguments and
+the files they name), never with what `[land.authored]` records of the land it was written on; and a
+host tells from a built land's `land.toml` (its format and recipe) whether it serves that land.
+`content_sha256` and `generation` are `[land.authored]`'s `content_sha256` and `land`.
+
 **Canonical JSON** has no spaces. A table's keys are in order of their UTF-8 bytes. A string
 escapes `"` and `\` with a backslash, the backspace, form feed, line feed, carriage return and tab
 as `\b`, `\f`, `\n`, `\r` and `\t`, every other character below U+0020 as `\u00xx`, and nothing

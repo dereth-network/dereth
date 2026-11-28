@@ -33,6 +33,8 @@ dereth-places = { path = "../tools/places", default-features = false }
 dereth-datfetch = { path = "../core/datfetch" }
 # A hosted world's world repository: its newest release's manifest, and what it asks of the world.
 dereth-world-release = { path = "../core/world-release" }
+# A built land's land.toml, and the land digest a release names for it.
+dereth-pack = { path = "../core/pack" }
 # A new plugin repository, made from the Plugins page: the template the author's tool writes, from
 # the same library.
 dereth-plugin-template = { path = "../core/plugin-template" }

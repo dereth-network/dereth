@@ -496,7 +496,89 @@ pub fn patcher(store: &RetailDatStore, cfg: &Config) -> crate::ddd::DddPatcher {
     });
     let mut p = crate::ddd::DddPatcher::new(target);
     p.set_blocklist(blocklist(cfg));
+    p.set_local_lands(cfg.local_lands.clone());
     p
+}
+
+/// The land this computer built for the world `world` (a land's world name, `<key> land <n>`): the
+/// folder of `lands` whose `land.toml` names that world.
+#[must_use]
+pub fn local_land<'a>(lands: &'a [PathBuf], world: &str) -> Option<&'a Path> {
+    dereth_dat::overlay::split_land(world)?;
+    lands.iter().map(PathBuf::as_path).find(|dir| {
+        dereth_pack::land::BuiltLand::read(dir)
+            .ok()
+            .flatten()
+            .is_some_and(|l| l.world == world)
+    })
+}
+
+/// A world folder started from a land this computer built: every file of the land's folder
+/// `land` copied into `to`, so a server serving that land sends only what it serves over it.
+///
+/// # Errors
+/// A file that won't copy.
+pub fn seed_from_land(land: &Path, to: &Path) -> std::io::Result<usize> {
+    std::fs::create_dir_all(to)?;
+    let mut copied = 0;
+    for e in std::fs::read_dir(land)? {
+        let path = e?.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(path.file_name().unwrap_or_default()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// When a world's folder was last written: the newest of its files' times.
+fn last_written(dir: &Path) -> std::time::SystemTime {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| e.metadata().ok()?.modified().ok())
+        .max()
+        .unwrap_or(std::time::UNIX_EPOCH)
+}
+
+/// How many folders of one world's lands a server's folder keeps: the land played now and the one
+/// before it, so a server moving back is a land the client still holds.
+pub const LANDS_KEPT: usize = 2;
+
+/// In the server's folder `root`, the folders of the world `world`'s other lands (those whose
+/// overlay names the same world key with another land number) past the [`LANDS_KEPT`] newest,
+/// counting `keep` (the folder played now), taken away, the most lately written kept. Answers the
+/// folders taken away.
+#[must_use]
+pub fn prune_lands(root: &Path, keep: &Path, world: &str) -> Vec<PathBuf> {
+    let Some((key, _)) = dereth_dat::overlay::split_land(world) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p != keep)
+        .filter(|p| {
+            open_folder(p)
+                .ok()
+                .and_then(|d| d.world_key())
+                .is_some_and(|w| dereth_dat::overlay::split_land(&w).is_some_and(|(k, _)| k == key))
+        })
+        .map(|p| (last_written(&p), p))
+        .collect();
+    // The newest first: those past the ones kept go.
+    others.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut gone = Vec::new();
+    for (_, p) in others.into_iter().skip(LANDS_KEPT.saturating_sub(1)) {
+        if std::fs::remove_dir_all(&p).is_ok() {
+            gone.push(p);
+        }
+    }
+    gone
 }
 
 #[cfg(test)]

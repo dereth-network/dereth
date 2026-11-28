@@ -43,6 +43,8 @@ dereth-animation.workspace = true
 dereth-world-data.workspace = true
 dereth-assets.workspace = true
 dereth-dat.workspace = true
+# A land this computer built says what land it is.
+dereth-pack.workspace = true
 # The landscape's block window, which the world streamer keeps resident around the viewer. The
 # drawing side builds each slot's mesh and reads the same window.
 dereth-landscape.workspace = true

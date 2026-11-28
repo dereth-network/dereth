@@ -890,6 +890,38 @@ fn main() {
         print!("{}", version_text());
         return;
     }
+    // `--hosted-world <check|take <tag>|apply|undo> <world folder>`: what the hosts page does for a
+    // hosted world following its releases, with no window (DERETH_WORLD_RELEASES names a folder of
+    // releases to follow in place of GitHub's). The world's record says what happened.
+    if args.first().map(String::as_str) == Some("--hosted-world") {
+        let result = match args.get(1..).unwrap_or_default() {
+            [what, dir] if what == "check" => host_world::check_now(Path::new(dir), None),
+            [what, tag, dir] if what == "take" => host_world::check_now(Path::new(dir), Some(tag)),
+            [what, dir] if what == "apply" => host_world::apply_pending(Path::new(dir)),
+            [what, dir] if what == "undo" => host_world::rollback(Path::new(dir)).map(|_| ()),
+            _ => Err(
+                "usage: dereth --hosted-world check|take <tag>|apply|undo <world folder>".into(),
+            ),
+        };
+        if let Some(dir) = args.last() {
+            let r = host_world::record(Path::new(dir));
+            println!(
+                "{}",
+                serde_json::json!({
+                    "served": r.served.as_ref().map(|s| &s.release),
+                    "pending": r.pending.as_ref().map(|o| &o.to.release),
+                    "offer": r.offer.as_ref().map(|o| &o.to.release),
+                    "undo": r.undo.as_ref().map(|s| &s.release),
+                    "message": r.message,
+                })
+            );
+        }
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(windows)]
     if args.len() == 3 && args[0] == "--grant-service" {
         // The elevated half of "Let the launcher start and stop this service".
@@ -1078,6 +1110,38 @@ fn main() {
                 .with_first_realm(defaults),
             ));
             Backend::load_list(&shared);
+            // A hosted world whose release changed its land builds the New Dereth data set again
+            // before it goes in: the Library's world brought up to date, then built.
+            let building = shared.clone();
+            let lyceum = app.state::<components::Shared>().inner().clone();
+            host_world::set_land_builder(Box::new(move || {
+                let log = backend::lock(&building)
+                    .folders()
+                    .data
+                    .join(dereth_launch::newdereth::BUILD_LOG);
+                let offered = world_repos::NEW_DERETH;
+                let remote = world_repos::GitHub {
+                    owner: offered.owner,
+                    repo: offered.repo,
+                };
+                if let Some(world) = backend::lock(&building).newdereth_world() {
+                    if let Some(dir) = world.parent() {
+                        world_repos::update(&remote, dir)?;
+                    }
+                }
+                let fetch = |home: &Path| {
+                    let world = world_repos::fetch(&remote, &offered, home)?;
+                    components::list_fetched(&lyceum, &world);
+                    Ok(world)
+                };
+                Backend::build_newdereth(
+                    &building,
+                    &|program, args, line| newdereth::run_tool(program, args, line, &log),
+                    &fetch,
+                    &components::remember_repository_land,
+                )
+                .map(|_| ())
+            }));
             // Every plugin source's list is read at start, and the updates the setting allows are
             // applied.
             let checking = shared.clone();

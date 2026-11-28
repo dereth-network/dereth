@@ -299,6 +299,35 @@ pub fn world_hash(world_key: &str) -> [u8; 32] {
     Sha256::digest(world_key.as_bytes()).into()
 }
 
+/// The word between a world's key and its land's number in the name of an overlay made over a
+/// built land ([`land_world`]).
+const LAND_WORD: &str = " land ";
+
+/// The name of the overlay of world `world_key` over its land number `land`: `<key> land <n>`.
+/// A client keeps a folder for each world name a server serves, so a server on another land is
+/// another folder to it, and the same land the same folder whoever built it.
+#[must_use]
+pub fn land_world(world_key: &str, land: u32) -> String {
+    format!("{world_key}{LAND_WORD}{land}")
+}
+
+/// The world an overlay's name names, without the land it was made over: the world key of a
+/// [`land_world`] name, else the name itself.
+#[must_use]
+pub fn plain_world(name: &str) -> &str {
+    split_land(name).map_or(name, |(key, _)| key)
+}
+
+/// The world key and the land number of a [`land_world`] name; `None` for any other name.
+#[must_use]
+pub fn split_land(name: &str) -> Option<(&str, u32)> {
+    let (key, land) = name.rsplit_once(LAND_WORD)?;
+    let land = (!land.is_empty() && land.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| land.parse().ok())
+        .flatten()?;
+    (!key.is_empty()).then_some((key, land))
+}
+
 /// A file's layout as an overlay names its base: the SHA-256 of its header and of its whole
 /// directory (every record's id, place in the file, size, version, date and iteration). Any write
 /// to the file moves a record's place or date, so two files with the same fingerprint hold the
@@ -1503,6 +1532,24 @@ impl Drop for OverlayWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lands_world_name_carries_its_world_key_and_land_and_any_other_name_is_plain() {
+        let name = land_world("empyrean-world-newdereth", 1001);
+        assert_eq!(name, "empyrean-world-newdereth land 1001");
+        assert_eq!(split_land(&name), Some(("empyrean-world-newdereth", 1001)));
+        assert_eq!(plain_world(&name), "empyrean-world-newdereth");
+        for other in [
+            "ac2-in-ac1",
+            "a land 12x",
+            "a land ",
+            " land 4",
+            "moon land -1",
+        ] {
+            assert_eq!(split_land(other), None, "{other}");
+            assert_eq!(plain_world(other), other);
+        }
+    }
 
     #[test]
     fn the_tombstones_and_the_manifest_read_back_as_written() {

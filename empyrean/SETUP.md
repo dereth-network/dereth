@@ -916,6 +916,12 @@ The server reads the world's own rules from the folder's `world.toml` and its pl
 port for that stream ([3.5](#35-firewall)). The overlay holds the game's files' content, so never
 share or publish it.
 
+A world of source format 2 names its land by format and recipe, and its overlay's world by the
+land's number. A player whose launcher built that same land joins over it and is sent only the
+world's own records, even with patching off; one on another land is sent the land with
+`patching = true`, and is refused, told which side is behind, with it off
+([docs/formats/52-converted-land.md](../docs/formats/52-converted-land.md)).
+
 ## A world's own rules
 
 A world built from a world repository (`empyrean-import world build`) may carry rules of its own

@@ -30,6 +30,7 @@ Read the first three in order; the rest stand alone.
 | [41-older-records-in-the-later-files.md](41-older-records-in-the-later-files.md) | The three record types whose layout changed inside the later files, and how a reader tells the layouts apart. |
 | [50-scenery-layer.md](50-scenery-layer.md) | Not retail: a world's scenery layer, a lattice of scenery kinds of its own, and how a tile of it grows. |
 | [51-world-release.md](51-world-release.md) | Not retail: a world repository's release, its manifest, each layer's digest and how its version moves. |
+| [52-converted-land.md](52-converted-land.md) | Not retail: a land a converter makes for a world, named by format and recipe, numbered the same on every machine, and joined over a player's own build. |
 
 ## Conventions used on these pages
 

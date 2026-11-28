@@ -405,3 +405,147 @@ fn a_publish_after_one_land_square_changed_raises_only_that_landblock() {
     );
     assert_eq!(after.len(), before.len());
 }
+
+/// A land the converter built for a repository of format 2 with no arguments, in `dir`: one record
+/// of its own over the portal file (`LAND_RECORD`), in the one iteration past the files, its world
+/// named by its land number, and its `land.toml`.
+fn land(f: &Fixture, dir: &Path, land_format: u32) -> u32 {
+    const LAND_RECORD: u32 = 0x0600_0099;
+    let base =
+        lyceum_foundry::dats::DatSet::for_world(&f.dats(), dereth_primitives::EraId::Eor).unwrap();
+    let portal = base.file(ModernDat::Portal).unwrap();
+    let over = dereth_dat::decompose::revision_over(portal);
+    let world = dereth_dat::overlay::land_world("test-repo", 1001);
+    std::fs::create_dir_all(dir).unwrap();
+    let mut w = dereth_dat::overlay::OverlayWriter::open_or_create(
+        &dir.join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+        portal,
+        ModernDat::Portal.file_name(),
+        &world,
+        0,
+    )
+    .unwrap();
+    w.put(dereth_primitives::DataId(LAND_RECORD), &[9; 16], 1, over, 0)
+        .unwrap();
+    w.add_iteration(over, 0).unwrap();
+    w.flush(0).unwrap();
+    drop(w);
+    let recipe = dereth_pack::land::recipe_digest(&[], &|_| Ok(Vec::new())).unwrap();
+    let built = dereth_pack::land::BuiltLand {
+        format: land_format,
+        revision: 1,
+        recipe: dereth_dat::generations::hex(&recipe),
+        recipe_generation: 1,
+        land: 1001,
+        world,
+        content: "00".into(),
+    };
+    std::fs::write(dir.join(dereth_pack::land::BUILT), built.text()).unwrap();
+    LAND_RECORD
+}
+
+/// Each record of the served portal overlay with the iteration it is in.
+fn portal_record_iterations(out: &Path) -> std::collections::BTreeMap<u32, u32> {
+    let file = dereth_dat::DatFile::open(
+        &out.join("overlay")
+            .join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+    )
+    .unwrap();
+    file.iter_entries()
+        .map(|(id, e)| (id.raw(), e.iteration))
+        .filter(|(id, _)| *id >> 16 != 0xFFFF)
+        .collect()
+}
+
+/// A repository of format 2 is served on any land of the format it names made from its recipe:
+/// nothing is numbered by the repository, and no publish is refused for it. The served overlay
+/// takes the land's world name, and is numbered on this host, in the output folder's ledger: the
+/// land is its first iteration past the files, which every record as the land has it keeps, and
+/// each content published over it the next. A land of another format is refused, saying why.
+#[test]
+fn a_format_2_repository_is_served_on_its_land_numbered_on_this_host_past_the_lands_iteration() {
+    let f = Fixture::new("publish-land");
+    let world = repo(&f, PICTURE);
+    let text = std::fs::read_to_string(&world)
+        .unwrap()
+        .replace("format_version = 1", "format_version = 2")
+        .replace(
+            "[land]\nledger = \"land/generations.tsv\"\n",
+            "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n",
+        );
+    std::fs::write(&world, text).unwrap();
+    let on = f.path().join("land/overlay");
+    let land_record = land(&f, &on, 1);
+    let tool = Tool::default();
+    let out = f.path().join("served");
+    let operator = Publish {
+        layer: None,
+        land: Some(&on),
+        number: false,
+        importer: &tool,
+    };
+    let first = publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(first.generation, 1);
+    assert!(!world
+        .parent()
+        .unwrap()
+        .join("land/generations.tsv")
+        .exists());
+    let ledger = lyceum_foundry::publish::served_ledger(&out, "test-repo land 1001");
+    assert!(ledger.is_file(), "the host's own ledger");
+    let once = iterations(&f, &out);
+    assert_eq!(
+        once.len(),
+        2,
+        "the land's iteration and the first publish's"
+    );
+    let at = portal_record_iterations(&out);
+    assert_eq!(
+        at[&land_record], once[0],
+        "the land's record keeps the land's iteration"
+    );
+    assert!(
+        at.values().any(|i| *i == once[1]),
+        "the world's records are past it"
+    );
+    let served = dereth_pack::land::BuiltLand::read(&out.join("overlay"))
+        .unwrap()
+        .expect("the land says what it is");
+    assert_eq!(served.world, "test-repo land 1001");
+
+    // Changed content: the next publish of this host, one iteration more; the land's record
+    // still in the land's.
+    repo(&f, PICTURE + 1);
+    let text = std::fs::read_to_string(&world)
+        .unwrap()
+        .replace("format_version = 1", "format_version = 2")
+        .replace(
+            "[land]\nledger = \"land/generations.tsv\"\n",
+            "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n",
+        );
+    std::fs::write(&world, text).unwrap();
+    let second = publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(second.generation, 2);
+    let twice = iterations(&f, &out);
+    assert_eq!(twice, [once[0], once[0] + 1, once[0] + 2]);
+    assert_eq!(portal_record_iterations(&out)[&land_record], once[0]);
+
+    // A land of another format than the repository names isn't served.
+    let other = f.path().join("land2/overlay");
+    land(&f, &other, 2);
+    let why = publish(
+        &world,
+        &f.dats(),
+        &out,
+        &Publish {
+            land: Some(&other),
+            ..operator
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        why.contains("land format 1") && why.contains("format 2"),
+        "{why}"
+    );
+}

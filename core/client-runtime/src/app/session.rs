@@ -1410,9 +1410,15 @@ impl<S: Shell> App<S> {
             ),
             // `None` is a `0xF7DC` with no body at all, which the handler cannot tell from an
             // empty reason; both take the default.
+            // A server on a land this computer built another of: which side is to update follows.
             SessionEvent::AccountBooted(reason) => (
                 DisconnectNotice::Booted(reason.clone()),
-                text::account_booted_message(reason.as_deref()),
+                match self.ddd.land_hint() {
+                    Some(hint) => {
+                        format!("{} {hint}", text::account_booted_message(reason.as_deref()))
+                    }
+                    None => text::account_booted_message(reason.as_deref()),
+                },
             ),
             // The clock is an input because the handler reads real time at the moment the
             // message lands, and the zone is an input because it does `asctime(localtime(&t))`.

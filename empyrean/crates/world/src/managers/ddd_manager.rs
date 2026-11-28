@@ -179,7 +179,11 @@ pub fn init_iterations_of(
     });
     // Not ACE (V519): the overlay's own records, compressed here to size them, are kept for every
     // client the world patches to its overlay.
-    let keep_overlay_records = base_total.is_some() && ConfigManager::config().dat_overlay.patching;
+    let keep_overlay_records = base_total.is_some()
+        && (ConfigManager::config().dat_overlay.patching
+            || dat_database
+                .overlay_world_key()
+                .is_some_and(|k| empyrean_dat::data_overlay::split_land(&k).is_some()));
 
     let mut compressor = Compressor::new();
     let mut file_count = 0;

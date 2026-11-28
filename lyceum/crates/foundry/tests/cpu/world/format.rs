@@ -30,7 +30,7 @@ fn upgrading_old_sources_keeps_comments_content_and_assigned_ids() {
     for path in [&world, &pack] {
         let text = std::fs::read_to_string(path).unwrap();
         assert!(text.contains("# my"));
-        assert_eq!(format::check(path, &text).unwrap(), format::CURRENT);
+        assert_eq!(format::check(path, &text).unwrap(), format::UPGRADED);
     }
     assert!(format::upgrade(&world, false).unwrap().is_empty());
 }

@@ -11,7 +11,9 @@
 //! whose world is otherwise never patched, a client that keeps overlays is patched too. A client
 //! keeping a folder for each world at an address that answers for another world is told this
 //! world's name and asked again, once, so two worlds taking turns at one address each keep their
-//! data and going back to one sends nothing. A Launch world on the October 31, 1999 portal file
+//! data and going back to one sends nothing. A world on a built land asks a client that names no
+//! world too, so a client that built that land itself starts the world from it and is sent only
+//! what is served over the land. A Launch world on the October 31, 1999 portal file
 //! patches a client on the retail CD's portal file up to its own first, so clients on either end
 //! with the same data; with no overlay, it builds what that takes only when the first such client
 //! asks. A client a Launch world does not patch is told the files the world plays. A world whose
@@ -984,6 +986,8 @@ struct Turn {
     named: Vec<String>,
     asked: usize,
     records: usize,
+    /// Whether the server turned the client away.
+    booted: bool,
 }
 
 /// One login, to the server on `dats`, of a Dereth client over the files `base` that keeps a
@@ -992,6 +996,17 @@ struct Turn {
 /// names into that world's own folder, and answers again when asked; everything it is sent is
 /// written by the client's own patcher.
 fn take_a_turn(dats: &Arc<DatManager>, base: &RetailDatStore, root: &Path) -> Turn {
+    take_a_turn_with(dats, base, root, &[], true)
+}
+
+/// [`take_a_turn`], by a client that built the lands `lands` itself.
+fn take_a_turn_with(
+    dats: &Arc<DatManager>,
+    base: &RetailDatStore,
+    root: &Path,
+    lands: &[std::path::PathBuf],
+    patching: bool,
+) -> Turn {
     use dereth_client_runtime::ddd::{DddPatcher, OverlayTarget};
     use dereth_client_runtime::world_overlay as wo;
     const ADDRESS: &str = "127.0.0.1:9000";
@@ -1001,6 +1016,7 @@ fn take_a_turn(dats: &Arc<DatManager>, base: &RetailDatStore, root: &Path) -> Tu
     let mut patcher = DddPatcher::new(Some(
         OverlayTarget::new(dir, base, ADDRESS).for_each_world_in(root, ADDRESS, &world),
     ));
+    patcher.set_local_lands(lands.to_vec());
     let answer = |store: &RetailDatStore| {
         let laid = wo::laid_world(store);
         (
@@ -1009,7 +1025,32 @@ fn take_a_turn(dats: &Arc<DatManager>, base: &RetailDatStore, root: &Path) -> Tu
         )
     };
     let (first, laid) = answer(&store);
-    let (mut ts, id) = exchange(dats, &first);
+    let (mut ts, id) = if patching {
+        exchange(dats, &first)
+    } else {
+        let mut config = empyrean_common::master_configuration::MasterConfiguration::default();
+        config.dat_overlay.patching = false;
+        let mut ts = TestServer::with_config(Arc::clone(dats), config, |w| {
+            let d = Arc::clone(&w.dats);
+            crate::support::ddd_start::initialize(&mut w.ddd_manager, &d);
+        });
+        ts.auth()
+            .create_account(
+                "acct",
+                "pw",
+                AccessLevel::Player,
+                std::net::Ipv4Addr::LOCALHOST.into(),
+            )
+            .expect("created");
+        let id = ts.connect("acct", "pw");
+        assert!(
+            ts.run_until(1.0, |ts| !ts.received::<DddInterrogation>(id).is_empty()),
+            "interrogation"
+        );
+        ts.send_message(id, NetQueue::ClientCache, &first);
+        ts.run_until(2.0, |_| false);
+        (ts, id)
+    };
     patcher.on_interrogation();
     patcher.answered_for(laid.as_deref());
     let mut seen = 0;
@@ -1041,6 +1082,7 @@ fn take_a_turn(dats: &Arc<DatManager>, base: &RetailDatStore, root: &Path) -> Tu
             .collect(),
         asked: ts.received::<DddInterrogation>(id).len(),
         records: 0,
+        booted: ts.received_raw(id).iter().any(|m| m.opcode == 0xF7DC),
     };
     if let Some(begin) = ts.received::<DddBeginDdd>(id).first() {
         let expected: usize = begin
@@ -1058,6 +1100,116 @@ fn take_a_turn(dats: &Arc<DatManager>, base: &RetailDatStore, root: &Path) -> Tu
     assert_eq!(patcher.refused(), None, "{:?}", patcher.notices());
     turn.records = ts.received::<DddData>(id).len();
     turn
+}
+
+/// A land's overlay of the world `world` in `dir`: [`ADDED`] as `bytes` in the land's iteration,
+/// and with `served`, a record served over the land in the next, as a published world holds it;
+/// with `says`, the land's own `land.toml`.
+fn land_world(
+    store: &RetailDatStore,
+    dir: &Path,
+    world: &str,
+    bytes: &[u8],
+    served: bool,
+    says: bool,
+) -> OverlayDir {
+    let out = OverlayDir::new(dir).expect("an overlay folder");
+    let file = store.portal().base();
+    let revision = revision(&file);
+    let mut w = OverlayWriter::open_or_create(
+        &out.container(ModernDat::Portal),
+        &file,
+        "client_portal.dat",
+        world,
+        0,
+    )
+    .expect("the overlay");
+    w.put(ADDED, bytes, 3, revision, 0).expect("put");
+    w.add_iteration(revision, 0).expect("the land's iteration");
+    if served {
+        w.put(DataId(ADDED.0 + 1), &[4; 32], 3, revision + 1, 0)
+            .expect("put");
+        w.add_iteration(revision + 1, 0).expect("the publish's");
+    }
+    w.flush(0).expect("flushed");
+    if says {
+        let (_, land) = empyrean_dat::data_overlay::split_land(world).expect("a land's world");
+        let built = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: land / 1000,
+            recipe: "aa".into(),
+            recipe_generation: land % 1000,
+            land,
+            world: world.to_owned(),
+            content: "bb".into(),
+        };
+        std::fs::write(dir.join(dereth_pack::land::BUILT), built.text()).expect("land.toml");
+    }
+    out
+}
+
+/// A world served on a built land (`<key> land <n>`) asks a client that keeps overlays and names
+/// no world, so a client that built that very land itself starts the world's folder from it and is
+/// sent only what the server serves over the land; a client that built another land of the world
+/// is sent the land as well.
+#[test]
+fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
+    let scratch = dereth_dat::testing::ScratchDir::new("empyrean-local-land").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let world = empyrean_dat::data_overlay::land_world("New World", 1001);
+    let served = scratch.path().join("served");
+    land_world(&base, &served, &world, &[1; 16], true, false);
+    let dats = overlaid(&base_dir, &served, dereth_primitives::ContainerEra::Modern);
+    // The same land, built on the player's computer.
+    let same = scratch.path().join("built-same");
+    land_world(&base, &same, &world, &[1; 16], false, true);
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &scratch.path().join("player"),
+        std::slice::from_ref(&same),
+        true,
+    );
+    assert_eq!(turn.named.last(), Some(&world));
+    assert!(turn.asked >= 2, "asked again, naming its world: {turn:?}");
+    assert_eq!(
+        turn.records, 1,
+        "the record served over the land alone: {turn:?}"
+    );
+    // Another land of the world, built by another Dereth: the land comes too.
+    let other = scratch.path().join("built-other");
+    let older = empyrean_dat::data_overlay::land_world("New World", 1000);
+    land_world(&base, &other, &older, &[2; 16], false, true);
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &scratch.path().join("other"),
+        std::slice::from_ref(&other),
+        true,
+    );
+    assert_eq!(
+        turn.records, 2,
+        "the land and what is served over it: {turn:?}"
+    );
+    // With patching off, only a client on the land itself is sent anything: what is served over
+    // it. One on another land is turned away.
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &scratch.path().join("off-same"),
+        &[same],
+        false,
+    );
+    assert_eq!((turn.records, turn.booted), (1, false), "{turn:?}");
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &scratch.path().join("off-other"),
+        &[other],
+        false,
+    );
+    assert_eq!((turn.records, turn.booted), (0, true), "{turn:?}");
 }
 
 /// Two worlds taking turns at one address, each one revision past the same base: the client keeps

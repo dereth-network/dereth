@@ -240,6 +240,11 @@ usage: {USAGE}"
         },
         Some("newdereth-world") if args[1..] == ["--version"] => {
             println!("converter {}", dereth_art::ac2_world::CONVERTER);
+            println!(
+                "land format {} revision {}",
+                dereth_art::ac2_world::LAND_FORMAT,
+                dereth_art::ac2_world::LAND_REVISION
+            );
             ExitCode::SUCCESS
         }
         Some("newdereth-world") => match dereth_art::ac2_world::Args::parse_world(&args[1..]) {

@@ -17,7 +17,8 @@ pub struct DatOverlayConfiguration {
     /// Patch a client that keeps overlays (one that says so in its interrogation response) to the
     /// world: send it the overlay's manifest, its revisions and the world's cell records in the
     /// patch. Off, such a client missing the overlay is refused as a client missing iterations
-    /// is with `[ddd] enable_dat_patching` off.
+    /// is with `[ddd] enable_dat_patching` off, unless the world is served on a built land the
+    /// client holds itself: it is still sent what is served over the land.
     #[serde(rename = "Patching")]
     pub patching: bool,
     /// How many patch records a minute a client that keeps overlays is sent; 0 keeps ACE's

@@ -98,6 +98,7 @@ pub fn build(
     let mut built = None;
     let mut converter = String::new();
     let mut refused = None;
+    let mut format_refused = None;
     let ran = run(tool, args, &mut |l| match Line::read(l) {
         Line::Other => {
             if let Some(v) = dereth_launch::newdereth::converter_of(l) {
@@ -105,6 +106,9 @@ pub fn build(
             }
             if let Some(r) = dereth_launch::newdereth::LandRefusal::of(l) {
                 refused = Some(r);
+            }
+            if let Some(r) = dereth_launch::newdereth::FormatRefusal::of(l) {
+                format_refused = Some(r);
             }
         }
         Line::Step(what) => {
@@ -117,8 +121,12 @@ pub fn build(
         }
         Line::Built { file, .. } => built = Some(file),
     });
-    // The world pins another land: said as what to do, not as the converter says it.
+    // The world pins another land, or needs another land format: said as what to do, not as the
+    // converter says it.
     if let Some(r) = refused.filter(|_| ran.is_err()) {
+        return Err(r.words());
+    }
+    if let Some(r) = format_refused.filter(|_| ran.is_err()) {
         return Err(r.words());
     }
     ran?;

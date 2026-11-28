@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- New Dereth servers take any land of the world's format, not one exact build.
 - Fetching New Dereth's world gets its newest written patch, not the empty base.
 - Fixed New Dereth worlds not starting unless published.
 

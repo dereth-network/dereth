@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- New Dereth: joining a server on the land you built skips downloading it.
 - Horizon: the date and time now show as soon as you enter the world.
 - Plugins: nav.follow stops behind a leader that stops.
 

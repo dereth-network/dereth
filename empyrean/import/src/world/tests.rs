@@ -23,7 +23,7 @@ use empyrean_content::WorldContent;
 use empyrean_world_db::compare::differences;
 use empyrean_world_db::files::{default_stamp, set_source};
 
-use super::{check_lines, content, pack_of};
+use super::{check_lines, content, pack_of, run_check};
 
 /// A folder of its own under the temporary folder, removed when dropped.
 struct Scratch(PathBuf);
@@ -3099,4 +3099,88 @@ fn a_release_is_numbered_by_the_rule_and_each_layer_by_its_last_change() {
         .layers
         .iter()
         .all(|l| l.version.as_deref() == Some("0.1.1")));
+}
+
+/// A world of source format 2 is checked against the land it is served on (`--land`): a land of
+/// the format it names made from its recipe serves it, whatever converter made it; a land of
+/// another format fails the check.
+#[test]
+fn a_format_2_world_checks_the_land_it_is_served_on_by_format_and_recipe() {
+    let scratch = Scratch::new("land-format");
+    let path = world(&scratch.0, &sample(), &[]);
+    let text = std::fs::read_to_string(&path)
+        .expect("world.toml")
+        .replace("format_version = 1", "format_version = 2")
+        + "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\nconverter_args = [\"--sky\", \"ac2\"]\n";
+    std::fs::write(&path, text).expect("world.toml");
+    let asked = dereth_pack::land::read(&path)
+        .expect("reads")
+        .expect("a land");
+    let land = |format: u32| {
+        let dir = scratch.0.join(format!("land-{format}"));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let built = dereth_pack::land::BuiltLand {
+            format,
+            revision: 3,
+            recipe: asked.recipe_hex(),
+            recipe_generation: 1,
+            land: 3001,
+            world: "test-world land 3001".into(),
+            content: "aa".into(),
+        };
+        std::fs::write(dir.join(dereth_pack::land::BUILT), built.text()).expect("land.toml");
+        dir
+    };
+    let check = |dir: &Path| {
+        run_check(&[
+            "--world".to_owned(),
+            path.display().to_string(),
+            "--land".to_owned(),
+            dir.display().to_string(),
+        ])
+    };
+    assert_eq!(check(&land(1)), Ok(true));
+    assert_eq!(check(&land(2)), Ok(false));
+}
+
+/// A world of source format 2's land digest is of its land format and recipe alone
+/// (`dereth_pack::land::land_digest`): a file its arguments name moves it, and what
+/// `[land.authored]` records of the land it was written on does not.
+#[test]
+fn a_format_2_worlds_land_digest_is_its_format_and_recipe() {
+    let dir = Scratch::new("land-digest-2");
+    let path = golden_world(&dir.0, &["2000-01-first"]);
+    let text = std::fs::read_to_string(&path).expect("world.toml");
+    let start = text.find("[land]").expect("a land");
+    let text = text[..start].replace("format_version = 1", "format_version = 2")
+        + "[land]\nconverter = \"dereth-art newdereth-world\"\nland_format = 1\nrecipes = \"land/recipes.tsv\"\nconverter_args = [\"--vaults\", \"land/vaults.txt\"]\n\n[land.authored]\ncontent_sha256 = \"aa\"\nland = 1001\n";
+    std::fs::write(&path, &text).expect("world.toml");
+    let land = |path: &Path| {
+        super::digest::inputs_of(path)
+            .expect("digests")
+            .land
+            .expect("a land")
+    };
+    let first = land(&path);
+    let recipe = dereth_pack::land::recipe_digest(
+        &["--vaults".to_owned(), "land/vaults.txt".to_owned()],
+        &|_| Ok(b"a vault\n".to_vec()),
+    )
+    .expect("a recipe");
+    assert_eq!(
+        first.digest,
+        dereth_pack::land::land_digest(1, &super::release::hex(&recipe))
+    );
+    assert_eq!(
+        (first.content_sha256.as_deref(), first.generation),
+        (Some("aa"), Some(1001))
+    );
+    std::fs::write(
+        &path,
+        text.replace("content_sha256 = \"aa\"", "content_sha256 = \"bb\""),
+    )
+    .expect("world.toml");
+    assert_eq!(land(&path).digest, first.digest, "provenance moves nothing");
+    std::fs::write(dir.0.join("land/vaults.txt"), "two vaults\n").expect("vaults");
+    assert_ne!(land(&path).digest, first.digest, "a recipe file moves it");
 }

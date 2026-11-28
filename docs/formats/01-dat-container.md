@@ -379,6 +379,9 @@ record whose bytes are the base's is left to it whatever its iteration says. By 
 goes into one revision, one past the base's iterations; `--iterations world` keeps the world's own
 list instead.
 
+**A world on a converted land** names its overlay by the land it is served on, and numbers its
+iterations from the land's: [52-converted-land.md](52-converted-land.md).
+
 **A world published again** is numbered as the revision after the overlay it was last published
 with, so a server patches a client holding that overlay with what changed alone. A record that
 reads as it did keeps its revision (the last overlay's copy of it, as it was); a record that reads

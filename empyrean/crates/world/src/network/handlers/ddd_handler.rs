@@ -205,11 +205,17 @@ pub fn ddd_interrogation_response_with(
         );
     }
     let overlay_world = !dat_overlay::overlaid(&dats).is_empty();
+    // DIVERGE (V437): a client that holds the land the world is served on is sent what is served
+    // over it whatever the setting: patching off turns away only a client the land itself would
+    // have to be sent to.
     let overlay_patching = overlay_world
         && extension.is_some()
-        && empyrean_common::config_manager::ConfigManager::config()
+        && (empyrean_common::config_manager::ConfigManager::config()
             .dat_overlay
-            .patching;
+            .patching
+            || extension
+                .as_ref()
+                .is_some_and(|r| dat_overlay::holds_land(&dats, r)));
     let mut client_bases = extension
         .as_ref()
         .map(dat_overlay::ClientBases::of)
@@ -258,13 +264,20 @@ pub fn ddd_interrogation_response_with(
     // than this one, it is told this world's name (the manifest; one naming no world from a world
     // without an overlay) and asked again, once a session, so the lists it then answers with are
     // this world's own.
+    // A world on a built land (`<key> land <n>`) is asked of a client that keeps overlays but names
+    // no world too: told the world's name, a client that built that land itself starts the world's
+    // folder from it, and answers with the land's lists.
+    let our_world = dats.portal_dat().overlay_world_key().unwrap_or_default();
+    let names_none = extension.as_ref().is_some_and(|r| {
+        r.flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_OVERLAY != 0
+            && r.world().is_none()
+    }) && empyrean_dat::data_overlay::split_land(&our_world).is_some();
     if let Some(theirs) = extension
         .as_ref()
         .and_then(dereth_protocol::admin::DddInterrogationResponse::world)
+        .or_else(|| names_none.then_some([0; 32]))
     {
-        let ours = empyrean_dat::data_overlay::world_hash(
-            &dats.portal_dat().overlay_world_key().unwrap_or_default(),
-        );
+        let ours = empyrean_dat::data_overlay::world_hash(&our_world);
         let asked = w
             .sessions
             .get(session)
@@ -277,13 +290,19 @@ pub fn ddd_interrogation_response_with(
             if let Some(s) = w.sessions.get_mut(session) {
                 s.overlay_asked_again = true;
             }
+            // The world's name alone: a whole manifest is many fragments, and would arrive after
+            // the question that follows it, which the client would answer before it heard the
+            // name. A world that patches the client sends the whole manifest ahead of its patch.
             enqueue_send(
                 w,
                 session,
-                dat_overlay::game_message_overlay_manifest(&dat_overlay::manifest(
-                    &dats,
-                    &client_bases,
-                )),
+                dat_overlay::game_message_overlay_manifest(
+                    &dereth_protocol::admin::DddOverlayManifest {
+                        world_key: our_world.clone(),
+                        total_bytes: 0,
+                        files: Vec::new(),
+                    },
+                ),
             );
             let again = game_message_ddd_interrogation(w);
             enqueue_send(w, session, again);

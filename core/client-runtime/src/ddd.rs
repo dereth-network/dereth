@@ -418,6 +418,12 @@ impl OverlayTarget {
 #[derive(Debug)]
 pub struct DddPatcher {
     target: Option<OverlayTarget>,
+    /// The lands this computer built ([`crate::config::Config::local_lands`]): a world on one of
+    /// them starts its folder from it.
+    local_lands: Vec<PathBuf>,
+    /// Which side is behind, when the server's world is a land this computer has another of: said
+    /// after the server's refusal.
+    land_hint: Option<String>,
     /// Why this world's overlay is refused, when it is: nothing is written and the patch ends at
     /// once. The log's words, then the player's.
     overlay_refused: Option<String>,
@@ -543,6 +549,8 @@ impl DddPatcher {
             expected: BTreeMap::new(),
             manifest_tombstones: BTreeMap::new(),
             blocklist: BTreeSet::new(),
+            local_lands: Vec::new(),
+            land_hint: None,
             created: BTreeSet::new(),
             unchecked: Vec::new(),
             manifest_seen: false,
@@ -619,6 +627,18 @@ impl DddPatcher {
     #[must_use]
     pub fn refusal(&self) -> Option<&Refusal> {
         self.overlay_refusal.as_ref()
+    }
+
+    /// The lands this computer built, which a world on one of them starts from.
+    pub fn set_local_lands(&mut self, lands: Vec<PathBuf>) {
+        self.local_lands = lands;
+    }
+
+    /// Which side is to update, when the server's world is a land this computer built another
+    /// of: what a refusal to join is followed by.
+    #[must_use]
+    pub fn land_hint(&self) -> Option<&str> {
+        self.land_hint.as_deref()
     }
 
     /// Refuse this world's overlay for `refusal`, which the caller found: nothing more of it is
@@ -869,6 +889,31 @@ impl DddPatcher {
             };
         }
         let to = crate::world_overlay::world_folder(&root, &world);
+        // A world on a land this computer built starts from it, when its folder holds nothing yet
+        // and this session wrote nothing ahead of the world's name.
+        let wrote_ahead = !target.dir.containers().is_empty()
+            && target
+                .dir
+                .containers()
+                .iter()
+                .all(|p| self.created.iter().any(|c| target.dir.container(*c) == *p));
+        let empty = crate::world_overlay::open_folder(&to).is_ok_and(|d| d.containers().is_empty());
+        if empty && !wrote_ahead {
+            match crate::world_overlay::local_land(&self.local_lands, &world) {
+                Some(land) => match crate::world_overlay::seed_from_land(land, &to) {
+                    Ok(n) => tracing::info!(
+                        "DDD the world {world:?} starts from the land built here, {} ({n} file(s))",
+                        land.display()
+                    ),
+                    Err(e) => tracing::warn!(
+                        "DDD the land built here, {}, could not start {}: {e}",
+                        land.display(),
+                        to.display()
+                    ),
+                },
+                None => self.land_hint = land_hint(&self.local_lands, &world),
+            }
+        }
         let next = crate::world_overlay::open_folder(&to).map_err(|e| {
             (
                 Refusal::from_error(&e),
@@ -932,6 +977,12 @@ impl DddPatcher {
             "DDD the world {world:?} is kept in {} from now on",
             next.path().display()
         );
+        for gone in crate::world_overlay::prune_lands(&root, next.path(), &world) {
+            tracing::info!(
+                "DDD an older land of the world kept in {} is let go",
+                gone.display()
+            );
+        }
         target.dir = next;
         target.world_key.clone_from(&world);
         self.switched = true;
@@ -1730,6 +1781,36 @@ fn entry_date(time: Option<std::time::Duration>) -> u32 {
     time.map_or(0, |duration| duration.as_secs() as u32)
 }
 
+/// Which side is behind, in the player's words, when a server's world is the land `world` and this
+/// computer built another land of the same world among `lands`: a later converter's land (the
+/// thousands of a land's number) is a newer Dereth's, and a later recipe a newer world's. `None`
+/// when no land of that world was built here.
+#[must_use]
+pub fn land_hint(lands: &[PathBuf], world: &str) -> Option<String> {
+    let (key, theirs) = dereth_dat::overlay::split_land(world)?;
+    let ours = lands
+        .iter()
+        .filter_map(|d| dereth_pack::land::BuiltLand::read(d).ok().flatten())
+        .filter_map(|l| {
+            let (k, n) = dereth_dat::overlay::split_land(&l.world)?;
+            (k == key).then_some(n)
+        })
+        .max()?;
+    let rev = |n: u32| n / dereth_pack::land::RECIPES;
+    Some(
+        if rev(theirs) > rev(ours) {
+            "This server's land was built by a newer Dereth than yours: update Dereth."
+        } else if rev(theirs) < rev(ours) {
+            "This server's land was built by an older Dereth than yours: its host needs to update."
+        } else if theirs > ours {
+            "This server's world is newer than the copy on this computer: update the world in the Library and build its data set again."
+        } else {
+            "This server's world is older than the copy on this computer: its host needs to update."
+        }
+        .to_owned(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2246,6 +2327,162 @@ mod tests {
         layout.on_manifest(&manifest(None));
         assert!(layout.refused().is_some_and(|r| r.contains("made against")));
         drop(scratch);
+    }
+
+    /// An overlay of `world` in folder `dir` over `base`, holding `record` as `body`.
+    fn land_overlay(dir: &Path, base: &DatFile, world: &str, record: u32, body: &[u8]) {
+        let folder = OverlayDir::new(dir).expect("a folder");
+        let mut w = dereth_dat::overlay::OverlayWriter::open_or_create(
+            &folder.container(DatTarget::Local),
+            base,
+            "client_local_English.dat",
+            world,
+            0,
+        )
+        .expect("an overlay");
+        w.put(DataId(record), body, 1, 2, 0).expect("the record");
+        w.add_iteration(2, 0).expect("its iteration");
+        w.flush(0).expect("written");
+    }
+
+    /// Behaviour: none (tooling: a world on a land this computer built starts from it)
+    /// A server's world on a land this computer built (`<key> land <n>`) starts its folder from
+    /// that land, so what the land holds is not sent again; the world's older lands kept at that
+    /// server are let go past the one before it.
+    #[test]
+    fn a_land_world_starts_from_the_land_built_here_and_its_older_lands_are_let_go() {
+        const ADDRESS: &str = "127.0.0.1:9000";
+        const RECORD: u32 = 0x2100_0003;
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-local-land").expect("scratch");
+        let base = language_file(&scratch.path().join("base"), [0x2100_0001, 0x2100_0002], 1);
+        let body = vec![5u8; 24];
+        let world = dereth_dat::overlay::land_world("World", 1001);
+        let built = scratch.path().join("library/newdereth/overlay");
+        land_overlay(&built, &base, &world, RECORD, &body);
+        let says = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: 1,
+            recipe: "aa".into(),
+            recipe_generation: 1,
+            land: 1001,
+            world: world.clone(),
+            content: "bb".into(),
+        };
+        std::fs::write(built.join(dereth_pack::land::BUILT), says.text()).expect("land.toml");
+        let root = scratch.path().join("server");
+        // Two older lands of the world, and another world, already kept at this server.
+        for (n, name) in [
+            dereth_dat::overlay::land_world("World", 998),
+            dereth_dat::overlay::land_world("World", 999),
+            "Elsewhere land 5".to_owned(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let folder = crate::world_overlay::world_folder(&root, &name);
+            land_overlay(&folder, &base, &name, RECORD, &body);
+            // Each written before the next.
+            let at = std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(1_000 + u64::try_from(n).unwrap());
+            for e in std::fs::read_dir(&folder).unwrap() {
+                let f = std::fs::File::options()
+                    .write(true)
+                    .open(e.unwrap().path())
+                    .unwrap();
+                f.set_modified(at).unwrap();
+            }
+        }
+        let start = crate::world_overlay::world_folder(&root, ADDRESS);
+        let mut p = DddPatcher::new(Some(
+            OverlayTarget::with_bases(
+                OverlayDir::new(&start).expect("a folder"),
+                [(DatTarget::Local, base.clone())],
+                ADDRESS,
+            )
+            .for_each_world_in(&root, ADDRESS, ADDRESS),
+        ));
+        p.set_local_lands(vec![built.clone()]);
+        p.on_interrogation();
+        p.answered_for(None);
+        p.on_manifest(&DddOverlayManifest {
+            world_key: world.clone(),
+            total_bytes: 0,
+            files: vec![dereth_protocol::admin::OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![2],
+                records: vec![dereth_protocol::admin::OverlayRecord {
+                    id: RECORD,
+                    iteration: 2,
+                    size: 24,
+                    sha256: dereth_dat::overlay::record_hash(&body),
+                }],
+                tombstones: Vec::new(),
+            }],
+        });
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+        assert!(p.take_switched());
+        let own = crate::world_overlay::world_folder(&root, &world);
+        assert_eq!(p.dir(), Some(own.as_path()));
+        let layer = OverlayDir::new(&own)
+            .unwrap()
+            .layer_over(DatTarget::Local, &base, Some(&world))
+            .expect("the land built here")
+            .expect("a container");
+        assert_eq!(layer.read(DataId(RECORD)).unwrap(), body);
+        assert_eq!(p.land_hint(), None);
+        let kept = |name: &str| crate::world_overlay::world_folder(&root, name).is_dir();
+        assert!(
+            kept(&dereth_dat::overlay::land_world("World", 999)),
+            "the land before"
+        );
+        assert!(
+            !kept(&dereth_dat::overlay::land_world("World", 998)),
+            "an older land goes"
+        );
+        assert!(kept("Elsewhere land 5"), "another world's lands stay");
+        drop(p);
+        drop(scratch);
+    }
+
+    /// Behaviour: none (tooling: which side a player is told to update)
+    #[test]
+    fn a_server_on_another_land_of_a_world_built_here_says_which_side_is_behind() {
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-land-hint").expect("scratch");
+        let built = scratch.path().join("land");
+        std::fs::create_dir_all(&built).unwrap();
+        let says = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: 2,
+            recipe: "aa".into(),
+            recipe_generation: 3,
+            land: 2003,
+            world: dereth_dat::overlay::land_world("World", 2003),
+            content: "bb".into(),
+        };
+        std::fs::write(built.join(dereth_pack::land::BUILT), says.text()).unwrap();
+        let hint = |n: u32| {
+            land_hint(
+                std::slice::from_ref(&built),
+                &dereth_dat::overlay::land_world("World", n),
+            )
+        };
+        assert!(hint(3001).unwrap().contains("update Dereth"));
+        assert!(hint(1003).unwrap().contains("host needs to update"));
+        assert!(hint(2004)
+            .unwrap()
+            .contains("update the world in the Library"));
+        assert!(hint(2002).unwrap().contains("host needs to update"));
+        assert_eq!(
+            land_hint(std::slice::from_ref(&built), "Another land 2003"),
+            None
+        );
+        assert_eq!(land_hint(std::slice::from_ref(&built), "World"), None);
     }
 
     /// Behaviour: none (a world kept in a folder of its own: records that come ahead of its name)

@@ -13,6 +13,14 @@
 //!    follows the overlay it served there: a record that reads as it did keeps its iteration, and
 //!    only what changed takes the new generation's, so a client is sent what changed alone. A
 //!    first publish into a new folder has none to follow: its clients take it whole, once.
+//!
+//!    A world of source format 2 names its land by format and recipe, and the land its own world
+//!    name, `<key> land <n>` ([`dereth_pack::land`]). The served overlay takes that name, and is
+//!    numbered on this host alone, in a ledger kept in the output folder
+//!    ([`SERVED_LEDGER`]): the land is its first iteration past the files, and each content
+//!    published over it the next, in the order this host first served it. A record as the land
+//!    has it keeps the land's iteration, so a player who built the land is sent the world's
+//!    records alone. Nothing is numbered by the repository, and nothing is refused for it.
 //! 3. **The world pack** (`world.pack`), built by the server's own tool at the same layer
 //!    (`empyrean-import world build`).
 //!
@@ -35,6 +43,26 @@ use crate::repo_world;
 
 /// The ledger's place in the repository when its world file names none.
 pub const LEDGER: &str = "land/generations.tsv";
+
+/// The ledger in a publish's output folder numbering what this host has served over a land of a
+/// world of format 2 (`served-<land world>.tsv`, by the land's world name made safe for a file).
+#[must_use]
+pub fn served_ledger(out: &Path, land_world: &str) -> PathBuf {
+    let safe: String = land_world
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    out.join(format!("served-{safe}.tsv"))
+}
+
+/// The ledger file a world of format 2's publish numbers in: [`served_ledger`] in `out`.
+pub const SERVED_LEDGER: &str = "served-<land world>.tsv";
 
 /// What to publish, and how.
 pub struct Publish<'a> {
@@ -167,6 +195,31 @@ impl Numbered {
         })
     }
 
+    /// The generation of `records` and the deletions `tombstones` among what this host has served
+    /// over one land, in the ledger `ledger` ([`served_ledger`]): the one it has, or the next.
+    ///
+    /// # Errors
+    /// A ledger that doesn't read.
+    pub fn served(
+        ledger: &Path,
+        records: &Records,
+        tombstones: &std::collections::BTreeMap<ModernDat, std::collections::BTreeSet<(u32, u32)>>,
+    ) -> Result<Self, Error> {
+        let digest = served_digest(records, tombstones);
+        let mut l = match std::fs::read_to_string(ledger) {
+            Ok(text) => Ledger::parse(&text)
+                .map_err(|e| Error::Refused(format!("{}: {e}", ledger.display())))?,
+            Err(_) => Ledger::default(),
+        };
+        let (generation, new) = l.generation(&digest);
+        Ok(Self {
+            generation,
+            digest: generations::hex(&digest),
+            ledger: ledger.to_path_buf(),
+            added: new.then(|| l.text()),
+        })
+    }
+
     /// Whether the ledger lacked this content.
     #[must_use]
     pub fn is_new(&self) -> bool {
@@ -239,14 +292,31 @@ pub fn publish(
     let build = out.join(".build");
     let world = repo_world::world_of(&repo, at, p.land, &build).map_err(refused)?;
     repo_world::check_inputs(&repo, dats).map_err(refused)?;
-    let key = world.key.clone();
+    let mut key = world.key.clone();
+    // A land of a world of format 2: the served overlay is its world's, numbered on this host.
+    let land = match (
+        dereth_pack::land::read(world_toml)
+            .map_err(refused)?
+            .filter(dereth_pack::land::WorldLand::by_format),
+        p.land,
+    ) {
+        (Some(_), Some(dir)) => dereth_pack::land::BuiltLand::read(dir).map_err(refused)?,
+        _ => None,
+    };
+    if let Some(l) = &land {
+        key.clone_from(&l.world);
+    }
 
-    // The served overlay, numbered from the repository's ledger.
+    // The served overlay, numbered from the repository's ledger, or for a land of a world of
+    // format 2 from this host's.
     let s = crate::edit::Session::open_world(world, dats, None, None)?;
     let c = s.compiled();
-    let n = Numbered::of(world_toml, &c.records, &c.tombstones)?;
+    let n = match &land {
+        Some(l) => Numbered::served(&served_ledger(out, &l.world), &c.records, &c.tombstones)?,
+        None => Numbered::of(world_toml, &c.records, &c.tombstones)?,
+    };
     let (generation, new, ledger_path) = (n.generation, n.is_new(), n.ledger.clone());
-    if new && !p.number {
+    if new && !p.number && land.is_none() {
         return Err(refused(format!(
             "the world served at {layer} (content {}) has no generation in {}: its author publishes it with --number and commits the ledger's new line; an operator never numbers one",
             n.digest,
@@ -255,16 +325,42 @@ pub fn publish(
     }
     n.record()?;
     // Numbered after the overlay this folder last served, so a client is sent what changed alone.
+    // Over a land of a world of format 2, its first iteration is the land's own, and what follows
+    // the publishes': a first publish over a land (or into a new folder) follows the land itself,
+    // so what the land holds keeps the land's iteration.
     let overlay = out.join("overlay");
+    let follow = match (&land, p.land) {
+        (Some(l), Some(dir)) => {
+            let last = dereth_pack::land::BuiltLand::read(&overlay)
+                .ok()
+                .flatten()
+                .filter(|_| overlay.is_dir());
+            if last.is_some_and(|b| b.world == l.world) {
+                overlay.clone()
+            } else {
+                dir.to_path_buf()
+            }
+        }
+        _ => overlay.clone(),
+    };
     let followed = crate::compile::write_records_after(
         &c.records,
         &c.tombstones,
         s.base(),
         &key,
         &overlay,
-        generation,
-        Some(&overlay),
+        // A land's publishes count from the land's iteration: the first is its second.
+        if land.is_some() {
+            generation + 1
+        } else {
+            generation
+        },
+        Some(&follow),
     )?;
+    if let Some(l) = &land {
+        let p = overlay.join(dereth_pack::land::BUILT);
+        std::fs::write(&p, l.text()).map_err(|e| Error::io(&p, e))?;
+    }
     crate::compile::carry_world_files(s.world(), &overlay)?;
 
     // The world pack, by the server's own tool.
@@ -304,8 +400,14 @@ pub fn publish(
          world_pack_path = \"{pack}\"\n\n\
          [dat_overlay]\n\
          path = \"{overlay}\"\n\
-         # The land is streamed to every client that joins: patching must stay on.\n\
+         {patching}\n\
          patching = true\n{era_lines}",
+        patching = if land.is_some() {
+            "# A player who built this land is sent the world's records alone; with patching on, \
+             the land goes to every other client that joins, and off, they are refused."
+        } else {
+            "# The land is streamed to every client that joins: patching must stay on."
+        },
         dats = slash(dats),
         pack = slash(&pack),
         overlay = slash(&overlay),

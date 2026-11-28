@@ -3,7 +3,7 @@
 //! **Depends on** the transport crate (`dereth-transport`), for the server-tracker login that asks
 //! a server whether it is up, the primitives crate (`dereth-primitives`), for the client's era
 //! table, the data-file crate (`dereth-dat`), for a dat's identity and iterations in either
-//! layout, the client's contract (`dereth-client-contract`), for the client's preferences file
+//! layout, the pack crate (`dereth-pack`), for a world repository's land by format and recipe, the client's contract (`dereth-client-contract`), for the client's preferences file
 //! and the interface it names, the client's input crate (`dereth-input`), for a pad's state as
 //! the client reads it, the plugin packages crate (`dereth-plugin-package`), for the plugins it
 //! installs and the lists of the sources it installs them from, the art pack source list

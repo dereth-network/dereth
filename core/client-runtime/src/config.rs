@@ -327,6 +327,11 @@ pub struct Config {
     /// from run to run. Only the folder follows from it: the client connects to [`Self::host`] and
     /// [`Self::port`] as ever. `None`: the address it connects to.
     pub overlay_address: Option<(String, u32)>,
+    /// `--local-land <dir>`, any number of times: a land this computer built itself (a converter's
+    /// overlay folder, saying what land it is in its `land.toml`). A server whose world is that
+    /// land (`<key> land <n>`) is joined over it, its folder for the world started from it, so the
+    /// server sends only what it serves over the land.
+    pub local_lands: Vec<PathBuf>,
     /// `--object-visuals <world|legacy|modern>`: the era whose look the world's objects draw
     /// with, over `[Render] Objects` (which it also sets, so the options page shows it). `None`:
     /// the switch was not given and the preference stands; `Some(None)`: the world's own.
@@ -707,6 +712,7 @@ impl Default for Config {
             classic_dat_dir: None,
             overlay_dat_dir: None,
             overlay_address: None,
+            local_lands: Vec::new(),
             world_base: None,
             era: None,
             era_features: dereth_primitives::EraFeatureOverrides::default(),
@@ -874,6 +880,12 @@ const REBUILD_SWITCHES: &[Switch] = &[
     // Where the world's overlay is kept.
     Switch {
         long: "overlay-dat-dir",
+        short: None,
+        arity: Arity::Required,
+    },
+    // A land this computer built, which a world on that land starts from.
+    Switch {
+        long: "local-land",
         short: None,
         arity: Arity::Required,
     },
@@ -1863,6 +1875,7 @@ impl Config {
             "dat-dir" => self.dat_dir = PathBuf::from(v),
             "classic-dat-dir" => self.classic_dat_dir = Some(PathBuf::from(v)),
             "overlay-dat-dir" => self.overlay_dat_dir = Some(PathBuf::from(v)),
+            "local-land" => self.local_lands.push(PathBuf::from(v)),
             "overlay-address" => {
                 let bad = || ConfigError::new(format!("bad --overlay-address {v:?} (host:port)"));
                 let (host, port) = v.trim().rsplit_once(':').ok_or_else(bad)?;

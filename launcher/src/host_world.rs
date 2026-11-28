@@ -18,7 +18,10 @@
 //!   world over the database it plays), or a world database or land of its own, is held and says
 //!   so: it is never overwritten;
 //! - a pack that needs a newer Empyrean waits for the server's own update;
-//! - a world whose land changed waits until the land it plays can serve the new one
+//! - a world whose land changed builds its land again first: the land it plays is New Dereth's data
+//!   set, and the launcher builds that again with its own converter as the new world goes in
+//!   ([`set_land_builder`]); a land it can't build so that it serves the release (its files are
+//!   missing, or its converter makes another land format) holds the update, saying why
 //!   ([`land_is_built`]).
 //!
 //! The world database replaced is kept beside the new one, so Undo puts it back
@@ -88,6 +91,10 @@ pub struct Offer {
     /// The world is the one served, and only the land changed.
     #[serde(default)]
     pub land_only: bool,
+    /// The land the world plays is built again before the world goes in, to the land the release
+    /// names (its digest).
+    #[serde(default)]
+    pub land: Option<String>,
     #[serde(default)]
     pub notes: String,
 }
@@ -286,6 +293,11 @@ pub trait Fetcher {
     /// # Errors
     /// A download or a build that fails.
     fn build(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String>;
+    /// Whether the land the world plays can be built again here, before a world whose land
+    /// changed goes in.
+    fn builds_land(&self) -> bool {
+        false
+    }
 }
 
 /// The world's own `empyrean-import`, beside its server: it downloads a layer's pack as Get world
@@ -380,6 +392,105 @@ impl Fetcher for Import {
         });
         let _ = std::fs::remove_dir_all(&source);
         built
+    }
+}
+
+/// The world's own `empyrean-import`, with the land built again by what registered it
+/// ([`set_land_builder`]).
+struct WithLand(Import);
+
+impl Fetcher for WithLand {
+    fn pack(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        self.0.pack(line, to, out)
+    }
+
+    fn build(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        self.0.build(line, to, out)
+    }
+
+    fn builds_land(&self) -> bool {
+        LAND_BUILDER.get().is_some()
+    }
+}
+
+/// The variable naming a folder of a world repository's releases to follow in place of GitHub's:
+/// one folder a release, named by its tag (`v0.2.0`), holding what `empyrean-import world release`
+/// wrote (its `manifest.json` and packs) and, optionally, its notes as `NOTES.md`. For a release
+/// tried out before it is published.
+pub const RELEASES_VAR: &str = "DERETH_WORLD_RELEASES";
+
+/// A folder of a world repository's releases ([`RELEASES_VAR`]), answering as GitHub's releases
+/// API does, and getting a layer's pack from it.
+#[derive(Debug, Clone)]
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    fn tag_dir(&self, tag: Option<&str>) -> Result<(String, PathBuf), String> {
+        let tags: Vec<String> = std::fs::read_dir(&self.0)
+            .map_err(|e| format!("{}: {e}", self.0.display()))?
+            .filter_map(Result::ok)
+            .filter(|e| e.path().join(release::MANIFEST).is_file())
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .filter(|t| release::version(t).is_some())
+            .collect();
+        let tag = match tag {
+            Some(t) => tags.iter().find(|x| *x == t).cloned(),
+            None => tags.iter().max_by_key(|t| release::version(t)).cloned(),
+        }
+        .ok_or("not found (HTTP 404)")?;
+        let dir = self.0.join(&tag);
+        Ok((tag, dir))
+    }
+}
+
+impl Releases for Folder {
+    fn release(&self, _repository: &str, tag: Option<&str>) -> Result<String, String> {
+        let (tag, dir) = self.tag_dir(tag)?;
+        let manifest = std::fs::read(dir.join(release::MANIFEST)).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "tag_name": tag,
+            "body": std::fs::read_to_string(dir.join("NOTES.md")).unwrap_or_default(),
+            "assets": [{
+                "name": release::MANIFEST,
+                "browser_download_url": format!("folder:{tag}/{}", release::MANIFEST),
+                "digest": format!("sha256:{}", sha256_hex(&manifest)),
+            }],
+        })
+        .to_string())
+    }
+
+    fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        let rest = url.strip_prefix("folder:").ok_or("not this folder's")?;
+        let bytes = std::fs::read(self.0.join(rest)).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > limit {
+            return Err("The file is too large.".into());
+        }
+        Ok(bytes)
+    }
+}
+
+impl Fetcher for Folder {
+    fn pack(&self, _line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        let (_, dir) = self.tag_dir(Some(&to.release))?;
+        let text =
+            std::fs::read_to_string(dir.join(release::MANIFEST)).map_err(|e| e.to_string())?;
+        let manifest = Manifest::parse(&text)?;
+        let pack = manifest
+            .layer(&to.layer)?
+            .pack
+            .clone()
+            .ok_or("The release packs no world for that layer.")?;
+        let (_, holder) = self.tag_dir(Some(&pack.release))?;
+        std::fs::copy(holder.join(&pack.asset), out).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn build(&self, _line: &Line, _to: &Served, _out: &Path) -> Result<(), String> {
+        Err("A layer no release packs is built only from GitHub's releases.".into())
+    }
+
+    fn builds_land(&self) -> bool {
+        LAND_BUILDER.get().is_some()
     }
 }
 
@@ -492,8 +603,32 @@ pub fn hold_of(text: &str, dir: &Path) -> Option<Hold> {
 /// changed never holds an update back.
 #[must_use]
 pub fn land_is_built(land: &release::Land, text: &str, dir: &Path) -> Option<bool> {
-    let _ = (land, text, dir);
-    None
+    let built = played_land(text, dir)?;
+    Some(built.release_digest() == land.digest)
+}
+
+/// The land the world configured by `text` in `dir` plays, as its `land.toml` says; `None` for a
+/// world on no land, or one that says nothing (a land made before lands were named by format).
+fn played_land(text: &str, dir: &Path) -> Option<dereth_pack::land::BuiltLand> {
+    let folder = PathBuf::from(host_config::plays(text, dir).dat_overlay?);
+    let folder = if folder.is_absolute() {
+        folder
+    } else {
+        dir.join(folder)
+    };
+    dereth_pack::land::BuiltLand::read(&folder).ok().flatten()
+}
+
+/// What builds the land a hosted world plays again (the launcher's New Dereth data set, with its
+/// own converter): whatever registered it ([`set_land_builder`]).
+pub type LandBuilder = dyn Fn() -> Result<(), String> + Send + Sync;
+
+static LAND_BUILDER: std::sync::OnceLock<Box<LandBuilder>> = std::sync::OnceLock::new();
+
+/// Register what builds a hosted world's land again: the launcher's New Dereth data set build.
+/// The first registration stands.
+pub fn set_land_builder(build: Box<LandBuilder>) {
+    let _ = LAND_BUILDER.set(build);
 }
 
 /// Check the world in `dir`'s world repository for a newer release, at `now` (seconds since
@@ -609,16 +744,22 @@ fn check_held(
     if r.pending.as_ref().is_some_and(|p| p.to.release == tag) {
         return Ok(());
     }
+    // A land that changed is built again before the world goes in, when it can be here; else the
+    // world waits for the host to build it.
+    let mut rebuild = None;
     if swap.land {
         if let Some(land) = &manifest.land {
             if land_is_built(land, text, dir) == Some(false) {
-                r.offer = None;
-                r.message = Some(format!(
-                    "{} {tag} changes the land. Build the New Dereth data set again in the \
-                     Library; the world updates once it plays the new land.",
-                    line.name
-                ));
-                return Ok(());
+                if !fetch.builds_land() {
+                    r.offer = None;
+                    r.message = Some(format!(
+                        "{} {tag} changes the land. Build the New Dereth data set again in the \
+                         Library; the world updates once it plays the new land.",
+                        line.name
+                    ));
+                    return Ok(());
+                }
+                rebuild = Some(land.digest.clone());
             }
         }
     }
@@ -626,6 +767,7 @@ fn check_held(
         notes: notes_for(&changed_in(&swap.to)),
         build: matches!(swap.fetch, Some(Fetch::Build)),
         land_only: swap.fetch.is_none(),
+        land: rebuild,
         to: swap.to,
     };
     let taken = take == Some(tag.as_str());
@@ -716,6 +858,14 @@ fn beside(pack: &Path, suffix: &str) -> PathBuf {
 /// # Errors
 /// A world database that won't move, said in the record too.
 pub fn apply_pending(dir: &Path) -> Result<(), String> {
+    apply_pending_with(dir, LAND_BUILDER.get().map(|b| &**b))
+}
+
+/// [`apply_pending`], the land built again (when the world's update asks for it) by `land`.
+///
+/// # Errors
+/// As [`apply_pending`]; and a land that won't build, or built isn't the one the release names.
+pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), String> {
     let _held = host_updates::hold(dir)?;
     let mut r = record(dir);
     let Some(offer) = r.pending.take() else {
@@ -728,6 +878,19 @@ pub fn apply_pending(dir: &Path) -> Result<(), String> {
     let result = (|| {
         if let Some(hold) = hold_of(&text, dir) {
             return Err(hold.words(name));
+        }
+        // The land first, while the world is stopped: the release's land, or nothing goes in.
+        if let Some(want) = &offer.land {
+            let build = land.ok_or("This launcher can't build the land here.")?;
+            build().map_err(|e| format!("The land could not be built: {e}"))?;
+            let built = played_land(&text, dir).map(|l| l.release_digest());
+            if built.as_deref() != Some(want.as_str()) {
+                return Err(format!(
+                    "The land built isn't the one {name} {} needs: update Dereth, or the New \
+                     Dereth world in the Library, and build its data set again.",
+                    offer.to.release
+                ));
+            }
         }
         if !offer.land_only {
             let pack = crate::host_publication::pack_path(dir);
@@ -842,7 +1005,19 @@ pub fn check_now(dir: &Path, take: Option<&str>) -> Result<(), String> {
     if line_of(&host_config::Settings::from_config(&text)?.era).is_none() {
         return Ok(());
     }
-    let import = Import::of(dir)?;
+    // A folder of releases to try out, when the variable names one; else GitHub's.
+    if let Some(folder) = std::env::var_os(RELEASES_VAR).filter(|v| !v.is_empty()) {
+        let folder = Folder(PathBuf::from(folder));
+        return check(
+            dir,
+            &folder,
+            &folder,
+            host_updates::automatic(dir),
+            take,
+            now(),
+        );
+    }
+    let import = WithLand(Import::of(dir)?);
     check(
         dir,
         &GitHub,

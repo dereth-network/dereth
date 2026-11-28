@@ -25,6 +25,8 @@ mimalloc.workspace = true
 dereth-primitives.workspace = true
 # The retail files and their records.
 dereth-dat.workspace = true
+# A world repository's land by format and recipe, from source format 2.
+dereth-pack.workspace = true
 dereth-assets.workspace = true
 # The interior cells, their statics and the buildings they belong to.
 dereth-world-data.workspace = true

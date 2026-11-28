@@ -191,6 +191,43 @@ fn land_of(dir: &Path, file: &toml::Table) -> Result<Option<Land>, String> {
     if !land.contains_key("converter") {
         return Ok(None);
     }
+    // A world of source format 2 names its land by format and recipe: its digest is of those
+    // alone, never of what `[land.authored]` records of the land it was written on.
+    let format2 = file
+        .get("format_version")
+        .and_then(toml::Value::as_integer)
+        .is_some_and(|v| v >= i64::from(dereth_pack::land::LAND_BY_FORMAT));
+    if format2 {
+        let format = land
+            .get("land_format")
+            .and_then(toml::Value::as_integer)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or("[land] names no land_format, which a world of format 2 must")?;
+        let words: Vec<String> = land
+            .get("converter_args")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let recipe = dereth_pack::land::recipe_digest(&words, &|name| {
+            let path = dir.join(name);
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        })?;
+        let authored = land.get("authored").and_then(toml::Value::as_table);
+        return Ok(Some(Land {
+            digest: dereth_pack::land::land_digest(format, &hex(&recipe)),
+            content_sha256: authored
+                .and_then(|a| a.get("content_sha256"))
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty()),
+            generation: authored
+                .and_then(|a| a.get("land"))
+                .and_then(toml::Value::as_integer)
+                .and_then(|g| u64::try_from(g).ok()),
+        }));
+    }
     let mut text = format!(
         "{LAND}\nland {}\n",
         canonical(&toml::Value::Table(land.clone()))

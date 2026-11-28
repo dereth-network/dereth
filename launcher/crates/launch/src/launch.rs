@@ -104,6 +104,9 @@ pub struct LaunchRequest<'a> {
     /// The place package of the world's era ([`crate::places`]), when one is built: the Dereth
     /// client's travel takes it in as hints.
     pub nav_hints: Option<PathBuf>,
+    /// The lands this computer built (New Dereth's data set): the Dereth client starts a world on
+    /// one of them from it, so its server sends only what it serves over the land.
+    pub local_lands: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +265,9 @@ pub fn plan(req: &LaunchRequest<'_>) -> Result<LaunchPlan, PlanError> {
             if let Some(hints) = &req.nav_hints {
                 args.extend([plain("--nav-hints"), plain(hints.display().to_string())]);
             }
+            for land in &req.local_lands {
+                args.extend([plain("--local-land"), plain(land.display().to_string())]);
+            }
             args.extend(describe(req.world).args().into_iter().map(Arg::Plain));
             // The world's plugin policy, for the client's plugin host to honour and show.
             let policy = req
@@ -405,6 +411,7 @@ mod tests {
             art_packs: Vec::new(),
             interface: None,
             nav_hints: None,
+            local_lands: Vec::new(),
         }
     }
 
@@ -431,6 +438,26 @@ mod tests {
             hints(&inst(ClientKind::Retail), Some("/data/places/eor-v0.9.296")),
             None
         );
+    }
+
+    /// Behaviour: none (tooling: the Dereth client is handed the lands this computer built, and a
+    /// retail client never is)
+    #[test]
+    fn the_lands_built_here_reach_the_dereth_client_and_never_retail() {
+        let w = world(Emulator::Empyrean);
+        let lands = |i: &Installation| {
+            let mut r = req(&w, i);
+            r.local_lands = vec![PathBuf::from("/lib/newdereth/overlay")];
+            let argv = plan(&r).unwrap().argv("x");
+            argv.iter()
+                .position(|a| a == "--local-land")
+                .map(|at| argv[at + 1].clone())
+        };
+        assert_eq!(
+            lands(&inst(ClientKind::Dereth)).as_deref(),
+            Some("/lib/newdereth/overlay")
+        );
+        assert_eq!(lands(&inst(ClientKind::Retail)), None);
     }
 
     /// The client knows the later files and the older pair: a world naming the 1999 pair as its

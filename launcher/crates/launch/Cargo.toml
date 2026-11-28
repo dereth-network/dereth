@@ -31,6 +31,8 @@ dereth-datfetch.workspace = true
 # A dat's identity and iteration count, read through the data-file crate's own container reader,
 # which knows both layouts: the files from before Throne of Destiny and the later ones.
 dereth-dat.workspace = true
+# A world repository's land by format and recipe.
+dereth-pack.workspace = true
 # Art packs the launcher installs: the lists art pack sources publish, and a packed pack's manifest,
 # read as the client reads them.
 dereth-art-catalog.workspace = true

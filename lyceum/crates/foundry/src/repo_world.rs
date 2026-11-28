@@ -166,6 +166,36 @@ pub fn check_inputs(repo: &Repo, dats: &Path) -> Result<(), String> {
 /// # Errors
 /// A land pinned and none given, one given and none pinned, or one that isn't the pinned land.
 pub fn check_land(repo: &Repo, overlay: Option<&Path>) -> Result<(), String> {
+    // From source format 2 a world names its land by format and recipe, and the land says what it
+    // is beside its overlay.
+    if let Some(asked) =
+        dereth_pack::land::read(&repo.path)?.filter(dereth_pack::land::WorldLand::by_format)
+    {
+        let Some(overlay) = overlay else {
+            return Err(format!(
+                "{} is built on a converted land: give its overlay folder (--on <folder>)",
+                repo.path.display()
+            ));
+        };
+        let built = dereth_pack::land::BuiltLand::read(overlay)?.ok_or_else(|| {
+            format!(
+                "{} says no land it is ({} missing): build the land for {}:\n  dereth-art newdereth-world --world {} --dats <AC1 install> --ac2-dats <AC2 install> --out <folder>",
+                overlay.display(),
+                dereth_pack::land::BUILT,
+                repo.path.display(),
+                repo.path.display(),
+            )
+        })?;
+        return match built.mismatch(&asked) {
+            None => Ok(()),
+            Some(why) => Err(format!(
+                "{} isn't a land {} can be served on: {why}:\n  dereth-art newdereth-world --world {} --dats <AC1 install> --ac2-dats <AC2 install> --out <folder>",
+                overlay.display(),
+                repo.path.display(),
+                repo.path.display(),
+            )),
+        };
+    }
     let world = world_table(repo)?;
     // A land is pinned by its files' hashes: a `[land]` that pins none (a ledger alone) takes none.
     let land = world

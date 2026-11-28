@@ -3,7 +3,8 @@
 //!
 //! **Depends on** the shared data and engine crates (`dereth-primitives`, `dereth-dat`,
 //! `dereth-assets`, `dereth-world-data`, `dereth-landscape`, `dereth-terrain`, `dereth-physics`,
-//! `dereth-animation`, `dereth-navigation`, and `dereth-scenery` for a world's scenery layer),
+//! `dereth-animation`, `dereth-navigation`, `dereth-scenery` for a world's scenery layer, and
+//! `dereth-pack` for what a land built here says it is),
 //! the wire (`dereth-transport`, `dereth-protocol`, `dereth-client-net`), the object model and
 //! contract (`dereth-client-model`, `dereth-client-contract`), shared rules (`dereth-rules`),
 //! display formatting (`dereth-presentation`) and the sound engine

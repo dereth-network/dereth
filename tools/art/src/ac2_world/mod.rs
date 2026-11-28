@@ -140,8 +140,21 @@ use dereth_dat::{DatFile, ModernDat};
 use dereth_primitives::{DataId, Vec3};
 use sha2::{Digest, Sha256};
 
-/// The world key the overlay is written for.
+/// The world key the overlay is written for, for a world that names its land by its exact files
+/// (before source format 2); a world of format 2 names it by its land ([`Numbered::world`]).
 const WORLD_KEY: &str = "ac2-in-ac1";
+
+/// The land format this converter makes: what a world's rows depend on in the land (its cells'
+/// ids, the dungeons' places, collision, floors). It rises only when one of those changes, and a
+/// world of source format 2 is built only by a converter of the format it names. A change of look
+/// alone (the cover, the sky, a picture) leaves it.
+pub const LAND_FORMAT: u32 = 1;
+
+/// The converter's revision: it rises with any change to what the converter makes from the same
+/// installs and recipe, look included, so a land's number ([`dereth_pack::land::land_number`])
+/// names its content exactly on every machine. The pinned conversion of the retail-data tier
+/// fails on a changed output whose revision did not rise.
+pub const LAND_REVISION: u32 = 1;
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -302,8 +315,12 @@ pub struct Args {
     /// land.
     pub pin: Option<Pin>,
     /// Whether the build is a new land (`--new-land`): content the repository does not pin yet,
-    /// numbered in its ledger as the next generation.
+    /// numbered in its ledger as the next generation; for a world of format 2, a recipe its
+    /// recipe ledger does not hold yet, added to it.
     pub new_land: bool,
+    /// The land a world of source format 2 asks for, by format and recipe; `None` for a world that
+    /// pins its land's exact content ([`Self::pin`]).
+    pub land: Option<FormatLand>,
     /// The command line, for the build's notes.
     pub command: String,
 }
@@ -315,6 +332,30 @@ pub struct Pin {
     pub content: String,
     pub generation: u32,
     pub converter: Option<String>,
+}
+
+/// The land a world repository of source format 2 asks for: the land format it needs, its recipe
+/// and the ledger that numbers recipes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatLand {
+    /// The world's key, which the land's overlay names with its number.
+    pub key: String,
+    /// The land format the world needs.
+    pub land_format: u32,
+    /// The digest of the converter's arguments and the files they name.
+    pub recipe: [u8; 32],
+    /// The world's recipe ledger.
+    pub recipes: PathBuf,
+}
+
+/// A land of a world of format 2, numbered: its recipe's generation, whether the recipe is new
+/// to the world's ledger, the land's number and the world its overlay names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Numbered {
+    pub recipe_generation: u32,
+    pub new_recipe: bool,
+    pub land: u32,
+    pub world: String,
 }
 
 /// The converter's version: a hash of its own code and tables, which decide what land it makes
@@ -382,6 +423,9 @@ impl Args {
             .ok_or_else(|| format!("{}: no [land]", world.display()))?;
         let folder = world.parent().unwrap_or(Path::new("."));
         let from_folder = |v: &str| folder.join(v).to_string_lossy().into_owned();
+        let asked = dereth_pack::land::of_text(&text, folder)
+            .map_err(|e| format!("{}: {e}", world.display()))?
+            .filter(dereth_pack::land::WorldLand::by_format);
         let mut flags: Vec<String> = vec![
             "--ac1".into(),
             dats.ok_or("--dats")?,
@@ -390,11 +434,14 @@ impl Args {
             "--out".into(),
             out.ok_or("--out")?,
         ];
-        let ledger = land
-            .get("ledger")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("{}: [land] names no ledger", world.display()))?;
-        flags.extend(["--ledger".into(), from_folder(ledger)]);
+        // A world of format 2 numbers its land by recipe, and keeps no ledger of contents.
+        if asked.is_none() {
+            let ledger = land
+                .get("ledger")
+                .and_then(toml::Value::as_str)
+                .ok_or_else(|| format!("{}: [land] names no ledger", world.display()))?;
+            flags.extend(["--ledger".into(), from_folder(ledger)]);
+        }
         let given = land.get("converter_args").map_or(Ok(Vec::new()), |v| {
             v.as_array()
                 .and_then(|a| {
@@ -441,6 +488,16 @@ impl Args {
             }),
             _ => None,
         };
+        if let Some(w) = asked {
+            // A format 2 world's exact pins are its provenance (`[land.authored]`), never checked.
+            parsed.pin = None;
+            parsed.land = Some(FormatLand {
+                key: w.key.clone(),
+                land_format: w.land_format.unwrap_or_default(),
+                recipe: w.recipe,
+                recipes: w.recipes.clone().unwrap_or_default(),
+            });
+        }
         parsed.new_land = new_land;
         parsed.command = std::iter::once("dereth-art newdereth-world".to_owned())
             .chain(args.iter().cloned())
@@ -540,6 +597,7 @@ impl Args {
             any_install,
             pin: None,
             new_land: false,
+            land: None,
             command: std::iter::once("dereth-art newdereth-world".to_owned())
                 .chain(args.iter().cloned())
                 .collect::<Vec<_>>()
@@ -562,6 +620,64 @@ fn sha256(path: &Path) -> Result<String, String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The land a world of format 2 asks for, numbered, before anything is built: refused when the
+/// world needs another land format than this converter makes (saying `refused format <the
+/// world's> <this converter's>` on standard output, for the launcher), or when its recipe ledger
+/// does not hold its recipe and the build is not a new land.
+///
+/// # Errors
+/// The refusals, a ledger that does not read, or a land number past the bounds.
+pub fn number_land(l: &FormatLand, new_land: bool) -> Result<Numbered, String> {
+    if l.land_format != LAND_FORMAT {
+        println!("refused format {} {LAND_FORMAT}", l.land_format);
+        return Err(format!(
+            "the world needs land format {}, and this converter makes format {LAND_FORMAT}: {}",
+            l.land_format,
+            if l.land_format > LAND_FORMAT {
+                "build it with a newer Dereth"
+            } else {
+                "the world is older than this Dereth: update the world"
+            }
+        ));
+    }
+    let text = match std::fs::read_to_string(&l.recipes) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", l.recipes.display())),
+    };
+    let mut ledger = crate::ac2_world::iteration::Ledger::parse(&text)?;
+    let (recipe_generation, new_recipe) = ledger.generation(&l.recipe);
+    if new_recipe && !new_land {
+        return Err(format!(
+            "the world's recipe ledger {} doesn't hold its land's recipe ({}): the world's author adds it with --new-land and commits the line",
+            l.recipes.display(),
+            crate::ac2_world::iteration::hex(&l.recipe)
+        ));
+    }
+    let land = dereth_pack::land::land_number(LAND_REVISION, recipe_generation)?;
+    Ok(Numbered {
+        recipe_generation,
+        new_recipe,
+        land,
+        world: dereth_dat::overlay::land_world(&l.key, land),
+    })
+}
+
+/// Adds a new recipe to the world's recipe ledger, once the land it makes is built.
+fn record_recipe(l: &FormatLand) -> Result<(), String> {
+    let text = match std::fs::read_to_string(&l.recipes) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", l.recipes.display())),
+    };
+    let mut ledger = crate::ac2_world::iteration::Ledger::parse(&text)?;
+    if ledger.generation(&l.recipe).1 {
+        std::fs::write(&l.recipes, ledger.text())
+            .map_err(|e| format!("{}: {e}", l.recipes.display()))?;
+    }
+    Ok(())
 }
 
 /// Refuses a build that is not the land the world repository pins, before its ledger is
@@ -845,6 +961,18 @@ fn rounding_errors(w: &DenseWorld, t: &[f32; 256]) -> Vec<f32> {
 /// ([`Args::pin`]), or a file that will not read or write.
 pub fn build(args: &Args) -> Result<u32, String> {
     println!("converter {CONVERTER}");
+    println!("land format {LAND_FORMAT} revision {LAND_REVISION}");
+    // A world of format 2 asks for a land by format and recipe: numbered, or refused, before
+    // anything is built.
+    let numbered = args
+        .land
+        .as_ref()
+        .map(|l| number_land(l, args.new_land))
+        .transpose()?;
+    let world_key: String = numbered
+        .as_ref()
+        .map_or_else(|| WORLD_KEY.to_owned(), |n| n.world.clone());
+    let world_key = world_key.as_str();
     let t0 = std::time::Instant::now();
     eprintln!("checking the inputs' SHA-256");
     step("inputs");
@@ -1332,7 +1460,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
             )?,
         ),
         dir: beside_of(&args.out).join("work").join("ledge-walks"),
-        world_key: WORLD_KEY,
+        world_key,
         steps: STEPS,
     };
     // The steps of the shells with AC2's rooms are ramped where AC1 does not climb them.
@@ -2127,16 +2255,23 @@ pub fn build(args: &Args) -> Result<u32, String> {
             .chain(art_records.0.iter().map(|(id, b)| (id.raw(), b.as_slice()))),
     );
     let ledger_path = &args.ledger;
-    // A first build has no ledger yet: its content is the first generation.
+    // A first build has no ledger yet: its content is the first generation. A world of format 2
+    // keeps none: its land is numbered by recipe and revision, in one iteration past the files'.
     let ledger_text = match std::fs::read_to_string(ledger_path) {
+        _ if numbered.is_some() => String::new(),
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", ledger_path.display())),
     };
     let mut ledger = crate::ac2_world::iteration::Ledger::parse(&ledger_text)?;
-    let (generation, new_content) = ledger.generation(&content);
+    let (generation, new_content) = match &numbered {
+        Some(n) => (n.land, false),
+        None => ledger.generation(&content),
+    };
     let hex = crate::ac2_world::iteration::hex(&content);
-    if let Err(e) = check_pin(args, &hex, generation, new_content) {
+    if numbered.is_some() {
+        // Checked by format and recipe above.
+    } else if let Err(e) = check_pin(args, &hex, generation, new_content) {
         if let Some(line) = refusal(args, &hex, generation, new_content) {
             println!("{line}");
         }
@@ -2150,8 +2285,11 @@ pub fn build(args: &Args) -> Result<u32, String> {
             ledger_path.display()
         );
     }
-    let cell_iterations = crate::ac2_world::iteration::iterations(cell_rev, generation);
-    let portal_iterations = crate::ac2_world::iteration::iterations(portal_rev, generation);
+    // A land of a world of format 2 is one iteration past the files': its number is its world's
+    // name, and whatever a server serves over it takes the iterations after.
+    let count = if numbered.is_some() { 1 } else { generation };
+    let cell_iterations = crate::ac2_world::iteration::iterations(cell_rev, count);
+    let portal_iterations = crate::ac2_world::iteration::iterations(portal_rev, count);
     let cell_iteration = *cell_iterations.last().unwrap_or(&cell_rev);
     let portal_iteration = *portal_iterations.last().unwrap_or(&portal_rev);
     eprintln!(
@@ -2162,7 +2300,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &args.out.join(container_name(ModernDat::Cell)),
         &cell,
         "client_cell_1.dat",
-        WORLD_KEY,
+        world_key,
         0,
     )
     .map_err(|e| format!("cell overlay: {e:?}"))?;
@@ -2185,7 +2323,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &args.out.join(container_name(ModernDat::Portal)),
         &portal,
         "client_portal.dat",
-        WORLD_KEY,
+        world_key,
         0,
     )
     .map_err(|e| format!("portal overlay: {e:?}"))?;
@@ -2215,12 +2353,12 @@ pub fn build(args: &Args) -> Result<u32, String> {
     // The map window's picture, drawn from the land as the overlay now holds it.
     eprintln!("drawing the map");
     step("map");
-    let (map_record, map_rgb, map_size) = map_picture(&args.ac1, &args.out, &portal)?;
+    let (map_record, map_rgb, map_size) = map_picture(&args.ac1, &args.out, &portal, world_key)?;
     let mut pw = OverlayWriter::open_or_create(
         &args.out.join(container_name(ModernDat::Portal)),
         &portal,
         "client_portal.dat",
-        WORLD_KEY,
+        world_key,
         0,
     )
     .map_err(|e| format!("portal overlay: {e:?}"))?;
@@ -2261,8 +2399,11 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let places = args.out.join(PLACES);
     let named = if args.names {
         eprintln!("naming AC2's places");
-        let (doc, towns, landmarks) =
-            names::document(&labels, WORLD_KEY, |x, y| w.height_at(x, y, true));
+        let (doc, towns, landmarks) = names::document(
+            &labels,
+            dereth_dat::overlay::plain_world(world_key),
+            |x, y| w.height_at(x, y, true),
+        );
         std::fs::write(&places, doc).map_err(|e| format!("{}: {e}", places.display()))?;
         format!(
             "{PLACES}: {towns} towns and {landmarks} landmarks of AC2's {} map labels",
@@ -2312,7 +2453,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     step("verifying");
     let od = OverlayDir::new(&args.out).map_err(|e| format!("{e:?}"))?;
     let cl = od
-        .layer_over(ModernDat::Cell, &cell, Some(WORLD_KEY))
+        .layer_over(ModernDat::Cell, &cell, Some(world_key))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("no cell overlay")?;
     for (id, bytes) in &records {
@@ -2390,7 +2531,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         ));
     }
     let pl = od
-        .layer_over(ModernDat::Portal, &portal, Some(WORLD_KEY))
+        .layer_over(ModernDat::Portal, &portal, Some(world_key))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("no portal overlay")?;
     let r = Region::decode_payload(
@@ -2761,11 +2902,25 @@ pub fn build(args: &Args) -> Result<u32, String> {
         sky.as_ref()
             .map_or("sky: AC1's (--sky ac1)", |s| s.line.as_str())
     );
-    let _ = writeln!(
-        stats,
-        "overlay content {} is generation {generation} (generations.tsv): iterations {cell_rev}..={cell_iteration} over the cell file, {portal_rev}..={portal_iteration} over the portal file",
-        crate::ac2_world::iteration::hex(&content)
-    );
+    match &numbered {
+        Some(n) => {
+            let _ = writeln!(
+                stats,
+                "overlay content {} is land {} (land format {LAND_FORMAT}, revision {LAND_REVISION}, recipe generation {}), world \"{}\": iteration {cell_rev} over the cell file, {portal_rev} over the portal file",
+                crate::ac2_world::iteration::hex(&content),
+                n.land,
+                n.recipe_generation,
+                n.world
+            );
+        }
+        None => {
+            let _ = writeln!(
+                stats,
+                "overlay content {} is generation {generation} (generations.tsv): iterations {cell_rev}..={cell_iteration} over the cell file, {portal_rev}..={portal_iteration} over the portal file",
+                crate::ac2_world::iteration::hex(&content)
+            );
+        }
+    }
     let _ = writeln!(stats, "overlay containers:");
     for d in &digests {
         let _ = writeln!(stats, "  {d}");
@@ -2841,7 +2996,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let mut readme = String::new();
     let _ = writeln!(
         readme,
-        "AC2's landmass in AC1's formats: the world overlay `{WORLD_KEY}` in overlay/."
+        "AC2's landmass in AC1's formats: the world overlay `{world_key}` in overlay/."
     );
     let _ = writeln!(
         readme,
@@ -2932,6 +3087,29 @@ pub fn build(args: &Args) -> Result<u32, String> {
             std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
         }
     }
+    // A land of a world of format 2 says what land it is beside its containers, and a new
+    // recipe goes into the world's ledger now that its land is built.
+    if let (Some(n), Some(l)) = (&numbered, &args.land) {
+        let built = dereth_pack::land::BuiltLand {
+            format: LAND_FORMAT,
+            revision: LAND_REVISION,
+            recipe: crate::ac2_world::iteration::hex(&l.recipe),
+            recipe_generation: n.recipe_generation,
+            land: n.land,
+            world: n.world.clone(),
+            content: hex.clone(),
+        };
+        let p = args.out.join(dereth_pack::land::BUILT);
+        std::fs::write(&p, built.text()).map_err(|e| format!("{}: {e}", p.display()))?;
+        if n.new_recipe {
+            record_recipe(l)?;
+            eprintln!(
+                "new recipe: generation {} added to {} (commit it with the world)",
+                n.recipe_generation,
+                l.recipes.display()
+            );
+        }
+    }
     eprint!("{stats}");
     stage_time("");
     eprintln!("done in {:.0} s", t0.elapsed().as_secs_f64());
@@ -3003,7 +3181,12 @@ fn beside_of(out: &Path) -> PathBuf {
 /// The map window's picture over AC1's files with the overlay in `out` laid on: the retail
 /// picture's frame with the converted land in its marker box, twice as many times as large as the
 /// map pages enlarge the land ([`map::enlargement`]). The record, its pixels as RGB, and its size.
-fn map_picture(ac1: &Path, out: &Path, portal: &DatFile) -> Result<MapPicture, String> {
+fn map_picture(
+    ac1: &Path,
+    out: &Path,
+    portal: &DatFile,
+    world_key: &str,
+) -> Result<MapPicture, String> {
     let id = DataId(MAP_ID);
     let bytes = portal
         .read(id)
@@ -3026,7 +3209,7 @@ fn map_picture(ac1: &Path, out: &Path, portal: &DatFile) -> Result<MapPicture, S
         .map_err(|e| format!("{e:?}"))?
         .with_overlay(
             &OverlayDir::new(out).map_err(|e| format!("{e:?}"))?,
-            Some(WORLD_KEY),
+            Some(world_key),
         )
         .map_err(|e| format!("{e:?}"))?;
     let built =
@@ -3417,6 +3600,93 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
         let _ = std::fs::remove_dir_all(w.parent().expect("folder"));
     }
 
+    /// A world repository of source format 2 asks for its land by format and recipe: no ledger
+    /// of contents, and its exact pins (now provenance under `[land.authored]`) are no pin.
+    #[test]
+    fn a_format_2_worlds_land_is_asked_for_by_its_format_and_recipe_and_pins_nothing() {
+        let dir = std::env::temp_dir().join(format!("dereth-art-land-f2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("land")).expect("folder");
+        std::fs::write(dir.join("land/vaults.txt"), "a vault\n").expect("writes");
+        let w = dir.join("world.toml");
+        std::fs::write(
+            &w,
+            "format_version = 2\nkey = \"a-world\"\n\n[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\nconverter_args = [\"--vaults\", \"land/vaults.txt\"]\n\n[land.authored]\ncontent_sha256 = \"ab12\"\ngeneration = 4\n",
+        )
+        .expect("writes");
+        let a = world_args(&w, &[]).expect("reads");
+        assert_eq!(a.pin, None);
+        let asked = dereth_pack::land::read(&w).expect("reads").expect("a land");
+        assert_eq!(
+            a.land,
+            Some(FormatLand {
+                key: "a-world".into(),
+                land_format: 1,
+                recipe: asked.recipe,
+                recipes: dir.join("land/recipes.tsv"),
+            })
+        );
+        assert_eq!(a.vaults, Some(dir.join("land/vaults.txt")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A land of a world of format 2 is built only in the land format the world needs, from a
+    /// recipe its ledger holds (or a new land's, which `--new-land` adds), and is numbered by the
+    /// converter's revision and the recipe's generation, naming its world by that number.
+    #[test]
+    fn a_format_2_land_is_refused_in_another_format_or_from_an_unknown_recipe_and_numbered_by_revision_and_recipe(
+    ) {
+        let dir = std::env::temp_dir().join(format!("dereth-art-number-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("folder");
+        let land = FormatLand {
+            key: "a-world".into(),
+            land_format: LAND_FORMAT,
+            recipe: [7; 32],
+            recipes: dir.join("recipes.tsv"),
+        };
+        for other in [LAND_FORMAT + 1, LAND_FORMAT.saturating_sub(1)] {
+            if other == LAND_FORMAT {
+                continue;
+            }
+            let e = number_land(
+                &FormatLand {
+                    land_format: other,
+                    ..land.clone()
+                },
+                true,
+            )
+            .expect_err("another format");
+            assert!(e.contains("land format"), "{e}");
+        }
+        let e = number_land(&land, false).expect_err("a recipe the ledger lacks");
+        assert!(e.contains("--new-land"), "{e}");
+        let n = number_land(&land, true).expect("a new land");
+        assert_eq!(
+            n,
+            Numbered {
+                recipe_generation: 1,
+                new_recipe: true,
+                land: LAND_REVISION * 1000 + 1,
+                world: format!("a-world land {}", LAND_REVISION * 1000 + 1),
+            }
+        );
+        // Its recipe recorded, a later recipe is the next generation, and the first keeps its own.
+        record_recipe(&land).expect("recorded");
+        let later = FormatLand {
+            recipe: [8; 32],
+            ..land.clone()
+        };
+        record_recipe(&later).expect("recorded");
+        assert_eq!(
+            number_land(&later, false).expect("held").recipe_generation,
+            2
+        );
+        let n = number_land(&land, false).expect("held");
+        assert_eq!((n.recipe_generation, n.new_recipe), (1, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A build is taken only as the land the world pins, numbered as it pins it: other content,
     /// a ledger that numbers it otherwise (one older than the repository's), or no pin at all are
     /// refused unless the build is a new land.
@@ -3520,6 +3790,57 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
         )
         .is_err());
     }
+    /// The converter's revision and the content it makes of the test sets, pinned: a change to
+    /// what the converter makes from the same installs is a new land, so it raises
+    /// [`LAND_REVISION`] and pins the content anew here. The same content on every machine is what
+    /// lets a land's number name it: pinned on macOS (aarch64), and the same pin holds on
+    /// Windows (x86_64).
+    const PINNED: (u32, &str) = (
+        1,
+        "e85b86bc275478ea90fe69ffaa7299a96a6edc3a7721dec9fbe73c5508f61aa1",
+    );
+
+    /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and
+    /// `AUBEREAN_TEST_DAT_DIR`'s AC2 files, whatever their hashes) makes the content [`PINNED`]
+    /// for this revision.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_default_conversion_of_the_test_sets_is_the_content_pinned_for_this_land_revision() {
+        let ac1 = dereth_dat::testing::dat_dir();
+        let ac2 = auberean_dat::testing::require_target_install();
+        let dir = std::env::temp_dir().join(format!("dereth-art-pinned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("overlay");
+        let mut args = Args::parse(&[
+            "--ac1".to_owned(),
+            ac1.to_string_lossy().into_owned(),
+            "--ac2".to_owned(),
+            ac2.to_string_lossy().into_owned(),
+            "--out".to_owned(),
+            out.to_string_lossy().into_owned(),
+            "--any-install".to_owned(),
+        ])
+        .expect("arguments");
+        args.new_land = true;
+        build(&args).expect("the conversion");
+        let stats = std::fs::read_to_string(dir.join("stats.txt")).expect("stats");
+        let content = stats
+            .lines()
+            .find_map(|l| l.strip_prefix("overlay content "))
+            .and_then(|l| l.split_whitespace().next())
+            .expect("the content line")
+            .to_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            (LAND_REVISION, content.as_str()),
+            PINNED,
+            "the converter makes other content than this revision's: raise LAND_REVISION and pin the new content (and the same pin must hold on every system)"
+        );
+    }
+
     /// A small area built twice gives the same bytes: AC2's ground about Cragstone read, sampled
     /// onto the dense grid, rounded into a height table fitted to it and cut, block by block.
     #[test]

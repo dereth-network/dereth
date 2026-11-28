@@ -257,8 +257,10 @@ pub fn main(options: &Options) -> ExitCode {
     // Not ACE: a world with a data overlay patches clients that keep overlays (V437). A world on a
     // later 1999 portal file also patches such a client on the earlier one up to it (V520), but
     // builds what that takes when the first such client asks, not here.
+    // A world on a built land patches the clients that hold the land whatever the setting (V437).
+    let on_land = empyrean_world::managers::dat_overlay::on_built_land(&dats);
     let ddd_patching = config.ddd.enable_dat_patching
-        || (!config.dat_overlay.path.trim().is_empty() && config.dat_overlay.patching);
+        || (!config.dat_overlay.path.trim().is_empty() && (config.dat_overlay.patching || on_land));
     if ddd_patching {
         log::info!("Initializing DDDManager...");
     } else if let Some(step) = empyrean_world::managers::launch_base::of_world(&dats) {
@@ -269,7 +271,7 @@ pub fn main(options: &Options) -> ExitCode {
     } else {
         log::info!("DAT Patching Disabled...");
     }
-    start_bulk_patch(&config);
+    start_bulk_patch(&config, on_land);
 
     log::info!("Initializing DatabaseManager...");
     let clock = Arc::new(SystemClock::new());
@@ -1354,9 +1356,9 @@ fn send(commands: &Sender<WorldCommand>, command: WorldCommand) {
 
 /// Not ACE (V519): the patch stream's TCP listener, for a world whose overlay is patched into
 /// clients, on the game's host at `[dat_overlay] bulk_port` (the game port's number when 0).
-fn start_bulk_patch(config: &MasterConfiguration) {
+fn start_bulk_patch(config: &MasterConfiguration, on_land: bool) {
     let overlay = &config.dat_overlay;
-    if overlay.path.trim().is_empty() || !overlay.patching || !overlay.bulk {
+    if overlay.path.trim().is_empty() || !(overlay.patching || on_land) || !overlay.bulk {
         return;
     }
     let n = &config.server.network;

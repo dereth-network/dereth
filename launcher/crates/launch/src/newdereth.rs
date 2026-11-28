@@ -99,6 +99,56 @@ pub fn converter_of(line: &str) -> Option<String> {
     (!version.is_empty() && !version.contains(char::is_whitespace)).then(|| version.to_owned())
 }
 
+/// The land format and revision a converter says it makes, from its line `land format <f> revision
+/// <r>` (after `converter <version>`, and alone with `--version`); `None` for any other line.
+#[must_use]
+pub fn land_of(line: &str) -> Option<(u32, u32)> {
+    let mut w = line.trim().strip_prefix("land format ")?.split_whitespace();
+    let format = w.next()?.parse().ok()?;
+    let (Some("revision"), Some(revision), None) = (w.next(), w.next(), w.next()) else {
+        return None;
+    };
+    Some((format, revision.parse().ok()?))
+}
+
+/// A build the converter refused because the world needs another land format than it makes, as
+/// it says on its line `refused format <the world's> <the converter's>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatRefusal {
+    pub world: u32,
+    pub converter: u32,
+}
+
+impl FormatRefusal {
+    /// The converter's line, or `None` for any other.
+    #[must_use]
+    pub fn of(line: &str) -> Option<Self> {
+        let mut w = line
+            .trim()
+            .strip_prefix("refused format ")?
+            .split_whitespace();
+        let world = w.next()?.parse().ok()?;
+        let converter = w.next()?.parse().ok()?;
+        w.next().is_none().then_some(Self { world, converter })
+    }
+
+    /// What the player is told: what is wrong, and what to do.
+    #[must_use]
+    pub fn words(&self) -> String {
+        if self.world > self.converter {
+            format!(
+                "The New Dereth world on this computer needs a newer land (format {}) than this launcher builds (format {}). Update Dereth.",
+                self.world, self.converter
+            )
+        } else {
+            format!(
+                "The New Dereth world on this computer is older than this launcher's land (format {}, the world's {}). Update the New Dereth world.",
+                self.converter, self.world
+            )
+        }
+    }
+}
+
 /// A build the converter refused because the world pins another land, as it says on its line
 /// `refused land <the world's generation> <the converter the world names, or -> <this land's
 /// generation in the world's ledger, or ->`.
@@ -255,7 +305,10 @@ pub fn content_of_stats(text: &str) -> Option<(String, u32)> {
         let rest = line.trim().strip_prefix("overlay content ")?;
         let mut words = rest.split_whitespace();
         let digest = words.next()?;
-        let (Some("is"), Some("generation"), Some(n)) = (words.next(), words.next(), words.next())
+        // A world's own numbering (`is generation <n>`), or a land named by format (`is land
+        // <n>`), whose number stands in for its generation.
+        let (Some("is"), Some("generation" | "land"), Some(n)) =
+            (words.next(), words.next(), words.next())
         else {
             return None;
         };
@@ -303,9 +356,76 @@ pub struct Built {
     /// The steps its build took, which the next build's progress is measured against.
     #[serde(default)]
     pub steps: usize,
+    /// What land it is, as its `land.toml` says, for a world that names its land by format and
+    /// recipe; `None` for one that pins its exact content.
+    #[serde(default)]
+    pub land: Option<Land>,
+}
+
+/// What a land built for a world of format 2 is, as its overlay folder's `land.toml` says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Land {
+    pub format: u32,
+    pub revision: u32,
+    pub recipe: String,
+    pub land: u32,
+    pub world: String,
+}
+
+impl Land {
+    /// The land a built land's `land.toml` (in `overlay`) says, if it has one.
+    #[must_use]
+    pub fn of(overlay: &Path) -> Option<Self> {
+        let b = dereth_pack::land::BuiltLand::read(overlay).ok().flatten()?;
+        Some(Self {
+            format: b.format,
+            revision: b.revision,
+            recipe: b.recipe,
+            land: b.land,
+            world: b.world,
+        })
+    }
 }
 
 impl Built {
+    /// Whether the set is a land the world `world` (its `world.toml`) can be served on: for a
+    /// world that names its land by format and recipe, a land of that format made from that recipe,
+    /// whatever converter made it; for one that pins its exact content, that content
+    /// ([`Self::is_land_of`]).
+    #[must_use]
+    pub fn serves(&self, world: &Path) -> bool {
+        match dereth_pack::land::read(world) {
+            Ok(Some(w)) if w.by_format() => self.land.as_ref().is_some_and(|l| {
+                w.land_format == Some(l.format) && l.recipe.eq_ignore_ascii_case(&w.recipe_hex())
+            }),
+            _ => std::fs::read_to_string(world).is_ok_and(|text| self.is_land_of(&text)),
+        }
+    }
+
+    /// Whether the set is to be built again for the world `world`: it isn't a land the world can be
+    /// served on; or, for a world that names its land by format, this launcher's converter is of a
+    /// later revision than the one that made it (`tool`, its format and revision, when known), so
+    /// building again brings the land up to it and to the servers that run it.
+    #[must_use]
+    pub fn wants_building(&self, world: &Path, tool: Option<(u32, u32)>) -> bool {
+        let pins_anything = std::fs::read_to_string(world)
+            .is_ok_and(|text| !pins(&text).is_empty())
+            || dereth_pack::land::read(world)
+                .ok()
+                .flatten()
+                .is_some_and(|w| w.by_format());
+        if !pins_anything {
+            return false;
+        }
+        if !self.serves(world) {
+            return true;
+        }
+        match (&self.land, tool) {
+            (Some(l), Some((format, revision))) => format == l.format && revision > l.revision,
+            _ => false,
+        }
+    }
+
     /// Whether the set is the land `world_toml` pins: the world pins one, and each pin it names,
     /// the content digest and the files' hashes, is the set's. Then it is that world's land, and
     /// current; a world that pins a land the set is not wants it built again.
@@ -503,6 +623,7 @@ mod tests {
             files,
             converter: "0123456789abcdef".into(),
             steps: 13,
+            land: None,
         };
         let world = |content: &str, cell: &str| {
             format!(
@@ -530,6 +651,91 @@ mod tests {
             ..built
         };
         assert!(!unhashed.is_land_of(&world("aa", "cell_overlay_sha256-hash")));
+    }
+
+    /// A world of format 2 asks for a land by format and recipe: a set of that format made from
+    /// that recipe serves it, whatever converter made it; a newer revision of the launcher's
+    /// converter asks for it to be built again, as does another format or recipe.
+    #[test]
+    fn a_set_serves_a_format_2_world_of_its_format_and_recipe_and_a_newer_converter_rebuilds_it() {
+        let dir =
+            std::env::temp_dir().join(format!("dereth-newdereth-format-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let world = dir.join("world.toml");
+        std::fs::write(
+            &world,
+            "format_version = 2\nkey = 'w'\n[land]\nland_format = 1\nrecipes = 'r.tsv'\nconverter_args = ['--sky', 'ac2']\n",
+        )
+        .expect("writes");
+        let asked = dereth_pack::land::read(&world)
+            .expect("reads")
+            .expect("a land");
+        let built = Built {
+            overlay: dir.join("overlay"),
+            content: "aa".into(),
+            generation: 1001,
+            files: std::collections::BTreeMap::new(),
+            converter: String::new(),
+            steps: 13,
+            land: Some(Land {
+                format: 1,
+                revision: 1,
+                recipe: asked.recipe_hex(),
+                land: 1001,
+                world: "w land 1001".into(),
+            }),
+        };
+        assert!(built.serves(&world));
+        assert!(!built.wants_building(&world, Some((1, 1))));
+        assert!(!built.wants_building(&world, None));
+        assert!(
+            built.wants_building(&world, Some((1, 2))),
+            "a later revision of the converter"
+        );
+        let other_format = Built {
+            land: built.land.clone().map(|l| Land { format: 2, ..l }),
+            ..built.clone()
+        };
+        assert!(!other_format.serves(&world) && other_format.wants_building(&world, None));
+        let exact = Built {
+            land: None,
+            ..built.clone()
+        };
+        assert!(
+            !exact.serves(&world),
+            "a set built for exact pins says no land"
+        );
+        std::fs::write(
+            &world,
+            "format_version = 2\nkey = 'w'\n[land]\nland_format = 1\nrecipes = 'r.tsv'\nconverter_args = ['--sky', 'ac1']\n",
+        )
+        .expect("writes");
+        assert!(!built.serves(&world), "another recipe");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_converter_says_its_land_format_and_a_refusal_for_another_names_the_side_to_update() {
+        assert_eq!(land_of("land format 1 revision 7"), Some((1, 7)));
+        assert_eq!(land_of("land format 1"), None);
+        assert_eq!(land_of("converter abc"), None);
+        let r = FormatRefusal::of("refused format 3 2").expect("reads");
+        assert_eq!(
+            r,
+            FormatRefusal {
+                world: 3,
+                converter: 2
+            }
+        );
+        assert!(r.words().contains("Update Dereth"));
+        let r = FormatRefusal::of("refused format 1 2").expect("reads");
+        assert!(r.words().contains("Update the New Dereth world"));
+        assert_eq!(FormatRefusal::of("refused land 4 - -"), None);
+        assert_eq!(
+            content_of_stats("overlay content ABC is land 1001 (land format 1)\n"),
+            Some(("abc".into(), 1001))
+        );
     }
 
     #[test]

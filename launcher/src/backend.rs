@@ -1777,6 +1777,8 @@ impl Backend {
             art_packs: self.art.stack(),
             interface: interface::default_of(&self.state),
             nav_hints: self.place_packages.get(&world.slug).cloned(),
+            // The land built here: a server on that very land sends only what it serves over it.
+            local_lands: self.newdereth_overlay().into_iter().collect(),
         };
         let plan = match plan(&req) {
             Ok(p) => p,
@@ -3160,10 +3162,38 @@ impl Backend {
     /// The land world repository `world` (its world file) is opened over: the data set built here,
     /// when it holds the content the world pins.
     pub fn newdereth_land(&self, world: &Path) -> Option<PathBuf> {
-        let text = std::fs::read_to_string(world).ok()?;
         self.newdereth_built()
-            .filter(|b| b.is_land_of(&text))
+            .filter(|b| b.serves(world))
             .map(|b| b.overlay.clone())
+    }
+
+    /// The land format and revision this launcher's converter makes, as it says with `--version`,
+    /// asked once for each copy of the tool.
+    fn newdereth_tool_land(&self) -> Option<(u32, u32)> {
+        type Said = Option<(PathBuf, Option<std::time::SystemTime>, Option<(u32, u32)>)>;
+        static SAID: Mutex<Said> = Mutex::new(None);
+        let tool = self.art_tool()?;
+        let modified = std::fs::metadata(&tool).and_then(|m| m.modified()).ok();
+        let mut said = SAID
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((t, m, land)) = said.as_ref() {
+            if *t == tool && *m == modified {
+                return *land;
+            }
+        }
+        let land = crate::components::command(&tool)
+            .args([dereth_launch::newdereth::COMMAND, "--version"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .find_map(dereth_launch::newdereth::land_of)
+            });
+        *said = Some((tool, modified, land));
+        land
     }
 
     fn newdereth_view(&self) -> crate::newdereth::View {
@@ -3176,16 +3206,14 @@ impl Backend {
             .unwrap_or_default();
         let world = self.newdereth_world();
         let built = self.newdereth_built();
-        // Out of date when the world pins a land and the set is not it.
+        // Out of date when the world asks for a land the set is not, or this launcher's converter
+        // makes a later revision of the land the world asks for.
+        let tool_land = built
+            .and(world.as_ref())
+            .and_then(|_| self.newdereth_tool_land());
         let stale = built
-            .zip(
-                world
-                    .as_deref()
-                    .and_then(|w| std::fs::read_to_string(w).ok()),
-            )
-            .is_some_and(|(b, text)| {
-                !dereth_launch::newdereth::pins(&text).is_empty() && !b.is_land_of(&text)
-            });
+            .zip(world.as_deref())
+            .is_some_and(|(b, w)| b.wants_building(w, tool_land));
         crate::newdereth::View {
             tool: self.art_tool().is_some(),
             ac2_ok: ac2
@@ -3308,6 +3336,7 @@ impl Backend {
                 .ok_or("The converter's stats.txt names no content.")?;
             let overlay = nd::placed(&wrote, &staging, &set).ok_or("Missing data set folder")?;
             let built = Built {
+                land: nd::Land::of(&wrote),
                 overlay,
                 content,
                 generation,
@@ -5543,6 +5572,7 @@ mod tests {
             files: std::collections::BTreeMap::new(),
             converter: String::new(),
             steps: 3,
+            land: None,
         });
         assert_eq!(b.newdereth_overlay(), Some(overlay));
         let shared: Shared = Arc::new(Mutex::new(b));

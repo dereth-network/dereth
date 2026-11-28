@@ -119,7 +119,12 @@ pub fn export(
             .collect();
         let manifest = Manifest {
             format: FORMAT,
-            world: w.dats.portal_dat().overlay_world_key().unwrap_or_default(),
+            // The world, not the land it is served on (`<key> land <n>`): a character moves with its
+            // world whatever land its server built.
+            world: empyrean_dat::data_overlay::plain_world(
+                &w.dats.portal_dat().overlay_world_key().unwrap_or_default(),
+            )
+            .to_owned(),
             era: w.era.id.name().to_owned(),
             name: bare(
                 &player

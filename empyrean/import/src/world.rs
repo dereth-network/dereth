@@ -2,7 +2,7 @@
 //! layer by layer, and built at any layer into Empyrean's pack and ACE's world SQL.
 //!
 //! ```text
-//! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]...
+//! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
@@ -18,6 +18,10 @@
 //! `[land]` for the base); of two of one iteration, the one holding more records. A player's
 //! partial cell file serves too: what it lacks says nothing, and what it holds is whole. Without
 //! `--dats`, closure and rooms aren't checked.
+//!
+//! `--land` names the land a world of source format 2 is served on (the converter's overlay
+//! folder, which says what land it is in its `land.toml`): the check fails unless it is a land of
+//! the format the world names, made from the world's recipe, whatever converter made it.
 //!
 //! `check` folds every layer and lists, layer by layer, what the fold found (conflicts, stale
 //! removals, changes that change nothing, edits a later layer hides), the references to nothing
@@ -277,6 +281,7 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     let mut world: Option<PathBuf> = None;
     let mut dumps: Option<PathBuf> = None;
     let mut dats: Vec<PathBuf> = Vec::new();
+    let mut land: Option<PathBuf> = None;
     let mut json = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -289,11 +294,37 @@ fn run_check(args: &[String]) -> Result<bool, String> {
             "--world" => world = Some(value()?.into()),
             "--dumps" => dumps = Some(value()?.into()),
             "--dats" => dats.push(value()?.into()),
+            "--land" => land = Some(PathBuf::from(value()?)),
             "--json" => json = true,
             _ => return Err(USAGE.into()),
         }
     }
     let world = world.ok_or(USAGE)?;
+    // The land a world of format 2 is served on: of the format it names, from its recipe.
+    if let Some(dir) = &land {
+        let asked = dereth_pack::land::read(&world)?
+            .filter(dereth_pack::land::WorldLand::by_format)
+            .ok_or("--land is for a world of source format 2, which names its land by format")?;
+        let built = dereth_pack::land::BuiltLand::read(dir)?
+            .ok_or_else(|| format!("{} says no land it is (no land.toml)", dir.display()))?;
+        if let Some(why) = built.mismatch(&asked) {
+            println!(
+                "land: error: {} can't serve this world: {why}",
+                dir.display()
+            );
+            return Ok(false);
+        }
+        if !json {
+            println!(
+                "land: {} is land {} (format {}, converter revision {}, recipe generation {})",
+                dir.display(),
+                built.land,
+                built.format,
+                built.revision,
+                built.recipe_generation
+            );
+        }
+    }
     let mut f = empyrean_world_db::world::open(&world, dumps.as_deref())?;
     if !dats.is_empty() {
         let d = Dats::scan(&dats)?;
@@ -381,7 +412,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {

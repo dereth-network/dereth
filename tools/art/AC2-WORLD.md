@@ -93,6 +93,19 @@ then numbers it the next generation. Commit the ledger with the new pins, so eve
 numbers it alike; a changed world numbered from an older ledger can't reach the clients that hold
 the old one.
 
+### A land by format (worlds of format 2)
+
+A world of source format 2 names its land by what makes it, not by its bytes: the land format its
+rows need (`[land] land_format`) and its recipe, the converter's arguments and the files they name,
+numbered in its recipe ledger (`[land] recipes`). The converter builds the land only in the format
+the world names, numbers it by its own revision and the recipe's generation (land `revision × 1000 +
+recipe`), names its overlay's world by that number (`<world key> land <n>`), and says what land it is
+in `overlay/land.toml`. Any host's build, and any player's, of the same recipe by a converter of the
+same revision is the same land, so a player who built it is sent only what the server serves over
+it. A new recipe is added to the ledger by its author's `--new-land` build.
+`newdereth-world --version` says the converter's land format and revision.
+[docs/formats/52-converted-land.md](../../docs/formats/52-converted-land.md) has the whole of it.
+
 ## Serve it
 
 Point Empyrean at the overlay folder in `empyrean.toml` ([SETUP.md](../../empyrean/SETUP.md),

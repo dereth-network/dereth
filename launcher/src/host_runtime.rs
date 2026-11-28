@@ -1170,6 +1170,7 @@ mod tests {
                     to: served("v0.2.0"),
                     build: false,
                     land_only: false,
+                    land: None,
                     notes: String::new(),
                 }),
                 ..Default::default()
@@ -1228,6 +1229,7 @@ profile = \"newdereth\"
                         },
                         build: false,
                         land_only: false,
+                        land: None,
                         notes: String::new(),
                     }),
                     ..Default::default()
