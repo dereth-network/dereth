@@ -426,7 +426,8 @@ pub fn point_in_poly2d(v: &[Vec3], point: Vec3) -> bool {
 /// Whether block-local point `(x, y)` is on a road. A block whose land cells are cut into finer
 /// squares lays its roads along its own vertices, at its region's road width, so the test reads
 /// that grid; a 9 x 9 block reads its cell corners at the default width.
-fn on_road_in(lb: &CellLandblock, region: &Region, x: f32, y: f32) -> bool {
+#[must_use]
+pub fn on_road_in(lb: &CellLandblock, region: &Region, x: f32, y: f32) -> bool {
     let steps = lb.vertex_steps();
     if steps <= 1 {
         return on_road(&lb.terrain, x, y);

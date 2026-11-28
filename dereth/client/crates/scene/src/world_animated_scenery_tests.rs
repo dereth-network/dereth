@@ -58,6 +58,7 @@ fn block_placements(
     land::land_placements(
         store,
         &content.placed,
+        content.frills_from,
         content.lbi.as_ref().filter(|_| content.full_detail),
         &content.object_slots,
         &|_, _| false,
@@ -292,4 +293,31 @@ fn a_bat_east_of_holtburg_flies_round_its_placement_once_every_eight_seconds() {
         "a whole circle and more in eight seconds: {turned}"
     );
     assert!(stats.omega_hooks >= 1, "the animation set the turn");
+}
+
+/// A frill is drawn as built and is never a live object, whatever its setup names: the
+/// butterfly's setup placed as a frill is baked and gets no live placement, where placed as
+/// scenery it leaves the bake and lives.
+///
+/// Behaviour: none (a scenery layer's frills, which have no collision record to pair a live object with)
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_frill_is_baked_as_built_and_never_live_whatever_its_setup_plays() {
+    let store = dereth_dat::testing::open_store_or_fail();
+    let placed = [dereth_terrain::scenery::PlacedScenery {
+        gfxobj: BUTTERFLY,
+        frame: Frame::default(),
+        scale: 1.0,
+        cell: BUTTERFLY_CELL,
+        vertex: 0,
+    }];
+    let (items, emitters) = land::land_placements(&store, &placed, 0, None, &[], &|_, _| false);
+    assert_eq!(items.len(), 1, "the frill is baked");
+    assert!(emitters.is_empty(), "and is not live");
+    let (items, emitters) = land::land_placements(&store, &placed, 1, None, &[], &|_, _| false);
+    assert!(items.is_empty(), "as scenery it leaves the bake");
+    assert_eq!(emitters.len(), 1, "and lives");
 }

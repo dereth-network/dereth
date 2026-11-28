@@ -734,6 +734,19 @@ impl RetailDatStore {
         &self.cell
     }
 
+    /// The portal file as the store shares it: what a cache of what is read from it holds on
+    /// to, so that it is told from the file a reload or another overlay makes.
+    #[must_use]
+    pub const fn portal_file(&self) -> &Arc<DatFile> {
+        &self.portal
+    }
+
+    /// The cell file as the store shares it ([`Self::portal_file`]).
+    #[must_use]
+    pub const fn cell_file(&self) -> &Arc<DatFile> {
+        &self.cell
+    }
+
     #[must_use]
     pub fn local(&self) -> &DatFile {
         &self.local

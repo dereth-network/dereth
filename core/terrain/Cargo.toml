@@ -17,6 +17,7 @@ test-support = []
 dereth-primitives.workspace = true
 dereth-assets.workspace = true
 dereth-landscape.workspace = true
+dereth-scenery.workspace = true
 
 [lints]
 workspace = true

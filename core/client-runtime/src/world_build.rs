@@ -27,6 +27,7 @@ use dereth_physics::PhysHandle;
 use dereth_primitives::{CellId, DataId, ObjectId, Vec3};
 use dereth_terrain::buildings::{Building, SortCells};
 use dereth_terrain::land::mesh::LandblockMesh;
+use dereth_terrain::layer::{LandBlock, LandLayer, LandSource};
 use dereth_terrain::scenery::{
     generate_scenery, outside_cell_index, PlacedScenery, SceneryEnv, WithinBlockShape,
 };
@@ -161,8 +162,12 @@ pub struct LandContent {
     /// guard is off.
     pub full_detail: bool,
     /// The generated scenery, in placement order. Each one's collision record is
-    /// `land_statics[i]` for its index `i` here.
+    /// `land_statics[i]` for its index `i` here, up to [`LandContent::frills_from`].
     pub placed: Vec<PlacedScenery>,
+    /// Where the frills begin in [`LandContent::placed`]: decorations a world's scenery layer
+    /// grows, drawn and never collided with, so they have no collision record. The length of
+    /// `placed` when there are none.
+    pub frills_from: usize,
     /// For each of the landblock-information record's statics, in record order (and only when
     /// objects are placed), the land cell it resolved to and the index of its collision record in
     /// `land_statics`; `None` for one whose cell lookup found no cell of this block.
@@ -232,11 +237,12 @@ pub fn land_content(
                     .clone()
             },
         };
-        generate_scenery(lb, mesh, region, bx, by, &env)
+        block_scenery(store, region, lb, mesh, bx, by, &env)
     };
+    let (placed, frills_from) = placed;
     // Every generated tree, rock and bush is a physics body in its land cell, which is the list
-    // collision traversal walks; there is no solidity flag, the setup decides.
-    let mut land_statics: Vec<CellStatic> = placed
+    // collision traversal walks; there is no solidity flag, the setup decides. A frill has none.
+    let mut land_statics: Vec<CellStatic> = placed[..frills_from]
         .iter()
         .map(|p| CellStatic {
             cell: p.cell,
@@ -279,9 +285,142 @@ pub fn land_content(
         lbi,
         full_detail,
         placed,
+        frills_from,
         object_slots,
         land_statics,
         cell_restrictions,
+    }
+}
+
+/// A full-detail block's scenery, and where its frills begin: grown by the world's scenery layer
+/// when its portal holds one ([`scenery_layer`]), the frills after the rest; else the region's
+/// scenes ([`generate_scenery`]), which grow no frills.
+#[must_use]
+pub fn block_scenery(
+    store: &RetailDatStore,
+    region: &Region,
+    lb: &CellLandblock,
+    mesh: &LandblockMesh,
+    bx: i32,
+    by: i32,
+    env: &SceneryEnv<'_>,
+) -> (Vec<PlacedScenery>, usize) {
+    let Some(layer) = scenery_layer(store) else {
+        let placed = generate_scenery(lb, mesh, region, bx, by, env);
+        let n = placed.len();
+        return (placed, n);
+    };
+    // Scenery of any kind needs full detail, as the region's scenes do.
+    let Some(block) = block_id(bx, by).filter(|_| mesh.side_cell_count == 8) else {
+        return (Vec::new(), 0);
+    };
+    let land = StoreLand::new(store, region, layer.layer().head.squares);
+    let grown = layer.block_scenery(region, bx, by, &land);
+    let frills_from = grown.iter().filter(|p| !p.frill).count();
+    let placed = grown
+        .into_iter()
+        .map(|p| PlacedScenery {
+            gfxobj: p.object,
+            frame: p.frame,
+            scale: p.scale,
+            cell: dereth_primitives::LandblockId(block).cell(p.cell),
+            vertex: 0,
+        })
+        .collect();
+    (placed, frills_from)
+}
+
+/// The scenery layer of the world `store` holds, read once for its files: `None` for a world
+/// whose portal holds no layer head (every retail world), which grows its region's scenes. A store
+/// over other files (another overlay, a reload, an editor's next write) reads its own, with tiles
+/// grown afresh; one whose files are gone takes its layer with it.
+#[must_use]
+pub fn scenery_layer(store: &RetailDatStore) -> Option<std::sync::Arc<LandLayer>> {
+    use std::sync::{Arc, Weak};
+    type Files = (Weak<dereth_dat::DatFile>, Weak<dereth_dat::DatFile>);
+    type Kept = Vec<(Files, Option<Arc<LandLayer>>)>;
+    static LAYERS: std::sync::OnceLock<std::sync::Mutex<Kept>> = std::sync::OnceLock::new();
+    let (portal, cell) = (store.portal_file(), store.cell_file());
+    let mut kept = LAYERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A weak handle keeps its file's allocation, so a file kept here is never mistaken for a new
+    // one made where it was.
+    kept.retain(|((p, c), _)| p.strong_count() > 0 && c.strong_count() > 0);
+    let ours = |(p, c): &Files| {
+        Weak::ptr_eq(p, &Arc::downgrade(portal)) && Weak::ptr_eq(c, &Arc::downgrade(cell))
+    };
+    if let Some((_, layer)) = kept.iter().find(|(files, _)| ours(files)) {
+        return layer.clone();
+    }
+    let layer = store
+        .portal()
+        .read(DataId(dereth_scenery::layer::HEAD))
+        .ok()
+        .and_then(|head| match dereth_scenery::Layer::new(&head) {
+            Ok(layer) => Some(Arc::new(LandLayer::new(layer))),
+            Err(e) => {
+                tracing::warn!("the world's scenery layer does not read: {e}");
+                None
+            }
+        });
+    kept.push((
+        (Arc::downgrade(portal), Arc::downgrade(cell)),
+        layer.clone(),
+    ));
+    layer
+}
+
+/// The world's land as a scenery layer stands on it: its landblocks at full detail, its tiles
+/// and what its landblocks place outside.
+struct StoreLand<'a> {
+    store: &'a RetailDatStore,
+    region: &'a Region,
+    table: [f32; 256],
+    squares: u32,
+}
+
+impl<'a> StoreLand<'a> {
+    fn new(store: &'a RetailDatStore, region: &'a Region, squares: u32) -> Self {
+        Self {
+            store,
+            region,
+            table: dereth_terrain::land::mesh::height_table(region),
+            squares,
+        }
+    }
+}
+
+impl LandSource for StoreLand<'_> {
+    fn block(&self, bx: i32, by: i32) -> Option<std::sync::Arc<LandBlock>> {
+        let lb = read_landblock_on(self.store, &self.region.land_defs.land_grid(), bx, by)?;
+        let mesh = dereth_terrain::land::mesh::generate_landblock_with_table(
+            &lb,
+            self.region,
+            &self.table,
+            bx,
+            by,
+            1,
+            dereth_landscape::Direction::InViewerBlock,
+        );
+        Some(std::sync::Arc::new(LandBlock { lb, mesh }))
+    }
+
+    fn tile(&self, tx: u32, ty: u32) -> Option<dereth_scenery::Tile> {
+        let id = dereth_scenery::layer::tile_record(tx, ty)?;
+        let bytes = self.store.portal().read(DataId(id)).ok()?;
+        dereth_scenery::Tile::decode(&bytes, self.squares).ok()
+    }
+
+    fn placed(&self, bx: i32, by: i32) -> Vec<(DataId, dereth_primitives::Frame)> {
+        read_lbi(self.store, bx, by).map_or_else(Vec::new, |info| {
+            info.objects
+                .iter()
+                .map(|o| (o.id, o.frame))
+                .chain(info.buildings.iter().map(|b| (b.id, b.frame)))
+                .collect()
+        })
     }
 }
 
@@ -1083,6 +1222,207 @@ mod tests {
         assert!(!block.statics_registered);
         assert!(!block.restrictions_registered);
         assert_eq!(ws.restricted_cells, 0);
+    }
+
+    /// Holtburg's land, `(bx, by)`'s record and its mesh at full detail.
+    fn full_detail(
+        store: &RetailDatStore,
+        region: &Region,
+        bx: i32,
+        by: i32,
+    ) -> (CellLandblock, LandblockMesh) {
+        let lb = read_landblock(store, bx, by).expect("the landblock");
+        let table = dereth_terrain::land::mesh::height_table(region);
+        let mesh = dereth_terrain::land::mesh::generate_landblock_with_table(
+            &lb,
+            region,
+            &table,
+            bx,
+            by,
+            1,
+            dereth_landscape::Direction::InViewerBlock,
+        );
+        (lb, mesh)
+    }
+
+    /// A world with no scenery layer, as every retail world is, grows each block by its region's
+    /// scenes: the same objects at the same places as the region's generator itself, and no
+    /// frills.
+    ///
+    /// Behaviour: none (the choice between a world's scenery layer and its region's scenes; the region's scenes are held by the scenery tests)
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_world_without_a_scenery_layer_grows_its_regions_scenes_unchanged() {
+        let store = retail_store();
+        assert!(scenery_layer(&store).is_none());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let mut grown = 0;
+        for (bx, by) in [(0xA8, 0xB3), (0xA9, 0xB3), (0xAA, 0xB5), (0x7D, 0x64)] {
+            let (lb, mesh) = full_detail(&store, &region, bx, by);
+            let c = land_content(&store, &region, &lb, &mesh, bx, by, true);
+            let env = SceneryEnv {
+                scenes: &|id| read_scene(&store, id),
+                has_building: &|cell| {
+                    c.lbi.as_ref().is_some_and(|i| {
+                        i.buildings
+                            .iter()
+                            .any(|b| outside_cell_index(b.frame.origin.x, b.frame.origin.y) == cell)
+                    })
+                },
+                shape: &|id| crate::models::within_block_shape(&store, id),
+            };
+            assert_eq!(
+                c.placed,
+                generate_scenery(&lb, &mesh, &region, bx, by, &env)
+            );
+            assert_eq!(c.frills_from, c.placed.len());
+            grown += c.placed.len();
+        }
+        assert!(grown > 0, "the blocks grow scenery");
+    }
+
+    /// A world whose portal holds a scenery layer grows its blocks by the layer instead of its
+    /// region's scenes: the layer's objects alone, its frills after the rest, and only the rest
+    /// have collision records. The world laid over a later write grows its tiles as written then.
+    ///
+    /// Behaviour: none (the choice between a world's scenery layer and its region's scenes; the layer's growth is held by its own tests)
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_world_with_a_scenery_layer_grows_the_layer_and_its_frills_have_no_collision() {
+        use dereth_dat::overlay::{OverlayDir, OverlayWriter};
+        use dereth_scenery::layer::{tile_record, Head, HEAD};
+        use dereth_scenery::{Group, Member, Scene, SceneLevel, SceneryKind, Tile, WeightedScene};
+        const SOLID: u32 = 0x0200_0001;
+        const FRILL: u32 = 0x0200_0002;
+        let group = |at: (f32, f32), object: u32| Group {
+            min_location: Vec3::new(at.0, at.1, 0.0),
+            max_location: Vec3::new(at.0, at.1, 0.0),
+            frequency: 1.0,
+            min_scale: Vec3::new(1.0, 1.0, 1.0),
+            max_scale: Vec3::new(1.0, 1.0, 1.0),
+            min_slope: 1.0,
+            max_slope: 0.0,
+            above_dry_land_type: 3,
+            members: vec![Member::Object(object)],
+            ..Group::default()
+        };
+        // One tile over the west of block 0xA8B4 (the open land west of Holtburg), every point
+        // of its one kind: an object two meters east of the point, a frill five east.
+        let (bx, by) = (0xA8, 0xB4);
+        #[allow(clippy::cast_precision_loss)]
+        let origin = [bx as f32 * 192.0, by as f32 * 192.0];
+        let head = Head {
+            spacing: 10.0,
+            origin,
+            squares: 16,
+            kinds: vec![(
+                "Lawn".to_owned(),
+                SceneryKind {
+                    scenes: vec![WeightedScene {
+                        scene: 5,
+                        frequency: 1.0,
+                    }],
+                },
+            )],
+            scenes: vec![(
+                5,
+                Scene {
+                    levels: vec![SceneLevel {
+                        min_distance: 1.0,
+                        ideal_distance: 1.0,
+                        max_distance: 1.0,
+                        members: vec![Member::Group(Box::new(group((2.0, 0.0), SOLID)))],
+                    }],
+                    decoration: Some(group((5.0, 0.0), FRILL)),
+                },
+            )],
+            variants: Vec::new(),
+            clearances: Vec::new(),
+        };
+        let tile = Tile {
+            water: None,
+            kinds: vec![1; 256],
+        };
+        let store = retail_store();
+        let scratch = dereth_dat::testing::ScratchDir::new("scenery-layer").expect("scratch");
+        // The world, its overlay written into folder `name` with `tile`.
+        let laid = |name: &str, tile: &Tile| {
+            let dir = OverlayDir::new(&scratch.path().join(name)).expect("an overlay folder");
+            let base = store.portal().base();
+            let mut w = OverlayWriter::open_or_create(
+                &dir.container(dereth_dat::ModernDat::Portal),
+                &base,
+                "portal.dat",
+                "a world",
+                1,
+            )
+            .expect("the overlay");
+            w.save(&base, DataId(HEAD), &head.encode(), 1, 1_000_000, 1)
+                .expect("the head");
+            let tile_id = tile_record(0, 0).expect("a tile");
+            w.save(&base, DataId(tile_id), &tile.encode(), 1, 1_000_000, 1)
+                .expect("the tile");
+            w.flush(1).expect("flushed");
+            drop(w);
+            std::sync::Arc::new(
+                (*store)
+                    .clone()
+                    .with_overlay(&dir, Some("a world"))
+                    .expect("the overlay opens over the portal"),
+            )
+        };
+        let world = laid("world", &tile);
+        assert!(scenery_layer(&world).is_some());
+        let region = dereth_world_data::landblock::load_region(&world).expect("the region");
+        let (lb, mesh) = full_detail(&world, &region, bx, by);
+        let c = land_content(&world, &region, &lb, &mesh, bx, by, true);
+        let solid = c.frills_from;
+        assert!(
+            solid > 0 && c.placed.len() > solid,
+            "both grow: {solid} of {}",
+            c.placed.len()
+        );
+        assert!(c.placed[..solid].iter().all(|p| p.gfxobj == DataId(SOLID)));
+        assert!(c.placed[solid..].iter().all(|p| p.gfxobj == DataId(FRILL)));
+        assert!(
+            c.placed.iter().all(|p| p.frame.origin.x < 160.0),
+            "only the tile grows"
+        );
+        for (i, p) in c.placed[..solid].iter().enumerate() {
+            assert_eq!(c.land_statics[i].id, p.gfxobj);
+        }
+        assert!(
+            c.land_statics.iter().all(|s| s.id != DataId(FRILL)),
+            "no frill collides"
+        );
+        assert_eq!(
+            c.land_statics.len(),
+            solid + c.object_slots.iter().flatten().count()
+        );
+        // The same files without the layer grow the region's own scenes there.
+        let plain = land_content(&store, &region, &lb, &mesh, bx, by, true);
+        assert!(plain.placed.iter().all(|p| p.gfxobj != DataId(SOLID)));
+        // The world laid over a later write of its tile, as an editor lays it after each edit,
+        // grows the tile as written then, whatever was grown before.
+        drop(world);
+        let bare = Tile {
+            water: None,
+            kinds: vec![0; 256],
+        };
+        let later = laid("later", &bare);
+        let c = land_content(&later, &region, &lb, &mesh, bx, by, true);
+        assert!(
+            c.placed
+                .iter()
+                .all(|p| p.gfxobj != DataId(SOLID) && p.gfxobj != DataId(FRILL)),
+            "a tile of no kinds grows nothing"
+        );
     }
 
     /// The nine blocks around Holtburg at full detail: every scenery placement has its collision

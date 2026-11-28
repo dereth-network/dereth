@@ -1810,6 +1810,7 @@ dependencies = [
  "dereth-primitives",
  "dereth-protocol",
  "dereth-rules",
+ "dereth-scenery",
  "dereth-terrain",
  "dereth-transport",
  "dereth-world-data",
@@ -2503,6 +2504,7 @@ dependencies = [
  "dereth-assets",
  "dereth-landscape",
  "dereth-primitives",
+ "dereth-scenery",
 ]
 
 [[package]]

@@ -21,7 +21,7 @@ use dereth_assets::region::Region;
 use dereth_dat::RetailDatStore;
 use dereth_primitives::DataId;
 use dereth_terrain::land::drawn::{self, Knob, Knobs, Point, BLOCK_METERS};
-use dereth_terrain::scenery::{generate_scenery, outside_cell_index, SceneryEnv, WithinBlockShape};
+use dereth_terrain::scenery::{outside_cell_index, SceneryEnv, WithinBlockShape};
 
 use super::forest_cover::{cover_models, forest_cover, Cover};
 
@@ -125,7 +125,17 @@ fn block_trees<T: Tree>(src: &Sources, reads: &mut Reads, bx: i32, by: i32) -> V
                 .clone()
         },
     };
-    let placed = generate_scenery(&lb, &mesh, &src.region, bx, by, &env);
+    // The world's scenery layer's, when it has one; frills are never far trees.
+    let (mut placed, frills_from) = dereth_client_runtime::world_build::block_scenery(
+        &src.store,
+        &src.region,
+        &lb,
+        &mesh,
+        bx,
+        by,
+        &env,
+    );
+    placed.truncate(frills_from);
     // LINT-OK: block coordinates, far inside f32's exact range.
     #[allow(clippy::cast_precision_loss)]
     let (ox, oy) = (bx as f32 * BLOCK_METERS, by as f32 * BLOCK_METERS);

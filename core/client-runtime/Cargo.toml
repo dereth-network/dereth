@@ -49,6 +49,7 @@ dereth-landscape.workspace = true
 # The landscape's geometry and static contents: the world builder places the same scenery and
 # statics over the same landblock meshes the drawing uses.
 dereth-terrain.workspace = true
+dereth-scenery.workspace = true
 # platform/text.rs -- the host's ANSI code page -- is `dereth-primitives`' `text` module
 # with its `host-nls` feature, enabled above: the audited kernel32 NLS boundary, which names no
 # other crate. It is the same kind of host call `net.rs`'s socket and `assets.rs`'s dat reads

@@ -1056,6 +1056,7 @@ pub(super) fn place_objects(
         lbi,
         full_detail,
         mut placed,
+        frills_from,
         object_slots,
         land_statics,
         cell_restrictions,
@@ -1073,6 +1074,7 @@ pub(super) fn place_objects(
     let (items, emitters) = land_placements(
         store,
         &placed,
+        frills_from,
         lbi.as_ref().filter(|_| full_detail),
         &object_slots,
         takes,
@@ -1175,10 +1177,12 @@ pub(super) fn gather_objects(
 ///
 /// A static whose land-cell lookup answered nothing is destroyed during static-object
 /// initialization and never reaches registration, so it has no record to pair with and no live
-/// object; it stays in the bake list as it was.
+/// object; it stays in the bake list as it was. So does every frill (`placed[frills_from..]`): it
+/// has no collision record and is drawn as built.
 pub(super) fn land_placements(
     store: &RetailDatStore,
     placed: &[dereth_terrain::scenery::PlacedScenery],
+    frills_from: usize,
     info: Option<&LandblockInfo>,
     object_slots: &[Option<(CellId, usize)>],
     takes: &dyn Fn(DataId, bool) -> bool,
@@ -1186,8 +1190,12 @@ pub(super) fn land_placements(
     let mut items: Vec<BakeItem> = Vec::new();
     let mut emitters: Vec<EmitterPlacement> = Vec::new();
     for (i, p) in placed.iter().enumerate() {
-        let defaults = crate::particles::static_defaults(store, p.gfxobj);
         let from_look = takes(p.gfxobj, false);
+        if i >= frills_from {
+            items.push((p.gfxobj, p.frame, p.scale, false, from_look));
+            continue;
+        }
+        let defaults = crate::particles::static_defaults(store, p.gfxobj);
         if !defaults.animation {
             items.push((p.gfxobj, p.frame, p.scale, false, from_look));
         }
