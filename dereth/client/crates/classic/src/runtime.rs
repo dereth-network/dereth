@@ -1916,8 +1916,6 @@ impl ClassicUi {
             hud.link_status =
                 dereth_client_runtime::net::link_status_holder::connection_status(now.0);
         }
-        let game_date_time = cx.scene().and_then(|s| s.game_date_time());
-        cx.hud_mut().game_date_time = game_date_time;
         let (selected, examine, selection_facts, meters) = {
             use dereth_client_contract::view::GameView;
             let view = cx.hud().view(cx.objects());

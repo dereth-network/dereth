@@ -1336,6 +1336,61 @@ fn the_world_behind_character_select_moves_on_its_own_clock_and_stays_put() {
     assert_eq!(stepped.4, first.4, "the backdrop's camera moved");
 }
 
+/// The date and the time an interface's map shows are in the HUD from the first frame with a world,
+/// read from the clock the sky runs on, whichever interface is up: none waits for another to have
+/// copied them there. A frame with no interface at all still has them.
+///
+/// Behaviour: none (the HUD every interface of this client reads)
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn the_huds_date_and_time_are_the_worlds_clock_from_the_first_frame() {
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    let cfg = Config {
+        headless: true,
+        connect: false,
+        sound: false,
+        ..Config::default()
+    };
+    let mut app = App::<NullShell>::bring_up_with_store(
+        cfg,
+        Some(store),
+        |_| Ok(Platform::headless(64, 64)),
+        |_, _, _, _| Ok(Box::new(crate::sim_present::SimPresentation::new(64, 64))),
+    )
+    .expect("bring-up");
+    app.defer_static_scene(crate::scene::SceneConfig {
+        landblock: 0xA9B4,
+        character: false,
+        ..crate::scene::SceneConfig::default()
+    });
+    assert!(app.show_backdrop(0xA9B4, 0.0, 0.0), "the world is up");
+    assert_eq!(app.hud.game_date_time, None, "nothing has run a frame yet");
+    let mut shell = NullShell;
+    assert!(app.frame(&mut shell));
+    let clock = app
+        .world
+        .as_ref()
+        .and_then(crate::world_state::WorldState::game_date_time);
+    assert!(clock.is_some(), "the world's clock names a day and an hour");
+    assert_eq!(app.hud.game_date_time, clock);
+    // The server's time arrives: the next frame's date and time are its.
+    app.timer.set_time(&*app.clock, 1.0e6);
+    assert!(app.frame(&mut shell));
+    let clock = app
+        .world
+        .as_ref()
+        .and_then(crate::world_state::WorldState::game_date_time);
+    assert_eq!(app.hud.game_date_time, clock);
+}
+
 /// The world drawn behind the screens before the player is in it is a fair day at a pleasant hour,
 /// whatever day the calendar starts on: no rain, no cloud, the sun up.
 ///

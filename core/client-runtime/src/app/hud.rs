@@ -4,7 +4,8 @@ use super::*;
 
 impl<S: Shell> App<S> {
     /// Rebuild the HUD model's per-frame values -- the radar list, the coordinates and the
-    /// heading -- from where the player's body stands this frame.
+    /// heading -- from where the player's body stands this frame, and the game's date and time
+    /// the map and the radar show, from the clock the sky runs on.
     ///
     /// A front end whose panels read the model during its own UI step runs this at the point they
     /// need it; otherwise the runtime runs it at the foot of the UI step. See [`FrameDuties`].
@@ -22,6 +23,12 @@ impl<S: Shell> App<S> {
                 }
             });
         self.hud.sync(&self.objects, viewer);
+        // Every interface's map and radar read it here, so none shows it only once another has
+        // run.
+        self.hud.game_date_time = self
+            .present
+            .scene(self.world.as_ref())
+            .and_then(|s| s.game_date_time());
     }
 
     /// The game duties the front end did not run during its UI step, run at its foot so that

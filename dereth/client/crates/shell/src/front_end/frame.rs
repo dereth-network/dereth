@@ -404,13 +404,8 @@ impl<H: Host> Ui<'_, '_, H> {
         if screen_changed {
             self.front.gameplay_serial += 1;
         }
+        // With the map panel's date and time, the same `GameTime` the sky runs on.
         self.cx.sync_hud();
-        // The map panel's first update block, whose source is the same
-        // `GameTime` the sky runs on. Read beside the HUD sync above because this is the one
-        // point in the frame where the scene and the HUD are both in hand; `Hud::sync` cannot do it
-        // because it is not given the scene.
-        let game_date_time = self.cx.scene().and_then(|s| s.game_date_time());
-        self.cx.hud_mut().game_date_time = game_date_time;
         {
             let serial = self.front.gameplay_serial;
             let (hud, objects) = self.cx.hud_and_objects();
