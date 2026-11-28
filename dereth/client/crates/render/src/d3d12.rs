@@ -1965,6 +1965,7 @@ impl Gpu {
         let t = upload.texture();
         let (format, block) = match t.format {
             TextureFormat::Bgra8 => (DXGI_FORMAT_B8G8R8A8_UNORM, false),
+            TextureFormat::WhiteAlpha8 => (DXGI_FORMAT_R8_UNORM, false),
             TextureFormat::Bc1 => (DXGI_FORMAT_BC1_UNORM, true),
             TextureFormat::Bc2 | TextureFormat::Bc2Premultiplied => (DXGI_FORMAT_BC2_UNORM, true),
             TextureFormat::Bc3 | TextureFormat::Bc3Premultiplied => (DXGI_FORMAT_BC3_UNORM, true),
@@ -2037,6 +2038,8 @@ impl Gpu {
             for (level, bits) in t.levels.iter().enumerate() {
                 let row = if block {
                     w.div_ceil(4) as usize * crate::texture::block_bytes(t.format).unwrap_or(16)
+                } else if t.format == TextureFormat::WhiteAlpha8 {
+                    w as usize
                 } else {
                     w as usize * 4
                 };
@@ -2172,7 +2175,7 @@ impl Gpu {
         let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: format,
             ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Shader4ComponentMapping: component_mapping(format),
             Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
                 Texture2D: D3D12_TEX2D_SRV {
                     MostDetailedMip: 0,
@@ -2674,6 +2677,20 @@ const fn semantic_name(e: VertexElement) -> &'static CStr {
         VertexElement::Normal => c"NORMAL",
         VertexElement::Diffuse => c"COLOR",
         VertexElement::TexCoord(_) => c"TEXCOORD",
+    }
+}
+
+/// How a view samples a texture stored as `format`: a one-byte texture (only the one-byte white
+/// format is stored so) as `(1, 1, 1, r)`, every other as it is. The encoding is
+/// `D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING`'s: three bits a channel and bit 12 set, where 0 reads
+/// the first channel and 5 is the constant 1.
+const fn component_mapping(format: DXGI_FORMAT) -> u32 {
+    const FIRST: u32 = 0;
+    const ONE: u32 = 5;
+    if format.0 == DXGI_FORMAT_R8_UNORM.0 {
+        ONE | (ONE << 3) | (ONE << 6) | (FIRST << 9) | (1 << 12)
+    } else {
+        D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
     }
 }
 

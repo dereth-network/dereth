@@ -45,6 +45,14 @@ impl<'a> PreparedUpload<'a> {
         Ok(())
     }
 
+    /// A one-byte white texture four bytes a texel, for a device that cannot sample it as white.
+    #[cfg(any(feature = "vulkan", feature = "wgpu"))]
+    pub(crate) fn widen(&mut self) {
+        if let Some(wide) = self.texture.widened() {
+            self.texture = Cow::Owned(wide);
+        }
+    }
+
     pub(crate) fn validate_dimensions(&self) -> Result<(), RenderError> {
         let t = self.texture();
         if t.width == 0 || t.height == 0 || t.levels.is_empty() {

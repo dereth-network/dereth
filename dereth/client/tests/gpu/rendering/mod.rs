@@ -16,6 +16,7 @@ pub(crate) mod dungeon_webs;
 mod foliage_occlusion;
 mod game_viewport;
 mod highres_texture_policy;
+mod horizon_glyph_pages;
 mod hud_raster;
 mod indoor_depth_clear;
 mod indoor_outdoor_gate;

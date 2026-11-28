@@ -55,6 +55,109 @@ impl Image {
     }
 }
 
+/// A picture all white, its texels differing only in alpha, one byte a texel: a glyph page, whose
+/// alpha is the glyphs' coverage. A quarter of the size of the same picture as an [`Image`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mask {
+    pub width: u32,
+    pub height: u32,
+    pub alpha: Vec<u8>,
+}
+
+impl std::fmt::Debug for Mask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mask")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Mask {
+    /// The same picture four bytes a pixel, white with this alpha.
+    #[must_use]
+    pub fn to_image(&self) -> Image {
+        Image {
+            width: self.width,
+            height: self.height,
+            bgra: self
+                .alpha
+                .iter()
+                .flat_map(|&a| [255, 255, 255, a])
+                .collect(),
+        }
+    }
+}
+
+/// A picture's pixels as the art keeps them: four bytes a pixel, or one where the picture is all
+/// white.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pixels {
+    Colour(Arc<Image>),
+    White(Arc<Mask>),
+}
+
+impl Pixels {
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        match self {
+            Self::Colour(im) => im.width,
+            Self::White(m) => m.width,
+        }
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        match self {
+            Self::Colour(im) => im.height,
+            Self::White(m) => m.height,
+        }
+    }
+
+    /// The pixel at `(x, y)` as `[b, g, r, a]`, or transparent black outside the picture.
+    #[must_use]
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        match self {
+            Self::Colour(im) => im.pixel(x, y),
+            Self::White(m) => {
+                if x >= m.width || y >= m.height {
+                    return [0; 4];
+                }
+                [255, 255, 255, m.alpha[(y * m.width + x) as usize]]
+            }
+        }
+    }
+
+    /// The pixels four bytes a pixel: the picture itself, or a white one made from the mask.
+    #[must_use]
+    pub fn to_image(&self) -> Arc<Image> {
+        match self {
+            Self::Colour(im) => Arc::clone(im),
+            Self::White(m) => Arc::new(m.to_image()),
+        }
+    }
+
+    /// The pixels as the device takes them: four bytes a pixel, or one for a mask, which the
+    /// device draws white with that alpha.
+    #[must_use]
+    pub fn texture(&self) -> dereth_primitives::TextureData {
+        match self {
+            Self::Colour(im) => dereth_primitives::TextureData {
+                width: im.width,
+                height: im.height,
+                format: dereth_primitives::TextureFormat::Bgra8,
+                levels: vec![im.bgra.clone()],
+            },
+            Self::White(m) => dereth_primitives::TextureData {
+                width: m.width,
+                height: m.height,
+                format: dereth_primitives::TextureFormat::WhiteAlpha8,
+                levels: vec![m.alpha.clone()],
+            },
+        }
+    }
+}
+
 /// A picture the kit can draw.
 pub type TexId = u32;
 
@@ -292,7 +395,7 @@ fn pack(pieces: &GivenPieces) -> (Image, Packed) {
 #[derive(Debug, Default)]
 struct Inner {
     by_path: HashMap<String, Option<TexRef>>,
-    images: Vec<Option<Arc<Image>>>,
+    images: Vec<Option<Pixels>>,
     fonts: HashMap<(Family, u32), Option<Arc<Face>>>,
     /// Pictures let go since the overlay last asked: their uploads go with them.
     forgotten: Vec<TexId>,
@@ -420,8 +523,17 @@ impl Art {
 
     /// Hand out an id for a picture made here rather than read (a font plane, a generated mask).
     pub fn add_image(&self, image: Image) -> TexId {
+        self.add_pixels(Pixels::Colour(Arc::new(image)))
+    }
+
+    /// Hand out an id for a picture all white, kept a byte a pixel.
+    pub fn add_mask(&self, mask: Mask) -> TexId {
+        self.add_pixels(Pixels::White(Arc::new(mask)))
+    }
+
+    fn add_pixels(&self, pixels: Pixels) -> TexId {
         let mut inner = self.inner.lock().expect("art lock");
-        inner.images.push(Some(Arc::new(image)));
+        inner.images.push(Some(pixels));
         u32::try_from(inner.images.len() - 1).unwrap_or(u32::MAX)
     }
 
@@ -446,9 +558,15 @@ impl Art {
             .unwrap_or_default()
     }
 
-    /// The pixels of picture `id`.
+    /// The pixels of picture `id`, four bytes a pixel: a mask's made white for the asking.
     #[must_use]
     pub fn image(&self, id: TexId) -> Option<Arc<Image>> {
+        Some(self.pixels(id)?.to_image())
+    }
+
+    /// The pixels of picture `id`, as they are kept.
+    #[must_use]
+    pub fn pixels(&self, id: TexId) -> Option<Pixels> {
         self.inner
             .lock()
             .ok()?
@@ -594,7 +712,7 @@ impl Art {
     #[must_use]
     pub fn piece_picture(&self, name: &str) -> Option<dereth_primitives::TextureData> {
         let sprite = self.piece(name, 4.0)?;
-        let image = self.image(sprite.tex)?;
+        let image = self.pixels(sprite.tex)?.to_image();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let (x0, y0, w, h) = (
             sprite.src.x as u32,
@@ -710,8 +828,8 @@ impl Art {
         face
     }
 
-    /// The picture of a glyph page: white, with the page's coverage as its alpha. The page is
-    /// shared by every face, so it is made once.
+    /// The picture of a glyph page: white, with the page's coverage as its alpha, kept as a
+    /// [`Mask`] (a byte a pixel). The page is shared by every face, so it is made once.
     #[must_use]
     pub fn font_page(&self, face: &Face, page: u16) -> Option<TexId> {
         if let Some(hit) = face.pages.lock().ok()?.get(&page) {
@@ -722,32 +840,20 @@ impl Art {
         let id = match cached {
             Some(t) => t.map(|t| t.id),
             None => {
-                let image = match (&self.own, &self.given_font) {
-                    (None, Some(given)) => {
-                        given.pages.get(usize::from(page)).map(|p| (**p).clone())
-                    }
+                let pixels = match (&self.own, &self.given_font) {
+                    (None, Some(given)) => given
+                        .pages
+                        .get(usize::from(page))
+                        .map(|p| Pixels::Colour(Arc::clone(p))),
                     _ => self
                         .read(&crate::pieces::font_page_path(page))
-                        .and_then(|b| crate::pieces::decode_png(b).ok())
-                        .map(|im| {
-                            let bgra = im
-                                .bgra
-                                .as_chunks::<4>()
-                                .0
-                                .iter()
-                                .flat_map(|p| [255, 255, 255, p[0]])
-                                .collect();
-                            Image {
-                                width: im.width,
-                                height: im.height,
-                                bgra,
-                            }
-                        }),
+                        .and_then(|b| crate::pieces::decode_mask(b).ok())
+                        .map(|m| Pixels::White(Arc::new(m))),
                 };
-                let tex = image.map(|image| {
-                    let (width, height) = (image.width, image.height);
+                let tex = pixels.map(|pixels| {
+                    let (width, height) = (pixels.width(), pixels.height());
                     TexRef {
-                        id: self.add_image(image),
+                        id: self.add_pixels(pixels),
                         scale: 1.0,
                         width,
                         height,

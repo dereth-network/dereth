@@ -579,8 +579,8 @@ fn rows(area: Rect, k: f32) -> [Rect; 2] {
 /// The part of `src` of the picture `tex` that holds ink (any texel not wholly clear), in its
 /// texels: its left, top, right and bottom, the last two just past the ink.
 fn inked(art: &Art, tex: crate::art::TexId, src: Rect) -> Option<(f32, f32, f32, f32)> {
-    let image = art.image(tex)?;
-    let (w, h) = (image.width as usize, image.height as usize);
+    let pixels = art.pixels(tex)?;
+    let (w, h) = (pixels.width() as usize, pixels.height() as usize);
     // LINT-OK: a glyph's place in its page, whole texels inside the page.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (x0, y0, x1, y1) = (
@@ -592,7 +592,11 @@ fn inked(art: &Art, tex: crate::art::TexId, src: Rect) -> Option<(f32, f32, f32,
     let mut ink: Option<(usize, usize, usize, usize)> = None;
     for y in y0..y1 {
         for x in x0..x1 {
-            if image.bgra.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 0) {
+            let alpha = match (u32::try_from(x), u32::try_from(y)) {
+                (Ok(tx), Ok(ty)) => pixels.pixel(tx, ty)[3],
+                _ => 0,
+            };
+            if alpha > 0 {
                 let (l, t, r, b) = ink.unwrap_or((x, y, x + 1, y + 1));
                 ink = Some((l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)));
             }

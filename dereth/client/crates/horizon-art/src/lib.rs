@@ -21,8 +21,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub use dereth_ui_kit::pieces::{
-    atlas_path, decode_png, font_page_path, FontFamily, FontSize, FontTable, Manifest, Piece,
-    FONTS, MANIFEST,
+    atlas_path, decode_mask, decode_png, font_page_path, FontFamily, FontSize, FontTable, Manifest,
+    Piece, FONTS, MANIFEST,
 };
 
 /// The art's files, as one list: [`FILES`], and in a build that carries them, their bytes.

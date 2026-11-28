@@ -148,6 +148,30 @@ pub enum TextureFormat {
     /// BC7: red, green, blue and alpha, each to eight bits, in 16-byte blocks of four by four
     /// texels (a color picture at full quality). Only levels supplied are kept.
     Bc7,
+    /// One byte a texel, its alpha, the color white: sampled as `(1, 1, 1, a)` (a glyph page, whose
+    /// alpha is the glyphs' coverage). A quarter of the memory of the same picture as `Bgra8`.
+    WhiteAlpha8,
+}
+
+impl TextureData {
+    /// The same picture four bytes a texel, where it is one byte a texel white (each level's
+    /// alpha under white); `None` for any other format.
+    #[must_use]
+    pub fn widened(&self) -> Option<Self> {
+        if self.format != TextureFormat::WhiteAlpha8 {
+            return None;
+        }
+        Some(Self {
+            width: self.width,
+            height: self.height,
+            format: TextureFormat::Bgra8,
+            levels: self
+                .levels
+                .iter()
+                .map(|l| l.iter().flat_map(|&a| [255, 255, 255, a]).collect())
+                .collect(),
+        })
+    }
 }
 
 /// Geometry ready for upload, in the renderer's vertex layout.
@@ -223,5 +247,30 @@ mod source_tests {
     fn a_reference_forwards_every_asset_operation_for_an_unsized_source() {
         let source: &dyn AssetSource = &Mixed;
         check(source);
+    }
+    /// Behaviour: none (a device that cannot sample a one-byte white texture is handed it widened).
+    #[test]
+    fn a_one_byte_white_texture_widens_to_white_with_its_alpha_and_nothing_else_widens() {
+        let one = TextureData {
+            width: 2,
+            height: 1,
+            format: TextureFormat::WhiteAlpha8,
+            levels: vec![vec![0, 200], vec![90]],
+        };
+        let wide = one.widened().expect("widened");
+        assert_eq!(wide.format, TextureFormat::Bgra8);
+        assert_eq!((wide.width, wide.height), (2, 1));
+        assert_eq!(
+            wide.levels,
+            vec![
+                vec![255, 255, 255, 0, 255, 255, 255, 200],
+                vec![255, 255, 255, 90]
+            ]
+        );
+        let four = TextureData {
+            format: TextureFormat::Bgra8,
+            ..wide
+        };
+        assert!(four.widened().is_none());
     }
 }

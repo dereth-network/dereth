@@ -6,6 +6,7 @@ Add a line under **Unreleased** when a change lands that a player would notice. 
 not how it was done.
 
 ## Unreleased
+- Horizon's fonts and the remaster use less memory.
 
 ## 0.1.14 (2026-11-28)
 - Headless: the snapshot's inventory no longer lists the selected object.

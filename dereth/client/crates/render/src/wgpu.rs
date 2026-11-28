@@ -1754,7 +1754,9 @@ impl Gpu {
         if let Some(slot) = self.texture_book.get(key) {
             return Ok(TextureSlot(slot));
         }
-        let upload = crate::device::PreparedUpload::new(t, imgtex, true)?;
+        let mut upload = crate::device::PreparedUpload::new(t, imgtex, true)?;
+        // WebGPU has no swizzled views: a one-byte white texture is stored four bytes a texel.
+        upload.widen();
         let t = upload.texture();
         let wanted = upload.wanted_levels(true);
         let compressed = block_format(t.format);

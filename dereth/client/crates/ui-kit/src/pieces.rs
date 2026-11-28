@@ -219,6 +219,32 @@ pub fn decode_png(bytes: &[u8]) -> Result<crate::art::Image, String> {
     })
 }
 
+/// A glyph page's PNG decoded to its coverage, a byte a pixel: its grey, or for a page in colour,
+/// its blue.
+///
+/// # Errors
+/// When the bytes are not an 8-bit grey, grey-and-alpha, RGB or RGBA PNG.
+pub fn decode_mask(bytes: &[u8]) -> Result<crate::art::Mask, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    buf.truncate(info.buffer_size());
+    let alpha = match info.color_type {
+        png::ColorType::Grayscale => buf,
+        png::ColorType::GrayscaleAlpha => buf.as_chunks::<2>().0.iter().map(|p| p[0]).collect(),
+        png::ColorType::Rgb => buf.as_chunks::<3>().0.iter().map(|p| p[2]).collect(),
+        png::ColorType::Rgba => buf.as_chunks::<4>().0.iter().map(|p| p[2]).collect(),
+        other => return Err(format!("a glyph page in {other:?}")),
+    };
+    Ok(crate::art::Mask {
+        width: info.width,
+        height: info.height,
+        alpha,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (this client's own widget kit)

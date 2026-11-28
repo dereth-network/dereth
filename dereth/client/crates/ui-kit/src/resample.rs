@@ -7,7 +7,7 @@
 //! colour to its neighbours, and nothing outside the part asked for is read: a piece cut from an
 //! atlas never takes in its neighbour.
 
-use crate::art::Image;
+use crate::art::{Image, Pixels};
 use crate::draw::Rect;
 
 /// How many texels the filter reaches either side of a sample, at one texel to one pixel.
@@ -93,25 +93,57 @@ fn texels(start: f32, len: f32, size: u32) -> (i32, i32) {
 /// Part `src` of `image` (in its texels) made `out` pixels across and down.
 #[must_use]
 pub fn resample(image: &Image, src: Rect, out: (u32, u32)) -> Image {
+    resample_rows(image.width, image.height, src, out, |y, x0, cols| {
+        let stride = image.width as usize;
+        image.bgra[(y * stride + x0) * 4..(y * stride + x0 + cols) * 4]
+            .as_chunks::<4>()
+            .0
+            .to_vec()
+    })
+}
+
+/// Part `src` of `pixels` (in its texels) made `out` pixels across and down: a mask as the white
+/// picture it stands for.
+#[must_use]
+pub fn resample_pixels(pixels: &Pixels, src: Rect, out: (u32, u32)) -> Image {
+    match pixels {
+        Pixels::Colour(image) => resample(image, src, out),
+        Pixels::White(mask) => resample_rows(mask.width, mask.height, src, out, |y, x0, cols| {
+            let at = y * mask.width as usize + x0;
+            mask.alpha[at..at + cols]
+                .iter()
+                .map(|&a| [255, 255, 255, a])
+                .collect()
+        }),
+    }
+}
+
+/// Part `src` of a picture `width` by `height` made `out` pixels across and down, its texels read a
+/// row at a time by `read_row(y, x, n)`: `n` texels from `(x, y)`, as `[b, g, r, a]`.
+fn resample_rows(
+    width: u32,
+    height: u32,
+    src: Rect,
+    out: (u32, u32),
+    read_row: impl Fn(usize, usize, usize) -> Vec<[u8; 4]>,
+) -> Image {
     let (ow, oh) = (out.0.max(1), out.1.max(1));
-    let (x_lo, x_hi) = texels(src.x, src.w, image.width);
-    let (y_lo, y_hi) = texels(src.y, src.h, image.height);
+    let (x_lo, x_hi) = texels(src.x, src.w, width);
+    let (y_lo, y_hi) = texels(src.y, src.h, height);
     let across = weights(src.x, src.w, ow, x_lo, x_hi);
     let down = weights(src.y, src.h, oh, y_lo, y_hi);
     let (cols, rows) = (
         usize::try_from(x_hi - x_lo).unwrap_or(0),
         usize::try_from(y_hi - y_lo).unwrap_or(0),
     );
-    let (x0, y0, stride) = (
+    let (x0, y0) = (
         usize::try_from(x_lo).unwrap_or(0),
         usize::try_from(y_lo).unwrap_or(0),
-        image.width as usize,
     );
     // The part read, its colours with their alpha multiplied in.
     let mut part = Vec::with_capacity(cols * rows);
     for y in y0..y0 + rows {
-        let row = &image.bgra[(y * stride + x0) * 4..(y * stride + x0 + cols) * 4];
-        for p in row.as_chunks::<4>().0 {
+        for p in &read_row(y, x0, cols) {
             let a = f32::from(p[3]) / 255.0;
             let k = a / 255.0;
             part.push([

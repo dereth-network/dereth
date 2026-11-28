@@ -274,6 +274,9 @@ pub struct Gpu {
     /// Whether the device decodes BC1/2/3 itself. When it does not, block-compressed uploads are
     /// decoded to BGRA8 on the CPU (`crate::dxt`) and stored that way -- a declared divergence.
     bc_supported: bool,
+    /// Whether a view can swizzle its texture's channels. When it cannot, a one-byte white texture
+    /// is stored four bytes a texel.
+    view_swizzle: bool,
     anisotropy_supported: bool,
     max_anisotropy: u32,
     /// Actual BGRA8 format capability, queried once per device.
@@ -719,7 +722,7 @@ impl Gpu {
                 "{adapter_name} draws on the CPU, so the remaster stays off"
             );
         }
-        let (device, queue, sampler_lod_bias, granted, ray_queries) = Self::create_device(
+        let (device, queue, allows, granted, ray_queries) = Self::create_device(
             &instance,
             physical_device,
             queue_family,
@@ -785,7 +788,7 @@ impl Gpu {
             Self::create_layouts(&device)?;
 
         // Where the samplers cannot carry the filtering preference's bias, the pixel shaders apply it.
-        let shader_lod_bias = !sampler_lod_bias || cfg.force_shader_lod_bias;
+        let shader_lod_bias = !allows.sampler_lod_bias || cfg.force_shader_lod_bias;
         let (vs, ps) = shaders::compile_shaders(bgra_vertex_colour, shader_lod_bias)?;
         let mut vertex_modules = HashMap::new();
         for (f, words) in vs {
@@ -904,6 +907,7 @@ impl Gpu {
             pipelines: HashMap::new(),
             bgra_vertex_colour,
             bc_supported,
+            view_swizzle: allows.view_swizzle,
             anisotropy_supported,
             max_anisotropy,
             imgtex_autogen_supported,
@@ -1188,7 +1192,7 @@ impl Gpu {
         (remaster, rays): (bool, bool),
         asked: &[&'static CStr],
         request: &mut DeviceRequest,
-    ) -> Result<(ash::Device, vk::Queue, bool, bool, bool), RenderError> {
+    ) -> Result<(ash::Device, vk::Queue, Subset, bool, bool), RenderError> {
         // SAFETY: a pure query.
         let available = vkr("vkEnumerateDeviceExtensionProperties", unsafe {
             instance.enumerate_device_extension_properties(pd)
@@ -1229,7 +1233,10 @@ impl Gpu {
             // SAFETY: a pure query on a live physical device into live locals.
             unsafe { instance.get_physical_device_features2(pd, &mut query) };
         }
-        let sampler_lod_bias = !portability || subset.sampler_mip_lod_bias == vk::TRUE;
+        let allows = Subset {
+            sampler_lod_bias: !portability || subset.sampler_mip_lod_bias == vk::TRUE,
+            view_swizzle: !portability || subset.image_view_format_swizzle == vk::TRUE,
+        };
         let priorities = [1.0f32];
         let queue_info = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -1315,7 +1322,7 @@ impl Gpu {
         })?;
         // SAFETY: the family was chosen from the device's own list.
         let queue = unsafe { device.get_device_queue(family, 0) };
-        Ok((device, queue, sampler_lod_bias, granted, ray_queries))
+        Ok((device, queue, allows, granted, ray_queries))
     }
 
     fn pick_depth_format(
@@ -1847,6 +1854,7 @@ impl Gpu {
             .image(image)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(format)
+            .components(view_components(tex_format))
             .subresource_range(vk::ImageSubresourceRange {
                 aspect_mask: aspect,
                 base_mip_level: 0,
@@ -3340,6 +3348,10 @@ impl Gpu {
         if !self.bc_supported && is_block_compressed(t.format) {
             upload.decode_blocks()?;
         }
+        // A device that cannot swizzle a view gets a one-byte white texture four bytes a texel.
+        if !self.view_swizzle {
+            upload.widen();
+        }
         let t = upload.texture();
         let (format, block) = vk_format(t.format);
         upload.validate_dimensions()?;
@@ -3352,7 +3364,7 @@ impl Gpu {
             let row = if block {
                 w.div_ceil(4) as usize * crate::texture::block_bytes(t.format).unwrap_or(16)
             } else {
-                w as usize * 4
+                w as usize * texel_bytes(t.format)
             };
             let rows = if block {
                 h.div_ceil(4) as usize
@@ -4116,14 +4128,47 @@ const PER_DRAW_OFFSET: usize = 256;
 /// The constant block: `PerFrame`, padding, `PerDraw`.
 const CONSTANT_BLOCK_BYTES: usize = PER_DRAW_OFFSET + std::mem::size_of::<PerDrawConstants>();
 
+/// What a portability implementation (MoltenVK, over Metal) allows of what Vulkan otherwise
+/// always has; everything, on any other device.
+#[derive(Debug, Clone, Copy)]
+struct Subset {
+    sampler_lod_bias: bool,
+    view_swizzle: bool,
+}
+
 fn is_block_compressed(format: TextureFormat) -> bool {
-    !matches!(format, TextureFormat::Bgra8)
+    !matches!(format, TextureFormat::Bgra8 | TextureFormat::WhiteAlpha8)
+}
+
+/// Bytes a texel of a format that is not block-compressed.
+fn texel_bytes(format: TextureFormat) -> usize {
+    if format == TextureFormat::WhiteAlpha8 {
+        1
+    } else {
+        4
+    }
+}
+
+/// How a view samples a texture of `format`: a one-byte white texture as `(1, 1, 1, a)`, every
+/// other as it is.
+fn view_components(format: TextureFormat) -> vk::ComponentMapping {
+    if format == TextureFormat::WhiteAlpha8 {
+        vk::ComponentMapping {
+            r: vk::ComponentSwizzle::ONE,
+            g: vk::ComponentSwizzle::ONE,
+            b: vk::ComponentSwizzle::ONE,
+            a: vk::ComponentSwizzle::R,
+        }
+    } else {
+        vk::ComponentMapping::default()
+    }
 }
 
 /// The device format and whether it is block-compressed, per `dereth_primitives::TextureFormat`.
 fn vk_format(format: TextureFormat) -> (vk::Format, bool) {
     match format {
         TextureFormat::Bgra8 => (vk::Format::B8G8R8A8_UNORM, false),
+        TextureFormat::WhiteAlpha8 => (vk::Format::R8_UNORM, false),
         TextureFormat::Bc1 => (vk::Format::BC1_RGBA_UNORM_BLOCK, true),
         TextureFormat::Bc2 | TextureFormat::Bc2Premultiplied => (vk::Format::BC2_UNORM_BLOCK, true),
         TextureFormat::Bc3 | TextureFormat::Bc3Premultiplied => (vk::Format::BC3_UNORM_BLOCK, true),

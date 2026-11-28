@@ -662,8 +662,8 @@ impl Overlay {
             return None;
         }
         self.asked.remove(&from);
-        let image = art.image(id)?;
-        let picture = crate::resample::resample(&image, q.src, size);
+        let pixels = art.pixels(id)?;
+        let picture = crate::resample::resample_pixels(&pixels, q.src, size);
         *spent += u64::from(size.0) * u64::from(size.1);
         let key = OverlayTexture {
             space: OverlaySpace::Local,
@@ -727,15 +727,9 @@ impl Overlay {
             space: OverlaySpace::Local,
             key: key(self.base, self.generation, u64::from(id)),
         };
-        let uploaded = art.image(id).and_then(|image| {
-            let data = TextureData {
-                width: image.width,
-                height: image.height,
-                format: TextureFormat::Bgra8,
-                levels: vec![image.bgra.clone()],
-            };
-            sink.upload(key, &data)
-                .then_some((key, (image.width, image.height)))
+        let uploaded = art.pixels(id).and_then(|pixels| {
+            sink.upload(key, &pixels.texture())
+                .then_some((key, (pixels.width(), pixels.height())))
         });
         if uploaded.is_some() {
             self.stats.textures_uploaded += 1;
@@ -934,14 +928,16 @@ mod tests {
     #[derive(Default)]
     struct Sink {
         live: std::collections::BTreeSet<OverlayTexture>,
+        uploads: Vec<TextureData>,
     }
 
     impl TextureSink for Sink {
         fn size(&self) -> (u32, u32) {
             (64, 64)
         }
-        fn upload(&mut self, key: OverlayTexture, _data: &TextureData) -> bool {
+        fn upload(&mut self, key: OverlayTexture, data: &TextureData) -> bool {
             self.live.insert(key);
+            self.uploads.push(data.clone());
             true
         }
         fn release(&mut self, key: OverlayTexture) {
@@ -972,6 +968,57 @@ mod tests {
         art.forget_image(id);
         one.compose(&mut a, &art, &DrawList::default(), None, &[]);
         assert_eq!(a.live.len(), 1, "only the white texel is left");
+    }
+
+    /// A white picture kept a byte a pixel is uploaded a byte a texel, and made at another size
+    /// as the same picture four bytes a pixel is made: byte for byte.
+    #[test]
+    fn a_mask_is_uploaded_a_byte_a_texel_and_made_at_another_size_as_its_white_twin() {
+        let art = Art::empty();
+        let mask = crate::art::Mask {
+            width: 13,
+            height: 11,
+            alpha: (0..13 * 11)
+                .map(|i| u8::try_from((i * 37) % 256).unwrap())
+                .collect(),
+        };
+        let one = art.add_mask(mask.clone());
+        let four = art.add_image(mask.to_image());
+        let own = Rect::new(0.0, 0.0, 13.0, 11.0);
+        let mut sink = Sink::default();
+        let mut overlay = Overlay::new(0x1100_0000_0000_0000);
+        let mut list = DrawList::default();
+        list.image(one, own, own, WHITE);
+        overlay.compose(&mut sink, &art, &list, None, &[]);
+        let page = sink
+            .uploads
+            .iter()
+            .find(|d| d.width == 13)
+            .expect("the mask is uploaded");
+        assert_eq!(page.format, TextureFormat::WhiteAlpha8);
+        assert_eq!(page.levels, vec![mask.alpha.clone()]);
+
+        let made = |id: TexId| {
+            let mut sink = Sink::default();
+            let mut overlay = Overlay::new(0x1100_0000_0000_0000);
+            let mut list = DrawList::default();
+            list.image(
+                id,
+                Rect::new(2.5, 1.0, 9.0, 8.5),
+                Rect::new(0.0, 0.0, 20.0, 17.0),
+                WHITE,
+            );
+            // Made once it has been asked for two frames running.
+            overlay.compose(&mut sink, &art, &list, None, &[]);
+            overlay.compose(&mut sink, &art, &list, None, &[]);
+            sink.uploads
+                .into_iter()
+                .find(|d| (d.width, d.height) == (20, 17))
+                .expect("made at the size it is drawn")
+        };
+        let (from_one, from_four) = (made(one), made(four));
+        assert_eq!(from_one.format, TextureFormat::Bgra8);
+        assert_eq!(from_one.levels, from_four.levels);
     }
 
     /// Behaviour: none (the kit's overlay takes the space drawn under it; an API contract).

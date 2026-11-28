@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub use dereth_ui_kit::art::{
-    Art, ArtFiles, ArtSource, Face, Family, GivenFont, Image, Sprite, TexId, TexRef,
+    Art, ArtFiles, ArtSource, Face, Family, GivenFont, Image, Mask, Pixels, Sprite, TexId, TexRef,
 };
 
 /// The game's data behind the art: its store, and the icons composed from it, by what they are

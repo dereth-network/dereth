@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 
 ## 0.4.24 (2026-11-28)
+- Horizon uses less memory for its fonts.
 - XP Meter: kills, deaths and luminance per hour, and statistics for each monster.
 - Fixed plugin buttons just under a list not taking clicks.
 - Navigator: in a dungeon, lists it and its exits first, then what is nearest its entrance.

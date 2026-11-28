@@ -589,12 +589,15 @@ impl PartialEq for OverlayTextures {
 pub use dereth_primitives::{TextureData, TextureFormat};
 
 impl Overlay {
-    /// Upload `data` under `key`: blue, green, red, alpha texels, the first level only. Under a key
-    /// of [`OverlaySpace::Image`] or [`OverlaySpace::Glyphs`] that is already there, the one there
+    /// Upload `data` under `key`: blue, green, red, alpha texels, the first level only. A one-byte
+    /// white picture (a glyph page) is taken widened to those four bytes. Under a key of
+    /// [`OverlaySpace::Image`] or [`OverlaySpace::Glyphs`] that is already there, the one there
     /// stays (the same key is the same picture); under one of [`OverlaySpace::Local`] it is
     /// replaced. Whether it was taken: a picture of another format, or with no texels for its
     /// size, is not.
     pub fn upload(&mut self, key: OverlayTexture, data: &TextureData) -> bool {
+        let widened = data.widened();
+        let data = widened.as_ref().unwrap_or(data);
         let texels = u64::from(data.width) * u64::from(data.height) * 4;
         let whole = data
             .levels
@@ -718,4 +721,33 @@ pub struct NoInterface;
 
 impl Interface for NoInterface {
     fn update(&mut self, _game: &Game<'_>, _requests: &mut Vec<Request>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GLYPHS: OverlayTexture = OverlayTexture {
+        space: OverlaySpace::Glyphs,
+        key: 7,
+    };
+
+    /// Behaviour: none (how a one-byte glyph page reaches the interface's drawing)
+    #[test]
+    fn a_one_byte_glyph_page_is_taken_as_white_with_its_coverage_for_alpha() {
+        let mut overlay = Overlay::default();
+        let page = TextureData {
+            width: 2,
+            height: 1,
+            format: TextureFormat::WhiteAlpha8,
+            levels: vec![vec![0, 200]],
+        };
+        assert!(overlay.upload(GLYPHS, &page));
+        let held = overlay.textures.0.get(&GLYPHS).expect("the page is held");
+        assert_eq!(held.format, TextureFormat::Bgra8);
+        assert_eq!(
+            held.levels,
+            vec![vec![255, 255, 255, 0, 255, 255, 255, 200]]
+        );
+    }
 }
