@@ -62,8 +62,10 @@ the same bytes on every build from the same files.
 The repository's `converter_args` choose these options:
 
 - `--names off` leaves out `places.tsv`.
-- `--frills on` grows AC2's grass with the cover too, and `--frills off` leaves out its small plants
-  as well. By default the cover is AC2's trees, bushes, rocks, ferns and flowers, without its grass.
+- `--frills on` grows all of AC2's small plants with the cover, and `--frills off` none of them. By
+  default the cover is AC2's trees, bushes and rocks, and those of its small plants that stand on
+  one stem or a narrow foot: its grass, leaf litter, roots and the plants that spread over the
+  ground are left out, as they would float or sink where the ground bends under them.
 - `--sky ac1` keeps AC1's own sky. By default the world has AC2's: its seven days, its sun, moon,
   stars and clouds, colored by the hour as AC2 colors them (the overlay's sky tints, which Dereth
   draws). `--sky-day 1` to `7` keeps one of AC2's days alone.

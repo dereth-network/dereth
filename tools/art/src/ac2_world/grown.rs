@@ -680,7 +680,7 @@ fn aspect(s: auberean_primitives::Vec3) -> [i32; 3] {
 
 /// AC2's frills made of grass blades: its grass mats, tufts and clumps, wild grass in seed and its
 /// dry and red grasses. The rest of its frills are ferns, flowers, leafy plants, reeds, vines,
-/// leaf litter and mushrooms.
+/// leaf litter and mushrooms ([`MATS`] among them).
 pub const GRASS: [u32; 11] = [
     0x4700_0006, // the low mat
     0x4700_0026, // the tall clump
@@ -695,13 +695,67 @@ pub const GRASS: [u32; 11] = [
     0x4700_02EF, // dry grass in seed
 ];
 
+/// AC2's other frills that don't stand on the converted ground the way they stand on AC2's: those
+/// that lie along it (leaf litter, roots and vines, mushrooms), those whose foot spreads 0.4 m or
+/// more from their middle, and those whose foot, held rigid over New Dereth's finer land, stands
+/// off it or sinks into it by 4 cm or more at one place in a hundred. AC2 tilts each frill onto its
+/// own ground; AC1 stands it upright, so a wide foot meets a slope or a crease at its edges. What
+/// is left stands on one stem or a narrow foot: the yarrow, the tall ferns, the rosettes and a few
+/// flowers.
+pub const MATS: [u32; 43] = [
+    0x4700_00D6, // the low fern, its fronds spread over the ground
+    0x4700_00D7, // the fern-leaved plant with stalks
+    0x4700_0310, // dry leaf litter
+    0x4700_00B2, // dry leaf litter
+    0x4700_049D, // dry twigs and litter
+    0x4700_049E, // dry twigs and litter
+    0x4700_0273, // twisted roots and vines
+    0x0400_02CF, // twisted roots and vines, their own setup
+    0x0400_00C5, // mushrooms
+    0x0400_00C6, // mushrooms
+    0x4700_000B, // the leafy green plant
+    0x4700_02E5, // a leafy plant
+    0x4700_0403, // a leafy flowering plant
+    0x0400_01BF, // a leafy flowering plant, its own setup
+    0x0400_01BC, // the pink-flowered plant
+    0x0400_01BE, // the red-leaved tropical plant
+    0x4700_02E9, // the low leafy shrub
+    0x4700_02EA, // a low leafy shrub
+    0x4700_02F5, // the orange-flowered bush
+    0x4700_048E, // the low soft-leaved plant
+    0x4700_0489, // the low soft-leaved plant
+    0x4700_00AB, // cattails and reeds
+    0x4700_02E6, // bamboo
+    0x4700_02E7, // a bamboo-like bundle of stalks
+    0x4700_02E8, // a bamboo-like bundle of stalks
+    0x4700_001C, // a tropical vine plant
+    0x4700_001D, // a tropical vine plant
+    0x4700_0401, // the tropical sapling
+    0x4700_0402, // the spiky green plant
+    0x4700_0007, // buttercups
+    0x0400_0005, // buttercups, their own setup
+    0x4700_0404, // yellow flowers
+    0x4700_0405, // yellow flowers
+    0x0400_03B6, // yellow flowers, their own setup
+    0x0400_03B7, // yellow flowers, their own setup
+    0x4700_01FE, // pale dried flowers
+    0x4700_040F, // lupins
+    0x4700_0410, // lupins
+    0x4700_0417, // a white flower clump
+    0x4700_0418, // a white flower clump
+    0x4700_0406, // red flowers
+    0x4700_0407, // red flowers
+    0x4700_0408, // red flowers
+];
+
 /// Which of AC2's frills are grown with the cover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frills {
-    /// None: the cover is AC2's trees, bushes, rocks and flowers alone.
+    /// None: the cover is AC2's trees, bushes and rocks alone.
     Off,
-    /// Every frill but the grass ([`GRASS`]).
-    NoGrass,
+    /// Every frill but the grass ([`GRASS`]) and those that lie along the ground or meet it
+    /// unevenly ([`MATS`]).
+    Upright,
     /// Every frill.
     On,
 }
@@ -712,7 +766,7 @@ impl Frills {
     pub fn grows(self, object: u32) -> bool {
         match self {
             Self::Off => false,
-            Self::NoGrass => !GRASS.contains(&object),
+            Self::Upright => !GRASS.contains(&object) && !MATS.contains(&object),
             Self::On => true,
         }
     }
@@ -766,8 +820,10 @@ pub fn make_scenes(
                 if t.frill && !frills.grows(t.object) {
                     let why = if frills == Frills::Off {
                         "a frill, frills off"
-                    } else {
+                    } else if GRASS.contains(&t.object) {
                         "grass"
+                    } else {
+                        "a frill that lies along the ground"
                     };
                     *made.left_out.entry(why).or_default() += 1;
                     continue;
@@ -1232,16 +1288,10 @@ mod tests {
         placed
     }
 
-    /// By default AC2's grass frills are left out of the converted cover, and its ferns and flowers
-    /// grow where they grew with every frill; without frills none grows. Its trees, bushes and rocks
-    /// are placed the same either way.
-    #[test]
-    #[cfg_attr(
-        not(feature = "retail-dats"),
-        ignore = "reads the AC2 install: --features retail-dats"
-    )]
-    fn by_default_no_grass_is_placed_and_the_ferns_flowers_and_trees_are_unchanged() {
-        let one = |object: u32, dx: f32, dy: f32, frill: bool| TileObject {
+    /// A sample's object: `object` at `(dx, dy)` from the sample's middle, unturned, at a scale of
+    /// 1.2; a frill when `frill`.
+    fn one(object: u32, dx: f32, dy: f32, frill: bool) -> TileObject {
+        TileObject {
             object,
             dx,
             dy,
@@ -1253,13 +1303,27 @@ mod tests {
             },
             scale: auberean_primitives::Vec3::new(1.2, 1.2, 1.2),
             frill,
-        };
-        // Two of AC2's commonest grown plants and rocks; two of its grasses, a fern and a flower.
+        }
+    }
+
+    /// By default AC2's grass and the frills that lie along the ground are left out of the
+    /// converted cover, and its upright ferns and flowers grow where they grew with every frill;
+    /// without frills none grows. Its trees, bushes and rocks are placed the same either way.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn by_default_no_grass_or_mat_is_placed_and_the_upright_plants_and_trees_are_unchanged() {
+        // Two of AC2's commonest grown plants and rocks; two of its grasses, leaf litter and its low
+        // fern; a tall fern and a flower.
         let (tree, rock) = (0x4700_02EC, 0x4700_03BA);
         let (mat, tuft) = (0x4700_0006, 0x4700_000C);
-        let (fern, flower) = (0x4700_00D6, 0x4700_0405);
+        let (litter, low_fern) = (0x4700_0310, 0x4700_00D6);
+        let (fern, flower) = (0x4700_02F6, 0x4700_041A);
         assert!(GRASS.contains(&mat) && GRASS.contains(&tuft));
-        assert!(!GRASS.contains(&fern) && !GRASS.contains(&flower));
+        assert!(MATS.contains(&litter) && MATS.contains(&low_fern));
+        assert!(Frills::Upright.grows(fern) && Frills::Upright.grows(flower));
         let mut samples = Samples::new();
         samples.insert(
             (0x8000_0001, false),
@@ -1269,31 +1333,31 @@ mod tests {
                     one(mat, 1.0, 1.0, true),
                     one(rock, 6.0, -2.0, false),
                     one(fern, -8.0, -8.0, true),
+                    one(litter, 8.0, 8.0, true),
                 ],
                 vec![
                     one(tuft, 2.0, 2.0, true),
                     one(tree, 5.0, 5.0, false),
                     one(flower, -4.0, 7.0, true),
+                    one(low_fern, 4.0, -7.0, true),
                 ],
             ],
         );
         let every = placed_by_scenes(&samples, Frills::On);
-        let default = placed_by_scenes(&samples, Frills::NoGrass);
+        let default = placed_by_scenes(&samples, Frills::Upright);
         let none = placed_by_scenes(&samples, Frills::Off);
         let of = |v: &[(u32, bool, [u32; 3])], o: u32| v.iter().filter(|p| p.0 == o).count();
-        assert!(of(&every, mat) >= 1 && of(&every, tuft) >= 1, "{every:?}");
-        assert_eq!(
-            (of(&default, mat), of(&default, tuft)),
-            (0, 0),
-            "{default:?}"
-        );
-        // The default keeps exactly what every frill grows, less the grass.
-        let less_grass: Vec<_> = every
+        for o in [mat, tuft, litter, low_fern] {
+            assert!(of(&every, o) >= 1, "{o:08X}: {every:?}");
+            assert_eq!(of(&default, o), 0, "{o:08X}: {default:?}");
+        }
+        // The default keeps exactly what every frill grows, less the grass and the mats.
+        let upright: Vec<_> = every
             .iter()
-            .filter(|p| !GRASS.contains(&p.0))
+            .filter(|p| !GRASS.contains(&p.0) && !MATS.contains(&p.0))
             .copied()
             .collect();
-        assert_eq!(default, less_grass);
+        assert_eq!(default, upright);
         assert!(of(&default, fern) >= 1 && of(&default, flower) >= 1);
         // Without frills, the trees and rocks alone, as with them.
         assert!(none.iter().all(|p| !p.1), "{none:?}");
@@ -1304,6 +1368,60 @@ mod tests {
             none.iter().map(|p| p.0).collect::<Vec<_>>(),
             vec![tree, tree, rock]
         );
+    }
+
+    /// None of the grass and none of the frills that lie along the ground is placed by default,
+    /// though every one of them is with every frill grown.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn by_default_none_of_the_grass_or_mats_is_placed() {
+        let left: Vec<u32> = GRASS.iter().chain(MATS.iter()).copied().collect();
+        #[allow(clippy::cast_precision_loss)]
+        let sample: Vec<TileObject> = left
+            .iter()
+            .enumerate()
+            .map(|(k, &o)| {
+                one(
+                    o,
+                    (k % 8) as f32 * 2.5 - 9.0,
+                    (k / 8) as f32 * 2.5 - 9.0,
+                    true,
+                )
+            })
+            .collect();
+        let mut samples = Samples::new();
+        samples.insert((0x8000_0001, false), vec![sample]);
+        let every = placed_by_scenes(&samples, Frills::On);
+        for o in &left {
+            assert!(every.iter().any(|p| p.0 == *o), "{o:08X} is made");
+        }
+        let default = placed_by_scenes(&samples, Frills::Upright);
+        assert_eq!(default, Vec::new());
+    }
+
+    #[test]
+    fn the_grass_and_the_mats_are_apart_and_neither_grows_upright() {
+        assert!(GRASS.iter().all(|o| !MATS.contains(o)));
+        let mut all: Vec<u32> = GRASS.iter().chain(MATS.iter()).copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), GRASS.len() + MATS.len());
+        assert!(all
+            .iter()
+            .all(|&o| !Frills::Upright.grows(o) && Frills::On.grows(o)));
+        // The tall ferns, the yarrow, the rosettes and the narrow flowers grow.
+        for o in [
+            0x4700_02F6,
+            0x0400_0341,
+            0x4700_0011,
+            0x4700_048A,
+            0x4700_041A,
+        ] {
+            assert!(Frills::Upright.grows(o), "{o:08X}");
+        }
     }
 
     #[test]
