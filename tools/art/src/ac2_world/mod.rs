@@ -100,6 +100,7 @@ mod cutout;
 mod dense;
 mod dungeon_names;
 mod effects;
+mod frills;
 mod ground;
 mod grown;
 mod iteration;
@@ -1428,7 +1429,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         args.frills,
     )?;
     let cover_line = format!(
-        "AC2's cover: {} objects and {} frills grown by AC2 on {} blocks; {} kinds kept on {} terrain types ({growing_corners} land cell corners grow one); {} scenes of up to {} samples a kind, holding {} objects and {} frills ({} setups of {} models); made as built for their idle bends them: {:08X?}; frills' blended pictures cut out: {}; left out of the samples {:?}; frills {}",
+        "AC2's cover: {} objects and {} frills grown by AC2 on {} blocks; {} kinds kept on {} terrain types ({growing_corners} land cell corners grow one); {} scenes of up to {} samples a kind, holding {} objects and {} frills ({} setups of {} models); made as built for their idle bends them: {:08X?}; frills' blended pictures cut out: {}; frills' pictures made brighter beside the ground: {}; frills' models drawn only near: {}; left out of the samples {:?}; frills {}",
         census.total[0],
         census.total[1],
         census.blocks,
@@ -1442,6 +1443,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
         made.models,
         made.bent,
         made.cut_out,
+        made.brightened_pictures,
+        made.near_only,
         made.left_out,
         if args.frills { "on" } else { "off" },
     );

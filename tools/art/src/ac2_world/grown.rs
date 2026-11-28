@@ -148,6 +148,10 @@ pub struct ObjectStats {
     pub frill: bool,
     pub slope: Vec<u32>,
     pub lift: Vec<u32>,
+    /// The color AC2 gives the ground at the vertex nearest each placement, summed, and how many
+    /// were summed ([`Self::ground_color`]).
+    pub ground: [f64; 3],
+    pub grounded: u64,
 }
 
 impl Default for ObjectStats {
@@ -157,6 +161,8 @@ impl Default for ObjectStats {
             frill: false,
             slope: vec![0; SLOPE_BINS],
             lift: vec![0; LIFT_BINS],
+            ground: [0.0; 3],
+            grounded: 0,
         }
     }
 }
@@ -171,6 +177,20 @@ impl ObjectStats {
         for (a, b) in self.lift.iter_mut().zip(&o.lift) {
             *a += b;
         }
+        for (a, b) in self.ground.iter_mut().zip(&o.ground) {
+            *a += b;
+        }
+        self.grounded += o.grounded;
+    }
+
+    /// The mean color AC2 gives the ground where it places the object: AC2 draws its ground's
+    /// picture times that color, and a frill's picture times none (both at twice the light), so
+    /// a frill stands that much brighter than the ground under it. `None` where it was placed
+    /// nowhere.
+    #[must_use]
+    pub fn ground_color(&self) -> Option<[f32; 3]> {
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        (self.grounded > 0).then(|| self.ground.map(|v| (v / self.grounded as f64) as f32))
     }
 
     /// The least ground normal height it is found on, leaving out the steepest hundredth of its
@@ -315,14 +335,14 @@ impl KindTable {
     }
 }
 
+/// What [`grow`] finds on a block: what AC2 grows, where its landblock places objects, and each
+/// vertex's ground color.
+type Grown = (Vec<SceneryObject>, Vec<(f64, f64)>, Vec<[f32; 3]>);
+
 /// What AC2 grows on block `(bx, by)`, frills among them, kept clear of what its landblock places
-/// (the client's own scenery), with the places it places them.
-fn grow(
-    wr: &WorldRecords,
-    region: &RegionSet,
-    bx: i32,
-    by: i32,
-) -> (Vec<SceneryObject>, Vec<(f64, f64)>) {
+/// (the client's own scenery), with the places it places them and the color AC2 gives the ground
+/// at each of the block's vertices (x major), which its ground is drawn times.
+fn grow(wr: &WorldRecords, region: &RegionSet, bx: i32, by: i32) -> Grown {
     let mut land: HashMap<(i32, i32), Landblock> = HashMap::new();
     for dx in -1..=1 {
         for dy in -1..=1 {
@@ -332,11 +352,16 @@ fn grow(
         }
     }
     let (Some(lb), Some(scenes)) = (land.get(&(bx, by)).cloned(), region.scenes.as_ref()) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let Some(tb) = build_block(&region.land, region.surfaces(), &land, bx, by) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
+    let colors = tb
+        .terrain
+        .iter()
+        .map(|t| [t.color.r, t.color.g, t.color.b])
+        .collect();
     let lookup = |id: u32| auberean_world::place::PlaceRecords::entity(wr, Ac2Id(id));
     let info = wr.landblock_info(bx, by);
     let obstacles = info.as_ref().map_or_else(Vec::new, |i| {
@@ -371,7 +396,7 @@ fn grow(
         degrade: 1.0,
         water,
     };
-    (block_scenery(&input, wr), placed)
+    (block_scenery(&input, wr), placed, colors)
 }
 
 /// The surface under world point `(x, y)` as the converted world has it: AC2's ground, or its
@@ -412,7 +437,7 @@ pub fn census(
                 continue;
             }
             #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-            let (objects, placed) = grow(wr, region, bx as i32, by as i32);
+            let (objects, placed, colors) = grow(wr, region, bx as i32, by as i32);
             c.blocks += 1;
             let (x0, y0) = (bx as f64 * g.block_len(), by as f64 * g.block_len());
             let at = |i: usize, j: usize| (bx * g.squares + i) * side + by * g.squares + j;
@@ -440,6 +465,12 @@ pub fn census(
                 let s = c.objects.entry(o.object.0).or_default();
                 s.placed += 1;
                 s.frill |= o.frill;
+                if let Some(rgb) = colors.get(i * SIDE + j) {
+                    for (a, &b) in s.ground.iter_mut().zip(rgb) {
+                        *a += f64::from(b);
+                    }
+                    s.grounded += 1;
+                }
                 if let Some(n) = normal_z(g, wx, wy) {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let b = ((n * 100.0).round() as usize).min(SLOPE_BINS - 1);
@@ -543,7 +574,7 @@ pub fn tiles(
     let grown = crate::ac2_world::dense::par_map(blocks.len(), |k| {
         let ((bx, by), list) = &blocks[k];
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-        let (objects, _) = grow(wr, region, *bx as i32, *by as i32);
+        let (objects, _, _) = grow(wr, region, *bx as i32, *by as i32);
         let (x0, y0) = (*bx as f64 * len, *by as f64 * len);
         list.iter()
             .map(|&(key, n, x, y)| {
@@ -619,6 +650,13 @@ pub struct Made {
     pub bent: Vec<u32>,
     /// The frills' blended surfaces made cut-outs.
     pub cut_out: usize,
+    /// How much brighter each frill's pictures were made, by AC2 object, red, green and blue
+    /// ([`crate::ac2_world::frills`]); and the pictures made.
+    pub brightened: BTreeMap<u32, [f32; 3]>,
+    pub brightened_pictures: usize,
+    /// The frills' models given a detail record that ends in nothing
+    /// ([`crate::ac2_world::frills::near_only`]).
+    pub near_only: usize,
     /// A line per AC1 setup made: its AC2 object, its axes' scales over its height's, the lift and
     /// least slope it takes, and how many sample objects it draws.
     pub tsv: String,
@@ -665,6 +703,9 @@ pub fn make_scenes(
         left_out: BTreeMap::new(),
         bent: Vec::new(),
         cut_out: 0,
+        brightened: BTreeMap::new(),
+        brightened_pictures: 0,
+        near_only: 0,
         tsv: String::new(),
     };
     // By object and whether it is a frill (made as built, as AC2 draws its frills).
@@ -808,11 +849,41 @@ pub fn make_scenes(
             made.cut_out += cut_out_blends(m.parts(), out)?;
         }
     }
+    // Each frill lit as the ground under it and as bright beside it as AC2 draws it
+    // ([`crate::ac2_world::frills`]): its own model and every leaning one made of it.
+    let mut brightened = crate::ac2_world::frills::Brightened::default();
+    for ((object, frill), m) in &models {
+        let (Ok(m), true) = (m, *frill) else { continue };
+        let ground = census
+            .objects
+            .get(object)
+            .and_then(ObjectStats::ground_color)
+            .unwrap_or([1.0; 3]);
+        let by = crate::ac2_world::frills::brightening(ground);
+        #[allow(clippy::cast_precision_loss)]
+        let parts: Vec<(dereth_primitives::DataId, f32)> = m
+            .parts()
+            .iter()
+            .map(|&p| (p, 0.0))
+            .chain(
+                sheared
+                    .range((*object, true, i32::MIN)..=(*object, true, i32::MAX))
+                    .filter_map(|((_, _, k), l)| l.as_ref().map(|l| (l, *k)))
+                    .flat_map(|(l, k)| l.parts().iter().map(move |&p| (p, k as f32 / 1000.0))),
+            )
+            .collect();
+        brightened.finish(&parts, by, ids, out)?;
+        let parts: Vec<dereth_primitives::DataId> = parts.iter().map(|p| p.0).collect();
+        made.near_only +=
+            crate::ac2_world::frills::near_only(&parts, crate::ac2_world::frills::NEAR, ids, out)?;
+        made.brightened.insert(*object, by);
+    }
+    made.brightened_pictures = brightened.pictures;
     made.models = models.values().filter(|m| m.is_ok()).count();
     made.setups = setups.len();
     let _ = writeln!(
         made.tsv,
-        "ac2_object\tfrill\tshape_milli\tfall_milli\tac1_setup\tlift_m\tleast_slope\tcollides\tsample_objects\tac2_placed"
+        "ac2_object\tfrill\tshape_milli\tfall_milli\tac1_setup\tlift_m\tleast_slope\tcollides\tsample_objects\tac2_placed\tbrightened"
     );
     for ((object, frill, shape, fall), (id, lift, slope, n)) in &setups {
         let collides = models.get(&(*object, *frill)).is_some_and(|m| {
@@ -820,9 +891,16 @@ pub fn make_scenes(
                 .is_ok_and(crate::ac2_world::statics::Model::collides)
         });
         let placed = census.objects.get(object).map_or(0, |o| o.placed);
+        let brightened = made
+            .brightened
+            .get(object)
+            .filter(|_| *frill)
+            .map_or_else(String::new, |b| {
+                format!("{:.3},{:.3},{:.3}", b[0], b[1], b[2])
+            });
         let _ = writeln!(
             made.tsv,
-            "{object:08X}\t{frill}\t{},{},{}\t{fall}\t{:08X}\t{lift:.2}\t{slope:.2}\t{collides}\t{n}\t{placed}",
+            "{object:08X}\t{frill}\t{},{},{}\t{fall}\t{:08X}\t{lift:.2}\t{slope:.2}\t{collides}\t{n}\t{placed}\t{brightened}",
             shape[0],
             shape[1],
             shape[2],
@@ -832,7 +910,7 @@ pub fn make_scenes(
     for ((object, frill, why), n) in &left_of {
         let _ = writeln!(
             made.tsv,
-            "{object:08X}\t{frill}\tleft out: {why}\t\t\t\t\t\t{n}\t"
+            "{object:08X}\t{frill}\tleft out: {why}\t\t\t\t\t\t{n}\t\t"
         );
     }
     Ok(made)
@@ -994,6 +1072,23 @@ mod tests {
         s.lift[bin(1.0)] = 1;
         assert!((s.lift() + 0.5).abs() < 1e-4);
         assert_eq!(ObjectStats::default().lift(), 0.0);
+    }
+
+    #[test]
+    fn an_objects_ground_color_is_the_mean_over_its_places_kept_apart_from_others() {
+        let mut a = ObjectStats::default();
+        assert_eq!(a.ground_color(), None);
+        a.ground = [0.8 + 0.6, 0.8 + 0.6, 1.0 + 0.6];
+        a.grounded = 2;
+        a.add(&ObjectStats {
+            ground: [0.4, 0.4, 0.4],
+            grounded: 1,
+            ..ObjectStats::default()
+        });
+        let c = a.ground_color().expect("placed");
+        for (got, want) in c.iter().zip([0.6, 0.6, 2.0 / 3.0]) {
+            assert!((got - want).abs() < 1e-6, "{c:?}");
+        }
     }
 
     #[test]
