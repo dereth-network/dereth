@@ -6,14 +6,18 @@
 //! the road reaching about a third of the square in from them (a road along a line of vertices is
 //! some 6.4 m wide). AC1 draws the same way on its own squares, with its own masks.
 //!
-//! **The vertices.** Each AC2 road vertex lands on the converted vertex nearest it; each pair of
-//! AC2 road vertices AC2 joins (side by side, or across a square whose other two corners carry
-//! none) is joined on the converted grid too, by the converted vertex nearest their midpoint
-//! where their own two do not touch; and an AC2 square that is road at all four corners covers
-//! every converted vertex from its south-west corner's to its north-east corner's. So a road one
-//! vertex wide in AC2 is one vertex wide on the converted grid wherever it lies, as the masks need:
-//! AC2's 10 m and the converted 8 m grids meet only every 40 m, and taking each converted vertex's
-//! nearest AC2 vertex instead makes a road two vertices wide on one AC2 line in four.
+//! **The vertices** ([`RoadGrid`]). AC2 joins its road vertices side by side, or across a square
+//! whose other two corners carry none. Each chain of joined vertices, from a junction or an end to
+//! the next, is cut into straight runs, as long as some line holds every vertex of a run in a strip
+//! less than a square wide; and each run is laid on the converted grid as an even line between the
+//! converted vertices nearest its ends, a step along each vertex and across where the line has
+//! gone half a vertex. AC2's 10 m and the converted 8 m grids meet only every 40 m, so laying each
+//! AC2 vertex on its own nearest converted vertex would put a kink in a road every 40 m and break
+//! a steady slope into uneven steps; laid as lines, a road is the straightest the converted grid
+//! allows, one vertex wide where AC2's is, and unbroken. A road vertex joined to none lands on its
+//! nearest converted vertex, and an AC2 square that is road at all four corners covers every
+//! converted vertex from its south-west corner's to its north-east corner's. Where roads meet, a
+//! converted vertex takes the road of the AC2 road vertex nearest it.
 //!
 //! **The masks** ([`Masks`]): AC2's own, turned to each AC1 map's corners and stretched by AC2's
 //! square over the converted one, so the road reaches as many meters into an 8 m square as AC2's
@@ -43,79 +47,312 @@ fn road_of(g: &Ac2Ground, i: i64, k: i64) -> u8 {
     g.road[v]
 }
 
-/// The road the converted vertex `(jx, jy)` (`step` meters apart) carries, 0 for none: the value
-/// of the nearest AC2 road vertex among those whose road lands on it (see the module's notes).
-#[must_use]
-pub fn road_at(g: &Ac2Ground, step: f64, jx: i64, jy: i64) -> u8 {
-    #[allow(clippy::cast_precision_loss)]
-    let (x, y) = (jx as f64 * step, jy as f64 * step);
-    let l = g.square_len;
-    // Every AC2 vertex a feature landing here can start from: a square reaches `l` past its
-    // south-west corner, and a point lands here from within half a step.
-    let reach = l + step;
-    #[allow(clippy::cast_possible_truncation)]
-    let range = |c: f64| ((c - reach) / l).floor() as i64..=((c + reach) / l).ceil() as i64;
-    let (xs, ys) = (range(x), range(y));
-    if !xs
-        .clone()
-        .any(|i| ys.clone().any(|k| road_of(g, i, k) != 0))
-    {
-        return 0;
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let at = |i: i64| i as f64 * l;
-    let here = |px: f64, py: f64| snap(px, step) == jx && snap(py, step) == jy;
-    // The nearest source vertex so far: its squared distance and road.
-    let mut best: Option<(f64, u8)> = None;
-    let mut take = |i: i64, k: i64| {
-        let r = road_of(g, i, k);
-        let d = (at(i) - x).powi(2) + (at(k) - y).powi(2);
-        if r != 0 && best.is_none_or(|(bd, _)| d < bd) {
-            best = Some((d, r));
-        }
-    };
-    // Two AC2 road vertices joined: on the converted vertex nearest their midpoint, where their
-    // own converted vertices do not touch.
-    let joins = |(i0, k0): (i64, i64), (i1, k1): (i64, i64)| {
-        let apart = (snap(at(i0), step) - snap(at(i1), step))
-            .abs()
-            .max((snap(at(k0), step) - snap(at(k1), step)).abs());
-        apart > 1 && here((at(i0) + at(i1)) / 2.0, (at(k0) + at(k1)) / 2.0)
-    };
-    for i in xs {
-        for k in ys.clone() {
-            let [sw, se, ne, nw] = [(i, k), (i + 1, k), (i + 1, k + 1), (i, k + 1)];
-            let road = |(a, b): (i64, i64)| road_of(g, a, b) != 0;
-            if road(sw) && here(at(i), at(k)) {
-                take(i, k);
+/// The roads laid on the converted grid: each converted vertex's road, 0 for none (see the
+/// module's notes).
+#[derive(Debug, Clone)]
+pub struct RoadGrid {
+    /// Converted vertices along each side.
+    side: i64,
+    /// Each road vertex's road and its squared distance to the AC2 road vertex it came from: the
+    /// nearest wins where roads meet.
+    road: std::collections::HashMap<(i64, i64), (f64, u8)>,
+}
+
+impl RoadGrid {
+    /// AC2's roads laid on a grid of `side` converted vertices a side, `step` meters apart.
+    #[must_use]
+    pub fn lay(g: &Ac2Ground, step: f64, side: usize) -> Self {
+        let mut grid = Self {
+            side: i64::try_from(side).unwrap_or(i64::MAX),
+            road: std::collections::HashMap::new(),
+        };
+        let l = g.square_len;
+        #[allow(clippy::cast_precision_loss)]
+        let at = |i: i64| i as f64 * l;
+        let n = i64::try_from(g.side()).unwrap_or(0);
+        let road = |(i, k): (i64, i64)| road_of(g, i, k) != 0;
+        let joined = joins(g);
+        let snap_of = |(i, k): (i64, i64)| (snap(at(i), step), snap(at(k), step));
+        let mark = |grid: &mut Self, (jx, jy): (i64, i64), from: (i64, i64)| {
+            if !(0..grid.side).contains(&jx) || !(0..grid.side).contains(&jy) {
+                return;
             }
-            // The square's south and west sides (every side is some square's), and its
-            // diagonals where its other two corners carry no road.
-            for (a, b) in [(sw, se), (sw, nw)] {
-                if road(a) && road(b) && joins(a, b) {
-                    take(a.0, a.1);
-                    take(b.0, b.1);
-                }
+            #[allow(clippy::cast_precision_loss)]
+            let d =
+                (at(from.0) - jx as f64 * step).powi(2) + (at(from.1) - jy as f64 * step).powi(2);
+            let cell = grid.road.entry((jx, jy)).or_insert((f64::INFINITY, 0));
+            if d < cell.0 {
+                *cell = (d, road_of(g, from.0, from.1));
             }
-            for (a, b, c, d) in [(sw, ne, se, nw), (se, nw, sw, ne)] {
-                if road(a) && road(b) && !road(c) && !road(d) && joins(a, b) {
-                    take(a.0, a.1);
-                    take(b.0, b.1);
-                }
-            }
-            // A square that is road at all four corners covers what lies between its corners'
-            // converted vertices.
-            if [sw, se, ne, nw].into_iter().all(road)
-                && (snap(at(i), step)..=snap(at(i + 1), step)).contains(&jx)
-                && (snap(at(k), step)..=snap(at(k + 1), step)).contains(&jy)
-            {
-                for c in [sw, se, ne, nw] {
-                    take(c.0, c.1);
+        };
+        // A road vertex AC2 joins to none lands on its nearest converted vertex.
+        for i in 0..n {
+            for k in 0..n {
+                if road((i, k)) && !joined.contains_key(&(i, k)) {
+                    mark(&mut grid, snap_of((i, k)), (i, k));
                 }
             }
         }
+        // Each chain of joined vertices, in straight runs, each laid as an even line between its
+        // ends' converted vertices.
+        for chain in chains(&joined) {
+            for run in straight_runs(&chain) {
+                let (a, b) = (snap_of(run[0]), snap_of(run[run.len() - 1]));
+                for p in line(a, b) {
+                    // The run's vertex nearest the converted vertex gives it its road.
+                    #[allow(clippy::cast_precision_loss)]
+                    let from = run
+                        .iter()
+                        .copied()
+                        .min_by(|u, v| {
+                            let d = |w: &(i64, i64)| {
+                                (at(w.0) - p.0 as f64 * step).powi(2)
+                                    + (at(w.1) - p.1 as f64 * step).powi(2)
+                            };
+                            d(u).total_cmp(&d(v))
+                        })
+                        .unwrap_or(run[0]);
+                    mark(&mut grid, p, from);
+                }
+            }
+        }
+        // A square that is road at all four corners covers what lies between its corners'
+        // converted vertices, each taking its nearest corner's road.
+        for i in 0..n {
+            for k in 0..n {
+                let corners = [(i, k), (i + 1, k), (i + 1, k + 1), (i, k + 1)];
+                if !corners.into_iter().all(road) {
+                    continue;
+                }
+                let ((x0, y0), (x1, y1)) = (snap_of((i, k)), snap_of((i + 1, k + 1)));
+                for jx in x0..=x1 {
+                    for jy in y0..=y1 {
+                        #[allow(clippy::cast_precision_loss)]
+                        let near = corners
+                            .into_iter()
+                            .min_by(|u, v| {
+                                let d = |w: &(i64, i64)| {
+                                    (at(w.0) - jx as f64 * step).powi(2)
+                                        + (at(w.1) - jy as f64 * step).powi(2)
+                                };
+                                d(u).total_cmp(&d(v))
+                            })
+                            .unwrap_or((i, k));
+                        mark(&mut grid, (jx, jy), near);
+                    }
+                }
+            }
+        }
+        grid
     }
-    best.map_or(0, |(_, r)| r)
+
+    /// The road converted vertex `(jx, jy)` carries, 0 for none or off the grid.
+    #[must_use]
+    pub fn at(&self, jx: i64, jy: i64) -> u8 {
+        self.road.get(&(jx, jy)).map_or(0, |r| r.1)
+    }
+}
+
+/// The vertices AC2 joins each road vertex to: those side by side with it, and those across a
+/// square whose other two corners carry none.
+fn joins(g: &Ac2Ground) -> Joined {
+    let n = i64::try_from(g.side()).unwrap_or(0);
+    let road = |(i, k): (i64, i64)| road_of(g, i, k) != 0;
+    let mut joined = Joined::new();
+    let mut join = |a: (i64, i64), b: (i64, i64)| {
+        joined.entry(a).or_default().push(b);
+        joined.entry(b).or_default().push(a);
+    };
+    for i in 0..n {
+        for k in 0..n {
+            let sw = (i, k);
+            if !road(sw) {
+                continue;
+            }
+            let (se, ne, nw) = ((i + 1, k), (i + 1, k + 1), (i, k + 1));
+            for b in [se, nw] {
+                if road(b) {
+                    join(sw, b);
+                }
+            }
+            if road(ne) && !road(se) && !road(nw) {
+                join(sw, ne);
+            }
+        }
+    }
+    for i in 0..n {
+        for k in 0..n {
+            let (se, nw, sw, ne) = ((i + 1, k), (i, k + 1), (i, k), (i + 1, k + 1));
+            if road(se) && road(nw) && !road(sw) && !road(ne) {
+                join(se, nw);
+            }
+        }
+    }
+    joined
+}
+
+/// Each joined road vertex and those it is joined to.
+type Joined = std::collections::BTreeMap<(i64, i64), Vec<(i64, i64)>>;
+
+/// The chains of joined vertices: each from a vertex not joined to exactly two others to the next,
+/// through vertices that are; then each loop of vertices all joined to two.
+fn chains(
+    joined: &std::collections::BTreeMap<(i64, i64), Vec<(i64, i64)>>,
+) -> Vec<Vec<(i64, i64)>> {
+    let mut walked: std::collections::BTreeSet<((i64, i64), (i64, i64))> =
+        std::collections::BTreeSet::new();
+    let edge = |a: (i64, i64), b: (i64, i64)| if a < b { (a, b) } else { (b, a) };
+    let mut out = Vec::new();
+    let walk = |from: (i64, i64), next: (i64, i64), walked: &mut std::collections::BTreeSet<_>| {
+        let mut chain = vec![from];
+        let (mut prev, mut here) = (from, next);
+        walked.insert(edge(prev, here));
+        loop {
+            chain.push(here);
+            let on = &joined[&here];
+            if on.len() != 2 || here == from {
+                break;
+            }
+            let Some(&n) = on
+                .iter()
+                .find(|&&n| n != prev && !walked.contains(&edge(here, n)))
+            else {
+                break;
+            };
+            walked.insert(edge(here, n));
+            (prev, here) = (here, n);
+        }
+        chain
+    };
+    for (&v, on) in joined {
+        if on.len() != 2 {
+            for &n in on {
+                if !walked.contains(&edge(v, n)) {
+                    out.push(walk(v, n, &mut walked));
+                }
+            }
+        }
+    }
+    for (&v, on) in joined {
+        for &n in on {
+            if !walked.contains(&edge(v, n)) {
+                out.push(walk(v, n, &mut walked));
+            }
+        }
+    }
+    out
+}
+
+/// One coordinate of a vertex.
+type Axis = fn((i64, i64)) -> i64;
+
+/// A chain cut into straight runs, each sharing its last vertex with the next's first: as long as
+/// the run goes on along its main direction and some line holds every vertex of it in a strip less
+/// than a square wide (measured across that direction, as a line drawn on AC2's grid rounds), the
+/// run goes on.
+fn straight_runs(chain: &[(i64, i64)]) -> Vec<&[(i64, i64)]> {
+    let straight = |run: &[(i64, i64)]| {
+        let (a, b) = (run[0], run[run.len() - 1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        // Along the main axis, the other across it.
+        let (along, across): (Axis, Axis) = if dx.abs() >= dy.abs() {
+            (|p| p.0, |p| p.1)
+        } else {
+            (|p| p.1, |p| p.0)
+        };
+        let da = along(b) - along(a);
+        if da == 0 {
+            return run.len() <= 2;
+        }
+        let mut last = along(a);
+        let forward = run.iter().all(|&p| {
+            let on = (along(p) - last) * da.signum() >= 0;
+            last = along(p);
+            on
+        });
+        // The strip's width across lines of slope `k`, which is convex in `k`: its least over the
+        // slopes a run along its main direction can take, by a search of thirds.
+        #[allow(clippy::cast_precision_loss)]
+        let width = |k: f64| {
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &p in run {
+                let off = (across(p) - across(a)) as f64 - k * (along(p) - along(a)) as f64;
+                (lo, hi) = (lo.min(off), hi.max(off));
+            }
+            hi - lo
+        };
+        let (mut k0, mut k1) = (-1.0f64, 1.0f64);
+        for _ in 0..60 {
+            let (m0, m1) = (k0 + (k1 - k0) / 3.0, k1 - (k1 - k0) / 3.0);
+            if width(m0) <= width(m1) {
+                k1 = m1;
+            } else {
+                k0 = m0;
+            }
+        }
+        forward && width((k0 + k1) / 2.0) < 1.0 - 1e-9
+    };
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start + 1 < chain.len() {
+        let mut end = start + 1;
+        while end + 1 < chain.len() && straight(&chain[start..=end + 1]) {
+            end += 1;
+        }
+        // A run straight along one direction but for a single step another way is AC2's own
+        // jog, or a turn at its end: laid as one line, it would lean across it all along. It is
+        // cut at that step, which then starts the next run.
+        let run = &chain[start..=end];
+        let steps: Vec<(i64, i64)> = run
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1))
+            .collect();
+        if steps.len() > TURN_AFTER {
+            let most = steps
+                .iter()
+                .max_by_key(|s| steps.iter().filter(|t| t == s).count())
+                .copied()
+                .unwrap_or(steps[0]);
+            let other: Vec<usize> = (0..steps.len()).filter(|&k| steps[k] != most).collect();
+            let last = steps.len() - 1;
+            // A turn at either end, the steps beside it straight.
+            let turns_first =
+                other.first() == Some(&0) && other.get(1).is_none_or(|&k| k > TURN_AFTER);
+            let turns_last = other.last() == Some(&last)
+                && other.len() >= 2
+                && other[other.len() - 2] < last - TURN_AFTER;
+            if turns_first {
+                out.push(&chain[start..=start + 1]);
+                start += 1;
+                continue;
+            }
+            if turns_last {
+                end -= 1;
+            } else if let [k] = other[..] {
+                end = start + k;
+            }
+        }
+        out.push(&chain[start..=end]);
+        start = end;
+    }
+    out
+}
+
+/// The steps past which a run that goes another way at a single step is cut there.
+const TURN_AFTER: usize = 3;
+
+/// The converted vertices of an even line from `a` to `b`, both included: a step along the main
+/// axis each, and across it where the line has gone half a vertex or more, so each touches the
+/// next, corner to corner at most.
+fn line(a: (i64, i64), b: (i64, i64)) -> Vec<(i64, i64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let n = dx.abs().max(dy.abs());
+    if n == 0 {
+        return vec![a];
+    }
+    // `d * t / n` rounded, a half up.
+    let r = |d: i64, t: i64| (2 * d * t + n).div_euclid(2 * n);
+    (0..=n).map(|t| (a.0 + r(dx, t), a.1 + r(dy, t))).collect()
 }
 
 /// The shapes AC1's road alpha maps take, by the corners a map's code names (bit 1 south-west,
@@ -275,10 +512,11 @@ mod tests {
 
     /// The converted vertices (8 m apart) carrying a road, over `side` of them each way.
     fn converted(g: &Ac2Ground, side: i64) -> Vec<(i64, i64)> {
+        let roads = RoadGrid::lay(g, 8.0, usize::try_from(side).unwrap());
         let mut out = Vec::new();
         for jx in 0..side {
             for jy in 0..side {
-                if road_at(g, 8.0, jx, jy) != 0 {
+                if roads.at(jx, jy) != 0 {
                     out.push((jx, jy));
                 }
             }
@@ -321,7 +559,8 @@ mod tests {
     }
 
     /// A diagonal road, and one that steps one way then the other, stay one vertex wide and
-    /// unbroken: each converted road vertex touches the next, corner to corner at most.
+    /// unbroken, each converted road vertex touching the next, corner to corner at most, and
+    /// within a vertex of every AC2 road vertex's own.
     #[test]
     fn a_winding_road_stays_unbroken_and_one_vertex_wide() {
         let diagonal: Vec<_> = (0..=8).map(|k| (k, k)).collect();
@@ -329,10 +568,12 @@ mod tests {
         for path in [diagonal, knight] {
             let g = ground(8, &path);
             let got = converted(&g, 11);
-            // Each AC2 vertex's own converted vertex carries the road.
+            // The road stays by AC2's: a road vertex within one of each AC2 vertex's own.
             for &(i, k) in &path {
+                let own = (snap(i as f64 * 10.0, 8.0), snap(k as f64 * 10.0, 8.0));
                 assert!(
-                    got.contains(&(snap(i as f64 * 10.0, 8.0), snap(k as f64 * 10.0, 8.0))),
+                    got.iter()
+                        .any(|p| (p.0 - own.0).abs() <= 1 && (p.1 - own.1).abs() <= 1),
                     "{path:?}"
                 );
             }
@@ -374,6 +615,90 @@ mod tests {
         assert_eq!(converted(&g, 7).len(), 8);
         let g = ground(4, &[(3, 3)]);
         assert_eq!(converted(&g, 7), vec![(4, 4)]);
+    }
+
+    /// The converted road vertices, by column (`x`), each column's rows.
+    fn by_column(got: &[(i64, i64)]) -> std::collections::BTreeMap<i64, Vec<i64>> {
+        let mut out: std::collections::BTreeMap<i64, Vec<i64>> = std::collections::BTreeMap::new();
+        for &(x, y) in got {
+            out.entry(x).or_default().push(y);
+        }
+        out
+    }
+
+    /// **A straight road with one jog keeps it where AC2 has it**: AC2's road straight north, a
+    /// step to the east, and straight north again is two straight converted roads joined at the
+    /// jog, not one line leaning across the whole of it; and a road that turns at its end goes
+    /// straight up to the turn.
+    #[test]
+    fn a_straight_road_with_one_jog_keeps_it_where_ac2_has_it() {
+        let jog: Vec<_> = (0..=20usize)
+            .map(|k| (if k <= 10 { 4 } else { 5 }, k))
+            .collect();
+        let got = converted(&ground(20, &jog), 30);
+        let (below, above) = (snap(100.0, 8.0), snap(110.0, 8.0));
+        for &(x, y) in &got {
+            if y <= below {
+                assert_eq!(x, snap(40.0, 8.0), "below the jog: {got:?}");
+            } else if y >= above {
+                assert_eq!(x, snap(50.0, 8.0), "above the jog: {got:?}");
+            }
+        }
+        let turn: Vec<_> = (0..=10usize).map(|k| (4, k)).chain([(5, 11)]).collect();
+        let got = converted(&ground(20, &turn), 30);
+        for &(x, y) in &got {
+            if y <= snap(100.0, 8.0) {
+                assert_eq!(x, snap(40.0, 8.0), "up to the turn: {got:?}");
+            }
+        }
+    }
+
+    /// **A road at a steady slope is an even staircase**: AC2's road one square up for every two
+    /// along, over a block, is one converted vertex in every column it crosses, and its steps up
+    /// come at even intervals, every run along as long as every other or one apart, and the road
+    /// never more than half a vertex from the straight line between its ends, so the 10 m and
+    /// 8 m grids' meeting every 40 m leaves no wobble on it. A diagonal is a diagonal.
+    #[test]
+    fn a_road_at_a_steady_slope_is_an_even_staircase() {
+        for (rise, len) in [(1, 2), (1, 3), (2, 3), (1, 1)] {
+            let path: Vec<_> = (0..=30usize).map(|i| (i, i * rise / len)).collect();
+            let g = ground(30, &path);
+            let got = converted(&g, 40);
+            let columns = by_column(&got);
+            assert!(
+                columns.values().all(|rows| rows.len() == 1),
+                "{rise}/{len}: one road vertex a column: {columns:?}"
+            );
+            let rows: Vec<i64> = columns.values().map(|r| r[0]).collect();
+            let mut runs = Vec::new();
+            let mut run = 1;
+            for w in rows.windows(2) {
+                if w[1] == w[0] {
+                    run += 1;
+                } else {
+                    runs.push(run);
+                    run = 1;
+                }
+            }
+            // The first and last runs end where the road does.
+            let inner = &runs[1..runs.len().saturating_sub(1).max(1)];
+            let (lo, hi) = (
+                inner.iter().min().copied().unwrap_or(1),
+                inner.iter().max().copied().unwrap_or(1),
+            );
+            assert!(hi - lo <= 1, "{rise}/{len}: runs along {runs:?}");
+            let ((x0, y0), (x1, y1)) = (
+                (*columns.keys().next().unwrap(), rows[0]),
+                (*columns.keys().last().unwrap(), rows[rows.len() - 1]),
+            );
+            for (&x, r) in &columns {
+                #[allow(clippy::cast_precision_loss)]
+                let on = y0 as f64 + (x - x0) as f64 * (y1 - y0) as f64 / (x1 - x0) as f64;
+                #[allow(clippy::cast_precision_loss)]
+                let off = (r[0] as f64 - on).abs();
+                assert!(off <= 0.5, "{rise}/{len}: column {x} is {off} off the line");
+            }
+        }
     }
 
     /// Two road vertices across a square whose other corners are road too are not joined across

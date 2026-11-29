@@ -5,7 +5,7 @@ use crate::ac2_world::ground::{on_square, Ac2Ground};
 use crate::ac2_world::kinds::{
     pack_word, road_bits, water_kind, water_slot, WaterKind, WATER_DEEP_SEA,
 };
-use crate::ac2_world::roads::road_at;
+use crate::ac2_world::roads::RoadGrid;
 use crate::ac2_world::table::{self, lower, SEA};
 
 /// The converted world's grid: AC1's blocks and cells, `steps` vertex steps a cell.
@@ -248,18 +248,20 @@ pub fn par_map<T: Send, F: Fn(usize) -> T + Sync>(n: usize, f: F) -> Vec<T> {
 
 impl DenseWorld {
     /// Sample every vertex of the converted world, each land vertex with its road
-    /// ([`crate::ac2_world::roads::road_at`]).
+    /// ([`crate::ac2_world::roads::RoadGrid`]).
     #[must_use]
     pub fn sample(g: &Ac2Ground, grid: Grid) -> Self {
         let side = grid.side();
         let step = grid.spacing();
+        let roads = RoadGrid::lay(g, step, side);
+        let roads = &roads;
         let rows = par_map(side, |i| {
             (0..side)
                 .map(|j| {
                     let (mut v, e) = vertex_at(g, i as f64 * step, j as f64 * step, step);
                     if !v.water {
                         #[allow(clippy::cast_possible_wrap)]
-                        let road = road_at(g, step, i as i64, j as i64);
+                        let road = roads.at(i as i64, j as i64);
                         v.word |= road_bits(u32::from(road));
                     }
                     (v, e)

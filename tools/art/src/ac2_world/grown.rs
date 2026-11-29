@@ -711,9 +711,8 @@ pub const GRASS: [u32; 11] = [
 /// off it or sinks into it by 4 cm or more at one place in a hundred. AC2 tilts each frill onto its
 /// own ground; AC1 stands it upright, so a wide foot meets a slope or a crease at its edges. What
 /// is left stands on one stem or a narrow foot: the yarrow, the tall ferns, the rosettes and a few
-/// flowers.
-pub const MATS: [u32; 43] = [
-    0x4700_00D6, // the low fern, its fronds spread over the ground
+/// flowers; and the low fern, whose fronds spread wide but lie on a slope well enough.
+pub const MATS: [u32; 42] = [
     0x4700_00D7, // the fern-leaved plant with stalks
     0x4700_0310, // dry leaf litter
     0x4700_00B2, // dry leaf litter
@@ -1325,14 +1324,14 @@ mod tests {
         ignore = "reads the AC2 install: --features retail-dats"
     )]
     fn by_default_no_grass_or_mat_is_placed_and_the_upright_plants_and_trees_are_unchanged() {
-        // Two of AC2's commonest grown plants and rocks; two of its grasses, leaf litter and its low
-        // fern; a tall fern and a flower.
+        // Two of AC2's commonest grown plants and rocks; two of its grasses and leaf litter; a tall
+        // fern, a flower and the low fern.
         let (tree, rock) = (0x4700_02EC, 0x4700_03BA);
         let (mat, tuft) = (0x4700_0006, 0x4700_000C);
         let (litter, low_fern) = (0x4700_0310, 0x4700_00D6);
         let (fern, flower) = (0x4700_02F6, 0x4700_041A);
         assert!(GRASS.contains(&mat) && GRASS.contains(&tuft));
-        assert!(MATS.contains(&litter) && MATS.contains(&low_fern));
+        assert!(MATS.contains(&litter) && !MATS.contains(&low_fern));
         assert!(Frills::Upright.grows(fern) && Frills::Upright.grows(flower));
         let mut samples = Samples::new();
         samples.insert(
@@ -1357,7 +1356,7 @@ mod tests {
         let default = placed_by_scenes(&samples, Frills::Upright);
         let none = placed_by_scenes(&samples, Frills::Off);
         let of = |v: &[(u32, bool, [u32; 3])], o: u32| v.iter().filter(|p| p.0 == o).count();
-        for o in [mat, tuft, litter, low_fern] {
+        for o in [mat, tuft, litter] {
             assert!(of(&every, o) >= 1, "{o:08X}: {every:?}");
             assert_eq!(of(&default, o), 0, "{o:08X}: {default:?}");
         }
@@ -1369,6 +1368,10 @@ mod tests {
             .collect();
         assert_eq!(default, upright);
         assert!(of(&default, fern) >= 1 && of(&default, flower) >= 1);
+        assert!(
+            of(&default, low_fern) >= 1,
+            "the low fern grows: {default:?}"
+        );
         // Without frills, the trees and rocks alone, as with them.
         assert!(none.iter().all(|p| !p.1), "{none:?}");
         let rest: Vec<_> = every.iter().filter(|p| !p.1).copied().collect();

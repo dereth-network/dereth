@@ -3797,7 +3797,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// Windows (x86_64).
     const PINNED: (u32, &str) = (
         1,
-        "e85b86bc275478ea90fe69ffaa7299a96a6edc3a7721dec9fbe73c5508f61aa1",
+        "cee8abde27051c1a7f93adbccf97454fc2860bcf8bcc336defee9f789f56093a",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and
