@@ -460,13 +460,13 @@ pub fn enter<S: Store>(
         );
         return Err(CharacterRefused::COULD_NOT_PLACE);
     };
-    // One that left the world dead enters where it returns to, and comes back a moment later.
+    // One that left the world dead enters at the lifestone it returns to, and comes back a moment
+    // later; one with no lifestone to return to enters where it fell, and is dead there again.
     let dead = crate::examine::Vitals::of_qualities(&st.qualities).is_some_and(|v| v.health == 0);
-    let position = if dead {
-        crate::places::resurrection_place_of(s, &st.places, position)
-    } else {
-        position
-    };
+    let back_to = dead
+        .then(|| crate::places::lifestone_return_of(s, &st.places, position))
+        .flatten();
+    let position = back_to.unwrap_or(position);
     st.position = Some(position);
     // Never in the world before (one the operator made with a build holds what it was given, and
     // is new all the same).
@@ -824,11 +824,12 @@ pub fn enter<S: Store>(
     }
     s.players.insert(world, p);
     if dead {
-        s.after(
-            clock,
-            crate::death::BACK_AFTER_ENTRY,
-            crate::Timer::BackAfterEntry { world },
-        );
+        let timer = if back_to.is_some() {
+            crate::Timer::BackAfterEntry { world }
+        } else {
+            crate::Timer::StillDeadAfterEntry { world }
+        };
+        s.after(clock, crate::death::BACK_AFTER_ENTRY, timer);
     }
     if first_entry {
         // Its first entry shows its tip as the session starts (2017: 2 of 2 new characters).

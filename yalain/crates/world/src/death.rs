@@ -94,8 +94,9 @@
 //! than that, and it leaves the world when it would have anyway. A creature killed by no player, and
 //! a player's own corpse, which holds nothing, are open to all.
 //!
-//! **A character that leaves the world dead** comes back as it next enters, with no box and nothing
-//! to ask for ([`back_after_entry`]).
+//! **A character that leaves the world dead** comes back at its lifestone as it next enters, with no
+//! box and nothing to ask for ([`back_after_entry`]); with no lifestone to return to, it enters
+//! where it fell still dead, and owes its resurrection ([`still_dead_after_entry`]).
 //!
 //! **A player left dead** with its box up is resurrected ten minutes after it was told it was dead,
 //! as if it had asked ([`sent_back`]). This rests on one recording.
@@ -1766,6 +1767,24 @@ pub fn player_dies<S: Store>(
     // A movement order still holding (closing in on what it attacked, turning to it) is stopped
     // where it fell, under that order's stamp.
     let stop = p.move_in_force.then(|| crate::places::stop_order(p));
+    let tick = [who, unselectable]
+        .into_iter()
+        .chain(stop)
+        .chain(posed_dead(p, pose, context));
+    for m in tick {
+        to_all_seeing(s, net, id, &m);
+    }
+    // Its pets die with it, in its death tick.
+    crate::pets::owner_dies(s, net, id, clock);
+    // A creature that killed it may play its victory over it.
+    if let Some(k) = killer {
+        crate::ai::victory(s, net, k, clock);
+    }
+    s.after(clock, PLAYER_CORPSE_AFTER, Timer::PlayerCorpse { world });
+}
+
+/// A player's death pose and its death behavior, into its dead mode.
+fn posed_dead(p: &mut Player, pose: f32, context: u32) -> [ServerMessage; 2] {
     let slide = ServerMessage::MoveSlider(ObjectEvent {
         sender: player_stamp(p),
         action: Slide {
@@ -1792,20 +1811,7 @@ pub fn player_dies<S: Store>(
         sender: player_stamp(p),
         action: b,
     });
-    let tick = [who, unselectable]
-        .into_iter()
-        .chain(stop)
-        .chain([slide, behave]);
-    for m in tick {
-        to_all_seeing(s, net, id, &m);
-    }
-    // Its pets die with it, in its death tick.
-    crate::pets::owner_dies(s, net, id, clock);
-    // A creature that killed it may play its victory over it.
-    if let Some(k) = killer {
-        crate::ai::victory(s, net, k, clock);
-    }
-    s.after(clock, PLAYER_CORPSE_AFTER, Timer::PlayerCorpse { world });
+    [slide, behave]
 }
 
 /// Ten seconds after a player's death: frozen, its vigor gone, dead as far as its client knows
@@ -1816,6 +1822,18 @@ pub fn player_corpse<S: Store>(
     net: &mut ServerNet,
     world: ConnId,
     clock: Clock,
+) {
+    told_dead(s, net, world, clock, false);
+}
+
+/// [`player_corpse`]; `again`, for a character dead again as it enters, takes the corpse of its
+/// death still lying where it is as its corpse rather than making one.
+fn told_dead<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    clock: Clock,
+    again: bool,
 ) {
     let Some(p) = s.players.get_mut(&world) else {
         return;
@@ -1838,6 +1856,28 @@ pub fn player_corpse<S: Store>(
         p.name.clone(),
         p.sex,
     );
+    let lying = again
+        .then(|| {
+            s.things.placed().find(|t| {
+                t.at == Some(at) && t.corpse.as_ref().is_some_and(|c| c.originator == character)
+            })
+        })
+        .flatten()
+        .map(|t| t.id);
+    if let Some(id) = lying {
+        if let Some(p) = s.players.get_mut(&world) {
+            p.dying = Some(Dying {
+                corpse: Some(id),
+                ..d
+            });
+        }
+        s.after(
+            clock,
+            SENT_BACK_AFTER,
+            Timer::SentBack { world, corpse: id },
+        );
+        return;
+    }
     // A player's corpse is the corpse template's object drawn as the player.
     let corpse_t =
         s.catalog
@@ -2027,14 +2067,15 @@ fn glows<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId) {
     to_all_seeing(s, net, id, &fx);
 }
 
-/// A character that left the world dead, entered where it returns to and at no health, comes back
-/// where it stands: what its death ends taken off, protected, its vitae, health and vigor, alive as
-/// far as its client knows, standing, glowing, playing its return. Its client was never told it was
-/// dead, so no box is up and it asks for nothing. Our choice, on one recording: the one such entry
-/// of 434, of a character that died during its own log-off, 1.43 s after its description and at the
-/// place of its two resurrections before. Logging off with the box up, a client gone while dead and
-/// a restart while dead are unrecorded, and take the same way. It is kept at once, so a server that
-/// stops now does not take its vitae again.
+/// A character that left the world dead, entered at the lifestone it returns to and at no health,
+/// comes back where it stands: what its death ends taken off, protected, its vitae, health and
+/// vigor, alive as far as its client knows, standing, glowing, playing its return. Its client was
+/// never told it was dead, so no box is up and it asks for nothing. Our choice, on one recording:
+/// the one such entry of 434, of a character that died during its own log-off, 1.43 s after its
+/// description and at the place of its two resurrections before. Logging off with the box up, a
+/// client gone while dead and a restart while dead are unrecorded, and take the same way. It is
+/// kept at once, so a server that stops now does not take its vitae again. One with no lifestone
+/// to return to is dead again instead ([`still_dead_after_entry`]).
 pub fn back_after_entry<S: Store>(
     s: &mut Server<S>,
     net: &mut ServerNet,
@@ -2048,6 +2089,58 @@ pub fn back_after_entry<S: Store>(
     glows(s, net, world);
     returned(s, net, world);
     crate::world::keep_player(s, world);
+}
+
+/// A character that left the world dead with no lifestone to return to (never bound, and none near
+/// where it fell), entered where it fell and at no health, is dead there again: for everyone who
+/// sees it, dead, unselectable, posed and playing its death; then at once what ten seconds after a
+/// death brings, its client told it is dead (its box up), frozen, its vigor gone, and an empty
+/// corpse made where it lies, unless that of its death still lies there. It still owes its resurrection: asked for, offered by another
+/// player, or ten minutes on, as after any death. Logging off never brings it back by itself where
+/// it fell. Our choice: 2017 shows no death of a character never bound.
+pub fn still_dead_after_entry<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    clock: Clock,
+) {
+    if !s
+        .players
+        .get(&world)
+        .is_some_and(|p| p.dying.is_none() && crate::combat::is_dead(p))
+    {
+        return;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let pose = s.rng.below(6) as f32;
+    s.next_context = s.next_context.wrapping_add(1);
+    let context = s.next_context;
+    let Some(p) = s.players.get_mut(&world) else {
+        return;
+    };
+    p.dying = Some(Dying {
+        killer: None,
+        pose,
+        corpse: None,
+    });
+    let id = p.character;
+    let dead = ServerMessage::UpdateBoolVisual(VisualQuality {
+        object: player_stamp(p),
+        quality: q::DEAD,
+        value: 1,
+    });
+    let unselectable = ServerMessage::UpdateBoolVisual(VisualQuality {
+        object: player_stamp(p),
+        quality: q::SELECTABLE,
+        value: 0,
+    });
+    let tick = [dead, unselectable]
+        .into_iter()
+        .chain(posed_dead(p, pose, context));
+    for m in tick {
+        to_all_seeing(s, net, id, &m);
+    }
+    told_dead(s, net, world, clock, true);
 }
 
 /// A share of a player's vitae is taken (a person's tap of it): its vitae is what is left of it,

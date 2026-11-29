@@ -2618,8 +2618,19 @@ pub fn resurrection_place_of<S: Store>(
     places: &[(u32, StoredPosition)],
     fell: StoredPosition,
 ) -> StoredPosition {
+    lifestone_return_of(s, places, fell).unwrap_or(fell)
+}
+
+/// The lifestone a character with these kept places, fallen at `fell`, returns to: the one it is
+/// bound to, else beside the nearest the world has near where it fell; none when it has neither.
+#[must_use]
+pub fn lifestone_return_of<S: Store>(
+    s: &Server<S>,
+    places: &[(u32, StoredPosition)],
+    fell: StoredPosition,
+) -> Option<StoredPosition> {
     if let Some((_, at)) = places.iter().find(|(k, _)| *k == kind::LIFESTONE) {
-        return *at;
+        return Some(*at);
     }
     s.content
         .objects
@@ -2627,7 +2638,7 @@ pub fn resurrection_place_of<S: Store>(
         .filter(|o| is_lifestone(s, o.description.package))
         .filter_map(|o| reach(&fell, o.cell, o.origin).map(|d| (d, o)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or(fell, |(_, o)| beside_on_ground(s, o.cell, o.origin, &fell))
+        .map(|(_, o)| beside_on_ground(s, o.cell, o.origin, &fell))
 }
 
 /// A dead player goes through portal space to where it returns (its effects, frozen, portal

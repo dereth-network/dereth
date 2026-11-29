@@ -1172,13 +1172,18 @@ fn a_character_already_kept_dead_comes_out_of_it_at_its_next_entry() {
     came_back_alive(&mut h, b, me, from);
 }
 
-/// A character that was never bound comes back beside the nearest lifestone, as a resurrection
-/// would take it: where it fell when the world has none near.
-/// Behaviour: server.death.back-at-entry
+/// A character never bound, with no lifestone near where it fell, that logs off dead enters there
+/// still dead: dead and lying for all who see it, its box up, the corpse of its death beside it,
+/// its vitae untouched. It still owes its resurrection, and asking for it brings it back there,
+/// five vitae less.
+/// Behaviour: server.death.dead-at-entry-with-nowhere-to-return
 #[test]
-fn a_character_never_bound_comes_back_where_it_fell_with_no_lifestone_near() {
+fn a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_still_dead() {
     let mut h = Harness::new();
     let (b, me) = about_to_die(&mut h);
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, LEVEL, 30);
+    }
     let from = h.bots[b].inbox.len();
     let _ = run_to_death(&mut h, b, from);
     let fell = h
@@ -1189,14 +1194,67 @@ fn a_character_never_bound_comes_back_where_it_fell_with_no_lifestone_near() {
         .expect("the player")
         .position;
     wait(&mut h, 11.0);
+    let first = h
+        .server
+        .players
+        .values()
+        .next()
+        .and_then(|p| p.dying)
+        .and_then(|d| d.corpse)
+        .expect("its corpse");
     log_off(&mut h, b, me);
+    let from = h.bots[b].inbox.len();
     h.enter_world(b, "one", me);
     wait(&mut h, 2.0);
     let p = h.server.players.values().next().expect("the player");
+    assert_eq!(p.position, fell, "where it fell");
+    assert_eq!(
+        yalain_world::quals::int(&p.qualities, HEALTH),
+        Some(0),
+        "no health"
+    );
+    assert_eq!(
+        yalain_world::quals::float(&p.qualities, VITAE).unwrap_or(100.0),
+        100.0,
+        "no vitae taken yet"
+    );
+    let corpse = p
+        .dying
+        .and_then(|d| d.corpse)
+        .expect("dead, with a corpse it may be raised by");
+    let lies = h.server.things.get(corpse).expect("the corpse lies there");
+    assert_eq!(lies.at, Some(fell));
+    assert_eq!(lies.corpse.as_ref().map(|c| c.originator), Some(me));
+    assert_eq!(corpse, first, "the corpse of its death, still lying there");
+    let calls = calls_of(&h, b, from);
+    let states: Vec<&Vec<Value>> = calls
+        .iter()
+        .filter(|(f, _)| *f == DEATH_STATE)
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(states, vec![&vec![Value::Int(1)]], "its box up");
+    assert!(
+        !calls.iter().any(|(f, _)| *f == ADD_EFFECT),
+        "not protected"
+    );
+    assert!(
+        h.world_messages(b, from).iter().any(|m| matches!(m,
+            ServerMessage::UpdateBoolVisual(q) if q.object.id == me && q.quality == DEAD && q.value == 1)),
+        "dead as it is seen"
+    );
+    // It owes its resurrection.
+    h.bots[b].send(true, queue::WEENIE, &server_call(RESURRECT, &[]));
+    wait(&mut h, 2.0);
+    let p = h.server.players.values().next().expect("the player");
     assert!(p.dying.is_none(), "alive");
-    assert_eq!(p.position.cell, fell.cell);
+    assert_eq!(p.position.cell, fell.cell, "back where it fell");
     assert_eq!(p.position.origin, fell.origin);
     assert!(yalain_world::quals::int(&p.qualities, HEALTH).unwrap_or(0) > 0);
+    assert_eq!(
+        yalain_world::quals::float(&p.qualities, VITAE),
+        Some(95.0),
+        "five vitae less"
+    );
 }
 
 /// A lifestone of the world's, with the plain lifestone package, at a place.

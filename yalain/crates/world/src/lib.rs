@@ -728,6 +728,8 @@ pub enum Timer {
     PlayerCorpse { world: ConnId },
     /// A character that left the world dead comes back.
     BackAfterEntry { world: ConnId },
+    /// A character that left the world dead, with no lifestone to return to, is dead again.
+    StillDeadAfterEntry { world: ConnId },
     /// A player left dead since this corpse of its is sent back.
     SentBack { world: ConnId, corpse: u64 },
     /// A player's lifestone protection runs out.
@@ -1248,6 +1250,9 @@ impl<S: Store> Server<S> {
                 } => combat::thing_strike_lands(self, net, (by, skill), target, harm, clock),
                 Timer::PlayerCorpse { world } => death::player_corpse(self, net, world, clock),
                 Timer::BackAfterEntry { world } => death::back_after_entry(self, net, world, clock),
+                Timer::StillDeadAfterEntry { world } => {
+                    death::still_dead_after_entry(self, net, world, clock);
+                }
                 Timer::SentBack { world, corpse } => {
                     death::sent_back(self, net, world, corpse, clock);
                 }

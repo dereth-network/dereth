@@ -5068,7 +5068,7 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "server.death.back-at-entry",
         says: "A character that left the world dead, by logging off, its client going away or the \
-               server stopping, comes back by itself as it enters: at the lifestone it is bound \
+               server stopping, comes back by itself as it enters: at the lifestone it returns \
                to, described at no health, then with five vitae less, three quarters of its health \
                and vigor, protected, set standing and playing its return where it stands. It is \
                told of no death, shown no box, and asks for nothing. Our choice: the one recording behind \
@@ -5129,6 +5129,18 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-CORPSE-BLOCK-LATER"),
         station: "yalain-testkit::cpu::play::fights::a_corpse_seen_later_is_followed_by_its_settling_too",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.death.dead-at-entry-with-nowhere-to-return",
+        says: "A character that left the world dead with no lifestone to return to, never bound \
+               and none near where it fell, enters there still dead: dead, unselectable and lying \
+               for all who see it, its box up, frozen, its vigor gone, with a corpse beside it. It \
+               owes its resurrection as after any death, and nothing is taken until then. Our \
+               choice: no death of a character never bound is recorded.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC2-EVID-SRV-DEAD-AT-ENTRY-UNBOUND"),
+        station: "yalain-testkit::cpu::play::dying::a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_still_dead",
         tier: Tier::Cpu,
     },
     behaviour! {
