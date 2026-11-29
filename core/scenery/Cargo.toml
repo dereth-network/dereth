@@ -1,6 +1,6 @@
 [package]
 name = "dereth-scenery"
-description = "A world's scenery layer and the generator that grows it: a lattice of scenery kinds independent of the terrain grid, its scenes and their placement rules, the trees, rocks and plants they place, and the layer's record format."
+description = "A world's scenery layer and the generator that grows it: a lattice of scenery kinds independent of the terrain grid, its scenes and their placement rules, the trees, rocks and plants they place, and the layer's record format; and the scenery a terrain grid's vertices grow where a world has no layer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

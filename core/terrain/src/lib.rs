@@ -5,7 +5,8 @@
 //! **Depends on** `dereth-primitives` (the vocabulary, the arithmetic policy and the
 //! [`RenderBackend`](dereth_primitives::RenderBackend) seam the merge cache uploads through), the
 //! decoded world records of `dereth-assets`, the block window of `dereth-landscape` and the
-//! scenery layer's generator, `dereth-scenery`, which [`layer`] grows a world's layer through.
+//! scenery generators of `dereth-scenery`, which [`layer`] grows a world's layer through and
+//! [`scenery`] grows the terrain grid's scenery through.
 //! **Used by** the world drawing (`dereth-world-render`) and the client runtime's world builder
 //! (`dereth-client-runtime`), which places the same scenery and statics with no device.
 //!
@@ -19,7 +20,7 @@
 //! | [`land::stitch`] | the transition adjustment between detail rings |
 //! | [`land::lighting`], [`land::water`] | per-vertex terrain colours, water classification |
 //! | [`land::order`] | the block and cell draw order |
-//! | [`scenery`], [`road`] | deterministic scenery, its hashes and filters |
+//! | [`scenery`], [`road`] | deterministic scenery stood on a landblock's mesh, its region lookups |
 //! | [`layer`] | a world's scenery layer grown on its own land, by landblock |
 //! | [`buildings`] | the building each land cell owns and its static-object lists |
 //! | [`math`], [`consts`] | the frame arithmetic and the landscape's constants |

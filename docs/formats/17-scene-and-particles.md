@@ -17,9 +17,10 @@ region's sky objects.
 2 is observed client behaviour.
 
 **Readers:** `dereth_assets::world` (`Scene`, `ParticleEmitterInfo`). The placement algorithm of
-section 2 is `dereth_terrain::scenery`, and the per-particle draws of section 3.3 are
-`dereth_animation::particles`. The whole-container check is `dereth-assets`' `exhaustive_decode`,
-which needs the shipped data files and so is not a public-tier test.
+section 2 is `dereth_scenery::grid`, stood on a landblock by `dereth_terrain::scenery`, and the
+per-particle draws of section 3.3 are `dereth_animation::particles`. The whole-container check is
+`dereth-assets`' `exhaustive_decode`, which needs the shipped data files and so is not a public-tier
+test.
 
 ## 1. Scene layout
 
