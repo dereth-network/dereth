@@ -311,6 +311,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.admin.evacuate-says-where-each-went",
+        says: "An admin's evacuation sends every other player in its landblock where a resurrection \
+               would take it, its lifestone, else its start point, and the answer counts how many \
+               went to each, in the singular for one. Our choice: the answer's words are ours.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC2-EVID-SRV-ADMIN-EVACUATE"),
+        station: "yalain-testkit::cpu::operator::admin_calls::an_evacuation_sends_each_player_where_it_returns_and_counts_each_kind",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.admin.every-call-answers-an-admin",
         says: "Every call of the admin family answers an admin character whatever comes with it: none stops \
                the server or needs its values.",

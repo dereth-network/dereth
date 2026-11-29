@@ -293,11 +293,51 @@ fn evacuate<S: Store>(cx: &mut Cx<'_, S>) -> Vec<String> {
             .map(|(w, _)| *w)
             .collect();
     here.sort_unstable();
+    // Each goes where a resurrection takes it: its lifestone, else its start point, else nowhere
+    // but where it stands.
+    let (mut lifestones, mut starts, mut stayed) = (0, 0, 0);
     for w in &here {
-        let to = places::resurrection_place(cx.s, *w);
+        let Some(p) = cx.s.players.get(w) else {
+            continue;
+        };
+        let (to, count) = if let Some(at) = places::lifestone_return_of(cx.s, &p.places, p.position)
+        {
+            (at, &mut lifestones)
+        } else if let Some(at) = crate::world::start_place(cx.s, p.race, p.start_area) {
+            (at, &mut starts)
+        } else {
+            (p.position, &mut stayed)
+        };
+        *count += 1;
         places::sent_away(cx.s, cx.net, *w, to, cx.clock);
     }
-    vec![format!("{} players sent to their lifestones.", here.len())]
+    vec![evacuated(lifestones, starts, stayed)]
+}
+
+/// An evacuation's answer: how many players went to their lifestones, how many to their start
+/// points, and how many, with neither, back where they stand; each counted, those with none left
+/// out.
+fn evacuated(lifestones: usize, starts: usize, stayed: usize) -> String {
+    let parts: Vec<(usize, &str)> = [
+        (lifestones, "to their lifestone", "to their lifestones"),
+        (starts, "to their start point", "to their start points"),
+        (stayed, "back where they stand", "back where they stand"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| (n, if n == 1 { one } else { many }))
+    .collect();
+    let Some(((n, to), rest)) = parts.split_first() else {
+        return "No players to send.".to_owned();
+    };
+    let first = format!(
+        "{n} {} sent {to}",
+        if *n == 1 { "player" } else { "players" }
+    );
+    let said: Vec<String> = std::iter::once(first)
+        .chain(rest.iter().map(|(n, to)| format!("{n} {to}")))
+        .collect();
+    format!("{}.", said.join(", "))
 }
 
 fn run<S: Store>(cx: &mut Cx<'_, S>, a: &Args<'_>) -> Vec<String> {

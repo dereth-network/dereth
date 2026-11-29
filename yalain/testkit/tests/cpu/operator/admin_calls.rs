@@ -635,6 +635,86 @@ fn an_admin_teleported_to_a_player_inside_comes_out_in_its_cell() {
     );
 }
 
+/// An admin's evacuation sends every other player in its landblock where a resurrection would take
+/// it, and its answer counts each kind: two bound, to their lifestones, and one never bound and far
+/// from any lifestone, to its start point. One sent alone is counted alone, and with no one left in
+/// the landblock the answer says there is no one to send.
+/// Behaviour: server.admin.evacuate-says-where-each-went
+#[test]
+fn an_evacuation_sends_each_player_where_it_returns_and_counts_each_kind() {
+    const EVACUATE: u32 = 0x8201_0125;
+    let place = |cell, origin| yalain_store::StoredPosition {
+        cell,
+        origin,
+        rotation: [1.0, 0.0, 0.0, 0.0],
+    };
+    let here = place(0x3C73_0017, [50.0, 120.0, 10.0]);
+    let lifestone = place(0x0102_0003, [12.5, 34.5, 2.0]);
+    let start = place(0x0297_0109, [20.5, 30.5, -44.6]);
+    let mut h = Harness::new();
+    let (me, _) = admin_in_world(&mut h, "one", "Elara");
+    let (_, kara) = h.player_in_world("two", "Sir Kara");
+    let (_, doran) = h.player_in_world("three", "Doran");
+    let (_, mira) = h.player_in_world("four", "Mira");
+    h.run(10);
+    for area in h.server.start.areas.values_mut() {
+        area.places = vec![start];
+    }
+    for p in h.server.players.values_mut() {
+        p.position = here;
+        if p.character == kara || p.character == doran {
+            p.places
+                .push((yalain_world::places::kind::LIFESTONE, lifestone));
+        }
+    }
+    assert!(
+        yalain_world::places::lifestone_return_of(&h.server, &[], here).is_none(),
+        "no lifestone near the landblock"
+    );
+    let at = |h: &Harness, id: u64| {
+        let p = h
+            .server
+            .players
+            .values()
+            .find(|p| p.character == id)
+            .expect("in the world");
+        assert!(p.trip.is_none(), "arrived");
+        p.position
+    };
+    let from = h.bots[me].inbox.len();
+    send(&mut h, me, EVACUATE, &[]);
+    assert_eq!(
+        answers(&h, me, from),
+        ["2 players sent to their lifestones, 1 to their start point."]
+    );
+    h.run_to(yalain_net::LocalTime(h.now.0 + 3.0));
+    for id in [kara, doran] {
+        assert_eq!(at(&h, id).cell, lifestone.cell, "at its lifestone");
+    }
+    let mira_at = at(&h, mira);
+    assert_eq!(mira_at.cell, start.cell, "at its start point");
+    assert_eq!(mira_at.origin, start.origin);
+
+    // The one never bound, back alone.
+    for p in h.server.players.values_mut() {
+        if p.character == mira {
+            p.position = here;
+        }
+    }
+    let from = h.bots[me].inbox.len();
+    send(&mut h, me, EVACUATE, &[]);
+    assert_eq!(
+        answers(&h, me, from),
+        ["1 player sent to their start point."]
+    );
+    h.run_to(yalain_net::LocalTime(h.now.0 + 3.0));
+    assert_eq!(at(&h, mira).cell, start.cell);
+
+    let from = h.bots[me].inbox.len();
+    send(&mut h, me, EVACUATE, &[]);
+    assert_eq!(answers(&h, me, from), ["No players to send."]);
+}
+
 /// An admin grants a player a reset of its skills by setting the quality that holds them
 /// (`/edit`), and the player may then use it; `/skill reset` resets a player's skills with no reset
 /// held, its credits back, and starts the hour in which it may reset again itself.
