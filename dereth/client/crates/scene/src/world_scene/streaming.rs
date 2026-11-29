@@ -111,6 +111,19 @@ impl SceneDraw {
                 ),
             ),
             environment_texture_detail: cfg.render.environment_texture_detail,
+            // Held from the start when the remaster is asked for on a device that can draw it,
+            // so its world's pictures are never made; the first preference poll makes them if
+            // it does not start.
+            #[cfg(feature = "remaster")]
+            held: if cfg.render.fidelity.remaster()
+                && matches!(
+                    gpu.backend(),
+                    dereth_render::device::Backend::Vulkan | dereth_render::device::Backend::D3d12
+                ) {
+                Some(held_texel(gpu)?)
+            } else {
+                None
+            },
             ..BakeCache::default()
         };
         // The objects' look: the world's own, or another era's (`[Render] Objects`). A style
@@ -921,6 +934,8 @@ impl SceneDraw {
         #[cfg(feature = "remaster")]
         {
             work.remaster_refused = self.apply_remaster(live.fidelity.remaster(), store, gpu);
+            let held = self.remaster_on();
+            self.hold_world_textures(ws, store, gpu, held)?;
             self.apply_remaster_rows(remaster_rows::RemasterRows::of(&live.fidelity), gpu);
             self.poll_remaster_look(gpu);
             // The scenery distance the remaster draws, or the one asked for without it.
@@ -997,7 +1012,13 @@ impl SceneDraw {
                     .is_none()
                     .then(|| crate::sky::world_tints(store))
                     .flatten();
-                crate::sky::SkyScene::load(store, region, tints, gpu, &mut self.land.bake)
+                // The sky keeps its own pictures while the remaster draws the world: it is
+                // built once, and is small.
+                let held = self.land.bake.held.take();
+                let sky =
+                    crate::sky::SkyScene::load(store, region, tints, gpu, &mut self.land.bake);
+                self.land.bake.held = held;
+                sky
             }
         }
         .map_err(|e| WorldError::Render(e.to_string()))?;
@@ -1174,6 +1195,40 @@ impl SceneDraw {
         }
         let old_look = std::mem::replace(&mut self.land.objects, new_look);
         self.cfg.render.objects = style;
+        self.rebuild_appearances(ws, store, gpu, old_meshes, old_body, false)?;
+        if let Some(mut look) = old_look {
+            release_bake_cache(&mut look.cache, gpu);
+        }
+        let radius = ws.streamer.window.mid_radius();
+        self.rebuild_window(ws, store, gpu, radius)?;
+        self.stats.server_object_setups = self.object_meshes.len();
+        self.stats.upload_bytes = self.worst_case_upload_bytes();
+        self.refresh_surface_stats();
+        self.refresh_land_stats(ws);
+        tracing::info!(
+            "the objects are drawn {}",
+            match style {
+                None => "as the world's own",
+                Some(RegionStyle::Late) => "with the later files' look",
+                Some(_) => "with the older files' look",
+            }
+        );
+        Ok(Ok(()))
+    }
+
+    /// Every server object's appearance and the body built again, then `old_meshes` and
+    /// `old_body`, what they drew before, giving their links back: the world's parts through the
+    /// world's cache, and the look's through the look's when it is the same look
+    /// (`same_look`); a look replaced gives its back all at once with its cache.
+    fn rebuild_appearances(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        old_meshes: BTreeMap<AppearanceKey, Arc<Vec<PartLevels>>>,
+        old_body: Vec<PartLevels>,
+        same_look: bool,
+    ) -> Result<(), WorldError> {
         // Every server object, built again; objects that shared an appearance share it again.
         let ids: Vec<ObjectId> = self.object_draws.keys().copied().collect();
         for id in ids {
@@ -1218,36 +1273,62 @@ impl SceneDraw {
             self.set_character_parts(gpu, parts);
         }
         // The old meshes give their links back: the world's parts through the world's
-        // cache, the old look's parts all at once with its cache, which nothing else holds
-        // now.
+        // cache, and a replaced look's parts all at once with its cache, which nothing else
+        // holds now.
         for part in old_meshes.values().flat_map(|m| m.iter()).chain(&old_body) {
-            if part.from_look {
+            if part.from_look && !same_look {
                 continue;
             }
             for mesh in part.all() {
                 if let Some(slot) = mesh.texture {
-                    self.land.bake.release_group_texture(gpu, slot);
+                    self.release_look_texture(gpu, slot, part.from_look);
                 }
             }
         }
-        if let Some(mut look) = old_look {
-            release_bake_cache(&mut look.cache, gpu);
+        Ok(())
+    }
+
+    /// While the remaster draws the world (`held`), the world's pictures are not made: every
+    /// textured surface of a block, a server object or the body takes one texel in place of its
+    /// picture, which is neither decoded nor uploaded, and the ground takes none. The sky keeps
+    /// its own. A change rebuilds what is drawn: every block is released and baked again, nearest
+    /// first, and every server object's appearance and the body are built again, so the
+    /// pictures held so far go back to the device, or the world's own are made again.
+    ///
+    /// # Errors
+    /// [`WorldError`] when the rebuild cannot make a device resource.
+    #[cfg(feature = "remaster")]
+    pub(super) fn hold_world_textures(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        held: bool,
+    ) -> Result<(), WorldError> {
+        if self.land.bake.held.is_some() == held {
+            return Ok(());
+        }
+        let texel = if held { Some(held_texel(gpu)?) } else { None };
+        let before = std::mem::replace(&mut self.land.bake.held, texel);
+        self.land.bake.forget_surfaces();
+        if let Some(look) = self.land.objects.as_mut() {
+            look.cache.held = texel;
+            look.cache.forget_surfaces();
+        }
+        // Every block first, then the appearances; what they held goes back once the new are
+        // built.
+        self.flush_graphics_resources(ws, gpu);
+        let old_meshes = std::mem::take(&mut self.object_meshes);
+        let old_body = std::mem::take(&mut self.character_parts);
+        self.rebuild_appearances(ws, store, gpu, old_meshes, old_body, true)?;
+        if let Some(s) = before {
+            gpu.release_texture(s);
         }
         let radius = ws.streamer.window.mid_radius();
         self.rebuild_window(ws, store, gpu, radius)?;
-        self.stats.server_object_setups = self.object_meshes.len();
-        self.stats.upload_bytes = self.worst_case_upload_bytes();
         self.refresh_surface_stats();
         self.refresh_land_stats(ws);
-        tracing::info!(
-            "the objects are drawn {}",
-            match style {
-                None => "as the world's own",
-                Some(RegionStyle::Late) => "with the later files' look",
-                Some(_) => "with the older files' look",
-            }
-        );
-        Ok(Ok(()))
+        Ok(())
     }
 
     /// `[Render] Sky`, live: draw `style`'s sky (`None`: the world's own), with its light and
@@ -1657,6 +1738,11 @@ impl SceneDraw {
         if let Some(look) = self.land.objects.as_mut() {
             n += release_bake_cache(&mut look.cache, gpu);
         }
+        // The texel held surfaces take, while the remaster draws the world.
+        if let Some(s) = self.land.bake.held.take() {
+            gpu.release_texture(s);
+            n += 1;
+        }
         n
     }
 
@@ -1826,6 +1912,10 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
+        // Held, the ground takes no pictures until the scene draws it again.
+        if self.land.bake.held.is_some() {
+            return Ok(());
+        }
         let splat = self.terrain_splat;
         let due = |b: &BlockDraw| {
             if splat {
@@ -2354,4 +2444,16 @@ impl SceneDraw {
         // And the skinned bodies, from the same part frames.
         self.pose_skins(ws);
     }
+}
+
+/// The one texel a held surface takes ([`SceneDraw::hold_world_textures`]): a mid gray, opaque.
+#[cfg(feature = "remaster")]
+pub(super) fn held_texel(gpu: &mut Gpu) -> Result<TextureSlot, WorldError> {
+    gpu.upload_texture(&dereth_primitives::TextureData {
+        width: 1,
+        height: 1,
+        format: dereth_primitives::TextureFormat::Bgra8,
+        levels: vec![vec![0x80, 0x80, 0x80, 0xFF]],
+    })
+    .map_err(|e| WorldError::Render(e.to_string()))
 }

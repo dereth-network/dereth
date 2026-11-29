@@ -20,6 +20,7 @@ impl ObjectLook {
                 surface_translucency: like.surface_translucency,
                 image_scale: like.image_scale,
                 environment_texture_detail: like.environment_texture_detail,
+                held: like.held,
                 ..BakeCache::default()
             },
         }
@@ -384,6 +385,9 @@ pub(super) fn resolve_surface(
     defer: Option<&mut crate::mip_worker::MipWorker>,
     // The surface's picture, decoded and scaled off the frame, where it was.
     prefetched: Option<&PrefetchedTexture>,
+    // The texel a textured surface takes in place of its picture while the remaster draws the
+    // world ([`BakeCache::held`]).
+    held: Option<TextureSlot>,
 ) -> Result<Option<ResolvedSurface>, RenderError> {
     let (surface, two_sided, tiled) = (key.surface, key.two_sided, key.tiled);
     let decoded = surface.and_then(|id| read_surface(store, id));
@@ -414,6 +418,8 @@ pub(super) fn resolve_surface(
     // [`combined_key`] for how the key is derived and why a shift palette gets none.
     let (texture_key, palettised) = combined_key(textures, texture_id, shift.as_ref());
     let picture = match (texture_id, prefetched) {
+        // Held: the picture is neither decoded nor uploaded.
+        (Some(_), _) if held.is_some() => None,
         (Some(_), Some(p)) => Some(Ok((std::borrow::Cow::Borrowed(&p.data), p.source))),
         (Some(id), None) => match textures.texture_data_shifted(id, clip_map, shift.as_ref()) {
             // Texture upload creates the device
@@ -452,7 +458,10 @@ pub(super) fn resolve_surface(
             *built = Some((data.width, data.height, src_w, src_h));
             Some(gpu.upload_imgtex_keyed(texture_key, &data)?)
         }
-        None => None,
+        // One more link on the held texel, as an upload of a key already held would take.
+        None => held.filter(|_| texture_id.is_some()).inspect(|&s| {
+            gpu.retain_texture(s);
+        }),
     };
     let state = decoded.map_or_else(RenderState::default, |s| RenderState {
         r#type: s.surface_type,

@@ -215,6 +215,7 @@ impl Default for BakeCache {
             unowned_releases: 0,
             prefetched: HashMap::new(),
             prefetched_used: 0,
+            held: None,
             texture_key_hits: 0,
             solid_texel_key_hits: 0,
             solid_texels_uploaded: 0,
@@ -370,6 +371,7 @@ impl BakeCache {
             &mut built,
             defer,
             prefetched.as_deref(),
+            self.held,
         )?
         else {
             self.pending_surfaces += 1;
@@ -499,6 +501,19 @@ impl BakeCache {
         self.textures_uploaded = self.textures_uploaded.saturating_sub(1);
         gpu.release_texture(slot);
         true
+    }
+
+    /// Forget what every surface resolved to, so each resolves again on its next use, with the
+    /// held texel or with its own picture as [`Self::held`] now says. The links already taken
+    /// stay counted, and each texture goes back to the device when its last consumer gives it
+    /// back, as before.
+    #[cfg(feature = "remaster")]
+    pub(super) fn forget_surfaces(&mut self) {
+        self.surfaces.clear();
+        self.key_clip_map.clear();
+        for keys in self.by_slot.values_mut() {
+            keys.clear();
+        }
     }
 
     /// How many consumers hold a slot, for the tests.

@@ -214,11 +214,20 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "remaster.toggle.retail-look-is-byte-identical-after-rounds-of-the-box",
-        says: "After rounds of the remaster's box ticked and unticked, Retail Look's frame is the                frame of a session whose box was never ticked, byte for byte, with the same draws                submitted and the same counters.",
+        says: "After rounds of the remaster's box ticked and unticked, Retail Look's frame is the                frame of a session whose box was never ticked, byte for byte, with the same counters.",
         since: THIS_CLIENT,
         divergence: "CD-037",
         evidence: Evidence::Private("AC-EVID-REMASTER-TOGGLE-BYTES"),
         station: "dereth-client::gpu::rendering::remaster_on::four_rounds_of_the_box_leave_retail_looks_frame_byte_for_byte_as_never_ticked",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "remaster.toggle.the-classic-world-makes-no-pictures-while-the-remaster-draws",
+        says: "While the remaster draws the world, the classic scene decodes and uploads none of                the world's pictures, for what is loaded and for what streams in; switched off,                it makes them again, as many as before, round after round.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-HELD-PICTURES"),
+        station: "dereth-client::gpu::rendering::remaster_on::the_classic_world_makes_no_pictures_while_the_remaster_draws_and_makes_them_again_after",
         tier: Tier::Gpu,
     },
     behaviour! {

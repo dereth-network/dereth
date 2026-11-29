@@ -24,6 +24,7 @@ mod pack_nameplate_frames;
 mod pack_toggle_frames;
 pub(crate) mod remaster_frames;
 pub(crate) mod remaster_look_frames;
+mod remaster_off_frames;
 mod remaster_pack_frames;
 mod remaster_water_frames;
 mod scenery_edge_frames;

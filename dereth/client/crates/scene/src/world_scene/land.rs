@@ -53,6 +53,11 @@ impl LandContext {
         bake_lighting(&mut mesh, &self.lighting);
 
         let merge_keys: Vec<MergeKey> = mesh.cell_keys.iter().map(|&(k, _)| k).collect();
+        // While the remaster draws the world, its ground takes no pictures here: the block
+        // keeps its merge keys, and takes its pictures once the scene draws it again.
+        if self.bake.held.is_some() {
+            return Ok((mesh, Vec::new(), Vec::new(), merge_keys, Vec::new()));
+        }
         if let Some(ps) = self.pal_shift.clone() {
             let cell_texture = self.pal_shift_composites(store, gpu, &ps, surface_lb, &mesh)?;
             return Ok((

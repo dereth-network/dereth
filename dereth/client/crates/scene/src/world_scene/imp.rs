@@ -3084,6 +3084,10 @@ pub(crate) struct BakeCache {
     /// decoding it. Empty at any other time.
     // ORDER-OK: looked up by surface only.
     pub(crate) prefetched: HashMap<DataId, Arc<PrefetchedTexture>>,
+    /// While the remaster draws the world: the one texel every textured surface this cache
+    /// resolves takes in place of its picture, which is then neither decoded nor uploaded.
+    /// `None` while the scene draws the world itself.
+    pub(crate) held: Option<TextureSlot>,
     /// How many surfaces have been resolved with a picture decoded off the frame.
     pub(crate) prefetched_used: u64,
     /// `(width, height, scale)` of the last texture this cache actually uploaded. Not a client

@@ -282,9 +282,30 @@ fn toggled<const N: usize>(
     (pixels, digest, counted, drew)
 }
 
+/// A step's counters, as [`counted_step`] writes them, but for the textures and descriptors
+/// held: the world's pictures are made again once the box is off, those whose levels are made
+/// off the frame over the next frames, and in other descriptors.
+fn drawn(counted: &str) -> String {
+    counted
+        .split(' ')
+        .filter(|w| !w.starts_with("live_textures="))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_once(" descriptors=")
+        .map_or_else(
+            || counted.to_owned(),
+            |(head, tail)| {
+                let rest = tail.split_once(" passes=").map_or("", |(_, r)| r);
+                format!("{head} passes={rest}")
+            },
+        )
+}
+
 /// The box turned on, off, on and off again between frames drawn by Retail Look: the last
 /// frame Retail Look draws is the frame it draws with the box never ticked, byte for byte, with
-/// the same submitted draws and counters, and the remaster drew the frames the box was on for.
+/// the same counters, and the remaster drew the frames the box was on for. The world's pictures
+/// are made again once the box is off, so its draws name them where they are now held: what it
+/// submits is digested only while the box was never ticked.
 #[test]
 fn turning_the_box_on_off_and_on_leaves_retail_looks_frame_unchanged() {
     let _gpu = crate::common::gpu_lock();
@@ -301,15 +322,14 @@ fn turning_the_box_on_off_and_on_leaves_retail_looks_frame_unchanged() {
     let changed = moved(&pixels, &base);
     eprintln!("{changed} bytes differ; the remaster drew {drew} frames");
     assert_eq!(changed, 0, "the pixels");
-    assert_eq!(digest, base_digest, "the submitted frame");
-    assert_eq!(counted, base_counted, "the counters");
+    assert_eq!(digest.is_some(), base_digest.is_some(), "the digest");
+    assert_eq!(drawn(&counted), drawn(&base_counted), "the counters");
     assert_eq!(drew, 3, "the remaster drew the frames its box was on for");
 }
 
 /// Four rounds of the box ticked and unticked, the remaster standing up and going away each
 /// time, then a last frame by Retail Look: that frame is the frame of a run whose box was never
-/// ticked, loaded and stepped the same way, byte for byte, with the same submitted draws and
-/// counters.
+/// ticked, loaded and stepped the same way, byte for byte, with the same counters.
 ///
 /// Behaviour: remaster.toggle.retail-look-is-byte-identical-after-rounds-of-the-box
 #[test]
@@ -325,8 +345,8 @@ fn four_rounds_of_the_box_leave_retail_looks_frame_byte_for_byte_as_never_ticked
     let changed = moved(&pixels, &base);
     eprintln!("{changed} bytes differ; the remaster drew {drew} frames");
     assert_eq!(changed, 0, "the pixels");
-    assert_eq!(digest, base_digest, "the submitted frame");
-    assert_eq!(counted, base_counted, "the counters");
+    assert_eq!(digest.is_some(), base_digest.is_some(), "the digest");
+    assert_eq!(drawn(&counted), drawn(&base_counted), "the counters");
     assert_eq!(drew, 4, "the remaster drew the frames its box was on for");
 }
 
@@ -511,6 +531,81 @@ fn ticking_the_remaster_on_and_off_four_times_stands_it_up_and_takes_it_down_eac
         0,
         "Retail Look's frame after four rounds"
     );
+    drop(shot);
+    drop(gpu);
+    let errors = dereth_render::vulkan::take_validation_errors();
+    assert!(errors.is_empty(), "the validation layer: {errors:#?}");
+}
+
+/// While the remaster draws the world, the classic scene makes none of the world's pictures:
+/// ticked on, every block of the window is built again and the device holds a few textures where
+/// Retail Look held hundreds; unticked, the world's own are made again, as many as before, and
+/// Retail Look's frame is the one drawn before any tick. Three rounds hold the same counts, and
+/// nothing is released that the device does not hold.
+///
+/// Behaviour: remaster.toggle.the-classic-world-makes-no-pictures-while-the-remaster-draws
+#[test]
+fn the_classic_world_makes_no_pictures_while_the_remaster_draws_and_makes_them_again_after() {
+    let _gpu = crate::common::gpu_lock();
+    let store = crate::common::dats();
+    let station = stations::Station {
+        name: "still",
+        why: "the town, looked down at from above its middle",
+        place: stations::Place::Free {
+            block: stations::HOLTBURG,
+            x: 96.0,
+            y: 96.0,
+            eye: 30.0,
+            yaw: 0.0,
+            pitch: -1.2,
+        },
+        clock: stations::Clock::Sunny(0.5),
+        weather: false,
+        land_radius: 2,
+    };
+    let mut gpu = device(crate::common::remaster_backend(), true);
+    let mut shot = Shot::open(&store, &mut gpu, &station);
+    shot.poll(&mut gpu);
+    // Every block built and every picture whose levels are made off the frame arrived, with
+    // the clock held, so that nothing the clock brings on makes a picture of its own meanwhile.
+    let settle = |shot: &mut Shot, gpu: &mut Gpu| {
+        let mut frames = 0;
+        while shot.scene.draw.pending_slot_count() > 0 || frames < 8 {
+            shot.step_held(gpu);
+            frames += 1;
+            assert!(frames < 600, "the world never settled");
+        }
+    };
+    settle(&mut shot, &mut gpu);
+    let before = capture(&mut gpu);
+    let classic = gpu.live_textures();
+    assert!(
+        classic > 100,
+        "Retail Look holds the world's pictures: {classic}"
+    );
+    for round in 1..=3 {
+        let work = poll_with(&mut shot, &mut gpu, boxed(true));
+        assert_eq!(work.remaster_refused, None, "round {round}");
+        assert!(shot.scene.draw.remaster_on(), "round {round}");
+        // Every block of the window is built again meanwhile, with no picture made.
+        settle(&mut shot, &mut gpu);
+        let held = gpu.live_textures();
+        assert!(
+            held * 10 < classic,
+            "round {round}: {held} textures held with the remaster on, {classic} without"
+        );
+        let work = poll_with(&mut shot, &mut gpu, boxed(false));
+        assert_eq!(work.remaster_refused, None, "round {round}");
+        assert!(!shot.scene.draw.remaster_on(), "round {round}");
+        settle(&mut shot, &mut gpu);
+        assert_eq!(
+            gpu.live_textures(),
+            classic,
+            "round {round}: the world's pictures are made again"
+        );
+    }
+    assert_eq!(moved(&capture(&mut gpu), &before), 0, "Retail Look's frame");
+    assert_eq!(gpu.texture_table_stats().unknown_releases, 0);
     drop(shot);
     drop(gpu);
     let errors = dereth_render::vulkan::take_validation_errors();

@@ -71,7 +71,11 @@ impl LandContext {
         store: &RetailDatStore,
         mesh: &LandblockMesh,
     ) -> Vec<DataId> {
-        if !self.splat_wanted || self.pal_shift.is_some() || self.pictures_failed {
+        if !self.splat_wanted
+            || self.pal_shift.is_some()
+            || self.pictures_failed
+            || self.bake.held.is_some()
+        {
             return Vec::new();
         }
         let mut missing: Vec<DataId> = Vec::new();
