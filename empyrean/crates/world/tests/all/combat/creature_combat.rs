@@ -20,10 +20,10 @@ use empyrean_dat::dat_manager::file_id;
 use empyrean_dat::file_types::{SecondaryAttributeTable, SkillTable, XpTable};
 use empyrean_dat::{DatManager, FakeDats};
 use empyrean_entity::enums::{
-    AttackHeight, AttackType, CombatBodyPart, CombatMode, DamageType, EnchantmentTypeFlags,
-    MotionCommand, MotionStance, PositionType, PropertyAttribute, PropertyAttribute2nd,
-    PropertyBool, PropertyFloat, PropertyInt, PropertyString, Skill, SkillAdvancementClass,
-    SpellCategory, WeenieType,
+    AttackConditions, AttackHeight, AttackType, CombatBodyPart, CombatMode, DamageType,
+    EnchantmentTypeFlags, MotionCommand, MotionStance, PositionType, PropertyAttribute,
+    PropertyAttribute2nd, PropertyBool, PropertyFloat, PropertyInt, PropertyString, Skill,
+    SkillAdvancementClass, SpellCategory, WeenieType,
 };
 use empyrean_entity::models::properties_attribute::PropertiesAttribute;
 use empyrean_entity::models::properties_attribute_2nd::PropertiesAttribute2nd;
@@ -700,9 +700,22 @@ fn damage_events_match_ace() {
         }
     }
     let mut w = world(content);
+    let mut defender_only_reckless = 0;
     let n = replay("damage_event", |c| {
         let attacker = combatant_in(&mut w, &c.input["attacker"]);
         let defender = combatant_in(&mut w, &c.input["defender"]);
+        // ACE flags Recklessness on any hit its combined modifier raised; the server flags it
+        // only where the attacker's own rating applied (V586). That rating is pinned against
+        // ACE by the player-modifier vectors, so ACE's flag is kept exactly where it applies.
+        let attacker_reckless = c.input["attacker"]["class"] == "Player"
+            && empyrean_world::world_objects::player_combat::get_recklessness_mod(&mut w, attacker)
+                > 1.0;
+        let mut want = c.output.clone();
+        let ace_conditions = i(&want["attack_conditions"]);
+        if ace_conditions & AttackConditions::Recklessness.0 != 0 && !attacker_reckless {
+            defender_only_reckless += 1;
+            want["attack_conditions"] = (ace_conditions & !AttackConditions::Recklessness.0).into();
+        }
         // ACE read a missing ArmorModVsNether as 0 in damage; the server now reads it as 1.0
         // (V273, V273). These vectors pin ACE's arithmetic, so the defender's items carry ACE's
         // value explicitly.
@@ -735,9 +748,13 @@ fn damage_events_match_ace() {
         }
         let e = DamageEvent::calculate_damage(&mut w, attacker, defender, None, motion, None);
         let rng_after = ThreadSafeRandom::next(0, 1_000_000);
-        check_event(&e, &c.output, rng_after)
+        check_event(&e, &want, rng_after)
     });
     assert!(n >= 500, "{n} cases");
+    assert_eq!(
+        defender_only_reckless, 12,
+        "hits ACE flags for a reckless defender alone"
+    );
 }
 
 #[test]
@@ -1207,6 +1224,66 @@ fn stance_queue_accumulates_weapon_swaps() {
     assert_eq!(
         creature_combat::fields(w.objects.get(player).unwrap()).last_weapon_swap,
         1002.5
+    );
+}
+
+/// Specializes the arena player in Recklessness at its attack skill's level, so that in melee at
+/// half power its own rating applies, to its hits and to the hits it takes.
+fn make_reckless(w: &mut World, player: ObjectGuid) {
+    let o = w.objects.get_mut(player).expect("the player");
+    o.biota.properties_skill.as_mut().expect("skills").insert(
+        Skill::Recklessness,
+        PropertiesSkill {
+            sac: SkillAdvancementClass::Specialized,
+            init_level: 400,
+            ..PropertiesSkill::default()
+        },
+    );
+}
+
+/// The first non-critical hit from `attacker` on `defender`, over successive seeds.
+fn first_plain_hit(w: &mut World, attacker: ObjectGuid, defender: ObjectGuid) -> DamageEvent {
+    for seed in 0..10_000u64 {
+        ThreadSafeRandom::seed(seed);
+        let e = DamageEvent::calculate_damage(w, attacker, defender, None, None, None);
+        if e.has_damage() && !e.is_critical {
+            return e;
+        }
+    }
+    panic!("no plain hit in 10,000 seeds");
+}
+
+/// A reckless player's own hit carries the Recklessness condition.
+/// Divergence: V586
+#[test]
+fn a_reckless_players_own_hit_carries_the_recklessness_condition() {
+    let (mut w, player, monster) = arena();
+    make_reckless(&mut w, player);
+    let e = first_plain_hit(&mut w, player, monster);
+    assert!(e.recklessness_mod > 1.0, "{e:?}");
+    assert!(
+        e.attack_conditions()
+            .contains(AttackConditions::Recklessness),
+        "{e:?}"
+    );
+}
+
+/// A hit on a reckless player by an attacker that is not reckless carries no Recklessness
+/// condition, though the defender's rating still raises its damage.
+/// Divergence: V586
+#[test]
+fn a_hit_on_a_reckless_defender_carries_no_recklessness_condition() {
+    let (mut w, player, monster) = arena();
+    make_reckless(&mut w, player);
+    let e = first_plain_hit(&mut w, monster, player);
+    assert!(
+        e.recklessness_mod > 1.0,
+        "the defender's rating applies: {e:?}"
+    );
+    assert!(
+        !e.attack_conditions()
+            .contains(AttackConditions::Recklessness),
+        "{e:?}"
     );
 }
 

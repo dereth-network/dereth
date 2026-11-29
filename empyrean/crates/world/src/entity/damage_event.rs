@@ -103,6 +103,10 @@ pub struct DamageEvent {
     pub damage_rating_base_mod: f32,
     // ACE: DamageEvent.RecklessnessMod
     pub recklessness_mod: f32,
+    /// Whether the attacker's own Recklessness raised this hit's damage: the attack's
+    /// Recklessness condition follows it, not a reckless defender's.
+    // DIVERGE: V586
+    pub attacker_reckless: bool,
     // ACE: DamageEvent.SneakAttackMod
     pub sneak_attack_mod: f32,
     // ACE: DamageEvent.HeritageMod
@@ -386,6 +390,7 @@ impl DamageEvent {
             creature_rating::get_damage_rating(w, attacker),
         );
         self.recklessness_mod = creature_combat::get_recklessness_mod(w, attacker, defender);
+        self.attacker_reckless = creature_combat::attacker_recklessness_mod(w, attacker) > 1.0;
         self.sneak_attack_mod = creature_combat::get_sneak_attack_mod(w, attacker, defender);
         self.heritage_mod = if shim::virt_get_heritage_bonus(w, attacker, self.weapon) {
             1.05
@@ -475,6 +480,7 @@ impl DamageEvent {
 
                 // recklessness excluded from crits
                 self.recklessness_mod = 1.0;
+                self.attacker_reckless = false;
                 self.damage_rating_mod = creature_rating::additive_combine(&[
                     self.damage_rating_base_mod,
                     self.critical_damage_rating_mod,
@@ -1174,7 +1180,9 @@ impl DamageEvent {
         if self.critical_defended {
             attack_conditions |= AttackConditions::CriticalProtectionAugmentation;
         }
-        if self.recklessness_mod > 1.0 {
+        // DIVERGE: V586, the Recklessness condition is the attacker's own, as retail flagged it;
+        // ACE flags any hit its modifier raised, a reckless defender's included.
+        if self.attacker_reckless {
             attack_conditions |= AttackConditions::Recklessness;
         }
         if self.sneak_attack_mod > 1.0 {

@@ -1065,6 +1065,16 @@ pub fn get_recklessness_mod(w: &mut World, attacker: ObjectGuid, defender: Objec
     recklessness_mod
 }
 
+/// The attacker's own share of the Recklessness modifier (1.0 for a creature that is not a player).
+// DIVERGE: V586
+pub fn attacker_recklessness_mod(w: &mut World, attacker: ObjectGuid) -> f32 {
+    if is_player(w, attacker) {
+        crate::world_objects::player_combat::get_recklessness_mod(w, attacker)
+    } else {
+        1.0
+    }
+}
+
 /// The sneak attack damage modifier: always from behind, a Deception-scaled chance from the
 /// front, reduced by the target's Assess Person.
 // ACE: Creature.GetSneakAttackMod
