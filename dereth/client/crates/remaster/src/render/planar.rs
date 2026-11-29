@@ -277,6 +277,7 @@ impl PlanarReflection {
             color,
             outdoor_depth: depth,
             index,
+            shared: None,
         };
         self.targets = Some((t, format));
         Ok(t)

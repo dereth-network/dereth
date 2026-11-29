@@ -106,6 +106,10 @@ struct GiTargets {
     height: u32,
     /// The screen's two's size.
     screen: (u32, u32),
+    /// The memory `gi` shares, where it shares one.
+    shared: Option<dereth_gfx::SharedMemory>,
+    /// The bounced light at the world's size: written whole, and read by the resolve alone, it
+    /// may share its memory ([`Targets::shared`]).
     gi: Texture,
     raw: Texture,
     across: Texture,
@@ -246,7 +250,7 @@ impl GiPass {
         t: &Targets,
     ) -> Result<GiTargets, dereth_gfx::Error> {
         if let Some(a) = self.targets {
-            if (a.width, a.height) == (t.width, t.height) {
+            if (a.width, a.height, a.shared) == (t.width, t.height, t.shared) {
                 return Ok(a);
             }
             for x in [a.gi, a.raw, a.across] {
@@ -258,17 +262,22 @@ impl GiPass {
             t.width.div_ceil(SCREEN_SCALE),
             t.height.div_ceil(SCREEN_SCALE),
         );
-        let mut make = |(width, height): (u32, u32)| {
-            gfx.create_texture(&TextureDesc {
-                label: "remaster bounced light",
-                width,
-                height,
-                mips: 1,
-                format: GI,
-                usage,
-            })
+        let desc = |(width, height): (u32, u32)| TextureDesc {
+            label: "remaster bounced light",
+            width,
+            height,
+            mips: 1,
+            format: GI,
+            usage,
         };
-        let (gi, raw, across) = (make((t.width, t.height))?, make(screen)?, make(screen)?);
+        let gi = match t.shared {
+            Some(m) => gfx.create_texture_in(&desc((t.width, t.height)), m)?,
+            None => gfx.create_texture(&desc((t.width, t.height)))?,
+        };
+        let (raw, across) = (
+            gfx.create_texture(&desc(screen))?,
+            gfx.create_texture(&desc(screen))?,
+        );
         let index = [
             gfx.bind_texture(gi)?,
             gfx.bind_texture(raw)?,
@@ -278,6 +287,7 @@ impl GiPass {
             width: t.width,
             height: t.height,
             screen,
+            shared: t.shared,
             gi,
             raw,
             across,

@@ -4,7 +4,7 @@
 //! The material target's first byte is the surface's light class ([`class`]); its other bytes are
 //! the game's own. The Slang side of the same vocabulary is `shaders/frame.slang`.
 
-use dereth_gfx::{Format, Texture};
+use dereth_gfx::{Format, SharedMemory, Texture};
 
 /// The G-buffer's targets and the world's colors, at the world's size.
 #[derive(Debug, Clone, Copy)]
@@ -22,6 +22,11 @@ pub struct Targets {
     pub outdoor_depth: Texture,
     /// Each one's index in the table, in the order above.
     pub index: [u32; 7],
+    /// Memory the size of a four-half-float target at the world's size, which the targets the
+    /// frame uses one after another and keeps nothing in between frames take in turns: the
+    /// ambient occlusion's first half-size pass, the bounced light until the resolve has read it,
+    /// then the water's copy of the world and the air's. `None` where each has its own.
+    pub shared: Option<SharedMemory>,
 }
 
 /// The formats of the G-buffer's targets.

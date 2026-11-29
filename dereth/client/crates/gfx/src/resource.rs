@@ -10,7 +10,7 @@ use crate::staging::ARENA_BYTES;
 use crate::upload::PendingCopy;
 use crate::{
     Address, Buffer, BufferDesc, BufferUsage, Error, Filter, Format, Location, Sampler,
-    SamplerDesc, Texture, TextureDesc, TextureUsage,
+    SamplerDesc, SharedMemory, Texture, TextureDesc, TextureUsage,
 };
 
 /// A table of live entries by index, with the indices of removed ones reused.
@@ -98,6 +98,23 @@ pub(crate) struct TextureEntry {
     pub bindless: Option<u32>,
     /// Whether the image is lent: the layer destroys neither it nor its views.
     pub lent: bool,
+    /// The memory it takes in turns with others, when it does: it then holds no memory of its
+    /// own.
+    pub shares: Option<u32>,
+}
+
+/// Memory textures take in turns: the memory, once the first of them is made, how much the
+/// first is given and the kinds of memory it took, the image that used it last and that image's
+/// track when it gave it up, how many images it holds, and whether its owner has given it back,
+/// which frees it once it holds none.
+pub(crate) struct SharedEntry {
+    pub allocation: Option<Allocation>,
+    pub size: u64,
+    pub types: u32,
+    pub owner: Option<Texture>,
+    pub last: Track,
+    pub members: u32,
+    pub released: bool,
 }
 
 /// A live sampler.
@@ -421,6 +438,117 @@ impl Device {
     /// [`Error::Unsupported`] for block compression on a device without it; any failure of the
     /// driver or the allocator.
     pub fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<Texture, Error> {
+        self.create_texture_with(desc, None)
+    }
+
+    /// Memory of at least `size` bytes, which the textures made in it take in turns.
+    #[must_use]
+    pub fn create_shared_memory(&mut self, size: u64) -> SharedMemory {
+        SharedMemory(self.shared.insert(SharedEntry {
+            allocation: None,
+            size,
+            types: 0,
+            owner: None,
+            last: Track::new(),
+            members: 0,
+            released: false,
+        }))
+    }
+
+    /// Give the memory back: it is freed once the work recorded so far is done with it and none
+    /// of its textures is left, so one still held stays usable until it is destroyed.
+    pub fn destroy_shared_memory(&mut self, m: SharedMemory) {
+        if let Some(e) = self.shared.get_mut(m.0) {
+            e.released = true;
+        }
+        self.free_shared_if_done(m.0);
+    }
+
+    /// Count an image placed in shared memory `m` and then not made as not held.
+    fn unplace(&mut self, m: Option<u32>) {
+        if let Some(e) = m.and_then(|m| self.shared.get_mut(m)) {
+            e.members = e.members.saturating_sub(1);
+        }
+    }
+
+    /// Free shared memory `m` once it is given back and holds no texture.
+    fn free_shared_if_done(&mut self, m: u32) {
+        if self
+            .shared
+            .get(m)
+            .is_some_and(|e| e.released && e.members == 0)
+        {
+            if let Some(mut e) = self.shared.remove(m) {
+                if let Some(a) = e.allocation.take() {
+                    self.defer(Garbage::Raw(vk::Buffer::null(), Some(a)));
+                }
+            }
+        }
+    }
+
+    /// [`Self::create_texture`], in memory `m`: the texture holds nothing between its uses, and
+    /// takes the memory from whichever texture of `m` was used last when it is used. One too
+    /// large for `m`, or of another kind of memory, is made with memory of its own.
+    ///
+    /// # Errors
+    /// As [`Self::create_texture`].
+    pub fn create_texture_in(
+        &mut self,
+        desc: &TextureDesc<'_>,
+        m: SharedMemory,
+    ) -> Result<Texture, Error> {
+        self.create_texture_with(desc, Some(m))
+    }
+
+    /// Where in `m` an image of `req` lies, the memory made with the first: `None` when it does
+    /// not fit.
+    fn place_shared(
+        &mut self,
+        m: SharedMemory,
+        label: &str,
+        req: vk::MemoryRequirements,
+    ) -> Result<Option<(vk::DeviceMemory, u64)>, Error> {
+        let Some(e) = self.shared.get(m.0) else {
+            return Ok(None);
+        };
+        if e.allocation.is_none() {
+            let size = e.size.max(req.size);
+            let a = self.alloc(
+                label,
+                vk::MemoryRequirements { size, ..req },
+                MemoryLocation::GpuOnly,
+                false,
+            )?;
+            if let Some(e) = self.shared.get_mut(m.0) {
+                e.allocation = Some(a);
+                e.types = req.memory_type_bits;
+            }
+        }
+        let Some(e) = self.shared.get(m.0) else {
+            return Ok(None);
+        };
+        let Some(a) = e.allocation.as_ref() else {
+            return Ok(None);
+        };
+        let fits = !e.released
+            && req.size <= a.size()
+            && a.offset() % req.alignment.max(1) == 0
+            && req.memory_type_bits & e.types == e.types;
+        // SAFETY: the memory lives as long as the entry, which lives as long as its textures.
+        let at = fits.then(|| (unsafe { a.memory() }, a.offset()));
+        if at.is_some() {
+            if let Some(e) = self.shared.get_mut(m.0) {
+                e.members += 1;
+            }
+        }
+        Ok(at)
+    }
+
+    fn create_texture_with(
+        &mut self,
+        desc: &TextureDesc<'_>,
+        shared: Option<SharedMemory>,
+    ) -> Result<Texture, Error> {
         if desc.format.is_block() && !self.caps.block_compression {
             return Err(Error::Unsupported(
                 "the device does not sample block-compressed textures".into(),
@@ -477,20 +605,36 @@ impl Device {
         })?;
         // SAFETY: a pure query on the new image.
         let req = unsafe { self.device.get_image_memory_requirements(image) };
-        let allocation = match self.alloc(desc.label, req, MemoryLocation::GpuOnly, false) {
-            Ok(a) => a,
-            Err(e) => {
+        let placed = match shared.map(|m| self.place_shared(m, desc.label, req)) {
+            Some(Ok(Some(at))) => Some(at),
+            Some(Err(e)) => {
                 // SAFETY: unbound and unreferenced.
                 unsafe { self.device.destroy_image(image, None) };
                 return Err(e);
             }
+            Some(Ok(None)) | None => None,
         };
-        // SAFETY: the allocation meets the image's requirements.
-        if let Err(e) = unsafe {
-            self.device
-                .bind_image_memory(image, allocation.memory(), allocation.offset())
-        } {
-            self.release_allocation(Some(allocation));
+        let shares = placed.and(shared).map(|m| m.0);
+        let allocation = match placed {
+            Some(_) => None,
+            None => match self.alloc(desc.label, req, MemoryLocation::GpuOnly, false) {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    // SAFETY: unbound and unreferenced.
+                    unsafe { self.device.destroy_image(image, None) };
+                    return Err(e);
+                }
+            },
+        };
+        let (memory, offset) = placed.unwrap_or_else(|| {
+            let a = allocation.as_ref().expect("made above when not placed");
+            // SAFETY: the memory lives as long as the allocation, which the entry keeps.
+            (unsafe { a.memory() }, a.offset())
+        });
+        // SAFETY: the memory meets the image's requirements.
+        if let Err(e) = unsafe { self.device.bind_image_memory(image, memory, offset) } {
+            self.release_allocation(allocation);
+            self.unplace(shares);
             // SAFETY: unbound and unreferenced.
             unsafe { self.device.destroy_image(image, None) };
             return Err(Error::Vulkan {
@@ -512,7 +656,8 @@ impl Device {
         let (view, sample_view) = match views {
             Ok(v) => v,
             Err(e) => {
-                self.release_allocation(Some(allocation));
+                self.release_allocation(allocation);
+                self.unplace(shares);
                 // SAFETY: unreferenced.
                 unsafe { self.device.destroy_image(image, None) };
                 return Err(e);
@@ -522,7 +667,7 @@ impl Device {
             image,
             view,
             sample_view,
-            allocation: Some(allocation),
+            allocation,
             format: desc.format,
             width: desc.width,
             height: desc.height,
@@ -530,6 +675,7 @@ impl Device {
             track: Track::new(),
             bindless: None,
             lent: false,
+            shares,
         });
         self.stats.textures += 1;
         Ok(Texture(id))
@@ -579,6 +725,17 @@ impl Device {
     pub fn destroy_texture(&mut self, t: Texture) {
         self.pending.retain(|p| !p.writes_texture(t));
         if let Some(e) = self.textures.remove(t.0) {
+            // The memory's next image waits for what this one did with it.
+            if let Some(m) = e.shares.and_then(|m| self.shared.get_mut(m)) {
+                if m.owner == Some(t) {
+                    m.owner = None;
+                    m.last = e.track;
+                }
+                m.members = m.members.saturating_sub(1);
+            }
+            if let Some(m) = e.shares {
+                self.free_shared_if_done(m);
+            }
             if let Some(i) = e.bindless {
                 self.defer(Garbage::TextureIndex(i));
             }
@@ -625,6 +782,7 @@ impl Device {
             track: Track::lent(lent.state),
             bindless: None,
             lent: true,
+            shares: None,
         });
         Texture(id)
     }

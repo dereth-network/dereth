@@ -541,7 +541,7 @@ pub struct SkyPass {
     fog_constants: PerFrame,
     fog_volume: Option<(dereth_gfx::Buffer, u32)>,
     /// The copy of the world the air reads, with its index and size.
-    air_copy: Option<(Texture, u32, (u32, u32))>,
+    air_copy: Option<AirCopy>,
     /// The clouds' shadow map, and the constants it is worked out from.
     cloud_shadow: Option<(Texture, u32)>,
     cloud_constants: PerFrame,
@@ -577,6 +577,9 @@ pub(crate) struct LowFog {
     pub cascades: u32,
 }
 
+/// The air's copy of the world, its index in the table, its size and the memory it shares.
+type AirCopy = (Texture, u32, (u32, u32), Option<dereth_gfx::SharedMemory>);
+
 /// What a frame draws the air with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AirAsk {
@@ -584,6 +587,9 @@ pub(crate) struct AirAsk {
     pub low_fog: Option<LowFog>,
     /// The scene's colors' size.
     pub size: (u32, u32),
+    /// The memory the air's copy of the world shares: made whole just before the air reads it,
+    /// it may share ([`dereth_gfx_passes::gbuffer::Targets::shared`]).
+    pub shared: Option<dereth_gfx::SharedMemory>,
     /// Retail's cloud picture, with the clouds' shadow map's place for it, and the sampler that
     /// repeats it, by their indices in the table: none when the clouds do not shade the land.
     pub clouds: Option<(CloudMap, u32, u32)>,
@@ -775,21 +781,25 @@ impl SkyPass {
         rows: &mut Vec<u8>,
     ) -> Result<AirPlan, dereth_gfx::Error> {
         let copy = match self.air_copy {
-            Some(c) if c.2 == ask.size => c,
+            Some(c) if (c.2, c.3) == (ask.size, ask.shared) => c,
             old => {
                 if let Some(c) = old {
                     d.destroy_texture(c.0);
                 }
                 let format = super::post::scene_format(d);
-                let texture = d.create_texture(&TextureDesc {
+                let desc = TextureDesc {
                     label: "remaster air copy",
                     width: ask.size.0,
                     height: ask.size.1,
                     mips: 1,
                     format,
                     usage: TextureUsage::SAMPLED | TextureUsage::TRANSFER_DST,
-                })?;
-                let c = (texture, d.bind_texture(texture)?, ask.size);
+                };
+                let texture = match ask.shared {
+                    Some(m) => d.create_texture_in(&desc, m)?,
+                    None => d.create_texture(&desc)?,
+                };
+                let c = (texture, d.bind_texture(texture)?, ask.size, ask.shared);
                 self.air_copy = Some(c);
                 c
             }

@@ -660,6 +660,15 @@ pub struct RemasterCounts {
 }
 
 impl SceneDraw {
+    /// Whether the remaster's targets that the frame uses one after another share their memory,
+    /// from the next frame on (they do unless told otherwise); `false` while it is off.
+    #[cfg(feature = "test-support")]
+    pub fn set_remaster_share_targets(&self, gpu: &mut Gpu, on: bool) -> bool {
+        remaster(gpu)
+            .map(|r| r.renderer().set_share_targets(on))
+            .is_some()
+    }
+
     /// What the remaster has counted; `None` while it is off.
     #[must_use]
     pub fn remaster_counts(&self, gpu: &mut Gpu) -> Option<RemasterCounts> {

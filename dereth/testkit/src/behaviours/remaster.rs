@@ -146,6 +146,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "remaster.memory.targets-used-one-after-another-share-their-memory",
+        says: "The remaster's targets that a frame uses one after another and that keep nothing                between frames share their memory, and its frames are those it draws with each                in memory of its own, byte for byte; no two sharing are ever used at once.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-SHARED-TARGETS"),
+        station: "dereth-client::gpu::rendering::remaster_shared_targets::targets_sharing_memory_draw_the_frame_drawn_without_byte_for_byte",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "remaster.options.a-live-fidelity-change-is-kept-for-the-next-world",
         says: "A remaster option changed while playing is recorded in the scene the next \
                world is built from, as the landscape options are, so a second login keeps it.",

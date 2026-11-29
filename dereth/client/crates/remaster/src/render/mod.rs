@@ -172,6 +172,9 @@ pub struct Renderer {
     ground_samplers: [u32; 2],
     ground_sampler_sets: Vec<(i32, [u32; 2])>,
     targets: Option<Targets>,
+    /// Whether the targets the frame uses one after another share their memory
+    /// ([`Targets::shared`]), from the next size the targets are made at.
+    share_targets: bool,
     /// The detail textures by their picture's id, made on first use, and the ones the last frame
     /// named, with their tilings: the buildings' and the rooms'.
     details: std::collections::BTreeMap<u32, (Texture, u32)>,
@@ -731,6 +734,7 @@ impl Renderer {
             ground_sampler_sets: vec![(0, ground_samplers)],
             samplers,
             targets: None,
+            share_targets: true,
             details: std::collections::BTreeMap::new(),
             detail: [None; 2],
             sky_held: false,
@@ -752,6 +756,32 @@ impl Renderer {
             blended: Default::default(),
             blended_sorted: [false; 2],
         })
+    }
+
+    /// Whether the targets the frame uses one after another share their memory
+    /// ([`Targets::shared`]), from the next frame on.
+    pub fn set_share_targets(&mut self, on: bool) {
+        if on == self.share_targets {
+            return;
+        }
+        self.share_targets = on;
+        // Made again at the next frame, with the memory or without.
+        if let Some(t) = self.targets.take() {
+            for x in [
+                t.albedo,
+                t.normal,
+                t.light,
+                t.material,
+                t.depth,
+                t.color,
+                t.outdoor_depth,
+            ] {
+                self.gfx.destroy_texture(x);
+            }
+            if let Some(m) = t.shared {
+                self.gfx.destroy_shared_memory(m);
+            }
+        }
     }
 
     /// How the light is worked out from the next frame on.
@@ -1582,6 +1612,9 @@ impl Renderer {
             ] {
                 self.gfx.destroy_texture(x);
             }
+            if let Some(m) = t.shared {
+                self.gfx.destroy_shared_memory(m);
+            }
         }
         let mut make = |format, usage| {
             self.gfx.create_texture(&TextureDesc {
@@ -1626,6 +1659,15 @@ impl Renderer {
             color,
             outdoor_depth,
             index,
+            // The largest of them, a four-half-float target, as the device lays one out: its
+            // rows and columns padded to whole tiles.
+            shared: self.share_targets.then(|| {
+                self.gfx.create_shared_memory(
+                    u64::from(width.next_multiple_of(128))
+                        * u64::from(height.next_multiple_of(128))
+                        * 8,
+                )
+            }),
         };
         self.targets = Some(t);
         Ok(t)

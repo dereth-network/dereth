@@ -428,6 +428,7 @@ impl Renderer {
             let ask = air.then(|| super::sky::AirAsk {
                 low_fog,
                 size: (targets.width, targets.height),
+                shared: targets.shared,
                 clouds: super::sky::cloud_map(&frame)
                     .and_then(|m| Some((m, self.scene.sky_picture(m.gfx)?, self.sampler(0)))),
             });

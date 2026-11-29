@@ -308,6 +308,11 @@ pub struct Buffer(pub(crate) u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Texture(pub(crate) u32);
 
+/// Memory a few textures take in turns ([`crate::Device::create_texture_in`]): each holds
+/// nothing from one of its uses to the next, and is written whole before it is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SharedMemory(pub(crate) u32);
+
 /// A sampler the device holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sampler(pub(crate) u32);

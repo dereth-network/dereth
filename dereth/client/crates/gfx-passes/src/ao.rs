@@ -9,7 +9,7 @@
 
 use dereth_gfx::{
     BufferUsage, ColorAttachment, ColorTarget, Cull, Device, Format, GraphicsDesc, Load, Pipeline,
-    RasterPass, Recorder, Rect, Texture, TextureDesc, TextureUsage, Touch, Use,
+    RasterPass, Recorder, Rect, SharedMemory, Texture, TextureDesc, TextureUsage, Touch, Use,
 };
 use glam::Mat4;
 
@@ -57,7 +57,10 @@ impl Default for AoSettings {
 struct AoTargets {
     width: u32,
     height: u32,
-    /// This frame's occlusion, half resolution: occlusion, distance from the eye.
+    /// The memory `raw` shares, where it shares one.
+    shared: Option<SharedMemory>,
+    /// This frame's occlusion, half resolution: occlusion, distance from the eye. Written whole
+    /// and read in the pass alone, it may share its memory ([`Targets::shared`]).
     raw: Texture,
     /// What was gathered, half resolution, this frame's and last frame's by turns: occlusion,
     /// distance, frames gathered.
@@ -187,7 +190,7 @@ impl AoPass {
         t: &Targets,
     ) -> Result<AoTargets, dereth_gfx::Error> {
         if let Some(a) = self.targets {
-            if (a.width, a.height) == (t.width, t.height) {
+            if (a.width, a.height, a.shared) == (t.width, t.height, t.shared) {
                 return Ok(a);
             }
             for x in [a.raw, a.history[0], a.history[1], a.ao] {
@@ -196,17 +199,19 @@ impl AoPass {
         }
         let (hw, hh) = (t.width.div_ceil(2), t.height.div_ceil(2));
         let usage = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED | TextureUsage::TRANSFER_SRC;
-        let mut make = |width, height, format| {
-            gfx.create_texture(&TextureDesc {
-                label: "remaster occlusion",
-                width,
-                height,
-                mips: 1,
-                format,
-                usage,
-            })
+        let desc = |width, height, format| TextureDesc {
+            label: "remaster occlusion",
+            width,
+            height,
+            mips: 1,
+            format,
+            usage,
         };
-        let raw = make(hw, hh, HALF)?;
+        let raw = match t.shared {
+            Some(m) => gfx.create_texture_in(&desc(hw, hh, HALF), m)?,
+            None => gfx.create_texture(&desc(hw, hh, HALF))?,
+        };
+        let mut make = |width, height, format| gfx.create_texture(&desc(width, height, format));
         let history = [make(hw, hh, HALF)?, make(hw, hh, HALF)?];
         let ao = make(t.width, t.height, FULL)?;
         let index = [
@@ -218,6 +223,7 @@ impl AoPass {
         let a = AoTargets {
             width: t.width,
             height: t.height,
+            shared: t.shared,
             raw,
             history,
             ao,

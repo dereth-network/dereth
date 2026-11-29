@@ -62,6 +62,7 @@ mod remaster_rooms_from_outdoors;
 mod remaster_rt;
 mod remaster_scene;
 mod remaster_shadows;
+mod remaster_shared_targets;
 pub(crate) mod remaster_skins;
 mod remaster_sky;
 mod remaster_terrain;

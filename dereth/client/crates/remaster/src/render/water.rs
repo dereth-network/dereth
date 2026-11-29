@@ -147,6 +147,9 @@ struct Copy {
     format: Format,
     width: u32,
     height: u32,
+    /// The memory it shares: made whole just before the pass reads it, it may share
+    /// ([`Targets::shared`]).
+    shared: Option<dereth_gfx::SharedMemory>,
 }
 
 /// The water pass.
@@ -435,25 +438,35 @@ impl WaterPass {
             return Ok(None);
         };
         let copy = match self.copy {
-            Some(c) if (c.format, c.width, c.height) == (scene, t.width, t.height) => c,
+            Some(c)
+                if (c.format, c.width, c.height, c.shared)
+                    == (scene, t.width, t.height, t.shared) =>
+            {
+                c
+            }
             old => {
                 if let Some(c) = old {
                     gfx.destroy_texture(c.texture);
                 }
-                let texture = gfx.create_texture(&TextureDesc {
+                let desc = TextureDesc {
                     label: "remaster water copy",
                     width: t.width,
                     height: t.height,
                     mips: 1,
                     format: scene,
                     usage: TextureUsage::SAMPLED | TextureUsage::TRANSFER_DST,
-                })?;
+                };
+                let texture = match t.shared {
+                    Some(m) => gfx.create_texture_in(&desc, m)?,
+                    None => gfx.create_texture(&desc)?,
+                };
                 let c = Copy {
                     texture,
                     index: gfx.bind_texture(texture)?,
                     format: scene,
                     width: t.width,
                     height: t.height,
+                    shared: t.shared,
                 };
                 self.copy = Some(c);
                 c

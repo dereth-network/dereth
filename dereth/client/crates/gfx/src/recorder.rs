@@ -4,7 +4,7 @@
 use ash::vk;
 
 use crate::device::{vkr, Device, FrameClock, Garbage, Retire, Ticket};
-use crate::graph::Use;
+use crate::graph::{Track, Use};
 use crate::pipeline::PUSH_BYTES;
 use crate::query::{Slot, MARKS};
 use crate::upload::{buffer_barrier, image_barrier};
@@ -265,12 +265,49 @@ impl Recorder<'_> {
     /// # Errors
     /// [`Error::Invalid`] for a resource the device does not hold.
     pub fn touch(&mut self, touches: &[Touch]) -> Result<(), Error> {
+        self.one_at_a_time(touches)?;
         let mut images = Vec::new();
         let mut buffers = Vec::new();
         for t in touches {
             self.track(*t, &mut images, &mut buffers)?;
         }
         self.barriers(&images, &buffers);
+        Ok(())
+    }
+
+    /// Refuse a pass that would use two textures sharing memory at once: two of them in the
+    /// pass, or one read that another has taken the memory from since it was last written.
+    /// Checked before the pass changes anything.
+    fn one_at_a_time(&self, touches: &[Touch]) -> Result<(), Error> {
+        let shared = |tex: Texture| self.dev.textures.get(tex.0).and_then(|e| e.shares);
+        for (k, t) in touches.iter().enumerate() {
+            let Touch::Texture(tex, _) = *t else {
+                continue;
+            };
+            let Some(m) = shared(tex) else {
+                continue;
+            };
+            let mut writes = false;
+            for o in &touches[k..] {
+                if let Touch::Texture(other, u) = *o {
+                    if other == tex {
+                        writes |= u.writes();
+                    } else if shared(other) == Some(m) {
+                        return Err(Error::Invalid(format!(
+                            "textures {} and {} sharing memory used in one pass",
+                            tex.0, other.0
+                        )));
+                    }
+                }
+            }
+            let owner = self.dev.shared.get(m).and_then(|s| s.owner);
+            if owner != Some(tex) && !writes {
+                return Err(Error::Invalid(format!(
+                    "texture {} read after another took the memory it shares",
+                    tex.0
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -282,6 +319,7 @@ impl Recorder<'_> {
     ) -> Result<(), Error> {
         match t {
             Touch::Texture(tex, u) => {
+                self.take_shared(tex, u)?;
                 let e = self
                     .dev
                     .textures
@@ -301,6 +339,32 @@ impl Recorder<'_> {
                     buffers.push(buffer_barrier(b, e.buffer));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Before texture `tex` is used as `u`: when it takes its memory in turns with others, another
+    /// used it last, and `u` writes, it takes the memory over, holding nothing, its first use
+    /// waiting for everything the other did ([`Self::one_at_a_time`] has refused a read).
+    fn take_shared(&mut self, tex: Texture, u: Use) -> Result<(), Error> {
+        let Some(m) = self.dev.textures.get(tex.0).and_then(|e| e.shares) else {
+            return Ok(());
+        };
+        let Some(owner) = self.dev.shared.get(m).map(|s| s.owner) else {
+            return Ok(());
+        };
+        if owner == Some(tex) || !u.writes() {
+            return Ok(());
+        }
+        let last = match owner {
+            Some(o) => self.dev.textures.get(o.0).map_or(Track::new(), |e| e.track),
+            None => self.dev.shared.get(m).map_or(Track::new(), |s| s.last),
+        };
+        if let Some(e) = self.dev.textures.get_mut(tex.0) {
+            e.track = Track::handed_over(last);
+        }
+        if let Some(s) = self.dev.shared.get_mut(m) {
+            s.owner = Some(tex);
         }
         Ok(())
     }
@@ -330,6 +394,23 @@ impl Recorder<'_> {
         pass: &RasterPass<'_>,
         draw: impl FnOnce(&mut crate::front::Draw<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let used: Vec<Touch> = pass
+            .color
+            .iter()
+            .map(|c| Touch::Texture(c.texture, Use::ColorTarget))
+            .chain(pass.depth.map(|d| {
+                Touch::Texture(
+                    d.texture,
+                    if d.write {
+                        Use::DepthTarget
+                    } else {
+                        Use::DepthTest
+                    },
+                )
+            }))
+            .chain(pass.touches.iter().copied())
+            .collect();
+        self.one_at_a_time(&used)?;
         let mut images = Vec::new();
         let mut buffers = Vec::new();
         for c in pass.color {

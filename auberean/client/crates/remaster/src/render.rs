@@ -1274,6 +1274,7 @@ impl Remaster {
                 color,
                 outdoor_depth: prepass,
                 index,
+                shared: None,
             },
         };
         self.targets = Some(t);

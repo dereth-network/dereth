@@ -283,6 +283,7 @@ pub struct Device {
     pub(crate) buffers: Slots<BufferEntry>,
     pub(crate) textures: Slots<TextureEntry>,
     pub(crate) samplers: Slots<SamplerEntry>,
+    pub(crate) shared: Slots<crate::resource::SharedEntry>,
     pub(crate) pipelines: Pipelines,
     pub(crate) bindless: Bindless,
     pub(crate) pending: Vec<PendingCopy>,
@@ -790,6 +791,7 @@ impl Device {
             buffers: Slots::default(),
             textures: Slots::default(),
             samplers: Slots::default(),
+            shared: Slots::default(),
             pipelines,
             bindless,
             pending: Vec::new(),
@@ -979,6 +981,10 @@ impl Drop for Device {
         }
         for t in self.textures.drain() {
             self.destroy_texture_now(t);
+        }
+        for mut m in self.shared.drain() {
+            let a = m.allocation.take();
+            self.release_allocation(a);
         }
         for s in self.samplers.drain() {
             // SAFETY: the queue is idle.

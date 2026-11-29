@@ -193,6 +193,19 @@ impl Track {
         }
     }
 
+    /// An image taking memory another image used last, whose track was `last`: what it held
+    /// is gone, and its first use waits for everything done with the memory since its last
+    /// barrier.
+    #[must_use]
+    pub const fn handed_over(last: Self) -> Self {
+        Self {
+            layout: vk::ImageLayout::UNDEFINED,
+            stages: last.stages,
+            access: last.access,
+            written: true,
+        }
+    }
+
     /// Touch the resource with `next`: the barrier that must come first, if one must, and the
     /// track updated. `image` says whether the resource is an image, whose layout matters; a
     /// buffer's never does.
@@ -238,6 +251,23 @@ impl Track {
 mod tests {
     //! Behaviour: none (experimental)
     use super::*;
+
+    /// An image taking memory another drew into and sampled starts from nothing, its first use
+    /// waiting for the other's drawing and sampling, so the two never overlap on the device.
+    #[test]
+    fn memory_handed_over_is_waited_for_and_its_contents_dropped() {
+        let mut other = Track::new();
+        let _ = other.to(Use::ColorTarget, true);
+        let _ = other.to(Use::Sampled, true);
+        let mut t = Track::handed_over(other);
+        let first = t.to(Use::TransferDst, true).expect("the first use waits");
+        assert_eq!(first.old_layout, vk::ImageLayout::UNDEFINED);
+        assert_eq!(first.new_layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+        assert_eq!(first.src_stages, other.stages);
+        assert!(first
+            .src_stages
+            .contains(vk::PipelineStageFlags2::FRAGMENT_SHADER));
+    }
 
     /// A colour target drawn and then sampled is moved to the sampled layout once, after the
     /// draw's writes, and sampling it again in the same layout needs nothing.

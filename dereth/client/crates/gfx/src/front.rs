@@ -8,8 +8,8 @@ use ash::vk;
 use crate::recorder::{RasterPass, Touch};
 use crate::{
     Backend, Buffer, BufferDesc, Caps, ComputeDesc, DeviceDesc, Error, FrameClock, GraphicsDesc,
-    IndexType, Lent, Native, Pipeline, Rect, Sampler, SamplerDesc, Stats, Texture, TextureDesc,
-    Ticket, Timing,
+    IndexType, Lent, Native, Pipeline, Rect, Sampler, SamplerDesc, SharedMemory, Stats, Texture,
+    TextureDesc, Ticket, Timing,
 };
 
 /// A device: its handles, tables, clock and counters, on the backend it was made or adopted on.
@@ -318,6 +318,46 @@ impl Device {
     /// forgotten.
     pub fn destroy_texture(&mut self, t: Texture) {
         on!(&mut self.b, d => d.destroy_texture(t));
+    }
+
+    /// Memory of at least `size` bytes, which the textures made in it
+    /// ([`Self::create_texture_in`]) take in turns. On Direct3D 12 each of them has memory of
+    /// its own.
+    pub fn create_shared_memory(&mut self, size: u64) -> SharedMemory {
+        match &mut self.b {
+            Dev::Vk(d) => d.create_shared_memory(size),
+            #[cfg(windows)]
+            Dev::Dx(_) => SharedMemory(0),
+        }
+    }
+
+    /// Give memory made by [`Self::create_shared_memory`] back once the work recorded so far is
+    /// done with it. Its textures must not be used again.
+    pub fn destroy_shared_memory(&mut self, m: SharedMemory) {
+        match &mut self.b {
+            Dev::Vk(d) => d.destroy_shared_memory(m),
+            #[cfg(windows)]
+            Dev::Dx(_) => {}
+        }
+    }
+
+    /// Make a 2D texture in memory `m`, which it takes in turns with the others made there: it
+    /// holds nothing from one use to the next, each use that reads it follows one that writes
+    /// it whole, and no two of them are used in one pass. The first use after another's takes the
+    /// memory over. One too large for `m` is made with memory of its own, as on Direct3D 12.
+    ///
+    /// # Errors
+    /// As [`Self::create_texture`].
+    pub fn create_texture_in(
+        &mut self,
+        desc: &TextureDesc<'_>,
+        m: SharedMemory,
+    ) -> Result<Texture, Error> {
+        match &mut self.b {
+            Dev::Vk(d) => d.create_texture_in(desc, m),
+            #[cfg(windows)]
+            Dev::Dx(d) => d.create_texture(desc),
+        }
     }
 
     /// Lend the layer a Vulkan image its owner keeps (see [`Lent`]).
