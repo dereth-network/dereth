@@ -452,6 +452,7 @@ fn formula_supplies_use_the_creating_account_without_a_logged_in_player() {
             WeenieType::Creature,
         );
         assert_eq!(result, CreateResult::Success);
+        let p = p.expect("a player");
         let items = inventory(&p);
         assert_eq!(items.get(&625), Some(&2));
         assert_eq!(items.get(&626), Some(&3));

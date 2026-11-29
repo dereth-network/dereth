@@ -228,7 +228,7 @@ fn create(w: &mut World, info: &CharacterCreateInfo) -> CreatedPlayer {
         info.template_option,
         info.start_area
     );
-    player
+    player.expect("a player")
 }
 
 fn load_start(w: &mut World, area: usize) -> LandblockId {

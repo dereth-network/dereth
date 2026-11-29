@@ -103,10 +103,10 @@ pub fn body(
     };
     let (result, made) =
         player_factory::create(w, &info, weenie, guid, account.account_id, weenie_type);
-    if result != CreateResult::Success {
-        return Err(format!("character creation failed: {}", result.name()));
+    match (result, made) {
+        (CreateResult::Success, Some(made)) => Ok(made),
+        _ => Err(format!("character creation failed: {}", result.name())),
     }
-    Ok(made)
 }
 
 /// What `made` carries and wears, as they are stored.

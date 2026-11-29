@@ -48,10 +48,11 @@ fn values_writer(count: usize, line: impl Fn(usize) -> String, w: &mut Out) {
 }
 
 // ACE: SQLWriter.GetSQLString
-/// `'` + text with `'` doubled + `'`, or `None` (printed as nothing) for null. Backslashes are
-/// not escaped, so MySQL reads them as escapes.
+/// `'` + text with `\` doubled, then `'` doubled, + `'`, or `None` (printed as nothing) for null.
 fn sql_string(input: Option<&str>) -> String {
-    input.map_or_else(String::new, |s| format!("'{}'", s.replace('\'', "''")))
+    input.map_or_else(String::new, |s| {
+        format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
+    })
 }
 
 // ACE: SQLWriter.FixNullFields

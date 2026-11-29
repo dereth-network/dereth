@@ -692,8 +692,10 @@ fn handle_rent_paid(w: &mut World, player_house: &PlayerHouse) {
         cleared_inventory_status = "and cleared ";
     }
 
-    // ACE-BUG: `log.InfoFormat($"...{0}...")` interpolates the literal 0 before formatting, so the log line names "0" rather than the player (log text only).
-    log::info!("[HOUSE] HouseManager.HandleRentPaid(0): rent payment successfully collected {cleared_inventory_status}from SlumLord!");
+    log::info!(
+        "[HOUSE] HouseManager.HandleRentPaid({}): rent payment successfully collected {cleared_inventory_status}from SlumLord!",
+        player_house.player_name.clone().unwrap_or_default()
+    );
 
     // re-add item to queue
     add_rent_queue_house(w, player, player_house.house);

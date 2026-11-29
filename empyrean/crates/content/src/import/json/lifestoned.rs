@@ -219,11 +219,12 @@ pub fn try_convert_with(input: &LsdWeenie, correct_for_enum_shift: bool) -> R<We
         for value in each(stats, "didStats") {
             let value = value?;
             if !correct_for_enum_shift {
-                // Every row is kept, duplicates too.
-                result.did.push(Prop {
-                    r#type: value.key as u16,
-                    value: value.value,
-                });
+                if !result.did.iter().any(|x| x.r#type == value.key as u16) {
+                    result.did.push(Prop {
+                        r#type: value.key as u16,
+                        value: value.value,
+                    });
+                }
             } else {
                 let mut val_corrected = value.value;
 
@@ -294,7 +295,7 @@ pub fn try_convert_with(input: &LsdWeenie, correct_for_enum_shift: bool) -> R<We
             if !result.float.iter().any(|x| x.r#type == value.key as u16) {
                 result.float.push(Prop {
                     r#type: value.key as u16,
-                    value: f64::from(value.value),
+                    value: value.value,
                 });
             }
         }
@@ -405,7 +406,7 @@ pub fn try_convert_with(input: &LsdWeenie, correct_for_enum_shift: bool) -> R<We
                     pp: s.xp_invested.unwrap_or(0),
                     init_level: s.ranks.unwrap_or(0),
                     resistance_at_last_check: s.resistance_of_last_check.unwrap_or(0),
-                    last_used_time: s.last_used.map_or(0.0, f64::from),
+                    last_used_time: s.last_used.unwrap_or(0.0),
                 });
             }
         }
@@ -474,14 +475,14 @@ fn convert_action(
         max: action.max.map(|v| v as i32),
         min_64: action.minimum64,
         max_64: action.maximum64,
-        min_dbl: action.f_min.map(f64::from),
-        max_dbl: action.f_max.map(f64::from),
+        min_dbl: action.f_min,
+        max_dbl: action.f_max,
         stat: action.stat.map(|v| v as i32),
         display: action.display(),
         amount: action.amount.map(|v| v as i32),
         amount_64: action.amount64,
         hero_xp_64: action.hero_xp64.map(|v| v as i64),
-        percent: action.percent.map(f64::from),
+        percent: action.percent,
         spell_id: action.spell_id.map(|v| v as i32),
         wealth_rating: action.wealth_rating.map(|v| v as i32),
         treasure_class: action.treasure_class.map(|v| v as i32),

@@ -37,8 +37,8 @@ const MAX_HEALTH: u16 = 1;
 const MAX_STAMINA: u16 = 3;
 const MAX_MANA: u16 = 5;
 
-/// `input.WeeniePropertiesAttribute.FirstOrDefault(a => a.Type == type)`, then a member of it:
-/// `None` where ACE dereferences a null (`NullReferenceException`, caught by `TryConvert`).
+/// The weenie's attribute of `type` as a Lifestoned attribute, `None` when it has none.
+// ACE: LifestonedConverter.ToAttribute
 fn attribute(input: &Weenie, r#type: u16) -> Option<Attribute> {
     let a: &WeeniePropertiesAttribute = input
         .weenie_properties_attribute
@@ -51,6 +51,8 @@ fn attribute(input: &Weenie, r#type: u16) -> Option<Attribute> {
     })
 }
 
+/// The weenie's vital of `type` as a Lifestoned vital, `None` when it has none.
+// ACE: LifestonedConverter.ToVital
 fn vital(input: &Weenie, r#type: u16) -> Option<Vital> {
     let a: &WeeniePropertiesAttribute2nd = input
         .weenie_properties_attribute_2nd
@@ -78,10 +80,6 @@ fn frame(x: f32, y: f32, z: f32, w: f32, qx: f32, qy: f32, qz: f32) -> Frame {
 
 /// Converts ACE weenie to LSD weenie. `now` stands in for `DateTime.UtcNow` (the changelog entry's
 /// `Created`). `None` where ACE returns `false`: a class id of 0.
-///
-/// Not ACE's (a fix): a weenie with some but not all primary attributes
-/// (or vitals) is exported with the ones it has (the missing ones left out, as the import expects);
-/// ACE's lookup of a missing one threw, so such a weenie could not be exported.
 // ACE: LifestonedConverter.TryConvert(Weenie, out LSDWeenie, bool)
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -130,21 +128,22 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
 
     // WeeniePropertiesAnimPart
 
-    if !input.weenie_properties_attribute.is_empty() {
-        let attributes = result.attributes.get_or_insert_with(AttributeSet::default);
-        attributes.strength = attribute(input, STRENGTH);
-        attributes.endurance = attribute(input, ENDURANCE);
-        attributes.quickness = attribute(input, QUICKNESS);
-        attributes.coordination = attribute(input, COORDINATION);
-        attributes.focus = attribute(input, FOCUS);
-        attributes.self_ = attribute(input, SELF);
-    }
+    if !input.weenie_properties_attribute.is_empty()
+        || !input.weenie_properties_attribute_2nd.is_empty()
+    {
+        // Absent entries stay null so that import, which skips nulls, recreates exactly the rows exported.
+        result.attributes = Some(AttributeSet {
+            strength: attribute(input, STRENGTH),
+            endurance: attribute(input, ENDURANCE),
+            quickness: attribute(input, QUICKNESS),
+            coordination: attribute(input, COORDINATION),
+            focus: attribute(input, FOCUS),
+            self_: attribute(input, SELF),
 
-    if !input.weenie_properties_attribute_2nd.is_empty() {
-        let attributes = result.attributes.get_or_insert_with(AttributeSet::default);
-        attributes.health = vital(input, MAX_HEALTH);
-        attributes.stamina = vital(input, MAX_STAMINA);
-        attributes.mana = vital(input, MAX_MANA);
+            health: vital(input, MAX_HEALTH),
+            stamina: vital(input, MAX_STAMINA),
+            mana: vital(input, MAX_MANA),
+        });
     }
 
     if !input.weenie_properties_body_part.is_empty() {
@@ -261,8 +260,8 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
                     delay: Some(action.delay),
                     emote_action_type: action.r#type,
                     extent: Some(action.extent),
-                    f_max: action.max_dbl.map(CsCast::cs_cast),
-                    f_min: action.min_dbl.map(CsCast::cs_cast),
+                    f_max: action.max_dbl,
+                    f_min: action.min_dbl,
                     hero_xp64: action.hero_xp_64.map(CsCast::cs_cast),
                     max: action.max.map(CsCast::cs_cast),
                     min: action.min.map(CsCast::cs_cast),
@@ -270,7 +269,7 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
                     minimum64: action.min_64,
                     message: action.message.clone(),
                     motion: action.motion,
-                    percent: action.percent.map(CsCast::cs_cast),
+                    percent: action.percent,
                     p_script: action.p_script.map(CsCast::cs_cast),
                     sound: action.sound.map(CsCast::cs_cast),
                     spell_id: action.spell_id.map(CsCast::cs_cast),
@@ -308,7 +307,7 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
                     ea.frame = Some(f);
                 }
 
-                if action.destination_type.is_some() {
+                if action.weenie_class_id.is_some() || action.destination_type.is_some() {
                     ea.item = Some(CreateItem {
                         destination: action.destination_type.map(CsCast::cs_cast),
                         palette: action.palette.map(CsCast::cs_cast),
@@ -351,7 +350,7 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
             if !stats.iter().any(|x: &FloatStat| x.key == key) {
                 stats.push(FloatStat {
                     key,
-                    value: value.value.cs_cast(),
+                    value: value.value,
                 });
             }
         }
@@ -476,7 +475,7 @@ pub fn try_convert(input: &Weenie, now: DotNetDateTime) -> Option<LsdWeenie> {
                         xp_invested: Some(value.pp),
                         ranks: Some(value.init_level),
                         resistance_of_last_check: Some(value.resistance_at_last_check),
-                        last_used: Some(value.last_used_time.cs_cast()),
+                        last_used: Some(value.last_used_time),
                     }),
                 });
             }

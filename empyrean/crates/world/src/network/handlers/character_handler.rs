@@ -343,7 +343,7 @@ fn character_create_ex(
     }
 
     let account_id = w.sessions.get(session).map_or(0, |s| s.account_id);
-    let (result, mut player) = player_factory::create(
+    let (result, player) = player_factory::create(
         w,
         &character_create_info,
         weenie,
@@ -352,7 +352,7 @@ fn character_create_ex(
         weenie_type,
     );
 
-    if result != CreateResult::Success {
+    let (CreateResult::Success, Some(mut player)) = (result, player) else {
         if result == CreateResult::ClientServerSkillsMismatch {
             // DIVERGE: ACE's boot reason names ACE's client site; ours names https://dereth.network (brand).
             let boot = crate::network::game_messages::messages::game_message_boot_account::game_message_boot_account(Some(
@@ -377,7 +377,7 @@ fn character_create_ex(
             "",
         );
         return Ok(());
-    }
+    };
 
     let char_name = name.clone();
     // DIVERGE: V526, counted until it is saved or refused.

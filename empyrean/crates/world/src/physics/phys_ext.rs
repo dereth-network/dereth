@@ -1599,6 +1599,13 @@ fn enter_cell_server(w: &mut World, h: PhysHandle, new_cell: CellId) {
     // created 16,888 such). The known players come first (ACE's order), then the rest of the
     // reach, then any player the body targets (the landblock view it feeds is kept level).
     for player in players_to_evaluate(w, h) {
+        // A known player whose world object is gone has logged out for good: drop the entry
+        // rather than test its visibility. A live player's world object stays, even mid-teleport.
+        if weenie_obj(w, player).world_object(w).is_none() {
+            object_maint::remove_stale_player(w, h, player);
+            continue;
+        }
+
         let added = handle_visible_obj(w, player, h);
 
         if added {

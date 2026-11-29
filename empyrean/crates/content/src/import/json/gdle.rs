@@ -65,7 +65,8 @@ pub(crate) fn convert_recipe(input: &models::Recipe) -> R<Recipe> {
     };
 
     let mut index: i8 = -1;
-    for value in some(&input.requirements, "Requirements")? {
+    // A missing Requirements list reads as an empty one.
+    for value in input.requirements.iter().flatten() {
         index = index.wrapping_add(1);
         let Some(value) = value else { continue };
         let l = &value.lists;
@@ -150,11 +151,11 @@ pub(crate) fn convert_recipe(input: &models::Recipe) -> R<Recipe> {
         }
     }
 
-    let mods = some(&input.mods, "Mods")?;
     for i in 0..8usize {
-        // Must be 8: input.Mods[i] throws past the end of the list.
-        let value = mods.get(i).ok_or("Mods has fewer than 8 entries")?;
-        let Some(value) = value else { continue };
+        // Must be 8; a missing Mods list, or a slot past the end of a shorter one, is skipped.
+        let Some(Some(value)) = input.mods.as_ref().and_then(|mods| mods.get(i)) else {
+            continue;
+        };
         let idx = i as i8;
         let mut recipe_mod = RecipeMod::default();
         let l = &value.lists;

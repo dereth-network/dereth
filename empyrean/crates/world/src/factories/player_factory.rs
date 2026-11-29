@@ -59,9 +59,7 @@ pub enum CreateResult {
     FailedToTrainSkill,
     FailedToSpecializeSkill,
     ClientServerSkillsMismatch,
-    /// Not ACE's: a template number outside the heritage's list (a fix, V243). The handler answers it
-    /// `Corrupt`, as every other failure but the skills mismatch.
-    InvalidTemplate,
+    InvalidCharacterCreateData,
     /// Required starter content is missing or cannot fit in the new inventory (V467).
     StarterProvisioningFailed,
 }
@@ -77,7 +75,7 @@ impl CreateResult {
             CreateResult::FailedToTrainSkill => "FailedToTrainSkill",
             CreateResult::FailedToSpecializeSkill => "FailedToSpecializeSkill",
             CreateResult::ClientServerSkillsMismatch => "ClientServerSkillsMismatch",
-            CreateResult::InvalidTemplate => "InvalidTemplate",
+            CreateResult::InvalidCharacterCreateData => "InvalidCharacterCreateData",
             CreateResult::StarterProvisioningFailed => "StarterProvisioningFailed",
         }
     }
@@ -208,12 +206,14 @@ pub(crate) fn create_new_world_object(w: &mut World, weenie: Arc<Weenie>) -> Opt
 }
 
 // ACE: PlayerFactory.Create
-/// Creates the character. `player` is always returned, as ACE's `out Player player` is assigned
-/// before the first check; the result says whether it is complete.
+/// Creates the character. `player` is `None` only for an unknown heritage, as ACE's `out Player
+/// player` is assigned after that check; the result says whether it is complete. A heritage,
+/// gender, appearance or clothing style, template or start area the dat files do not have is
+/// `InvalidCharacterCreateData`.
 ///
 /// # Panics
-/// Where ACE throws: an unknown heritage or gender, a style or colour index past its `CharGen`
-/// list, an unknown template or start area (the handler's catch-log-continue, no response).
+/// Where ACE still throws: a face strip without a texture change, an attribute the weenie lacks
+/// (the handler's catch-log-continue, no response).
 #[allow(clippy::too_many_lines, clippy::if_same_then_else)] // the two spell arms are ACE's
 pub fn create(
     w: &mut World,
@@ -222,14 +222,19 @@ pub fn create(
     guid: ObjectGuid,
     account_id: u32,
     weenie_type: WeenieType,
-) -> (CreateResult, CreatedPlayer) {
+) -> (CreateResult, Option<CreatedPlayer>) {
     let dats = Arc::clone(&w.dats);
     let char_gen = dats.portal_dat().char_gen();
     let heritage_key: u32 = character_create_info.heritage.0.cs_cast();
-    let heritage_group = char_gen
-        .heritage_groups
-        .get(&heritage_key)
-        .unwrap_or_else(|| throw(&AceThrow::KeyNotFound(heritage_key)));
+    let Some(heritage_group) = char_gen.heritage_groups.get(&heritage_key) else {
+        let result = invalid_character_create_data(
+            character_create_info,
+            account_id,
+            "heritage",
+            i64::from(heritage_key),
+        );
+        return (result, None);
+    };
 
     let class = if weenie_type == WeenieType::Admin {
         Class::Admin
@@ -280,10 +285,15 @@ pub fn create(
 
     // pull character data from the dat file
     let gender_key = character_create_info.gender;
-    let sex = heritage_group
-        .sexes
-        .get(&gender_key)
-        .unwrap_or_else(|| throw(&AceThrow::KeyNotFound(gender_key)));
+    let Some(sex) = heritage_group.sexes.get(&gender_key) else {
+        let result = invalid_character_create_data(
+            character_create_info,
+            account_id,
+            "gender",
+            i64::from(gender_key),
+        );
+        return (result, Some(p));
+    };
     let appearance = &character_create_info.appearance;
 
     // DIVERGE: the character-generation table from before Throne of Destiny names no motion,
@@ -315,6 +325,23 @@ pub fn create(
         let scale = sex.scale as f32 / 100.0_f32;
         p.player
             .set_property(PropertyFloat::DefaultScale, f64::from(scale)); // Scale is stored as a percentage
+    }
+
+    // The appearance values below come from the client and are used as indexes into the dat lists
+    let invalid = |field: &str, value: u32| {
+        invalid_character_create_data(character_create_info, account_id, field, i64::from(value))
+    };
+    for (field, value, count) in [
+        ("hair style", appearance.hair_style, sex.hair_styles.len()),
+        ("eyes", appearance.eyes, sex.eye_strips.len()),
+        ("nose", appearance.nose, sex.nose_strips.len()),
+        ("mouth", appearance.mouth, sex.mouth_strips.len()),
+        ("hair color", appearance.hair_color, sex.hair_colors.len()),
+        ("eye color", appearance.eye_color, sex.eye_colors.len()),
+    ] {
+        if !below(value, count) {
+            return (invalid(field, value), Some(p));
+        }
     }
 
     // Get the hair first, because we need to know if you're bald, and that's the name of that tune!
@@ -407,6 +434,29 @@ pub fn create(
     if !p.is_olthoi_player() {
         if p.player.get_property(PropertyInt::HeritageGroup) != Some(HeritageGroup::Gearknight.0) {
             // Gear Knights do not get clothing (pcap verified)
+            // Validate every clothing style before any clothing is created
+            if appearance.headgear_style < u32::MAX
+                && !below(appearance.headgear_style, sex.headgear.len())
+            {
+                return (
+                    invalid("headgear style", appearance.headgear_style),
+                    Some(p),
+                );
+            }
+            for (field, value, count) in [
+                ("shirt style", appearance.shirt_style, sex.shirts.len()),
+                ("pants style", appearance.pants_style, sex.pants.len()),
+                (
+                    "footwear style",
+                    appearance.footwear_style,
+                    sex.footwear.len(),
+                ),
+            ] {
+                if !below(value, count) {
+                    return (invalid(field, value), Some(p));
+                }
+            }
+
             if appearance.headgear_style < u32::MAX {
                 // No headgear is max UINT
                 let hat_weenie = or_throw(sex.get_headgear_weenie(appearance.headgear_style));
@@ -477,13 +527,20 @@ pub fn create(
             }
         }
 
-        // **Not ACE's (a fix, V243):** ACE indexed the template list with no range check, so
-        // a number outside it (the client's template starts at -1) threw, and the client was
-        // answered with silence until its 110-second timeout. It is now answered `Corrupt`.
-        let template_index: u32 = character_create_info.template_option.cs_cast();
-        if usize::try_from(template_index).map_or(true, |i| i >= heritage_group.templates.len()) {
-            return (CreateResult::InvalidTemplate, p);
+        let template_option = character_create_info.template_option;
+        if template_option < 0
+            || usize::try_from(template_option)
+                .map_or(true, |i| i >= heritage_group.templates.len())
+        {
+            let result = invalid_character_create_data(
+                character_create_info,
+                account_id,
+                "template",
+                i64::from(template_option),
+            );
+            return (result, Some(p));
         }
+        let template_index: u32 = template_option.cs_cast();
         let template = index(&heritage_group.templates, template_index);
         let template_name = template.name.clone();
         p.player
@@ -499,7 +556,7 @@ pub fn create(
             validate_attribute_credits(character_create_info, heritage_group.attribute_credits);
 
         if result != CreateResult::Success {
-            return (result, p);
+            return (result, Some(p));
         }
 
         for (attribute, value) in [
@@ -560,7 +617,7 @@ pub fn create(
         );
 
         if character_create_info.skill_advancement_classes.len() != 55 {
-            return (CreateResult::ClientServerSkillsMismatch, p);
+            return (CreateResult::ClientServerSkillsMismatch, Some(p));
         }
 
         let skill_table = dats.portal_dat().skill_table();
@@ -597,7 +654,7 @@ pub fn create(
                 && !empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
                     .contains(&Skill(i_u32.cs_cast()))
             {
-                return (CreateResult::InvalidSkillRequested, p);
+                return (CreateResult::InvalidSkillRequested, Some(p));
             }
             if sac != SkillAdvancementClass::Inactive {
                 // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Entity/Enum/Skill.cs
@@ -610,7 +667,7 @@ pub fn create(
                     && (w.era.creation_skills.is_some_and(|s| !s.contains(&i_u32))
                         || !w.era.features.has_skill(i_u32))
                 {
-                    return (CreateResult::InvalidSkillRequested, p);
+                    return (CreateResult::InvalidSkillRequested, Some(p));
                 }
                 let (trained, specialized) =
                     dereth_rules::chargen::skill_costs(char_gen, skill_table, heritage_key, i_u32);
@@ -620,10 +677,10 @@ pub fn create(
                         character_create_info.name.as_deref().unwrap_or(""),
                         i
                     );
-                    return (CreateResult::InvalidSkillRequested, p);
+                    return (CreateResult::InvalidSkillRequested, Some(p));
                 }
                 if trained < 0 || specialized < 0 {
-                    return (CreateResult::InvalidSkillRequested, p);
+                    return (CreateResult::InvalidSkillRequested, Some(p));
                 }
             }
             levels.push(shared_class(sac));
@@ -631,7 +688,7 @@ pub fn create(
         if dereth_rules::chargen::skill_credits_used(char_gen, skill_table, heritage_key, &levels)
             > heritage_group.skill_credits.cs_cast()
         {
-            return (CreateResult::TooManySkillCreditsUsed, p);
+            return (CreateResult::TooManySkillCreditsUsed, Some(p));
         }
 
         for (i, &sac) in character_create_info
@@ -654,7 +711,7 @@ pub fn create(
                 if !with_player_in_world(w, &mut p, None, |w, player| {
                     player_skills::train_skill_with(w, player, skill_id, trained_cost, false)
                 }) {
-                    return (CreateResult::FailedToTrainSkill, p);
+                    return (CreateResult::FailedToTrainSkill, Some(p));
                 }
                 if !with_player_in_world(w, &mut p, None, |w, player| {
                     player_skills::specialize_skill_with(
@@ -665,13 +722,13 @@ pub fn create(
                         true,
                     )
                 }) {
-                    return (CreateResult::FailedToSpecializeSkill, p);
+                    return (CreateResult::FailedToSpecializeSkill, Some(p));
                 }
             } else if sac == SkillAdvancementClass::Trained {
                 if !with_player_in_world(w, &mut p, None, |w, player| {
                     player_skills::train_skill_with(w, player, skill_id, trained_cost, true)
                 }) {
-                    return (CreateResult::FailedToTrainSkill, p);
+                    return (CreateResult::FailedToTrainSkill, Some(p));
                 }
             } else if sac == SkillAdvancementClass::Untrained {
                 with_player_in_world(w, &mut p, None, |w, player| {
@@ -715,7 +772,7 @@ pub fn create(
         if w.era.starter_gear == empyrean_common::era::StarterGearSet::Launch {
             if let Err(reason) = launch_starters::grant(w, &mut p, account_id) {
                 log::error!("Launch starter provisioning failed: {reason}");
-                return (CreateResult::StarterProvisioningFailed, p);
+                return (CreateResult::StarterProvisioningFailed, Some(p));
             }
         }
 
@@ -814,6 +871,16 @@ pub fn create(
     // Index used to determine the starting location
     let start_area = character_create_info.start_area;
 
+    if !below(start_area, char_gen.starter_areas.len()) {
+        let result = invalid_character_create_data(
+            character_create_info,
+            account_id,
+            "start area",
+            i64::from(start_area),
+        );
+        return (result, Some(p));
+    }
+
     let starter_area = index(&char_gen.starter_areas, start_area);
 
     // DIVERGE: the era's rule (`World.era`) chooses the start position; end of retail is ACE's.
@@ -892,7 +959,7 @@ pub fn create(
 
     character_create_set_default_character_options(w, &mut p);
 
-    (CreateResult::Success, p)
+    (CreateResult::Success, Some(p))
 }
 
 /// The starter areas ACE's start knows by name: the four towns' Training Academies and the
@@ -1072,6 +1139,30 @@ fn grant_starter_items(
             }
         }
     }
+}
+
+/// `value < list.Count`, a client-supplied index against a dat list.
+fn below(value: u32, count: usize) -> bool {
+    usize::try_from(value).is_ok_and(|v| v < count)
+}
+
+/// Logs a client-supplied character creation value that does not exist in the dat files, and
+/// returns the result that rejects the creation.
+// ACE: PlayerFactory.InvalidCharacterCreateData
+fn invalid_character_create_data(
+    character_create_info: &CharacterCreateInfo,
+    account_id: u32,
+    field: &str,
+    value: i64,
+) -> CreateResult {
+    log::warn!(
+        "Character creation of {} for account {account_id} rejected: {field} {value} is not valid for heritage {}, gender {}",
+        character_create_info.name.as_deref().unwrap_or_default(),
+        character_create_info.heritage,
+        character_create_info.gender
+    );
+
+    CreateResult::InvalidCharacterCreateData
 }
 
 // ACE: PlayerFactory.GetClothingObject

@@ -88,23 +88,10 @@ fn without_author_account(text: &str) -> String {
         .join(nl)
 }
 
-/// Our recipe JSON as ACE wrote it before V364's fix: no `Message` on a
-/// string requirement, and a bool requirement's left null.
-fn without_string_and_bool_messages(
-    mut recipe: empyrean_content::export::json::RecipeCombined,
-) -> String {
-    for r in recipe
-        .recipe
-        .iter_mut()
-        .flat_map(|r| r.requirements.iter_mut())
-        .flatten()
-        .flatten()
-    {
-        for b in r.bool_requirements.iter_mut().flatten() {
-            b.message = None;
-        }
-    }
-    let text = serialize(&recipe).unwrap();
+/// Our recipe JSON as ACE writes it, without V364's fix: no `Message` on a string requirement.
+/// (ACE exports a bool requirement's `Message` too since 742fd662, as V364 did.)
+fn without_string_messages(recipe: &empyrean_content::export::json::RecipeCombined) -> String {
+    let text = serialize(recipe).unwrap();
     let nl = NEW_LINE;
     let mut out = Vec::new();
     let mut in_strings: Option<usize> = None;
@@ -124,7 +111,6 @@ fn without_string_and_bool_messages(
 #[test]
 fn weenies_export_as_ace_exports_them() {
     let set = load_named("content_export_json", "weenie");
-    let mut partial_sets = 0;
     let mut ok = 0;
     for case in &set.cases {
         let name = s(&case.input, "name");
@@ -147,37 +133,46 @@ fn weenies_export_as_ace_exports_them() {
                 same(name, &without_author_account(&text), json.as_str().unwrap());
                 ok += 1;
             }
-            None => {
-                // V364 (a fix): a weenie with some but not all attributes (or vitals) is
-                // exported with the ones it has; ACE failed on it
-                let partial = |n: usize, all: usize| n > 0 && n < all;
-                if partial(weenie.weenie_properties_attribute.len(), 6)
-                    || partial(weenie.weenie_properties_attribute_2nd.len(), 3)
-                {
-                    let (text, _) =
-                        ours.unwrap_or_else(|| panic!("{name}: a partial set is exported"));
-                    assert!(text.contains("\"attributes\""), "{name}");
-                    partial_sets += 1;
-                } else {
-                    assert!(
-                        ours.is_none(),
-                        "{name}: ACE fails ({}), we export it",
-                        case.output["error"]
-                    );
-                }
-            }
+            None => assert!(
+                ours.is_none(),
+                "{name}: ACE fails ({}), we export it",
+                case.output["error"]
+            ),
         }
     }
-    assert!(
-        partial_sets > 0,
-        "the vectors hold a weenie with a partial set"
-    );
     let expected = set
         .cases
         .iter()
         .filter(|case| case.output.get("json").is_some())
         .count();
     assert_eq!(ok, expected, "every successful recorded export is compared");
+}
+
+#[test]
+fn an_emote_item_with_a_class_id_and_no_destination_is_exported() {
+    let sql = "DELETE FROM `weenie` WHERE `class_Id` = 90299;\n\n\
+        INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)\n\
+        VALUES (90299, 'giver', 10, '2026-01-02 03:04:05');\n\n\
+        INSERT INTO `weenie_properties_emote` (`object_Id`, `category`, `probability`)\n\
+        VALUES (90299, 1, 1);\n\n\
+        SET @parent_id = LAST_INSERT_ID();\n\n\
+        INSERT INTO `weenie_properties_emote_action` (`emote_Id`, `order`, `type`, `delay`, `extent`, `weenie_Class_Id`, `stack_Size`)\n\
+        VALUES (@parent_id, 0, 3, 0, 1, 274, 2);\n";
+    let db = pack_with("emote_item", sql);
+    let weenie = db.get_weenie(90299).expect("the weenie");
+    let (_, lsd) = try_convert_ace_weenie_to_lsd_json(&weenie, now()).expect("exported");
+    let action = &lsd.emote_table.as_ref().unwrap()[0]
+        .emotes
+        .as_ref()
+        .unwrap()[0]
+        .actions
+        .as_ref()
+        .unwrap()[0];
+    let item = action.item.as_ref().expect("the item is exported");
+    assert_eq!(
+        (item.weenie_class_id, item.stack_size, item.destination),
+        (Some(274), Some(2), None)
+    );
 }
 
 #[test]
@@ -238,7 +233,7 @@ fn recipes_export_as_ace_exports_them() {
                 }
                 same(
                     name,
-                    &without_string_and_bool_messages(ours),
+                    &without_string_messages(&ours),
                     json.as_str().unwrap(),
                 );
             }

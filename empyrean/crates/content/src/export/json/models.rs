@@ -526,7 +526,7 @@ stat!(
 );
 stat!(
     /// ACE: FloatStat
-    FloatStat, f32
+    FloatStat, f64
 );
 stat!(
     /// ACE: Int64Stat
@@ -578,7 +578,7 @@ impl ToJson for SkillListing {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skill {
     pub level_from_pp: Option<u32>,
-    pub last_used: Option<f32>,
+    pub last_used: Option<f64>,
     pub ranks: Option<u32>,
     pub xp_invested: Option<u32>,
     pub resistance_of_last_check: Option<u32>,
@@ -679,12 +679,12 @@ pub struct EmoteAction {
     pub item: Option<CreateItem>,
     pub minimum64: Option<i64>,
     pub maximum64: Option<i64>,
-    pub percent: Option<f32>,
+    pub percent: Option<f64>,
     pub display_binder: Option<u8>,
     pub max: Option<u32>,
     pub min: Option<u32>,
-    pub f_max: Option<f32>,
-    pub f_min: Option<f32>,
+    pub f_max: Option<f64>,
+    pub f_min: Option<f64>,
     pub stat: Option<u32>,
     pub p_script: Option<u32>,
     pub sound: Option<u32>,

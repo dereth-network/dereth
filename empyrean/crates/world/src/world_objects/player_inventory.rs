@@ -2084,6 +2084,7 @@ fn do_handle_action_put_item_in_container(
             {
                 transient(w, this, "TryRemoveFromInventory failed!"); // Custom error message
                 save_failed(w, this, item.full(), WeenieError::None);
+                return false;
             }
         }
 

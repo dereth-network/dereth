@@ -256,12 +256,15 @@ impl SQLWriter {
     }
 
     /// If input is null, NULL will be returned (`None`). If input is not null, a string surrounded
-    /// in ' will be returned, and any ' found within the string will be replaced with ''.
+    /// in ' will be returned, with any \ doubled first and then any ' replaced with ''.
     // ACE: SQLWriter.GetSQLString
     #[must_use]
     pub fn get_sql_string(input: Option<&str>) -> Option<String> {
         let input = input?;
-        Some(format!("'{}'", input.replace('\'', "''")))
+        Some(format!(
+            "'{}'",
+            input.replace('\\', "\\\\").replace('\'', "''")
+        ))
     }
 
     /// This will find values that were not output to a values line, for example, if a property is

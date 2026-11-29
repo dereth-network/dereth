@@ -180,7 +180,7 @@ fn create_275_base(
     guid: ObjectGuid,
     account_id: u32,
 ) -> CreatedPlayer {
-    let (_, mut player) = player_factory::create(
+    let (result, player) = player_factory::create(
         w,
         character_create_info,
         weenie,
@@ -188,6 +188,16 @@ fn create_275_base(
         account_id,
         WeenieType::Creature,
     );
+
+    // The randomized heritage can make a template's clothing styles invalid. These inputs used to throw from inside Create, so keep failing loudly rather than continue with a partially built player.
+    if result == player_factory::CreateResult::InvalidCharacterCreateData {
+        panic!(
+            "InvalidOperationException: PlayerFactory.Create rejected the character create data for {} ({})",
+            character_create_info.name.as_deref().unwrap_or_default(),
+            character_create_info.heritage
+        );
+    }
+    let mut player = player.expect("ACE: player is null (NullReferenceException)");
 
     // Remove junk inventory
     // player.TryDequipObject(<"Leather Boots">, out var wo, out _); if (wo != null) player.TryRemoveFromInventory(wo.Guid);

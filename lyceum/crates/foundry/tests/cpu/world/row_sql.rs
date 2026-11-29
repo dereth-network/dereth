@@ -66,10 +66,13 @@ fn pair() -> (Schema, Vec<Item>) {
     (schema, items)
 }
 
-/// A text as SQL reads it back from the server's spelling, which doubles a quote and writes a
-/// backslash as it is (so SQL reads it, and what follows it, as an escape).
+/// A text as SQL reads it back from the server's spelling, which doubles a backslash and then a
+/// quote.
 fn as_server_spells(t: &str) -> String {
-    unquote(&format!("'{}'", t.replace('\'', "''")))
+    unquote(&format!(
+        "'{}'",
+        t.replace('\\', "\\\\").replace('\'', "''")
+    ))
 }
 
 /// A value as written, told apart only by what it is: a number (decimal or hexadecimal, a float

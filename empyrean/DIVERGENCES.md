@@ -1,6 +1,6 @@
 # Deliberate divergences from ACE
 
-Empyrean is a port of [ACE](https://github.com/ACEmulator/ACE) (at commit `aadedb3d`), and this is
+Empyrean is a port of [ACE](https://github.com/ACEmulator/ACE) (at commit `6287abb6`), and this is
 the list of places where it deliberately behaves differently. The code names a row by its number
 (`V336`). Each row has one of six kinds:
 
@@ -263,7 +263,7 @@ the evidence behind each row. Edit the register, not this file.
 | V240 | retail | An account-banned message always carries its reason, empty if none, so the ban dialog appears. | `empyrean-world::all::net::messages::account_banned_counts_seconds_from_the_tick_clock` |
 | V241 | retail | A string of 65,535 units or more is written in the client's long form. | `empyrean-world::all::net::messages::a_long_string_is_written_in_the_clients_long_form` |
 | V242 | fix | A taken character name is answered once, not twice. | `empyrean-world::all::players::chargen::a_taken_name_is_answered_name_in_use_once` (empyrean-world), the testkit chargen scenario |
-| V243 | fix | An out-of-range character template is answered as corrupt instead of leaving the client waiting. | `empyrean-world::all::players::chargen::an_out_of_range_template_is_answered_corrupt` |
+| V243 | fix | Retired: ACE has since fixed the same defect, so the code is a plain port again. | - |
 | V244 | retail | Enlightenment adds to skills and maximum health only when it is positive, as the client computes it. | `empyrean-world::all::players::stats::creature_and_player_stats_match_ace`, `empyrean-world::all::players::stats::enchanted_stats_match_ace` (negative cases expect the gated values), `empyrean-world::all::players::stats::player_stats_agree_with_dereth_client_model` |
 | V245 | retail | Luminance skill augmentations add only when positive, so a negative count cannot wrap a skill. | as V244 |
 | V246 | retail | The burden bonus from augmentations is capped at five, as the client computes it. | `empyrean-world::all::inventory::player_inventory::burden_arithmetic_matches_ace`, `empyrean-world::all::inventory::containers::encumbrance_capacity_above_five_augs_agrees_with_the_client` (no longer ignored) |

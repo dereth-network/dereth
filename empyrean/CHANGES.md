@@ -19,6 +19,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed New Dereth worlds not starting unless published.
 - Worlds play the systems retail had at their month, so Launch lacks the later ones.
 - Servers refuse to start when a world change would move saved houses, either way.
+- Fixed an item duplication through chests, and monsters losing track of players who log back in.
 
 ## 0.3.19 (2026-11-28)
 - New era: New Dereth, on AC2's land from Leafcull 1, 498 P.Y.

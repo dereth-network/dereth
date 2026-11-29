@@ -584,7 +584,7 @@ key_value_stat!(
 );
 key_value_stat!(
     /// ACE: FloatStat
-    FloatStat, f32, f32_
+    FloatStat, f64, f64_
 );
 key_value_stat!(
     /// ACE: Int64Stat
@@ -647,7 +647,7 @@ impl SkillListing {
 #[derive(Debug, Clone)]
 pub struct Skill {
     pub level_from_pp: Option<u32>,
-    pub last_used: Option<f32>,
+    pub last_used: Option<f64>,
     pub ranks: Option<u32>,
     pub xp_invested: Option<u32>,
     pub resistance_of_last_check: Option<u32>,
@@ -672,7 +672,7 @@ impl Skill {
         class(j, what, |t: &mut Self, k, v| {
             match k {
                 "level_from_pp" => t.level_from_pp = opt(v, k, u32_)?,
-                "last_used_time" => t.last_used = opt(v, k, f32_)?,
+                "last_used_time" => t.last_used = opt(v, k, f64_)?,
                 "init_level" => t.ranks = opt(v, k, u32_)?,
                 "pp" => t.xp_invested = opt(v, k, u32_)?,
                 "resistance_of_last_check" => t.resistance_of_last_check = opt(v, k, u32_)?,
@@ -763,12 +763,12 @@ pub struct EmoteAction {
     pub item: Option<CreateItem>,
     pub minimum64: Option<i64>,
     pub maximum64: Option<i64>,
-    pub percent: Option<f32>,
+    pub percent: Option<f64>,
     pub display_binder: Option<u8>,
     pub max: Option<u32>,
     pub min: Option<u32>,
-    pub f_max: Option<f32>,
-    pub f_min: Option<f32>,
+    pub f_max: Option<f64>,
+    pub f_min: Option<f64>,
     pub stat: Option<u32>,
     pub p_script: Option<u32>,
     pub sound: Option<u32>,
@@ -796,12 +796,12 @@ impl EmoteAction {
                 "cprof" => t.item = CreateItem::read(v, k)?,
                 "min64" => t.minimum64 = opt(v, k, i64_)?,
                 "max64" => t.maximum64 = opt(v, k, i64_)?,
-                "percent" => t.percent = opt(v, k, f32_)?,
+                "percent" => t.percent = opt(v, k, f64_)?,
                 "display" => t.display_binder = opt(v, k, u8_)?,
                 "max" => t.max = opt(v, k, u32_)?,
                 "min" => t.min = opt(v, k, u32_)?,
-                "fmax" => t.f_max = opt(v, k, f32_)?,
-                "fmin" => t.f_min = opt(v, k, f32_)?,
+                "fmax" => t.f_max = opt(v, k, f64_)?,
+                "fmin" => t.f_min = opt(v, k, f64_)?,
                 "stat" => t.stat = opt(v, k, u32_)?,
                 "pscript" => t.p_script = opt(v, k, u32_)?,
                 "sound" => t.sound = opt(v, k, u32_)?,

@@ -4099,3 +4099,83 @@ fn a_monster_with_a_measured_weapon_stretches_its_chase_by_the_weapons_factor() 
     assert!((f - 1.571).abs() < 1e-6, "{f}");
     assert_fills_band(&chase_draws(&h, 400), f);
 }
+
+/// The player's body leaves without the monster in its known objects, so its own destruction
+/// leaves the monster's entries naming the old body.
+fn leave_without_telling(h: &mut H) -> dereth_physics::PhysHandle {
+    use empyrean_world::physics::object_maint;
+    let m = phys_ext::physics_obj(&h.w, MONSTER).unwrap();
+    let old = phys_ext::physics_obj(&h.w, PLAYER).unwrap();
+    object_maint::remove_known_object(&mut h.w, old, m, false);
+    object_maint::remove_visible_object(&mut h.w, old, m, false);
+    phys_ext::destroy_object(&mut h.w, old);
+    h.w.objects.remove(PLAYER);
+    old
+}
+
+/// A player who logs out and back in under the same guid replaces the monster's entries for the
+/// old body (who knows the monster, whom it targets and retaliates against), so the monster's
+/// broadcasts reach the new session.
+#[test]
+fn a_monster_follows_a_player_who_logged_back_in_to_the_new_body() {
+    use empyrean_world::physics::object_maint;
+    let mut h = H::new();
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    h.player(100.0, 110.0);
+    h.monster(100.0, 100.0);
+    let m = phys_ext::physics_obj(&h.w, MONSTER).unwrap();
+    let first = phys_ext::physics_obj(&h.w, PLAYER).unwrap();
+    object_maint::add_retaliate_target(&mut h.w, m, first);
+    assert_eq!(object_maint::get_known_players_values(&h.w, m), vec![first]);
+    assert_eq!(
+        object_maint::get_visible_targets_values(&h.w, m),
+        vec![first]
+    );
+
+    let old = leave_without_telling(&mut h);
+    assert_eq!(
+        object_maint::get_known_players_values(&h.w, m),
+        vec![old],
+        "the stale entry outlives the body"
+    );
+
+    h.player(100.0, 110.0);
+    let new = phys_ext::physics_obj(&h.w, PLAYER).unwrap();
+    assert_ne!(new, old);
+    object_maint::add_retaliate_target(&mut h.w, m, new);
+    assert_eq!(object_maint::get_known_players_values(&h.w, m), vec![new]);
+    assert_eq!(object_maint::get_visible_targets_values(&h.w, m), vec![new]);
+    assert_eq!(
+        object_maint::get_retaliate_targets_values(&h.w, m),
+        vec![new]
+    );
+}
+
+/// A monster that changes cell drops a known player whose world object is gone for good, from
+/// every table it keeps about players.
+#[test]
+fn a_monster_changing_cell_forgets_a_player_who_is_gone() {
+    use empyrean_world::physics::object_maint;
+    let mut h = H::new();
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    h.player(100.0, 110.0);
+    h.monster(100.0, 100.0);
+    let m = phys_ext::physics_obj(&h.w, MONSTER).unwrap();
+    let first = phys_ext::physics_obj(&h.w, PLAYER).unwrap();
+    object_maint::add_retaliate_target(&mut h.w, m, first);
+    let old = leave_without_telling(&mut h);
+    assert_eq!(object_maint::get_known_players_values(&h.w, m), vec![old]);
+
+    let to = Position::from_components(LB | 0x0001, 130.0, 100.0, 20.0, 0.0, 0.0, 0.0, 1.0, false);
+    let cell = phys_ext::cur_cell(&h.w, m);
+    assert!(phys_ext::set_position(
+        &mut h.w,
+        m,
+        &phys_ext::to_physics_position(&to)
+    ));
+    assert_ne!(phys_ext::cur_cell(&h.w, m), cell, "another cell");
+
+    assert!(object_maint::get_known_players_values(&h.w, m).is_empty());
+    assert!(object_maint::get_visible_targets_values(&h.w, m).is_empty());
+    assert!(object_maint::get_retaliate_targets_values(&h.w, m).is_empty());
+}

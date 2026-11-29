@@ -69,6 +69,11 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
 
     let num_tab1_spells = message.read_u32()?;
     if num_tab1_spells > 0 {
+        // each spell id is 4 bytes; a count larger than the remaining payload is malformed
+        if usize::try_from(num_tab1_spells).map_or(true, |n| n > message.remaining() / 4) {
+            return Ok(());
+        }
+
         for _ in 0..num_tab1_spells {
             message.read_u32()?; // SpellID
         }

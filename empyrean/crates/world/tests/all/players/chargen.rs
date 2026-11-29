@@ -1316,14 +1316,15 @@ fn info_of(m: &CharacterSendCharGenResult) -> CharacterCreateInfo {
 fn create(w: &mut World, m: &CharacterSendCharGenResult) -> (CreateResult, CreatedPlayer) {
     let weenie = w.content.get_cached_weenie_by_class_name("human").unwrap();
     let guid = guid_manager::new_player_guid(w);
-    player_factory::create(
+    let (result, p) = player_factory::create(
         w,
         &info_of(m),
         weenie,
         guid,
         ACCOUNT_ID,
         WeenieType::Creature,
-    )
+    );
+    (result, p.expect("a player: the heritage is known"))
 }
 
 /// A property dictionary as a sorted map, for comparison.
@@ -1452,7 +1453,7 @@ fn a_body_style_hair_sets_the_hairstyle_and_the_alternate_setup() {
 }
 
 #[test]
-fn no_headgear_is_max_uint_and_an_unknown_start_area_throws() {
+fn no_headgear_is_max_uint_and_an_unknown_start_area_is_answered_corrupt() {
     let mut w = world();
     let mut m = request("Aldric", 1, ABILITIES, standard_sacs());
     m.result.headgear_style = -1;
@@ -1463,16 +1464,57 @@ fn no_headgear_is_max_uint_and_an_unknown_start_area_throws() {
         .any(|o| o.biota.weenie_class_id == HAT));
     assert_eq!(p.equipped_objects.len(), 3);
 
-    // StarterAreas[5]: ArgumentOutOfRangeException, which the handler's catch logs.
+    // StarterAreas[5] does not exist: rejected, answered Corrupt, nothing saved.
     let mut w = world();
     let mut m = request("Aldric", 1, ABILITIES, standard_sacs());
     m.result.start_area = 5;
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| create(&mut w, &m)));
-    assert!(r.is_err());
-    // Through the handler: no create response, nothing saved.
-    let sent = send(&mut w, &m);
-    assert!(sent.codes().is_empty());
+    let (result, _) = create(&mut w, &m);
+    assert_eq!(result, CreateResult::InvalidCharacterCreateData);
+    let mut w = world();
+    assert_eq!(send(&mut w, &m).codes(), [Cgvr::Corrupt]);
     assert!(characters(&w).is_empty());
+}
+
+/// A heritage, gender, face, hair, eye or clothing choice the character-generation table does not
+/// have is rejected before anything is made, answered `Corrupt`, and nothing is saved.
+#[test]
+fn a_creation_choice_the_tables_do_not_have_is_answered_corrupt() {
+    type Set = fn(&mut CharacterSendCharGenResult);
+    let cases: [(&str, Set); 13] = [
+        ("heritage", |m| m.result.heritage_group = 99),
+        ("gender", |m| m.result.gender = 7),
+        ("eyes", |m| m.result.eyes_strip = 99),
+        ("nose", |m| m.result.nose_strip = 99),
+        ("mouth", |m| m.result.mouth_strip = 99),
+        ("hair color", |m| m.result.hair_color = 99),
+        ("eye color", |m| m.result.eye_color = 99),
+        ("hair style", |m| m.result.hair_style = 99),
+        ("headgear", |m| m.result.headgear_style = 99),
+        ("shirt", |m| m.result.shirt_style = 99),
+        ("trousers", |m| m.result.trousers_style = 99),
+        ("footwear", |m| m.result.footwear_style = 99),
+        ("start area", |m| m.result.start_area = 99),
+    ];
+    for (what, set) in cases {
+        let mut m = request("Aldric", 1, ABILITIES, standard_sacs());
+        set(&mut m);
+        let mut w = world();
+        let weenie = w.content.get_cached_weenie_by_class_name("human").unwrap();
+        let guid = guid_manager::new_player_guid(&mut w);
+        let (result, player) = player_factory::create(
+            &mut w,
+            &info_of(&m),
+            weenie,
+            guid,
+            ACCOUNT_ID,
+            WeenieType::Creature,
+        );
+        assert_eq!(result, CreateResult::InvalidCharacterCreateData, "{what}");
+        assert_eq!(player.is_none(), what == "heritage", "{what}");
+        let mut w = world();
+        assert_eq!(send(&mut w, &m).codes(), [Cgvr::Corrupt], "{what}");
+        assert!(characters(&w).is_empty(), "{what}");
+    }
 }
 
 #[test]
@@ -2302,6 +2344,7 @@ mod real_content {
                 WeenieType::Creature,
             );
             assert_eq!(result, CreateResult::Success, "heritage {heritage}");
+            let p = p.expect("a player");
 
             let loc = p
                 .player
@@ -2368,6 +2411,7 @@ mod real_content {
                 WeenieType::Creature,
             );
             assert_eq!(result, CreateResult::Success, "{}", area.name);
+            let p = p.expect("a player");
             let loc = p.player.get_position(PositionType::Location).unwrap();
             let cell = loc.landblock_id().raw();
             assert!(cell_is_valid(&w, cell), "{}: {cell:08X}", area.name);
@@ -2578,9 +2622,8 @@ mod real_content {
     }
 }
 
-/// V243: a template number outside the heritage's list is answered
-/// `Corrupt` at once and nothing is saved. ACE's unchecked index threw, and the client heard
-/// nothing until its 110-second timeout.
+/// V243 (converged with ACE): a template number outside the heritage's list is answered `Corrupt`
+/// at once and nothing is saved.
 #[test]
 fn an_out_of_range_template_is_answered_corrupt() {
     for template in [-1i32, 99] {

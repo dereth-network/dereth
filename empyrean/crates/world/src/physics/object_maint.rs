@@ -881,12 +881,16 @@ fn add_known_player(w: &mut World, this: PhysHandle, obj: PhysHandle) -> bool {
     let Some(m) = om_mut(w, this) else {
         return false;
     };
-    // TryAdd for existing keys still modifies collection?
-    if m.known_players.contains_key(&id) {
-        return false;
+    if let Some(&existing) = m.known_players.get(&id) {
+        if existing == obj {
+            return false;
+        }
+
+        // Same guid, different body: the player logged out and back in, and the old entry was never removed.
+        // Replace it, otherwise this object keeps broadcasting to the old body instead of the current session.
     }
 
-    m.known_players.try_add(id, obj);
+    m.known_players.insert(id, obj);
     true
 }
 
@@ -1041,8 +1045,13 @@ fn add_visible_target(
         return false;
     };
     // TryAdd for existing keys still modifies collection?
-    if m.visible_targets.contains_key(&obj_id) {
-        return false;
+    if let Some(&existing_target) = m.visible_targets.get(&obj_id) {
+        if existing_target == obj {
+            return false;
+        }
+
+        // Same guid, different body: replace the stale entry (see add_known_player)
+        m.visible_targets.remove(&obj_id);
     }
 
     m.visible_targets.add(obj_id, obj);
@@ -1117,18 +1126,52 @@ pub fn get_visible_objects_dist(
 pub fn add_retaliate_target(w: &mut World, this: PhysHandle, obj: PhysHandle) {
     let id = oid(w, obj);
     let Some(m) = om_mut(w, this) else { return };
-    if m.retaliate_targets.contains_key(&id) {
-        return;
+    if let Some(&existing_retaliate) = m.retaliate_targets.get(&id) {
+        if existing_retaliate == obj {
+            return;
+        }
+
+        // Same guid, different body: replace the stale entry (see add_known_player)
+        m.retaliate_targets.remove(&id);
     }
     m.retaliate_targets.add(id, obj);
 
     // we're going to add retaliate targets to the list of visible targets as well,
     // so that we don't have to traverse both VisibleTargets and RetaliateTargets
     // in all of the logic based on VisibleTargets
-    if m.visible_targets.contains_key(&id) {
-        return;
+    if let Some(&existing_target) = m.visible_targets.get(&id) {
+        if existing_target == obj {
+            return;
+        }
+
+        m.visible_targets.remove(&id);
     }
     m.visible_targets.add(id, obj);
+}
+
+/// Removes a player that no longer exists from the tables a non-player object keeps about
+/// players. A monster can add a player to its known players and visible targets without the
+/// player adding the monster to its known objects, and a player's destruction only cleans up the
+/// objects it knows, so such entries can outlive the player. Entries are only removed if they
+/// still refer to this exact body, so a player who has since logged back in under the same guid is
+/// kept. The body is gone, so its guid is the key of the entries that still name it.
+// ACE: ObjectMaint.RemoveStalePlayer
+pub fn remove_stale_player(w: &mut World, this: PhysHandle, obj: PhysHandle) {
+    fn remove(table: &mut DotNetDict<u32, PhysHandle>, obj: PhysHandle) {
+        let ids: Vec<u32> = table
+            .iter()
+            .filter(|(_, &v)| v == obj)
+            .map(|(&k, _)| k)
+            .collect();
+        for id in ids {
+            table.remove(&id);
+        }
+    }
+
+    let Some(m) = om_mut(w, this) else { return };
+    remove(&mut m.known_players, obj);
+    remove(&mut m.visible_targets, obj);
+    remove(&mut m.retaliate_targets, obj);
 }
 
 /// Called when a monster goes back to sleep.

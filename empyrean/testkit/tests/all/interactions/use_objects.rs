@@ -911,3 +911,70 @@ fn a_vendor_is_used_through_use_item() {
 pub(crate) use crate::support::messages::{first, is_age_update, kinds, Got};
 
 pub(crate) use empyrean_testkit::EmptyShard;
+
+/// A gem taken from an open chest that leaves the chest for another container before the pickup
+/// ends: the move is refused when the pickup ends, and the gem is not also put in the player's
+/// pack (it would otherwise be in two containers at once).
+#[test]
+fn a_gem_gone_from_the_chest_before_the_pickup_ends_is_not_also_taken() {
+    let mut ts = server();
+    let (alpha, _) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let chest = on_ground(&mut ts, CHEST, at(21.0, 20.0));
+    let other = on_ground(&mut ts, CHEST, at(30.0, 20.0));
+    let gem = inside(&mut ts, chest, GEM);
+    ts.advance(0.5);
+    ts.send_game_action(
+        alpha,
+        &InventoryUseEvent {
+            object: ObjectId(chest.full()),
+        },
+    );
+    ts.advance(0.5);
+    assert!(obj(&ts, chest).is_open(), "the chest is open");
+
+    // Alpha steps back, then takes the gem: the pickup walks to the chest first.
+    walk_to(&mut ts, ALPHA, at(25.0, 20.0));
+    ts.advance(0.1);
+    assert!(obj(&ts, chest).is_open(), "still open");
+    ts.send_game_action(
+        alpha,
+        &InventoryPutItemInContainer {
+            item: ObjectId(gem.full()),
+            container: ObjectId(ALPHA),
+            slot: 0,
+        },
+    );
+    ts.advance(0.2);
+    assert_eq!(
+        container::get_inventory_item(&ts.world, chest, gem),
+        Some(gem),
+        "the pickup has not ended yet"
+    );
+    // Meanwhile the gem leaves the chest; then Alpha arrives.
+    assert!(container::try_remove_from_inventory(
+        &mut ts.world,
+        chest,
+        gem,
+        false
+    ));
+    assert!(container::try_add_to_inventory(
+        &mut ts.world,
+        other,
+        gem,
+        0,
+        false,
+        true
+    ));
+    walk_to(&mut ts, ALPHA, at(21.5, 20.0));
+    ts.advance(3.0);
+
+    assert_eq!(
+        container::get_inventory_item(&ts.world, ObjectGuid::new(ALPHA), gem),
+        None,
+        "not also in the player's pack"
+    );
+    assert_eq!(
+        container::get_inventory_item(&ts.world, other, gem),
+        Some(gem)
+    );
+}

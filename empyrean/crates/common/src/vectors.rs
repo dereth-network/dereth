@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 /// The ACE commit every vector file must name (the commit this port follows).
-pub const ACE_COMMIT: &str = "aadedb3d6092e1952366f125b85fabc5d73c19e5";
+pub const ACE_COMMIT: &str = "6287abb60e04e1672868d93ea521f806df1551d9";
 
 /// The harness command prefix every file's `generator` starts with.
 pub const GENERATOR_PREFIX: &str = "ace-vectors ";

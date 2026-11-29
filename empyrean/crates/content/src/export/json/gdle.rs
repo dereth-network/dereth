@@ -160,6 +160,16 @@ pub fn get_index(r#mod: &RecipeMod) -> i32 {
     -1
 }
 
+/// The first empty GDLE mod slot for a mod with no typed rows: 0-3 act on success, 4-7 on failure.
+// ACE: GDLEConverter.GetFreeModSlot
+fn get_free_mod_slot(mods: &[Option<models::Mod>], executes_on_success: bool) -> i32 {
+    let first: u8 = if executes_on_success { 0 } else { 4 };
+
+    (first..first + 4)
+        .find(|&idx| mods[usize::from(idx)].is_none())
+        .map_or(-1, i32::from)
+}
+
 /// Converts ACE recipe + cookbooks (as `GetCookbooksByRecipeId` returns them) to GDLE recipe +
 /// precursors. `None` where ACE returns `false`: no cookbooks, a first cookbook without its recipe,
 /// or a recipe that does not convert.
@@ -204,7 +214,8 @@ fn slot<T: Default>(list: &mut [Option<T>], index: i32) -> Option<&mut T> {
 }
 
 /// Converts an ACE recipe to GDLE recipe. `None` where ACE's `try` catches: a requirement index
-/// outside 0..3 or a mod index outside 0..8 (other than -1, which ACE skips with a console line).
+/// outside 0..3 or a mod index outside 0..8 (a mod with no typed rows takes the first free slot of
+/// its half, and is skipped with a console line when there is none).
 // ACE: GDLEConverter.TryConvert(Recipe, out Models.Recipe)
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -334,9 +345,15 @@ pub fn try_convert_recipe(input: &Recipe) -> Option<models::Recipe> {
     // modifications
     let mut mods: Vec<Option<models::Mod>> = vec![None, None, None, None, None, None, None, None];
 
-    for recipe_mod in &input.recipe_mod {
+    // Mods with typed rows carry their slot; place them first so untyped mods only take free slots.
+    let mut ordered: Vec<&RecipeMod> = input.recipe_mod.iter().collect();
+    ordered.sort_by_key(|m| get_index(m) == -1); // OrderBy: stable
+    for recipe_mod in ordered {
         // should index be on RecipeMod, or RecipeModType?
-        let idx = get_index(recipe_mod);
+        let mut idx = get_index(recipe_mod);
+        if idx == -1 {
+            idx = get_free_mod_slot(&mods, recipe_mod.executes_on_success);
+        }
         if idx == -1 {
             empyrean_common::console_write_line!("Couldn't find recipe mod idx");
             continue;

@@ -230,6 +230,45 @@ mod requests {
         assert_eq!(character(&h.w), (2, 0x10));
     }
 
+    /// `GameActionSetCharacterOptions` (0x01A1): a spell-bar count larger than the rest of the
+    /// message could hold stops the read quietly after the first options word, rather than failing
+    /// the handler on the first spell it cannot read.
+    #[test]
+    fn a_spell_bar_count_past_the_end_of_the_message_stops_quietly() {
+        let mut h = super::fellowship::H::small();
+        let sa = h.player(A, "Alpha", 3);
+        in_world(&mut h, sa);
+        h.w.objects
+            .get_mut(A)
+            .unwrap()
+            .set_first_enter_world_done(true);
+        // flags (CharacterOptions2), options1, numTab1Spells = 0x7FFFFFFF, two spells, options2
+        let mut body = Vec::new();
+        for v in [0x40u32, 0x0000_0002, 0x7FFF_FFFF, 1, 2, 0x0000_0010] {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+        let exceptions = h.w.sessions.inbound.handler_exceptions;
+        let blob = pack_action_raw(0x10, Opcode(0x01A1), &body);
+        handle_client_message(&mut h.w, ClientMessage::new(blob).expect("opcode"), sa);
+        run_inbound_message_queue(&mut h.w);
+        assert_eq!(h.w.sessions.inbound.handler_exceptions, exceptions);
+        let c =
+            h.w.objects
+                .get(A)
+                .unwrap()
+                .player
+                .as_ref()
+                .unwrap()
+                .player
+                .character
+                .as_ref();
+        assert_eq!(
+            c.map(|c| (c.character_options_1, c.character_options_2)),
+            Some((2, 0)),
+            "options1 is stored, options2 is never reached"
+        );
+    }
+
     /// V350 (retail): the generic-quality list is read as the client writes it — a float entry is a
     /// key and an `f32`, a string entry a key and a packed string — so the options2 word and the window
     /// layout that follow it are applied. The body is the client's own player-module layout.

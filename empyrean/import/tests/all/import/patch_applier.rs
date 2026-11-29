@@ -631,9 +631,9 @@ fn ace_written_sql_and_its_json_build_the_same_pack() {
         }
     }
     assert!(checked > 0, "recorded SQL/JSON comparisons are present");
-    // NULL into a NOT NULL column (a null string stat, a page without an author), the writers'
-    // `∞`/`Infinity` float text (not SQL), an empty quest key (not SQL), and a spawn map whose
-    // guid collides with a base row of another landblock (a duplicate primary key).
+    // NULL into a NOT NULL column (a null string stat, a page without an author), an empty quest
+    // key (not SQL), and a spawn map whose guid collides with a base row of another landblock (a
+    // duplicate primary key).
     assert_eq!(
         both_fail,
         [
@@ -641,7 +641,6 @@ fn ace_written_sql_and_its_json_build_the_same_pack() {
             "weenie/create_list_quirks",
             "weenie/book_pages",
             "weenie/skills_spells_positions",
-            "weenie/float_overflow_is_infinity",
             "landblock/no_links",
             "quest/key_null",
         ]
