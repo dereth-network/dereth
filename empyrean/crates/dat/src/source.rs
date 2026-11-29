@@ -177,6 +177,17 @@ impl RealDats {
         &self.dir
     }
 
+    /// The portal and cell files as they are on disk, with no overlay over them: what an overlay
+    /// laid over these files is made against.
+    #[must_use]
+    pub fn base_files(&self) -> Vec<(dereth_dat::locate::ModernDat, dereth_dat::DatFile)> {
+        use dereth_dat::locate::ModernDat;
+        vec![
+            (ModernDat::Portal, self.store.portal().base()),
+            (ModernDat::Cell, self.store.cell().base()),
+        ]
+    }
+
     fn file(&self, db: DatDatabaseType) -> Option<&DatFile> {
         match db {
             DatDatabaseType::Portal => Some(self.store.portal()),

@@ -1615,6 +1615,91 @@ fn a_new_dereth_character_starts_at_the_worlds_own_starting_area() {
     assert_eq!(start_of(content()).0, 0xA9B4_0019);
 }
 
+/// **A character starts at the starting area it chose of the table the world serves**: with the
+/// world's own creation table (one starter area each of its `Start: <area>` points, in order of their
+/// names), the area a player picks is the point they start at, whether the world starts characters
+/// from its points or from the table's own locations.
+///
+/// Divergence: V570
+#[test]
+fn a_character_starts_at_the_starting_area_it_chose_of_the_worlds_own_table() {
+    use dereth_primitives::{CellId, Frame, Quat, Vec3};
+    use empyrean_content::models::world::PointsOfInterest;
+    let starts = [
+        ("Start: Holtburg", 2_300_002, 0x5592_000C, 44.0),
+        ("Start: Arwic", 2_300_001, 0x6498_002C, 122.0),
+    ];
+    let mut c = content();
+    let mut points = Vec::new();
+    for (name, class, cell, x) in starts {
+        c = c
+            .point_of_interest(PointsOfInterest {
+                id: class,
+                name: name.into(),
+                weenie_class_id: class,
+                ..PointsOfInterest::default()
+            })
+            .weenie(
+                ContentWeenie::new(class, "start", WeenieType::Portal).with_position(
+                    PositionType::Destination,
+                    cell,
+                    [x, 76.0, 126.5],
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+            );
+        points.push((
+            name.to_owned(),
+            dereth_primitives::Position {
+                cell: CellId(cell),
+                frame: Frame {
+                    origin: Vec3::new(x, 76.0, 126.5),
+                    rotation: Quat {
+                        w: 1.0,
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                },
+            },
+        ));
+    }
+    let table = char_gen()
+        .with_world_starts(&points)
+        .expect("the world has starting areas");
+    let names: Vec<&str> = table
+        .starter_areas
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["Arwic", "Holtburg"]);
+    let content = Arc::new(c);
+    for era in [
+        empyrean_common::era::EraId::NewDereth,
+        empyrean_common::era::EraId::Eor,
+    ] {
+        for (area, at) in [(0, (0x6498_002C, 122.0)), (1, (0x5592_000C, 44.0))] {
+            let mut w = world_with(
+                dats_builder()
+                    .with_char_gen(table.clone())
+                    .build()
+                    .expect("fake dats"),
+            );
+            w.content = Arc::clone(&content) as _;
+            w.era = era.rules();
+            let mut m = request("Aldric", 1, ABILITIES, standard_sacs());
+            m.result.start_area = area;
+            let (result, p) = create(&mut w, &m);
+            assert_eq!(result, CreateResult::Success);
+            let loc = p.player.get_position(PositionType::Location).unwrap();
+            assert_eq!(
+                (loc.landblock_id().raw(), loc.position_x),
+                at,
+                "{era:?}, area {area}"
+            );
+        }
+    }
+}
+
 // ---- an era's listed start positions ----------------------------------------------------------------
 
 fn recalls_disabled(p: &CreatedPlayer) -> Option<bool> {

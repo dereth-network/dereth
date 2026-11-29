@@ -7,7 +7,8 @@
 //! servers' `dereth-server-websocket` for the WebSocket endpoint, and the Dereth Network's protocol
 //! (`dereth-network-protocol`) and a world's end of its link (`dereth-network-link`) for its link
 //! to the hub; the updater is the shared `dereth-server-updater`; the portal table and places are
-//! built by the shared `dereth-world-places`. **Used by** nothing: it is the `empyrean-server`
+//! built by the shared `dereth-world-places`; a world's creation table is written with the shared
+//! `dereth-assets` over `dereth-primitives`' types. **Used by** nothing: it is the `empyrean-server`
 //! binary, and this library half holds what the binary uses that its integration tests also reach.
 //!
 //! **Must never** be configured by anything but its configuration file and command line: no
@@ -35,3 +36,4 @@ pub mod status_endpoint;
 pub mod update;
 pub mod websocket;
 pub mod world_pack;
+pub mod world_starts;

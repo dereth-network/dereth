@@ -311,9 +311,16 @@ pub fn publish(
     // format 2 from this host's.
     let s = crate::edit::Session::open_world(world, dats, None, None)?;
     let c = s.compiled();
+    // The world's own starting areas in the creation table it serves.
+    let mut records = c.records.clone();
+    stage_creation_table(
+        &mut records,
+        s.base(),
+        &crate::repo_world::world_starts(&repo),
+    );
     let n = match &land {
-        Some(l) => Numbered::served(&served_ledger(out, &l.world), &c.records, &c.tombstones)?,
-        None => Numbered::of(world_toml, &c.records, &c.tombstones)?,
+        Some(l) => Numbered::served(&served_ledger(out, &l.world), &records, &c.tombstones)?,
+        None => Numbered::of(world_toml, &records, &c.tombstones)?,
     };
     let (generation, new, ledger_path) = (n.generation, n.is_new(), n.ledger.clone());
     if new && !p.number && land.is_none() {
@@ -344,7 +351,7 @@ pub fn publish(
         _ => overlay.clone(),
     };
     let followed = crate::compile::write_records_after(
-        &c.records,
+        &records,
         &c.tombstones,
         s.base(),
         &key,
@@ -468,4 +475,80 @@ pub fn publish(
         files,
         followed,
     })
+}
+
+/// The creation table's record.
+const CREATION_TABLE: u32 = 0x0E00_0002;
+
+/// Stage over `records` (what the world serves over `base`) the creation table a world with its own
+/// starting areas serves: the one it holds, with a starter area for each of `starts` in place of its
+/// own ([`dereth_assets::tables::CharGen::with_world_starts`], the one writer of it, which the server
+/// uses too). Nothing is staged for a world with none, a table that already is it, or one of a layout
+/// the table isn't written in.
+fn stage_creation_table(
+    records: &mut crate::compile::Records,
+    base: &crate::dats::DatSet,
+    starts: &[crate::repo_world::WorldStart],
+) {
+    use dereth_assets::Decode as _;
+    use dereth_dat::locate::ModernDat;
+    use dereth_primitives::{CellId, DataId, Frame, Position, Quat, Vec3};
+    let id = DataId(CREATION_TABLE);
+    let held = records
+        .get(&ModernDat::Portal)
+        .and_then(|r| r.get(&CREATION_TABLE))
+        .map(|s| (s.bytes.to_vec(), s.version));
+    let Some((bytes, version)) = held.or_else(|| {
+        let bytes = base.portal.read(id).ok()?;
+        let version = base
+            .portal
+            .entry(id)
+            .map_or(0, |e| u16::try_from(e.bits & 0xFFFF).unwrap_or(0));
+        Some((bytes, version))
+    }) else {
+        return;
+    };
+    let Ok(table) = dereth_assets::tables::CharGen::decode_payload(id, &bytes) else {
+        return;
+    };
+    // Only a table written as it is read is written again.
+    if table.encode() != bytes {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation)] // positions in a landblock, a turn's parts
+    let points: Vec<(String, Position)> = starts
+        .iter()
+        .filter_map(|s| {
+            let (cell, at) = (s.cell?, s.at?);
+            let [w, x, y, z] = s.turn.unwrap_or([1.0, 0.0, 0.0, 0.0]);
+            Some((
+                format!("{}{}", crate::repo_world::START_PREFIX, s.area),
+                Position {
+                    cell: CellId(cell),
+                    frame: Frame {
+                        origin: Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32),
+                        rotation: Quat {
+                            w: w as f32,
+                            x: x as f32,
+                            y: y as f32,
+                            z: z as f32,
+                        },
+                    },
+                },
+            ))
+        })
+        .collect();
+    let Some(made) = table.with_world_starts(&points) else {
+        return;
+    };
+    if made == table {
+        return;
+    }
+    records.entry(ModernDat::Portal).or_default().insert(
+        CREATION_TABLE,
+        crate::compile::Staged {
+            bytes: made.encode().into(),
+            version,
+        },
+    );
 }

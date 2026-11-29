@@ -291,13 +291,14 @@ pub fn launched_at(repo: &Repo) -> Result<Option<String>, String> {
 pub const START_PREFIX: &str = "Start: ";
 
 /// One of a repository's own starting areas: the point of interest `Start: <area>`, and the
-/// destination of the weenie it names (its cell and place in the cell's landblock), when that
-/// weenie has one.
+/// destination of the weenie it names (its cell, its place in the cell's landblock and its turn,
+/// `w x y z`), when that weenie has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldStart {
     pub area: String,
     pub cell: Option<u32>,
     pub at: Option<[f64; 3]>,
+    pub turn: Option<[f64; 4]>,
 }
 
 /// The repository's own starting areas, by their points' names (case aside), each as the newest
@@ -307,8 +308,8 @@ pub struct WorldStart {
 pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
     let mut starts: std::collections::BTreeMap<String, (String, i64)> =
         std::collections::BTreeMap::new();
-    let mut places: std::collections::BTreeMap<i64, (i64, Option<[f64; 3]>)> =
-        std::collections::BTreeMap::new();
+    type Place = (i64, Option<[f64; 3]>, Option<[f64; 4]>);
+    let mut places: std::collections::BTreeMap<i64, Place> = std::collections::BTreeMap::new();
     let prefix = START_PREFIX.to_lowercase();
     for pack in repo.layers.iter().flat_map(|l| &l.packs) {
         for text in pack.files.values() {
@@ -351,19 +352,21 @@ pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
                 ) else {
                     continue;
                 };
-                let at = destination
-                    .and_then(|d| d.get("at"))
-                    .and_then(toml::Value::as_array)
-                    .and_then(|a| {
-                        let v: Vec<f64> = a
-                            .iter()
-                            .filter_map(|x| {
-                                x.as_float().or_else(|| x.as_integer().map(|i| i as f64))
-                            })
-                            .collect();
-                        <[f64; 3]>::try_from(v).ok()
-                    });
-                places.insert(class, (cell, at));
+                let numbers = |field: &str| -> Option<Vec<f64>> {
+                    destination
+                        .and_then(|d| d.get(field))
+                        .and_then(toml::Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| {
+                                    x.as_float().or_else(|| x.as_integer().map(|i| i as f64))
+                                })
+                                .collect()
+                        })
+                };
+                let at = numbers("at").and_then(|v| <[f64; 3]>::try_from(v).ok());
+                let turn = numbers("rotation").and_then(|v| <[f64; 4]>::try_from(v).ok());
+                places.insert(class, (cell, at, turn));
             }
         }
     }
@@ -373,8 +376,9 @@ pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
             let place = places.get(&class);
             WorldStart {
                 area,
-                cell: place.and_then(|(c, _)| u32::try_from(*c).ok()),
-                at: place.and_then(|(_, a)| *a),
+                cell: place.and_then(|(c, _, _)| u32::try_from(*c).ok()),
+                at: place.and_then(|(_, a, _)| *a),
+                turn: place.and_then(|(_, _, t)| *t),
             }
         })
         .collect()

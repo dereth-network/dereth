@@ -232,7 +232,7 @@ pub fn main(options: &Options) -> ExitCode {
     // (ServerManager.Initialize runs below, once the world that holds its state exists.)
 
     log::info!("Initializing DatManager...");
-    let dats = match open_dats(&config, &paths) {
+    let dats = match open_dats(&config, &paths, None) {
         Ok(dats) => dats,
         Err(e) => {
             log::error!("DatManager initialization failed: {e}. Empyrean will now abort startup.");
@@ -361,6 +361,51 @@ pub fn main(options: &Options) -> ExitCode {
         log::error!("{message}");
         return ExitCode::FAILURE;
     }
+    // Not ACE (V570): a world with its own starting areas serves a creation table that lists them,
+    // laid over its data overlay in a folder of the host's own.
+    let overlay = config.dat_overlay.path.trim();
+    let dats = if overlay.is_empty()
+        || dat_directory::world_set(&config, &paths) != dereth_dat::ContainerEra::Modern
+    {
+        dats
+    } else {
+        let served = paths.resolve(empyrean_server::world_starts::SERVED);
+        let laid = empyrean_server::world_starts::served_overlay(
+            dats.portal_dat().try_char_gen().map(|t| &**t),
+            &*content,
+            || {
+                let dir = dat_directory::configured_dat_directory(&config, &paths);
+                RealDats::open_era(&dir, dat_directory::world_set(&config, &paths))
+                    .map(|d| d.base_files())
+                    .map_err(|e| format!("{}: {e}", dir.display()))
+            },
+            &paths.resolve(overlay),
+            &served,
+        );
+        match laid {
+            Ok(None) => dats,
+            Ok(Some(dir)) => match open_dats(&config, &paths, Some(&dir)) {
+                Ok(d) => {
+                    log::info!(
+                        "The world's creation table, listing its starting areas, is served from {}",
+                        dir.display()
+                    );
+                    d
+                }
+                Err(e) => {
+                    log::error!(
+                        "The world's served overlay {}: {e}. Empyrean will now abort startup.",
+                        dir.display()
+                    );
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(e) => {
+                log::error!("The world's creation table: {e}. Empyrean will now abort startup.");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
     // Not ACE (V568): an era whose calendar starts at the world's launch is told when that was: by
     // the operator's `[era] launched_at`, else by the world's pack.
     let launched_at = match world_pack::world_launch(&config.era, &*content) {
@@ -1000,7 +1045,11 @@ fn offline_tools(config: &MasterConfiguration, paths: &PathBase) {
 /// Not ACE: the directory is found by [`dat_directory::configured_dat_directory`]
 /// (`dat_files_directory` only; empty means the configuration file's folder, then beside the
 /// executable).
-fn open_dats(config: &MasterConfiguration, paths: &PathBase) -> Result<Arc<DatManager>, String> {
+fn open_dats(
+    config: &MasterConfiguration,
+    paths: &PathBase,
+    served: Option<&std::path::Path>,
+) -> Result<Arc<DatManager>, String> {
     let dir = dat_directory::configured_dat_directory(config, paths);
     // Not ACE: one folder may hold both dat sets; the world's overlay's base, else its era,
     // chooses which it reads.
@@ -1020,9 +1069,10 @@ fn open_dats(config: &MasterConfiguration, paths: &PathBase) -> Result<Arc<DatMa
             dat_identity::Verdict::Refused(line) => return Err(line),
         }
     }
-    // Not ACE: the world's data overlay over the base files.
+    // Not ACE: the world's data overlay over the base files: as the host serves it, when it lays
+    // the world's creation table over it ([`empyrean_server::world_starts`]).
     if !overlay.is_empty() {
-        let overlay = paths.resolve(overlay);
+        let overlay = served.map_or_else(|| paths.resolve(overlay), std::path::Path::to_path_buf);
         source = source
             .with_overlay(&overlay)
             .map_err(|e| format!("the data overlay {}: {e}", overlay.display()))?;

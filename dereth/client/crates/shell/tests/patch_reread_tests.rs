@@ -167,3 +167,104 @@ fn the_classic_interface_draws_a_portal_record_patched_after_it_was_built() {
         "the art reads the reopened files"
     );
 }
+
+/// **Creation reads the creation table the world patched in**: a client over the end of retail's
+/// files, sent the world's own creation table (its starting areas, `Arwic` and `Kehan`) through the
+/// data-patch path before it makes a character, reads its files again, and the creation tables it
+/// shows are the patched one's, not the one its files held.
+///
+/// Behaviour: net.dat-patch.every-view-reads-the-patched-records
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn creation_reads_the_creation_table_the_world_patched_in() {
+    use dereth_assets::Decode as _;
+    let state =
+        dereth_dat::testing::ScratchDir::new("patch-chargen-state").expect("a scratch directory");
+    let overlay = dereth_dat::testing::ScratchDir::new("patch-chargen").expect("a scratch folder");
+    let overlay = overlay.path().join("overlay");
+    OverlayDir::new(&overlay).expect("an overlay folder");
+    let cfg = dereth_client_runtime::config::Config {
+        headless: true,
+        connect: false,
+        sound: false,
+        world: false,
+        width: 800,
+        height: 600,
+        dat_dir: dereth_dat::testing::dat_dir(),
+        overlay_dat_dir: Some(overlay.clone()),
+        preferences_file: state.path().join("prefs.ini"),
+        ..Default::default()
+    };
+    let mut app = CoreApp::<NullHost>::bring_up_with_store(
+        cfg,
+        None,
+        |_| Ok(dereth_client_runtime::app::Platform::headless(800, 600)),
+        |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(800, 600))),
+    )
+    .expect("the end of retail's files and a device-free presentation");
+    let mut shell = ClientShell::with_window_events(app.window.raw_handle(), Default::default());
+    app.start_shell(&mut shell).expect("real input and UI");
+    assert!(app.frame(&mut shell));
+
+    let id = DataId(0x0E00_0002);
+    let held = dereth_assets::tables::CharGen::decode_payload(
+        id,
+        &app.store.portal().read(id).expect("the creation table"),
+    )
+    .expect("it decodes");
+    let at = |cell: u32| dereth_primitives::Position {
+        cell: dereth_primitives::CellId(cell),
+        frame: dereth_primitives::Frame::default(),
+    };
+    let served = held
+        .with_world_starts(&[
+            ("Start: Kehan".into(), at(0x7A65_0010)),
+            ("Start: Arwic".into(), at(0x6498_002C)),
+        ])
+        .expect("starting areas");
+    let iteration = app.store.portal().entry(id).map_or(0, |e| e.iteration) + 1;
+    let payload = served.encode();
+    let m = DddData {
+        dat_file_type: 0,
+        dat_file_id: 1,
+        resource_type: 0x0C,
+        resource_id: id.0,
+        iteration,
+        compressed: 0,
+        version: 1,
+        data_size: u32::try_from(payload.len()).expect("small") + 4,
+        data: payload,
+    };
+    let (outcome, _) = app.ddd.on_data(&m);
+    assert!(outcome.wrote(), "the patch is written: {outcome:?}");
+    app.ddd_invalidation = Some(app.ddd.on_end());
+    app.invalidate_after_ddd();
+    assert!(app.frame(&mut shell));
+    assert_eq!(
+        shell.shared.files_read,
+        app.store_generation(),
+        "the interfaces read the patched files again"
+    );
+    let tables = crate::ui::load_chargen_tables(&*app.store, &app.store).expect("the tables load");
+    let names: Vec<&str> = tables
+        .world
+        .chargen
+        .starter_areas
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Arwic", "Kehan"],
+        "creation offers the world's starting areas"
+    );
+    assert!(tables
+        .world
+        .chargen
+        .heritage_groups
+        .values()
+        .all(|h| h.primary_start_areas == [0, 1]));
+}

@@ -818,6 +818,52 @@ pub struct CharGen {
     pub heritage_groups: BTreeMap<u32, HeritageGroup>,
 }
 
+/// What a world names its own starting areas by: a point of interest named this and the area's
+/// name (`Start: Arwic`).
+pub const WORLD_START_PREFIX: &str = "Start: ";
+
+impl CharGen {
+    /// This table with `areas` as its starter areas, in order, in place of its own: every heritage
+    /// starts at the first and is offered them all.
+    #[must_use]
+    pub fn with_starter_areas(&self, areas: Vec<StarterArea>) -> Self {
+        let mut cg = self.clone();
+        let n = u32::try_from(areas.len()).unwrap_or(u32::MAX);
+        cg.starter_areas = areas;
+        for h in cg.heritage_groups.values_mut() {
+            h.primary_start_areas = (0..n).collect();
+            h.secondary_start_areas = Vec::new();
+        }
+        cg
+    }
+
+    /// The table a world serves over its land's: one starter area for each of the world's own
+    /// starting areas, its points of interest `Start: <area>` (`starts`, each its name and where it
+    /// stands), in order of the areas' names, case aside; every heritage is offered them all.
+    /// `None` for a world with none, which serves its land's table.
+    #[must_use]
+    pub fn with_world_starts(&self, starts: &[(String, Position)]) -> Option<Self> {
+        let mut areas: Vec<StarterArea> = starts
+            .iter()
+            .filter_map(|(name, at)| {
+                let area = name.get(WORLD_START_PREFIX.len()..)?;
+                name[..WORLD_START_PREFIX.len()]
+                    .eq_ignore_ascii_case(WORLD_START_PREFIX)
+                    .then(|| StarterArea {
+                        name: area.to_owned(),
+                        locations: vec![*at],
+                    })
+            })
+            .collect();
+        if areas.is_empty() {
+            return None;
+        }
+        areas.sort_by_key(|a| a.name.to_lowercase());
+        areas.dedup_by_key(|a| a.name.to_lowercase());
+        Some(self.with_starter_areas(areas))
+    }
+}
+
 impl Decode for CharGen {
     const TYPE: DbType = DbType::CharGen;
     fn declared_id(&self) -> Option<DataId> {
@@ -1998,6 +2044,95 @@ impl Decode for DualDidMapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A creation table of two heritages and the land's one starter area.
+    fn land_table() -> CharGen {
+        let heritage = |name: &str| HeritageGroup {
+            description: None,
+            name: name.to_owned(),
+            icon: 0,
+            setup: DataId(0),
+            environment_setup: DataId(0),
+            attribute_credits: 330,
+            skill_credits: 50,
+            primary_start_areas: vec![0],
+            secondary_start_areas: vec![],
+            skills: vec![],
+            templates: vec![],
+            sex_order: vec![],
+            template_presentations: BTreeMap::new(),
+            sex_table_marker: 0,
+            sexes: BTreeMap::new(),
+        };
+        CharGen {
+            help_strings: vec![],
+            id: DataId(0x0E00_0002),
+            second_data_id: DataId(0),
+            starter_areas: vec![StarterArea {
+                name: "Arwic".into(),
+                locations: vec![at(0x6398_002F)],
+            }],
+            hg_table_marker: 0,
+            heritage_order: vec![1, 2],
+            heritage_groups: BTreeMap::from([(1, heritage("Aluvian")), (2, heritage("Sho"))]),
+        }
+    }
+
+    fn at(cell: u32) -> Position {
+        Position {
+            cell: CellId(cell),
+            frame: Frame::default(),
+        }
+    }
+
+    /// **A world's own starting areas are its creation table's**: one starter area each of its
+    /// `Start: <area>` points, at the point, in order of their names, every heritage offered every
+    /// one; a point of interest of another name is no starting area; and a world with none serves
+    /// its land's table.
+    #[test]
+    fn a_worlds_own_starting_areas_are_its_creation_tables() {
+        let land = land_table();
+        let points = [
+            ("Start: Kehan".to_owned(), at(0x7A65_0010)),
+            ("Arwic Vault".to_owned(), at(0x6E8F_003F)),
+            ("start: Arwic".to_owned(), at(0x6498_002C)),
+        ];
+        let made = land
+            .with_world_starts(&points)
+            .expect("the world has starting areas");
+        assert_eq!(
+            made.starter_areas,
+            vec![
+                StarterArea {
+                    name: "Arwic".into(),
+                    locations: vec![at(0x6498_002C)],
+                },
+                StarterArea {
+                    name: "Kehan".into(),
+                    locations: vec![at(0x7A65_0010)],
+                },
+            ]
+        );
+        for h in made.heritage_groups.values() {
+            assert_eq!(
+                (
+                    h.primary_start_areas.clone(),
+                    h.secondary_start_areas.clone()
+                ),
+                (vec![0, 1], vec![])
+            );
+        }
+        assert_eq!(
+            (made.heritage_order.clone(), made.id),
+            (land.heritage_order.clone(), land.id),
+            "the rest of the table is the land's"
+        );
+        assert!(
+            land.with_world_starts(&points[1..2]).is_none(),
+            "no starting area"
+        );
+        assert!(land.with_world_starts(&[]).is_none());
+    }
 
     /// The nibble swap, and nothing but the nibble swap.
     ///

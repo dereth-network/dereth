@@ -549,3 +549,133 @@ fn a_format_2_repository_is_served_on_its_land_numbered_on_this_host_past_the_la
         "{why}"
     );
 }
+
+/// The creation table's record.
+const CREATION_TABLE: u32 = 0x0E00_0002;
+
+/// A creation table of one heritage and the land's one starter area, as the land holds it.
+fn land_table() -> dereth_assets::tables::CharGen {
+    use dereth_assets::tables::{CharGen, HeritageGroup, StarterArea};
+    use dereth_primitives::{CellId, DataId, Frame, Position};
+    let heritage = HeritageGroup {
+        description: None,
+        name: "Aluvian".into(),
+        icon: 0,
+        setup: DataId(0),
+        environment_setup: DataId(0),
+        attribute_credits: 330,
+        skill_credits: 50,
+        primary_start_areas: vec![0],
+        secondary_start_areas: vec![],
+        skills: vec![],
+        templates: vec![],
+        sex_order: vec![],
+        template_presentations: std::collections::BTreeMap::new(),
+        sex_table_marker: 0,
+        sexes: std::collections::BTreeMap::new(),
+    };
+    CharGen {
+        help_strings: vec![],
+        id: DataId(CREATION_TABLE),
+        second_data_id: DataId(0),
+        starter_areas: vec![StarterArea {
+            name: "Cragstone".into(),
+            locations: vec![Position {
+                cell: CellId(0x5C8D_003B),
+                frame: Frame::default(),
+            }],
+        }],
+        hg_table_marker: 0,
+        heritage_order: vec![1],
+        heritage_groups: std::collections::BTreeMap::from([(1, heritage)]),
+    }
+}
+
+/// The starter areas the served overlay's creation table names.
+fn served_areas(out: &Path) -> Vec<String> {
+    use dereth_assets::Decode as _;
+    let file = dereth_dat::DatFile::open(
+        &out.join("overlay")
+            .join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+    )
+    .unwrap();
+    let id = dereth_primitives::DataId(CREATION_TABLE);
+    let table =
+        dereth_assets::tables::CharGen::decode_payload(id, &file.read(id).unwrap()).unwrap();
+    table.starter_areas.into_iter().map(|a| a.name).collect()
+}
+
+/// **A world with its own starting areas serves a creation table listing them**: published over its
+/// land, a world with `Start: <area>` points serves the land's creation table with one starter area
+/// each, in order of their names; a world with one names it (where the land's table named the town
+/// its start point lay by); and a world with none serves the land's table as the land has it.
+#[test]
+fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
+    let f = Fixture::new("publish-starts");
+    let world = repo(&f, PICTURE);
+    let text = std::fs::read_to_string(&world)
+        .unwrap()
+        .replace("format_version = 1", "format_version = 2")
+        .replace(
+            "[land]\nledger = \"land/generations.tsv\"\n",
+            "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n",
+        );
+    std::fs::write(&world, text).unwrap();
+    let on = f.path().join("land/overlay");
+    land(&f, &on, 1);
+    {
+        let base =
+            lyceum_foundry::dats::DatSet::for_world(&f.dats(), dereth_primitives::EraId::Eor)
+                .unwrap();
+        let portal = base.file(ModernDat::Portal).unwrap();
+        let over = dereth_dat::decompose::revision_over(portal);
+        let mut w = dereth_dat::overlay::OverlayWriter::open_or_create(
+            &on.join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+            portal,
+            ModernDat::Portal.file_name(),
+            &dereth_dat::overlay::land_world("test-repo", 1001),
+            0,
+        )
+        .unwrap();
+        w.put(
+            dereth_primitives::DataId(CREATION_TABLE),
+            &land_table().encode(),
+            1,
+            over,
+            0,
+        )
+        .unwrap();
+        w.flush(0).unwrap();
+    }
+    let tool = Tool::default();
+    let operator = Publish {
+        layer: None,
+        land: Some(&on),
+        number: false,
+        importer: &tool,
+    };
+    let starts = |rows: &[(&str, u32)]| {
+        let mut text = String::new();
+        for (name, class) in rows {
+            text.push_str(&format!(
+                "[[poi]]\nname = \"{name}\"\nweenie_class_id = {class}\n\n[[weenie]]\nclass = {class}\nclass_name = \"start\"\ntype = \"Portal\"\n\n[weenie.position]\nDestination = {{ cell = 0x6498002C, at = [122.5, 76.5, 127.5], rotation = [1.0, 0.0, 0.0, 0.0] }}\n\n"
+            ));
+        }
+        f.write("repo/base/emergence/poi/starts.toml", &text);
+    };
+
+    starts(&[("Start: Kehan", 2_300_002), ("Start: Arwic", 2_300_001)]);
+    let out = f.path().join("two");
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(served_areas(&out), ["Arwic", "Kehan"]);
+
+    starts(&[("Start: Arwic", 2_300_001)]);
+    let out = f.path().join("one");
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(served_areas(&out), ["Arwic"]);
+
+    starts(&[("Arwic Vault", 2_300_003)]);
+    let out = f.path().join("none");
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(served_areas(&out), ["Cragstone"], "the land's table");
+}

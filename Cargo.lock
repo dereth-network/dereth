@@ -3082,11 +3082,13 @@ name = "empyrean-server"
 version = "0.3.19"
 dependencies = [
  "ctrlc",
+ "dereth-assets",
  "dereth-dat",
  "dereth-navigation",
  "dereth-network-hub",
  "dereth-network-link",
  "dereth-network-protocol",
+ "dereth-primitives",
  "dereth-server-updater",
  "dereth-server-websocket",
  "dereth-transport",

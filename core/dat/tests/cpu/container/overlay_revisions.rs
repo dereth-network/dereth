@@ -447,3 +447,76 @@ fn a_publish_by_generation_raises_only_what_changed_and_holds_every_iteration_of
     assert!(matches!(e, ReviseError::Numbering { .. }), "{e}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// **A record laid over a served overlay is its next revision, and a client holding the overlay
+/// is sent that alone**: a host laying its own record over the overlay it serves (a land) writes a
+/// folder that reads as the overlay with the record over it, every record of the overlay in the
+/// revision it had, the overlay's other files beside it; laid again the same, it adds nothing, and
+/// laid again changed, one revision more.
+#[test]
+fn a_record_laid_over_an_overlay_is_its_next_revision_alone() {
+    const TABLE: DataId = DataId(0x0E00_0002);
+    let root = scratch("laid");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let land = root.join("land");
+    build(&land, &bases, &first());
+    std::fs::write(land.join("land.toml"), "land = 1\n").unwrap();
+    let served = root.join("served");
+    let lay = |payload: &[u8]| {
+        revise::lay_over_folder(
+            &bases,
+            &land,
+            &[revise::Laid {
+                target: ModernDat::Portal,
+                id: TABLE,
+                payload: payload.to_vec(),
+            }],
+            &served,
+        )
+        .unwrap()
+    };
+    let client = build(&root.join("client"), &bases, &first());
+
+    lay(b"the world's table");
+    let dir = OverlayDir::new(&served).unwrap();
+    let sent = patch(&client, &dir, &bases);
+    assert_eq!(sent.len(), 1, "the record's revision alone: {sent:?}");
+    assert_reads_as(&client, &dir, &bases);
+    let portal = read_through(&dir, ModernDat::Portal, &bases[0].1);
+    assert_eq!(portal.read(TABLE).unwrap(), b"the world's table");
+    assert_eq!(
+        portal.read(A).unwrap(),
+        b"a, first",
+        "the overlay's records stay"
+    );
+    let land_portal = read_through(
+        &OverlayDir::new(&land).unwrap(),
+        ModernDat::Portal,
+        &bases[0].1,
+    );
+    assert_eq!(
+        portal.entry(A).map(|e| e.iteration),
+        land_portal.entry(A).map(|e| e.iteration),
+        "in the revision they had"
+    );
+    assert!(
+        served.join("land.toml").is_file(),
+        "the overlay's other files beside it"
+    );
+
+    lay(b"the world's table");
+    assert!(
+        patch(&client, &OverlayDir::new(&served).unwrap(), &bases).is_empty(),
+        "laid again the same, nothing is added"
+    );
+    lay(b"another table");
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(
+        patch(&client, &dir, &bases).len(),
+        1,
+        "changed, one revision more"
+    );
+    assert_reads_as(&client, &dir, &bases);
+    let _ = std::fs::remove_dir_all(&root);
+}

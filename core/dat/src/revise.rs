@@ -334,3 +334,126 @@ pub fn revise_folder_at(
     }
     Ok(done)
 }
+
+/// One record laid over an overlay folder ([`lay_over_folder`]): the file it belongs to, its id
+/// and its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Laid {
+    pub target: ModernDat,
+    pub id: DataId,
+    pub payload: Vec<u8>,
+}
+
+/// The overlay folder `over` with `records` laid over it, written into `out` as the revision after
+/// the one served from `out` before (when `out` holds this world's overlay over these files), else
+/// after `over` itself: what `over` holds keeps its iterations, and a record that reads otherwise
+/// than it did, or is new, goes into the next revision, so a client that holds `over`, or the last
+/// layer served from `out`, is sent that alone. The folder's other files are copied beside the
+/// overlay. Each of `bases` is a base file with the file it is.
+///
+/// # Errors
+/// A folder that is no overlay, a record of a file `bases` doesn't hold, the writer's and
+/// [`revise_folder`]'s errors, and a folder that won't copy or replace.
+pub fn lay_over_folder(
+    bases: &[(ModernDat, DatFile)],
+    over: &Path,
+    records: &[Laid],
+    out: &Path,
+) -> Result<Vec<(ModernDat, Revised)>, ReviseError> {
+    let io = |p: &Path, e: &std::io::Error| {
+        ReviseError::Dat(DatError::Io(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", p.display()),
+        )))
+    };
+    let key = OverlayDir::new(over)?
+        .world_key()
+        .ok_or_else(|| OverlayError::NotOverlay(over.to_path_buf()))?;
+    let name = out
+        .file_name()
+        .map_or_else(|| "overlay".into(), |n| n.to_string_lossy().into_owned());
+    let fresh = out.with_file_name(format!(".{name}-fresh"));
+    let next = out.with_file_name(format!(".{name}-next"));
+    let containers: Vec<&str> = ModernDat::ALL
+        .iter()
+        .map(|t| overlay::container_name(*t))
+        .collect();
+    let copy_files = |from: &Path, to: &Path, with_containers: bool| -> Result<(), ReviseError> {
+        for e in std::fs::read_dir(from).map_err(|e| io(from, &e))? {
+            let e = e.map_err(|e| io(from, &e))?;
+            let n = e.file_name().to_string_lossy().into_owned();
+            if !e.path().is_file() || (!with_containers && containers.contains(&n.as_str())) {
+                continue;
+            }
+            std::fs::copy(e.path(), to.join(&n)).map_err(|err| io(&e.path(), &err))?;
+        }
+        Ok(())
+    };
+    let fresh_folder = |d: &Path| -> Result<(), ReviseError> {
+        if d.exists() {
+            std::fs::remove_dir_all(d).map_err(|e| io(d, &e))?;
+        }
+        std::fs::create_dir_all(d).map_err(|e| io(d, &e))
+    };
+    let result = (|| -> Result<Vec<(ModernDat, Revised)>, ReviseError> {
+        fresh_folder(&fresh)?;
+        copy_files(over, &fresh, true)?;
+        let fresh_dir = OverlayDir::new(&fresh)?;
+        for r in records {
+            let base = bases
+                .iter()
+                .find(|(t, _)| *t == r.target)
+                .map(|(_, f)| f)
+                .ok_or_else(|| OverlayError::NotOverlay(PathBuf::from(r.target.file_name())))?;
+            let layer = fresh_dir.layer_over(r.target, base, Some(&key))?;
+            let base_name = layer.as_ref().map_or_else(
+                || r.target.file_name().to_owned(),
+                |l| l.manifest().base_name.clone(),
+            );
+            let iteration = layer
+                .as_ref()
+                .and_then(|l| l.iterations().last().copied())
+                .map_or_else(|| crate::decompose::revision_over(base), |i| i + 1);
+            let version = layer
+                .as_ref()
+                .and_then(|l| l.record(r.id).copied())
+                .or_else(|| base.base().entry(r.id).copied())
+                .map_or(1, |e| u16::try_from(e.bits & 0xFFFF).unwrap_or(1).max(1));
+            drop(layer);
+            let mut w = fresh_dir.writer(r.target, base, &base_name, &key, 0)?;
+            w.put(r.id, &r.payload, version, iteration, 0)?;
+            w.add_iteration(iteration, 0)?;
+            w.flush(0)?;
+        }
+        // Numbered after the last layer served from `out`, else after the folder it lies over.
+        let revise = |last: &Path| {
+            fresh_folder(&next)?;
+            revise_folder(
+                bases,
+                Some(&OverlayDir::new(last)?),
+                &OverlayDir::new(&fresh)?,
+                &OverlayDir::new(&next)?,
+                &key,
+            )
+        };
+        let served = out.is_dir()
+            && OverlayDir::new(out)
+                .ok()
+                .and_then(|d| d.world_key())
+                .is_some_and(|k| k == key);
+        let revised = match served.then(|| revise(out)) {
+            Some(Ok(r)) => r,
+            _ => revise(over)?,
+        };
+        copy_files(over, &next, false)?;
+        if out.exists() {
+            std::fs::remove_dir_all(out).map_err(|e| io(out, &e))?;
+        }
+        std::fs::rename(&next, out).map_err(|e| io(out, &e))?;
+        Ok(revised)
+    })();
+    for d in [&fresh, &next] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    result
+}

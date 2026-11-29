@@ -2544,7 +2544,7 @@ fn read_files(
 /// `CharGen_CharacterData` (`0x0E000002` in this dat build) and entry `4` is `Weenie_SkillTable`
 /// (`0x0E000004`). The shipped mapper names the char-gen table with enum `0x0E`; the indirection is the point
 /// — never hard-code either DataID.
-fn load_chargen_tables(
+pub(crate) fn load_chargen_tables(
     assets: &dyn dereth_primitives::AssetSource,
     store: &Arc<dereth_dat::RetailDatStore>,
 ) -> Option<Rc<CharGenTables>> {

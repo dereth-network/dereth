@@ -161,16 +161,10 @@ pub fn nearest_town(labels: &[Label], point: (f64, f64)) -> Option<(String, f64)
 /// AC1's: every heritage starts there and offers nothing else.
 #[must_use]
 pub fn creation_table(ac1: &CharGen, name: &str, at: Position) -> CharGen {
-    let mut cg = ac1.clone();
-    cg.starter_areas = vec![StarterArea {
+    ac1.with_starter_areas(vec![StarterArea {
         name: name.to_owned(),
         locations: vec![at],
-    }];
-    for h in cg.heritage_groups.values_mut() {
-        h.primary_start_areas = vec![0];
-        h.secondary_start_areas = Vec::new();
-    }
-    cg
+    }])
 }
 
 /// The world point (meters east, north) of an outdoor position.
