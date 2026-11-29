@@ -145,8 +145,9 @@ pub struct LyceumWorld {
     /// What it changes, counted, as `lyceum facts` says; none until Lyceum has said, or from a
     /// Lyceum without the command.
     pub facts: Option<serde_json::Value>,
-    /// For a world repository the launcher fetched ([`crate::world_repos`]): the commit it is at,
-    /// which Update brings up to its branch's newest.
+    /// For a world repository the launcher fetched ([`crate::world_repos`]): where its files are
+    /// from, in words (its release, or its branch's commit before the first), which Update brings
+    /// up to the newest.
     pub fetched: Option<String>,
 }
 
@@ -506,7 +507,7 @@ pub fn views(shared: &Shared) -> Vec<View> {
                             .world
                             .parent()
                             .and_then(crate::world_repos::fetched)
-                            .map(|f| f.commit),
+                            .map(|f| f.words()),
                     }
                 })
                 .collect();
@@ -1867,8 +1868,8 @@ pub fn list_fetched(shared: &Shared, world: &Path) {
     look_again(shared);
 }
 
-/// Bring fetched world repository `world` (its world file) up to its branch's newest commit
-/// ([`crate::world_repos::update`]): what was done, in words.
+/// Bring fetched world repository `world` (its world file) up to its newest release (before the
+/// first, its branch's newest commit) ([`crate::world_repos::update`]): what was done, in words.
 ///
 /// # Errors
 /// A world the launcher didn't fetch, local changes, and the fetch's errors.
@@ -1908,7 +1909,12 @@ pub async fn update_world_repository(
     look_again(&shared);
     Ok(match done {
         Updated::Current { .. } => format!("{} is up to date.", offered.name),
-        Updated::Moved { to, .. } => {
+        Updated::Moved {
+            release: Some(tag), ..
+        } => format!("{} is updated to {tag}.", offered.name),
+        Updated::Moved {
+            to, release: None, ..
+        } => {
             format!(
                 "{} is updated to {}.",
                 offered.name,

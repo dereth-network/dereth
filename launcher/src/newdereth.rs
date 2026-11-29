@@ -50,6 +50,9 @@ pub struct View {
     pub missing: Vec<String>,
     /// The New Dereth world's file, once it has been fetched.
     pub world: Option<String>,
+    /// Where the world's files are from, in words, when the launcher fetched them: New Dereth's
+    /// release, or its branch's commit before the first release.
+    pub world_from: Option<String>,
     pub built: Option<BuiltView>,
     /// The set on this computer is not the land the New Dereth world pins, and is to be built
     /// again.

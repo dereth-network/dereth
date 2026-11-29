@@ -1414,7 +1414,7 @@ function lyceumRow(w, on, busy) {
     ${w.outdated ? `<button class="btn" data-lyceum-upgrade="${esc(w.path)}" ${on && !busy && !c.running ? "" : "disabled"} title="Bring the world's files up to this Lyceum's format, keeping a backup">Upgrade</button>` : ""}`;
   const row = `<div class="row ly-row" data-ly-row="${esc(w.path)}"><span class="fold-mark">${open ? "▾" : "▸"}</span>
       <div class="grow"><div class="name">${esc(worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(parentOf(w.path))}</div>
-      ${w.fetched ? `<div class="sub">Fetched, at ${esc(w.fetched.slice(0, 10))}</div>` : ""}
+      ${w.fetched ? `<div class="sub">Fetched: ${esc(w.fetched)}</div>` : ""}
       ${w.outdated ? `<div class="sub warn">Its files are from an older Lyceum.</div>` : ""}</div>
       <div class="btns">${btns}</div></div>`;
   if (!open) return row;
@@ -2416,7 +2416,8 @@ function newDereth() {
         <div class="sub muted small path" title="${esc(n.ac2)}">${esc(n.ac2)}</div>${n.ac2_ok ? "" : `<div class="sub bad">These files do not check.</div>`}</div></div>
       <div class="row static"><div class="grow"><div class="name">New Dereth data set <span class="muted small">${said}</span></div>
         ${n.built ? `<div class="sub muted small path" title="${esc(n.built.overlay)}">${esc(n.built.overlay)}</div>` : ""}
-        ${n.built?.converter ? `<div class="sub muted small">Converter ${esc(n.built.converter)}</div>` : ""}${bar}
+        ${n.built?.converter ? `<div class="sub muted small">Converter ${esc(n.built.converter)}</div>` : ""}
+        ${n.world_from ? `<div class="sub muted small">World: ${esc(n.world_from)}</div>` : ""}${bar}
         ${why ? `<div class="sub warn">${why}</div>` : missing}
         ${n.failed && !p ? `<div class="sub bad small said">The last build failed: ${esc(n.failed)}</div>` : ""}</div>
         <div class="btns">${button}</div></div></div>${setBelow("auberean")}`;

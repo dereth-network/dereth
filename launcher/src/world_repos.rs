@@ -2,13 +2,20 @@
 //! brought into Lyceum's folder for worlds so Lyceum opens them as it opens any world, and brought
 //! up to date later.
 //!
-//! - **Fetching** reads the commit the repository's branch is at, from its public address's list of
-//!   refs (`info/refs`), and unpacks that commit's archive into a folder of its own named for the
-//!   world. Beside the files, [`MARKER`] records where they came from, the commit, and each file's
-//!   SHA-256 as fetched. No git is needed on the player's computer.
-//! - **Updating** is a fast-forward, read-only: when every file is still as fetched, the folder is
-//!   replaced by the branch's newest commit; when any was changed, added or taken away, nothing is
-//!   touched and the files are named, so a player's own edits are never thrown away by an update.
+//! - **Fetching** takes the repository's newest release, as the worlds hosted on it do
+//!   ([`crate::host_world`]): the release is read and checked as a hosted world checks it, and the
+//!   commit its tag is at is read from the repository's public list of refs (`info/refs`). Before
+//!   the repository's first release, it takes the commit its branch is at instead. That commit's
+//!   archive is unpacked into a folder of its own named for the world. Beside the files, [`MARKER`]
+//!   records where they came from, the release and the commit, and each file's SHA-256 as fetched.
+//!   No git is needed on the player's computer.
+//! - **Updating** is read-only: when every file is still as fetched, the folder is replaced by the
+//!   newest release (or, before the first, the branch's newest commit); when any was changed, added
+//!   or taken away, nothing is touched and the files are named, so a player's own edits are never
+//!   thrown away by an update.
+//!
+//! A world author who wants the branch rather than its releases keeps a clone of the repository
+//! in the world's folder: the launcher never updates a folder it didn't fetch.
 //!
 //! The network is behind [`Remote`], so what is fetched and how is checked without it.
 
@@ -26,7 +33,7 @@ pub struct Offered {
     pub name: &'static str,
     pub folder: &'static str,
     /// Its public address's owner and repository (the mirror of the world's own), and the branch
-    /// fetched.
+    /// fetched before its first release.
     pub owner: &'static str,
     pub repo: &'static str,
     pub branch: &'static str,
@@ -61,14 +68,47 @@ pub const MARKER: &str = ".dereth-fetched.json";
 /// The largest archive fetched.
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 
-/// What a fetched folder holds: where it came from, at which commit, and each file's SHA-256 as
-/// fetched, by its path in the folder (`/`-separated).
+/// What a fetched folder holds: where it came from, at which release (`None`: its branch's commit,
+/// before the repository's first release) and commit, and each file's SHA-256 as fetched, by its
+/// path in the folder (`/`-separated).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fetched {
     pub source: String,
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
     pub commit: String,
     pub files: BTreeMap<String, String>,
+}
+
+impl Fetched {
+    /// Where its files are from, in words for the page: the release (`New Dereth v0.1.0`), or the
+    /// branch's commit while the repository has no release. A repository no longer offered is
+    /// named by its address's last part.
+    #[must_use]
+    pub fn words(&self) -> String {
+        let name = OFFERED
+            .iter()
+            .find(|o| {
+                GitHub {
+                    owner: o.owner,
+                    repo: o.repo,
+                }
+                .source_is(&self.source)
+            })
+            .map_or_else(
+                || self.source.rsplit('/').next().unwrap_or_default(),
+                |o| o.name,
+            );
+        match &self.release {
+            Some(tag) => format!("{name} {tag}"),
+            None => format!(
+                "{} at {} ({name} has no release yet)",
+                self.branch,
+                &self.commit[..self.commit.len().min(10)]
+            ),
+        }
+    }
 }
 
 /// Where a repository is fetched from.
@@ -78,6 +118,13 @@ pub trait Remote {
     /// # Errors
     /// The address that won't answer, or a branch it lacks.
     fn head(&self, branch: &str) -> Result<String, String>;
+    /// The repository's tags, each with the commit it is at.
+    ///
+    /// # Errors
+    /// The address that won't answer.
+    fn tags(&self) -> Result<BTreeMap<String, String>, String>;
+    /// Where its releases are read, and the repository's name there (`owner/repo`).
+    fn releases(&self) -> (&dyn crate::host_world::Releases, String);
     /// The archive (`.tar.gz`) of commit `commit`'s files, under one top folder.
     ///
     /// # Errors
@@ -101,14 +148,21 @@ impl GitHub<'_> {
     }
 }
 
-impl Remote for GitHub<'_> {
-    fn head(&self, branch: &str) -> Result<String, String> {
+impl GitHub<'_> {
+    /// Its list of refs, as git's smart protocol sends it.
+    fn refs(&self) -> Result<String, String> {
         let url = format!(
             "https://github.com/{}/{}.git/info/refs?service=git-upload-pack",
             self.owner, self.repo
         );
         let bytes = crate::components::download(&url, 4 * 1024 * 1024, &mut |_, _| {})?;
-        let refs = String::from_utf8_lossy(&bytes);
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+impl Remote for GitHub<'_> {
+    fn head(&self, branch: &str) -> Result<String, String> {
+        let refs = self.refs()?;
         head_in(&refs, branch).ok_or_else(|| {
             if refs.contains("capabilities^{}") {
                 format!("Nothing is published at {} yet.", self.source())
@@ -126,24 +180,94 @@ impl Remote for GitHub<'_> {
         crate::components::download(&url, MAX_ARCHIVE, &mut |_, _| {})
     }
 
+    fn tags(&self) -> Result<BTreeMap<String, String>, String> {
+        Ok(tags_in(&self.refs()?))
+    }
+
+    fn releases(&self) -> (&dyn crate::host_world::Releases, String) {
+        (
+            &crate::host_world::GitHub,
+            format!("{}/{}", self.owner, self.repo),
+        )
+    }
+
     fn source(&self) -> String {
         format!("https://github.com/{}/{}", self.owner, self.repo)
     }
 }
 
-/// The commit branch `branch` is at in a list of refs as git's smart protocol sends it (each line
-/// a length, the commit and the ref's name).
-#[must_use]
-pub fn head_in(refs: &str, branch: &str) -> Option<String> {
-    let want = format!("refs/heads/{branch}");
-    refs.lines().find_map(|line| {
+/// Each ref in a list of refs as git's smart protocol sends it (each line a length, the commit and
+/// the ref's name), with the commit it names.
+fn refs_in(refs: &str) -> impl Iterator<Item = (&str, String)> {
+    refs.lines().filter_map(|line| {
         let mut words = line.split(|c: char| c.is_whitespace() || c == '\0');
         let first = words.next()?;
         let name = words.next()?;
         // The first line of a list starts with its length; the commit is its last forty digits.
         let commit = first.get(first.len().checked_sub(40)?..)?;
-        (name == want && commit.bytes().all(|b| b.is_ascii_hexdigit()))
-            .then(|| commit.to_ascii_lowercase())
+        commit
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then(|| (name, commit.to_ascii_lowercase()))
+    })
+}
+
+/// The commit branch `branch` is at in a list of refs as git's smart protocol sends it.
+#[must_use]
+pub fn head_in(refs: &str, branch: &str) -> Option<String> {
+    let want = format!("refs/heads/{branch}");
+    refs_in(refs).find_map(|(name, commit)| (name == want).then_some(commit))
+}
+
+/// Every tag in a list of refs as git's smart protocol sends it, with the commit it is at: an
+/// annotated tag's own line names the tag, and the line named for it with `^{}` after, its commit.
+#[must_use]
+pub fn tags_in(refs: &str) -> BTreeMap<String, String> {
+    let mut tags = BTreeMap::new();
+    let mut peeled = BTreeMap::new();
+    for (name, commit) in refs_in(refs) {
+        let Some(tag) = name.strip_prefix("refs/tags/") else {
+            continue;
+        };
+        match tag.strip_suffix("^{}") {
+            Some(tag) => peeled.insert(tag.to_owned(), commit),
+            None => tags.insert(tag.to_owned(), commit),
+        };
+    }
+    tags.extend(peeled);
+    tags
+}
+
+/// The newest release of `remote`, read and checked as a hosted world checks it
+/// ([`crate::host_world`]): its tag, and the commit the tag is at. `None` while the repository has
+/// tagged no release.
+///
+/// # Errors
+/// The remote's errors, a release that doesn't check (its manifest is not the file published, or
+/// is another release's), and a release whose tag the repository lacks.
+pub fn newest_release(remote: &dyn Remote) -> Result<Option<(String, String)>, String> {
+    let tags = remote.tags()?;
+    if !tags
+        .keys()
+        .any(|t| dereth_world_release::version(t).is_some())
+    {
+        return Ok(None);
+    }
+    let (net, repository) = remote.releases();
+    let (manifest, _) = crate::host_world::newest(net, &repository)?;
+    let commit = tags
+        .get(&manifest.release)
+        .cloned()
+        .ok_or_else(|| format!("{} has no tag {}.", remote.source(), manifest.release))?;
+    Ok(Some((manifest.release, commit)))
+}
+
+/// What a remote is followed at now: its newest release and the commit its tag is at, or, before
+/// its first release, the commit `branch` is at.
+fn newest(remote: &dyn Remote, branch: &str) -> Result<(Option<String>, String), String> {
+    Ok(match newest_release(remote)? {
+        Some((tag, commit)) => (Some(tag), commit),
+        None => (None, remote.head(branch)?),
     })
 }
 
@@ -248,8 +372,15 @@ pub fn changes(dir: &Path, f: &Fetched) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Commit `commit` of `remote` unpacked into `dir`, made whole before it takes `dir`'s place.
-fn take(remote: &dyn Remote, branch: &str, commit: &str, dir: &Path) -> Result<(), String> {
+/// Commit `commit` of `remote` (release `release`'s, when it is one) unpacked into `dir`, made
+/// whole before it takes `dir`'s place.
+fn take(
+    remote: &dyn Remote,
+    branch: &str,
+    release: Option<&str>,
+    commit: &str,
+    dir: &Path,
+) -> Result<(), String> {
     let archive = remote.archive(commit)?;
     let name = dir
         .file_name()
@@ -270,6 +401,7 @@ fn take(remote: &dyn Remote, branch: &str, commit: &str, dir: &Path) -> Result<(
         let marker = Fetched {
             source: remote.source(),
             branch: branch.to_owned(),
+            release: release.map(str::to_owned),
             commit: commit.to_owned(),
             files,
         };
@@ -288,12 +420,12 @@ fn take(remote: &dyn Remote, branch: &str, commit: &str, dir: &Path) -> Result<(
     made
 }
 
-/// Fetch `offered` from `remote` into the folder for worlds `home`: its branch's newest commit, in
-/// a folder named for it. Answers its world file.
+/// Fetch `offered` from `remote` into the folder for worlds `home`: its newest release (before its
+/// first, its branch's newest commit), in a folder named for it. Answers its world file.
 ///
 /// # Errors
-/// A folder of that name already there, the remote's errors, and an archive that won't unpack or
-/// holds no world.
+/// A folder of that name already there, the remote's errors, a release that doesn't check, and an
+/// archive that won't unpack or holds no world.
 pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<PathBuf, String> {
     let dir = home.join(offered.folder);
     if dir.exists() {
@@ -304,8 +436,8 @@ pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<Path
         ));
     }
     std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let commit = remote.head(offered.branch)?;
-    take(remote, offered.branch, &commit, &dir)?;
+    let (release, commit) = newest(remote, offered.branch)?;
+    take(remote, offered.branch, release.as_deref(), &commit, &dir)?;
     Ok(dir.join("world.toml"))
 }
 
@@ -313,17 +445,26 @@ pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<Path
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Updated {
-    /// The folder is at the branch's newest commit already.
-    Current { commit: String },
-    /// It was brought from one commit to the other.
-    Moved { from: String, to: String },
+    /// The folder is at the newest release (or, before the first, the branch's newest commit)
+    /// already.
+    Current {
+        commit: String,
+        release: Option<String>,
+    },
+    /// It was brought from one commit to the other, release `release`'s when it is one.
+    Moved {
+        from: String,
+        to: String,
+        release: Option<String>,
+    },
 }
 
-/// Bring fetched folder `dir` up to its branch's newest commit on `remote`: refused, naming them,
-/// while any of its files is not as fetched.
+/// Bring fetched folder `dir` up to the newest release of `remote` (before its first, its
+/// branch's newest commit): refused, naming them, while any of its files is not as fetched.
 ///
 /// # Errors
-/// A folder that wasn't fetched, local changes, and the remote's errors.
+/// A folder that wasn't fetched, local changes, the remote's errors, and a release that doesn't
+/// check.
 pub fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
     let f =
         fetched(dir).ok_or_else(|| format!("{} was not fetched by the launcher", dir.display()))?;
@@ -340,14 +481,24 @@ pub fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
             }
         ));
     }
-    let newest = remote.head(&f.branch)?;
-    if newest == f.commit {
-        return Ok(Updated::Current { commit: newest });
+    let (release, commit) = newest(remote, &f.branch)?;
+    if commit == f.commit {
+        // The same files, now a release's: only the record says so.
+        if release != f.release {
+            let marker = Fetched {
+                release: release.clone(),
+                ..f
+            };
+            let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string())?;
+        }
+        return Ok(Updated::Current { commit, release });
     }
-    take(remote, &f.branch, &newest, dir)?;
+    take(remote, &f.branch, release.as_deref(), &commit, dir)?;
     Ok(Updated::Moved {
         from: f.commit,
-        to: newest,
+        to: commit,
+        release,
     })
 }
 
@@ -360,21 +511,71 @@ mod tests {
     /// A commit as a test has it: its id, and each file's path and text.
     type Commit = (String, Vec<(&'static str, &'static str)>);
 
-    /// A repository as a test has it: its branch's commits, newest last.
+    /// A release as a test has it: its tag, the commit it tags, and the release its manifest says
+    /// it is.
+    type Release = (String, String, String);
+
+    /// A repository as a test has it: its branch's commits and its releases, newest last.
     struct Fake {
         commits: RefCell<Vec<Commit>>,
+        releases: RefCell<Vec<Release>>,
     }
 
     impl Fake {
         fn new(files: Vec<(&'static str, &'static str)>) -> Self {
             Self {
                 commits: RefCell::new(vec![(format!("{:040x}", 1), files)]),
+                releases: RefCell::new(Vec::new()),
             }
         }
         fn commit(&self, files: Vec<(&'static str, &'static str)>) {
             let mut c = self.commits.borrow_mut();
             let n = c.len() + 1;
             c.push((format!("{n:040x}"), files));
+        }
+        /// Release the branch's newest commit as `tag`, its manifest saying it is `says`.
+        fn release_as(&self, tag: &str, says: &str) {
+            let head = self.head("main").unwrap();
+            self.releases
+                .borrow_mut()
+                .push((tag.to_owned(), head, says.to_owned()));
+        }
+        fn release(&self, tag: &str) {
+            self.release_as(tag, tag);
+        }
+        fn manifest(says: &str) -> String {
+            format!(
+                "{{\"format\": 2, \"world\": \"a-world\", \"release\": \"{says}\", \"layers\": []}}"
+            )
+        }
+    }
+
+    impl crate::host_world::Releases for Fake {
+        fn release(&self, repository: &str, tag: Option<&str>) -> Result<String, String> {
+            assert_eq!(repository, "example/a-world");
+            let releases = self.releases.borrow();
+            let (tag, _, says) = match tag {
+                Some(t) => releases.iter().find(|r| r.0 == t),
+                None => releases.last(),
+            }
+            .ok_or("not found (HTTP 404)")?;
+            let manifest = Self::manifest(says);
+            Ok(serde_json::json!({
+                "tag_name": tag,
+                "body": "",
+                "assets": [{
+                    "name": dereth_world_release::MANIFEST,
+                    "browser_download_url": format!("fake:{tag}"),
+                    "digest": format!("sha256:{}", hex(manifest.as_bytes())),
+                }],
+            })
+            .to_string())
+        }
+        fn bytes(&self, url: &str, _limit: u64) -> Result<Vec<u8>, String> {
+            let tag = url.strip_prefix("fake:").ok_or("not the stand-in's")?;
+            let releases = self.releases.borrow();
+            let (_, _, says) = releases.iter().find(|r| r.0 == tag).ok_or("no release")?;
+            Ok(Self::manifest(says).into_bytes())
         }
     }
 
@@ -383,6 +584,17 @@ mod tests {
             (branch == "main")
                 .then(|| self.commits.borrow().last().unwrap().0.clone())
                 .ok_or_else(|| format!("no branch {branch}"))
+        }
+        fn tags(&self) -> Result<BTreeMap<String, String>, String> {
+            Ok(self
+                .releases
+                .borrow()
+                .iter()
+                .map(|(t, c, _)| (t.clone(), c.clone()))
+                .collect())
+        }
+        fn releases(&self) -> (&dyn crate::host_world::Releases, String) {
+            (self, "example/a-world".into())
         }
         fn archive(&self, commit: &str) -> Result<Vec<u8>, String> {
             let commits = self.commits.borrow();
@@ -429,11 +641,12 @@ mod tests {
         d
     }
 
-    /// From a launcher with no repository, fetching one gives a folder of the branch's newest
-    /// commit in the folder for worlds, which the Lyceum page lists and opens as a world
-    /// repository, and which says what it was fetched from and at which commit.
+    /// From a launcher with no repository, fetching one that has no release yet gives a folder of
+    /// the branch's newest commit in the folder for worlds, which the Lyceum page lists and opens
+    /// as a world repository, and which says what it was fetched from, at which commit, and that it
+    /// is no release.
     #[test]
-    fn fetching_a_world_repository_gives_its_branchs_newest_files_in_the_worlds_folder() {
+    fn before_its_first_release_fetching_a_world_repository_gives_its_branchs_newest_files() {
         let home = home("fetch");
         let remote = Fake::new(vec![
             ("world.toml", WORLD),
@@ -456,6 +669,8 @@ mod tests {
         );
         let f = fetched(&home.join("New Dereth")).unwrap();
         assert_eq!(f.commit, format!("{:040x}", 2));
+        assert_eq!(f.release, None);
+        assert_eq!(f.words(), "main at 0000000000 (a-world has no release yet)");
         assert_eq!(f.files.len(), 2);
         assert!(changes(&home.join("New Dereth"), &f).unwrap().is_empty());
         let listed = crate::components::list_worlds(Some(&home), &[]);
@@ -470,9 +685,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// An update takes the branch's newest commit when every file is as fetched (a file the new
-    /// commit drops goes), says so when there is nothing newer, and refuses, naming the files and
-    /// touching nothing, when any was changed or added.
+    /// Before the repository's first release, an update takes the branch's newest commit when
+    /// every file is as fetched (a file the new commit drops goes), says so when there is nothing
+    /// newer, and refuses, naming the files and touching nothing, when any was changed or added.
     #[test]
     fn an_update_fast_forwards_an_unchanged_folder_and_refuses_one_with_local_changes() {
         let home = home("update");
@@ -485,7 +700,8 @@ mod tests {
         assert_eq!(
             update(&remote, dir).unwrap(),
             Updated::Current {
-                commit: format!("{:040x}", 1)
+                commit: format!("{:040x}", 1),
+                release: None,
             }
         );
         remote.commit(vec![
@@ -508,7 +724,8 @@ mod tests {
             update(&remote, dir).unwrap(),
             Updated::Moved {
                 from: format!("{:040x}", 1),
-                to: format!("{:040x}", 2)
+                to: format!("{:040x}", 2),
+                release: None,
             }
         );
         assert!(dir.join("base/emergence/new.toml").exists());
@@ -518,6 +735,134 @@ mod tests {
         );
         assert_eq!(fetched(dir).unwrap().commit, format!("{:040x}", 2));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn files(n: &'static str) -> Vec<(&'static str, &'static str)> {
+        vec![("world.toml", WORLD), ("base/emergence/pack.toml", n)]
+    }
+
+    fn at(n: u32) -> String {
+        format!("{n:040x}")
+    }
+
+    /// Once the repository has releases, fetching takes the newest release's files, not the
+    /// branch's newer commits, and records the release, which the page names.
+    #[test]
+    fn fetching_a_world_repository_takes_its_newest_release() {
+        let home = home("release");
+        let remote = Fake::new(files("one"));
+        remote.release("v0.1.0");
+        remote.commit(files("two"));
+        remote.release("v0.2.0");
+        remote.commit(files("three, not released"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "two"
+        );
+        let f = fetched(dir).unwrap();
+        assert_eq!(f.release.as_deref(), Some("v0.2.0"));
+        assert_eq!(f.commit, at(2));
+        assert_eq!(f.words(), "a-world v0.2.0");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A folder fetched before the first release moves to the first release; after that an update
+    /// follows releases, not the branch: it takes a newer release, stays on its release while the
+    /// branch moves on, and refuses, touching nothing, while the player's own edits are there.
+    #[test]
+    fn an_update_takes_a_newer_release_and_never_a_folder_with_local_changes() {
+        let home = home("update-release");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        assert_eq!(fetched(dir).unwrap().release, None);
+
+        // The first release tags the commit fetched: only the record changes.
+        remote.release("v0.1.0");
+        assert_eq!(
+            update(&remote, dir).unwrap(),
+            Updated::Current {
+                commit: at(1),
+                release: Some("v0.1.0".into()),
+            }
+        );
+        assert_eq!(fetched(dir).unwrap().release.as_deref(), Some("v0.1.0"));
+
+        // The branch moving on is no release.
+        remote.commit(files("two"));
+        assert_eq!(
+            update(&remote, dir).unwrap(),
+            Updated::Current {
+                commit: at(1),
+                release: Some("v0.1.0".into()),
+            }
+        );
+        remote.release("v0.2.0");
+        assert_eq!(
+            update(&remote, dir).unwrap(),
+            Updated::Moved {
+                from: at(1),
+                to: at(2),
+                release: Some("v0.2.0".into()),
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "two"
+        );
+
+        // The player's edit holds the next release off, and nothing is touched.
+        std::fs::write(dir.join("base/emergence/pack.toml"), "mine").unwrap();
+        remote.commit(files("three"));
+        remote.release("v0.3.0");
+        let refused = update(&remote, dir).unwrap_err();
+        assert!(refused.contains("base/emergence/pack.toml"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "mine"
+        );
+        assert_eq!(fetched(dir).unwrap().release.as_deref(), Some("v0.2.0"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A release whose manifest says it is another release is refused: nothing is fetched, and a
+    /// fetched folder is not updated to it.
+    #[test]
+    fn a_release_whose_manifest_is_another_releases_is_refused() {
+        let home = home("mismatch");
+        let remote = Fake::new(files("one"));
+        remote.release_as("v0.1.0", "v0.0.9");
+        let refused = fetch(&remote, &OFFERED[0], &home).unwrap_err();
+        assert!(refused.contains("is of v0.0.9"), "{refused}");
+        assert!(!home.join("New Dereth").exists());
+
+        let remote = Fake::new(files("one"));
+        remote.release("v0.1.0");
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        remote.commit(files("two"));
+        remote.release_as("v0.2.0", "v0.1.0");
+        let refused = update(&remote, dir).unwrap_err();
+        assert!(refused.contains("is of v0.1.0"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "one"
+        );
+        assert_eq!(fetched(dir).unwrap().release.as_deref(), Some("v0.1.0"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A tag's commit is read from git's list of refs: an annotated tag's peeled line wins over the
+    /// tag's own.
+    #[test]
+    fn a_tags_commit_is_read_from_the_list_of_refs() {
+        let refs = "001e# service=git-upload-pack\n0000\n003f6283f6d0a1b2c3d4e5f60718293a4b5c6d7e8f90 refs/heads/main\n003fabcdefabcdefabcdefabcdefabcdefabcdefab refs/tags/v0.1.0\n0042111111111111111111111111111111111111111a refs/tags/v0.1.0^{}\n003f2222222222222222222222222222222222222222 refs/tags/v0.2.0\n0000";
+        let tags = tags_in(refs);
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags["v0.1.0"], "111111111111111111111111111111111111111a");
+        assert_eq!(tags["v0.2.0"], "2222222222222222222222222222222222222222");
     }
 
     /// The commit a branch is at is read from git's list of refs, the first line's length and

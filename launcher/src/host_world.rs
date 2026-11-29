@@ -677,10 +677,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The newest release of `line`: its manifest, checked against the SHA-256 GitHub publishes and
-/// against the release it is of, and its notes.
-fn newest(net: &dyn Releases, line: &Line) -> Result<(Manifest, String), String> {
-    let a = answer(&net.release(line.repository, None)?)?;
+/// The newest release of `repository`: its manifest, checked against the SHA-256 GitHub publishes
+/// and against the release it is of, and its notes.
+pub(crate) fn newest(net: &dyn Releases, repository: &str) -> Result<(Manifest, String), String> {
+    let a = answer(&net.release(repository, None)?)?;
     let bytes = net.bytes(&a.manifest, MANIFEST_LIMIT)?;
     if a.digest.as_deref().is_some_and(|d| d != sha256_hex(&bytes)) {
         return Err(format!(
@@ -825,7 +825,7 @@ fn check_held(
         return Ok(());
     }
     let empyrean = host_runtime::read_definition(dir)?.version;
-    let (manifest, newest_notes) = match newest(net, line) {
+    let (manifest, newest_notes) = match newest(net, line.repository) {
         Ok(found) => found,
         // A world on another world database waits for its line's first release quietly.
         Err(error) if line.moves_in && r.served.is_none() => {

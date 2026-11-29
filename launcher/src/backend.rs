@@ -3222,6 +3222,11 @@ impl Backend {
             ac2: ac2.map(|d| d.display().to_string()),
             ac1: self.state.shared_set().is_some(),
             missing,
+            world_from: world
+                .as_deref()
+                .and_then(Path::parent)
+                .and_then(crate::world_repos::fetched)
+                .map(|f| f.words()),
             world: world.map(|w| w.display().to_string()),
             stale,
             built: built.map(|b| crate::newdereth::BuiltView {
