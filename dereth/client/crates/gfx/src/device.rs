@@ -735,7 +735,9 @@ impl Device {
             debug_settings: gpu_allocator::AllocatorDebugSettings::default(),
             // Acceleration structures and their inputs are reached by their addresses.
             buffer_device_address: ray_queries,
-            allocation_sizes: gpu_allocator::AllocationSizes::default(),
+            // Memory is reserved from the driver in blocks of 64 MB. A block goes back only once
+            // nothing is left in it, and a small one empties far sooner than a large one.
+            allocation_sizes: gpu_allocator::AllocationSizes::new(64 << 20, 64 << 20),
         })
         .map_err(|e| Error::Allocation(e.to_string()))?;
         let pool_info = vk::CommandPoolCreateInfo::default()

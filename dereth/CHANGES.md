@@ -16,9 +16,12 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: joining a server on the land you built skips downloading it.
 - Horizon: the date and time now show as soon as you enter the world.
 - Plugins: nav.follow stops behind a leader that stops.
+- The client now says so when the graphics card stops responding, instead of vanishing.
+- Horizon uses less memory for its fonts.
+- The client uses about a gigabyte less memory with an art pack installed.
+- The remaster uses about 250 MB less memory and far less video memory.
 
 ## 0.4.24 (2026-11-28)
-- Horizon uses less memory for its fonts.
 - XP Meter: kills, deaths and luminance per hour, and statistics for each monster.
 - Fixed plugin buttons just under a list not taking clicks.
 - Navigator: in a dungeon, lists it and its exits first, then what is nearest its entrance.
@@ -52,8 +55,6 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Navigator: routes now go around the barriers of houses you can't enter.
 - Large data patches apply much faster, and show their progress.
 - dereth-art can build the AC2-in-AC1 world from your own installs.
-- The client uses about a gigabyte less memory with an art pack installed.
-- The remaster uses about 250 MB less memory.
 
 ## 0.4.23 (2026-11-23)
 - Horizon: fixed plugin windows over a moved party list not taking clicks or drags.
