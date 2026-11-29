@@ -1,8 +1,9 @@
 //! A hosted world following its world repository's releases: the world's own rows, released with
 //! every change to the repository, put in by themselves as the world's server updates are.
 //!
-//! A world whose era plays a world repository ([`LINES`]: New Dereth's) serves one layer of it,
-//! fetched from a release by Get world database ([`fetched`] records which). Each check reads the
+//! A world whose era plays a world repository ([`LINES`]: New Dereth's, and `empyrean-world`'s for
+//! Launch, Infiltration and the end of retail) serves one layer of it, fetched from a release by Get
+//! world database ([`fetched`] records which). Each check reads the
 //! newest release's `manifest.json` (that one release, never a list of them) and compares the layer
 //! served with it ([`dereth_world_release::step`]):
 //!
@@ -23,6 +24,13 @@
 //!   ([`set_land_builder`]); a land it can't build so that it serves the release (its files are
 //!   missing, or its converter makes another land format) holds the update, saying why
 //!   ([`land_is_built`]).
+//!
+//! A Launch, Infiltration or end-of-retail world that plays another world database (ACE's, or
+//! the Launch world published before `empyrean-world`) is never moved by itself: it is offered a
+//! one-time move ([`move_in`]), which the host takes. The move checks first that the world's saved
+//! houses keep their places on the new world (the server's own check, run by its import tool), and
+//! refuses with the reason when they wouldn't; it keeps the world database it replaces, so Undo
+//! puts it back.
 //!
 //! The world database replaced is kept beside the new one, so Undo puts it back
 //! ([`rollback`]), and an update undone isn't taken by itself again. Anything that fails on the
@@ -51,16 +59,52 @@ pub struct Line {
     pub layer: &'static str,
     /// The world's name, as the page says it.
     pub name: &'static str,
+    /// A world of the era that plays another world database (one Get world database fetched before
+    /// the era played this line, or one an operator chose) moves onto the line only when its host
+    /// takes the move ([`move_in`]). Otherwise a world database fetched before the world kept a
+    /// record is known by its SHA-256, and swapped when it isn't the release's.
+    pub moves_in: bool,
 }
 
+/// `empyrean-world`, AC1's world from 1999 to 2017 as monthly layers, whose written layers are the
+/// Launch, Infiltration and end-of-retail worlds.
+const EMPYREAN_WORLD: &str = "dereth-network/empyrean-world";
+
 /// Every era that plays a world repository, and its line.
-pub const LINES: [Line; 1] = [Line {
-    era: "newdereth",
-    line: "newdereth-emergence",
-    repository: "dereth-network/empyrean-world-newdereth",
-    layer: "",
-    name: "New Dereth",
-}];
+pub const LINES: [Line; 4] = [
+    Line {
+        era: "newdereth",
+        line: "newdereth-emergence",
+        repository: "dereth-network/empyrean-world-newdereth",
+        layer: "",
+        name: "New Dereth",
+        moves_in: false,
+    },
+    Line {
+        era: "launch",
+        line: "dereth-launch",
+        repository: EMPYREAN_WORLD,
+        layer: "base",
+        name: "Launch",
+        moves_in: true,
+    },
+    Line {
+        era: "infiltration",
+        line: "dereth-infiltration",
+        repository: EMPYREAN_WORLD,
+        layer: "2005-02-infiltration",
+        name: "Infiltration",
+        moves_in: true,
+    },
+    Line {
+        era: "eor",
+        line: "dereth-eor",
+        repository: EMPYREAN_WORLD,
+        layer: "2014-05-may-patch",
+        name: "End of Retail",
+        moves_in: true,
+    },
+];
 
 /// The line era `era` plays, when it plays one.
 #[must_use]
@@ -120,6 +164,21 @@ pub struct Record {
     pub message: Option<String>,
     /// When the world's releases were last checked, in seconds since 1970.
     pub checked: Option<u64>,
+    /// For a world playing another world database: the world its line offers to move it to, which
+    /// waits for the host ([`move_in`]).
+    pub movable: Option<Offer>,
+    /// For a world moved onto its line: the world database it played before, which Undo puts
+    /// back while no later update has replaced it.
+    pub moved_from: Option<Own>,
+}
+
+/// A world's own world database, kept beside the one it moved to: what it was, in words, and what
+/// its `<pack>.base` said of the release it was made from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub words: String,
+    pub base: Option<String>,
 }
 
 /// The record of the world in `dir`; empty when it has none.
@@ -152,6 +211,12 @@ pub struct View {
     pub pending: Option<String>,
     /// The release Undo goes back to.
     pub undo: Option<String>,
+    /// For a world playing another world database: the release it is offered to move to, and that
+    /// release's change log entries.
+    pub movable: Option<String>,
+    pub movable_notes: String,
+    /// For a world moved onto its line: the world database Undo puts back, in words.
+    pub moved_from: Option<String>,
     pub message: Option<String>,
     pub checked: Option<u64>,
 }
@@ -172,6 +237,9 @@ pub fn view(dir: &Path) -> Option<View> {
         offered_notes: r.offer.map(|o| o.notes).unwrap_or_default(),
         pending: r.pending.map(|o| o.to.release),
         undo: r.undo.map(|s| s.release),
+        movable: r.movable.as_ref().map(|o| o.to.release.clone()),
+        movable_notes: r.movable.map(|o| o.notes).unwrap_or_default(),
+        moved_from: r.moved_from.map(|o| o.words),
         message: r.message,
         checked: r.checked,
     })
@@ -227,12 +295,17 @@ pub fn fetched_layer(said: &str) -> Option<Served> {
 /// After Get world database fetched the world in `dir` a layer of its line's release, as its
 /// output `said` names it: that is what it serves now. The next check fills in the rest from that
 /// release's manifest. What Undo would have put back, and any update waiting, are dropped: the
-/// world database they were made against is gone.
+/// world database they were made against is gone. A world database that is no line's (ACE's)
+/// leaves the world serving nothing of its line.
 ///
 /// # Errors
 /// A record that can't be written.
 pub fn fetched(dir: &Path, said: &str) -> Result<(), String> {
     let Some(served) = fetched_layer(said) else {
+        if dir.join(RECORD).is_file() {
+            let _ = std::fs::remove_file(dir.join(CANDIDATE));
+            save(dir, &Record::default())?;
+        }
         return Ok(());
     };
     let _ = std::fs::remove_file(dir.join(CANDIDATE));
@@ -340,6 +413,57 @@ impl Import {
     }
 }
 
+impl Import {
+    /// Whether the world's saved houses keep their places on the world database `pack`, as the
+    /// server starting on it checks (`world cutover --pack`): every saved house, hook, storage and
+    /// house permission of the shard database `shard` under a guid `pack` numbers as the world
+    /// database it was saved with did. A world that has saved nothing passes.
+    ///
+    /// # Errors
+    /// The rows that would follow a guid elsewhere, one a line, or a check that couldn't run (an
+    /// `empyrean-import` too old to know it says so).
+    pub fn guard(&self, pack: &Path, shard: &Path) -> Result<(), String> {
+        if !shard.is_file() {
+            return Ok(());
+        }
+        let dir = pack.parent().unwrap_or(pack);
+        let output = crate::components::command(&self.program)
+            .args([
+                "world".as_ref(),
+                "cutover".as_ref(),
+                "--pack".as_ref(),
+                pack.as_os_str(),
+            ])
+            .args(["--shard".as_ref(), shard.as_os_str()])
+            .current_dir(dir)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        if output.status.success() {
+            return Ok(());
+        }
+        let refused: Vec<&str> = said
+            .lines()
+            .filter(|l| l.starts_with("saved static") || l.starts_with("house permission"))
+            .collect();
+        if refused.is_empty() {
+            let why = host_config::redact(&String::from_utf8_lossy(&output.stderr));
+            return Err(if why.contains("usage:") {
+                "This world's Empyrean can't check its saved houses against another world: update \
+                 Empyrean first."
+                    .into()
+            } else {
+                format!("Its saved houses could not be checked: {}", why.trim())
+            });
+        }
+        Err(format!(
+            "{} of its saved houses would land on other places in the new world:\n{}",
+            refused.len(),
+            refused.join("\n")
+        ))
+    }
+}
+
 impl Fetcher for Import {
     fn pack(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
         let dir = out.parent().unwrap_or(out);
@@ -425,9 +549,21 @@ pub const RELEASES_VAR: &str = "DERETH_WORLD_RELEASES";
 pub struct Folder(pub PathBuf);
 
 impl Folder {
-    fn tag_dir(&self, tag: Option<&str>) -> Result<(String, PathBuf), String> {
-        let tags: Vec<String> = std::fs::read_dir(&self.0)
-            .map_err(|e| format!("{}: {e}", self.0.display()))?
+    /// The folder of `repository`'s releases: its world's own folder in this one, when it has one.
+    fn root(&self, repository: &str) -> PathBuf {
+        let key = repository.rsplit('/').next().unwrap_or(repository);
+        let own = self.0.join(key);
+        if own.is_dir() {
+            own
+        } else {
+            self.0.clone()
+        }
+    }
+
+    fn tag_dir(&self, repository: &str, tag: Option<&str>) -> Result<(String, PathBuf), String> {
+        let root = self.root(repository);
+        let tags: Vec<String> = std::fs::read_dir(&root)
+            .map_err(|e| format!("{}: {e}", root.display()))?
             .filter_map(Result::ok)
             .filter(|e| e.path().join(release::MANIFEST).is_file())
             .filter_map(|e| e.file_name().to_str().map(str::to_owned))
@@ -438,21 +574,24 @@ impl Folder {
             None => tags.iter().max_by_key(|t| release::version(t)).cloned(),
         }
         .ok_or("not found (HTTP 404)")?;
-        let dir = self.0.join(&tag);
+        let dir = root.join(&tag);
         Ok((tag, dir))
     }
 }
 
 impl Releases for Folder {
-    fn release(&self, _repository: &str, tag: Option<&str>) -> Result<String, String> {
-        let (tag, dir) = self.tag_dir(tag)?;
+    fn release(&self, repository: &str, tag: Option<&str>) -> Result<String, String> {
+        let (tag, dir) = self.tag_dir(repository, tag)?;
         let manifest = std::fs::read(dir.join(release::MANIFEST)).map_err(|e| e.to_string())?;
+        let at = dir
+            .strip_prefix(&self.0)
+            .map_or_else(|_| tag.clone(), |p| p.to_string_lossy().replace('\\', "/"));
         Ok(serde_json::json!({
             "tag_name": tag,
             "body": std::fs::read_to_string(dir.join("NOTES.md")).unwrap_or_default(),
             "assets": [{
                 "name": release::MANIFEST,
-                "browser_download_url": format!("folder:{tag}/{}", release::MANIFEST),
+                "browser_download_url": format!("folder:{at}/{}", release::MANIFEST),
                 "digest": format!("sha256:{}", sha256_hex(&manifest)),
             }],
         })
@@ -470,8 +609,8 @@ impl Releases for Folder {
 }
 
 impl Fetcher for Folder {
-    fn pack(&self, _line: &Line, to: &Served, out: &Path) -> Result<(), String> {
-        let (_, dir) = self.tag_dir(Some(&to.release))?;
+    fn pack(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        let (_, dir) = self.tag_dir(line.repository, Some(&to.release))?;
         let text =
             std::fs::read_to_string(dir.join(release::MANIFEST)).map_err(|e| e.to_string())?;
         let manifest = Manifest::parse(&text)?;
@@ -480,7 +619,7 @@ impl Fetcher for Folder {
             .pack
             .clone()
             .ok_or("The release packs no world for that layer.")?;
-        let (_, holder) = self.tag_dir(Some(&pack.release))?;
+        let (_, holder) = self.tag_dir(line.repository, Some(&pack.release))?;
         std::fs::copy(holder.join(&pack.asset), out).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -676,6 +815,7 @@ fn check_held(
     let hold = hold_of(text, dir);
     if let Some(hold) = hold {
         r.offer = None;
+        r.movable = None;
         r.message = Some(hold.words(line.name));
         return Ok(());
     }
@@ -685,7 +825,19 @@ fn check_held(
         return Ok(());
     }
     let empyrean = host_runtime::read_definition(dir)?.version;
-    let (manifest, newest_notes) = newest(net, line)?;
+    let (manifest, newest_notes) = match newest(net, line) {
+        Ok(found) => found,
+        // A world on another world database waits for its line's first release quietly.
+        Err(error) if line.moves_in && r.served.is_none() => {
+            r.movable = None;
+            r.message = Some(format!(
+                "{} has no release to move this world to yet: {error}",
+                line.name
+            ));
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     // A world fetched before it kept a record is known by its world database's own SHA-256: the
     // newest release's pack when it is that, else another world, to be swapped.
     let served = match r.served.clone() {
@@ -706,6 +858,35 @@ fn check_held(
         },
     )?;
     let notes_for = |tag: &str| notes_of(net, line, tag, &manifest.release, &newest_notes);
+    // A world playing another world database moves onto its line only when its host takes the
+    // move: it is offered, and nothing is downloaded. One that plays the release's own pack serves
+    // it from now on.
+    let step = match step {
+        Step::Swap(swap) if line.moves_in && r.served.is_none() => {
+            r.offer = None;
+            r.message = Some(format!(
+                "This world plays {}, so {}'s releases are not put in. Move it to {} {} to follow them.",
+                own_words(dir),
+                line.name,
+                line.name,
+                swap.to.release
+            ));
+            r.movable = Some(Offer {
+                notes: notes_for(&changed_in(&swap.to)),
+                build: matches!(swap.fetch, Some(Fetch::Build)),
+                land_only: false,
+                land: None,
+                to: swap.to,
+            });
+            return Ok(());
+        }
+        Step::Current if line.moves_in && r.served.is_none() => {
+            let layer = manifest.layer(line.layer)?;
+            Step::Record(Served::of(&manifest, layer))
+        }
+        step => step,
+    };
+    r.movable = None;
     let swap = match step {
         Step::Current => {
             if r.notes.is_empty() {
@@ -914,6 +1095,8 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             r.undo = if offer.land_only {
                 r.undo.take()
             } else {
+                // The world database a move replaced is gone now: Undo puts back this one.
+                r.moved_from = None;
                 r.served.take()
             };
             r.message = Some(format!("Updated the world to {name} {}.", offer.to.release));
@@ -945,6 +1128,11 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
 pub fn rollback(dir: &Path) -> Result<String, String> {
     let _held = host_updates::hold(dir)?;
     let mut r = record(dir);
+    if r.undo.is_none() {
+        if let Some(own) = r.moved_from.clone() {
+            return undo_move(dir, &mut r, &own);
+        }
+    }
     let was = r.undo.clone().ok_or("There is no world update to undo.")?;
     let pack = crate::host_publication::pack_path(dir);
     let kept = beside(&pack, ".previous");
@@ -970,6 +1158,144 @@ pub fn rollback(dir: &Path) -> Result<String, String> {
     Ok(was.release)
 }
 
+/// The world database the world in `dir` plays, in words: the ACE (or Launch) world release it was
+/// made from, as its `<pack>.base` says, else its own world database.
+fn own_words(dir: &Path) -> String {
+    let pack = crate::host_publication::pack_path(dir);
+    match host_config::recorded_base(&pack) {
+        Some(b) => {
+            let world = match b.era {
+                "eor" => "ACE's end-of-retail world database",
+                "infiltration" => "ACE's Infiltration world database",
+                "launch" => "the Launch world database",
+                _ => "a world database",
+            };
+            format!("{world} {}", b.version)
+        }
+        None => "a world database of its own".into(),
+    }
+}
+
+/// Move the stopped world in `dir`, which plays another world database, onto the world its line
+/// offers ([`Record::movable`]), getting it through `fetch`. First `guard` checks the new world
+/// against the world's saved houses (the server's own check: none may be left under a guid the new
+/// world numbers otherwise), and the move is refused, saying why, when it doesn't pass. The world
+/// database it played is kept beside the new one, so Undo puts it back; anything that fails on the
+/// way leaves the world on the one it played. What it serves now.
+///
+/// # Errors
+/// No move offered, a world that plays the host's own edits, a download or check that fails, and a
+/// world database that won't move; said in the record too.
+pub fn move_in(
+    dir: &Path,
+    fetch: &dyn Fetcher,
+    guard: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let _held = host_updates::hold(dir)?;
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
+    let line = line_of(&host_config::Settings::from_config(&text)?.era)
+        .filter(|l| l.moves_in)
+        .ok_or("This world's era has no world to move to.")?;
+    let mut r = record(dir);
+    let offer = r
+        .movable
+        .clone()
+        .ok_or("There is no move offered: check the world for updates first.")?;
+    let candidate = dir.join(CANDIDATE);
+    let result = (|| {
+        if let Some(hold) = hold_of(&text, dir) {
+            return Err(hold.words(line.name));
+        }
+        let _ = std::fs::remove_file(&candidate);
+        if offer.build {
+            fetch.build(line, &offer.to, &candidate)?;
+        } else {
+            fetch.pack(line, &offer.to, &candidate)?;
+            let sha = file_sha256(&candidate)?;
+            if offer
+                .to
+                .pack_sha256
+                .as_deref()
+                .is_some_and(|want| want != sha)
+            {
+                return Err("The download is not the pack the release names.".into());
+            }
+        }
+        guard(&candidate)?;
+        let pack = crate::host_publication::pack_path(dir);
+        let kept = beside(&pack, ".previous");
+        let base = std::fs::read_to_string(host_config::base_record(&pack)).ok();
+        let words = own_words(dir);
+        let _ = std::fs::remove_file(&kept);
+        std::fs::rename(&pack, &kept).map_err(|e| e.to_string())?;
+        if let Err(error) = std::fs::rename(&candidate, &pack) {
+            let _ = std::fs::rename(&kept, &pack);
+            return Err(error.to_string());
+        }
+        let _ = std::fs::remove_file(host_config::base_record(&pack));
+        Ok(Own { words, base })
+    })();
+    match result {
+        Ok(own) => {
+            r.message = Some(format!(
+                "Moved the world to {} {}. Undo puts {} back.",
+                line.name, offer.to.release, own.words
+            ));
+            r.moved_from = Some(own);
+            r.notes = offer.notes;
+            r.served = Some(offer.to.clone());
+            r.movable = None;
+            r.offer = None;
+            r.pending = None;
+            r.undo = None;
+            r.skipped = None;
+            save(dir, &r)?;
+            Ok(offer.to.release)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&candidate);
+            let message = format!(
+                "The world was not moved to {} {}: {error} It plays {} as before.",
+                line.name,
+                offer.to.release,
+                own_words(dir)
+            );
+            r.message = Some(message.clone());
+            save(dir, &r)?;
+            Err(message)
+        }
+    }
+}
+
+/// Undo a move ([`move_in`]): the world database the world played before goes back in, and it is
+/// offered the move again at its next check.
+fn undo_move(dir: &Path, r: &mut Record, own: &Own) -> Result<String, String> {
+    let pack = crate::host_publication::pack_path(dir);
+    let kept = beside(&pack, ".previous");
+    if !kept.is_file() {
+        return Err("The world database it played before is gone.".into());
+    }
+    let undone = beside(&pack, ".undone");
+    let _ = std::fs::remove_file(&undone);
+    std::fs::rename(&pack, &undone).map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::rename(&kept, &pack) {
+        let _ = std::fs::rename(&undone, &pack);
+        return Err(error.to_string());
+    }
+    let _ = std::fs::remove_file(&undone);
+    if let Some(base) = &own.base {
+        std::fs::write(host_config::base_record(&pack), base).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(dir.join(CANDIDATE));
+    *r = Record {
+        message: Some(format!("Back on {}.", own.words)),
+        checked: r.checked,
+        ..Record::default()
+    };
+    save(dir, r)?;
+    Ok(own.words.clone())
+}
+
 /// Drop the world update downloaded for the world in `dir`: it waits for the host again, and isn't
 /// downloaded by itself.
 ///
@@ -993,6 +1319,45 @@ pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Move the stopped world in `dir` onto the world its line offers ([`move_in`]), over the network
+/// (or the folder of releases [`RELEASES_VAR`] names), checked first against its saved houses by its
+/// own `empyrean-import` ([`Import::guard`]).
+///
+/// # Errors
+/// As [`move_in`], and a world without its `empyrean-import`.
+pub fn move_now(dir: &Path) -> Result<String, String> {
+    let import = Import::of(dir)?;
+    let guard = |pack: &Path| import.guard(pack, &shard_path(dir));
+    if let Some(folder) = std::env::var_os(RELEASES_VAR).filter(|v| !v.is_empty()) {
+        return move_in(dir, &Folder(PathBuf::from(folder)), &guard);
+    }
+    move_in(dir, &import, &guard)
+}
+
+/// The shard database of the world in `dir`: its configuration's `[database] shard_db_path`, else
+/// `shard.db` beside it.
+#[must_use]
+pub fn shard_path(dir: &Path) -> PathBuf {
+    let named = std::fs::read_to_string(dir.join("empyrean.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
+        .and_then(|d| {
+            d.get("database")?
+                .get("shard_db_path")?
+                .as_str()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "shard.db".into());
+    let path = Path::new(&named);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        dir.join(path)
+    }
 }
 
 /// Check the world in `dir` for a newer release of its world repository over the network, with

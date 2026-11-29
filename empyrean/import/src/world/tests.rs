@@ -2193,6 +2193,123 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
     );
 }
 
+/// A folder of releases (`DERETH_WORLD_RELEASES`) answers as GitHub's releases do: the newest
+/// release or a tagged one, its manifest checked by the digest worked out from the file, and the
+/// one pack the layer names, in whichever release holds it. The manifest is kept in the cache
+/// beside the pack, which is how the tests find a pinned release's packs there; and a test reads a
+/// layer's pack from the folder itself, from its pinned release, or its newest without a pin.
+#[test]
+fn a_folder_of_releases_is_read_as_githubs_and_the_tests_find_a_layers_pack_in_it() {
+    use crate::fetch::Version;
+    use crate::fetch_repo::{fetch, Folder, Get as _, RepoOptions};
+    use empyrean_common::test_paths::world_repo_pack_in;
+    let dir = Scratch::new("fetch-folder");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[(
+            "1999-12-sudden-season",
+            Some(
+                "[[weenie]]
+class = 11
+int = { Value = 5 }
+",
+            ),
+        )],
+    );
+    keyed(&path);
+    let root = dir.0.join("releases");
+    let m1 = released(&path, "v0.1.0", None, &root.join("v0.1.0")).expect("released");
+    let patch = dir.0.join("patches/1999-12-sudden-season/patch.toml");
+    append(
+        &patch,
+        "status = \"written\"
+",
+    );
+    let m2 = released(&path, "v0.2.0", Some(&m1), &root.join("v0.2.0")).expect("released");
+    // A folder that isn't a release, and a file beside them, are passed over.
+    std::fs::create_dir_all(root.join("v9.9.9")).expect("folder");
+    std::fs::write(root.join("notes.txt"), "x").expect("file");
+    let folder = Folder(root.clone());
+    // What a fetch says it gets is the file in the folder, not the address it stands for.
+    assert_eq!(
+        folder.getting("https://github.com/x/test-world/releases/download/v0.1.0/base.pack"),
+        format!(
+            "reading {}",
+            root.join("v0.1.0").join("base.pack").display()
+        )
+    );
+    let answer = folder
+        .json("https://api.github.com/repos/x/test-world/releases/latest")
+        .expect("answers");
+    assert!(answer.contains("\"tag_name\":\"v0.2.0\""), "{answer}");
+    assert!(folder
+        .json("https://api.github.com/repos/x/test-world/releases/tags/v0.3.0")
+        .expect_err("refused")
+        .contains("HTTP 404"));
+    assert!(folder
+        .bytes(
+            "https://github.com/x/test-world/releases/download/v0.1.0/../v0.2.0/manifest.json",
+            1 << 20
+        )
+        .is_err());
+    let cache = dir.0.join("cache");
+    let opts = |line, layer: &str| RepoOptions {
+        line,
+        layer: layer.into(),
+        version: Version::Pinned,
+        dir: Some(cache.clone()),
+        out: None,
+    };
+    let newest = line("", "", "base");
+    let base = fetch(&opts(newest, "base"), &folder).expect("fetched");
+    assert_eq!(
+        std::fs::read(&base).expect("cached"),
+        std::fs::read(root.join("v0.1.0/base.pack")).expect("released")
+    );
+    let kept = cache.join("test-world-v0.2.0.manifest.json");
+    assert_eq!(
+        std::fs::read(&kept).expect("kept"),
+        std::fs::read(root.join("v0.2.0/manifest.json")).expect("released")
+    );
+    // A pin the folder doesn't hold is refused.
+    let e = fetch(
+        &opts(line("v0.4.0", &"0".repeat(64), "base"), "base"),
+        &folder,
+    )
+    .expect_err("refused");
+    assert!(e.contains("HTTP 404"), "{e}");
+    // The tests: the newest release of a folder without a pin, its pinned one with a pin, and the
+    // pinned release fetched into the cache.
+    let written = line("", "", "1999-12-sudden-season");
+    assert_eq!(
+        world_repo_pack_in(written, Some(root.clone()), None).expect("found"),
+        root.join("v0.2.0/1999-12-sudden-season.pack")
+    );
+    let pinned = line("v0.1.0", "", "base");
+    assert_eq!(
+        world_repo_pack_in(pinned, Some(root.clone()), None).expect("found"),
+        root.join("v0.1.0/base.pack")
+    );
+    // At v0.1.0 the patch was unwritten, so no release packed its world.
+    assert!(world_repo_pack_in(
+        line("v0.1.0", "", "1999-12-sudden-season"),
+        Some(root.clone()),
+        None
+    )
+    .expect_err("refused")
+    .contains("no pack"));
+    let from_cache = line("v0.2.0", "", "base");
+    assert_eq!(
+        world_repo_pack_in(from_cache, None, Some(cache.clone())).expect("found"),
+        base
+    );
+    assert!(world_repo_pack_in(newest, None, Some(cache.clone()))
+        .expect_err("refused")
+        .contains("DERETH_WORLD_RELEASES"));
+    assert_eq!(m2.layers.len(), 2);
+}
+
 /// A line that names no layer serves the newest written layer of its release: a written patch over
 /// the base rather than the base, and not an unwritten patch above it; `--layer` still serves any
 /// other. With no patch written, it is the base.
@@ -2692,6 +2809,103 @@ fn a_pack_above_a_re_keying_checkpoint_carries_its_keys_and_a_numbered_shard_mov
             0
         )
     );
+}
+
+/// A cutover checked against built packs, as a server starting on each checks it, changing nothing:
+/// a shard saved on the checkpoint's dump, with a house under a guid the keys move, is refused for
+/// the pack that carries them and moves onto the base, which keeps its source's guids; a shard a
+/// server numbered by the world's keys moves onto the keyed pack, and is refused back on the base,
+/// which doesn't place its house.
+#[test]
+fn a_cutover_against_a_pack_checks_its_keys_and_a_numbered_shard_against_a_pack_without_them() {
+    let dir = Scratch::new("cutover-pack");
+    let path = keyed_world(&dir.0);
+    let dumps = dir.0.join("dumps");
+    std::fs::create_dir_all(&dumps).expect("folder");
+    std::fs::write(dumps.join("ACE-World-16PY-db-v0.8.7.sql"), "").expect("written");
+    let built = |layer: &str| {
+        let out = dir.0.join(format!("{layer}.pack"));
+        let args: Vec<String> = [
+            "--world",
+            path.to_str().expect("utf-8"),
+            "--layer",
+            layer,
+            "--dumps",
+            dumps.to_str().expect("utf-8"),
+            "--out",
+            out.to_str().expect("utf-8"),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        assert!(super::run_build(&args).expect("builds"));
+        out
+    };
+    let (later, base) = (built("2005-03-later"), built("base"));
+    let shard = dir.0.join("shard.sqlite");
+    let rows = |sql: &str| {
+        empyrean_store::SqliteShard::open(&shard)
+            .expect("opens")
+            .connection()
+            .execute_batch(sql)
+            .expect("rows");
+    };
+    rows("INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009001, 9621, 53);");
+    let before = std::fs::read(&shard).expect("read");
+    let (checkpoint, _, found) = super::cutover::check_pack(&later, &shard).expect("checks");
+    assert_eq!(checkpoint.as_deref(), Some("2005-02-infiltration"));
+    assert_eq!(
+        found,
+        ["saved static 0x70009001 (weenie 9621, House): 2005-02-infiltration's keys.toml moves its placement to 0x70009005"]
+    );
+    let (checkpoint, _, found) = super::cutover::check_pack(&base, &shard).expect("checks");
+    assert_eq!((checkpoint, found.len()), (None, 0));
+    let args = |pack: &Path| -> Vec<String> {
+        vec![
+            "--pack".into(),
+            pack.to_string_lossy().into_owned(),
+            "--shard".into(),
+            shard.to_string_lossy().into_owned(),
+        ]
+    };
+    assert!(!super::cutover::run(&args(&later)).expect("runs"));
+    assert!(super::cutover::run(&args(&base)).expect("runs"));
+    assert_eq!(std::fs::read(&shard).expect("read"), before, "only read");
+    // Numbered by the world's keys (a server started it on the keyed world), its house since saved
+    // under the guid the keys give it.
+    rows("DELETE FROM biota;");
+    {
+        let db = empyrean_store::SqliteShard::open(&shard).expect("opens");
+        let keys = empyrean_common::world_keys::WorldKeys::of(
+            "2005-02-infiltration",
+            [(0x7000_9001, 0x7000_9005)],
+        )
+        .expect("keys");
+        assert!(
+            empyrean_store::saved_placements::take_world_keys(db.connection(), &keys)
+                .expect("checks")
+                .is_empty()
+        );
+    }
+    rows("INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009005, 9621, 53);");
+    assert!(super::cutover::run(&args(&later)).expect("runs"));
+    let (checkpoint, _, found) = super::cutover::check_pack(&base, &shard).expect("checks");
+    assert_eq!(checkpoint.as_deref(), Some("2005-02-infiltration"));
+    assert_eq!(
+        found,
+        ["saved static 0x70009005 (weenie 9621, House), saved under 2005-02-infiltration's keys: this world has no placement 0x70009005"]
+    );
+    assert!(!super::cutover::run(&args(&base)).expect("runs"));
+    // Neither a pack nor a world and layer, or both: the usage.
+    assert!(super::cutover::run(&["--shard".into(), "x".into()]).is_err());
+    let mut both = args(&base);
+    both.extend([
+        "--world".into(),
+        "w.toml".into(),
+        "--layer".into(),
+        "base".into(),
+    ]);
+    assert!(super::cutover::run(&both).is_err());
 }
 
 /// A world with rules of its own builds a pack that carries them, and its `world.sql` and

@@ -396,8 +396,9 @@ pub fn main(options: &Options) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Not ACE: a world whose checkpoint re-keys placements refuses a shard saved under the numbering
-    // of the dump it re-keys.
+    // Not ACE (V585): a world whose checkpoint re-keys placements refuses a shard saved under the numbering
+    // of the dump it re-keys, and a world without keys one saved under a keyed world's numbering
+    // that it places otherwise.
     match world_pack::shard_against_world_keys(
         &*content,
         &database_manager::configured_shard_db_path(&config, &paths),

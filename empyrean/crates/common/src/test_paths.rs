@@ -7,6 +7,7 @@
 //! | `world.pack` | `EMPYREAN_TEST_WORLD_PACK` | `world.pack` |
 //! | an Infiltration `world.pack` | `EMPYREAN_TEST_INFILTRATION_PACK` | `world.pack.infiltration` |
 //! | ACE world-database dump | `EMPYREAN_WORLD_SQL` | `world-database/ACE-World-Database-<pin>.sql`, else the fetch cache |
+//! | a world repository's layer pack | `DERETH_WORLD_RELEASES` | the pinned release in the fetch cache |
 //! | reassembled messages | `DERETH_TEST_NETBLOBS` | `fixtures/message-corpus` |
 //! | recorded sessions | `DERETH_TEST_CAPTURES` | `fixtures/packet-captures` |
 //!
@@ -216,6 +217,117 @@ pub fn world_sql() -> PathBuf {
         return found;
     }
     world_release::cached_sql(world_release::PINNED_TAG).unwrap_or(found)
+}
+
+/// The pack of `line`'s layer in the release of its world the tests read: from a folder of
+/// releases ([`world_release::RELEASES_VAR`]) its pinned release, or its newest while it has no
+/// pin; else, for a pinned line, the pinned release in the fetch cache, where `empyrean-import
+/// fetch --world <line>` keeps its manifest and packs.
+///
+/// # Errors
+/// No such release or pack, said with how to get one.
+pub fn world_repo_pack(line: &world_release::WorldRepo) -> Result<PathBuf, String> {
+    world_repo_pack_in(line, line.release_folder(), world_release::cache_dir())
+}
+
+/// [`world_repo_pack`], reading the folder of releases `folder` (`None`: none named) and the fetch
+/// cache `cache`.
+///
+/// # Errors
+/// As [`world_repo_pack`].
+pub fn world_repo_pack_in(
+    line: &world_release::WorldRepo,
+    folder: Option<PathBuf>,
+    cache: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let from_folder = folder.is_some();
+    let (dir, manifest) = if let Some(folder) = folder {
+        let tag = if line.has_pin() {
+            line.pinned_tag.to_owned()
+        } else {
+            newest_release(&folder).ok_or_else(|| {
+                format!(
+                    "{} ({}) holds no release of {} (a folder named by its tag, with its {})",
+                    folder.display(),
+                    world_release::RELEASES_VAR,
+                    line.key(),
+                    world_release::MANIFEST
+                )
+            })?
+        };
+        let dir = folder.join(&tag);
+        (
+            dir.clone(),
+            read_manifest(&dir.join(world_release::MANIFEST))?,
+        )
+    } else if line.has_pin() {
+        let cache = cache.ok_or("no per-user cache folder")?;
+        let path = cache.join(line.manifest_name(line.pinned_tag));
+        let m = read_manifest(&path).map_err(|e| {
+            format!(
+                "{e} (`cargo run --profile test-release -p empyrean-import -- fetch --world {}` keeps it there)",
+                line.id
+            )
+        })?;
+        (cache, m)
+    } else {
+        return Err(format!(
+            "{} has no published release this build pins: set {} to a folder of its releases (`empyrean-import world release` writes one)",
+            line.key(),
+            world_release::RELEASES_VAR
+        ));
+    };
+    let layers = manifest["layers"]
+        .as_array()
+        .ok_or("a manifest with no layers")?;
+    let layer = if line.layer.is_empty() {
+        layers
+            .iter()
+            .rev()
+            .find(|l| l["written"].as_bool() == Some(true))
+    } else {
+        layers.iter().find(|l| l["id"].as_str() == Some(line.layer))
+    }
+    .ok_or_else(|| format!("the release has no layer {:?}", line.layer))?;
+    let pack = &layer["pack"];
+    let path = if from_folder {
+        let (Some(release), Some(asset)) = (pack["release"].as_str(), pack["asset"].as_str())
+        else {
+            return Err(format!("layer {:?} has no pack in any release", line.layer));
+        };
+        dir.parent().unwrap_or(&dir).join(release).join(asset)
+    } else {
+        let dataset = layer["dataset_id"]
+            .as_str()
+            .ok_or("a layer with no dataset id")?;
+        dir.join(line.pack_name(dataset))
+    };
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!("{} is missing", path.display()))
+    }
+}
+
+/// The newest release in a folder of releases: the highest tag of a folder holding a manifest.
+fn newest_release(folder: &Path) -> Option<String> {
+    std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join(world_release::MANIFEST).is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|n| world_release::parse_tag(n).as_deref() == Some(n.as_str()))
+        .max_by_key(|t| {
+            t[1..]
+                .split('.')
+                .map(|n| n.parse::<u64>().unwrap_or(0))
+                .collect::<Vec<_>>()
+        })
+}
+
+fn read_manifest(path: &Path) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The reassembled messages: `DERETH_TEST_NETBLOBS`, else `fixtures/message-corpus`.

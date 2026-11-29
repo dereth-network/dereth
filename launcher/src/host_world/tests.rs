@@ -55,7 +55,10 @@ impl Stand {
 
 impl Releases for Stand {
     fn release(&self, repository: &str, tag: Option<&str>) -> Result<String, String> {
-        assert_eq!(repository, REPO);
+        assert!(
+            repository == REPO || repository == "dereth-network/empyrean-world",
+            "{repository}"
+        );
         let releases = self.releases.borrow();
         let found = match tag {
             Some(t) => releases.iter().find(|(r, _, _)| r == t),
@@ -531,7 +534,7 @@ fn a_world_whose_era_plays_no_world_repository_is_left_alone() {
     let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
     std::fs::write(
         dir.join("empyrean.toml"),
-        text.replace("newdereth\"\n", "eor\"\n"),
+        text.replace("newdereth\"\n", "dark-majesty\"\n"),
     )
     .unwrap();
     let before = record(dir);
@@ -713,4 +716,342 @@ fn a_folder_of_releases_is_followed_as_githubs_are() {
     assert_eq!(record(dir).notes, "- The cave opens.");
     assert_eq!(rollback(dir).unwrap(), "v0.1.0");
     assert_eq!(pack(dir), OLD);
+}
+
+/// A manifest of `empyrean-world` at `tag`: its base, and its Infiltration checkpoint written with
+/// its pack (the release holding it, its bytes).
+fn ac1_manifest(tag: &str, pack: (&str, &[u8])) -> String {
+    let (holder, bytes) = pack;
+    serde_json::json!({
+        "format": 2,
+        "world": "empyrean-world",
+        "release": tag,
+        "version": tag.trim_start_matches('v'),
+        "land": null,
+        "layers": [
+            { "id": "base", "dataset_id": "00", "era": "launch", "written": true, "digest": "b0",
+              "version": "0.1.0", "pack": { "release": "v0.1.0", "asset": "base.pack",
+              "sha256": sha256_hex(b"launch"), "size": 6, "sql": [] } },
+            { "id": "2005-02-infiltration", "dataset_id": sha256_hex(bytes)[..32].to_owned(),
+              "era": "infiltration", "written": true, "digest": format!("i{tag}"),
+              "version": tag.trim_start_matches('v'),
+              "pack": { "release": holder, "asset": "2005-02-infiltration.pack",
+              "sha256": sha256_hex(bytes), "size": bytes.len(), "sql": [] } },
+        ],
+    })
+    .to_string()
+}
+
+const ACE: &[u8] = b"ACE's February 2005 world";
+const INFILTRATION: &[u8] = b"empyrean-world's Infiltration at v0.1.0";
+const INFILTRATION_2: &[u8] = b"empyrean-world's Infiltration at v0.2.0";
+
+/// A stopped Infiltration world on Empyrean 0.3.20 playing ACE's world database, which Get world
+/// database fetched before the era played `empyrean-world`, beside a stand-in that has published
+/// `empyrean-world` v0.1.0.
+fn ace_world(stand: &Stand) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    host_runtime::write_json(
+        &dir.join("host.json"),
+        &host_runtime::Definition {
+            id: "host-ace".into(),
+            version: "0.3.20".into(),
+            program: dir.join("server/empyrean-server.exe"),
+            wrapper: dir.join("manager/dereth-host.exe"),
+            checkout: false,
+            game: dereth_launch::world::Game::Dereth,
+        },
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("empyrean.toml"),
+        "[server]\nworld_pack_path = \"world.pack.infiltration\"\n[era]\nprofile = \"infiltration\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("world.pack.infiltration"), ACE).unwrap();
+    std::fs::write(
+        dir.join("world.pack.infiltration.base"),
+        "ACE-World-16PY-db-v0.8.8.sql\n",
+    )
+    .unwrap();
+    stand.publish(
+        "v0.1.0",
+        "- First release.",
+        &ac1_manifest("v0.1.0", ("v0.1.0", INFILTRATION)),
+        &[("2005-02-infiltration.pack", INFILTRATION)],
+    );
+    temp
+}
+
+fn ace_pack(dir: &Path) -> Vec<u8> {
+    std::fs::read(dir.join("world.pack.infiltration")).unwrap()
+}
+
+fn fetch(stand: &Stand) -> Fetch<'_> {
+    Fetch {
+        stand,
+        fail: false,
+        land: false,
+    }
+}
+
+/// Launch, Infiltration and the end of retail follow `empyrean-world`'s written layers, each named
+/// as its era is.
+#[test]
+fn launch_infiltration_and_the_end_of_retail_follow_empyrean_worlds_layers() {
+    for (era, line, layer, name) in [
+        ("launch", "dereth-launch", "base", "Launch"),
+        (
+            "infiltration",
+            "dereth-infiltration",
+            "2005-02-infiltration",
+            "Infiltration",
+        ),
+        ("eor", "dereth-eor", "2014-05-may-patch", "End of Retail"),
+    ] {
+        let l = line_of(era).unwrap();
+        assert_eq!(
+            (l.line, l.layer, l.repository, l.name),
+            (line, layer, "dereth-network/empyrean-world", name)
+        );
+        assert!(l.moves_in);
+    }
+    assert!(!line_of("newdereth").unwrap().moves_in);
+}
+
+/// A world playing ACE's world database is never moved by itself: each check offers the one-time
+/// move to `empyrean-world`'s layer, downloading nothing. The host takes it: the world's saved
+/// houses are checked against the new world first, then it goes in, ACE's kept beside it, and from
+/// then on the world follows `empyrean-world`'s releases. Undo puts ACE's back, as it was, and the
+/// move is offered again.
+#[test]
+fn a_world_on_aces_database_is_offered_a_move_and_moves_only_when_the_host_takes_it() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    for automatic in [true, false] {
+        check(dir, &stand, &fetch(&stand), automatic, None, 1_800_000_000).unwrap();
+    }
+    let r = record(dir);
+    assert_eq!(
+        (r.pending.as_ref(), r.offer.as_ref(), r.served.as_ref()),
+        (None, None, None)
+    );
+    assert!(stand.downloads().is_empty(), "nothing downloaded");
+    assert_eq!(ace_pack(dir), ACE);
+    let said = r.message.unwrap();
+    assert_eq!(
+        said,
+        "This world plays ACE's Infiltration world database v0.8.8, so Infiltration's releases are not put in. Move it to Infiltration v0.1.0 to follow them."
+    );
+    let v = view(dir).unwrap();
+    assert_eq!(v.movable.as_deref(), Some("v0.1.0"));
+    assert_eq!(v.movable_notes, "- First release.");
+    // The host takes it; the check runs against the downloaded world before it goes in.
+    let checked = RefCell::new(Vec::new());
+    let guard = |pack: &Path| {
+        checked.borrow_mut().push(std::fs::read(pack).unwrap());
+        Ok(())
+    };
+    assert_eq!(move_in(dir, &fetch(&stand), &guard).unwrap(), "v0.1.0");
+    assert_eq!(*checked.borrow(), [INFILTRATION.to_vec()]);
+    assert_eq!(ace_pack(dir), INFILTRATION);
+    assert!(
+        !dir.join("world.pack.infiltration.base").exists(),
+        "no ACE release's now"
+    );
+    let v = view(dir).unwrap();
+    assert_eq!(
+        (
+            v.release.as_deref(),
+            v.layer.as_deref(),
+            v.movable,
+            v.moved_from.as_deref()
+        ),
+        (
+            Some("v0.1.0"),
+            Some("2005-02-infiltration"),
+            None,
+            Some("ACE's Infiltration world database v0.8.8")
+        )
+    );
+    // It follows the releases now: v0.1.0 is the newest.
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_060).unwrap();
+    assert!(record(dir).message.unwrap().ends_with("is the newest."));
+    // Undo: ACE's back, its release record too, and the move offered again at the next check.
+    assert_eq!(
+        rollback(dir).unwrap(),
+        "ACE's Infiltration world database v0.8.8"
+    );
+    assert_eq!(ace_pack(dir), ACE);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("world.pack.infiltration.base")).unwrap(),
+        "ACE-World-16PY-db-v0.8.8.sql\n"
+    );
+    assert_eq!(record(dir).served, None);
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_120).unwrap();
+    assert_eq!(view(dir).unwrap().movable.as_deref(), Some("v0.1.0"));
+    assert_eq!(ace_pack(dir), ACE);
+}
+
+/// A move whose check of the world's saved houses fails is refused, saying why, and the world
+/// plays ACE's as before, nothing left behind; so is a move with none offered.
+#[test]
+fn a_move_that_would_move_saved_houses_is_refused_with_the_reason() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    assert!(move_in(dir, &fetch(&stand), &|_: &Path| Ok(()))
+        .unwrap_err()
+        .contains("no move offered"));
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    let refused = |_: &Path| {
+        Err("1 of its saved houses would land on other places in the new world:\nsaved static 0x70009001 (weenie 9621, House): moved".to_owned())
+    };
+    let e = move_in(dir, &fetch(&stand), &refused).unwrap_err();
+    assert!(
+        e.starts_with("The world was not moved to Infiltration v0.1.0: 1 of its saved houses")
+            && e.ends_with("It plays ACE's Infiltration world database v0.8.8 as before."),
+        "{e}"
+    );
+    assert_eq!(record(dir).message.as_deref(), Some(e.as_str()));
+    assert_eq!(ace_pack(dir), ACE);
+    assert!(!dir.join(CANDIDATE).exists());
+    assert!(!dir.join("world.pack.infiltration.previous").exists());
+    assert_eq!(
+        view(dir).unwrap().movable.as_deref(),
+        Some("v0.1.0"),
+        "still offered"
+    );
+    // A failed download, too.
+    let failing = Fetch {
+        stand: &stand,
+        fail: true,
+        land: false,
+    };
+    assert!(move_in(dir, &failing, &|_: &Path| Ok(())).is_err());
+    assert_eq!(ace_pack(dir), ACE);
+    assert!(!dir.join(CANDIDATE).exists());
+}
+
+/// A world playing ACE's world database that is the release's own pack (fetched by hand from it)
+/// serves it from now on, with nothing to move.
+#[test]
+fn a_world_already_on_the_releases_pack_serves_it_without_a_move() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    std::fs::write(dir.join("world.pack.infiltration"), INFILTRATION).unwrap();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    let r = record(dir);
+    assert_eq!(r.movable, None);
+    assert_eq!(r.served.map(|s| s.release).as_deref(), Some("v0.1.0"));
+}
+
+/// After a move, a newer release goes in as any update does; Undo then goes back to the release
+/// the world moved to, since that update replaced the world database kept from before the move.
+#[test]
+fn an_update_after_a_move_is_undone_to_the_moved_world() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    move_in(dir, &fetch(&stand), &|_: &Path| Ok(())).unwrap();
+    stand.publish(
+        "v0.2.0",
+        "- A patch.",
+        &ac1_manifest("v0.2.0", ("v0.2.0", INFILTRATION_2)),
+        &[("2005-02-infiltration.pack", INFILTRATION_2)],
+    );
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_060).unwrap();
+    assert_eq!(pending_words(dir).as_deref(), Some("Infiltration v0.2.0"));
+    apply_pending(dir).unwrap();
+    assert_eq!(ace_pack(dir), INFILTRATION_2);
+    assert_eq!(record(dir).moved_from, None);
+    assert_eq!(rollback(dir).unwrap(), "v0.1.0");
+    assert_eq!(ace_pack(dir), INFILTRATION);
+    assert!(
+        rollback(dir).is_err(),
+        "ACE's is gone: nothing more to undo"
+    );
+}
+
+/// Get world database fetching ACE's world database for a world that served a line's layer leaves
+/// it serving nothing of the line, so it is offered the move rather than updated.
+#[test]
+fn fetching_aces_database_leaves_the_world_serving_nothing_of_its_line() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    move_in(dir, &fetch(&stand), &|_: &Path| Ok(())).unwrap();
+    fetched(
+        dir,
+        "v0.8.8 is already cached: ACE-World-16PY-db-v0.8.8.sql",
+    )
+    .unwrap();
+    assert_eq!(record(dir), Record::default());
+    std::fs::write(dir.join("world.pack.infiltration"), ACE).unwrap();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_060).unwrap();
+    assert_eq!(view(dir).unwrap().movable.as_deref(), Some("v0.1.0"));
+}
+
+/// The shard database a world's houses are saved in: its configuration's, else `shard.db` beside
+/// it.
+#[test]
+fn a_worlds_shard_database_is_its_configurations_or_shard_db() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    assert_eq!(shard_path(dir), dir.join("shard.db"));
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    std::fs::write(
+        dir.join("empyrean.toml"),
+        format!("{text}[database]\nshard_db_path = \"data/shard.sqlite\"\n"),
+    )
+    .unwrap();
+    assert_eq!(shard_path(dir), dir.join("data/shard.sqlite"));
+}
+
+/// A folder of releases holding several worlds' releases, each in a folder named for its world:
+/// each line follows its own.
+#[test]
+fn a_folder_of_releases_serves_each_world_from_its_own_folder() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path().join("empyrean-world/v0.1.0");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("manifest.json"),
+        ac1_manifest("v0.1.0", ("v0.1.0", INFILTRATION)),
+    )
+    .unwrap();
+    std::fs::write(d.join("2005-02-infiltration.pack"), INFILTRATION).unwrap();
+    std::fs::create_dir_all(folder.path().join("empyrean-world-newdereth/v9.0.0")).unwrap();
+    let releases = Folder(folder.path().to_path_buf());
+    check(dir, &releases, &releases, true, None, 1_800_000_000).unwrap();
+    assert_eq!(view(dir).unwrap().movable.as_deref(), Some("v0.1.0"));
+    move_in(dir, &releases, &|_: &Path| Ok(())).unwrap();
+    assert_eq!(ace_pack(dir), INFILTRATION);
+}
+
+/// A world on ACE's world database waits quietly while its line has no release: no error, no move
+/// offered, and it plays ACE's as before.
+#[test]
+fn a_world_on_aces_database_waits_quietly_for_its_lines_first_release() {
+    let stand = Stand::default();
+    let temp = ace_world(&stand);
+    let dir = temp.path();
+    stand.releases.borrow_mut().clear();
+    check(dir, &stand, &fetch(&stand), true, None, 1_800_000_000).unwrap();
+    let r = record(dir);
+    assert_eq!(r.movable, None);
+    assert!(r
+        .message
+        .unwrap()
+        .starts_with("Infiltration has no release to move this world to yet: "),);
+    assert_eq!(ace_pack(dir), ACE);
 }

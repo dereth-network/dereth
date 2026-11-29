@@ -977,19 +977,27 @@ function updatesBlock(h) {
 
 // The world's own releases, for a world whose era plays a world repository: the layer and release
 // it serves with that release's change log, and a newer one found or downloaded. A world that
-// updates by itself takes them as it takes its server's updates.
+// updates by itself takes them as it takes its server's updates. A world on another world database
+// (ACE's) is offered the move to its era's world, which the host takes; Undo puts the old one back.
 function worldBlock(h) {
   const w = h.world_release;
   if (!w) return "";
   const running = isRunning(h);
-  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}, ${esc(w.layer ?? "")}` : esc(w.name);
+  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}, ${esc(w.layer ?? "")}` : worldBase(h);
+  if (w.movable && !w.release) {
+    return `<div class="share-row"><span>World: ${worldBase(h)}</span>
+        <button class="btn mini-btn" data-world-move="${h.id}" ${h.busy || running ? "disabled" : ""} title="${running ? "Stop the world first." : ""}">Move to ${esc(w.name)} ${esc(w.movable)}</button></div>
+      ${w.message ? `<p class="small muted">${esc(w.message)}</p>` : ""}
+      ${w.movable_notes ? `<details class="notes"><summary>What's in ${esc(w.movable)}</summary><pre>${linkify(w.movable_notes)}</pre></details>` : ""}`;
+  }
   const found = w.offered ? stateMark("starting", `${esc(w.name)} ${esc(w.offered)} is out`)
     : w.pending ? stateMark("starting", `${esc(w.name)} ${esc(w.pending)} goes in at the next start`) : "";
   const said = w.message && !w.offered && !w.pending ? `<p class="small muted">${esc(w.message)}</p>` : "";
   return `<div class="share-row"><span>World: ${serving}</span>${found}
       ${w.offered ? `<button class="btn mini-btn" data-world-take="${h.id}" data-release="${esc(w.offered)}" ${h.busy ? "disabled" : ""}>Update to ${esc(w.offered)}</button>` : ""}
       ${w.pending ? `<button class="btn mini-btn" data-world-cancel="${h.id}" ${h.busy ? "disabled" : ""}>Cancel world update</button>` : ""}
-      ${w.undo ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo world update</button>` : ""}</div>
+      ${w.undo ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo world update</button>` : ""}
+      ${!w.undo && w.moved_from ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""} title="Puts ${esc(w.moved_from)} back.">Undo move</button>` : ""}</div>
     ${said}
     ${w.offered ? `<details class="notes" open><summary>What's new in ${esc(w.offered)}</summary><pre>${linkify(w.offered_notes ?? "")}</pre></details>` : ""}
     ${w.release && w.notes ? `<details class="notes"><summary>Change log</summary><pre>${linkify(w.notes)}</pre></details>` : ""}`;
@@ -1034,6 +1042,8 @@ function worldBase(h) {
   if (plays.database === "own") return `The world's own: <code>${esc(plays.pack)}</code>`;
   if (plays.database === "era" && !h.prepared) return "Not downloaded yet";
   if (h.game === "auberean") return `Yalain${plays.base?.version ? ` ${esc(plays.base.version)}` : ""}`;
+  const w = h.world_release;
+  if (plays.database === "era" && w?.release) return `${esc(w.name)} ${esc(w.release)}`;
   return esc(baseName(h.settings.era, plays.base));
 }
 
@@ -1206,8 +1216,11 @@ function settingsPage() {
   const next = eraChangedHere && plays.database === "era" ? (plays.era_bases ?? []).find((b) => b.era === s.era) : null;
   const database = eraChangedHere && plays.database === "era" ? `Saving will switch world base to ${esc(baseName(s.era, next))}`
     : worldBase(h);
+  // Infiltration and the end of retail can still take ACE's world database instead of
+  // empyrean-world's, the operator's choice.
+  const aceToo = s.era === "eor" || s.era === "infiltration";
   const getDatabase = plays.database === "era" && !h.prepared && !eraChangedHere
-    ? `<button class="btn mini-btn" data-srv-prepare="${id}" ${running || h.busy ? "disabled" : ""}>Get world database</button>` : "";
+    ? `<button class="btn mini-btn" data-srv-prepare="${id}" ${running || h.busy ? "disabled" : ""}>Get world database</button>${aceToo ? `<button class="btn mini-btn" data-srv-prepare-ace="${id}" ${running || h.busy ? "disabled" : ""} title="ACE's world database from GitHub, in place of empyrean-world's.">Use ACE's instead</button>` : ""}` : "";
   const world = `<div class="form long-labels">
       ${formRow("set-name", "NAME", textField("set-name", "name", s))}
       ${formRow("set-era", "ERA", `<select id="set-era" class="field" data-srv-field="era" ${locked ? "disabled" : ""}${locked ? tipOf("Set by the Lyceum world it plays.") : ""}>${eras}</select>`)}
@@ -3025,7 +3038,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-world-take],[data-world-cancel],[data-world-undo],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3113,6 +3126,7 @@ document.addEventListener("click", async (ev) => {
   if (d.srvStart) { await act("start_host", { id: d.srvStart }); return; }
   if (d.srvStop) { await act("stop_host", { id: d.srvStop }); return; }
   if (d.srvPrepare) { await act("prepare_host", { id: d.srvPrepare }); return; }
+  if (d.srvPrepareAce) { await act("prepare_host", { id: d.srvPrepareAce, source: "ace" }); return; }
   if (d.srvPlay) { const slug = await act("open_host_world", { id: d.srvPlay }); if (slug) await openWorld(slug); return; }
   if (d.srvConfig) { await act("open_host_config", { id: d.srvConfig }); return; }
   if (d.srvFolder) { await act("open_host_folder", { id: d.srvFolder }); return; }
@@ -3124,6 +3138,7 @@ document.addEventListener("click", async (ev) => {
   if (d.worldTake) { await act("take_world_update", { id: d.worldTake, release: d.release }); return; }
   if (d.worldCancel) { await act("cancel_world_update", { id: d.worldCancel }); return; }
   if (d.worldUndo) { await act("undo_world_update", { id: d.worldUndo }); return; }
+  if (d.worldMove) { await act("move_world", { id: d.worldMove }); return; }
   if (d.confirmDelete) { ui.confirmDelete = d.confirmDelete; render(); return; }
   if (d.srvDelete) {
     ui.confirmDelete = null;

@@ -152,7 +152,10 @@ pub struct WorldRepo {
 /// The manifest every release of a world repository carries.
 pub const MANIFEST: &str = "manifest.json";
 
-/// Dereth from launch, at Launch: its base.
+/// Dereth from launch, at Launch: its base. Its release pin is the one `empyrean-world` release
+/// every Dereth line follows and the tests read (the lines below take it from here); empty until
+/// that world's first release is published, while the tests read a folder of releases instead
+/// ([`RELEASES_VAR`]).
 pub const DERETH_LAUNCH: WorldRepo = WorldRepo {
     id: "dereth-launch",
     repository: "dereth-network/empyrean-world",
@@ -185,7 +188,15 @@ pub const NEW_DERETH_EMERGENCE: WorldRepo = WorldRepo {
     layer: "",
 };
 
-/// Every world repository line `fetch` knows. None is a default yet.
+/// The variable naming a folder of world repositories' releases to read in place of GitHub's: one
+/// folder a release, named by its tag (`v0.1.0`), holding what `empyrean-import world release`
+/// wrote (its `manifest.json` and packs), either in the folder itself or in a folder of it named
+/// for the world (`empyrean-world/v0.1.0`). For a release tried out before it is published, and
+/// for the tests while a world has no published release.
+pub const RELEASES_VAR: &str = "DERETH_WORLD_RELEASES";
+
+/// Every world repository line `fetch` knows. The Dereth lines are what Launch, Infiltration and
+/// the end of retail are hosted from; ACE's worlds ([`WORLDS`]) stay an operator's choice.
 pub const WORLD_REPOS: [WorldRepo; 4] = [
     DERETH_LAUNCH,
     DERETH_INFILTRATION,
@@ -235,12 +246,35 @@ impl WorldRepo {
         }
     }
 
+    /// The folder of this world's releases [`RELEASES_VAR`] names, when it names one: its folder
+    /// named for the world when it has one, else the folder itself.
+    #[must_use]
+    pub fn release_folder(&self) -> Option<PathBuf> {
+        release_folder_for(self.key(), std::env::var_os(RELEASES_VAR))
+    }
+
+    /// The copy of release `tag`'s manifest a fetch keeps in the cache beside the packs:
+    /// `<world>-<tag>.manifest.json`.
+    #[must_use]
+    pub fn manifest_name(&self, tag: &str) -> String {
+        format!("{}-{tag}.{MANIFEST}", self.key())
+    }
+
     /// The cached pack of the world with dataset id `dataset_id`: layers of one world, in any
     /// release, share it.
     #[must_use]
     pub fn pack_name(&self, dataset_id: &str) -> String {
         format!("{}-{dataset_id}.pack", self.key())
     }
+}
+
+/// The folder of world `key`'s releases in the folder `var` names (unset or empty: none): its
+/// folder named `key` when it has one, else the folder itself.
+#[must_use]
+pub fn release_folder_for(key: &str, var: Option<OsString>) -> Option<PathBuf> {
+    let root = PathBuf::from(var.filter(|v| !v.is_empty())?);
+    let own = root.join(key);
+    Some(if own.is_dir() { own } else { root })
 }
 
 impl WorldLine {
@@ -484,6 +518,47 @@ mod tests {
             SIXTEEN_PY.sql_name("v0.8.8"),
             "ACE-World-16PY-db-v0.8.8.sql"
         );
+    }
+
+    /// A folder of releases is the world's own folder in it when it has one, else the folder
+    /// itself; an unset or empty variable names none. Every Dereth line follows one release.
+    #[test]
+    fn a_folder_of_releases_is_the_worlds_own_folder_in_it_when_it_has_one() {
+        let root = std::env::temp_dir().join(format!("release-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let var = || Some(root.clone().into_os_string());
+        assert_eq!(
+            release_folder_for("empyrean-world", var()),
+            Some(root.clone())
+        );
+        std::fs::create_dir_all(root.join("empyrean-world")).unwrap();
+        assert_eq!(
+            release_folder_for("empyrean-world", var()),
+            Some(root.join("empyrean-world"))
+        );
+        assert_eq!(
+            release_folder_for("empyrean-world-newdereth", var()),
+            Some(root.clone())
+        );
+        assert_eq!(release_folder_for("empyrean-world", None), None);
+        assert_eq!(
+            release_folder_for("empyrean-world", Some(OsString::new())),
+            None
+        );
+        for line in [DERETH_INFILTRATION, DERETH_EOR] {
+            assert_eq!(line.repository, DERETH_LAUNCH.repository);
+            assert_eq!(line.pinned_tag, DERETH_LAUNCH.pinned_tag);
+            assert_eq!(
+                line.pinned_manifest_sha256,
+                DERETH_LAUNCH.pinned_manifest_sha256
+            );
+        }
+        assert_eq!(
+            DERETH_EOR.manifest_name("v0.1.0"),
+            "empyrean-world-v0.1.0.manifest.json"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

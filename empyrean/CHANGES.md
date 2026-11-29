@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fetching New Dereth's world gets its newest written patch, not the empty base.
 - Fixed New Dereth worlds not starting unless published.
 - Worlds play the systems retail had at their month, so Launch lacks the later ones.
+- Servers refuse to start when a world change would move saved houses, either way.
 
 ## 0.3.19 (2026-11-28)
 - New era: New Dereth, on AC2's land from Leafcull 1, 498 P.Y.

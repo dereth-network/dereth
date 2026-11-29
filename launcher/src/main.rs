@@ -890,17 +890,19 @@ fn main() {
         print!("{}", version_text());
         return;
     }
-    // `--hosted-world <check|take <tag>|apply|undo> <world folder>`: what the hosts page does for a
-    // hosted world following its releases, with no window (DERETH_WORLD_RELEASES names a folder of
-    // releases to follow in place of GitHub's). The world's record says what happened.
+    // `--hosted-world <check|take <tag>|apply|undo|move> <world folder>`: what the hosts page does
+    // for a hosted world following its releases, with no window (DERETH_WORLD_RELEASES names a
+    // folder of releases to follow in place of GitHub's). The world's record says what happened.
     if args.first().map(String::as_str) == Some("--hosted-world") {
         let result = match args.get(1..).unwrap_or_default() {
             [what, dir] if what == "check" => host_world::check_now(Path::new(dir), None),
             [what, tag, dir] if what == "take" => host_world::check_now(Path::new(dir), Some(tag)),
             [what, dir] if what == "apply" => host_world::apply_pending(Path::new(dir)),
             [what, dir] if what == "undo" => host_world::rollback(Path::new(dir)).map(|_| ()),
+            [what, dir] if what == "move" => host_world::move_now(Path::new(dir)).map(|_| ()),
             _ => Err(
-                "usage: dereth --hosted-world check|take <tag>|apply|undo <world folder>".into(),
+                "usage: dereth --hosted-world check|take <tag>|apply|undo|move <world folder>"
+                    .into(),
             ),
         };
         if let Some(dir) = args.last() {
@@ -912,6 +914,8 @@ fn main() {
                     "pending": r.pending.as_ref().map(|o| &o.to.release),
                     "offer": r.offer.as_ref().map(|o| &o.to.release),
                     "undo": r.undo.as_ref().map(|s| &s.release),
+                    "movable": r.movable.as_ref().map(|o| &o.to.release),
+                    "moved_from": r.moved_from.as_ref().map(|o| &o.words),
                     "message": r.message,
                 })
             );
@@ -1316,6 +1320,7 @@ fn main() {
             hosts::take_world_update,
             hosts::cancel_world_update,
             hosts::undo_world_update,
+            hosts::move_world,
             hosts::choose_host_dats,
             hosts::create_host,
             hosts::create_yalain_host,
@@ -2147,8 +2152,9 @@ mod tests {
         assert!(acted > 50, "{acted}");
         for button in [
             "[data-world-take]",
-            "[data-world-cancel]",
             "[data-world-undo]",
+            "[data-world-move]",
+            "[data-srv-prepare-ace]",
         ] {
             assert!(list.contains(button), "{button}");
         }

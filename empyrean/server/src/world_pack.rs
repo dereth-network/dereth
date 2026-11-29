@@ -385,13 +385,19 @@ pub fn world_launch(
     era.launch(content.get_world_calendar().as_deref())
 }
 
-/// Not ACE: the shard at `shard` checked against the keys the world's newest checkpoint gives its
+/// Not ACE (V585): the shard at `shard` checked against the keys the world's newest checkpoint gives its
 /// dump's placements, when the world's pack carries them
 /// ([`empyrean_store::saved_placements::take_world_keys`]). A shard with a saved house, hook,
 /// storage or house permission under a guid the keys move or give to another placement was saved
 /// under the dump's own numbering: on this world each would follow its guid onto another placement
 /// or onto none, so the server refuses to start, listing them. A shard that passes is marked
 /// numbered by the world's keys, and its later saves are the world's own guids.
+///
+/// A world whose pack carries no keys checks a shard numbered by a world's keys the other way
+/// ([`empyrean_store::saved_placements::leave_world_keys`]): such a shard, put back on the world
+/// database it played before or moved to another, is refused while a saved house, hook, storage or
+/// house permission is under a guid this world doesn't place, or places as another weenie. One that
+/// passes is numbered as this world's again.
 ///
 /// `Ok` carries a line to log; `Err` the message the server aborts with.
 ///
@@ -402,7 +408,7 @@ pub fn shard_against_world_keys(
     shard: &Path,
 ) -> Result<Option<String>, String> {
     let Some(keys) = content.get_world_keys() else {
-        return Ok(None);
+        return shard_against_unkeyed_world(content, shard);
     };
     let db = empyrean_store::SqliteShard::open(shard)
         .map_err(|e| format!("The shard database at {}: {e}", shard.display()))?;
@@ -426,5 +432,51 @@ pub fn shard_against_world_keys(
         message.push_str(line);
     }
     message.push_str("\nKeep the server on the world database those rows were saved with; `empyrean-import world cutover` lists the same rows. Empyrean will now abort startup.");
+    Err(message)
+}
+
+/// [`shard_against_world_keys`] for a world whose pack carries no keys. A shard that isn't there yet
+/// has nothing saved, and one never numbered by a world's keys is not checked.
+fn shard_against_unkeyed_world(
+    content: &dyn WorldDatabase,
+    shard: &Path,
+) -> Result<Option<String>, String> {
+    // Read first, changing nothing: almost every shard was never numbered by a world's keys.
+    if !shard.is_file()
+        || empyrean_store::saved_placements::read(shard)
+            .map_err(|e| format!("The shard database at {}: {e}", shard.display()))?
+            .numbered_by
+            .is_none()
+    {
+        return Ok(None);
+    }
+    let db = empyrean_store::SqliteShard::open(shard)
+        .map_err(|e| format!("The shard database at {}: {e}", shard.display()))?;
+    let placement = |guid: u32| {
+        content
+            .get_landblock_instance_by_guid(guid)
+            .map(|i| i.weenie_class_id)
+    };
+    let (refused, was) =
+        empyrean_store::saved_placements::leave_world_keys(db.connection(), &placement)
+            .map_err(|e| format!("The shard database at {}: {e}", shard.display()))?;
+    let Some(checkpoint) = was else {
+        return Ok(None);
+    };
+    if refused.is_empty() {
+        return Ok(Some(format!(
+            "The shard database was numbered by {checkpoint}'s keys, and every placement it saved is this world's: it is numbered as this world's now"
+        )));
+    }
+    let mut message = format!(
+        "The shard database at {} was saved under another world's numbering ({checkpoint}'s keys.toml), and {} of its rows would follow a guid onto another placement or onto none on this world:",
+        shard.display(),
+        refused.len()
+    );
+    for line in &refused {
+        message.push_str("\n  ");
+        message.push_str(line);
+    }
+    message.push_str("\nKeep the server on the world those rows were saved with; `empyrean-import world cutover --pack` lists the same rows. Empyrean will now abort startup.");
     Err(message)
 }

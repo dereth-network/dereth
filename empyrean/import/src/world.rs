@@ -7,6 +7,7 @@
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
+//! empyrean-import world cutover --pack <world.pack> --shard <shard database>
 //! ```
 //!
 //! `--dumps` names the folder a checkpoint's pinned dump is read from; without it, the folder
@@ -55,7 +56,8 @@
 //!
 //! `cutover` checks a server's shard database before the server is pointed at the world's layer:
 //! it refuses when a saved house, or a house permission, is under a guid the world's newest
-//! checkpoint up to the layer re-keys ([`cutover`]). The file is only read.
+//! checkpoint up to the layer re-keys ([`cutover`]). With `--pack` it checks against a built pack,
+//! as the server starting on it does. The file is only read.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -412,7 +414,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {

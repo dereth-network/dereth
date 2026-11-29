@@ -17,8 +17,13 @@
 //! release; the pack must have the manifest's SHA-256, dataset id and era. A layer whose world no
 //! release packs is refused: it is built with `world build` from the repository at that release.
 //! A pack is cached by its world's dataset id, so layers and releases of one world share the file;
-//! a cached pack is used again once its dataset id is checked. `--pack` copies the pack to `--out`
-//! (`world.pack` when left out).
+//! a cached pack is used again once its dataset id is checked, and the manifest is kept beside it
+//! (`<world>-<tag>.manifest.json`), which is how the tests find a pinned release's packs. `--pack`
+//! copies the pack to `--out` (`world.pack` when left out).
+//!
+//! With `DERETH_WORLD_RELEASES` naming a folder of releases
+//! ([`world_release::RELEASES_VAR`]), the releases are read from it in place of GitHub's
+//! ([`Folder`]), with the same checks: for a release tried out before it is published.
 
 use std::path::{Path, PathBuf};
 
@@ -127,6 +132,10 @@ pub trait Get {
     /// # Errors
     /// A request that fails, or a file over `limit`.
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String>;
+    /// What getting the file at `url` is, said: `downloading <url>`.
+    fn getting(&self, url: &str) -> String {
+        format!("downloading {url}")
+    }
 }
 
 /// The release's manifest asset from GitHub's releases API answer: its tag, its address and the
@@ -288,6 +297,15 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
             manifest.release
         ));
     }
+    // The manifest beside the pack once that is cached, for whoever reads the release from the
+    // cache (the tests).
+    let keep_manifest = || {
+        let kept = dir.join(line.manifest_name(&release.tag));
+        if kept.is_file() {
+            return Ok(());
+        }
+        std::fs::write(&kept, text.as_bytes()).map_err(|e| format!("{}: {e}", kept.display()))
+    };
     let layer = if opts.layer.is_empty() {
         newest_written(&manifest)?
     } else {
@@ -316,10 +334,11 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
             layer.dataset_id,
             dest.display()
         );
+        keep_manifest()?;
         return Ok(dest);
     }
     let url = line.asset_url(&pack.release, &pack.asset);
-    println!("downloading {url}");
+    println!("{}", get.getting(&url));
     let bytes = get.bytes(&url, PACK_LIMIT)?;
     let actual = sha256_of(&bytes);
     if actual != pack.sha256 {
@@ -346,6 +365,7 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
         pack.release,
         dest.display()
     );
+    keep_manifest()?;
     Ok(dest)
 }
 
@@ -398,13 +418,114 @@ impl Get for Network {
     }
 }
 
+/// A folder of a world's releases ([`world_release::RELEASES_VAR`]), answering as GitHub does: one
+/// folder a release, named by its tag, holding its manifest and packs. Its releases API answer
+/// names the manifest with the SHA-256 of the file in the folder, so a manifest is checked as
+/// GitHub's are.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    fn tags(&self) -> Vec<String> {
+        std::fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join(MANIFEST).is_file())
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .filter(|t| world_release::parse_tag(t).as_deref() == Some(t.as_str()))
+            .collect()
+    }
+}
+
+/// A tag's three numbers, for finding the newest.
+fn numbers(tag: &str) -> Vec<u64> {
+    tag.trim_start_matches('v')
+        .split('.')
+        .map(|n| n.parse().unwrap_or(0))
+        .collect()
+}
+
+impl Folder {
+    /// The file in the folder that a release asset's address names.
+    fn file(&self, url: &str) -> Result<PathBuf, String> {
+        let (_, rest) = url
+            .split_once("/releases/download/")
+            .ok_or_else(|| format!("{url} is no release asset's address"))?;
+        let (tag, asset) = rest
+            .split_once('/')
+            .filter(|(t, a)| {
+                world_release::parse_tag(t).as_deref() == Some(*t)
+                    && !a.contains(['/', '\\'])
+                    && !a.starts_with('.')
+            })
+            .ok_or_else(|| format!("{url} is no release asset's address"))?;
+        Ok(self.0.join(tag).join(asset))
+    }
+}
+
+impl Get for Folder {
+    fn json(&self, url: &str) -> Result<String, String> {
+        let (repository, rest) = url
+            .strip_prefix("https://api.github.com/repos/")
+            .and_then(|r| r.split_once("/releases/"))
+            .ok_or_else(|| format!("{url} is no releases API address"))?;
+        let tags = self.tags();
+        let tag = match rest.strip_prefix("tags/") {
+            Some(t) => tags.iter().find(|x| *x == t),
+            None if rest == "latest" => tags.iter().max_by_key(|t| numbers(t)),
+            None => None,
+        }
+        .ok_or_else(|| format!("{url} was not found in {} (HTTP 404)", self.0.display()))?;
+        let manifest = std::fs::read(self.0.join(tag).join(MANIFEST))
+            .map_err(|e| format!("{}: {e}", self.0.display()))?;
+        Ok(serde_json::json!({
+            "tag_name": tag,
+            "assets": [{
+                "name": MANIFEST,
+                "browser_download_url":
+                    format!("https://github.com/{repository}/releases/download/{tag}/{MANIFEST}"),
+                "digest": format!("sha256:{}", sha256_of(&manifest)),
+            }],
+        })
+        .to_string())
+    }
+
+    fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        let path = self.file(url)?;
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("{}: {e} (HTTP 404)", path.display()))?
+            .len();
+        if size > limit {
+            return Err(format!("{} is over {limit} bytes", path.display()));
+        }
+        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn getting(&self, url: &str) -> String {
+        match self.file(url) {
+            Ok(path) => format!("reading {}", path.display()),
+            Err(_) => format!("reading {url}"),
+        }
+    }
+}
+
 /// `empyrean-import fetch --world <a world repository's line> …`.
 ///
 /// # Errors
 /// What [`parse_args`] and [`fetch`] refuse, and a pack that can't be copied to `--out`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let opts = parse_args(args)?;
-    let path = fetch(&opts, &Network::new())?;
+    let path = match opts.line.release_folder() {
+        Some(folder) => {
+            println!(
+                "reading {}'s releases from {}",
+                opts.line.key(),
+                folder.display()
+            );
+            fetch(&opts, &Folder(folder))?
+        }
+        None => fetch(&opts, &Network::new())?,
+    };
     if let Some(out) = &opts.out {
         std::fs::copy(&path, out).map_err(|e| format!("{}: {e}", out.display()))?;
         println!("wrote {}", out.display());

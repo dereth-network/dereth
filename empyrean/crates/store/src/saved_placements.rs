@@ -1,4 +1,4 @@
-//! Not ACE: what a shard database holds under a world's placement guids (the static range), read
+//! Not ACE (V585): what a shard database holds under a world's placement guids (the static range), read
 //! without changing the file, for a check before the server is pointed at another world.
 //!
 //! Two kinds of row name a placement by its guid and would follow the guid, not the placement, into
@@ -16,6 +16,13 @@
 //! world's keys: [`take_world_keys`] marks it so when it first passes (the `world_numbering` row),
 //! and from then on its rows are under the world's own guids. A world's guids are the same across
 //! its layers, whichever checkpoint keyed them.
+//!
+//! The other way, a shard numbered by a world's keys starting on a world that carries none (the
+//! world database it played before, put back, or another world numbered as its source is) is
+//! refused while a saved static's guid is no placement of that world, or one of another weenie, or
+//! a house permission's house is no placement there ([`unkeyed_refusals`]): such a row would
+//! follow its guid onto another placement or onto none. Once nothing is, the mark is taken off
+//! ([`leave_world_keys`]), since its later saves are under that world's numbering.
 
 use std::path::Path;
 
@@ -78,14 +85,11 @@ pub fn refusals(saved: &SavedPlacements, keys: &WorldKeys) -> Vec<String> {
     let mut out = Vec::new();
     for s in &saved.statics {
         if let Some(why) = keys.why(s.guid) {
-            let kind = usize::try_from(s.weenie_type)
-                .ok()
-                .and_then(|t| WeenieType::NAMES.get(t))
-                .copied()
-                .unwrap_or("an unknown type");
             out.push(format!(
-                "saved static 0x{:08X} (weenie {}, {kind}): {why}",
-                s.guid, s.weenie_class_id
+                "saved static 0x{:08X} (weenie {}, {}): {why}",
+                s.guid,
+                s.weenie_class_id,
+                kind(s.weenie_type)
             ));
         }
     }
@@ -116,6 +120,73 @@ pub fn take_world_keys(conn: &Connection, keys: &WorldKeys) -> Result<Vec<String
         )?;
     }
     Ok(refused)
+}
+
+/// Every row of `saved`, a shard numbered by a world's keys, that would follow its guid onto
+/// another placement or onto none in a world that carries no keys, whose placement under a guid is
+/// `placement` (its weenie class; `None` when it has none): a saved static whose guid is no
+/// placement there or one of another weenie, and a house permission whose house is no placement
+/// there. One plain line each. None for a shard not numbered by a world's keys: its rows are under
+/// its source's numbering, which such a world keeps.
+#[must_use]
+pub fn unkeyed_refusals(
+    saved: &SavedPlacements,
+    placement: &dyn Fn(u32) -> Option<u32>,
+) -> Vec<String> {
+    let Some(checkpoint) = saved.numbered_by.as_deref() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for s in &saved.statics {
+        let why = match placement(s.guid) {
+            Some(w) if w == s.weenie_class_id => continue,
+            Some(w) => format!("this world's placement 0x{:08X} is weenie {w}", s.guid),
+            None => format!("this world has no placement 0x{:08X}", s.guid),
+        };
+        out.push(format!(
+            "saved static 0x{:08X} (weenie {}, {}), saved under {checkpoint}'s keys: {why}",
+            s.guid,
+            s.weenie_class_id,
+            kind(s.weenie_type)
+        ));
+    }
+    for p in &saved.house_permissions {
+        if placement(p.house).is_none() {
+            out.push(format!(
+                "house permission of house 0x{:08X} for player 0x{:08X}, saved under {checkpoint}'s keys: this world has no placement 0x{:08X}",
+                p.house, p.player, p.house
+            ));
+        }
+    }
+    out
+}
+
+/// A weenie type's name, for a refusal's line.
+fn kind(weenie_type: i32) -> &'static str {
+    usize::try_from(weenie_type)
+        .ok()
+        .and_then(|t| WeenieType::NAMES.get(t))
+        .copied()
+        .unwrap_or("an unknown type")
+}
+
+/// A server starting the shard on `conn` on a world that carries no keys, whose placements are
+/// `placement`: the rows that refuse it ([`unkeyed_refusals`]), changing nothing; else none, and a
+/// shard numbered by a world's keys is numbered as its world database's dump again. The second
+/// value is the checkpoint whose keys it was numbered by, when it was.
+///
+/// # Errors
+/// When SQLite can't read the rows or take the mark off.
+pub fn leave_world_keys(
+    conn: &Connection,
+    placement: &dyn Fn(u32) -> Option<u32>,
+) -> Result<(Vec<String>, Option<String>), StoreError> {
+    let saved = of(conn)?;
+    let refused = unkeyed_refusals(&saved, placement);
+    if refused.is_empty() && saved.numbered_by.is_some() {
+        conn.execute("DELETE FROM world_numbering", [])?;
+    }
+    Ok((refused, saved.numbered_by))
 }
 
 /// The rows of the shard database at `path` that name a placement by its guid. The file is opened
@@ -348,6 +419,89 @@ mod tests {
             read(&path).expect("reads").numbered_by.as_deref(),
             Some("2014-05-may-patch")
         );
+        drop(shard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A shard numbered by a world's keys, starting on a world with none (the world database it
+    /// played before, put back): refused, and left as it was, while a saved static's guid is no
+    /// placement there or one of another weenie, or a house permission's house is no placement
+    /// there; once every row is the world's own placement, it passes and is numbered as its dump
+    /// again, so a keyed world checks it by its keys once more. A shard never numbered by a
+    /// world's keys passes whatever the world places.
+    #[test]
+    fn a_shard_numbered_by_a_worlds_keys_is_refused_on_a_world_without_them_where_its_houses_differ(
+    ) {
+        let dir = scratch("unkeyed");
+        let path = dir.join("shard.sqlite");
+        let shard = SqliteShard::open(&path).expect("opens");
+        let conn = shard.connection();
+        conn.execute_batch(
+            "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES
+               (0x70009005, 9621, 53), (0x70009006, 9686, 56);
+             INSERT INTO house_permission (house_Id, player_Guid, storage) VALUES
+               (0x70009005, 0x50000001, 1);",
+        )
+        .expect("rows");
+        // Never numbered by a world's keys: nothing to check.
+        let nothing = |_: u32| None;
+        assert_eq!(
+            leave_world_keys(conn, &nothing).expect("checks"),
+            (Vec::new(), None)
+        );
+        let keys =
+            WorldKeys::of("2005-02-infiltration", [(0x7000_9001, 0x7000_9005)]).expect("keys");
+        conn.execute_batch(
+            "DELETE FROM house_permission; DELETE FROM biota WHERE id = 0x70009005;",
+        )
+        .expect("rows");
+        assert!(take_world_keys(conn, &keys).expect("checks").is_empty());
+        // Saved under the world's numbering: the house the keys moved, at its new guid.
+        conn.execute_batch(
+            "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009005, 9621, 53);
+             INSERT INTO house_permission (house_Id, player_Guid, storage) VALUES
+               (0x70009005, 0x50000001, 1);",
+        )
+        .expect("rows");
+        // The world put back numbers that house 0x70009001, and places a hook under 0x70009005.
+        let dump = |guid: u32| match guid {
+            0x7000_9001 => Some(9621),
+            0x7000_9005 | 0x7000_9006 => Some(9686),
+            _ => None,
+        };
+        let (refused, was) = leave_world_keys(conn, &dump).expect("checks");
+        assert_eq!(
+            refused,
+            ["saved static 0x70009005 (weenie 9621, House), saved under 2005-02-infiltration's keys: this world's placement 0x70009005 is weenie 9686"]
+        );
+        assert_eq!(was.as_deref(), Some("2005-02-infiltration"));
+        assert_eq!(
+            of(conn).expect("reads").numbered_by.as_deref(),
+            Some("2005-02-infiltration"),
+            "a refusal changes nothing"
+        );
+        // A world placing neither house: the house and its permission.
+        let none = |guid: u32| (guid == 0x7000_9006).then_some(9686);
+        assert_eq!(
+            leave_world_keys(conn, &none).expect("checks").0,
+            [
+                "saved static 0x70009005 (weenie 9621, House), saved under 2005-02-infiltration's keys: this world has no placement 0x70009005",
+                "house permission of house 0x70009005 for player 0x50000001, saved under 2005-02-infiltration's keys: this world has no placement 0x70009005",
+            ]
+        );
+        // A world whose placements are the shard's own: it passes, and the mark comes off.
+        let same = |guid: u32| match guid {
+            0x7000_9005 => Some(9621),
+            0x7000_9006 => Some(9686),
+            _ => None,
+        };
+        let (refused, was) = leave_world_keys(conn, &same).expect("checks");
+        assert!(refused.is_empty());
+        assert_eq!(was.as_deref(), Some("2005-02-infiltration"));
+        assert_eq!(of(conn).expect("reads").numbered_by, None);
+        // From then on a keyed world checks it by its keys again: the house and its permission
+        // are under the guid the keys give to another placement.
+        assert_eq!(take_world_keys(conn, &keys).expect("checks").len(), 2);
         drop(shard);
         let _ = std::fs::remove_dir_all(&dir);
     }

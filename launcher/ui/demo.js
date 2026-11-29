@@ -693,7 +693,8 @@
     rollback_host_update: ({ id }) => { hostBy(id).update = { message: "Back on Empyrean 0.3.3, with the databases as they were before the update." }; },
     take_world_update: ({ id, release }) => { const w = hostBy(id).world_release; if (w) { w.offered = null; w.pending = release; w.message = `${w.name} ${release} is downloaded. It goes in the next time this world stops or starts.`; } },
     cancel_world_update: ({ id }) => { const w = hostBy(id).world_release; if (w) { w.offered = w.pending; w.pending = null; w.message = "World update canceled."; } },
-    undo_world_update: ({ id }) => { const w = hostBy(id).world_release; if (w) { w.release = w.undo; w.undo = null; w.message = `Back on ${w.release}.`; } },
+    undo_world_update: ({ id }) => { const w = hostBy(id).world_release; if (!w) return; if (!w.undo && w.moved_from) { w.movable = w.release; w.release = null; w.layer = null; w.message = `Back on ${w.moved_from}.`; w.moved_from = null; return; } w.release = w.undo; w.undo = null; w.message = `Back on ${w.release}.`; },
+    move_world: ({ id }) => { const w = hostBy(id).world_release; if (w?.movable) { w.moved_from = "ACE's world database"; w.release = w.movable; w.movable = null; w.message = `Moved the world to ${w.name} ${w.release}.`; } },
     check_components: () => {
       for (const c of components) { const r = RELEASES[c.product]; c.latest = r.version; c.latest_notes = r.notes; c.latest_size = r.size; c.offer = offerOf(c); }
     },

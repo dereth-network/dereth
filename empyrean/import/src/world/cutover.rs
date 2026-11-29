@@ -13,6 +13,11 @@
 //! on a world keyed by a checkpoint is numbered by the world's own guids, so it moves onto any of
 //! its layers. The pack of such a layer carries the keys, and the server makes the same check when
 //! it starts.
+//!
+//! `--pack` checks against a built pack instead, as the server will when it starts on it: by the
+//! keys the pack carries, and, for a pack without keys, a shard numbered by a world's keys against
+//! the pack's own placements (a saved house under a guid it doesn't place, or places as another
+//! weenie, is refused). A launcher moving a world onto another world database runs it first.
 
 use std::path::{Path, PathBuf};
 
@@ -55,10 +60,38 @@ pub fn check(
     Ok((Some(checkpoint), saved, found))
 }
 
-/// `world cutover --world <world.toml> --layer <id> --shard <shard database>`.
+/// The shard database at `shard` against the built pack at `pack`, as a server starting on it
+/// checks it, changing nothing: the rows that refuse it, and the checkpoint whose keys decided
+/// (the pack's, or the one the shard is numbered by) when any did.
+///
+/// # Errors
+/// A pack or a shard database that doesn't read.
+pub fn check_pack(
+    pack: &Path,
+    shard: &Path,
+) -> Result<(Option<String>, SavedPlacements, Vec<String>), String> {
+    let saved = saved_placements::read(shard).map_err(|e| format!("{}: {e}", shard.display()))?;
+    let content = empyrean_content::PackContent::open(pack)
+        .map_err(|e| format!("{}: {e}", pack.display()))?;
+    if let Some(keys) = content.get_world_keys() {
+        let found = saved_placements::refusals(&saved, &keys);
+        return Ok((Some(keys.checkpoint.clone()), saved, found));
+    }
+    let placement = |guid: u32| {
+        content
+            .get_landblock_instance_by_guid(guid)
+            .map(|i| i.weenie_class_id)
+    };
+    let found = saved_placements::unkeyed_refusals(&saved, &placement);
+    Ok((saved.numbered_by.clone(), saved, found))
+}
+
+/// `world cutover --world <world.toml> --layer <id> --shard <shard database>`, or
+/// `world cutover --pack <world.pack> --shard <shard database>`.
 pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let mut world: Option<PathBuf> = None;
     let mut layer: Option<String> = None;
+    let mut pack: Option<PathBuf> = None;
     let mut shard: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -71,10 +104,14 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
             "--world" => world = Some(value()?.into()),
             "--layer" => layer = Some(value()?),
             "--shard" => shard = Some(value()?.into()),
+            "--pack" => pack = Some(value()?.into()),
             _ => return Err(super::USAGE.into()),
         }
     }
-    let (Some(world), Some(layer), Some(shard)) = (world, layer, shard) else {
+    if let (Some(pack), None, None, Some(shard)) = (&pack, &world, &layer, &shard) {
+        return run_pack(pack, shard);
+    }
+    let (Some(world), Some(layer), None, Some(shard)) = (world, layer, pack, shard) else {
         return Err(super::USAGE.into());
     };
     let (checkpoint, saved, found) = check(&world, &layer, &shard)?;
@@ -99,6 +136,32 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
         }
         Some(c) => println!(
             "{layer}: {rows}; {} under a guid {c}'s keys move: refused",
+            found.len()
+        ),
+    }
+    Ok(found.is_empty())
+}
+
+/// `world cutover --pack <world.pack> --shard <shard database>`: one line a refused row, then what
+/// was checked.
+fn run_pack(pack: &Path, shard: &Path) -> Result<bool, String> {
+    let (checkpoint, saved, found) = check_pack(pack, shard)?;
+    for line in &found {
+        println!("{line}");
+    }
+    let rows = format!(
+        "{} saved static(s) and {} house permission(s)",
+        saved.statics.len(),
+        saved.house_permissions.len()
+    );
+    let name = pack.display();
+    match checkpoint {
+        None => println!("{name}: {rows}, none under a guid it numbers otherwise"),
+        Some(c) if found.is_empty() => {
+            println!("{name}: {rows}, none under a guid it numbers otherwise ({c}'s keys)")
+        }
+        Some(c) => println!(
+            "{name}: {rows}; {} under a guid it numbers otherwise ({c}'s keys): refused",
             found.len()
         ),
     }

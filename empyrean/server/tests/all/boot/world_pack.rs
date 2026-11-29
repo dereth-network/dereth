@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use empyrean_common::config_paths::PathBase;
 use empyrean_common::master_configuration::MasterConfiguration;
-use empyrean_content::models::world::Quest;
+use empyrean_content::models::world::{LandblockInstance, Quest};
 use empyrean_content::MemContent;
 use empyrean_server::world_pack::{self, WorldPackStatus};
 
@@ -445,11 +445,15 @@ fn a_relative_overlay_resolves_beside_the_config() {
     );
 }
 
+/// Divergence: V585
 /// A pack whose world's checkpoint re-keys placements carries its keys, and a server starting on it
 /// refuses a shard with a saved house or house permission under a guid the keys move, one plain line
 /// each, leaving the shard as it was. A shard with none passes and is marked numbered by the world's
-/// keys, so a house saved since under the guid the keys gave it doesn't refuse the next start. A pack
-/// without keys checks nothing.
+/// keys, so a house saved since under the guid the keys gave it doesn't refuse the next start. Put
+/// back on a pack without keys, that shard is refused while a saved house is under a guid the pack
+/// doesn't place or places as another weenie, and passes, numbered as that world's again, once
+/// every saved house is its own placement; a shard never numbered by a world's keys passes there
+/// whatever it holds.
 #[test]
 fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
     use empyrean_common::world_keys::WorldKeys;
@@ -503,11 +507,59 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
     rows("INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009005, 9621, 53);");
     assert!(world_pack::shard_against_world_keys(&*content, &shard).is_ok());
     closed(content);
-    // A pack without keys checks nothing, whatever the shard holds.
+    // The world it played before, put back: its dump numbers the house 0x70009001, and places a
+    // hook under 0x70009005.
+    let placed = |guid: u32, class: u32| LandblockInstance {
+        guid,
+        weenie_class_id: class,
+        obj_cell_id: 0xA9B4_0031,
+        ..LandblockInstance::default()
+    };
+    let before = temp_path("before.pack");
+    let (bytes, _) = MemContent::new()
+        .quest(quest(1, "F16QuestA"))
+        .landblock_instance(placed(0x7000_9001, 9621))
+        .landblock_instance(placed(0x7000_9005, 9686))
+        .content()
+        .to_pack([8; 16])
+        .expect("pack");
+    std::fs::write(&*before, &bytes).expect("write pack");
+    let (content, _) = world_pack::open_world_database(&before);
+    assert_eq!(content.get_world_keys(), None);
+    let refused = world_pack::shard_against_world_keys(&*content, &shard).expect_err("refused");
+    assert!(
+        refused.contains("\n  saved static 0x70009005 (weenie 9621, House), saved under 2005-02-infiltration's keys: this world's placement 0x70009005 is weenie 9686"),
+        "{refused}"
+    );
+    assert!(
+        refused.ends_with("Empyrean will now abort startup."),
+        "{refused}"
+    );
+    closed(content);
+    // A world that places it as the keyed world did: it passes, and is numbered as that world's.
+    let same = temp_path("same.pack");
+    let (bytes, _) = MemContent::new()
+        .quest(quest(1, "F16QuestA"))
+        .landblock_instance(placed(0x7000_9005, 9621))
+        .content()
+        .to_pack([9; 16])
+        .expect("pack");
+    std::fs::write(&*same, &bytes).expect("write pack");
+    let (content, _) = world_pack::open_world_database(&same);
+    let passed = world_pack::shard_against_world_keys(&*content, &shard).expect("passes");
+    assert!(
+        passed.is_some_and(|l| l.contains("numbered as this world's now")),
+        "the mark comes off"
+    );
+    assert_eq!(
+        world_pack::shard_against_world_keys(&*content, &shard),
+        Ok(None)
+    );
+    closed(content);
+    // A shard never numbered by a world's keys passes a pack without keys, whatever it holds.
     let plain = temp_path("plain.pack");
     write_pack(&plain);
     let (content, _) = world_pack::open_world_database(&plain);
-    assert_eq!(content.get_world_keys(), None);
     rows(
         "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009001, 9621, 53);
          INSERT INTO house_permission (house_Id, player_Guid, storage) VALUES (0x70009001, 0x50000001, 1);",
@@ -516,7 +568,103 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
         world_pack::shard_against_world_keys(&*content, &shard),
         Ok(None)
     );
+    // Nor is a shard that isn't there yet made.
+    let missing = temp_path("missing.sqlite");
+    assert_eq!(
+        world_pack::shard_against_world_keys(&*content, &missing),
+        Ok(None)
+    );
+    assert!(!missing.exists());
     closed(content);
+}
+
+/// Divergence: V585
+/// `empyrean-world`'s released worlds for Launch, Infiltration and the end of retail load in their
+/// eras; the two checkpoints' packs carry their keys and the Launch world's none. A shard saved on
+/// the dump a checkpoint re-keys, with a house under a guid the keys move, is refused by that
+/// world; one whose houses the keys keep starts, numbered by the world's keys from then on. Read
+/// from the release the tests pin, or a folder of releases (`DERETH_WORLD_RELEASES`); with neither
+/// (no release published yet, none named), there is nothing to read and it says so.
+#[test]
+fn empyrean_worlds_released_layers_load_in_their_eras_and_check_a_shard_by_their_keys() {
+    use empyrean_common::era::EraId;
+    use empyrean_common::world_release::{self, WorldRepo};
+    if !cfg!(feature = "real-content") {
+        return;
+    }
+    if !world_release::DERETH_LAUNCH.has_pin()
+        && world_release::DERETH_LAUNCH.release_folder().is_none()
+    {
+        eprintln!(
+            "empyrean-world has no release this build pins, and {} names no folder of releases: nothing to read",
+            world_release::RELEASES_VAR
+        );
+        return;
+    }
+    let open = |line: &WorldRepo| {
+        let path =
+            empyrean_common::test_paths::world_repo_pack(line).unwrap_or_else(|e| panic!("{e}"));
+        let (content, status) = world_pack::open_world_database(&path);
+        assert!(
+            matches!(status, WorldPackStatus::Loaded { .. }),
+            "{}: {status:?}",
+            line.id
+        );
+        content
+    };
+    let launch = open(&world_release::DERETH_LAUNCH);
+    assert_eq!(launch.era(), EraId::Launch);
+    assert_eq!(launch.get_world_keys(), None);
+    closed(launch);
+    for (line, era) in [
+        (&world_release::DERETH_INFILTRATION, EraId::Infiltration),
+        (&world_release::DERETH_EOR, EraId::Eor),
+    ] {
+        let content = open(line);
+        assert_eq!(content.era(), era, "{}", line.id);
+        let keys = content
+            .get_world_keys()
+            .unwrap_or_else(|| panic!("{} has keys", line.id));
+        assert_eq!(keys.checkpoint, line.layer);
+        let (dump, _) = keys.moved[0];
+        // A shard saved on the dump, its house under a guid the keys move: refused.
+        let shard = temp_path("rekeyed.sqlite");
+        let rows = |sql: &str| {
+            empyrean_store::SqliteShard::open(&shard)
+                .expect("opens")
+                .connection()
+                .execute_batch(sql)
+                .expect("rows");
+        };
+        rows(&format!(
+            "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES ({dump}, 9621, 53);"
+        ));
+        let refused = world_pack::shard_against_world_keys(&*content, &shard).expect_err("refused");
+        assert!(
+            refused.contains(&format!("saved static 0x{dump:08X}")),
+            "{refused}"
+        );
+        // A shard whose house is one the keys keep: it starts, numbered by the world's keys.
+        let kept = content
+            .get_cached_instances_by_landblock(0xA9B4)
+            .iter()
+            .map(|i| (i.guid, i.weenie_class_id))
+            .find(|&(g, _)| keys.why(g).is_none())
+            .expect("a placement the keys keep");
+        let shard = temp_path("kept.sqlite");
+        empyrean_store::SqliteShard::open(&shard)
+            .expect("opens")
+            .connection()
+            .execute_batch(&format!(
+                "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES ({}, {}, 53);",
+                kept.0, kept.1
+            ))
+            .expect("rows");
+        let passed = world_pack::shard_against_world_keys(&*content, &shard).expect("passes");
+        assert!(passed
+            .is_some_and(|l| l.contains(&format!("numbered by the world's keys ({}", line.layer))));
+        closed(content);
+    }
 }
 
 /// A pack built from `mem` for a New Dereth world, carrying when its calendar starts when given.

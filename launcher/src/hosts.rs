@@ -600,9 +600,12 @@ fn finish(shared: &Shared, id: &str, result: Result<(), String>, message: &str) 
         Ok(()) => {}
     }
 }
-/// Get the world's world database: its era's published release, fetched. A New Dereth world's is
-/// built from the New Dereth world fetched for Lyceum instead when `source` is `checkout`, and
-/// when the release cannot be fetched (as while nothing is published).
+/// Get the world's world database: its era's published release, fetched (Launch, Infiltration and
+/// the end of retail: `empyrean-world`'s). With `source` `ace`, an Infiltration or end-of-retail
+/// world takes ACE's world database instead, the operator's choice. A New Dereth world's is built
+/// from the New Dereth world fetched for Lyceum instead when `source` is `checkout`, and when the
+/// release cannot be fetched (as while nothing is published); an AC1 era's whose `empyrean-world`
+/// release cannot be fetched takes the world database the era played before.
 #[tauri::command]
 pub fn prepare_host(
     shared: State<'_, Shared>,
@@ -612,10 +615,10 @@ pub fn prepare_host(
 ) -> Result<(), String> {
     let shared = shared.inner().clone();
     let checkout = crate::backend::lock(&backend).newdereth_world();
-    let chosen = if source.as_deref() == Some("checkout") {
-        Source::Checkout
-    } else {
-        Source::Release
+    let chosen = match source.as_deref() {
+        Some("checkout") => Source::Checkout,
+        Some("ace") => Source::Ace,
+        _ => Source::Release,
     };
     let dir = begin(
         &shared,
@@ -648,7 +651,7 @@ pub fn prepare_host(
         });
         return Ok(());
     }
-    if chosen == Source::Release && crate::host_publication::prepared(&dir) {
+    if chosen != Source::Checkout && crate::host_publication::prepared(&dir) {
         finish(&shared, &id, Ok(()), "The world database is ready.");
         return Ok(());
     }
@@ -682,10 +685,11 @@ pub fn prepare_host(
             let era = Settings::from_config(&text)?.era;
             let pack = crate::host_publication::pack_path(&dir);
             let record = crate::host_config::base_record(&pack);
-            let fetch = || {
+            let lines = has_world_lines(&definition);
+            let fetch = |arguments: &[String]| {
                 let output = crate::components::command(&import)
                     .arg("fetch")
-                    .args(world_arguments(&era))
+                    .args(arguments)
                     .args(["--pack", "--out"])
                     .arg(&pack)
                     .current_dir(&dir)
@@ -732,7 +736,7 @@ pub fn prepare_host(
                 let _ = std::fs::remove_file(&record);
                 Ok(())
             };
-            said = get_database(&era, chosen, checkout.as_deref(), fetch, build)?;
+            said = get_database(&era, chosen, lines, checkout.as_deref(), fetch, build)?;
             Ok(())
         })();
         finish(&shared, &id, result, &said);
@@ -745,8 +749,22 @@ pub fn prepare_host(
 enum Source {
     /// Its era's published release.
     Release,
+    /// ACE's world database for its era, from ACE's own releases: the operator's choice for
+    /// Infiltration and the end of retail.
+    Ace,
     /// The New Dereth world fetched for Lyceum, built.
     Checkout,
+}
+
+/// The first Empyrean whose import tool fetches `empyrean-world`'s layers.
+const WORLD_LINES_SINCE: (u64, u64, u64) = (0, 3, 19);
+
+/// Whether the world `definition` runs fetches `empyrean-world`'s layers: a checkout's build, or an
+/// Empyrean from [`WORLD_LINES_SINCE`] on.
+fn has_world_lines(definition: &host_runtime::Definition) -> bool {
+    definition.checkout
+        || dereth_world_release::version(&definition.version)
+            .is_some_and(|v| v >= WORLD_LINES_SINCE)
 }
 
 /// `empyrean-import`'s arguments to build the world database `pack` from the world repository
@@ -762,14 +780,18 @@ fn checkout_build_arguments(world: &Path, pack: &Path) -> Vec<std::ffi::OsString
     ]
 }
 
-/// Get a world of `era`'s database from `source`, by `fetch` (its release) or `build` (from the
-/// world file `checkout`, the New Dereth world fetched for Lyceum, when there is one). A New Dereth
-/// world whose release cannot be fetched is built from the checkout. What the world's page says.
+/// Get a world of `era`'s database from `source`, by `fetch` (with `empyrean-import fetch`'s
+/// arguments for its release, from [`world_arguments`]; `lines` says whether the world's Empyrean
+/// fetches `empyrean-world`'s layers) or `build` (from the world file `checkout`, the New Dereth
+/// world fetched for Lyceum, when there is one). A New Dereth world whose release cannot be fetched
+/// is built from the checkout; an AC1 era's whose `empyrean-world` release cannot be fetched takes
+/// the world database the era played before, saying so. What the world's page says.
 fn get_database(
     era: &str,
     source: Source,
+    lines: bool,
     checkout: Option<&Path>,
-    fetch: impl FnOnce() -> Result<(), String>,
+    mut fetch: impl FnMut(&[String]) -> Result<(), String>,
     build: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<String, String> {
     let from = |world: &Path| world.parent().unwrap_or(world).display().to_string();
@@ -784,8 +806,26 @@ fn get_database(
             from(world)
         ));
     }
-    match (fetch(), checkout) {
+    if source == Source::Ace {
+        let arguments = world_arguments(era, Source::Ace, lines)?;
+        fetch(&arguments)?;
+        return Ok("ACE's world database is ready.".into());
+    }
+    let arguments = world_arguments(era, Source::Release, lines)?;
+    let before = world_arguments(era, Source::Release, false)
+        .ok()
+        .filter(|b| *b != arguments && era != "newdereth");
+    match (fetch(&arguments), checkout) {
         (Ok(()), _) => Ok("The world database is ready.".into()),
+        (Err(why), _) if before.is_some() => {
+            fetch(before.as_deref().unwrap_or_default()).map_err(|e| {
+                format!("{why} The world database the era played before could not be fetched either: {e}")
+            })?;
+            Ok(format!(
+                "empyrean-world's world could not be fetched ({}), so this world plays the world database its era played before. The world's page offers the move once it can be fetched.",
+                why.trim_end_matches('.')
+            ))
+        }
         (Err(why), Some(world)) => {
             build(world)
                 .map_err(|e| format!("{why} Building it from New Dereth's world failed too: {e}"))?;
@@ -1410,6 +1450,48 @@ pub async fn cancel_world_update(shared: State<'_, Shared>, id: String) -> Resul
     Ok(())
 }
 
+/// Move the stopped world `id`, which plays another world database, onto the world its era's line
+/// offers (`empyrean-world`'s), once its saved houses are checked against it.
+#[tauri::command]
+pub async fn move_world(
+    app: tauri::AppHandle,
+    shared: State<'_, Shared>,
+    id: String,
+) -> Result<(), String> {
+    let dir = dir_of(&shared, &id)?;
+    let words = crate::host_world::view(&dir)
+        .and_then(|v| v.movable.map(|r| format!("{} {r}", v.name)))
+        .ok_or("There is no world to move to.")?;
+    if !app
+        .dialog()
+        .message(format!("Move this world to {words}? Its characters and houses come with it, and Undo puts the world database it plays now back."))
+        .title("Move world")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+        .blocking_show()
+    {
+        return Ok(());
+    }
+    let shared = shared.inner().clone();
+    let dir = begin(&shared, &id, &format!("Moving the world to {words}..."))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let guard = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("run.lock"))
+            .map_err(|e| e.to_string())?;
+        guard
+            .try_lock()
+            .map_err(|_| "Stop the world before moving it.")?;
+        crate::host_world::move_now(&dir).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    finish(&shared, &id, result, "");
+    Ok(())
+}
+
 /// Undo the stopped world `id`'s last world update: the world it played before goes back in.
 #[tauri::command]
 pub async fn undo_world_update(
@@ -1565,16 +1647,30 @@ pub fn open_host_world(
     Ok(slug)
 }
 
-/// What `empyrean-import fetch` is told to get a world of `era`'s database. The end of retail's is
-/// the default; New Dereth's is its world repository's line. A world made before Empyrean 0.3.9 keeps its own Empyrean, whose import tool has no
-/// `--era`, and of the later eras only Infiltration could be played on one: that tool knows its
-/// world by name.
-fn world_arguments(era: &str) -> Vec<String> {
-    match era {
-        "eor" => Vec::new(),
-        "infiltration" => vec!["--world".to_owned(), "16py".to_owned()],
-        "newdereth" => vec!["--world".to_owned(), "newdereth-emergence".to_owned()],
-        era => vec!["--era".to_owned(), era.to_owned()],
+/// What `empyrean-import fetch` is told to get a world of `era`'s database from `source`. Launch,
+/// Infiltration and the end of retail play `empyrean-world`'s layers when the world's Empyrean
+/// fetches them (`lines`); ACE's world databases (`Source::Ace`) stay for Infiltration and the end
+/// of retail, the end of retail's being the import tool's default. New Dereth's is its world
+/// repository's line. A world made before Empyrean 0.3.9 keeps its own Empyrean, whose import tool
+/// has no `--era`, and of the later eras only Infiltration could be played on one: that tool knows
+/// its world by name.
+///
+/// # Errors
+/// ACE's world database for an era that has none.
+fn world_arguments(era: &str, source: Source, lines: bool) -> Result<Vec<String>, String> {
+    let world = |w: &str| Ok(vec!["--world".to_owned(), w.to_owned()]);
+    match (era, source) {
+        ("newdereth", _) => world("newdereth-emergence"),
+        ("launch", Source::Release) if lines => world("dereth-launch"),
+        ("infiltration", Source::Release) if lines => world("dereth-infiltration"),
+        ("eor", Source::Release) if lines => world("dereth-eor"),
+        ("eor", _) => Ok(Vec::new()),
+        ("infiltration", _) => world("16py"),
+        (era, Source::Ace) => Err(format!(
+            "ACE has no world database for {}.",
+            dereth_launch::eras::label(Some(era))
+        )),
+        (era, _) => Ok(vec!["--era".to_owned(), era.to_owned()]),
     }
 }
 
@@ -1602,17 +1698,121 @@ mod tests {
         .unwrap();
     }
 
-    /// An Infiltration world asks by the world's name, which every Empyrean's import tool reads;
-    /// `--era` is only for an era no older tool could play.
+    /// Launch, Infiltration and the end of retail get `empyrean-world`'s layer on an Empyrean that
+    /// fetches them; on an older one, the world database each played before. ACE's stays the
+    /// operator's choice for Infiltration and the end of retail, and Launch has none. An
+    /// Infiltration world on an older Empyrean asks by the world's name, which every Empyrean's
+    /// import tool reads; `--era` is only for an era no older tool could play.
     #[test]
-    fn a_world_on_an_older_empyrean_can_still_get_its_database() {
-        assert!(world_arguments("eor").is_empty());
-        assert_eq!(world_arguments("infiltration"), ["--world", "16py"]);
+    fn launch_infiltration_and_the_end_of_retail_get_empyrean_worlds_layers() {
+        let args = |era, source, lines| world_arguments(era, source, lines).unwrap();
         assert_eq!(
-            world_arguments("newdereth"),
-            ["--world", "newdereth-emergence"]
+            args("launch", Source::Release, true),
+            ["--world", "dereth-launch"]
         );
-        assert_eq!(world_arguments("launch"), ["--era", "launch"]);
+        assert_eq!(
+            args("infiltration", Source::Release, true),
+            ["--world", "dereth-infiltration"]
+        );
+        assert_eq!(
+            args("eor", Source::Release, true),
+            ["--world", "dereth-eor"]
+        );
+        // ACE's, the operator's choice.
+        assert!(args("eor", Source::Ace, true).is_empty());
+        assert_eq!(args("infiltration", Source::Ace, true), ["--world", "16py"]);
+        assert!(world_arguments("launch", Source::Ace, true)
+            .unwrap_err()
+            .contains("Launch"));
+        // An older Empyrean.
+        assert!(args("eor", Source::Release, false).is_empty());
+        assert_eq!(
+            args("infiltration", Source::Release, false),
+            ["--world", "16py"]
+        );
+        assert_eq!(args("launch", Source::Release, false), ["--era", "launch"]);
+        for lines in [true, false] {
+            assert_eq!(
+                args("newdereth", Source::Release, lines),
+                ["--world", "newdereth-emergence"]
+            );
+        }
+        let definition = |version: &str, checkout| host_runtime::Definition {
+            id: "w".into(),
+            version: version.into(),
+            program: PathBuf::from("server.exe"),
+            wrapper: PathBuf::from("host.exe"),
+            checkout,
+            game: Game::Dereth,
+        };
+        assert!(has_world_lines(&definition("0.3.19", false)));
+        assert!(has_world_lines(&definition("0.4.0", false)));
+        assert!(!has_world_lines(&definition("0.3.18", false)));
+        assert!(has_world_lines(&definition("0.3.18", true)));
+    }
+
+    /// Get world database takes `empyrean-world`'s layer for an AC1 era, or ACE's when the operator
+    /// chooses it; while `empyrean-world`'s can't be fetched (nothing published yet), the world
+    /// database the era played before, said plainly. A failure of both says both.
+    #[test]
+    fn an_ac1_world_gets_empyrean_worlds_layer_or_aces_by_choice() {
+        use std::cell::RefCell;
+        let ran = RefCell::new(Vec::new());
+        let get = |era: &str, source, published: bool| {
+            ran.borrow_mut().clear();
+            get_database(
+                era,
+                source,
+                true,
+                None,
+                |a: &[String]| {
+                    ran.borrow_mut().push(a.join(" "));
+                    if published || !a.iter().any(|w| w.starts_with("dereth-")) {
+                        Ok(())
+                    } else {
+                        Err("Nothing is published yet.".to_owned())
+                    }
+                },
+                |_: &Path| Ok(()),
+            )
+        };
+        assert_eq!(
+            get("eor", Source::Release, true),
+            Ok("The world database is ready.".into())
+        );
+        assert_eq!(*ran.borrow(), ["--world dereth-eor"]);
+        assert_eq!(
+            get("infiltration", Source::Ace, true),
+            Ok("ACE's world database is ready.".into())
+        );
+        assert_eq!(*ran.borrow(), ["--world 16py"]);
+        let said = get("infiltration", Source::Release, false).unwrap();
+        assert!(
+            said.starts_with(
+                "empyrean-world's world could not be fetched (Nothing is published yet)"
+            ),
+            "{said}"
+        );
+        assert_eq!(
+            *ran.borrow(),
+            ["--world dereth-infiltration", "--world 16py"]
+        );
+        let said = get("launch", Source::Release, false).unwrap();
+        assert!(said.contains("offers the move"), "{said}");
+        assert_eq!(*ran.borrow(), ["--world dereth-launch", "--era launch"]);
+        let both = get_database(
+            "eor",
+            Source::Release,
+            true,
+            None,
+            |_: &[String]| Err("offline.".to_owned()),
+            |_: &Path| Ok(()),
+        )
+        .unwrap_err();
+        assert!(
+            both.starts_with("offline. The world database the era played before"),
+            "{both}"
+        );
     }
 
     /// A New Dereth world's database is built from New Dereth's world fetched for Lyceum when the
@@ -1628,8 +1828,9 @@ mod tests {
             get_database(
                 era,
                 source,
+                true,
                 checkout,
-                || {
+                |_: &[String]| {
                     ran.borrow_mut().push("fetch".to_owned());
                     if published {
                         Ok(())
@@ -1670,10 +1871,10 @@ mod tests {
         assert!(get("newdereth", Source::Checkout, None, true).is_err());
         assert!(ran.borrow().is_empty());
         // Another era is never built from New Dereth's world.
-        assert_eq!(
-            get("eor", Source::Release, Some(world), false),
-            Err("Nothing is published yet.".into())
-        );
+        assert!(get("eor", Source::Release, Some(world), false)
+            .unwrap_err()
+            .starts_with("Nothing is published yet."));
+        assert!(!ran.borrow().iter().any(|r| r.starts_with("build")));
         assert!(get("eor", Source::Checkout, Some(world), true).is_err());
         assert_eq!(
             checkout_build_arguments(world, Path::new("world.pack.newdereth")),
