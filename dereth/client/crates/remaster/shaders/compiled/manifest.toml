@@ -25,6 +25,7 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "../../gfx-passes/shaders/sky_tables.slang" = "5d58a577cbf7f098e3172d8b74c460494134caafe2a76767df108225a3203aec"
 "../../gfx-passes/shaders/weather.slang" = "539214950c50104af8afe18c929e0a6f8e330259e955db7eb9562a9bf1dc6e6f"
 "air.slang" = "61102988bf29372348b6a5a96f2ddbae43a9dce8c625ce922000015239ce40b2"
+"bc7.slang" = "c4fa0443bb7146aaed16f8dc33aaa0b1a94205454a3288141c63e46180c36468"
 "card.slang" = "4c20c7b28b65e7471f5d7f9d0750bd6cb46df2b0acc0136d70b59a54a4d6c5bc"
 "cloud_shadow.slang" = "54c2dc24347f177e897413b6ba3532b00c945832ae6ea0651eacb3e8fdacef28"
 "composite.slang" = "fd7739c04379bc0d33cd1e783aadff0bb1546011984a101366fc898b5cc9f921"
@@ -54,7 +55,7 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "retail.slang" = "4a5bbef18b2e3e41469e31f29b73edb0b5ee72cab14d4cbc5a8445c6aa782f77"
 "rt.slang" = "296b590596b0c71ffa9842532f6ea65df84b7a099ad8d2f277cc28e33d39223d"
 "rt_check.slang" = "ad2c672299d2c8eafc0a0cf479b3d8706cd035a4ca856eb628437921b7fbc600"
-"shaders.toml" = "2ad4edaa0f0bc8a106340b919aec691a7ab8578edc527571c558e8604189238f"
+"shaders.toml" = "0cf90faf830385257e2bf011b6ffb64d2310037879dee6807af57f6248861e4d"
 "skin.slang" = "8eb5af13af147b03e239b11dc5cb2d60af14a5356df8f5434d0e7d36619975e7"
 "sort.slang" = "9aa68687bec018866713018c62c0c30bd340938064a897ad6c06bd5d931d7f0b"
 "stamp.slang" = "768fabb9638517748dae29a974c6a0458a0b2712c064a49853ba5b4b2713ba20"
@@ -65,6 +66,7 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 
 [blobs]
 "dxil/air.fs_air.dxil" = { sha256 = "0263cbb61dccafeebf8c096d640e0248613e74079fe2068b7859d1130793d949", bytes = 16068 }
+"dxil/bc7.cs_encode.dxil" = { sha256 = "f49703f0f3612d1c6976383d011a91ed5435fe6d1b265b98034dc15d0392f539", bytes = 9396 }
 "dxil/cloud_shadow.fs_main.dxil" = { sha256 = "97316322e8ed0962a908ad52cf4976b07927f8fa903c8119473314716aad9d28", bytes = 5468 }
 "dxil/composite.fs_main.dxil" = { sha256 = "c1a894e7e027dbbbb0da78979f19a76d3bf15b0d99fc79abd481f51a5466f671", bytes = 4516 }
 "dxil/copy.fs_main.dxil" = { sha256 = "0d6375d0ab09fc785beeac1fa1f7d85118e466b5938b6dbee8d8df1b01a18058", bytes = 3944 }
@@ -152,6 +154,7 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "dxil/water.fs_main.dxil" = { sha256 = "8336d312b0b4dd257ae11864a31fb39a80c279b24f0e1025b121e4f4a55f22a4", bytes = 62452 }
 "dxil/water.fs_traced.dxil" = { sha256 = "f0dc88fad6030b4b59dcfd8820dd74044eff86b90f89631837f4142497c1add3", bytes = 97336 }
 "spirv/air.fs_air.spv" = { sha256 = "dc4eb0f6d10bff65c4dabd69a247cc97a275059e3062e08c59a48057cce5649c", bytes = 68452 }
+"spirv/bc7.cs_encode.spv" = { sha256 = "0a79a50a6e2f01ae36cd05b216f9ca256e1fb4a2616217fdd4f92cbaa155a105", bytes = 15880 }
 "spirv/cloud_shadow.fs_main.spv" = { sha256 = "32d8c12b109840d4746f243d2bd200432353767db6b55f24359cf0f59eefd14d", bytes = 7204 }
 "spirv/composite.fs_main.spv" = { sha256 = "86d88817c1e667b9520525215433f604d9a666e41717299c2e65e92affeefe73", bytes = 1976 }
 "spirv/copy.fs_main.spv" = { sha256 = "55c56864b084f4525b79e099e71c871b5f62763e3c5c67dfd455aab30756d87f", bytes = 1020 }

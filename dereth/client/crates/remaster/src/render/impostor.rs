@@ -313,6 +313,7 @@ pub struct ImpostorPlan {
     bakes: Vec<Bake>,
     pages: Vec<Page>,
     fine: Option<Fine>,
+    packed: Option<(super::pack::Packer, Unpacked)>,
     cards: Buffer,
     cards_index: u32,
     count: u32,
@@ -347,6 +348,14 @@ pub struct ImpostorInputs<'a> {
     pub device: Option<DeviceCards>,
 }
 
+/// Where a tree's row is drawn before it is packed into its page, where the pages are packed
+/// ([`super::pack`]): its color and normal pictures, each with its index in the table.
+#[derive(Debug, Clone, Copy)]
+struct Unpacked {
+    color: (Texture, u32),
+    normal: (Texture, u32),
+}
+
 /// The impostors' pass: its pipelines, its atlas pages, and the trees they hold.
 #[derive(Debug)]
 pub struct ImpostorPass {
@@ -355,6 +364,9 @@ pub struct ImpostorPass {
     gather: Pipeline,
     pages: Vec<Page>,
     fine: Option<Fine>,
+    /// What packs the pages, and the row drawn before it is packed, where the pages are packed.
+    packer: Option<super::pack::Packer>,
+    unpacked: Option<Unpacked>,
     // ORDER-OK: looked up by tree.
     slots: HashMap<u32, Slot>,
     cards: Buffer,
@@ -436,6 +448,7 @@ impl ImpostorPass {
             cull: Cull::None,
         })?;
         let gather = Fine::gather_pipeline(gfx)?;
+        let packer = super::pack::Packer::new(gfx)?;
         let cards_size = 1 << 16;
         let cards = gfx.create_buffer(&BufferDesc {
             label: "remaster impostor cards",
@@ -458,6 +471,8 @@ impl ImpostorPass {
             gather,
             pages: Vec::new(),
             fine: None,
+            packer,
+            unpacked: None,
             slots: HashMap::new(),
             cards,
             cards_index,
@@ -638,6 +653,7 @@ impl ImpostorPass {
     fn row(&mut self, gfx: &mut Device) -> Result<(usize, u32), dereth_gfx::Error> {
         let held = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
         let (page, row) = ((held / ROWS) as usize, held % ROWS);
+        let packed = self.packer.is_some();
         while self.pages.len() <= page {
             let mut make = |label| -> Result<(Texture, u32), dereth_gfx::Error> {
                 let t = gfx.create_texture(&TextureDesc {
@@ -645,8 +661,12 @@ impl ImpostorPass {
                     width: VIEWS * TILE,
                     height: ROWS * TILE,
                     mips: 1,
-                    format: PICTURE,
-                    usage: TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED,
+                    format: if packed { super::pack::PACKED } else { PICTURE },
+                    usage: if packed {
+                        TextureUsage::SAMPLED
+                    } else {
+                        TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED
+                    },
                 })?;
                 let i = gfx.bind_texture(t)?;
                 Ok((t, i))
@@ -663,6 +683,23 @@ impl ImpostorPass {
         }
         if self.fine.is_none() {
             self.fine = Some(Fine::new(gfx, self.gather)?);
+        }
+        if packed && self.unpacked.is_none() {
+            let mut make = |label| -> Result<(Texture, u32), dereth_gfx::Error> {
+                let t = gfx.create_texture(&TextureDesc {
+                    label,
+                    width: VIEWS * TILE,
+                    height: TILE,
+                    mips: 1,
+                    format: PICTURE,
+                    usage: TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED,
+                })?;
+                Ok((t, gfx.bind_texture(t)?))
+            };
+            self.unpacked = Some(Unpacked {
+                color: make("remaster impostor row colors")?,
+                normal: make("remaster impostor row normals")?,
+            });
         }
         Ok((page, row))
     }
@@ -774,6 +811,7 @@ impl ImpostorPass {
             bakes,
             pages: self.pages.clone(),
             fine: self.fine,
+            packed: self.packer.zip(self.unpacked),
             cards: self.cards,
             cards_index: self.cards_index,
             count,
@@ -811,12 +849,17 @@ impl ImpostorPass {
             for b in &plan.bakes {
                 let page = plan.pages[b.page];
                 r.timestamp("impostor pictures");
+                // Drawn into the page, or into the row it is then packed from.
+                let (into, y) = match plan.packed {
+                    Some((_, u)) => ((u.color.0, u.normal.0), 0),
+                    None => ((page.albedo, page.normal), b.row * TILE),
+                };
                 fine.record(
                     r,
                     (plan.bake, plan.indices),
                     &touches,
-                    (page.albedo, page.normal),
-                    b.row * TILE,
+                    into,
+                    y,
                     &mut |d, v| {
                         d.push(
                             0,
@@ -837,6 +880,20 @@ impl ImpostorPass {
                         Ok(())
                     },
                 )?;
+                if let Some((packer, u)) = plan.packed {
+                    packer.record(
+                        r,
+                        [u.color, u.normal],
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            width: VIEWS * TILE,
+                            height: TILE,
+                        },
+                        [page.albedo, page.normal],
+                        (0, b.row * TILE),
+                    )?;
+                }
             }
         }
         if plan.count == 0 && plan.device.is_none() {

@@ -288,6 +288,12 @@ source = "lift.slang"
 entry = "cs_bases"
 stage = "compute"
 
+# Tree pictures written as BC7 blocks.
+[[entry]]
+source = "bc7.slang"
+entry = "cs_encode"
+stage = "compute"
+
 # Far trees as impostors: a mesh drawn from round it into an atlas, then the cards drawn into the
 # G-buffer.
 [[entry]]

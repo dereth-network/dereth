@@ -829,6 +829,28 @@ impl Recorder<'_> {
         rec!(&mut self.b, r => r.copy_texture(src, dst))
     }
 
+    /// Copy `src`'s bytes from `offset`, tightly packed, into `area` of `dst`'s first level: for a
+    /// block-compressed texture, whole blocks, the area's corner and size multiples of four.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] for an area outside the texture or not of whole blocks, or a handle
+    /// that is not live; [`Error::Unsupported`] on Direct3D 12.
+    pub fn copy_buffer_to_texture(
+        &mut self,
+        src: Buffer,
+        offset: u64,
+        dst: Texture,
+        area: Rect,
+    ) -> Result<(), Error> {
+        match &mut self.b {
+            Rec::Vk(r) => r.copy_buffer_to_texture(src, offset, dst, area),
+            #[cfg(windows)]
+            Rec::Dx(_) => Err(Error::Unsupported(
+                "copies from a buffer into part of a texture on Direct3D 12".into(),
+            )),
+        }
+    }
+
     /// End and submit a recording of the device's own.
     ///
     /// # Errors

@@ -648,6 +648,72 @@ impl Recorder<'_> {
         Ok(())
     }
 
+    /// Copy `src`'s bytes from `offset`, tightly packed, into `area` of `dst`'s first level, whole
+    /// blocks for a block-compressed texture.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] for an area outside the texture or not of whole blocks, or a handle
+    /// that is not live.
+    pub fn copy_buffer_to_texture(
+        &mut self,
+        src: Buffer,
+        offset: u64,
+        dst: Texture,
+        area: Rect,
+    ) -> Result<(), Error> {
+        let e = self.dev.texture(dst)?;
+        let (x, y) = (
+            u32::try_from(area.x).map_err(|_| Error::Invalid("a copy left of a texture".into()))?,
+            u32::try_from(area.y).map_err(|_| Error::Invalid("a copy above a texture".into()))?,
+        );
+        let block = if e.format.is_block() { 4 } else { 1 };
+        if x + area.width > e.width
+            || y + area.height > e.height
+            || !(x | y | area.width | area.height).is_multiple_of(block)
+        {
+            return Err(Error::Invalid(format!(
+                "a copy into {}x{} at {x},{y} of {}x{}",
+                area.width, area.height, e.width, e.height
+            )));
+        }
+        let image = e.image;
+        self.touch(&[
+            Touch::Buffer(src, Use::TransferSrc),
+            Touch::Texture(dst, Use::TransferDst),
+        ])?;
+        let buffer = self.dev.buffer(src)?.buffer;
+        let region = vk::BufferImageCopy::default()
+            .buffer_offset(offset)
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_offset(vk::Offset3D {
+                x: area.x,
+                y: area.y,
+                z: 0,
+            })
+            .image_extent(vk::Extent3D {
+                width: area.width,
+                height: area.height,
+                depth: 1,
+            });
+        // SAFETY: recording outside any rendering; the image is in the copy layout the touch
+        // above moved it to, and the region lies inside it.
+        unsafe {
+            self.dev.device.cmd_copy_buffer_to_image(
+                self.cmd,
+                buffer,
+                image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+            );
+        }
+        Ok(())
+    }
+
     /// Copy `src`'s first level into `dst`'s, every texel: two textures of one size and format.
     ///
     /// # Errors

@@ -155,6 +155,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "remaster.memory.tree-pictures-are-kept-packed-close-to-their-drawing",
+        says: "The remaster keeps its tree pictures and their far copies as BC7 blocks, a byte                a texel where they were four, and a packed picture reads back within a level of                its drawing on average and within four at nearly every texel.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-PACKED-TREES"),
+        station: "dereth-remaster::gpu::packed::a_packed_row_of_tree_pictures_reads_back_within_a_few_levels",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "remaster.options.a-live-fidelity-change-is-kept-for-the-next-world",
         says: "A remaster option changed while playing is recorded in the scene the next \
                world is built from, as the landscape options are, so a second login keeps it.",

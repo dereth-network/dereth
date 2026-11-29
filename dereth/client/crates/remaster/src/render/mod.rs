@@ -30,6 +30,7 @@ pub mod light;
 pub mod lod;
 #[cfg(target_os = "macos")]
 pub mod metalfx;
+pub mod pack;
 pub mod planar;
 pub mod pool;
 pub mod post;

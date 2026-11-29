@@ -112,6 +112,10 @@ pub struct FarPictures {
     gather: Pipeline,
     /// The pages, the odd levels' and the even levels' of each pair.
     pages: Vec<[Page; 2]>,
+    /// What packs the pages, and the two pages of one slot its levels are drawn into before they
+    /// are packed, where the pages are packed ([`super::pack`]).
+    packer: Option<super::pack::Packer>,
+    unpacked: Option<[Page; 2]>,
     // ORDER-OK: looked up by what a picture is made of.
     slots: HashMap<PictureKey, u32>,
     scratch: Option<Scratch>,
@@ -137,6 +141,8 @@ impl FarPictures {
         Ok(Self {
             chain,
             gather: Fine::gather_pipeline(gfx)?,
+            packer: super::pack::Packer::new(gfx)?,
+            unpacked: None,
             pages: Vec::new(),
             slots: HashMap::new(),
             scratch: None,
@@ -164,12 +170,20 @@ impl FarPictures {
     /// take on the device.
     #[must_use]
     pub fn held(&self) -> (u32, u64) {
-        let page = u64::from(ODD.0 * ODD.1 + EVEN.0 * EVEN.1) * u64::from(A_PAGE) * 4 * 2;
+        let slot = u64::from(ODD.0 * ODD.1 + EVEN.0 * EVEN.1) * 4 * 2;
+        // Packed, a page holds a byte a texel, and a slot's levels are drawn unpacked first.
+        let (page, unpacked) = match self.packer {
+            Some(_) => (
+                slot / 4 * u64::from(A_PAGE),
+                slot + super::pack::Packer::bytes(),
+            ),
+            None => (slot * u64::from(A_PAGE), 0),
+        };
         let scratch = if self.scratch.is_some() {
             u64::from(VIEWS * TILE) * u64::from(TILE) * 4 * 2 + Fine::BYTES
         } else {
             0
-        };
+        } + unpacked;
         (
             u32::try_from(self.slots.len()).unwrap_or(u32::MAX),
             page * self.pages.len() as u64 + scratch,
@@ -188,6 +202,32 @@ impl FarPictures {
         source: Source,
     ) -> Result<Making, dereth_gfx::Error> {
         let slot = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
+        let packed = self.packer.is_some();
+        // A slot's levels, drawn before they are packed.
+        if packed && self.unpacked.is_none() {
+            let mut make =
+                |label, (w, h): (u32, u32)| -> Result<(Texture, u32), dereth_gfx::Error> {
+                    let t = gfx.create_texture(&TextureDesc {
+                        label,
+                        width: w,
+                        height: h,
+                        mips: 1,
+                        format: PICTURE,
+                        usage: TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED,
+                    })?;
+                    Ok((t, gfx.bind_texture(t)?))
+                };
+            self.unpacked = Some([
+                Page {
+                    color: make("remaster far picture slot colors", ODD)?,
+                    normal: make("remaster far picture slot normals", ODD)?,
+                },
+                Page {
+                    color: make("remaster far picture slot colors", EVEN)?,
+                    normal: make("remaster far picture slot normals", EVEN)?,
+                },
+            ]);
+        }
         while self.pages.len() <= (slot / A_PAGE) as usize {
             let mut make =
                 |label, (w, h): (u32, u32)| -> Result<(Texture, u32), dereth_gfx::Error> {
@@ -196,8 +236,12 @@ impl FarPictures {
                         width: w,
                         height: h * A_PAGE,
                         mips: 1,
-                        format: PICTURE,
-                        usage: TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED,
+                        format: if packed { super::pack::PACKED } else { PICTURE },
+                        usage: if packed {
+                            TextureUsage::SAMPLED
+                        } else {
+                            TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED
+                        },
                     })?;
                     Ok((t, gfx.bind_texture(t)?))
                 };
@@ -248,6 +292,7 @@ impl FarPictures {
         MakePlan {
             makings,
             pages: self.pages.clone(),
+            packed: self.packer.zip(self.unpacked),
             scratch: self.scratch,
             chain: self.chain,
             bake,
@@ -272,6 +317,7 @@ impl FarPictures {
 pub struct MakePlan {
     makings: Vec<Making>,
     pages: Vec<[Page; 2]>,
+    packed: Option<(super::pack::Packer, [Page; 2])>,
     scratch: Option<Scratch>,
     chain: Pipeline,
     bake: Pipeline,
@@ -321,16 +367,21 @@ impl MakePlan {
                 continue;
             };
             let place = m.slot % A_PAGE;
+            // Packed, the levels are drawn into a slot of their own, then packed into theirs.
+            let (into, at) = match self.packed {
+                Some((_, unpacked)) => (unpacked, 0),
+                None => (*pages, place),
+            };
             // Each level from the one before: the first from the row of full-size pictures.
             let mut from = (color, normal, (0, row));
             for level in 1..=LEVELS {
                 let (page, height) = if level % 2 == 1 {
-                    (pages[0], ODD.1)
+                    (into[0], ODD.1)
                 } else {
-                    (pages[1], EVEN.1)
+                    (into[1], EVEN.1)
                 };
                 let (x, y) = level_corner(level);
-                let y = place * height + y;
+                let y = at * height + y;
                 let side = TILE >> level;
                 let rect = Rect {
                     x: i32::try_from(x).unwrap_or(0),
@@ -378,6 +429,22 @@ impl MakePlan {
                     },
                 )?;
                 from = (page.color, page.normal, (x, y));
+            }
+            if let Some((packer, unpacked)) = self.packed {
+                for (k, size) in [ODD, EVEN].into_iter().enumerate() {
+                    packer.record(
+                        r,
+                        [unpacked[k].color, unpacked[k].normal],
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            width: size.0,
+                            height: size.1,
+                        },
+                        [pages[k].color.0, pages[k].normal.0],
+                        (0, place * size.1),
+                    )?;
+                }
             }
         }
         Ok(())

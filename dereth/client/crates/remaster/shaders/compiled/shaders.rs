@@ -103,6 +103,8 @@ pub enum Entry {
     WaterCsWake,
     /// `cs_bases` in `lift.slang`, the compute stage.
     LiftCsBases,
+    /// `cs_encode` in `bc7.slang`, the compute stage.
+    Bc7CsEncode,
     /// `vs_bake` in `impostor.slang`, the vertex stage.
     ImpostorVsBake,
     /// `fs_bake` in `impostor.slang`, the fragment stage.
@@ -181,7 +183,7 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry point, in `shaders.toml`'s order.
-    pub const ALL: [Self; 87] = [Self::AirFsAir, Self::CloudShadowFsMain, Self::StampVsMain, Self::StampFsBehind, Self::StampFsRooms, Self::CopyFsMain, Self::GbufferVsMain, Self::GbufferFsMain, Self::GbufferFsForward, Self::GbufferFsEdge, Self::GbufferFsForwardAny, Self::GbufferFsEdgeAny, Self::TerrainVsMain, Self::TerrainFsMain, Self::ResolveFsVertex, Self::ResolveFsPixel, Self::CompositeFsMain, Self::CullCsMain, Self::InstancesCsChoose, Self::InstancesCsWalkCpu, Self::InstancesCsScan, Self::InstancesCsWalkScan, Self::InstancesCsWalkGroups, Self::InstancesCsWrite, Self::SortCsLocal, Self::SortCsGlobal, Self::SortCsMerge, Self::SortCsEmit, Self::SkinCsMain, Self::GbufferFsCaster, Self::LampsFsLamps, Self::MotionVsMain, Self::MotionFsMain, Self::FogVolumeCsMain, Self::DrawnVsGround, Self::DrawnFsGround, Self::DrawnVsCaster, Self::DrawnCsProbe, Self::DrawnCsGrass, Self::GrassVsBlade, Self::GrassFsBlade, Self::GrassVsBladeMotion, Self::GrassFsBladeMotion, Self::DrawnCsScatter, Self::GrassVsScatter, Self::GrassFsScatter, Self::WaterFsMain, Self::WaterFsTraced, Self::WaterCsWake, Self::LiftCsBases, Self::ImpostorVsBake, Self::ImpostorFsBake, Self::ImpostorVsDraw, Self::ImpostorFsDraw, Self::ImpostorFsGather, Self::ImpostorFsChain, Self::ForestCsCull, Self::ForestVsFar, Self::ForestFsFar, Self::RainFsSplash, Self::RainVsFall, Self::RainFsFall, Self::RtCsInstances, Self::RtCheckCsCheck, Self::GiCsUpdate, Self::GiFsProbes, Self::GiFsScreen, Self::GiFsBlur, Self::GiTraceCsTrace, Self::RtShadowFsMain, Self::RtAoFsRays, Self::RtAoFsFilter, Self::UpscaleInputsCsMain, Self::Fsr3PassesCsClearReconstructed, Self::Fsr3PassesCsPrepareInputs, Self::Fsr3PassesCsFarthestHalf, Self::Fsr3PassesCsShadingLevelZero, Self::Fsr3PassesCsShadingLevel, Self::Fsr3PassesCsShadingChange, Self::Fsr3PassesCsReactivity, Self::Fsr3PassesCsLumaInstability, Self::Fsr3PassesCsAccumulate, Self::Fsr3PassesCsRcas, Self::Fsr3PassesFsShow, Self::Fsr3PassesCsReactiveInput, Self::Fsr3PassesCsExposure, Self::Fsr3PassesFsInputsAsPictures];
+    pub const ALL: [Self; 88] = [Self::AirFsAir, Self::CloudShadowFsMain, Self::StampVsMain, Self::StampFsBehind, Self::StampFsRooms, Self::CopyFsMain, Self::GbufferVsMain, Self::GbufferFsMain, Self::GbufferFsForward, Self::GbufferFsEdge, Self::GbufferFsForwardAny, Self::GbufferFsEdgeAny, Self::TerrainVsMain, Self::TerrainFsMain, Self::ResolveFsVertex, Self::ResolveFsPixel, Self::CompositeFsMain, Self::CullCsMain, Self::InstancesCsChoose, Self::InstancesCsWalkCpu, Self::InstancesCsScan, Self::InstancesCsWalkScan, Self::InstancesCsWalkGroups, Self::InstancesCsWrite, Self::SortCsLocal, Self::SortCsGlobal, Self::SortCsMerge, Self::SortCsEmit, Self::SkinCsMain, Self::GbufferFsCaster, Self::LampsFsLamps, Self::MotionVsMain, Self::MotionFsMain, Self::FogVolumeCsMain, Self::DrawnVsGround, Self::DrawnFsGround, Self::DrawnVsCaster, Self::DrawnCsProbe, Self::DrawnCsGrass, Self::GrassVsBlade, Self::GrassFsBlade, Self::GrassVsBladeMotion, Self::GrassFsBladeMotion, Self::DrawnCsScatter, Self::GrassVsScatter, Self::GrassFsScatter, Self::WaterFsMain, Self::WaterFsTraced, Self::WaterCsWake, Self::LiftCsBases, Self::Bc7CsEncode, Self::ImpostorVsBake, Self::ImpostorFsBake, Self::ImpostorVsDraw, Self::ImpostorFsDraw, Self::ImpostorFsGather, Self::ImpostorFsChain, Self::ForestCsCull, Self::ForestVsFar, Self::ForestFsFar, Self::RainFsSplash, Self::RainVsFall, Self::RainFsFall, Self::RtCsInstances, Self::RtCheckCsCheck, Self::GiCsUpdate, Self::GiFsProbes, Self::GiFsScreen, Self::GiFsBlur, Self::GiTraceCsTrace, Self::RtShadowFsMain, Self::RtAoFsRays, Self::RtAoFsFilter, Self::UpscaleInputsCsMain, Self::Fsr3PassesCsClearReconstructed, Self::Fsr3PassesCsPrepareInputs, Self::Fsr3PassesCsFarthestHalf, Self::Fsr3PassesCsShadingLevelZero, Self::Fsr3PassesCsShadingLevel, Self::Fsr3PassesCsShadingChange, Self::Fsr3PassesCsReactivity, Self::Fsr3PassesCsLumaInstability, Self::Fsr3PassesCsAccumulate, Self::Fsr3PassesCsRcas, Self::Fsr3PassesFsShow, Self::Fsr3PassesCsReactiveInput, Self::Fsr3PassesCsExposure, Self::Fsr3PassesFsInputsAsPictures];
 
     /// The source file that defines it.
     #[must_use]
@@ -237,6 +239,7 @@ impl Entry {
             Self::WaterFsTraced => "water.slang",
             Self::WaterCsWake => "water.slang",
             Self::LiftCsBases => "lift.slang",
+            Self::Bc7CsEncode => "bc7.slang",
             Self::ImpostorVsBake => "impostor.slang",
             Self::ImpostorFsBake => "impostor.slang",
             Self::ImpostorVsDraw => "impostor.slang",
@@ -331,6 +334,7 @@ impl Entry {
             Self::WaterFsTraced => "fs_traced",
             Self::WaterCsWake => "cs_wake",
             Self::LiftCsBases => "cs_bases",
+            Self::Bc7CsEncode => "cs_encode",
             Self::ImpostorVsBake => "vs_bake",
             Self::ImpostorFsBake => "fs_bake",
             Self::ImpostorVsDraw => "vs_draw",
@@ -425,6 +429,7 @@ impl Entry {
             Self::WaterFsTraced => Stage::Fragment,
             Self::WaterCsWake => Stage::Compute,
             Self::LiftCsBases => Stage::Compute,
+            Self::Bc7CsEncode => Stage::Compute,
             Self::ImpostorVsBake => Stage::Vertex,
             Self::ImpostorFsBake => Stage::Fragment,
             Self::ImpostorVsDraw => Stage::Vertex,
@@ -519,6 +524,7 @@ impl Entry {
             Self::WaterFsTraced => include_bytes!("spirv/water.fs_traced.spv"),
             Self::WaterCsWake => include_bytes!("spirv/water.cs_wake.spv"),
             Self::LiftCsBases => include_bytes!("spirv/lift.cs_bases.spv"),
+            Self::Bc7CsEncode => include_bytes!("spirv/bc7.cs_encode.spv"),
             Self::ImpostorVsBake => include_bytes!("spirv/impostor.vs_bake.spv"),
             Self::ImpostorFsBake => include_bytes!("spirv/impostor.fs_bake.spv"),
             Self::ImpostorVsDraw => include_bytes!("spirv/impostor.vs_draw.spv"),
@@ -613,6 +619,7 @@ impl Entry {
             Self::WaterFsTraced => include_bytes!("dxil/water.fs_traced.dxil"),
             Self::WaterCsWake => include_bytes!("dxil/water.cs_wake.dxil"),
             Self::LiftCsBases => include_bytes!("dxil/lift.cs_bases.dxil"),
+            Self::Bc7CsEncode => include_bytes!("dxil/bc7.cs_encode.dxil"),
             Self::ImpostorVsBake => include_bytes!("dxil/impostor.vs_bake.dxil"),
             Self::ImpostorFsBake => include_bytes!("dxil/impostor.fs_bake.dxil"),
             Self::ImpostorVsDraw => include_bytes!("dxil/impostor.vs_draw.dxil"),
