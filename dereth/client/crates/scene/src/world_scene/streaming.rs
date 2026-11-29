@@ -320,6 +320,7 @@ impl SceneDraw {
             cell_records: std::cell::RefCell::new(CellRecords::default()),
             frame_building_cells: std::cell::Cell::new(0),
             frame_costs: std::cell::Cell::new(FrameCosts::default()),
+            world_hidden: false,
             degrade_stats_of: None,
             detail_from: DetailSource::World,
             sky: None,
@@ -699,9 +700,40 @@ impl SceneDraw {
     /// list of its own. The client's equivalent drains asynchronous fetches from the shared asset
     /// cache in a separate frame phase as well.
     ///
+    /// While the world is hidden (the portal tunnel), the remaster is handed what was built here
+    /// too, rather than all of it on the frame that next draws: it takes it a share a frame from
+    /// here on, so the tunnel's end draws the world without taking a tunnel's worth of it at once.
+    ///
     /// # Errors
     /// [`WorldError::Render`] when a device resource cannot be created.
     pub fn stream(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+    ) -> Result<(), WorldError> {
+        let r = self.stream_blocks(ws, store, gpu);
+        #[cfg(feature = "remaster")]
+        if self.world_hidden {
+            self.hand_remaster_unseen(ws, gpu);
+        }
+        r
+    }
+
+    /// Hand the remaster's receiver the scene's changes on a frame the world is not drawn on,
+    /// and a remaster hooked into the device takes them now; with none hooked yet they wait for
+    /// the frame that draws. Nothing is built with no receiver installed.
+    #[cfg(feature = "remaster")]
+    fn hand_remaster_unseen(&self, ws: &WorldState, gpu: &mut Gpu) {
+        let size = gpu.size();
+        remaster_bridge::publish(self, &mut self.remaster.borrow_mut(), ws, size);
+        if super::remaster_view::remaster(gpu).is_some() {
+            super::remaster_view::deliver(self, gpu);
+        }
+    }
+
+    /// [`Self::stream`]'s building of the blocks.
+    fn stream_blocks(
         &mut self,
         ws: &mut WorldState,
         store: &RetailDatStore,

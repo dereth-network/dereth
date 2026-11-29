@@ -1336,6 +1336,60 @@ fn the_world_behind_character_select_moves_on_its_own_clock_and_stays_put() {
     assert_eq!(stepped.4, first.4, "the backdrop's camera moved");
 }
 
+/// The world's scene is told each frame whether the world is hidden, beside the presentation:
+/// hidden while the teleport animation hides it (the portal tunnel), shown otherwise, so a scene
+/// can build what nobody sees differently while it is.
+///
+/// Behaviour: none (how this client's runtime tells its scene what the presentation is told)
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn the_worlds_scene_is_told_each_frame_whether_the_world_is_hidden() {
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    let cfg = Config {
+        headless: true,
+        connect: false,
+        sound: false,
+        ..Config::default()
+    };
+    let mut app = App::<NullShell>::bring_up_with_store(
+        cfg,
+        Some(store),
+        |_| Ok(Platform::headless(64, 64)),
+        |_, _, _, _| Ok(Box::new(crate::sim_present::SimPresentation::new(64, 64))),
+    )
+    .expect("bring-up");
+    app.defer_static_scene(crate::scene::SceneConfig {
+        landblock: 0xA9B4,
+        character: false,
+        ..crate::scene::SceneConfig::default()
+    });
+    let told = |app: &App<NullShell>| {
+        app.present
+            .as_any()
+            .downcast_ref::<crate::sim_present::SimPresentation>()
+            .expect("the sim presentation")
+            .world_hidden()
+    };
+    assert!(app.show_backdrop(0xA9B4, 0.0, 0.0), "the backdrop is up");
+    assert!(app.frame(&mut NullShell));
+    assert_eq!(told(&app), Some(false), "a screen that draws the world");
+    // The tunnel's hiding, as the animation sets it on entering portal space.
+    app.teleport.anim.world_hidden = true;
+    app.teleport_use_time(&NullShell);
+    assert_eq!(told(&app), Some(true), "the tunnel hides it");
+    app.teleport.anim.world_hidden = false;
+    assert!(app.frame(&mut NullShell));
+    assert_eq!(told(&app), Some(false), "and it is shown again");
+}
+
 /// The date and the time an interface's map shows are in the HUD from the first frame with a world,
 /// read from the clock the sky runs on, whichever interface is up: none waits for another to have
 /// copied them there. A frame with no interface at all still has them.

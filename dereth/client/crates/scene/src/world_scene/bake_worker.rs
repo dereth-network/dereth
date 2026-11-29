@@ -344,8 +344,10 @@ impl SceneDraw {
     /// over several frames, a build that bakes the block's objects with the world's own look
     /// takes them baked off the frame: ready when the thread has them for what the block would be
     /// baked for now, and asked for otherwise while the block waits. Anything else bakes on the
-    /// frame, the viewer's own block among it: a window built round the viewer (a load, a
-    /// teleport) stands the camera and the body on that block at once.
+    /// frame, the viewer's own block among it while the world is drawn: a window built round the
+    /// viewer stands the camera and the body on that block at once. While the world is hidden (the
+    /// portal tunnel, which holds while a block near the viewer waits), the viewer's own block
+    /// bakes off the frame too, and the tunnel keeps moving.
     pub(super) fn bake_off_frame(
         &mut self,
         ws: &WorldState,
@@ -359,6 +361,7 @@ impl SceneDraw {
             || self.land.bakes_failed
             || self.land.bakes_on_frame.remove(&block)
             || (!self.cfg.viewer_block_off_frame
+                && !self.world_hidden
                 && ws.streamer.window.viewer_block() == Some(block))
         {
             return OffFrame::OnFrame;

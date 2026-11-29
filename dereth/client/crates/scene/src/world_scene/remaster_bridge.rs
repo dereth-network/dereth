@@ -1295,98 +1295,101 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
     let mut cover_budget = CoverBudget::after(sh.cover_whole);
     let mid = window.mid_width();
     let mut resident: Vec<u16> = Vec::new();
-    for xi in 0..mid {
-        for yi in 0..mid {
-            let Some(slot) = window.slot(xi, yi) else {
-                continue;
+    // The blocks in the window's order, which the remaster takes them in: what it holds once every
+    // change is taken follows that order, so it never changes.
+    let slots = (0..mid).flat_map(|xi| (0..mid).map(move |yi| (xi, yi)));
+    for (xi, yi) in slots {
+        let Some(slot) = window.slot(xi, yi) else {
+            continue;
+        };
+        let Some(block) = draw.blocks.get(&(slot.block_x, slot.block_y)) else {
+            continue;
+        };
+        let Some(mesh) = slot.mesh.as_ref().and_then(
+            dereth_client_runtime::world_stream::SlotMesh::get::<
+                dereth_terrain::land::mesh::LandblockMesh,
+            >,
+        ) else {
+            continue;
+        };
+        let id = block_of((slot.block_x, slot.block_y));
+        resident.push(id);
+        let sent = sh.blocks.get(&id).copied();
+        let at = (slot.block_x, slot.block_y);
+        // Ground cover grows on the viewer's block and those round it alone: a block is sent
+        // again as it comes into that ring or leaves it.
+        let near = (at.0 - origin[0]).abs() <= 1 && (at.1 - origin[1]).abs() <= 1;
+        // While the landscape streams within a budget, a block coming in is sent at once without
+        // its cover, and grows it a share a frame from the next, as a block coming into the ring
+        // does: a window built round the viewer grows its cover over a few frames.
+        let streams = draw.cfg.stream_budget.is_some();
+        let near = near && !(streams && sent.is_none());
+        let lifts_key = draw.remaster_ground.lifts_key(at)
+            ^ if near && !covers.is_empty() {
+                0x00C0_7E20_0000_0000
+            } else {
+                0
             };
-            let Some(block) = draw.blocks.get(&(slot.block_x, slot.block_y)) else {
-                continue;
-            };
-            let Some(mesh) = slot.mesh.as_ref().and_then(
-                dereth_client_runtime::world_stream::SlotMesh::get::<
-                    dereth_terrain::land::mesh::LandblockMesh,
-                >,
+        if sent != Some(block.remaster_generation)
+            || sh.shifts.get(&id).copied().unwrap_or(0) != lifts_key
+        {
+            // While the landscape streams within a budget, a block grows its cover a share a
+            // frame, and is drawn as it was until the cover is whole; otherwise at once.
+            let bounded = sent.is_some() && streams;
+            let Some(b) = block_delta(
+                (id, at),
+                block,
+                mesh,
+                &draw.remaster_ground,
+                draw.remaster_view.borrow().store.as_ref(),
+                (
+                    if near { &covers } else { &[] },
+                    bounded.then_some(&mut cover_budget),
+                ),
+                &mut sh.covers,
             ) else {
                 continue;
             };
-            let id = block_of((slot.block_x, slot.block_y));
-            resident.push(id);
-            let sent = sh.blocks.get(&id).copied();
-            let at = (slot.block_x, slot.block_y);
-            // Ground cover grows on the viewer's block and those round it alone: a block is sent
-            // again as it comes into that ring or leaves it.
-            let near = (at.0 - origin[0]).abs() <= 1 && (at.1 - origin[1]).abs() <= 1;
-            let lifts_key = draw.remaster_ground.lifts_key(at)
-                ^ if near && !covers.is_empty() {
-                    0x00C0_7E20_0000_0000
-                } else {
-                    0
-                };
-            if sent != Some(block.remaster_generation)
-                || sh.shifts.get(&id).copied().unwrap_or(0) != lifts_key
-            {
-                // A block coming in grows its cover at once. While the landscape streams within a
-                // budget, one sent before grows its cover a share a frame, and is drawn as it
-                // was until the cover is whole.
-                let bounded = sent.is_some() && draw.cfg.stream_budget.is_some();
-                let Some(b) = block_delta(
-                    (id, at),
-                    block,
-                    mesh,
-                    &draw.remaster_ground,
-                    draw.remaster_view.borrow().store.as_ref(),
-                    (
-                        if near { &covers } else { &[] },
-                        bounded.then_some(&mut cover_budget),
-                    ),
-                    &mut sh.covers,
-                ) else {
-                    continue;
-                };
-                let b = Box::new(b);
-                sh.shifts.insert(id, lifts_key);
-                let last = sent.and_then(|_| sh.contents.get_mut(&id));
-                let same = last.as_deref().is_some_and(|l| same_contents(l, &b));
-                let unchanged = same && last.as_deref().is_some_and(|l| l.terrain == b.terrain);
-                if unchanged {
-                    // Built again with nothing the remaster draws changed (its lighting, say):
-                    // nothing is sent.
-                } else if same {
-                    if let Some(l) = last {
-                        l.terrain = b.terrain.clone();
-                    }
-                    // Built again for its ground alone (its level of detail or its stitching):
-                    // the parts the remaster holds stay, and so do their levels.
-                    deltas.push(rm::SceneDelta::GroundChanged(Box::new(rm::GroundDelta {
-                        block: id,
-                        generation: b.generation,
-                        terrain: b.terrain,
-                    })));
-                } else {
-                    sh.contents.insert(id, (*b).clone());
-                    deltas.push(if sent.is_some() {
-                        rm::SceneDelta::BlockChanged(b)
-                    } else {
-                        rm::SceneDelta::BlockIn(b)
-                    });
-                    sh.levels.remove(&id);
+            let b = Box::new(b);
+            sh.shifts.insert(id, lifts_key);
+            let last = sent.and_then(|_| sh.contents.get_mut(&id));
+            let same = last.as_deref().is_some_and(|l| same_contents(l, &b));
+            let unchanged = same && last.as_deref().is_some_and(|l| l.terrain == b.terrain);
+            if unchanged {
+                // Built again with nothing the remaster draws changed (its lighting, say):
+                // nothing is sent.
+            } else if same {
+                if let Some(l) = last {
+                    l.terrain = b.terrain.clone();
                 }
-                sh.blocks.insert(id, block.remaster_generation);
+                // Built again for its ground alone (its level of detail or its stitching):
+                // the parts the remaster holds stay, and so do their levels.
+                deltas.push(rm::SceneDelta::GroundChanged(Box::new(rm::GroundDelta {
+                    block: id,
+                    generation: b.generation,
+                    terrain: b.terrain,
+                })));
+            } else {
+                sh.contents.insert(id, (*b).clone());
+                deltas.push(if sent.is_some() {
+                    rm::SceneDelta::BlockChanged(b)
+                } else {
+                    rm::SceneDelta::BlockIn(b)
+                });
+                sh.levels.remove(&id);
             }
-            // Read again only when the walk has chosen another level or turn for one of them.
-            if sh.level_serials.get(&id) != Some(&block.levels_serial)
-                || !sh.levels.contains_key(&id)
-            {
-                let (levels, key) = block_levels(id, block);
-                if sh.levels.get(&id) != Some(&key) {
-                    if !levels.levels.is_empty() || sh.levels.contains_key(&id) {
-                        frame.levels.push(levels);
-                    }
-                    sh.levels.insert(id, key);
+            sh.blocks.insert(id, block.remaster_generation);
+        }
+        // Read again only when the walk has chosen another level or turn for one of them.
+        if sh.level_serials.get(&id) != Some(&block.levels_serial) || !sh.levels.contains_key(&id) {
+            let (levels, key) = block_levels(id, block);
+            if sh.levels.get(&id) != Some(&key) {
+                if !levels.levels.is_empty() || sh.levels.contains_key(&id) {
+                    frame.levels.push(levels);
                 }
-                sh.level_serials.insert(id, block.levels_serial);
+                sh.levels.insert(id, key);
             }
+            sh.level_serials.insert(id, block.levels_serial);
         }
     }
     let mut gone: Vec<u16> = sh

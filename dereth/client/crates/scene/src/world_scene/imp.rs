@@ -1644,6 +1644,10 @@ pub struct SceneDraw {
     frame_building_cells: std::cell::Cell<u32>,
     /// What the scene's own parts of the last frame took on the processor.
     pub(super) frame_costs: std::cell::Cell<FrameCosts>,
+    /// The world is hidden (the portal tunnel, a load): nothing of it is drawn, so the viewer's
+    /// own block may be built off the frame, and the remaster is handed the changes as they come
+    /// rather than on the frame that next draws.
+    pub(super) world_hidden: bool,
     /// The blocks, and the choice of levels each held, the degrade counters were last counted
     /// over ([`Self::refresh_degrade_stats`]): counted again only once they change.
     pub(super) degrade_stats_of: Option<(usize, u64)>,
@@ -5242,6 +5246,10 @@ macro_rules! impl_scene_writes {
             fn take_sound_events(&mut self) -> Vec<dereth_client_runtime::audio::SoundTrigger> {
                 let (ws, draw) = self.halves_mut();
                 draw.take_sound_events(ws)
+            }
+
+            fn set_world_hidden(&mut self, hidden: bool) {
+                self.halves_mut().1.world_hidden = hidden;
             }
 
             fn update(

@@ -39,6 +39,8 @@ pub struct SimPresentation {
 struct SimWorld {
     cfg: SceneConfig,
     residency: BlockResidency,
+    /// Whether the application last said its world is hidden.
+    hidden: bool,
 }
 
 impl SimPresentation {
@@ -51,6 +53,13 @@ impl SimPresentation {
             steps: StepCounters::default(),
             objects: ObjectCounters::default(),
         }
+    }
+
+    /// Whether the application last told the world's scene its world is hidden; `None` with no
+    /// world.
+    #[must_use]
+    pub fn world_hidden(&self) -> Option<bool> {
+        self.world.as_ref().map(|w| w.hidden)
     }
 
     /// The device half, and what it was asked to do.
@@ -151,7 +160,11 @@ impl Presentation for SimPresentation {
         let _ = self.device.load_world(store, cfg, world);
         let (ws, residency) = crate::world_build::load(store, &cfg)?;
         *world = Some(ws);
-        self.world = Some(SimWorld { cfg, residency });
+        self.world = Some(SimWorld {
+            cfg,
+            residency,
+            hidden: false,
+        });
         Ok(())
     }
 
@@ -574,6 +587,10 @@ impl SceneMut for SimSceneMut<'_> {
         std::mem::take(&mut self.ws.pending_sound)
     }
 
+    fn set_world_hidden(&mut self, hidden: bool) {
+        self.sim.hidden = hidden;
+    }
+
     fn update(
         &mut self,
         input: crate::camera::CameraInput,
@@ -598,7 +615,7 @@ impl SceneMut for SimSceneMut<'_> {
     }
 
     fn release_landscape_for_teleport(&mut self, destination: dereth_primitives::LandblockId) {
-        let SimWorld { cfg, residency } = &mut *self.sim;
+        let SimWorld { cfg, residency, .. } = &mut *self.sim;
         let _ = residency.release_for_teleport(self.ws, cfg, destination);
     }
 

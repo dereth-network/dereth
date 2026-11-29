@@ -867,3 +867,193 @@ fn every_station_draws_what_the_base_build_did_with_the_remasters_seams_in_use()
     }
     assert!(checked >= 4 * stations.len(), "{checked}");
 }
+
+/// Each block's placements, as the retained scene holds them.
+type Held = BTreeMap<u16, Vec<remaster::Placement>>;
+
+/// What a streamed Holtburg with a pack's ground cover sends the retained scene, frame by frame:
+/// the placements each block holds once nothing more changes, and what the viewer's block held as
+/// it changed, its placements with parts (its objects) and those without (its cover).
+fn covered_holtburg(
+    store: &std::sync::Arc<RetailDatStore>,
+    gpu: &mut Gpu,
+    budget: Option<std::time::Duration>,
+) -> (Held, Vec<(usize, usize)>) {
+    use dereth_client_runtime::scene::SceneConfig;
+    use dereth_scene::world_scene::{RemasterPacks, SceneReads as _, SceneWrites as _};
+    let mut scene = WorldScene::load(
+        store,
+        gpu,
+        SceneConfig {
+            landblock: 0xA9B4,
+            land_radius: 2,
+            scenery_radius: 1,
+            character: false,
+            stream_budget: budget,
+            ..SceneConfig::default()
+        },
+    )
+    .expect("the scene loads");
+    scene
+        .draw
+        .set_remaster_pack(Some(super::remaster_rt::cover_pack()), None);
+    scene.draw.set_remaster_packs(RemasterPacks::all(), gpu);
+    let r = Rc::new(RefCell::new(Retained::new()));
+    assert!(scene
+        .draw
+        .install_remaster_receiver(Box::new(Rc::clone(&r)))
+        .is_none());
+    let viewer = block_id((0xA9, 0xB4));
+    let mut counts: Vec<(usize, usize)> = Vec::new();
+    let mut last = BTreeMap::new();
+    let mut quiet = 0;
+    // A guard against a hang, in frames: the cover grows in a few dozen.
+    for _ in 0..2000 {
+        scene.stream(store, gpu).expect("streams");
+        gpu.begin_frame().expect("a frame begins");
+        scene.draw.draw(&scene.world, gpu).expect("the frame draws");
+        gpu.end_frame().expect("the frame ends");
+        let held: Held = r
+            .borrow()
+            .blocks()
+            .map(|b| (b.block, b.placements.clone()))
+            .collect();
+        if let Some(n) = held.get(&viewer).map(|p| {
+            let cover = p.iter().filter(|p| p.parts.is_empty()).count();
+            (p.len() - cover, cover)
+        }) {
+            if counts.last() != Some(&n) {
+                counts.push(n);
+            }
+        }
+        quiet = if held == last { quiet + 1 } else { 0 };
+        last = held;
+        if scene.pending_slot_count() == 0 && quiet >= 10 {
+            scene.release_textures(gpu);
+            return (last, counts);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the scene never settled: the viewer's block held {counts:?}");
+}
+
+/// **A block coming in while the landscape streams grows its ground cover over frames, and ends
+/// as it would at once**: streamed within a budget, the viewer's block is first sent with none of
+/// its cover, which comes on a later frame, where a scene built at once sends it with its cover;
+/// and the blocks settle holding exactly the placements, cover and all, in the same order, that
+/// the scene built at once sends on its first frame.
+#[test]
+fn a_block_coming_in_while_streaming_grows_its_cover_over_frames_and_ends_as_it_would_at_once() {
+    let _gpu = crate::common::gpu_lock();
+    let store = crate::common::dats();
+    let mut gpu = device();
+    let (at_once, at_once_counts) = covered_holtburg(&store, &mut gpu, None);
+    let (streamed, streamed_counts) =
+        covered_holtburg(&store, &mut gpu, Some(std::time::Duration::from_millis(4)));
+    eprintln!("viewer's block: at once {at_once_counts:?}, streamed {streamed_counts:?}");
+    assert!(
+        matches!(at_once_counts[..], [(objects, cover)] if objects > 0 && cover > 0),
+        "built at once, it comes with its objects and its cover: {at_once_counts:?}"
+    );
+    assert!(
+        streamed_counts
+            .first()
+            .is_some_and(|&(_, cover)| cover == 0)
+            && streamed_counts.iter().any(|&(_, cover)| cover > 0),
+        "streamed, it comes with no cover, and its cover later: {streamed_counts:?}"
+    );
+    assert_eq!(streamed_counts.last(), at_once_counts.last());
+    assert_eq!(
+        streamed.keys().collect::<Vec<_>>(),
+        at_once.keys().collect::<Vec<_>>()
+    );
+    for (id, placements) in &at_once {
+        assert!(
+            streamed[id] == *placements,
+            "block {id:X}: {} placements streamed against {} at once",
+            streamed[id].len(),
+            placements.len()
+        );
+    }
+}
+
+/// **While the world is hidden, the remaster is handed the scene as it is built, with nothing
+/// drawn**: streamed within a budget and never drawn, a scene whose world is shown hands the
+/// remaster nothing, and once it is hidden (the portal tunnel) it hands it every block of the
+/// window as they are built, with what the blocks hold: the first frame drawn after changes none
+/// of it.
+#[test]
+fn while_the_world_is_hidden_the_remaster_is_handed_the_scene_as_it_is_built() {
+    use dereth_client_runtime::scene::SceneConfig;
+    use dereth_scene::world_scene::{SceneReads as _, SceneWrites as _};
+    let _gpu = crate::common::gpu_lock();
+    let store = crate::common::dats();
+    let mut gpu = device();
+    let mut scene = WorldScene::load(
+        &store,
+        &mut gpu,
+        SceneConfig {
+            landblock: 0xA9B4,
+            land_radius: 2,
+            scenery_radius: 1,
+            character: false,
+            stream_budget: Some(std::time::Duration::from_millis(4)),
+            ..SceneConfig::default()
+        },
+    )
+    .expect("the scene loads");
+    let r = Rc::new(RefCell::new(Retained::new()));
+    assert!(scene
+        .draw
+        .install_remaster_receiver(Box::new(Rc::clone(&r)))
+        .is_none());
+    for _ in 0..5 {
+        scene.stream(&store, &mut gpu).expect("streams");
+    }
+    assert_eq!(
+        r.borrow().counts().frames,
+        0,
+        "shown, nothing is handed over until it draws"
+    );
+    dereth_client_runtime::present::SceneMut::set_world_hidden(&mut scene, true);
+    // A guard against a hang, in frames.
+    for _ in 0..2000 {
+        if scene.pending_slot_count() == 0 {
+            break;
+        }
+        scene.stream(&store, &mut gpu).expect("streams");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(scene.pending_slot_count(), 0, "the window was built");
+    // Once more, to hand over the last block built.
+    scene.stream(&store, &mut gpu).expect("streams");
+    let snapshot = |r: &Rc<RefCell<Retained>>| -> Held {
+        r.borrow()
+            .blocks()
+            .map(|b| (b.block, b.placements.clone()))
+            .collect()
+    };
+    let hidden = snapshot(&r);
+    assert!(
+        r.borrow().counts().frames > 0,
+        "hidden, the scene is handed over as it streams"
+    );
+    assert_eq!(hidden.len(), 25, "the window's 5x5 blocks");
+    assert!(
+        hidden.values().map(Vec::len).sum::<usize>() > 0,
+        "with what they hold"
+    );
+    dereth_client_runtime::present::SceneMut::set_world_hidden(&mut scene, false);
+    scene.stream(&store, &mut gpu).expect("streams");
+    gpu.begin_frame().expect("a frame begins");
+    scene
+        .draw
+        .draw(&scene.world, &mut gpu)
+        .expect("the frame draws");
+    gpu.end_frame().expect("the frame ends");
+    assert!(
+        snapshot(&r) == hidden,
+        "the first frame drawn after changes nothing it holds"
+    );
+    scene.release_textures(&mut gpu);
+}

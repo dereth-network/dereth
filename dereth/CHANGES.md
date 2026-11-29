@@ -22,6 +22,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon uses less memory for its fonts.
 - The client uses about a gigabyte less memory with an art pack installed.
 - The remaster uses about 250 MB less memory and far less video memory.
+- Fewer hitches while running and after portals with the remaster on.
 
 ## 0.4.24 (2026-11-28)
 - XP Meter: kills, deaths and luminance per hour, and statistics for each monster.

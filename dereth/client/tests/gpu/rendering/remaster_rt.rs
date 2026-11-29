@@ -213,7 +213,7 @@ const COVER_REACH: f32 = 20.0;
 
 /// A pack scattering an upright card a meter high over every kind of ground, drawn out
 /// to [`COVER_REACH`] and no farther.
-fn cover_pack() -> Arc<ArtPack> {
+pub(super) fn cover_pack() -> Arc<ArtPack> {
     use super::remaster_packs::{card, in_memory, leaf};
     let grounds = (0..32)
         .map(|g| g.to_string())

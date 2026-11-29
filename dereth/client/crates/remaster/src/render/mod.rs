@@ -103,6 +103,11 @@ struct Pipelines {
 /// The meshes the far trees' pictures are made of that a frame holds, at most.
 const FAR_MESHES_A_FRAME: usize = 16;
 
+/// About how much of the scene's changes a frame takes while the world streams within a budget
+/// ([`Renderer::set_intake_budget`]): placements, rooms and parts, each a row or more to write and
+/// a mesh to make ready. A block with its ground cover is a few thousand.
+pub const INTAKE_A_FRAME: usize = 3000;
+
 /// The commands one cull bucket holds at most.
 const BUCKET_CAPACITY: u32 = 1 << 17;
 
@@ -263,6 +268,8 @@ pub struct Renderer {
     changes: terrain::ChangeCounts,
     /// The scene's changes waiting for their pictures.
     waiting: waiting::Waiting,
+    /// How much of the scene's changes a frame takes ([`Self::set_intake_budget`]).
+    intake_budget: Option<usize>,
     /// The last frame's view and projection, and whether it drew the sun's shadows.
     view_projection: glam::Mat4,
     eye: Vec3,
@@ -727,6 +734,7 @@ impl Renderer {
             terrain: terrain::TerrainSettings::default(),
             changes: terrain::ChangeCounts::default(),
             waiting: waiting::Waiting::default(),
+            intake_budget: None,
             view_projection: glam::Mat4::IDENTITY,
             eye: Vec3::ZERO,
             shadowed: false,
@@ -1401,6 +1409,14 @@ impl Renderer {
         self.targets
     }
 
+    /// Take only so much of the scene's changes a frame, the rest on later frames in the order
+    /// they came: about `budget` placements, rooms and parts (see [`INTAKE_A_FRAME`]), and at
+    /// least one change. `None` takes every change ready on the frame it comes. What is drawn once
+    /// every change is taken is the same either way.
+    pub fn set_intake_budget(&mut self, budget: Option<usize>) {
+        self.intake_budget = budget;
+    }
+
     /// Take one frame of the scene: its changes, with their assets read from `src`, then its
     /// state, which the next recording draws. `detail` names the detail pictures the buildings'
     /// shells and the rooms' walls are drawn under, with their tilings, when they are.
@@ -1453,9 +1469,13 @@ impl Renderer {
         };
         let src: &mut dyn AssetSource = &mut with_skins;
         // The changes whose pictures are ready, in order; the rest wait for theirs.
-        let deltas = self
-            .waiting
-            .admit(deltas, &mut frame.levels, &mut self.tables, src);
+        let deltas = self.waiting.admit(
+            deltas,
+            &mut frame.levels,
+            &mut self.tables,
+            src,
+            self.intake_budget,
+        );
         self.changes.waiting = self.waiting.len();
         for d in &deltas {
             self.tables.apply(d, src);

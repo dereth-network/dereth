@@ -849,5 +849,13 @@ pub(super) fn deliver(draw: &SceneDraw, gpu: &mut Gpu) {
             });
         src = src.with_pictures(&view.pictures);
     }
+    // And the changes themselves are taken a share a frame, in the order they came, as the
+    // landscape is built: a block crossed into, or the window built round the viewer, arrives over
+    // a few frames.
+    r.renderer().set_intake_budget(
+        draw.cfg
+            .stream_budget
+            .map(|_| dereth_remaster::render::INTAKE_A_FRAME),
+    );
     r.receive(deltas, frame, detail, &mut src);
 }

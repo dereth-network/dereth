@@ -65,10 +65,12 @@ impl<S: Shell> App<S> {
         // retained world immediately, and its existing action back to character management shows
         // that presentation again on the next frame.
         let credits = shell.hides_world();
-        self.present.set_world_view_state(
-            self.teleport.world_hidden() || credits,
-            self.teleport.view_distance(),
-        );
+        let hidden = self.teleport.world_hidden() || credits;
+        self.present
+            .set_world_view_state(hidden, self.teleport.view_distance());
+        if let Some(mut scene) = self.present.scene_mut(self.world.as_mut()) {
+            scene.set_world_hidden(hidden);
+        }
         // The client sends the character login-complete notification, which is `0x00A1` on the Weenie queue.
         //
         // ACE uses it to run `Player.HandleLoginComplete`: measured on the live shard, a client

@@ -6,6 +6,10 @@
 //! waits, and is taken on the frame they are: until then the remaster draws what it held before.
 //! Each block's and object's changes are taken in the order they came, and one that goes takes
 //! what of it waited with it.
+//!
+//! Within a budget ([`Waiting::admit`]'s `budget`), a frame also takes only so much: what a change
+//! weighs ([`weight`]) is roughly what taking it costs the frame (its meshes made ready, its rows
+//! written), and the changes past the frame's budget wait for the next, in the order they came.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,6 +33,26 @@ fn subject(d: &SceneDelta) -> Subject {
     }
 }
 
+/// What taking a change costs a frame, roughly: its placements, rooms and parts, each a row or
+/// more to write and a mesh to make ready, over a little for the change itself.
+#[must_use]
+pub(crate) fn weight(d: &SceneDelta) -> usize {
+    match d {
+        SceneDelta::BlockIn(b) | SceneDelta::BlockChanged(b) => {
+            BLOCK_WEIGHT + b.placements.len() + ROOM_WEIGHT * b.rooms.len()
+        }
+        SceneDelta::GroundChanged(_) => BLOCK_WEIGHT,
+        SceneDelta::ObjectBuilt(o) | SceneDelta::ObjectChanged(o) => 1 + o.parts.len(),
+        SceneDelta::BlockOut(_) | SceneDelta::ObjectRemoved(_) => 0,
+    }
+}
+
+/// A block's ground, in [`weight`]'s units: its cells and its heights to write.
+const BLOCK_WEIGHT: usize = 64;
+
+/// A room, in [`weight`]'s units: its walls and its statics.
+const ROOM_WEIGHT: usize = 8;
+
 /// The pictures a change still waits for, each with the clip map its first material names.
 type Wants = Vec<(TextureKey, bool)>;
 
@@ -50,14 +74,20 @@ impl Waiting {
 
     /// Of the changes waiting and `incoming`, those to take this frame, in order; the rest wait.
     /// `levels`, the frame's block levels, keeps those of the blocks taken, the waiting blocks'
-    /// own handed on once they are.
+    /// own handed on once they are. With a `budget`, the frame looks changes over until their
+    /// [`weight`]s reach it, at least one, and the rest wait for the next frame untouched: a
+    /// change counts once when first looked over and once more when taken after waiting for its
+    /// pictures, and costs nothing while it still waits; a block or object going is taken
+    /// whatever the budget.
     pub(crate) fn admit(
         &mut self,
         incoming: Vec<SceneDelta>,
         levels: &mut Vec<BlockLevels>,
         tables: &mut AssetTables,
         src: &mut dyn AssetSource,
+        budget: Option<usize>,
     ) -> Vec<SceneDelta> {
+        let mut spent = 0usize;
         let queue: Vec<_> = std::mem::take(&mut self.deltas)
             .into_iter()
             .chain(incoming.into_iter().map(|d| (d, None)))
@@ -80,12 +110,29 @@ impl Waiting {
                 self.deltas.push((d, wants));
                 continue;
             }
+            // Past the frame's budget: it waits, and so does whatever comes after it to the same
+            // block or object, before anything is made ready for it.
+            if budget.is_some_and(|b| spent >= b) {
+                blocked.insert(who);
+                self.deltas.push((d, wants));
+                continue;
+            }
+            // Looking a change over (working out the pictures and meshes it wants) costs about
+            // what taking it does: the first look counts against the budget, taken or not, and so
+            // does taking one that waited for its pictures.
+            let looked = wants.is_some();
+            if !looked {
+                spent = spent.saturating_add(weight(&d).max(1));
+            }
             let wants = wants.unwrap_or_else(|| tables.pictures_wanted(&d, src));
             let missing: Wants = wants
                 .into_iter()
                 .filter(|(k, clip)| !tables.holds_texture(k) && !src.prepare(k, *clip))
                 .collect();
             if missing.is_empty() {
+                if looked {
+                    spent = spent.saturating_add(weight(&d).max(1));
+                }
                 out.push(d);
             } else {
                 blocked.insert(who);

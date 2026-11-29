@@ -122,6 +122,12 @@ pub trait SceneMut: Scene {
     /// stays on this trait is what also reaches the drawing half.
     fn world_mut(&mut self) -> &mut crate::world_state::WorldState;
     fn take_sound_events(&mut self) -> Vec<crate::audio::SoundTrigger>;
+    /// Whether the world is hidden this frame (the portal tunnel, a load): pushed in once a frame
+    /// beside [`Presentation::set_world_view_state`]. A scene may build what is not drawn
+    /// differently while it is, and must draw the same once it is shown.
+    fn set_world_hidden(&mut self, hidden: bool) {
+        let _ = hidden;
+    }
 
     // ---------------------------------------------------------------------------------------
     // writes

@@ -587,6 +587,163 @@ fn a_blocks_many_placements_of_one_model_work_its_materials_out_once() {
     assert_eq!((c.meshes, c.materials), (1, 2));
 }
 
+/// **A frame takes the scene's changes up to its budget, and the rest on later frames in order**:
+/// with a budget, a frame takes changes until their weights reach it, and at least one, even one
+/// past it alone; the rest wait in the order they came, each block's behind its own, and a block
+/// that goes while its coming in waits is never taken. Frame by frame every change is taken once,
+/// in the order a frame with no budget takes them.
+#[test]
+fn a_frame_takes_the_scenes_changes_up_to_its_budget_and_the_rest_on_later_frames_in_order() {
+    use crate::render::waiting::{weight, Waiting};
+    use crate::scene::GroundDelta;
+    let mut dats = Dats::default();
+    let mut t = AssetTables::new();
+    let mut w = Waiting::default();
+    let mut none = Vec::new();
+    // A block of `n` placements, weighing a block's ground and one a placement.
+    let block_of = |id, n| {
+        let mut b = block(id);
+        b.rooms.clear();
+        b.placements = (0..n).map(|_| placement(vec![part(2, None)])).collect();
+        SceneDelta::BlockIn(Box::new(b))
+    };
+    let named = |taken: &[SceneDelta]| -> Vec<String> {
+        taken
+            .iter()
+            .map(|d| match d {
+                SceneDelta::BlockIn(b) => format!("in {:X}", b.block),
+                SceneDelta::GroundChanged(g) => format!("ground {:X}", g.block),
+                SceneDelta::BlockOut(id) => format!("out {id:X}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    };
+    let ground = SceneDelta::GroundChanged(Box::new(GroundDelta {
+        block: 0xA9B4,
+        generation: 2,
+        terrain: flat(8),
+    }));
+    assert_eq!(weight(&block_of(0xA9B4, 100)), 164);
+    let budget = Some(150);
+    let mut frame = |incoming: Vec<SceneDelta>, w: &mut Waiting| {
+        named(&w.admit(incoming, &mut none, &mut t, &mut dats, budget))
+    };
+    let frames = [
+        frame(
+            vec![
+                block_of(0xA9B4, 100),
+                block_of(0xA9B5, 100),
+                block_of(0xA9B6, 100),
+                block_of(0xA9B7, 100),
+                ground.clone(),
+            ],
+            &mut w,
+        ),
+        frame(
+            vec![SceneDelta::BlockOut(0xA9B6), block_of(0xA9B8, 2000)],
+            &mut w,
+        ),
+        frame(Vec::new(), &mut w),
+        frame(Vec::new(), &mut w),
+        frame(vec![block_of(0xA9B9, 2000), block_of(0xA9BA, 1)], &mut w),
+        frame(Vec::new(), &mut w),
+    ];
+    assert_eq!(
+        frames,
+        [
+            vec!["in A9B4"],
+            // The block going is taken at once, and its coming in, waiting, never is.
+            vec!["in A9B5", "out A9B6"],
+            vec!["in A9B7"],
+            // The ground waited behind its block; under the budget, the next is taken whole.
+            vec!["ground A9B4", "in A9B8"],
+            // Past the budget alone, and still taken.
+            vec!["in A9B9"],
+            vec!["in A9BA"],
+        ]
+        .map(|f| f.into_iter().map(str::to_owned).collect::<Vec<_>>())
+    );
+    assert_eq!(w.len(), 0);
+    // A frame with no budget takes them all as they come, in the same order.
+    let mut unbounded = Waiting::default();
+    let all = named(&unbounded.admit(
+        vec![
+            block_of(0xA9B4, 100),
+            block_of(0xA9B5, 100),
+            block_of(0xA9B7, 100),
+            ground,
+        ],
+        &mut none,
+        &mut t,
+        &mut dats,
+        None,
+    ));
+    assert_eq!(all, ["in A9B4", "in A9B5", "in A9B7", "ground A9B4"]);
+}
+
+/// **A frame looks over only its budget's worth of changes, even when none can be taken**: while
+/// their pictures are still being made, a frame with a budget works out what the changes want only
+/// until their weights reach it, the rest waiting untouched; a change looked over before costs
+/// nothing to look at again, and taking it once its pictures are ready counts again.
+#[test]
+fn a_frame_looks_over_only_its_budgets_worth_of_changes_even_when_none_can_be_taken() {
+    use crate::render::waiting::{weight, Waiting};
+    let one_look = {
+        let mut dats = Dats::default();
+        let mut t = AssetTables::new();
+        let _ = t.pictures_wanted(&SceneDelta::BlockIn(Box::new(block(0xA9B4))), &mut dats);
+        dats.appearances
+    };
+    assert!(one_look > 0);
+    let mut dats = Dats::default();
+    dats.slow.insert(4);
+    let mut t = AssetTables::new();
+    let mut w = Waiting::default();
+    let mut none = Vec::new();
+    let blocks = [0xA9B4, 0xA9B5, 0xA9B6];
+    assert_eq!(weight(&SceneDelta::BlockIn(Box::new(block(0xA9B4)))), 74);
+    let budget = Some(100);
+    let taken = w.admit(
+        blocks
+            .iter()
+            .map(|&b| SceneDelta::BlockIn(Box::new(block(b))))
+            .collect(),
+        &mut none,
+        &mut t,
+        &mut dats,
+        budget,
+    );
+    assert!(taken.is_empty(), "every block waits for its picture");
+    assert_eq!(w.len(), 3);
+    assert_eq!(
+        dats.appearances,
+        2 * one_look,
+        "two looked over, the third untouched"
+    );
+    let taken = w.admit(Vec::new(), &mut none, &mut t, &mut dats, budget);
+    assert!(taken.is_empty());
+    assert_eq!(
+        dats.appearances,
+        3 * one_look,
+        "the third looked over, the two not again"
+    );
+    dats.slow.clear();
+    let ids = |taken: Vec<SceneDelta>| -> Vec<u16> {
+        taken
+            .iter()
+            .map(|d| match d {
+                SceneDelta::BlockIn(b) => b.block,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    // Taken once ready, each counting against the budget again: two a frame.
+    let first = ids(w.admit(Vec::new(), &mut none, &mut t, &mut dats, budget));
+    let second = ids(w.admit(Vec::new(), &mut none, &mut t, &mut dats, budget));
+    assert_eq!((first, second), (vec![0xA9B4, 0xA9B5], vec![0xA9B6]));
+    assert_eq!(w.len(), 0);
+}
+
 /// **A change waits for its pictures, and the rest go on**: a block whose picture is still being
 /// made waits, and what comes after it of the same block waits behind it, its levels too, while
 /// an object whose pictures are ready is taken; once the picture is ready the block's changes
@@ -629,6 +786,7 @@ fn a_change_waits_for_its_pictures_and_the_rest_go_on() {
         &mut frame_levels,
         &mut t,
         &mut dats,
+        None,
     );
     assert!(
         matches!(taken[..], [SceneDelta::ObjectBuilt(_)]),
@@ -637,9 +795,11 @@ fn a_change_waits_for_its_pictures_and_the_rest_go_on() {
     assert!(frame_levels.is_empty(), "the block's levels wait with it");
     assert_eq!(w.len(), 2);
     let mut none = Vec::new();
-    assert!(w.admit(Vec::new(), &mut none, &mut t, &mut dats).is_empty());
+    assert!(w
+        .admit(Vec::new(), &mut none, &mut t, &mut dats, None)
+        .is_empty());
     dats.slow.clear();
-    let taken = w.admit(Vec::new(), &mut none, &mut t, &mut dats);
+    let taken = w.admit(Vec::new(), &mut none, &mut t, &mut dats, None);
     assert!(
         matches!(
             taken[..],
@@ -658,6 +818,7 @@ fn a_change_waits_for_its_pictures_and_the_rest_go_on() {
         &mut none,
         &mut t,
         &mut dats,
+        None,
     );
     assert!(taken.is_empty());
     let taken = w.admit(
@@ -665,6 +826,7 @@ fn a_change_waits_for_its_pictures_and_the_rest_go_on() {
         &mut none,
         &mut t,
         &mut dats,
+        None,
     );
     assert!(
         matches!(taken[..], [SceneDelta::BlockOut(0xA9B5)]),
@@ -704,13 +866,13 @@ fn a_block_waits_for_the_pictures_its_splats_lay() {
         .contains(&(tile.clone(), false)));
     let mut w = Waiting::default();
     let mut levels = Vec::new();
-    let taken = w.admit(vec![delta], &mut levels, &mut t, &mut dats);
+    let taken = w.admit(vec![delta], &mut levels, &mut t, &mut dats, None);
     assert!(taken.is_empty(), "{taken:?}");
     assert!(w
-        .admit(Vec::new(), &mut levels, &mut t, &mut dats)
+        .admit(Vec::new(), &mut levels, &mut t, &mut dats, None)
         .is_empty());
     dats.slow.clear();
-    let taken = w.admit(Vec::new(), &mut levels, &mut t, &mut dats);
+    let taken = w.admit(Vec::new(), &mut levels, &mut t, &mut dats, None);
     assert!(matches!(taken[..], [SceneDelta::BlockIn(_)]), "{taken:?}");
     for d in &taken {
         t.apply(d, &mut dats);

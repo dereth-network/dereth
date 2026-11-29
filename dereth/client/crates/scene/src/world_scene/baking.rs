@@ -644,8 +644,11 @@ impl SceneDraw {
         };
         // While the landscape streams over several frames, the block waits for the splat draw's
         // pictures it needs to be decoded off the frame, and keeps what was baked for it; all
-        // but the viewer's own block, which is built now, as its objects are baked now.
-        if self.cfg.stream_budget.is_some() && ws.streamer.window.viewer_block() != Some((bx, by)) {
+        // but the viewer's own block while the world is drawn, which is built now, as its
+        // objects are baked now.
+        if self.cfg.stream_budget.is_some()
+            && (self.world_hidden || ws.streamer.window.viewer_block() != Some((bx, by)))
+        {
             let waiting = self.land.splat_pictures_waiting(store, &mesh);
             if !waiting.is_empty() {
                 if let Some((objects, key)) = prepared {
