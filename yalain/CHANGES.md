@@ -6,6 +6,8 @@ Add a line under **Unreleased** when a change lands that an operator or a player
 what they see, not how it was done.
 
 ## Unreleased
+
+## 0.9.1 (2026-11-29)
 - Dying far from a lifestone, never bound, now sends you to your start point.
 
 ## 0.9.0 (2026-11-28)
