@@ -5133,14 +5133,15 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "server.death.dead-at-entry-with-nowhere-to-return",
-        says: "A character that left the world dead with no lifestone to return to, never bound \
-               and none near where it fell, enters there still dead: dead, unselectable and lying \
-               for all who see it, its box up, frozen, its vigor gone, with a corpse beside it. It \
-               owes its resurrection as after any death, and nothing is taken until then. Our \
-               choice: no death of a character never bound is recorded.",
+        says: "A character that left the world dead with nowhere to return to, never bound, no \
+               lifestone near where it fell and no start point for its race in the world, enters \
+               there still dead: dead, unselectable and lying for all who see it, its box up, \
+               frozen, its vigor gone, with a corpse beside it. It owes its resurrection as after \
+               any death, and nothing is taken until then. Our choice: no death of a character \
+               never bound is recorded.",
         since: TOOLING,
         evidence: Evidence::Private("AC2-EVID-SRV-DEAD-AT-ENTRY-UNBOUND"),
-        station: "yalain-testkit::cpu::play::dying::a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_still_dead",
+        station: "yalain-testkit::cpu::play::dying::a_character_with_nowhere_to_return_that_logged_off_dead_enters_still_dead",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -5379,6 +5380,18 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-UNBOUND-RETURN-ON-THE-GROUND"),
         station: "yalain-testkit::cpu::play::dying::a_player_never_bound_comes_back_on_the_ground_beside_the_nearest_lifestone",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.death.unbound-return-to-the-start-point",
+        says: "A player never bound with no lifestone near where it fell comes back at its start \
+               point, where a new character of its race and start area starts: when resurrected, \
+               and by itself as it enters after leaving the world dead. Our choice, as Asheron's \
+               Call did: no death of a character never bound, and no bind made for a new \
+               character, is recorded.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC2-EVID-SRV-UNBOUND-RESURRECT-START"),
+        station: "yalain-testkit::cpu::play::dying::a_player_never_bound_with_no_lifestone_near_is_resurrected_at_its_start_point",
         tier: Tier::Cpu,
     },
     behaviour! {

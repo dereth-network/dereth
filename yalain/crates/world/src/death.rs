@@ -94,9 +94,10 @@
 //! than that, and it leaves the world when it would have anyway. A creature killed by no player, and
 //! a player's own corpse, which holds nothing, are open to all.
 //!
-//! **A character that leaves the world dead** comes back at its lifestone as it next enters, with no
-//! box and nothing to ask for ([`back_after_entry`]); with no lifestone to return to, it enters
-//! where it fell still dead, and owes its resurrection ([`still_dead_after_entry`]).
+//! **A character that leaves the world dead** comes back where a resurrection would take it (its
+//! lifestone, else its start point) as it next enters, with no box and nothing to ask for
+//! ([`back_after_entry`]); with nowhere to return to, it enters where it fell still dead, and owes
+//! its resurrection ([`still_dead_after_entry`]).
 //!
 //! **A player left dead** with its box up is resurrected ten minutes after it was told it was dead,
 //! as if it had asked ([`sent_back`]). This rests on one recording.
@@ -2000,7 +2001,8 @@ pub fn sent_back<S: Store>(
 /// send order: the mode before the first removal 182 of 182 that set it, the stops before the
 /// protection's add 206 of 206, the last stop followed by the glow, the add and the arrival's
 /// effect 201 of 206); a second and a half later it is back at the lifestone it is bound to (or,
-/// never bound, the nearest lifestone the world has, else where it fell), with 5 vitae less and
+/// never bound, the nearest lifestone the world has, else its start point, else where it fell;
+/// [`crate::places::resurrection_place`]), with 5 vitae less and
 /// three quarters of its health and vigor, and free to move again a moment later
 /// ([`moves_again`]).
 pub fn resurrect<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId, clock: Clock) {
@@ -2067,15 +2069,15 @@ fn glows<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId) {
     to_all_seeing(s, net, id, &fx);
 }
 
-/// A character that left the world dead, entered at the lifestone it returns to and at no health,
-/// comes back where it stands: what its death ends taken off, protected, its vitae, health and
+/// A character that left the world dead, entered where it returns to (its lifestone, else its
+/// start point) and at no health, comes back where it stands: what its death ends taken off, protected, its vitae, health and
 /// vigor, alive as far as its client knows, standing, glowing, playing its return. Its client was
 /// never told it was dead, so no box is up and it asks for nothing. Our choice, on one recording:
 /// the one such entry of 434, of a character that died during its own log-off, 1.43 s after its
 /// description and at the place of its two resurrections before. Logging off with the box up, a
 /// client gone while dead and a restart while dead are unrecorded, and take the same way. It is
-/// kept at once, so a server that stops now does not take its vitae again. One with no lifestone
-/// to return to is dead again instead ([`still_dead_after_entry`]).
+/// kept at once, so a server that stops now does not take its vitae again. One with nowhere to
+/// return to is dead again instead ([`still_dead_after_entry`]).
 pub fn back_after_entry<S: Store>(
     s: &mut Server<S>,
     net: &mut ServerNet,
@@ -2091,13 +2093,14 @@ pub fn back_after_entry<S: Store>(
     crate::world::keep_player(s, world);
 }
 
-/// A character that left the world dead with no lifestone to return to (never bound, and none near
-/// where it fell), entered where it fell and at no health, is dead there again: for everyone who
-/// sees it, dead, unselectable, posed and playing its death; then at once what ten seconds after a
-/// death brings, its client told it is dead (its box up), frozen, its vigor gone, and an empty
-/// corpse made where it lies, unless that of its death still lies there. It still owes its resurrection: asked for, offered by another
-/// player, or ten minutes on, as after any death. Logging off never brings it back by itself where
-/// it fell. Our choice: 2017 shows no death of a character never bound.
+/// A character that left the world dead with nowhere to return to (never bound, no lifestone near
+/// where it fell, and no start point for its race in this world), entered where it fell and at no
+/// health, is dead there again: for everyone who sees it, dead, unselectable, posed and playing its
+/// death; then at once what ten seconds after a death brings, its client told it is dead (its box
+/// up), frozen, its vigor gone, and an empty corpse made where it lies, unless that of its death
+/// still lies there. It still owes its resurrection: asked for, offered by another player, or ten
+/// minutes on, as after any death. Logging off never brings it back by itself where it fell. Our
+/// choice: 2017 shows no death of a character never bound.
 pub fn still_dead_after_entry<S: Store>(
     s: &mut Server<S>,
     net: &mut ServerNet,

@@ -81,6 +81,8 @@ pub struct Player {
     pub name: String,
     pub race: u32,
     pub sex: u32,
+    /// The start area its creation chose.
+    pub start_area: u32,
     /// It entered as an admin character: of the admin template, from an admin's account. Admin
     /// calls also need the account's flag at the time of the call.
     pub admin_character: bool,
@@ -327,7 +329,11 @@ pub fn heading_of_rotation(r: [f32; 4]) -> u8 {
 
 /// The place a new character of a race starts at: its start area's copy that holds the most of
 /// the world's objects (the copy the pack was made for), else its first.
-fn start_place<S: Store>(s: &Server<S>, race: u32, chosen: u32) -> Option<StoredPosition> {
+pub(crate) fn start_place<S: Store>(
+    s: &Server<S>,
+    race: u32,
+    chosen: u32,
+) -> Option<StoredPosition> {
     let area = s.start.area_for(race, chosen)?;
     area.places
         .iter()
@@ -460,11 +466,12 @@ pub fn enter<S: Store>(
         );
         return Err(CharacterRefused::COULD_NOT_PLACE);
     };
-    // One that left the world dead enters at the lifestone it returns to, and comes back a moment
-    // later; one with no lifestone to return to enters where it fell, and is dead there again.
+    // One that left the world dead enters where it returns to (its lifestone, else its start
+    // point), and comes back a moment later; one with nowhere to return to enters where it fell, and
+    // is dead there again.
     let dead = crate::examine::Vitals::of_qualities(&st.qualities).is_some_and(|v| v.health == 0);
     let back_to = dead
-        .then(|| crate::places::lifestone_return_of(s, &st.places, position))
+        .then(|| crate::places::return_place_of(s, &st.places, position, c.race, c.start_area))
         .flatten();
     let position = back_to.unwrap_or(position);
     st.position = Some(position);
@@ -520,6 +527,7 @@ pub fn enter<S: Store>(
         name: c.name.clone(),
         race: c.race,
         sex: c.sex,
+        start_area: c.start_area,
         admin_character,
         admin: crate::admin_calls::AdminState::default(),
         look: look.clone(),

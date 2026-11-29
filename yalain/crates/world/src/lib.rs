@@ -728,7 +728,7 @@ pub enum Timer {
     PlayerCorpse { world: ConnId },
     /// A character that left the world dead comes back.
     BackAfterEntry { world: ConnId },
-    /// A character that left the world dead, with no lifestone to return to, is dead again.
+    /// A character that left the world dead, with nowhere to return to, is dead again.
     StillDeadAfterEntry { world: ConnId },
     /// A player left dead since this corpse of its is sent back.
     SentBack { world: ConnId, corpse: u64 },

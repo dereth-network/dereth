@@ -993,11 +993,22 @@ fn log_off(h: &mut Harness, b: usize, id: u64) {
         .any(|r| matches!(r.message(), Some(ServerMessage::CharacterList(_))))));
 }
 
+/// [`came_back_alive_at`] its lifestone.
+fn came_back_alive(h: &mut Harness, b: usize, me: u64, from: usize) {
+    came_back_alive_at(h, b, me, from, a_lifestone());
+}
+
 /// What an entry since `from` has to show of a character that left the world dead, once it has
 /// come back: told it enters at no health, never told it is dead, nor of a death, nor to ask; then
-/// its health and vigor, alive, standing and glowing where it entered, the place it returns to,
+/// its health and vigor, alive, standing and glowing where it entered, `at`, the place it returns to,
 /// its vitae five less and three quarters of its health, protected, its actions no longer refused.
-fn came_back_alive(h: &mut Harness, b: usize, me: u64, from: usize) {
+fn came_back_alive_at(
+    h: &mut Harness,
+    b: usize,
+    me: u64,
+    from: usize,
+    at: yalain_store::StoredPosition,
+) {
     let messages = h.world_messages(b, from);
     let described = messages.iter().find_map(|m| match m {
         ServerMessage::PlayerQualities(q) => q.0.ints.get(HEALTH).copied(),
@@ -1048,8 +1059,8 @@ fn came_back_alive(h: &mut Harness, b: usize, me: u64, from: usize) {
         .expect("in the world");
     assert!(p.trip.is_none(), "not through portal space");
     assert!(p.dying.is_none(), "no longer dying");
-    assert_eq!(p.position.cell, a_lifestone().cell, "at its lifestone");
-    assert_eq!(p.position.origin, a_lifestone().origin);
+    assert_eq!(p.position.cell, at.cell, "where it returns to");
+    assert_eq!(p.position.origin, at.origin);
     let max = yalain_world::quals::int(&p.qualities, 263).unwrap_or(100);
     assert_eq!(
         yalain_world::quals::float(&p.qualities, VITAE),
@@ -1172,13 +1183,13 @@ fn a_character_already_kept_dead_comes_out_of_it_at_its_next_entry() {
     came_back_alive(&mut h, b, me, from);
 }
 
-/// A character never bound, with no lifestone near where it fell, that logs off dead enters there
-/// still dead: dead and lying for all who see it, its box up, the corpse of its death beside it,
-/// its vitae untouched. It still owes its resurrection, and asking for it brings it back there,
-/// five vitae less.
+/// A character never bound, with no lifestone near where it fell and no start point in the world,
+/// that logs off dead enters there still dead: dead and lying for all who see it, its box up, the
+/// corpse of its death beside it, its vitae untouched. It still owes its resurrection, and asking
+/// for it brings it back there, five vitae less.
 /// Behaviour: server.death.dead-at-entry-with-nowhere-to-return
 #[test]
-fn a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_still_dead() {
+fn a_character_with_nowhere_to_return_that_logged_off_dead_enters_still_dead() {
     let mut h = Harness::new();
     let (b, me) = about_to_die(&mut h);
     for p in h.server.players.values_mut() {
@@ -1203,6 +1214,8 @@ fn a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_st
         .and_then(|d| d.corpse)
         .expect("its corpse");
     log_off(&mut h, b, me);
+    // The world gives its race no start point.
+    h.server.start.by_race.clear();
     let from = h.bots[b].inbox.len();
     h.enter_world(b, "one", me);
     wait(&mut h, 2.0);
@@ -1257,6 +1270,81 @@ fn a_character_never_bound_that_logged_off_dead_with_no_lifestone_near_enters_st
     );
 }
 
+/// A start point away from where the tests' players stand and die.
+fn a_start_point() -> yalain_store::StoredPosition {
+    yalain_store::StoredPosition {
+        cell: 0x0297_0109,
+        origin: [20.5, 30.5, -44.6],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+    }
+}
+
+/// The world's start areas all start at [`a_start_point`].
+fn starts_at_a_start_point(h: &mut Harness) {
+    for area in h.server.start.areas.values_mut() {
+        area.places = vec![a_start_point()];
+    }
+}
+
+/// A player never bound, with no lifestone near where it fell, is resurrected at its start point,
+/// where a new character of its race starts: five vitae less, alive, as any resurrection.
+/// Behaviour: server.death.unbound-return-to-the-start-point
+#[test]
+fn a_player_never_bound_with_no_lifestone_near_is_resurrected_at_its_start_point() {
+    let mut h = Harness::new();
+    let (b, _) = about_to_die(&mut h);
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, LEVEL, 30);
+    }
+    starts_at_a_start_point(&mut h);
+    let from = h.bots[b].inbox.len();
+    let _ = run_to_death(&mut h, b, from);
+    let fell = h
+        .server
+        .players
+        .values()
+        .next()
+        .expect("the player")
+        .position;
+    assert_ne!(
+        fell.cell,
+        a_start_point().cell,
+        "it fell away from its start point"
+    );
+    wait(&mut h, 11.0);
+    h.bots[b].send(true, queue::WEENIE, &server_call(RESURRECT, &[]));
+    wait(&mut h, 2.0);
+    let p = h.server.players.values().next().expect("the player");
+    assert!(p.dying.is_none(), "alive");
+    assert_eq!(p.position.cell, a_start_point().cell, "at its start point");
+    assert_eq!(p.position.origin, a_start_point().origin);
+    assert_eq!(
+        yalain_world::quals::float(&p.qualities, VITAE),
+        Some(95.0),
+        "five vitae less"
+    );
+}
+
+/// A character never bound, with no lifestone near where it fell, that logs off dead comes back by
+/// itself at its start point as it enters, as one bound comes back at its lifestone.
+/// Behaviour: server.death.unbound-return-to-the-start-point
+#[test]
+fn a_character_never_bound_that_logged_off_dead_comes_back_alive_at_its_start_point() {
+    let mut h = Harness::new();
+    let (b, me) = about_to_die(&mut h);
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, LEVEL, 30);
+    }
+    starts_at_a_start_point(&mut h);
+    let from = h.bots[b].inbox.len();
+    let _ = run_to_death(&mut h, b, from);
+    wait(&mut h, 11.0);
+    log_off(&mut h, b, me);
+    let from = h.bots[b].inbox.len();
+    h.enter_world(b, "one", me);
+    came_back_alive_at(&mut h, b, me, from, a_start_point());
+}
+
 /// A lifestone of the world's, with the plain lifestone package, at a place.
 fn stone_at(cell: u32, origin: [f32; 3]) -> yalain_content::ContentObject {
     yalain_content::ContentObject {
@@ -1302,7 +1390,8 @@ fn a_player_never_bound_comes_back_on_the_ground_beside_the_nearest_lifestone() 
         origin: [19.29, 116.45, 154.43],
         rotation: [1.0, 0.0, 0.0, 0.0],
     };
-    let at = yalain_world::places::resurrection_place_of(&h.server, &[], fell);
+    let at =
+        yalain_world::places::lifestone_return_of(&h.server, &[], fell).expect("a lifestone near");
     // South of it, from another landblock: in the land cell below the stone's.
     assert_eq!(at.cell, 0x3C73_0016, "beside the lifestone");
     assert!(
@@ -1318,7 +1407,8 @@ fn a_player_never_bound_comes_back_on_the_ground_beside_the_nearest_lifestone() 
         origin: [50.0, 241.0, -30.0],
         rotation: [1.0, 0.0, 0.0, 0.0],
     };
-    let at = yalain_world::places::resurrection_place_of(&h.server, &[], fell);
+    let at =
+        yalain_world::places::lifestone_return_of(&h.server, &[], fell).expect("a lifestone near");
     assert!(
         (at.origin[2] - -44.6).abs() < 1e-4,
         "inside, at the lifestone's height: {:?}",
@@ -1342,7 +1432,8 @@ fn a_return_beside_an_outdoor_lifestone_lies_in_the_land_cell_under_it_from_a_fa
         origin: [30.0, 120.5, -20.0],
         rotation: [1.0, 0.0, 0.0, 0.0],
     };
-    let at = yalain_world::places::resurrection_place_of(&h.server, &[], fell);
+    let at =
+        yalain_world::places::lifestone_return_of(&h.server, &[], fell).expect("a lifestone near");
     assert_eq!(
         at.cell, 0x3C73_000F,
         "the land cell from 20 to 40 m east: {at:?}"

@@ -6,7 +6,7 @@ Add a line under **Unreleased** when a change lands that an operator or a player
 what they see, not how it was done.
 
 ## Unreleased
-- Logging out dead no longer brings you back alive where you died.
+- Dying far from a lifestone, never bound, now sends you to your start point.
 
 ## 0.9.0 (2026-11-28)
 - Creatures now fight a pet whose attack they dodge, as in retail.

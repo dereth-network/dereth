@@ -2596,9 +2596,13 @@ fn recalled_to<S: Store>(s: &Server<S>, u: &Use) -> bool {
 
 /// Where a dead player returns: the lifestone it is bound to; never bound, beside the nearest
 /// lifestone the world has in its landblock or one beside it (authored: 2017 shows no unbound
-/// death), on the ground there, not at the height it fell from; else where it fell. Outdoors the
+/// death), on the ground there, not at the height it fell from; with none near, its start point,
+/// where a new character of its race and start area starts; else where it fell. Outdoors the
 /// ground is the land's height where it lands, inside the lifestone's own (2017: 136 of 137 returns
-/// were placed at the height their client then stood at).
+/// were placed at the height their client then stood at). The start point is our choice, as
+/// Asheron's Call returned a character never bound to its start: 2017 records no death of a
+/// character never bound, and no bind made for a new character (the one lifestone recall of a
+/// character never seen to bind failed).
 #[must_use]
 pub fn resurrection_place<S: Store>(s: &Server<S>, world: ConnId) -> StoredPosition {
     let Some(p) = s.players.get(&world) else {
@@ -2608,17 +2612,21 @@ pub fn resurrection_place<S: Store>(s: &Server<S>, world: ConnId) -> StoredPosit
             rotation: [1.0, 0.0, 0.0, 0.0],
         };
     };
-    resurrection_place_of(s, &p.places, p.position)
+    return_place_of(s, &p.places, p.position, p.race, p.start_area).unwrap_or(p.position)
 }
 
-/// [`resurrection_place`] for a character with these kept places, fallen at `fell`.
+/// Where a character with these kept places, of this race and start area, fallen at `fell`,
+/// returns to ([`resurrection_place`]): none when it has no lifestone to return to and its race
+/// has no start point in this world.
 #[must_use]
-pub fn resurrection_place_of<S: Store>(
+pub fn return_place_of<S: Store>(
     s: &Server<S>,
     places: &[(u32, StoredPosition)],
     fell: StoredPosition,
-) -> StoredPosition {
-    lifestone_return_of(s, places, fell).unwrap_or(fell)
+    race: u32,
+    start_area: u32,
+) -> Option<StoredPosition> {
+    lifestone_return_of(s, places, fell).or_else(|| crate::world::start_place(s, race, start_area))
 }
 
 /// The lifestone a character with these kept places, fallen at `fell`, returns to: the one it is
