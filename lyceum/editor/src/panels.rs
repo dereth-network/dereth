@@ -4,6 +4,7 @@
 //! inspector and the log. The world shows through its own tab, and the marks on it (the
 //! selection's box, the handles, the brush) are painted under the panels.
 
+use dereth_input::host::HostEvent;
 use dereth_primitives::frame::{globaltolocal, localtoglobal};
 use dereth_primitives::{DataId, Frame, Vec3};
 use egui_dock::{DockArea, TabViewer};
@@ -45,6 +46,42 @@ pub struct Pass {
     /// over the panels.
     pub keys: Vec<(u32, bool)>,
     pub over: bool,
+}
+
+/// The frame's window events for the camera's step in the panels' pass. egui may lay the panels
+/// out again in the same frame; only the first pass reads the events, and each pass after it is
+/// given what the first read, so a key is taken once and the camera moves once a frame.
+#[derive(Debug, Default)]
+pub enum FrameInput {
+    /// Nothing for the step: between frames, and in a playtest, whose keys are read apart.
+    #[default]
+    None,
+    /// The frame's events and seconds, not read yet.
+    Unread(Vec<HostEvent>, f32),
+    /// What the frame's first pass read: its keys, and whether the pointer was over the panels.
+    Read(Vec<(u32, bool)>, bool),
+}
+
+impl FrameInput {
+    /// The events for this pass to read, while no pass has read them; after that nothing, with
+    /// `pass` given what the first pass read.
+    pub fn take(&mut self, pass: &mut Pass) -> Option<(Vec<HostEvent>, f32)> {
+        match std::mem::take(self) {
+            Self::Unread(events, dt) => Some((events, dt)),
+            Self::Read(keys, over) => {
+                pass.keys.clone_from(&keys);
+                pass.over = over;
+                *self = Self::Read(keys, over);
+                None
+            }
+            Self::None => None,
+        }
+    }
+
+    /// What `pass` read from the events, kept for the passes egui runs after it this frame.
+    pub fn read(&mut self, pass: &Pass) {
+        *self = Self::Read(pass.keys.clone(), pass.over);
+    }
 }
 
 /// The tabs' contents, drawn from the editor.
@@ -3181,8 +3218,42 @@ fn kind_color(k: u8) -> egui::Color32 {
 
 #[cfg(test)]
 mod tests {
-    //! Behaviour: none (tooling: the world editor's status bar)
+    //! Behaviour: none (tooling: the world editor's status bar and its frame's input)
     use super::*;
+
+    /// A key pressed in a frame whose panels egui lays out a second time is read by the first
+    /// pass alone, and the frame's last pass, the one the frame answers, still holds it, once.
+    #[test]
+    fn a_key_pressed_in_a_frame_laid_out_twice_is_taken_once() {
+        let ctx = egui::Context::default();
+        let mut input = FrameInput::Unread(Vec::new(), 0.016);
+        let (mut passes, mut reads) = (0, 0);
+        let mut pass = Pass::default();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // Each pass of the panels starts afresh, as the editor's does.
+            pass = Pass::default();
+            passes += 1;
+            if let Some((_events, _dt)) = input.take(&mut pass) {
+                reads += 1;
+                pass.keys.push((0x46, false));
+                pass.over = true;
+                input.read(&pass);
+            }
+            if passes == 1 {
+                ui.ctx().request_discard("a layout change");
+            }
+        });
+        out.drop_without_applying_deltas();
+        assert_eq!(passes, 2, "egui laid the panels out twice");
+        assert_eq!(reads, 1, "the events read once");
+        assert_eq!(pass.keys, [(0x46, false)], "the key in the last pass, once");
+        assert!(pass.over, "and where the pointer was");
+        // The next frame's pass, with no events given it, has no keys.
+        input = FrameInput::None;
+        let mut next = Pass::default();
+        assert!(input.take(&mut next).is_none());
+        assert!(next.keys.is_empty());
+    }
 
     #[test]
     fn the_status_bar_says_how_long_ago_the_world_was_saved_by_the_clock_it_is_given() {

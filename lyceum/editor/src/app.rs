@@ -917,8 +917,8 @@ pub struct EditorApp {
     field_of_view: f32,
     /// The flying speeds indoors and outdoors, each kept apart.
     pub speeds: crate::camera::Speeds,
-    /// This frame's window events and seconds, till the camera's step takes them.
-    frame_input: Option<(Vec<HostEvent>, f32)>,
+    /// This frame's window events and seconds for the camera's step, and what it read from them.
+    frame_input: panels::FrameInput,
     /// The camera as last handed to the world.
     given_camera: Option<FlyCamera>,
     /// The chosen building's ghost under the pointer, as last worked out; each model's edges as
@@ -1406,7 +1406,7 @@ impl EditorApp {
             layout: Layout::default(),
             field_of_view: dereth_client_contract::camera::DEFAULT_FOV_DEGREES,
             speeds: crate::camera::Speeds::default(),
-            frame_input: None,
+            frame_input: panels::FrameInput::None,
             given_camera: None,
             ghost: None,
             ghost_edges: building_drop::GhostEdges::default(),
@@ -2274,14 +2274,15 @@ impl EditorApp {
         // marks and the world are drawn from the same place.
         let (w, h) = self.core.present.size();
         let raw = self.gui.input(&events, (w, h), now);
-        self.frame_input = Some((events, dt));
+        self.frame_input = panels::FrameInput::Unread(events, dt);
         let ctx = self.gui.ctx.clone();
         let mut pass = panels::Pass::default();
         let out = ctx.run_ui(raw, |ui| pass = self.panels_ui(ui));
         self.world_rect = pass.world;
-        if self.frame_input.is_some() {
+        if matches!(self.frame_input, panels::FrameInput::Unread(..)) {
             self.camera_step(&ctx, &mut pass);
         }
+        self.frame_input = panels::FrameInput::None;
         let (keys, over) = (std::mem::take(&mut pass.keys), pass.over);
         self.shell.items = self.gui.paint(out, (w, h));
         // The weenie editor's preview, put in its space before the frame draws it.
@@ -2376,9 +2377,10 @@ impl EditorApp {
 
     /// The camera's step of the frame, within the panels' pass once the world view is laid out:
     /// the window's events read, the camera flown and handed to the world, and the world view's
-    /// field of view kept; what is over the panels and what the keys asked for, into `pass`.
+    /// field of view kept; what is over the panels and what the keys asked for, into `pass`. A pass
+    /// egui runs again in the same frame is given what the first read, and the camera stays put.
     fn camera_step(&mut self, ctx: &egui::Context, pass: &mut panels::Pass) {
-        let Some((events, dt)) = self.frame_input.take() else {
+        let Some((events, dt)) = self.frame_input.take(pass) else {
             return;
         };
         let world = self.world_rect;
@@ -2391,6 +2393,7 @@ impl EditorApp {
             });
         let typing = ctx.egui_wants_keyboard_input();
         pass.keys = self.read_input(events, pass.over, typing);
+        self.frame_input.read(pass);
         if self.walking {
             return;
         }
