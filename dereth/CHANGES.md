@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.4.25 (2026-11-29)
 - Character creation shows a world's own map and starting places.
 - New Dereth: joining a server on the land you built skips downloading it.
 - New Dereth: roads follow AC2's straighter, without the extra kinks.
