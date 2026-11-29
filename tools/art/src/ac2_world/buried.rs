@@ -10,6 +10,13 @@
 //! surface, not AC2's bed. Statics that stand against each other take this over all their points
 //! together ([`crate::ac2_world::joined`]).
 //!
+//! **Settling what still floats:** where the converted ground under a static sags below AC2's,
+//! the points AC2 set into its ground stand over it, and the static floats (stakes along an
+//! earthwork's edge, a rock on a slope). It is lowered until its shallowest buried points, those
+//! within [`SHALLOW`] of the least depth AC2 buries any, are back in the converted ground on the
+//! median, by at most [`SETTLE`] ([`settle`]): they are where it meets the ground. A deeper point
+//! still showing (a giant tree's limb AC2 runs into a hillside the converted ground lacks) is left.
+//!
 //! **Covering what still shows:** the converted ground on 8 m squares sags where AC2's 10 m
 //! squares had a crest or a bank, so a point AC2 buries can still stand above it. Each corner of a
 //! dry square under such a point is raised to the first height of the table at least as high as
@@ -29,6 +36,10 @@ pub const BURIED: f64 = 0.05;
 pub const TOLERANCE: f64 = 0.25;
 /// The most the land is raised to cover a point, meters.
 pub const CAP: f64 = 3.0;
+/// A buried point within this of the shallowest depth is one of a static's shallowest, meters.
+pub const SHALLOW: f64 = 0.1;
+/// The most a static is lowered to settle it, meters.
+pub const SETTLE: f64 = 2.0;
 
 /// One point of a placed static.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +88,27 @@ pub fn shift(points: &[Point]) -> Option<f64> {
 #[must_use]
 pub fn shows(p: &Point, shift: f64) -> f64 {
     p.z + shift - p.converted
+}
+
+/// How far to lower a static whose points AC2 sets into its ground are `points`, each with the
+/// shift it is moved by: the median, over its shallowest buried points on squares with no water
+/// corner, of how much shows of each, from 0 to [`SETTLE`]; 0 with none.
+#[must_use]
+pub fn settle(points: &[(Point, f64)]) -> f64 {
+    let dry: Vec<&(Point, f64)> = points
+        .iter()
+        .filter(|(p, _)| p.buried() && !p.wet)
+        .collect();
+    let Some(least) = dry.iter().map(|(p, _)| p.ac2 - p.z).min_by(f64::total_cmp) else {
+        return 0.0;
+    };
+    let mut s: Vec<f64> = dry
+        .iter()
+        .filter(|(p, _)| p.ac2 - p.z <= least + SHALLOW)
+        .map(|(p, shift)| shows(p, *shift))
+        .collect();
+    s.sort_by(f64::total_cmp);
+    s[s.len() / 2].clamp(0.0, SETTLE)
 }
 
 /// What covering a static's buried points asks of the land.
@@ -270,6 +302,32 @@ mod tests {
         .is_empty());
         // Past the table's top, its last height.
         assert_eq!(at_least(&t, 1.0e6), 255);
+    }
+
+    /// Stakes AC2 sets 0.3 m into an earthwork's edge, where the converted edge stands 1.2 m
+    /// lower: lowered 0.9 m, the points where they meet the ground back at it. A giant tree whose
+    /// trunk meets the ground as AC2's does but a limb AC2 runs 3 m into a hillside shows is left;
+    /// and no static is lowered past the cap.
+    #[test]
+    fn a_static_settles_by_its_shallowest_buried_points() {
+        let s = -70.0;
+        let stakes = [
+            (point(99.7, 100.0, 28.8, false), s),
+            (point(99.7, 100.0, 28.8, false), s),
+            (point(98.0, 100.0, 28.8, false), s),
+        ];
+        assert!((settle(&stakes) - 0.9).abs() < 1e-9);
+        let tree = [
+            (point(99.9, 100.0, 30.0, false), s),
+            (point(99.9, 100.0, 30.0, false), s),
+            (point(150.0, 153.0, 50.0, false), s),
+        ];
+        assert_eq!(settle(&tree), 0.0);
+        let sunk = [(point(99.9, 100.0, 20.0, false), s)];
+        assert_eq!(settle(&sunk), SETTLE);
+        // Points on squares with water, or none buried, settle nothing.
+        assert_eq!(settle(&[(point(99.9, 100.0, 20.0, true), s)]), 0.0);
+        assert_eq!(settle(&[(point(101.0, 100.0, 20.0, false), s)]), 0.0);
     }
 
     #[test]

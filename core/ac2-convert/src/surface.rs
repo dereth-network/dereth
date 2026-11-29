@@ -67,9 +67,9 @@ impl Shown {
 /// it is drawn.
 pub type Made = (Option<(DataId, bool)>, u32, &'static str);
 
-/// What a model is made once for: its AC2 mesh, its kind, material and pictures, whether it moves
-/// and whether its picture is its own.
-pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool);
+/// What a surface is made once for: its AC2 material, how it is shown, whether it is drawn from
+/// both sides, whether AC2 blends it by its alpha untested, and whether that alpha is its picture's.
+pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool, bool);
 
 /// AC2's kind for a material a mesh names directly rather than through an instance.
 pub const DIRECT_MATERIAL_KIND: u32 = 2;
@@ -203,6 +203,37 @@ pub fn blends_untested(template: &Material, modifiers: &[MaterialModifier]) -> b
         && !layer_switch(template, modifiers, ALPHA_TEST_FIELD, l.alpha_test != 0)
 }
 
+/// A texture stage's operations and the arguments that read the stage's own texture.
+pub const OP_DISABLE: u32 = 1;
+pub const OP_SELECT_ARG1: u32 = 2;
+pub const OP_SELECT_ARG2: u32 = 3;
+/// The last of the operations that combine both arguments.
+pub const OP_LAST_COMBINING: u32 = 26;
+pub const ARG_TEXTURE: u32 = 2;
+/// The bits of an argument that say what it reads; the rest change how.
+pub const ARG_SELECT: u32 = 0x0F;
+
+/// Whether the alpha AC2 draws a material made ready from `template` with is its diffuse
+/// picture's: its first layer's first stage's alpha operation reads the stage's texture. A stage
+/// whose alpha is the lit color's (the barrels', whose pictures keep their gloss in their alpha)
+/// draws every texel of the picture whole, however clear the picture's alpha. A stage of an
+/// operation not known here is taken to read it.
+pub fn alpha_from_picture(template: &Material) -> bool {
+    let Some(s) = template.layers.first().and_then(|l| l.stages.first()) else {
+        return true;
+    };
+    let reads = |arg: u32| arg & ARG_SELECT == ARG_TEXTURE;
+    match s.alpha_op {
+        OP_DISABLE => false,
+        OP_SELECT_ARG1 => reads(s.alpha_arg1),
+        OP_SELECT_ARG2 => reads(s.alpha_arg2),
+        op if op <= OP_LAST_COMBINING && op > OP_SELECT_ARG2 => {
+            reads(s.alpha_arg1) || reads(s.alpha_arg2)
+        }
+        _ => true,
+    }
+}
+
 /// How a material made ready from `template` and `modifiers` is drawn: not at all when its color
 /// is clear and it blends by its alpha; in its color when its diffuse stage shows no picture; else
 /// with its picture.
@@ -249,9 +280,9 @@ pub fn plain(color: [f32; 4]) -> Surface {
 }
 
 /// The surface material `mi` of a mesh of kind `mesh_kind` draws with as AC2 makes it ready with
-/// `look`'s changes: its diffuse picture (when mostly clear, blended where AC2 blends it by its
-/// alpha, else cut out), or a plain color where AC2 shows none; `None` where AC2 draws it clear.
-/// Also how it is drawn, and the picture list.
+/// `look`'s changes: its diffuse picture (when mostly clear and AC2 takes its alpha from it,
+/// blended where AC2 blends it by its alpha, else cut out), or a plain color where AC2 shows none;
+/// `None` where AC2 draws it clear. Also how it is drawn, and the picture list.
 #[allow(clippy::too_many_arguments)]
 pub fn surface_of(
     ac2: &Ac2,
@@ -269,7 +300,8 @@ pub fn surface_of(
         .map_or(Shown::Color([1.0; 4]), |(t, m)| shown_by(t, m));
     let both = ready.as_ref().is_some_and(|(t, m)| two_sided(t, m));
     let blends = ready.as_ref().is_some_and(|(t, m)| blends_untested(t, m));
-    if let Some(s) = made.get(&(mi, how.key(), both, blends)) {
+    let alpha = ready.as_ref().is_none_or(|(t, _)| alpha_from_picture(t));
+    if let Some(s) = made.get(&(mi, how.key(), both, blends, alpha)) {
         return Ok(*s);
     }
     let list = if let Shown::Picture(l) = how { l } else { 0 };
@@ -287,13 +319,15 @@ pub fn surface_of(
     };
     let (surface, cut) = match (how, side) {
         (Shown::Clear, _) => {
-            made.insert((mi, how.key(), both, blends), (None, list, way));
+            made.insert((mi, how.key(), both, blends, alpha), (None, list, way));
             return Ok((None, list, way));
         }
         (Shown::Picture(_), Some(side)) if ac2.picture(list, side).is_some() => {
-            let cut = taken_at(&levels, CLEAR_SIZE)
-                .and_then(|s| ac2.picture(list, s))
-                .is_some_and(|p| p.clear_share() >= CLEAR_SHARE);
+            // A picture whose alpha AC2 does not draw with is drawn whole, however clear.
+            let cut = alpha
+                && taken_at(&levels, CLEAR_SIZE)
+                    .and_then(|s| ac2.picture(list, s))
+                    .is_some_and(|p| p.clear_share() >= CLEAR_SHARE);
             let (tex, _) = pictures.texture(ac2, list, side, MODEL_IMAGE_CATEGORY, ids, out)?;
             // A mostly clear picture AC2 blends is blended here too: cut out at AC1's alpha
             // reference, its partly clear texels (a sail's canvas) would be thrown away.
@@ -323,13 +357,17 @@ pub fn surface_of(
     };
     let id = ids.next_for(
         0x08,
-        &format!("surface {mi:08X} {:?} {both} {blends}", how.key()),
+        &format!(
+            "surface {mi:08X} {:?} {both} {blends}{}",
+            how.key(),
+            if alpha { "" } else { " vertex alpha" }
+        ),
     );
     out.add(id, surface.encode());
     // A cut-out picture is drawn from each side, as is a material AC2 draws without culling.
     let sides = cut || both;
     made.insert(
-        (mi, how.key(), both, blends),
+        (mi, how.key(), both, blends, alpha),
         (Some((id, sides)), list, way),
     );
     Ok((Some((id, sides)), list, way))
@@ -449,6 +487,31 @@ mod tests {
         let mut opaque = template();
         opaque.layers[0].source_blend = 2;
         assert!(!blends_untested(&opaque, &[]));
+    }
+
+    #[test]
+    fn a_materials_alpha_is_its_pictures_only_where_its_first_stage_reads_the_texture() {
+        let with = |op: u32, arg1: u32, arg2: u32| {
+            let mut t = template();
+            let s = &mut t.layers[0].stages[0];
+            (s.alpha_op, s.alpha_arg1, s.alpha_arg2) = (op, arg1, arg2);
+            alpha_from_picture(&t)
+        };
+        // The barrels': the lit color's alpha (the second argument).
+        assert!(!with(OP_SELECT_ARG2, ARG_TEXTURE, 0));
+        assert!(with(OP_SELECT_ARG1, ARG_TEXTURE, 0));
+        assert!(!with(OP_SELECT_ARG1, 0, ARG_TEXTURE));
+        // Replicated or complemented, the texture is still what it reads.
+        assert!(with(OP_SELECT_ARG2, 0, ARG_TEXTURE | 0x20));
+        // A modulation reads it through either argument.
+        assert!(with(4, 0, ARG_TEXTURE));
+        assert!(!with(4, 0, 3));
+        assert!(!with(OP_DISABLE, ARG_TEXTURE, 0));
+        // A stage of no known operation, or none at all, keeps the picture's alpha.
+        assert!(with(0, 0, 0));
+        let mut bare = template();
+        bare.layers[0].stages.clear();
+        assert!(alpha_from_picture(&bare));
     }
 
     #[test]

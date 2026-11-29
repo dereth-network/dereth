@@ -102,6 +102,7 @@ mod dungeon_names;
 mod effects;
 mod frills;
 mod ground;
+mod grounded;
 mod grown;
 pub use grown::Frills;
 mod iteration;
@@ -1126,11 +1127,23 @@ pub fn build(args: &Args) -> Result<u32, String> {
     )?;
     lap("placed");
     // The converted ground under every placed static pinned to AC2's, then each stood on it.
-    let (pinned, pinned_past_cap) = w.pin_to(&g, &pinned::under(&statics.footprints));
+    let pin_at = pinned::under(&statics.footprints);
+    let pin_weights = pinned::weights(&pin_at, &statics.grounded_footprints);
+    let (pinned, pinned_past_cap) = w.pin_to(&g, &pin_at, &pin_weights);
+    // The statics standing on AC2's ground whose ground the fit still left off AC2's, pinned again
+    // by their own footprints alone.
+    let again = pinned::still_off(&statics.grounded_footprints, &|x, y| {
+        let u = under_of(&g, &w)(x, y)?;
+        (!u.2).then(|| w.height_at(x, y, true) - crate::ac2_world::dense::target_at(&g, x, y))
+    });
+    let again_at = pinned::under(&again);
+    let (pinned_again, _) = w.pin_to(&g, &again_at, &vec![pinned::GROUNDED; again_at.len()]);
     lap("pinned");
     let pinned_line = format!(
-        "the ground under the placed statics pinned to AC2's: {pinned} vertices moved, {pinned_past_cap} left past the {} m cap",
-        pinned::CAP
+        "the ground under the placed statics pinned to AC2's: {pinned} vertices moved, {pinned_past_cap} left past the {} m cap ({} m under statics standing on the ground); {} statics standing on the ground pinned again by their own footprints, {pinned_again} vertices moved",
+        pinned::CAP,
+        pinned::SHOWN_CAP,
+        again.len(),
     );
     eprintln!("{pinned_line}");
     statics::stand(&mut statics, standing, &under_of(&g, &w));
@@ -1359,6 +1372,11 @@ pub fn build(args: &Args) -> Result<u32, String> {
         crate::ac2_world::buried::CAP,
     );
     eprintln!("{buried_line}");
+    let grounded_line = format!(
+        "statics standing on AC2's ground, set on their feet: {} placements, {} of them lower than their origin or buried points alone stood them; {} placements set into the ground lowered to settle them where the converted ground sags",
+        statics.grounded, statics.grounded_lower, statics.settled,
+    );
+    eprintln!("{grounded_line}");
     let joined_line = format!(
         "statics standing against each other, moved as one: {} groups of {} placements (statics-joined.tsv); {} placements of {} objects wider than {} m join none",
         statics.groups,
@@ -2892,6 +2910,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let _ = writeln!(stats, "{dungeons_line}");
     let _ = writeln!(stats, "{pinned_line}");
     let _ = writeln!(stats, "{buried_line}");
+    let _ = writeln!(stats, "{grounded_line}");
     let _ = writeln!(stats, "{joined_line}");
     let _ = writeln!(stats, "{}", climb.line);
     let _ = writeln!(stats, "{sills_line}");
@@ -3797,7 +3816,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// Windows (x86_64).
     const PINNED: (u32, &str) = (
         1,
-        "cee8abde27051c1a7f93adbccf97454fc2860bcf8bcc336defee9f789f56093a",
+        "67088ca3fa4f956361cb9556c1d3363e51b28bd997bb308d1588d2088835f6f7",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and
@@ -3919,7 +3938,8 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
             w.height_at(origin.0, origin.1, true) - dense::target_at(&g, origin.0, origin.1)
         };
         let before = off(&w);
-        let (moved, past_cap) = w.pin_to(&g, &pinned::under(&[footprint]));
+        let at = pinned::under(&[footprint]);
+        let (moved, past_cap) = w.pin_to(&g, &at, &vec![1.0; at.len()]);
         let after = off(&w);
         assert!(
             moved > 0 && past_cap == 0,

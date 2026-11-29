@@ -396,15 +396,17 @@ impl DenseWorld {
     /// Pin the land under the points `at` (world meters) to AC2's ground there
     /// ([`crate::ac2_world::pinned`]): the corners of the squares they lie on, but for squares
     /// with a water corner or off AC2's land, fitted to AC2's ground at the points, each rounded
-    /// into the table, and the cuts of the squares they touch chosen again. Returns how many
+    /// into the table, and the cuts of the squares they touch chosen again; each point counts by
+    /// its weight in `weights` ([`crate::ac2_world::pinned::weights`]), and a corner under a
+    /// heavier one moves as far as [`crate::ac2_world::pinned::SHOWN_CAP`]. Returns how many
     /// vertices moved, and how many the fit would have moved past its cap (left as they are).
-    pub fn pin_to(&mut self, g: &Ac2Ground, at: &[(f64, f64)]) -> (usize, usize) {
+    pub fn pin_to(&mut self, g: &Ac2Ground, at: &[(f64, f64)], weights: &[f64]) -> (usize, usize) {
         use crate::ac2_world::pinned::{self, Sample};
         let side = self.grid.side();
         let n = side - 1;
         let step = self.grid.spacing();
         let mut samples = Vec::with_capacity(at.len());
-        for &(x, y) in at {
+        for (&(x, y), &weight) in at.iter().zip(weights) {
             if x < 0.0 || y < 0.0 || g.ground(x, y).is_none() {
                 continue;
             }
@@ -427,19 +429,53 @@ impl DenseWorld {
                 fu: u - i as f64,
                 fv: v - j as f64,
                 target: target_at(g, x, y),
+                weight,
             });
         }
-        let fitted = pinned::fit(
-            side,
-            &|i, j| self.cut[i * n + j],
-            &|k| self.meters(k),
-            &samples,
-        );
+        // The corners of the squares under a static standing on the ground.
+        let shown: std::collections::BTreeSet<usize> = samples
+            .iter()
+            .filter(|s| s.weight > 1.0)
+            .flat_map(|s| {
+                let (i, j) = s.square;
+                [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].map(|(a, b)| a * side + b)
+            })
+            .collect();
+        let cap = |k: usize| {
+            if shown.contains(&k) {
+                pinned::SHOWN_CAP
+            } else {
+                pinned::CAP
+            }
+        };
+        // A corner the fit would move past its cap stays where it is, and the others are fitted
+        // again round it: fitted as though it moved, they would lean to make up for it.
+        let mut kept = std::collections::BTreeSet::new();
+        let mut round = 0;
+        let fitted = loop {
+            round += 1;
+            let fitted = pinned::fit(
+                side,
+                &|i, j| self.cut[i * n + j],
+                &|k| self.meters(k),
+                &|k| kept.contains(&k),
+                &samples,
+            );
+            let past: Vec<usize> = fitted
+                .iter()
+                .filter(|&(&k, &h)| !kept.contains(&k) && (h - self.meters(k)).abs() > cap(k))
+                .map(|(&k, _)| k)
+                .collect();
+            if past.is_empty() || round > pinned::REFITS {
+                break fitted;
+            }
+            kept.extend(past);
+        };
         let (mut moved, mut past_cap) = (0, 0);
         let mut squares = std::collections::BTreeSet::new();
         for (k, h) in fitted {
             let old = self.meters(k);
-            if (h - old).abs() > pinned::CAP {
+            if kept.contains(&k) || (h - old).abs() > cap(k) {
                 past_cap += 1;
                 continue;
             }

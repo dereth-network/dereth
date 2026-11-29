@@ -10,8 +10,9 @@
 //! **What moves** ([`stance`]): AC2 draws a mesh weighted to bones as stored when nothing plays it,
 //! and so it is made. An object whose look has a behavior table plays through a body, posed as AC2
 //! poses it: a tree or plant (the swaying table) is made at rest, every bone at its default pose,
-//! as AC1's own trees stand still; any other's idle is sampled 30 times a second, and when nothing
-//! in it moves it is made in the pose it holds. One that moves is made an AC1 setup whose default
+//! as AC1's own trees stand still, but for a swaying thing that hangs (a torch's tassel, modeled
+//! straight out), made as its idle first holds it ([`hangs`]); any other's idle is sampled 30
+//! times a second, and when nothing in it moves it is made in the pose it holds. One that moves is made an AC1 setup whose default
 //! animation is that idle, cut where it comes back to its start ([`make_mover`]): a part for each mesh carried whole
 //! by a bone, and for each bone of a mesh wholly weighted to single bones; a part that moves has no
 //! collision. One whose meshes bend as it moves (a flag, a curtain, a creature) is left out.
@@ -44,7 +45,9 @@
 //! ([`crate::ac2_world::buried`]), or at its origin when it is set into none, so it stands on the ground
 //! it stood on. Statics that stand against each other (a bridge's spans, its pillar and the walls
 //! they reach) move by one amount, taken over all of them ([`crate::ac2_world::joined`]), so they
-//! stay together as AC2 has them.
+//! stay together as AC2 has them. A static standing on AC2's ground (a table, a barrel, a tent) is
+//! set down on its own feet instead, so none of them stands off the converted ground
+//! ([`crate::ac2_world::grounded`]).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -70,6 +73,7 @@ use dereth_primitives::{DataId, EraId, Frame, Quat, Vec3};
 
 use crate::ac2_world::buried::{self, Cover, Point};
 use crate::ac2_world::effects;
+use crate::ac2_world::grounded;
 use crate::ac2_world::joined::{self, Member};
 
 use crate::ac2_world::art::{Ids, Pictures, Records};
@@ -99,6 +103,8 @@ pub struct Statics {
     pub left_out: BTreeMap<&'static str, usize>,
     /// Each placed static's box on the ground, world meters: west, south, east, north.
     pub footprints: Vec<(f64, f64, f64, f64)>,
+    /// The footprints of the statics standing on AC2's ground ([`grounded`]).
+    pub grounded_footprints: Vec<(f64, f64, f64, f64)>,
     /// Each placed static's points to cover, and what of it shows on wet squares or past the cap.
     pub covers: Vec<Cover>,
     /// A line per placed static left showing more than the tolerance (past the cap, or on a
@@ -108,6 +114,12 @@ pub struct Statics {
     /// how many stand more than half a meter from where their origin alone put them.
     pub set_in: usize,
     pub moved: usize,
+    /// Placements standing on AC2's ground ([`grounded`]), and of those, how many stand lower
+    /// than their own ground alone would have stood them.
+    pub grounded: usize,
+    pub grounded_lower: usize,
+    /// Placements lowered to settle them where the converted ground sags ([`buried::settle`]).
+    pub settled: usize,
     /// The groups of placements that stand against each other and move as one
     /// ([`crate::ac2_world::joined`]): how many, and how many placements are in them; and a line
     /// per group, the ones whose pieces would have moved apart most first.
@@ -236,6 +248,9 @@ struct Pending {
     buried_at: Vec<(f64, f64)>,
     /// The converted ground less AC2's at its origin, and whether that square has a water corner.
     at_origin: Option<(f64, bool)>,
+    /// Its feet and where each lies in AC2's world (x, y), when it stands on AC2's ground
+    /// ([`grounded`]).
+    feet: Option<Vec<(Point, (f64, f64))>>,
     /// Its box in AC2's world, and its scale and turn there (none for an effect alone).
     piece: joined::Piece,
     shape: Option<(auberean_primitives::Vec3, auberean_primitives::Quat)>,
@@ -601,6 +616,9 @@ fn milli(s: auberean_primitives::Vec3) -> [i32; 3] {
     [m(s.x), m(s.y), m(s.z)]
 }
 
+/// A placed static's point, the converted square it lies on, and where it lies in AC2's world.
+type OnGround = (Point, (usize, usize), (f64, f64));
+
 /// The ground under a world point, as [`place_statics`] asks for it: AC2's (AC2 meters), the
 /// converted world's (its meters, rounded heights), whether the converted square under it has a
 /// water corner, and that square (the index of its south-west corner).
@@ -629,10 +647,14 @@ pub fn place_statics(
         models: 0,
         left_out: BTreeMap::new(),
         footprints: Vec::new(),
+        grounded_footprints: Vec::new(),
         covers: Vec::new(),
         showing_tsv: String::from("ac2_object\tx\ty\tac1_block\tshows_past_cap\tshows_on_water\n"),
         set_in: 0,
         moved: 0,
+        grounded: 0,
+        grounded_lower: 0,
+        settled: 0,
         groups: 0,
         grouped: 0,
         too_wide: BTreeMap::new(),
@@ -745,6 +767,7 @@ pub fn place_statics(
                             buried: Vec::new(),
                             buried_at: Vec::new(),
                             at_origin: under(wx, wy).map(|u| (u.1 - u.0, u.2)),
+                            feet: None,
                             piece: joined::Piece {
                                 lo: [wx, wy, oz],
                                 hi: [wx, wy, oz],
@@ -815,7 +838,8 @@ pub fn place_statics(
                 let oz = f64::from(o.z);
                 let mut lo = [wx, wy, oz];
                 let mut hi = lo;
-                let (buried_points, buried_at): (Vec<_>, Vec<_>) = model
+                // Each point with the converted square it lies on and where it lies (x, y).
+                let points: Vec<OnGround> = model
                     .verts
                     .iter()
                     .filter_map(|v| {
@@ -837,9 +861,26 @@ pub fn place_statics(
                             converted,
                             wet,
                         };
-                        p.buried().then_some(((p, square), (x, y)))
+                        Some((p, square, (x, y)))
                     })
+                    .collect();
+                let (buried_points, buried_at): (Vec<_>, Vec<_>) = points
+                    .iter()
+                    .filter(|(p, ..)| p.buried())
+                    .map(|&(p, square, at)| ((p, square), at))
                     .unzip();
+                // A static sitting on AC2's ground stands on its feet ([`grounded`]).
+                let bare: Vec<Point> = points.iter().map(|(p, ..)| *p).collect();
+                let feet = grounded::sits(&bare, (hi[0] - lo[0]).max(hi[1] - lo[1]))
+                    .filter(|_| !shells.contains(&(bx, by, index)))
+                    .map(|l| {
+                        points
+                            .iter()
+                            .filter(|(p, ..)| grounded::is_foot(p, l))
+                            .map(|&(p, _, at)| (p, at))
+                            .collect::<Vec<_>>()
+                    });
+                let stands = feet.is_some();
                 let at_origin = under(wx, wy).map(|u| (u.1 - u.0, u.2));
                 // Its height waits on what it stands with.
                 #[allow(clippy::cast_possible_truncation)]
@@ -888,6 +929,7 @@ pub fn place_statics(
                     buried: buried_points,
                     buried_at,
                     at_origin,
+                    feet,
                     piece: joined::Piece {
                         lo,
                         hi,
@@ -931,12 +973,16 @@ pub fn place_statics(
                     }
                     st.by_block.entry(block).or_default().push(entry);
                 }
-                st.footprints.push((
+                let on_ground = (
                     wx + footprint.0,
                     wy + footprint.1,
                     wx + footprint.2,
                     wy + footprint.3,
-                ));
+                );
+                st.footprints.push(on_ground);
+                if stands {
+                    st.grounded_footprints.push(on_ground);
+                }
                 m.1 += 1;
                 st.placed += 1;
             }
@@ -1078,6 +1124,11 @@ pub fn stand(st: &mut Statics, mut standing: Standing, under: &dyn Fn(f64, f64) 
         if p.at_origin.is_some() {
             p.at_origin = under(p.at.0, p.at.1).map(|u| (u.1 - u.0, u.2));
         }
+        for (point, (x, y)) in p.feet.iter_mut().flatten() {
+            if let Some(u) = under(*x, *y) {
+                point.converted = u.1;
+            }
+        }
     }
     stand_together(st, &standing.pending, &standing.models);
 }
@@ -1179,9 +1230,29 @@ fn stand_together(
         let refs: Vec<&Member> = of.iter().collect();
         let shift = joined::shift(&refs);
         let set_in = list.iter().any(|&i| !pending[i].buried.is_empty());
-        for &i in list {
+        let mut shifts = group_shifts(pending, list, shift);
+        // What of the group is placed by where it is set into the ground settles, together, where
+        // the converted ground sags under it ([`buried::settle`]).
+        let set: Vec<usize> = (0..list.len())
+            .filter(|&k| pending[list[k]].feet.is_none() && pending[list[k]].shape.is_some())
+            .collect();
+        let points: Vec<(Point, f64)> = set
+            .iter()
+            .filter_map(|&k| Some((&pending[list[k]], shifts[k]?)))
+            .flat_map(|(p, s)| p.buried.iter().map(move |b| (b.0, s)))
+            .collect();
+        let down = buried::settle(&points);
+        if down > 0.0 {
+            for &k in &set {
+                if let Some(s) = shifts[k].as_mut() {
+                    *s -= down;
+                    st.settled += 1;
+                }
+            }
+        }
+        for (&i, s) in list.iter().zip(&shifts) {
             let p = &pending[i];
-            z[i] = shift.map_or_else(|| crate::ac2_world::table::lower(p.oz), |s| p.oz + s);
+            z[i] = s.map_or_else(|| crate::ac2_world::table::lower(p.oz), |s| p.oz + s);
         }
         if list.len() > 1 {
             st.groups += 1;
@@ -1229,10 +1300,15 @@ fn stand_together(
                 ),
             ));
         }
-        for &i in list {
+        for (&i, &shift) in list.iter().zip(&shifts) {
             let p = &pending[i];
             if p.shape.is_none() {
                 continue;
+            }
+            if p.feet.is_some() {
+                st.grounded += 1;
+                st.grounded_lower +=
+                    usize::from(shift.is_some_and(|s| p.own() - (p.oz + s) > 0.05));
             }
             if set_in {
                 st.set_in += 1;
@@ -1279,6 +1355,58 @@ fn stand_together(
     for (_, _, l) in lines {
         st.joined_tsv.push_str(&l);
     }
+}
+
+/// How far each of a group's pieces (`list`, of `pending`) moves from its AC2 height, the group
+/// moving by `shift` ([`joined::shift`]; `None`: lowered as the sea is). A piece standing on AC2's
+/// ground stands on its own feet ([`grounded`]); with any in the group, the others move with the
+/// pieces in it set into the ground when there are any, else with the nearest piece standing on
+/// the ground.
+fn group_shifts(pending: &[Pending], list: &[usize], shift: Option<f64>) -> Vec<Option<f64>> {
+    let own = |p: &Pending| {
+        let feet: Vec<Point> = p.feet.iter().flatten().map(|f| f.0).collect();
+        grounded::shift(&feet, p.own() - p.oz)
+    };
+    let on_ground: Vec<(usize, Option<f64>)> = list
+        .iter()
+        .filter(|&&i| pending[i].feet.is_some())
+        .map(|&i| (i, own(&pending[i])))
+        .collect();
+    if on_ground.is_empty() {
+        return vec![shift; list.len()];
+    }
+    let rest: Vec<usize> = list
+        .iter()
+        .copied()
+        .filter(|&i| pending[i].feet.is_none())
+        .collect();
+    let set_in = if rest.iter().any(|&i| !pending[i].buried.is_empty()) {
+        let of: Vec<Member> = rest.iter().map(|&i| pending[i].member()).collect();
+        Some(joined::shift(&of.iter().collect::<Vec<_>>()))
+    } else {
+        None
+    };
+    list.iter()
+        .map(|&i| {
+            if let Some(&(_, s)) = on_ground.iter().find(|g| g.0 == i) {
+                return s;
+            }
+            if let Some(s) = set_in {
+                return s;
+            }
+            let p = &pending[i];
+            let d = |j: usize| {
+                dereth_primitives::num::math::hypot(
+                    pending[j].at.0 - p.at.0,
+                    pending[j].at.1 - p.at.1,
+                )
+            };
+            on_ground
+                .iter()
+                .min_by(|a, b| d(a.0).total_cmp(&d(b.0)).then(a.0.cmp(&b.0)))
+                .and_then(|g| g.1)
+        })
+        .collect()
 }
 
 /// A model's box on the ground about its origin, at `scale` and turned by `rotation`: west, south,
@@ -1496,6 +1624,12 @@ pub const MADE_STORED: &str = "still: weighted, drawn as stored";
 pub const MADE_HELD: &str = "still: its idle moves nothing";
 /// A tree or plant that sways in AC2, standing at rest, as AC1's own trees do.
 pub const MADE_AT_REST: &str = "still: a tree or plant at rest";
+/// A swaying thing that hangs (a torch's tassel), made as its idle first holds it ([`hangs`]).
+pub const MADE_HUNG: &str = "still: hanging as its idle holds it";
+/// A swaying thing hangs when its idle turns a bone more than this from its default pose,
+/// degrees: a tree's sway turns its bones no more than about 25 degrees, a tassel modeled
+/// straight out drops through 90.
+const HANGS: f32 = 45.0;
 /// Rigid parts its idle moves, each an AC1 part playing the idle as the setup's animation.
 pub const MADE_MOVING: &str = "moving: rigid parts, its idle as an animation";
 
@@ -1641,6 +1775,54 @@ fn rest_poses(body: &Body) -> Vec<PartPose> {
     out
 }
 
+/// Whether a swaying body hangs: its idle's first poses (`idle`) leave its groups and its root
+/// bones where they stand at rest (`rest`), and turn some bone more than [`HANGS`] from its default
+/// pose. A tassel modeled straight out from a torch's head is such a body; it hangs from its
+/// head in the idle, and at rest would stand out sideways. A tree's sway turns its bones a little
+/// about their rest; a thing AC2 carries about (a bird, a butterfly) moves its root.
+fn hangs(body: &Body, rest: &[PartPose], idle: &[PartPose]) -> bool {
+    let same = |a: &Mat4, b: &Mat4| Carry::Whole(*a).differs(&Carry::Whole(*b)) <= SAME;
+    let mut turned = false;
+    for ((part, r), i) in body.parts.iter().zip(rest).zip(idle) {
+        if !same(&r.world, &i.world) {
+            return false;
+        }
+        let parents = part.skeleton.as_ref().map(|s| s.parents.as_slice());
+        for (b, (rb, ib)) in r.bones.iter().zip(&i.bones).enumerate() {
+            let root = parents.is_none_or(|p| p.get(b).copied().flatten().is_none());
+            if root && !same(rb, ib) {
+                return false;
+            }
+            turned |= turn_between(rb, ib) > HANGS;
+        }
+    }
+    turned
+}
+
+/// The angle between the turns two transforms make, degrees.
+fn turn_between(a: &Mat4, b: &Mat4) -> f32 {
+    let axes = [
+        auberean_primitives::Vec3::new(1.0, 0.0, 0.0),
+        auberean_primitives::Vec3::new(0.0, 1.0, 0.0),
+        auberean_primitives::Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let unit = |v: auberean_primitives::Vec3| {
+        let n = (v.x * v.x + v.y * v.y + v.z * v.z)
+            .sqrt()
+            .max(f32::MIN_POSITIVE);
+        auberean_primitives::Vec3::new(v.x / n, v.y / n, v.z / n)
+    };
+    // The trace of one turn undone by the other: 1 + 2 cos(angle).
+    let trace: f32 = axes
+        .iter()
+        .map(|&e| {
+            let (p, q) = (unit(a.direction(e)), unit(b.direction(e)));
+            p.x * q.x + p.y * q.y + p.z * q.z
+        })
+        .sum();
+    dereth_primitives::num::math::acosf(((trace - 1.0) / 2.0).clamp(-1.0, 1.0)).to_degrees()
+}
+
 /// Each part's carry in a body's poses, as AC2 poses a placed object's draws: a weighted mesh
 /// skinned by its group's palette, any other carried by the bone of its place in its group's
 /// setup; then the group's frame and the object's own. A part the body has no group for stands
@@ -1731,9 +1913,14 @@ fn stance(wr: &WorldRecords, parts: &[Part], meshes: &[Option<Mesh>]) -> Stance 
     };
     let sways = auberean_world::look::Look::of_record(&records, played.look)
         .is_ok_and(|l| l.behavior_table.0 == SWAYING);
-    let first = carries_in(parts, &weighted, &body, &body.pose(&records));
+    let idle = body.pose(&records);
+    let first = carries_in(parts, &weighted, &body, &idle);
     if sways {
-        let rest = carries_in(parts, &weighted, &body, &rest_poses(&body));
+        let at_rest = rest_poses(&body);
+        if hangs(&body, &at_rest, &idle) {
+            return Stance::Still(first, MADE_HUNG, 0.0);
+        }
+        let rest = carries_in(parts, &weighted, &body, &at_rest);
         let off = distance(&rest, &first);
         return Stance::Still(rest, MADE_AT_REST, off);
     }
@@ -3079,6 +3266,29 @@ mod tests {
     )]
     fn an_objects_collision_takes_its_looks_scale_a_negative_axis_turning_it_over() {
         assert_within_a_meter(drawn_and_collided(0x4700_3C42));
+    }
+
+    /// The torch AC2 places about its camps: a pole with a tassel modeled straight out from its
+    /// head, a meter long, which AC2's swaying idle hangs. It is made hanging, as the idle first
+    /// holds it, the tassel reaching under half a meter out; a tree that sways is still made at
+    /// rest.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_torchs_tassel_hangs_as_its_idle_holds_it_and_a_tree_stands_at_rest() {
+        let (mut ids, mut out) = (Ids::default(), Records::default());
+        let torch = made(0x1F00_0069, &mut ids, &mut out);
+        assert_eq!(torch.made, MADE_HUNG);
+        assert!(
+            torch.lo.x > -0.6,
+            "the tassel reaches {} m out",
+            -torch.lo.x
+        );
+        assert!(torch.lo.z < -2.8, "the pole stands whole");
+        let tree = made(0x4700_0002, &mut ids, &mut out);
+        assert_eq!(tree.made, MADE_AT_REST);
     }
 
     /// The made model of AC2 object `object`.

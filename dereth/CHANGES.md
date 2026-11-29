@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - New Dereth: joining a server on the land you built skips downloading it.
 - New Dereth: roads follow AC2's straighter, without the extra kinks.
+- New Dereth: small objects sit on the ground, barrels are solid, and torch tassels hang.
 - Horizon: the date and time now show as soon as you enter the world.
 - Plugins: nav.follow stops behind a leader that stops.
 - The client now says so when the graphics card stops responding, instead of vanishing.
