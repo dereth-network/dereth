@@ -11,6 +11,8 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.2.10 (2026-11-29)
 - Paint what grows, point by point, on a world with a scenery layer.
 - A published world's character creation lists its own starting areas.
 - New Dereth publishes over a land built by any Dereth of the world's format.
