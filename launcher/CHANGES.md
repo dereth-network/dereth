@@ -9,6 +9,8 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+
+## 0.5.12 (2026-11-29)
 - New Dereth is now offered.
 - Hosted New Dereth worlds take new world releases by themselves, with undo.
 - Launch, Infiltration and end of retail worlds follow the AC1 world's releases; older worlds can move.
