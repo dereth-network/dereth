@@ -34,10 +34,14 @@ pub struct UiReleaseReport {
     pub unknown: u32,
 }
 
-/// A device error as the application reports it: the device's own message, unchanged.
+/// A device error as the application reports it: the device's own message, unchanged, and a
+/// lost device as a lost device, with what the device said of why.
 #[must_use]
 pub fn present_error(e: dereth_render::RenderError) -> PresentError {
-    PresentError(e.to_string())
+    match e {
+        dereth_render::RenderError::DeviceLost { reason } => PresentError::device_lost(reason),
+        e => PresentError::new(e.to_string()),
+    }
 }
 
 /// What the modern UI adds to the device: its draw list, its textures, the movie frame, the
@@ -227,8 +231,20 @@ mod tests {
             let e = present_error(device);
             assert_eq!(e.to_string(), text);
             assert_eq!(format!("{e}"), text);
-            assert_eq!(e, PresentError(text));
+            assert_eq!(e, PresentError::new(text));
+            assert!(!e.device_lost);
         }
+    }
+
+    /// A lost device stays a lost device on the way out of a presentation, with the device's
+    /// reason as its message.
+    #[test]
+    fn a_lost_device_stays_a_lost_device_on_the_way_out() {
+        let e = present_error(RenderError::DeviceLost {
+            reason: "Present: DXGI_ERROR_DEVICE_HUNG".into(),
+        });
+        assert!(e.device_lost);
+        assert_eq!(e.to_string(), "Present: DXGI_ERROR_DEVICE_HUNG");
     }
 
     /// A device error converts on the way out of a presentation method, and the result is an

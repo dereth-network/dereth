@@ -22,9 +22,11 @@
 //! answer `localtime` gives, arrived at without an `unsafe` block and without adding a
 //! dependency the lockfile does not already carry.
 //!
-//! The offset is computed **per instant** rather than cached, because it is not a constant: a
-//! house bought in January and one bought in July are an hour apart in the same zone, and
-//! `localtime` would give each its own.
+//! The offset is computed **per instant**, because it is not a constant: a house bought in January
+//! and one bought in July are an hour apart in the same zone, and `localtime` would give each its
+//! own. The runtime asks once for each UTC quarter hour and keeps the answer for every other
+//! instant of it (`dereth_client_runtime::platform::clock::OffsetCache`), which is exact because
+//! every zone changes its offset on a quarter hour.
 //!
 //! A fixed offset of zero is wrong: every date would render in UTC, which shows up as an
 //! hours-long shift on a house-purchase timestamp.

@@ -266,8 +266,13 @@ fn run_with(
         app.run()
     };
     app.log_run_report(frames, cfg_connect, want_ui);
+    // A run that ended on a lost graphics device has told the player; it exits with the reason,
+    // so the crash report keeps it.
+    let lost = app
+        .device_lost()
+        .map(dereth_client_runtime::device_lost::exit_message);
 
-    if let Some(path) = capture.filter(|_| !captured) {
+    if let Some(path) = capture.filter(|_| !captured && lost.is_none()) {
         if !headless {
             tracing::warn!("--capture reads the offscreen target and needs --headless");
         }
@@ -284,7 +289,7 @@ fn run_with(
     for (step, outcome) in &log.0 {
         tracing::debug!("cleanup {step:?}: {outcome:?}");
     }
-    Ok(())
+    lost.map_or(Ok(()), Err)
 }
 
 #[cfg(not(gpu))]

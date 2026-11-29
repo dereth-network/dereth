@@ -568,6 +568,21 @@ impl Device {
     pub fn timings(&mut self) -> Vec<Timing> {
         on!(&mut self.b, d => d.timings())
     }
+
+    /// The spans the last finished recording's marks measured and the owner's frame they
+    /// measured (`None` for a recording of the layer's own), once each: `None` until a newer
+    /// recording's marks have been read.
+    pub fn new_timings(&mut self) -> Option<crate::FrameTimings> {
+        on!(&mut self.b, d => d.new_timings())
+    }
+
+    /// What the last finished frame asked of the device: everything recorded after the frame
+    /// before it, up to and with this frame's recording. A frame is the owner's lent recording, or
+    /// a recording of the layer's own that draws.
+    #[must_use]
+    pub fn frame_work(&self) -> crate::Work {
+        on!(&self.b, d => d.frame_work())
+    }
 }
 
 /// One recording: a command buffer or list of the device's own, or one an adopted device's owner
@@ -763,7 +778,14 @@ impl Recorder<'_> {
         pass: &RasterPass<'_>,
         draw: impl FnOnce(&mut Draw<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        rec!(&mut self.b, r => r.raster(pass, draw))
+        let mut work = crate::Work::default();
+        let done = rec!(&mut self.b, r => r.raster(pass, |d: &mut Draw<'_>| {
+            let done = draw(d);
+            work.add(d.work);
+            done
+        }));
+        rec!(&mut self.b, r => r.device().work.add(work));
+        done
     }
 
     /// Record a compute pass: its barriers, then `dispatch` inside.
@@ -775,7 +797,14 @@ impl Recorder<'_> {
         touches: &[Touch],
         dispatch: impl FnOnce(&mut Draw<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        rec!(&mut self.b, r => r.compute(touches, dispatch))
+        let mut work = crate::Work::default();
+        let done = rec!(&mut self.b, r => r.compute(touches, |d: &mut Draw<'_>| {
+            let done = dispatch(d);
+            work.add(d.work);
+            done
+        }));
+        rec!(&mut self.b, r => r.device().work.add(work));
+        done
     }
 
     /// Fill `size` bytes of `b` from `offset` with copies of `value`.
@@ -873,6 +902,8 @@ impl Recorder<'_> {
 #[derive(Debug)]
 pub struct Draw<'r> {
     pub(crate) b: DrawB<'r>,
+    /// What this pass has asked of the device so far.
+    pub(crate) work: crate::Work,
 }
 
 #[derive(Debug)]
@@ -989,6 +1020,7 @@ impl Draw<'_> {
 
     /// Draw `vertices` vertices, `instances` times; `first_instance` is the draw's item.
     pub fn draw(&mut self, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) {
+        self.work.draws += 1;
         draw!(&mut self.b, d => d.draw(vertices, instances, first_vertex, first_instance));
     }
 
@@ -1001,6 +1033,7 @@ impl Draw<'_> {
         vertex_offset: i32,
         first_instance: u32,
     ) {
+        self.work.draws += 1;
         draw!(&mut self.b, d => d.draw_indexed(indices, instances, first_index, vertex_offset, first_instance));
     }
 
@@ -1016,6 +1049,7 @@ impl Draw<'_> {
         count: u32,
         stride: u32,
     ) -> Result<(), Error> {
+        self.work.indirect += 1;
         draw!(&mut self.b, d => d.draw_indirect(b, offset, count, stride))
     }
 
@@ -1031,6 +1065,7 @@ impl Draw<'_> {
         count: u32,
         stride: u32,
     ) -> Result<(), Error> {
+        self.work.indirect += 1;
         draw!(&mut self.b, d => d.draw_indexed_indirect(b, offset, count, stride))
     }
 
@@ -1049,6 +1084,7 @@ impl Draw<'_> {
         max: u32,
         stride: u32,
     ) -> Result<(), Error> {
+        self.work.indirect += 1;
         draw!(&mut self.b, d => d.draw_indexed_indirect_count(b, offset, count_buffer, count_offset, max, stride))
     }
 
@@ -1066,11 +1102,13 @@ impl Draw<'_> {
         max: u32,
         stride: u32,
     ) -> Result<(), Error> {
+        self.work.indirect += 1;
         draw!(&mut self.b, d => d.draw_indirect_count(b, offset, count_buffer, count_offset, max, stride))
     }
 
     /// Run `x * y * z` workgroups of the bound compute pipeline.
     pub fn dispatch(&mut self, x: u32, y: u32, z: u32) {
+        self.work.dispatches += 1;
         draw!(&mut self.b, d => d.dispatch(x, y, z));
     }
 }

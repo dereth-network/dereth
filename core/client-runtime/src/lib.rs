@@ -46,6 +46,8 @@ pub mod net;
 
 /// What the player is shown when the first connection fails, and the exit that follows it.
 pub mod connect_failure;
+/// What the player is told when the graphics device is lost.
+pub mod device_lost;
 
 /// The device-free half of the client's platform seam: the window, the clock, the text
 /// conversion, the error box, the audio endpoint and the other host answers.

@@ -69,8 +69,40 @@ pub const BACK_BUFFER_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 /// **D24S8 → D32 → D24X8 → D24X4S4**.
 pub const DEPTH_FORMAT: DXGI_FORMAT = DXGI_FORMAT_D24_UNORM_S8_UINT;
 
+/// A failed call as the renderer's error: a lost device when the answer is one that means the
+/// device is gone ([`crate::device::lost::dxgi_loss_name`]), a device error otherwise.
 fn hr<T>(what: &'static str, r: windows::core::Result<T>) -> Result<T, RenderError> {
-    r.map_err(|e| RenderError::Device(format!("{what}: {e}")))
+    r.map_err(|e| {
+        crate::device::lost::dxgi_lost(what, e.code().0)
+            .unwrap_or_else(|| RenderError::Device(format!("{what}: {e}")))
+    })
+}
+
+/// Ask Direct3D 12 to keep its record of the last commands each list ran and of the address
+/// behind a page fault, so a lost device can say where it stopped. It has to be asked before the
+/// device is made; a system that can't keep the record makes the device without it.
+fn keep_command_record() {
+    let mut settings: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
+    // SAFETY: D3D12GetDebugInterface writes an optional out-parameter and is safe to call before
+    // any device exists; the settings are plain switches read when the next device is made.
+    unsafe {
+        if D3D12GetDebugInterface(&mut settings).is_ok() {
+            if let Some(s) = &settings {
+                s.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                s.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            }
+        }
+    }
+}
+
+/// The driver's line for `adapter`: its user-mode driver version and the card's vendor and device
+/// ids. A driver that won't say its version is named by the ids alone.
+fn adapter_driver_line(adapter: &IDXGIAdapter1, desc: &DXGI_ADAPTER_DESC1) -> String {
+    // SAFETY: a pure query on a live adapter; the interface id outlives the call.
+    let version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
+        .map(|v| crate::device::driver::windows_driver_version(v as u64))
+        .unwrap_or_else(|_| "driver version unknown".to_owned());
+    crate::device::driver::driver_line(&version, desc.VendorId, desc.DeviceId)
 }
 
 /// The `HWND` `CreateSwapChainForHwnd` is typed against, out of the backend-neutral handle the
@@ -242,6 +274,8 @@ pub struct Gpu {
     pub adapter_kind: AdapterKind,
     /// The adapter's name, for the startup line.
     pub adapter_name: String,
+    /// The driver's line: its version and the card's ids.
+    adapter_driver: String,
     /// The frame stamp, bumped once per presented frame.
     pub frame_stamp: u64,
     /// The `SyncInterval` handed to the next swap-chain `Present` call.
@@ -318,7 +352,8 @@ impl Gpu {
         let factory: IDXGIFactory4 =
             hr("CreateDXGIFactory2", unsafe { CreateDXGIFactory2(flags) })?;
 
-        let (device, adapter_kind, adapter_name) =
+        keep_command_record();
+        let (device, adapter_kind, adapter_name, adapter_driver) =
             Self::create_device(&factory, cfg.prefers_software() || test_requires_software())?;
 
         let queue_desc = D3D12_COMMAND_QUEUE_DESC {
@@ -473,6 +508,7 @@ impl Gpu {
             config: *cfg,
             adapter_kind,
             adapter_name,
+            adapter_driver,
             frame_stamp: 0,
             present_sync_interval: 0,
             last_present_sync_interval: None,
@@ -492,7 +528,7 @@ impl Gpu {
     fn create_device(
         factory: &IDXGIFactory4,
         force_software: bool,
-    ) -> Result<(ID3D12Device, AdapterKind, String), RenderError> {
+    ) -> Result<(ID3D12Device, AdapterKind, String, String), RenderError> {
         // Rung 0: a hardware adapter, unless the caller demanded WARP.
         if !force_software {
             let mut i = 0u32;
@@ -525,7 +561,12 @@ impl Gpu {
                     }
                 }
                 if let (true, Some(d)) = (made.is_ok(), device) {
-                    return Ok((d, AdapterKind::Hardware, adapter_description(&desc)));
+                    return Ok((
+                        d,
+                        AdapterKind::Hardware,
+                        adapter_description(&desc),
+                        adapter_driver_line(&adapter, &desc),
+                    ));
                 }
             }
         }
@@ -538,10 +579,16 @@ impl Gpu {
         let made = unsafe { D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_11_0, &mut device) };
         hr("D3D12CreateDevice(WARP)", made)?;
         // SAFETY: GetDesc1 fills and returns a plain descriptor struct.
-        let warp_name = unsafe { warp.GetDesc1() }
-            .map_or_else(|_| "WARP".to_string(), |d| adapter_description(&d));
+        let warp_desc = unsafe { warp.GetDesc1() }.ok();
+        let warp_name = warp_desc
+            .as_ref()
+            .map_or_else(|| "WARP".to_string(), adapter_description);
+        let warp_driver = warp_desc
+            .as_ref()
+            .map(|d| adapter_driver_line(&warp, d))
+            .unwrap_or_default();
         device
-            .map(|d| (d, AdapterKind::Software, warp_name))
+            .map(|d| (d, AdapterKind::Software, warp_name, warp_driver))
             .ok_or_else(|| RenderError::Device("no D3D12 device could be created".into()))
     }
 
@@ -1138,10 +1185,10 @@ impl Gpu {
         self.present_sync_interval
     }
 
-    /// The driver, which this device does not ask for: empty.
+    /// The driver's version and the card's vendor and device ids.
     #[must_use]
     pub fn adapter_driver(&self) -> String {
-        String::new()
+        self.adapter_driver.clone()
     }
 
     /// A flip presentation and its sync interval, or `offscreen`.
@@ -1165,8 +1212,79 @@ impl Gpu {
     /// z; colour black, z = 1.0) and open the command list.
     ///
     /// # Errors
-    /// Any failure from the runtime.
+    /// Any failure from the runtime; [`RenderError::DeviceLost`] when the device is gone.
     pub fn begin_frame(&mut self) -> Result<(), RenderError> {
+        let begun = self.begin_frame_on_device();
+        begun.map_err(|e| self.explain_loss(e))
+    }
+
+    /// `e`, a failure on this device, as a lost device with what the device says of why when the
+    /// device has been removed, and unchanged when it has not.
+    fn explain_loss(&self, e: RenderError) -> RenderError {
+        // SAFETY: a pure query on the device, which answers it after a removal too.
+        let removed = unsafe { self.device.GetDeviceRemovedReason() };
+        let Err(code) = removed.map_err(|r| r.code().0) else {
+            return e;
+        };
+        let reason = match &e {
+            RenderError::DeviceLost { reason } => reason.clone(),
+            other => other.to_string(),
+        };
+        let reason =
+            crate::device::lost::with_removal_reason(&reason, code, &self.command_record());
+        tracing::error!(target: "dereth::render", "the graphics device was lost: {reason}");
+        RenderError::DeviceLost { reason }
+    }
+
+    /// What Direct3D 12 kept of the last commands before a removal
+    /// ([`crate::device::lost::breadcrumb_summary`]), or nothing where it kept no record.
+    fn command_record(&self) -> String {
+        let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData>() else {
+            return String::new();
+        };
+        let mut lists = Vec::new();
+        // SAFETY: the record is read only after a removal, while the device that owns it is alive;
+        // every node, name and array it points to is the runtime's and outlives this call, and
+        // each array is read only to the length the node gives.
+        unsafe {
+            if let Ok(out) = dred.GetAutoBreadcrumbsOutput() {
+                let mut node = out.pHeadAutoBreadcrumbNode;
+                while let Some(n) = node.as_ref() {
+                    let count = n.BreadcrumbCount as usize;
+                    let ops = if n.pCommandHistory.is_null() {
+                        Vec::new()
+                    } else {
+                        std::slice::from_raw_parts(n.pCommandHistory, count)
+                            .iter()
+                            .map(|op| op.0)
+                            .collect()
+                    };
+                    let completed = n.pLastBreadcrumbValue.as_ref().copied().unwrap_or(0);
+                    let name = if n.pCommandListDebugNameA.is_null() {
+                        None
+                    } else {
+                        CStr::from_ptr(n.pCommandListDebugNameA.cast())
+                            .to_str()
+                            .ok()
+                            .map(str::to_owned)
+                    };
+                    lists.push(crate::device::lost::BreadcrumbList {
+                        name,
+                        ops,
+                        completed,
+                    });
+                    node = n.pNext;
+                }
+            }
+            let fault = dred
+                .GetPageFaultAllocationOutput()
+                .ok()
+                .map(|out| out.PageFaultVA);
+            crate::device::lost::breadcrumb_summary(&lists, fault)
+        }
+    }
+
+    fn begin_frame_on_device(&mut self) -> Result<(), RenderError> {
         let want = self.frames[self.frame_index].fence_value;
         // SAFETY: GetCompletedValue is a pure query on the fence.
         if want != 0 && unsafe { self.fence.GetCompletedValue() } < want {
@@ -1259,8 +1377,13 @@ impl Gpu {
     /// End a frame: close, submit, present, advance the fence ring, and bump the frame stamp.
     ///
     /// # Errors
-    /// Any failure from the runtime.
+    /// Any failure from the runtime; [`RenderError::DeviceLost`] when the device is gone.
     pub fn end_frame(&mut self) -> Result<(), RenderError> {
+        let ended = self.end_frame_on_device();
+        ended.map_err(|e| self.explain_loss(e))
+    }
+
+    fn end_frame_on_device(&mut self) -> Result<(), RenderError> {
         if let Some((tag, pixels)) = self.probe_request.take() {
             self.record_depth_probes(tag, &pixels)?;
         }
@@ -1335,8 +1458,13 @@ impl Gpu {
     /// frame to be freed. A frame in progress settles at its own end instead.
     ///
     /// # Errors
-    /// Any failure from the runtime.
+    /// Any failure from the runtime; [`RenderError::DeviceLost`] when the device is gone.
     pub fn settle(&mut self) -> Result<(), RenderError> {
+        let settled = self.settle_on_device();
+        settled.map_err(|e| self.explain_loss(e))
+    }
+
+    fn settle_on_device(&mut self) -> Result<(), RenderError> {
         if self.frame_open {
             return Ok(());
         }

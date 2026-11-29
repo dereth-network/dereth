@@ -19,13 +19,30 @@
 //!   parts reached the draw), and the remaster's draw items, `items` in its G-buffer and
 //!   `forward` in its forward pass, empty while it is off;
 //! - `gpu_total`, the sum of the passes' GPU times;
-//! - `gpu_passes`: each pass's GPU time, as `name=ms` a space between.
+//! - `gpu_passes`: each pass's GPU time, as `name=ms` a space between;
+//! - `device_frame`, the device's number of the frame, and `gpu_frame`, the device's number of
+//!   the frame the GPU times measured: they are a few frames late, so the two differ by the lag;
+//! - what the remaster asked of the device for its frame: `remaster_draws` (draws one by one),
+//!   `remaster_indirect` (indirect draw calls, each drawing as many as its commands say) and
+//!   `remaster_dispatches`, empty while it is off;
+//! - the parts of the login events and of the interface step, milliseconds each
+//!   ([`SUB_STEP_COLUMNS`](crate::perf_capture::SUB_STEP_COLUMNS));
+//! - `offset_calls`, how many times the frame asked for the local time zone's offset,
+//!   `offset_asked`, how many of those the host answered rather than a kept answer, and
+//!   `offset_ms`, the time the host's answers took.
 //!
-//! The GPU's times are those the device has handed back by the frame, a few frames late.
+//! The GPU's times are those the device has handed back by the frame, a few frames late, each
+//! set on one row only: a row with no new set leaves `gpu_total`, `gpu_passes` and `gpu_frame`
+//! empty.
+//!
+//! A frame drawn without the world (in a portal's tunnel) leaves what the world's parts took and
+//! drew empty too: `walk`, `remaster`, `draws`, `cells`, `objects`, `items`, `forward` and the
+//! `remaster_` counts.
 
 use std::fmt::Write as _;
 
-use crate::frame::{FrameStep, STEPS};
+use crate::frame::{FrameStep, SubStep, STEPS, SUB_STEPS};
+use crate::platform::clock::OffsetCost;
 use crate::report::PresentCosts;
 
 /// The columns of the frame loop's steps, in [`FrameStep::ORDER`].
@@ -46,6 +63,17 @@ pub const STEP_COLUMNS: [&str; STEPS] = [
     "pace",
 ];
 
+/// The columns of the parts of steps, in [`SubStep::ORDER`].
+pub const SUB_STEP_COLUMNS: [&str; SUB_STEPS] = [
+    "logon_drain",
+    "hud_events",
+    "hook_chat",
+    "bulk_records",
+    "logon_checks",
+    "ui_interface",
+    "ui_input",
+];
+
 /// The table's header row.
 #[must_use]
 pub fn header() -> String {
@@ -55,7 +83,21 @@ pub fn header() -> String {
         h.push_str(c);
     }
     h.push_str(",walk,remaster,draws,cells,objects,items,forward,gpu_total,gpu_passes");
+    h.push_str(",device_frame,gpu_frame,remaster_draws,remaster_indirect,remaster_dispatches");
+    for c in SUB_STEP_COLUMNS {
+        h.push(',');
+        h.push_str(c);
+    }
+    h.push_str(",offset_calls,offset_asked,offset_ms");
     h
+}
+
+/// What a frame's steps did inside them, for the capture: the seconds each part of a step took
+/// ([`SubStep`]), and what asking for the local offset cost.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrameDetail {
+    pub subs: [f32; SUB_STEPS],
+    pub offset: OffsetCost,
 }
 
 /// A frame is a hitch when it takes more than this many times the median frame.
@@ -168,21 +210,49 @@ impl PerfCapture {
         self.frame_ms.len()
     }
 
+    /// `gpu_total` and `gpu_passes` for a frame: a set that came back since the last row, or
+    /// empty fields.
+    fn gpu_fields(&mut self, c: &PresentCosts) {
+        if c.gpu_new {
+            let gpu: f32 = c.gpu.iter().map(|(_, ms)| ms).sum();
+            let _ = write!(self.rows, ",{gpu:.3},\"{}\"", pairs(&c.gpu));
+        } else {
+            self.rows.push_str(",,\"\"");
+        }
+    }
+
     /// Record one frame: `interval` seconds since the frame before began, `steps` seconds in
-    /// each of its steps, and what the presentation's parts took.
-    pub fn record(&mut self, interval: f32, steps: &[f32; STEPS], costs: Option<&PresentCosts>) {
+    /// each of its steps, what the presentation's parts took, and what the steps did inside them.
+    pub fn record(
+        &mut self,
+        interval: f32,
+        steps: &[f32; STEPS],
+        costs: Option<&PresentCosts>,
+        detail: &FrameDetail,
+    ) {
         let ms = interval * 1000.0;
         let _ = write!(self.rows, "{},{ms:.3}", self.frame_ms.len());
         for step in FrameStep::ORDER {
             let _ = write!(self.rows, ",{:.3}", steps[step.index()] * 1000.0);
         }
+        let some = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+        let some64 = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
         match costs {
-            Some(c) => {
-                let gpu: f32 = c.gpu.iter().map(|(_, ms)| ms).sum();
-                let some = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+            Some(c) if c.world_undrawn => {
+                self.rows.push_str(",,,,,,,");
+                self.gpu_fields(c);
+                let gpu_frame = c.gpu_frame.filter(|_| c.gpu_new);
                 let _ = write!(
                     self.rows,
-                    ",{:.3},{:.3},{},{},{},{},{},{gpu:.3},\"{}\"",
+                    ",{},{},,,",
+                    some64(c.device_frame),
+                    some64(gpu_frame)
+                );
+            }
+            Some(c) => {
+                let _ = write!(
+                    self.rows,
+                    ",{:.3},{:.3},{},{},{},{},{}",
                     c.walk,
                     c.remaster,
                     c.draws,
@@ -190,11 +260,31 @@ impl PerfCapture {
                     c.objects,
                     some(c.items),
                     some(c.forward),
-                    pairs(&c.gpu),
+                );
+                self.gpu_fields(c);
+                let gpu_frame = c.gpu_frame.filter(|_| c.gpu_new);
+                let _ = write!(
+                    self.rows,
+                    ",{},{},{},{},{}",
+                    some64(c.device_frame),
+                    some64(gpu_frame),
+                    some(c.remaster_draws),
+                    some(c.remaster_indirect),
+                    some(c.remaster_dispatches),
                 );
             }
-            None => self.rows.push_str(",,,,,,,,,\"\""),
+            None => self.rows.push_str(",,,,,,,,,\"\",,,,,"),
         }
+        for sub in SubStep::ORDER {
+            let _ = write!(self.rows, ",{:.3}", detail.subs[sub.index()] * 1000.0);
+        }
+        let _ = write!(
+            self.rows,
+            ",{},{},{:.3}",
+            detail.offset.calls,
+            detail.offset.asked,
+            detail.offset.secs * 1000.0
+        );
         self.rows.push('\n');
         self.frame_ms.push(ms);
     }
@@ -273,7 +363,7 @@ mod tests {
         let mut c = PerfCapture::new(1, 1, "dereth report 1".into());
         let steps = [0.001; STEPS];
         for ms in [10.0_f32, 10.0, 11.0, 12.0, 40.0] {
-            c.record(ms / 1000.0, &steps, None);
+            c.record(ms / 1000.0, &steps, None, &FrameDetail::default());
         }
         let s = c.summary();
         assert_eq!(s.frames, 5);
@@ -290,16 +380,18 @@ mod tests {
     fn every_row_has_a_value_or_an_empty_field_for_every_column() {
         let mut c = PerfCapture::new(1, 1, "dereth report 1".into());
         let steps = [0.002; STEPS];
-        c.record(0.016, &steps, None);
+        c.record(0.016, &steps, None, &FrameDetail::default());
         c.record(
             0.017,
             &steps,
             Some(&PresentCosts {
                 walk: 1.0,
                 gpu: vec![("sky", 0.25), ("lighting", 1.5)],
+                gpu_new: true,
                 remaster: 0.5,
                 ..PresentCosts::default()
             }),
+            &FrameDetail::default(),
         );
         let text = c.file_text(&[("gpu", "a card".into())]);
         let table: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
@@ -343,11 +435,13 @@ mod tests {
                 walk: 1.5,
                 remaster: 18.0,
                 gpu: vec![("cull", 0.5), ("g-buffer", 4.0)],
+                gpu_new: true,
                 draws: 2,
                 cells: 41,
                 objects: 118,
                 items: Some(3100),
                 forward: Some(240),
+                ..PresentCosts::default()
             },
         ]
         .into_iter();
@@ -356,7 +450,9 @@ mod tests {
         while !done {
             now += 1.0 / 30.0;
             let costs = frames.next();
-            done = c.frame(now, |c| c.record(1.0 / 30.0, &steps, costs.as_ref()));
+            done = c.frame(now, |c| {
+                c.record(1.0 / 30.0, &steps, costs.as_ref(), &FrameDetail::default());
+            });
         }
         let text = c.file_text(&[]);
         let mut table = text.lines().filter(|l| !l.starts_with('#'));
@@ -403,12 +499,215 @@ mod tests {
         while !done {
             now += step;
             done = c.frame(now, |c| {
-                c.record(0.016, &[0.0; STEPS], None);
+                c.record(0.016, &[0.0; STEPS], None, &FrameDetail::default());
                 frames += 1;
             });
         }
         assert_eq!(frames, 30, "a second of thirtieths");
         assert_eq!(c.frames(), 30);
+    }
+
+    /// The table as rows of fields under their column names.
+    fn table(c: &PerfCapture) -> (Vec<String>, Vec<Vec<String>>) {
+        let text = c.file_text(&[]);
+        let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+        let names = lines
+            .next()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let rows = lines
+            .map(|r| r.split(',').map(str::to_owned).collect())
+            .collect();
+        (names, rows)
+    }
+
+    fn field<'a>(names: &[String], row: &'a [String], name: &str) -> &'a str {
+        let at = names.iter().position(|n| n == name).unwrap_or(usize::MAX);
+        row.get(at).map_or("missing", String::as_str)
+    }
+
+    #[test]
+    fn a_set_of_gpu_times_is_written_on_one_row_with_the_frame_it_measured() {
+        let mut c = PerfCapture::new(1, 1, String::new());
+        let steps = [0.0; STEPS];
+        let detail = FrameDetail::default();
+        let drawn = |device_frame: u64| PresentCosts {
+            remaster: 9.0,
+            device_frame: Some(device_frame),
+            remaster_draws: Some(12),
+            remaster_indirect: Some(30),
+            remaster_dispatches: Some(7),
+            ..PresentCosts::default()
+        };
+        // Frame 100 brings the times of frame 97; frame 101 brings none; frame 102 brings 98's.
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                gpu: vec![("g-buffer", 4.0), ("upscale", 1.0)],
+                gpu_new: true,
+                gpu_frame: Some(97),
+                ..drawn(100)
+            }),
+            &detail,
+        );
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                // What the device held last is not new, so it is not written again.
+                gpu: vec![("g-buffer", 4.0), ("upscale", 1.0)],
+                gpu_frame: Some(97),
+                ..drawn(101)
+            }),
+            &detail,
+        );
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                gpu: vec![("g-buffer", 4.5)],
+                gpu_new: true,
+                gpu_frame: Some(98),
+                ..drawn(102)
+            }),
+            &detail,
+        );
+        let (names, rows) = table(&c);
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert_eq!(row.len(), names.len(), "{row:?}");
+        }
+        let f = |row: usize, name: &str| field(&names, &rows[row], name).to_owned();
+        assert_eq!(f(0, "device_frame"), "100");
+        assert_eq!(f(0, "gpu_frame"), "97");
+        assert_eq!(f(0, "gpu_total"), "5.000");
+        assert_eq!(f(0, "gpu_passes"), "\"g-buffer=4.000 upscale=1.000\"");
+        assert_eq!(f(1, "device_frame"), "101");
+        assert_eq!(f(1, "gpu_frame"), "", "no new set: nothing repeated");
+        assert_eq!(f(1, "gpu_total"), "");
+        assert_eq!(f(1, "gpu_passes"), "\"\"");
+        assert_eq!(f(2, "gpu_frame"), "98");
+        assert_eq!(f(2, "gpu_total"), "4.500");
+        assert_eq!(f(1, "remaster_draws"), "12");
+        assert_eq!(f(1, "remaster_indirect"), "30");
+        assert_eq!(f(1, "remaster_dispatches"), "7");
+    }
+
+    #[test]
+    fn a_frame_drawn_without_the_world_leaves_what_the_world_took_and_drew_empty() {
+        let mut c = PerfCapture::new(1, 1, String::new());
+        let steps = [0.0; STEPS];
+        let detail = FrameDetail::default();
+        let held = PresentCosts {
+            walk: 2.0,
+            remaster: 9.0,
+            draws: 4,
+            cells: 14,
+            objects: 11,
+            items: Some(250),
+            forward: Some(99),
+            remaster_draws: Some(12),
+            remaster_indirect: Some(30),
+            remaster_dispatches: Some(7),
+            ..PresentCosts::default()
+        };
+        // Frame 100 draws the world; 101 and 102 are a portal's tunnel, still holding 100's
+        // costs, and 102 brings a late set of GPU times.
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                device_frame: Some(100),
+                ..held.clone()
+            }),
+            &detail,
+        );
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                device_frame: Some(101),
+                world_undrawn: true,
+                ..held.clone()
+            }),
+            &detail,
+        );
+        c.record(
+            0.016,
+            &steps,
+            Some(&PresentCosts {
+                device_frame: Some(102),
+                world_undrawn: true,
+                gpu: vec![("g-buffer", 4.0)],
+                gpu_new: true,
+                gpu_frame: Some(99),
+                ..held.clone()
+            }),
+            &detail,
+        );
+        let (names, rows) = table(&c);
+        for row in &rows {
+            assert_eq!(row.len(), names.len(), "{row:?}");
+        }
+        let f = |row: usize, name: &str| field(&names, &rows[row], name).to_owned();
+        let world = [
+            "walk",
+            "remaster",
+            "draws",
+            "cells",
+            "objects",
+            "items",
+            "forward",
+            "remaster_draws",
+            "remaster_indirect",
+            "remaster_dispatches",
+        ];
+        assert_eq!(f(0, "remaster"), "9.000");
+        assert_eq!(f(0, "items"), "250");
+        assert_eq!(f(0, "remaster_dispatches"), "7");
+        for row in [1, 2] {
+            for name in world {
+                assert_eq!(f(row, name), "", "row {row}, {name}: nothing repeated");
+            }
+        }
+        assert_eq!(f(1, "device_frame"), "101");
+        assert_eq!(f(1, "gpu_total"), "");
+        assert_eq!(f(2, "device_frame"), "102");
+        assert_eq!(f(2, "gpu_total"), "4.000", "a late set is still written");
+        assert_eq!(f(2, "gpu_frame"), "99");
+    }
+
+    #[test]
+    fn the_parts_of_steps_and_the_offsets_cost_are_written_under_their_columns() {
+        let mut c = PerfCapture::new(1, 1, String::new());
+        let mut detail = FrameDetail::default();
+        detail.subs[SubStep::LogonDrain.index()] = 0.000_5;
+        detail.subs[SubStep::HudEvents.index()] = 0.025;
+        detail.subs[SubStep::Interface.index()] = 0.002;
+        detail.offset = OffsetCost {
+            calls: 9,
+            asked: 1,
+            secs: 0.024,
+        };
+        c.record(0.04, &[0.0; STEPS], None, &detail);
+        let (names, rows) = table(&c);
+        assert_eq!(rows[0].len(), names.len(), "{:?}", rows[0]);
+        let f = |name: &str| field(&names, &rows[0], name).to_owned();
+        assert_eq!(f("logon_drain"), "0.500");
+        assert_eq!(f("hud_events"), "25.000");
+        assert_eq!(f("ui_interface"), "2.000");
+        assert_eq!(f("bulk_records"), "0.000");
+        assert_eq!(f("offset_calls"), "9");
+        assert_eq!(f("offset_asked"), "1");
+        assert_eq!(f("offset_ms"), "24.000");
+        // The columns before keep their places: the new ones come after the GPU's passes.
+        let at = |n: &str| names.iter().position(|c| c == n).unwrap_or(usize::MAX);
+        assert!(at("gpu_passes") < at("device_frame"));
+        assert_eq!(at("frame"), 0);
+        assert_eq!(names.last().map(String::as_str), Some("offset_ms"));
     }
 
     #[test]

@@ -125,7 +125,7 @@ fn a_rectangle_reads_back_with_exactly_its_pixels_drawn() {
 
 /// Eight indexed draw commands, one column each by the draw item each names as its first
 /// instance, with a count of five written by a fill before the pass: exactly the first five
-/// columns are drawn, whatever the other three say.
+/// columns are drawn, whatever the other three say, and the frame counts one indirect call.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
@@ -220,6 +220,15 @@ fn an_indirect_count_draw_draws_exactly_the_counted_commands() {
         let ticket = r.submit().expect("submits");
         d.wait(ticket).expect("finishes");
     }
+    // A recording that draws is a frame: its one indirect call is the frame's work.
+    assert_eq!(
+        d.frame_work(),
+        dereth_gfx::Work {
+            draws: 0,
+            indirect: 1,
+            dispatches: 0
+        }
+    );
     let px = crate::pixels(&d.read_texture(t, 0).expect("reads back"));
     let green = px.iter().filter(|p| **p == [0, 255, 0, 255]).count();
     assert_eq!(green, 5 * 8 * 8, "five columns of 8 x 8");

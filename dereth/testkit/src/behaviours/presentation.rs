@@ -32,6 +32,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "presentation.crash.a-run-ended-by-a-lost-device-keeps-its-log-with-the-reason",
+        says: "A run that ends because the graphics device was lost ends its crash log with an \
+               exit record giving an error code and what the device said of why, and leaves the \
+               log there; only a run that ends cleanly with no panic removes its log.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-DEVICE-LOST-CRASH-LOG"),
+        station: "dereth-desktop::lib::crashlog::tests::a_run_ended_by_a_lost_device_keeps_its_log_with_the_reason",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "presentation.crash.every-run-keeps-a-log-that-records-a-panic",
         says: "Every run of the client opens a log of its own in the crash-logs folder of the \
                client's settings folder with a record of its start, and a run that panics adds the \
@@ -40,6 +50,19 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-CRASH-LOG"),
         station: "dereth-client::cpu::presentation::crash_log::a_run_that_panics_leaves_the_panic_in_its_crash_log",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.device-lost.the-player-is-told-and-the-run-ends-in-an-error",
+        says: "When the graphics device is lost (the driver removed or reset it, or the card \
+               stopped responding) the client stops drawing and shows one error box saying the \
+               graphics device was lost and the game has to close, with what the device said of \
+               why under it; when it is closed the run ends with an error that gives the reason. \
+               Any other failure to draw a frame ends the run as before, with no such box.",
+        since: THIS_CLIENT,
+        divergence: "CD-device-lost-ends-the-run",
+        evidence: Evidence::Private("AC-EVID-DEVICE-LOST-ENDS-THE-RUN"),
+        station: "dereth-client-runtime::lib::app::tests::a_lost_device_ends_the_run_with_the_box_and_the_reason",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "presentation.era.a-component-drags-from-the-create-spell-grid-onto-the-formula",

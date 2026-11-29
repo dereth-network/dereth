@@ -878,6 +878,8 @@ pub struct FrameCosts {
     pub cells: u32,
     /// The objects whose parts reached the draw.
     pub objects: u32,
+    /// The device's number of the frame the world was drawn in.
+    pub frame: Option<u64>,
 }
 
 /// Which submission of a cell's static batch a [`CellStaticRunDraw`] was.

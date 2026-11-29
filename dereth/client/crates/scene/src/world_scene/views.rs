@@ -450,6 +450,7 @@ impl SceneDraw {
         }
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         self.frame_costs.set(FrameCosts {
+            frame: Some(gpu.frame_stamp()),
             walk: walked.duration_since(started).as_secs_f32() * 1000.0,
             remaster: walked.elapsed().as_secs_f32() * 1000.0,
             draws: u32::try_from(draws).unwrap_or(u32::MAX),

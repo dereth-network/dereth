@@ -66,7 +66,7 @@ pub use device::{
 pub use front::{Device, Draw, Recorder};
 pub use graph::{State, Use};
 pub use pipeline::PUSH_BYTES;
-pub use query::{Timing, MARKS};
+pub use query::{FrameTimings, Timing, MARKS};
 pub use recorder::{ColorAttachment, DepthAttachment, Load, RasterPass, Touch};
 pub use resource::Lent;
 pub use rt::{Blas, BlasGeometry, Tlas, TlasInstance};
@@ -104,4 +104,74 @@ pub enum Error {
         /// What it answered.
         detail: String,
     },
+    /// Direct3D 12 answered that the device is gone: removed, reset, stopped responding, or its
+    /// driver failed inside itself.
+    #[error("{what}: the device was lost: {detail}")]
+    D3d12DeviceLost {
+        /// The call.
+        what: &'static str,
+        /// What it answered.
+        detail: String,
+    },
+}
+
+impl Error {
+    /// Whether the device is gone: nothing more can be done on it, and the device the layer
+    /// shares with its owner is gone for the owner too.
+    #[must_use]
+    pub fn is_device_lost(&self) -> bool {
+        match self {
+            Self::Vulkan { result, .. } => *result == vk::Result::ERROR_DEVICE_LOST,
+            Self::D3d12DeviceLost { .. } => true,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a Direct3D 12 answer means the device is gone: removed, hung, reset, or an internal
+/// driver error.
+#[must_use]
+pub fn d3d12_device_lost(code: i32) -> bool {
+    matches!(
+        code as u32,
+        0x887A_0005 | 0x887A_0006 | 0x887A_0007 | 0x887A_0020
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (which of the layer's errors mean a lost device).
+    use super::*;
+
+    #[test]
+    fn a_lost_device_is_known_from_either_backends_answer() {
+        assert!(Error::Vulkan {
+            what: "vkQueueSubmit2",
+            result: vk::Result::ERROR_DEVICE_LOST
+        }
+        .is_device_lost());
+        assert!(!Error::Vulkan {
+            what: "vkQueueSubmit2",
+            result: vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+        }
+        .is_device_lost());
+        assert!(Error::D3d12DeviceLost {
+            what: "Signal",
+            detail: String::new()
+        }
+        .is_device_lost());
+        assert!(!Error::D3d12 {
+            what: "Signal",
+            detail: String::new()
+        }
+        .is_device_lost());
+        #[allow(clippy::cast_possible_wrap)]
+        let hresult = |code: u32| code as i32;
+        for code in [0x887A_0005, 0x887A_0006, 0x887A_0007, 0x887A_0020] {
+            assert!(d3d12_device_lost(hresult(code)), "{code:#X}");
+        }
+        for code in [0, 0x8007_000E, 0x887A_0001] {
+            assert!(!d3d12_device_lost(hresult(code)), "{code:#X}");
+        }
+    }
 }

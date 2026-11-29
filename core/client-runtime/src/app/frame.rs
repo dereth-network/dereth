@@ -131,6 +131,7 @@ impl<S: Shell> App<S> {
         self.deliver_session_events(shell, dereth_primitives::LocalTime(self.timer.cur_time));
         spans.step(FrameStep::LoginEvents);
         self.events.push(FrameEvent::Step(FrameStep::LoginEvents));
+        spans.sub(crate::frame::SubStep::LogonDrain);
         while self
             .link
             .as_mut()
@@ -145,7 +146,9 @@ impl<S: Shell> App<S> {
         // The per-event `apply_hud_events` call lives in `deliver_session_events`; without this
         // empty application, a frame with no link or new
         // packet would not drain a notice that a UI request raised in step 7 of the previous frame.
+        spans.sub(crate::frame::SubStep::HudEvents);
         let lines = self.apply_hud_events(shell, &[]);
+        spans.sub(crate::frame::SubStep::HookChat);
         self.gather_hook_chat(lines);
         // The login-event queue's per-frame half. Everything before
         // its event loop -- the link-status and rejected-datagram lines, the net-error report
@@ -155,8 +158,10 @@ impl<S: Shell> App<S> {
         // all four conditional on this frame having had traffic.
         // CD-bulk-patch: this frame's share of what the patch stream brought goes in as its
         // `0xF7E2`s.
+        spans.sub(crate::frame::SubStep::BulkRecords);
         #[cfg(not(target_arch = "wasm32"))]
         self.apply_bulk_records();
+        spans.sub(crate::frame::SubStep::LogonChecks);
         self.process_logon_event_queue(shell, Vec::new());
         spans.step(FrameStep::PacketStep);
         self.events.push(FrameEvent::Step(FrameStep::PacketStep));
@@ -186,7 +191,9 @@ impl<S: Shell> App<S> {
         // The input-manager update is step 6 inside it.
         spans.step(FrameStep::UiStep);
         self.events.push(FrameEvent::Step(FrameStep::UiStep));
+        spans.sub(crate::frame::SubStep::Interface);
         self.ui_use_time(shell, dereth_primitives::LocalTime(self.timer.cur_time));
+        spans.sub(crate::frame::SubStep::UiInput);
         // Input action dispatch's
         // input-handler leg for the movement interpreter and camera controller: the actions the UI declined
         // become motion commands and camera rotations *here*, downstream of `walk_input_maps` and
@@ -452,6 +459,7 @@ impl<S: Shell> App<S> {
             self.events.push(FrameEvent::Step(FrameStep::BeginFrame));
             if let Err(e) = self.present.start_frame() {
                 tracing::error!("starting a frame failed: {e}");
+                self.note_device_lost(&e);
                 if let Some(effect) = self.resolution.cancel() {
                     self.apply_resolution_effect(effect);
                 }
@@ -477,6 +485,9 @@ impl<S: Shell> App<S> {
             self.present.set_game_viewport(shell.game_viewport());
             if let Err(e) = self.present.draw_scene(self.world.as_ref()) {
                 tracing::warn!("draw failed: {e}");
+                if self.note_device_lost(&e) {
+                    return self.end_on_lost_device();
+                }
             }
 
             // Ending the frame with `true` is three things in one call: **the 2D UI
@@ -498,6 +509,7 @@ impl<S: Shell> App<S> {
             }
             if let Err(e) = self.present.end_frame() {
                 tracing::error!("finishing a frame failed: {e}");
+                self.note_device_lost(&e);
                 if let Some(effect) = self.resolution.cancel() {
                     self.apply_resolution_effect(effect);
                 }
@@ -507,6 +519,9 @@ impl<S: Shell> App<S> {
             self.events.push(FrameEvent::FrameDrawn);
         } else if let Err(e) = self.present.skip_frame() {
             tracing::warn!("settling a frame not drawn failed: {e}");
+            if self.note_device_lost(&e) {
+                return self.end_on_lost_device();
+            }
         }
         self.drew_last_frame = drawing;
 
@@ -517,6 +532,10 @@ impl<S: Shell> App<S> {
             crate::platform::clock::pace_frame(self.pacer.as_mut(), active, hidden);
         }
         self.perf_steps = spans.times();
+        self.perf_detail = crate::perf_capture::FrameDetail {
+            subs: spans.sub_times(),
+            offset: crate::platform::clock::take_offset_cost(),
+        };
 
         // `--enter-world` ends the loop when its script has run: `0x0013` made the session
         // playable, the log-off went out and the server answered. The retail equivalent is
@@ -541,6 +560,37 @@ impl<S: Shell> App<S> {
             return false;
         }
         true
+    }
+
+    /// When `e` says the graphics device is gone: the box saying so, once, and the reason kept for
+    /// the run's exit ([`Self::device_lost`]). Whether it did.
+    fn note_device_lost(&mut self, e: &crate::present::PresentError) -> bool {
+        if !e.device_lost {
+            return false;
+        }
+        if self.device_lost.is_none() {
+            tracing::error!("{}", crate::device_lost::exit_message(&e.message));
+            self.dialog
+                .show_modal(&crate::device_lost::popup(&e.message));
+            self.device_lost = Some(e.message.clone());
+        }
+        true
+    }
+
+    /// End the loop on a lost device, outside the frame bracket.
+    fn end_on_lost_device(&mut self) -> bool {
+        if let Some(effect) = self.resolution.cancel() {
+            self.apply_resolution_effect(effect);
+        }
+        self.state = AppState::ShuttingDown;
+        false
+    }
+
+    /// What the device said of why it was lost, once the graphics device is gone: the run ended
+    /// on it, and its host exits with an error ([`crate::device_lost::exit_message`]).
+    #[must_use]
+    pub fn device_lost(&self) -> Option<&str> {
+        self.device_lost.as_deref()
     }
 
     /// Whether the frame is paced as the active window's, and whether nobody can see the window.

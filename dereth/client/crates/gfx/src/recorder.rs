@@ -75,6 +75,8 @@ pub struct Recorder<'d> {
     own: bool,
     timer: Option<Slot>,
     done: bool,
+    /// What the device had drawn since the owner's last frame when the recording began.
+    drawn_before: u32,
 }
 
 impl Device {
@@ -104,6 +106,7 @@ impl Device {
             self.device.begin_command_buffer(cmd, &begin)
         })?;
         let value = self.signal_next();
+        let drawn_before = self.work.drawn();
         let mut r = Recorder {
             dev: self,
             cmd,
@@ -111,6 +114,7 @@ impl Device {
             own: true,
             timer: None,
             done: false,
+            drawn_before,
         };
         r.start()?;
         Ok(r)
@@ -136,6 +140,7 @@ impl Device {
         self.finished_frame = self.finished_frame.max(stamp.saturating_sub(in_flight));
         self.last_frame = self.last_frame.max(stamp);
         self.collect();
+        let drawn_before = self.work.drawn();
         let mut r = Recorder {
             dev: self,
             cmd,
@@ -146,6 +151,7 @@ impl Device {
             own: false,
             timer: None,
             done: false,
+            drawn_before,
         };
         r.start()?;
         Ok(r)
@@ -182,7 +188,21 @@ impl Device {
     #[must_use]
     pub fn timings(&mut self) -> Vec<crate::Timing> {
         self.collect();
-        self.timers.last.clone()
+        self.timers.measured.last.clone()
+    }
+
+    /// The spans the last finished recording's marks measured and the owner's frame they
+    /// measured (`None` for a recording of the layer's own), once each: `None` until a newer
+    /// recording's marks are read.
+    pub fn new_timings(&mut self) -> Option<crate::FrameTimings> {
+        self.collect();
+        self.timers.measured.take_new()
+    }
+
+    /// What the owner's last finished frame asked of the device ([`crate::Work`]).
+    #[must_use]
+    pub fn frame_work(&self) -> crate::Work {
+        self.frame_work
     }
 }
 
@@ -200,6 +220,7 @@ impl Recorder<'_> {
             self.timer = Some(Slot {
                 pool,
                 labels: Vec::new(),
+                frame: -1,
             });
         }
         self.dev.flush_uploads(self.cmd, self.at);
@@ -521,6 +542,7 @@ impl Recorder<'_> {
         d.set_scissor(area);
         let mut d = crate::front::Draw {
             b: crate::front::DrawB::Vk(d),
+            work: crate::Work::default(),
         };
         let result = draw(&mut d);
         // SAFETY: rendering was begun above.
@@ -545,6 +567,7 @@ impl Recorder<'_> {
                 bind_point: vk::PipelineBindPoint::COMPUTE,
                 set_bound: false,
             }),
+            work: crate::Work::default(),
         };
         dispatch(&mut d)
     }
@@ -792,10 +815,16 @@ impl Recorder<'_> {
             return Ok(());
         }
         self.done = true;
-        if let Some(t) = self.timer.take() {
+        if let Some(mut t) = self.timer.take() {
+            t.frame = self.at.frame;
             self.dev.garbage.push((self.at, Garbage::Timer(t)));
         }
         self.dev.stats.recordings += 1;
+        // A frame is recorded, the owner's or one of the layer's own that draws: what the
+        // device was asked since the frame before is this frame's work.
+        if !self.own || self.dev.work.drawn() > self.drawn_before {
+            self.dev.frame_work = std::mem::take(&mut self.dev.work);
+        }
         if !self.own {
             return Ok(());
         }

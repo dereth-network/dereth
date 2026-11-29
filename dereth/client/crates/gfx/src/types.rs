@@ -573,6 +573,30 @@ pub enum IndexType {
     U32,
 }
 
+/// What recordings asked of the device: draws issued one by one, indirect draw calls (each of
+/// which draws as many as its commands say) and compute dispatches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Work {
+    pub draws: u32,
+    pub indirect: u32,
+    pub dispatches: u32,
+}
+
+impl Work {
+    /// The draws asked for, one by one or indirectly.
+    #[must_use]
+    pub fn drawn(&self) -> u32 {
+        self.draws.saturating_add(self.indirect)
+    }
+
+    /// Add `other`'s counts to these.
+    pub fn add(&mut self, other: Work) {
+        self.draws = self.draws.saturating_add(other.draws);
+        self.indirect = self.indirect.saturating_add(other.indirect);
+        self.dispatches = self.dispatches.saturating_add(other.dispatches);
+    }
+}
+
 /// What the device counts, since it was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stats {

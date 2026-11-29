@@ -156,6 +156,10 @@ pub struct RenderStats {
     pub skin_nanos: u64,
 }
 
+/// Each pass's time on the device, milliseconds, and the device's number of the frame they
+/// measured (`None` for a frame of the remaster's own).
+pub type PassTimings = (Option<u64>, Vec<(&'static str, f64)>);
+
 /// The renderer: the layer's device, the retained scene and each frame's passes.
 #[derive(Debug)]
 pub struct Renderer {
@@ -951,6 +955,24 @@ impl Renderer {
     #[must_use]
     pub fn pool_bytes(&self) -> Vec<(&'static str, u64, u64)> {
         self.scene.pool_bytes()
+    }
+
+    /// Each pass's time on the device in the newest finished frame, milliseconds, and the
+    /// device's number of the frame they measured (`None` for a frame of the remaster's own), once
+    /// each: `None` until a newer frame's times have been read.
+    pub fn new_pass_timings(&mut self) -> Option<PassTimings> {
+        let (frame, spans) = self.gfx.new_timings()?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut timings: Vec<(&'static str, f64)> =
+            spans.into_iter().map(|t| (t.label, t.ms)).collect();
+        #[cfg(target_os = "macos")]
+        {
+            let scaler = metalfx::last_ms();
+            if scaler > 0.0 {
+                timings.push(("metalfx", scaler));
+            }
+        }
+        Some((frame, timings))
     }
 
     /// Each pass's time on the device in the last finished frame, milliseconds, where the device

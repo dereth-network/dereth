@@ -20,11 +20,43 @@ pub struct Timing {
     pub ms: f64,
 }
 
-/// One recording's marks: the query pool they are written into, and their names.
+/// The spans one recording's marks measured, and the owner's frame they measured (`None` for a
+/// recording of the layer's own).
+pub type FrameTimings = (Option<u64>, Vec<Timing>);
+
+/// One recording's marks: the query pool they are written into, their names, and the frame of
+/// its owner's the recording belongs to (negative for one of the layer's own).
 #[derive(Debug)]
 pub(crate) struct Slot {
     pub pool: vk::QueryPool,
     pub labels: Vec<&'static str>,
+    pub frame: i64,
+}
+
+/// The spans of the last recording read, the frame they measured, and whether they have been
+/// handed out as new yet.
+#[derive(Debug, Default)]
+pub(crate) struct Measured {
+    pub last: Vec<Timing>,
+    frame: Option<u64>,
+    fresh: bool,
+}
+
+impl Measured {
+    /// A recording of `frame` (negative for one of the layer's own) measured `spans`.
+    pub(crate) fn read(&mut self, spans: Vec<Timing>, frame: i64) {
+        self.last = spans;
+        self.frame = u64::try_from(frame).ok();
+        self.fresh = true;
+    }
+
+    /// The spans, and the frame they measured, if none have been read since the last call.
+    pub(crate) fn take_new(&mut self) -> Option<FrameTimings> {
+        if !std::mem::take(&mut self.fresh) {
+            return None;
+        }
+        Some((self.frame, self.last.clone()))
+    }
 }
 
 /// The query pools, and the spans of the last recording read.
@@ -32,7 +64,7 @@ pub(crate) struct Slot {
 pub(crate) struct Timers {
     free: Vec<vk::QueryPool>,
     all: Vec<vk::QueryPool>,
-    pub last: Vec<Timing>,
+    pub measured: Measured,
 }
 
 impl Timers {
@@ -68,7 +100,7 @@ impl Timers {
                 )
             };
             if read.is_ok() {
-                self.last = slot
+                let spans = slot
                     .labels
                     .iter()
                     .zip(ticks.windows(2))
@@ -83,6 +115,7 @@ impl Timers {
                         }
                     })
                     .collect();
+                self.measured.read(spans, slot.frame);
             }
         }
         self.free.push(slot.pool);
@@ -94,5 +127,34 @@ impl Timers {
         for p in &self.all {
             device.destroy_query_pool(*p, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (the device's timed spans, handed to a performance capture once each).
+    use super::*;
+
+    fn span(label: &'static str, ms: f64) -> Timing {
+        Timing {
+            label,
+            ticks: 0,
+            ms,
+        }
+    }
+
+    #[test]
+    fn a_set_of_spans_is_new_once_and_names_the_frame_it_measured() {
+        let mut m = Measured::default();
+        assert_eq!(m.take_new(), None, "nothing measured yet");
+        m.read(vec![span("g-buffer", 4.0)], 41);
+        assert_eq!(m.take_new(), Some((Some(41), vec![span("g-buffer", 4.0)])));
+        // The same set is not new a second time, though it is still the last one.
+        assert_eq!(m.take_new(), None);
+        assert_eq!(m.last, vec![span("g-buffer", 4.0)]);
+        // A later frame's set is new again, and a recording of the layer's own names no frame.
+        m.read(vec![span("cull", 0.5)], 42);
+        m.read(vec![span("upload", 0.1)], -1);
+        assert_eq!(m.take_new(), Some((None, vec![span("upload", 0.1)])));
     }
 }

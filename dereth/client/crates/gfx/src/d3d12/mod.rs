@@ -168,9 +168,13 @@ pub(crate) fn sampled_state(depth: bool) -> D3D12_RESOURCE_STATES {
 
 /// A Direct3D 12 failure as the layer's error.
 pub(crate) fn hr<T>(what: &'static str, r: windows::core::Result<T>) -> Result<T, Error> {
-    r.map_err(|e| Error::D3d12 {
-        what,
-        detail: format!("{} ({:#010x})", e.message(), e.code().0),
+    r.map_err(|e| {
+        let detail = format!("{} ({:#010x})", e.message(), e.code().0);
+        if crate::d3d12_device_lost(e.code().0) {
+            Error::D3d12DeviceLost { what, detail }
+        } else {
+            Error::D3d12 { what, detail }
+        }
     })
 }
 
@@ -391,6 +395,10 @@ pub struct Device {
     pub(crate) commands: Vec<(ID3D12CommandAllocator, ID3D12GraphicsCommandList)>,
     pub(crate) timers: recorder::Timers,
     pub(crate) stats: Stats,
+    /// What the recordings since the owner's last frame asked of the device.
+    pub(crate) work: crate::Work,
+    /// What the owner's last finished frame asked of the device.
+    pub(crate) frame_work: crate::Work,
     /// What ray tracing keeps, where the device traces rays.
     pub(crate) rt: Option<rt::Rt>,
 }
@@ -682,6 +690,8 @@ impl Device {
             commands: Vec::new(),
             timers: recorder::Timers::default(),
             stats: Stats::default(),
+            work: crate::Work::default(),
+            frame_work: crate::Work::default(),
             rt: rays,
         };
         d.null_views();

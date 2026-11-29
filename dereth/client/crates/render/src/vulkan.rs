@@ -100,8 +100,47 @@ pub const BACK_BUFFER_FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 /// is the first rung.
 pub const DEPTH_FORMAT: vk::Format = vk::Format::D24_UNORM_S8_UINT;
 
+/// A failed call as the renderer's error: a lost device when the driver says the device is
+/// lost, a device error otherwise.
 fn vkr<T>(what: &'static str, r: Result<T, vk::Result>) -> Result<T, RenderError> {
-    r.map_err(|e| RenderError::Device(format!("{what}: {e}")))
+    r.map_err(|e| vk_error(what, e))
+}
+
+/// The renderer's error for a call `what` the driver answered with `e`.
+fn vk_error(what: &str, e: vk::Result) -> RenderError {
+    if e == vk::Result::ERROR_DEVICE_LOST {
+        // By the answer's name, which a report can be searched for.
+        RenderError::DeviceLost {
+            reason: format!("{what}: {e:?}"),
+        }
+    } else {
+        RenderError::Device(format!("{what}: {e}"))
+    }
+}
+
+/// The driver's line for `pd`: the driver's name and version, and the card's vendor and device
+/// ids ([`crate::device::driver`]).
+fn driver_line(instance: &ash::Instance, pd: vk::PhysicalDevice) -> String {
+    let mut driver = vk::PhysicalDeviceDriverProperties::default();
+    let properties = {
+        let mut query = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+        // SAFETY: a pure query on a live physical device into live locals; a device older than
+        // Vulkan 1.2 leaves the driver's half as it was, empty.
+        unsafe { instance.get_physical_device_properties2(pd, &mut query) };
+        query.properties
+    };
+    let text = |c: Result<&CStr, _>| {
+        c.map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let said = crate::device::driver::vulkan_driver(
+        &text(driver.driver_name_as_c_str()),
+        &text(driver.driver_info_as_c_str()),
+        properties.vendor_id,
+        properties.driver_version,
+        cfg!(windows),
+    );
+    crate::device::driver::driver_line(&said, properties.vendor_id, properties.device_id)
 }
 
 /// A buffer and the memory behind it.
@@ -346,6 +385,10 @@ pub struct Gpu {
     pub adapter_kind: AdapterKind,
     /// The adapter's name, for the startup line.
     pub adapter_name: String,
+    /// The driver's line: its name and version and the card's ids.
+    adapter_driver: String,
+    /// The driver's fault report, where the device offers one: what a lost device says of why.
+    fault_report: Option<ash::ext::device_fault::Device>,
     /// The frame stamp, bumped once per presented frame.
     pub frame_stamp: u64,
     /// The `SyncInterval` the next presentation uses: 0 immediate, 1 vsync.
@@ -722,7 +765,8 @@ impl Gpu {
                 "{adapter_name} draws on the CPU, so the remaster stays off"
             );
         }
-        let (device, queue, allows, granted, ray_queries) = Self::create_device(
+        let adapter_driver = driver_line(&instance, physical_device);
+        let (device, queue, allows, granted, ray_queries, faults) = Self::create_device(
             &instance,
             physical_device,
             queue_family,
@@ -734,6 +778,7 @@ impl Gpu {
         )?;
         #[cfg(not(feature = "remaster"))]
         let _ = (granted, ray_queries);
+        let fault_report = faults.then(|| ash::ext::device_fault::Device::new(&instance, &device));
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
             device: device.clone(),
@@ -942,6 +987,8 @@ impl Gpu {
             config: *cfg,
             adapter_kind,
             adapter_name,
+            adapter_driver,
+            fault_report,
             frame_stamp: 0,
             present_sync_interval: 0,
             last_present_sync_interval: None,
@@ -1194,7 +1241,7 @@ impl Gpu {
         (remaster, rays): (bool, bool),
         asked: &[&'static CStr],
         request: &mut DeviceRequest,
-    ) -> Result<(ash::Device, vk::Queue, Subset, bool, bool), RenderError> {
+    ) -> Result<(ash::Device, vk::Queue, Subset, bool, bool, bool), RenderError> {
         // SAFETY: a pure query.
         let available = vkr("vkEnumerateDeviceExtensionProperties", unsafe {
             instance.enumerate_device_extension_properties(pd)
@@ -1239,6 +1286,18 @@ impl Gpu {
             sampler_lod_bias: !portability || subset.sampler_mip_lod_bias == vk::TRUE,
             view_swizzle: !portability || subset.image_view_format_swizzle == vk::TRUE,
         };
+        // The driver's fault report, which a lost device is asked for, where the device has it.
+        let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
+        let faults = has(ash::ext::device_fault::NAME) && {
+            let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut fault);
+            // SAFETY: a pure query on a live physical device into live locals.
+            unsafe { instance.get_physical_device_features2(pd, &mut query) };
+            fault.device_fault == vk::TRUE
+        };
+        if faults {
+            extensions.push(ash::ext::device_fault::NAME.as_ptr());
+            fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
+        }
         let priorities = [1.0f32];
         let queue_info = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -1318,13 +1377,16 @@ impl Gpu {
             subset.p_next = std::ptr::null_mut();
             info = info.push_next(&mut subset);
         }
+        if faults {
+            info = info.push_next(&mut fault);
+        }
         // SAFETY: every pointer in `info` is to a live local.
         let device = vkr("vkCreateDevice", unsafe {
             instance.create_device(pd, &info, None)
         })?;
         // SAFETY: the family was chosen from the device's own list.
         let queue = unsafe { device.get_device_queue(family, 0) };
-        Ok((device, queue, allows, granted, ray_queries))
+        Ok((device, queue, allows, granted, ray_queries, faults))
     }
 
     fn pick_depth_format(
@@ -2285,10 +2347,85 @@ impl Gpu {
         self.present_sync_interval
     }
 
-    /// The driver, which this device does not ask for: empty.
+    /// The driver's name and version and the card's vendor and device ids.
     #[must_use]
     pub fn adapter_driver(&self) -> String {
-        String::new()
+        self.adapter_driver.clone()
+    }
+
+    /// `e`, a failure on this device, with what the driver's fault report says when it is a lost
+    /// device and the device offers one.
+    fn explain_loss(&self, e: RenderError) -> RenderError {
+        let RenderError::DeviceLost { reason } = e else {
+            return e;
+        };
+        let report = self.fault_report().unwrap_or_default();
+        let reason = if report.is_empty() {
+            reason
+        } else {
+            format!("{reason}; {report}")
+        };
+        tracing::error!(target: "dereth::render", "the graphics device was lost: {reason}");
+        RenderError::DeviceLost { reason }
+    }
+
+    /// The driver's fault report ([`crate::device::lost::fault_summary`]), where the device
+    /// offers one and the driver answers.
+    fn fault_report(&self) -> Option<String> {
+        let faults = self.fault_report.as_ref()?;
+        let get = faults.fp().get_device_fault_info_ext;
+        let mut counts = vk::DeviceFaultCountsEXT::default();
+        // SAFETY: the device is live (lost, which the call is for) and `counts` is a live local;
+        // no info is asked for, so only the counts are written.
+        let r = unsafe { get(faults.device(), &mut counts, std::ptr::null_mut()) };
+        if r != vk::Result::SUCCESS {
+            return None;
+        }
+        let mut addresses =
+            vec![vk::DeviceFaultAddressInfoEXT::default(); counts.address_info_count as usize];
+        let mut vendor =
+            vec![vk::DeviceFaultVendorInfoEXT::default(); counts.vendor_info_count as usize];
+        // The vendor's binary dump is not asked for.
+        counts.vendor_binary_size = 0;
+        let mut info = vk::DeviceFaultInfoEXT {
+            p_address_infos: addresses.as_mut_ptr(),
+            p_vendor_infos: vendor.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: each array has the length `counts` gives it, and every pointer is to a live local.
+        let r = unsafe { get(faults.device(), &mut counts, &mut info) };
+        if r != vk::Result::SUCCESS && r != vk::Result::INCOMPLETE {
+            return None;
+        }
+        addresses.truncate(counts.address_info_count as usize);
+        vendor.truncate(counts.vendor_info_count as usize);
+        let text = |c: Result<&CStr, _>| {
+            c.map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        Some(crate::device::lost::fault_summary(
+            &text(info.description_as_c_str()),
+            &addresses
+                .iter()
+                .map(|a| {
+                    (
+                        a.address_type.as_raw(),
+                        a.reported_address,
+                        a.address_precision,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            &vendor
+                .iter()
+                .map(|v| {
+                    (
+                        text(v.description_as_c_str()),
+                        v.vendor_fault_code,
+                        v.vendor_fault_data,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ))
     }
 
     /// The swap chain's present mode and its sync interval, or `offscreen`.
@@ -2321,7 +2458,13 @@ impl Gpu {
     /// # Errors
     /// Any failure from the driver, or a frame that is already open: a frame cannot be silently
     /// abandoned and begun again, so a release held inside it is never stranded.
+    /// [`RenderError::DeviceLost`] when the device is gone.
     pub fn begin_frame(&mut self) -> Result<(), RenderError> {
+        let begun = self.begin_frame_on_device();
+        begun.map_err(|e| self.explain_loss(e))
+    }
+
+    fn begin_frame_on_device(&mut self) -> Result<(), RenderError> {
         if self.frame_open {
             return Err(RenderError::Device(
                 "begin_frame: a frame is already open (the previous one was never ended)".into(),
@@ -2447,8 +2590,13 @@ impl Gpu {
     /// End a frame: close, submit, present, advance the ring, and bump the frame stamp.
     ///
     /// # Errors
-    /// Any failure from the driver.
+    /// Any failure from the driver; [`RenderError::DeviceLost`] when the device is gone.
     pub fn end_frame(&mut self) -> Result<(), RenderError> {
+        let ended = self.end_frame_on_device();
+        ended.map_err(|e| self.explain_loss(e))
+    }
+
+    fn end_frame_on_device(&mut self) -> Result<(), RenderError> {
         let cmd = self.frames[self.frame_index].cmd;
         // SAFETY: the pass was begun by `begin_frame`.
         unsafe { self.device.cmd_end_render_pass(cmd) };
@@ -2533,7 +2681,7 @@ impl Gpu {
             // SAFETY: the submission signalling `finished` was just queued.
             match unsafe { loader.queue_present(self.queue, &present) } {
                 Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => {}
-                Err(e) => return Err(RenderError::Device(format!("vkQueuePresentKHR: {e}"))),
+                Err(e) => return Err(vk_error("vkQueuePresentKHR", e)),
             }
             self.last_present_sync_interval = Some(self.present_sync_interval);
         }
@@ -2674,7 +2822,7 @@ impl Gpu {
                     }
                 }
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(None),
-                Err(e) => return Err(RenderError::Device(format!("vkAcquireNextImageKHR: {e}"))),
+                Err(e) => return Err(vk_error("vkAcquireNextImageKHR", e)),
             }
         }
         Ok(None)
@@ -2764,8 +2912,13 @@ impl Gpu {
     /// a drawn frame to be freed. A frame in progress settles at its own end instead.
     ///
     /// # Errors
-    /// Any failure from the driver.
+    /// Any failure from the driver; [`RenderError::DeviceLost`] when the device is gone.
     pub fn settle(&mut self) -> Result<(), RenderError> {
+        let settled = self.settle_on_device();
+        settled.map_err(|e| self.explain_loss(e))
+    }
+
+    fn settle_on_device(&mut self) -> Result<(), RenderError> {
         if self.frame_open {
             return Ok(());
         }

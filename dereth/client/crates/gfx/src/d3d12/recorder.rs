@@ -24,13 +24,15 @@ pub(crate) struct TimerSlot {
     readback: ID3D12Resource,
     mapped: Mapped,
     labels: Vec<&'static str>,
+    /// The owner's frame the recording belongs to; negative for one of the layer's own.
+    frame: i64,
 }
 
 /// The query heaps, and the spans of the last recording read.
 #[derive(Default)]
 pub(crate) struct Timers {
     free: Vec<(ID3D12QueryHeap, ID3D12Resource, Mapped)>,
-    pub last: Vec<Timing>,
+    pub measured: crate::query::Measured,
 }
 
 impl Timers {
@@ -41,6 +43,7 @@ impl Timers {
                 readback,
                 mapped,
                 labels: Vec::new(),
+                frame: -1,
             });
         }
         let desc = D3D12_QUERY_HEAP_DESC {
@@ -60,6 +63,7 @@ impl Timers {
             readback: buffer.0,
             mapped: buffer.1,
             labels: Vec::new(),
+            frame: -1,
         })
     }
 
@@ -72,7 +76,7 @@ impl Timers {
             unsafe {
                 std::ptr::copy_nonoverlapping(slot.mapped.0.cast::<u64>(), ticks.as_mut_ptr(), n);
             }
-            self.last = slot
+            let spans = slot
                 .labels
                 .iter()
                 .zip(ticks.windows(2))
@@ -87,6 +91,7 @@ impl Timers {
                     }
                 })
                 .collect();
+            self.measured.read(spans, slot.frame);
         }
         self.free.push((slot.heap, slot.readback, slot.mapped));
     }
@@ -251,6 +256,7 @@ impl Device {
         self.collect();
         let (alloc, list) = self.command_list()?;
         let value = self.signal_next();
+        let drawn_before = self.work.drawn();
         let mut r = Recorder {
             dev: self,
             list,
@@ -259,6 +265,7 @@ impl Device {
             own: true,
             timer: None,
             done: false,
+            drawn_before,
         };
         r.start()?;
         Ok(r)
@@ -281,6 +288,7 @@ impl Device {
         self.finished_frame = self.finished_frame.max(stamp.saturating_sub(in_flight));
         self.last_frame = self.last_frame.max(stamp);
         self.collect();
+        let drawn_before = self.work.drawn();
         let mut r = Recorder {
             dev: self,
             list: list.clone(),
@@ -292,6 +300,7 @@ impl Device {
             own: false,
             timer: None,
             done: false,
+            drawn_before,
         };
         r.start()?;
         Ok(r)
@@ -327,7 +336,20 @@ impl Device {
     #[must_use]
     pub fn timings(&mut self) -> Vec<Timing> {
         self.collect();
-        self.timers.last.clone()
+        self.timers.measured.last.clone()
+    }
+
+    /// The spans the last finished recording's marks measured and the owner's frame they
+    /// measured, once each. See the Vulkan device's.
+    pub fn new_timings(&mut self) -> Option<crate::FrameTimings> {
+        self.collect();
+        self.timers.measured.take_new()
+    }
+
+    /// What the owner's last finished frame asked of the device ([`crate::Work`]).
+    #[must_use]
+    pub fn frame_work(&self) -> crate::Work {
+        self.frame_work
     }
 
     /// Record every staged copy into `list`, and leave what they wrote ready: textures in the
@@ -470,6 +492,8 @@ pub struct Recorder<'d> {
     own: bool,
     timer: Option<TimerSlot>,
     done: bool,
+    /// What the device had drawn since the owner's last frame when the recording began.
+    drawn_before: u32,
 }
 
 impl std::fmt::Debug for Recorder<'_> {
@@ -701,6 +725,7 @@ impl Recorder<'_> {
         d.set_scissor(area);
         let mut d = crate::front::Draw {
             b: crate::front::DrawB::Dx(d),
+            work: crate::Work::default(),
         };
         draw(&mut d)
     }
@@ -721,6 +746,7 @@ impl Recorder<'_> {
                 list: &self.list,
                 compute: true,
             }),
+            work: crate::Work::default(),
         };
         dispatch(&mut d)
     }
@@ -957,7 +983,8 @@ impl Recorder<'_> {
             return Ok(());
         }
         self.done = true;
-        if let Some(t) = self.timer.take() {
+        if let Some(mut t) = self.timer.take() {
+            t.frame = self.at.frame;
             let n = u32::try_from(t.labels.len()).unwrap_or(0);
             if n > 0 {
                 // SAFETY: the list is open; the read-back buffer stays a copy destination.
@@ -975,6 +1002,11 @@ impl Recorder<'_> {
             self.dev.garbage.push((self.at, Garbage::Timer(t)));
         }
         self.dev.stats.recordings += 1;
+        // A frame is recorded, the owner's or one of the layer's own that draws: what the
+        // device was asked since the frame before is this frame's work.
+        if !self.own || self.dev.work.drawn() > self.drawn_before {
+            self.dev.frame_work = std::mem::take(&mut self.dev.work);
+        }
         if !self.own {
             return Ok(());
         }

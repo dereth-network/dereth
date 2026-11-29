@@ -906,6 +906,9 @@ pub struct App<S: Shell> {
     /// The first connection's failure, once the login has ended before the link was up: the box
     /// that was shown, after which the loop ends and the process exits.
     pub connect_failure: Option<crate::connect_failure::ConnectFailure>,
+    /// What the device said of why it was lost, once the graphics device is gone. See
+    /// [`App::device_lost`].
+    device_lost: Option<String>,
     /// The object tables and the render facts that go with them.
     pub objects: crate::objects::ObjectStream,
     /// A scene waiting for the player's position.
@@ -963,6 +966,8 @@ pub struct App<S: Shell> {
     pub perf: crate::perf::FramePerf,
     /// How long each step of the last whole frame took.
     perf_steps: [f32; crate::frame::STEPS],
+    /// The parts of the last whole frame's steps a performance capture times on their own.
+    perf_detail: crate::perf_capture::FrameDetail,
     /// Whether the performance panel's font is on the device.
     perf_font: bool,
     /// The host's last size for the window had no extent: it is minimized, where a display shows

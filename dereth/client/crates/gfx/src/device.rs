@@ -291,6 +291,10 @@ pub struct Device {
     pub(crate) garbage: Vec<(Retire, Garbage)>,
     pub(crate) timers: Timers,
     pub(crate) stats: Stats,
+    /// What the recordings since the owner's last frame asked of the device.
+    pub(crate) work: crate::Work,
+    /// What the owner's last finished frame asked of the device.
+    pub(crate) frame_work: crate::Work,
     /// What ray tracing keeps, where the device traces rays.
     pub(crate) rt: Option<crate::rt::Rt>,
 }
@@ -799,6 +803,8 @@ impl Device {
             garbage: Vec::new(),
             timers: Timers::default(),
             stats: Stats::default(),
+            work: crate::Work::default(),
+            frame_work: crate::Work::default(),
             rt,
         })
     }

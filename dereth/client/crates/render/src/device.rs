@@ -28,6 +28,9 @@
 #[cfg(gpu)]
 pub(crate) mod terrain;
 
+pub mod driver;
+pub mod lost;
+
 #[cfg(gpu)]
 mod book;
 #[cfg(gpu)]

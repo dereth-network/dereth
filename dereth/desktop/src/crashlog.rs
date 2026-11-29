@@ -53,16 +53,20 @@ fn stamp() -> f64 {
 /// Append one record. This never fails the run and never panics: a diagnostic that can kill
 /// the process it is diagnosing is worse than no diagnostic at all.
 pub fn append<P: Product>(kind: &str, body: &str) {
-    let Some(p) = path::<P>() else {
-        return;
-    };
+    if let Some(p) = path::<P>() {
+        append_at(&p, kind, body);
+    }
+}
+
+/// [`append`], to the log at `p`.
+fn append_at(p: &std::path::Path, kind: &str, body: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&p)
+        .open(p)
     {
         let _ = writeln!(f, "[{kind}] unix={:.3} pid={}", stamp(), std::process::id());
         let _ = writeln!(f, "{body}");
@@ -120,11 +124,65 @@ pub fn install<P: Product>() {
 /// The last record of any run that reaches the end of `main`. A clean end -- code 0 and no panic
 /// recorded -- removes the log instead: there is nothing in it worth keeping.
 pub fn finished<P: Product>(code: i32, detail: &str) {
-    if code == 0 && !PANICKED.load(Ordering::SeqCst) {
-        if let Some(p) = path::<P>() {
-            let _ = std::fs::remove_file(p);
-        }
+    if let Some(p) = path::<P>() {
+        finished_at(&p, code, detail, PANICKED.load(Ordering::SeqCst));
+    }
+}
+
+/// [`finished`], for the log at `p`, with `panicked` saying whether a panic was recorded.
+fn finished_at(p: &std::path::Path, code: i32, detail: &str, panicked: bool) {
+    if code == 0 && !panicked {
+        let _ = std::fs::remove_file(p);
         return;
     }
-    append::<P>("EXIT", &format!("code={code} {detail}"));
+    append_at(p, "EXIT", &format!("code={code} {detail}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A per-test folder under the system's temporary one, empty.
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("dereth-crashlog-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Behaviour: presentation.crash.a-run-ended-by-a-lost-device-keeps-its-log-with-the-reason
+    #[test]
+    fn a_run_ended_by_a_lost_device_keeps_its_log_with_the_reason() {
+        let dir = folder("lost");
+        let log = dir.join("dereth-client-1.log");
+        append_at(&log, "START", "argv = []");
+        let message = dereth_client_runtime::device_lost::exit_message(
+            "Present: DXGI_ERROR_DEVICE_REMOVED; removal reason DXGI_ERROR_DEVICE_HUNG",
+        );
+        finished_at(&log, 1, &message, false);
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(text.contains("[START]"), "{text}");
+        assert!(text.contains("[EXIT]"), "{text}");
+        assert!(
+            text.contains(
+                "code=1 the graphics device was lost: Present: DXGI_ERROR_DEVICE_REMOVED; \
+                 removal reason DXGI_ERROR_DEVICE_HUNG"
+            ),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Behaviour: presentation.crash.a-run-ended-by-a-lost-device-keeps-its-log-with-the-reason
+    #[test]
+    fn only_a_clean_end_with_no_panic_removes_the_log() {
+        let dir = folder("clean");
+        let log = dir.join("dereth-client-2.log");
+        append_at(&log, "START", "argv = []");
+        finished_at(&log, 0, "ran to the end of main", true);
+        assert!(log.exists(), "a panic keeps the log even at code 0");
+        finished_at(&log, 0, "ran to the end of main", false);
+        assert!(!log.exists(), "a clean end removes it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

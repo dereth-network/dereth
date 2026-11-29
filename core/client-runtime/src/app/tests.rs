@@ -1863,3 +1863,77 @@ fn a_creature_type_a_worlds_files_add_is_named_once_the_client_reads_through_the
     app.adopt_store(std::sync::Arc::new(world_files));
     assert_eq!(named(&app).as_deref(), Some("Gigurath"));
 }
+
+/// A modal box host that keeps what it was asked to show.
+struct RecordingDialog(std::rc::Rc<std::cell::RefCell<Vec<crate::connect_failure::ErrorPopup>>>);
+
+impl crate::platform::dialog::ErrorDialogHost for RecordingDialog {
+    fn show_modal(&mut self, popup: &crate::connect_failure::ErrorPopup) {
+        self.0.borrow_mut().push(popup.clone());
+    }
+}
+
+/// A frame whose end finds the graphics device gone ends the loop: the player is shown one box
+/// saying the device was lost, with the device's reason under it, and the run keeps the reason for
+/// its error exit. A frame that fails for any other reason ends the loop without either.
+///
+/// Behaviour: presentation.device-lost.the-player-is-told-and-the-run-ends-in-an-error
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn a_lost_device_ends_the_run_with_the_box_and_the_reason() {
+    let run = |failure: crate::present::PresentError| {
+        let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap());
+        let cfg = Config {
+            headless: true,
+            connect: false,
+            sound: false,
+            ..Config::default()
+        };
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let dialog = RecordingDialog(shown.clone());
+        let mut app = App::<NullShell>::bring_up_with_store(
+            cfg,
+            Some(store),
+            move |_| {
+                let mut platform = Platform::headless(64, 64);
+                platform.dialog = Box::new(dialog);
+                Ok(platform)
+            },
+            |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+        )
+        .unwrap();
+        let mut shell = NullShell;
+        assert!(app.frame(&mut shell), "the first frame draws");
+        app.present
+            .as_any_mut()
+            .downcast_mut::<crate::present::NullPresentation>()
+            .unwrap()
+            .end_frame_fails = Some(failure);
+        let more = app.frame(&mut shell);
+        let lost = app.device_lost().map(str::to_owned);
+        let popups = shown.borrow().clone();
+        (more, lost, popups, app.state)
+    };
+
+    let reason = "Present: DXGI_ERROR_DEVICE_REMOVED; removal reason DXGI_ERROR_DEVICE_HUNG";
+    let (more, lost, popups, state) = run(crate::present::PresentError::device_lost(reason));
+    assert!(!more, "the loop ends on the frame the device was lost");
+    assert_eq!(state, AppState::ShuttingDown);
+    assert_eq!(lost.as_deref(), Some(reason));
+    assert_eq!(popups.len(), 1, "one box: {popups:?}");
+    assert_eq!(popups[0].caption, crate::corestrings::CAPTION_ERROR);
+    assert_eq!(
+        popups[0].text,
+        format!("The graphics device was lost, and the game has to close.\n\n{reason}")
+    );
+    assert_eq!(
+        crate::device_lost::exit_message(reason),
+        format!("the graphics device was lost: {reason}")
+    );
+
+    // Any other failure keeps its own ending: the loop stops, and nothing says the device was lost.
+    let (more, lost, popups, _) = run(crate::present::PresentError::new("Close: E_INVALIDARG"));
+    assert!(!more);
+    assert_eq!(lost, None);
+    assert!(popups.is_empty(), "{popups:?}");
+}

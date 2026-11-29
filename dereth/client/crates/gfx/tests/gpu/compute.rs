@@ -12,8 +12,8 @@ const VALUE: u32 = 7_000;
 
 /// 1,024 words written by a dispatch through the table's storage binding, each invocation its
 /// index plus a pushed value, and copied into a read-back buffer hold exactly what each
-/// invocation wrote; and the three marks around the work
-/// give two spans, in order.
+/// invocation wrote; the three marks around the work give two spans, in order, handed out as new
+/// once; and a recording that only dispatches ends no frame.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
@@ -77,10 +77,15 @@ fn a_dispatch_writes_a_storage_buffer_and_its_marks_are_read() {
         .collect();
     let want: Vec<u32> = (0..N as u32).map(|i| VALUE + i).collect();
     assert_eq!(got, want);
+    // A recording that only dispatches ends no frame: its dispatch waits for the next one.
+    assert_eq!(d.frame_work(), dereth_gfx::Work::default());
     if d.caps().timestamps {
         let spans = d.timings();
         let labels: Vec<&str> = spans.iter().map(|t| t.label).collect();
         assert_eq!(labels, ["fill", "copy"], "{spans:?}");
+        // The same spans are new once, and name no frame of an owner's.
+        assert_eq!(d.new_timings(), Some((None, spans)));
+        assert_eq!(d.new_timings(), None);
     }
     crate::no_validation_errors();
 }

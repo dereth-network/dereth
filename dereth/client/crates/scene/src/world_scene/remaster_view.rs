@@ -315,17 +315,23 @@ impl SceneDraw {
     pub fn remaster_frame_costs(&self, gpu: &mut Gpu) -> Option<RemasterFrameCosts> {
         let renderer = remaster(gpu)?.renderer();
         let stats = renderer.stats();
+        let work = renderer.device().frame_work();
         // LINT-OK: a pass's milliseconds.
         #[allow(clippy::cast_possible_truncation)]
-        let passes = renderer
-            .pass_timings()
-            .into_iter()
-            .map(|(name, ms)| (name, ms as f32))
-            .collect();
+        let timed = renderer.new_pass_timings().map(|(frame, passes)| {
+            let passes = passes
+                .into_iter()
+                .map(|(name, ms)| (name, ms as f32))
+                .collect();
+            (frame, passes)
+        });
         Some(RemasterFrameCosts {
-            passes,
+            timed,
             items: stats.last_items,
             forward: stats.last_forward,
+            draws: work.draws,
+            indirect: work.indirect,
+            dispatches: work.dispatches,
         })
     }
 
@@ -601,15 +607,25 @@ fn oct_decoded(e: [f32; 2]) -> [f32; 3] {
     [x / l, y / l, z / l]
 }
 
+/// Each pass's time on the device, milliseconds, and the device's number of the frame they
+/// measured.
+pub type TimedPasses = (Option<u64>, Vec<(&'static str, f32)>);
+
 /// What the remaster's last frame cost the device and drew ([`SceneDraw::remaster_frame_costs`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RemasterFrameCosts {
-    /// Each pass's time on the device, milliseconds, a few frames late; empty where the device
-    /// writes no timestamps.
-    pub passes: Vec<(&'static str, f32)>,
+    /// Each pass's time on the device, milliseconds, and the device's number of the frame they
+    /// measured, a few frames late: `None` when no frame's times have come back since the last
+    /// ask, and empty passes where the device writes no timestamps.
+    pub timed: Option<TimedPasses>,
     /// Its draw items: in the G-buffer, and in the forward pass.
     pub items: u32,
     pub forward: u32,
+    /// What its last frame asked of the device: draws one by one, indirect draw calls and
+    /// compute dispatches.
+    pub draws: u32,
+    pub indirect: u32,
+    pub dispatches: u32,
 }
 
 /// What the remaster has counted.

@@ -72,8 +72,16 @@ pub struct PresentCosts {
     pub walk: f32,
     /// The remaster's time on the processor: its changes handed over and its frame recorded.
     pub remaster: f32,
-    /// Each pass's time on the GPU, where the device has timestamps; a few frames late.
+    /// Each pass's time on the GPU, where the device has timestamps; a few frames late. Only a
+    /// set that has come back since the last ask: see [`Self::gpu_new`].
     pub gpu: Vec<(&'static str, f32)>,
+    /// Whether [`Self::gpu`] is a set of times that came back since the last ask; with none, a
+    /// capture leaves the frame's GPU fields empty rather than repeat an older frame's.
+    pub gpu_new: bool,
+    /// The device's number of the frame the GPU times measured, where it says.
+    pub gpu_frame: Option<u64>,
+    /// The device's number of this frame, in the same numbering.
+    pub device_frame: Option<u64>,
     /// The draws the walk issued on the device: the classic look's world. While the remaster
     /// draws the world the walk only decides, and issues next to none.
     pub draws: u32,
@@ -84,6 +92,22 @@ pub struct PresentCosts {
     /// off.
     pub items: Option<u32>,
     pub forward: Option<u32>,
+    /// What the remaster asked of the device for its frame: draws one by one, indirect draw
+    /// calls (each drawing as many as its commands say) and compute dispatches; `None` while it
+    /// is off.
+    pub remaster_draws: Option<u32>,
+    pub remaster_indirect: Option<u32>,
+    pub remaster_dispatches: Option<u32>,
+    /// The frame was drawn without the world (in a portal's tunnel): what the world's parts took
+    /// and drew are an older frame's, so a capture leaves them empty rather than repeat them.
+    pub world_undrawn: bool,
+}
+
+/// Whether the world was drawn in the frame numbered `device_frame`, given the device's number of
+/// the frame it was last drawn in (`None` when it never was).
+#[must_use]
+pub fn world_drawn_in(drawn: Option<u64>, device_frame: u64) -> bool {
+    drawn == Some(device_frame)
 }
 
 /// A short hash of some content: the first eight bytes of its BLAKE3 hash, in hex.
@@ -529,6 +553,16 @@ mod tests {
     //! Behaviour: none (the report line's own form; the command that writes it is asserted
     //! through the whole client).
     use super::*;
+
+    #[test]
+    fn the_world_was_drawn_in_a_frame_only_when_its_costs_carry_that_frames_number() {
+        assert!(world_drawn_in(Some(100), 100));
+        assert!(
+            !world_drawn_in(Some(100), 101),
+            "a tunnel frame holds an older frame's costs"
+        );
+        assert!(!world_drawn_in(None, 0), "a world never drawn");
+    }
 
     fn sample() -> VisualReport {
         VisualReport {

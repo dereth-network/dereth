@@ -571,6 +571,8 @@ pub struct Gpu {
     shader_compiler: Option<ShaderCompiler>,
     /// The adapter's driver and its version, as the adapter reports them.
     adapter_driver: String,
+    /// Why the device was lost, once `wgpu` has said it is.
+    lost: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     bc: bool,
 
     layout: wgpu::PipelineLayout,
@@ -718,6 +720,19 @@ impl Gpu {
     #[allow(clippy::too_many_lines)]
     fn from_prepared(p: Prepared, srv_descriptors: Option<u32>) -> Self {
         let device = p.device;
+        let lost = std::sync::Arc::new(std::sync::Mutex::new(None));
+        {
+            let lost = std::sync::Arc::clone(&lost);
+            device.set_device_lost_callback(move |reason, message| {
+                // A device let go of on purpose is not lost.
+                if reason == wgpu::DeviceLostReason::Destroyed {
+                    return;
+                }
+                if let Ok(mut held) = lost.lock() {
+                    held.get_or_insert_with(|| format!("{reason:?}: {message}"));
+                }
+            });
+        }
         let uniform_entry = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -824,6 +839,7 @@ impl Gpu {
             adapter_name: p.adapter_name,
             shader_compiler: p.shader_compiler,
             adapter_driver: p.adapter_driver,
+            lost,
             bc: p.bc,
             layout,
             uniform_layout,
@@ -892,8 +908,9 @@ impl Gpu {
     /// bank the filtering preference chooses.
     ///
     /// # Errors
-    /// Never; the signature is the device's.
+    /// [`RenderError::DeviceLost`] once `wgpu` has said the device is lost.
     pub fn begin_frame(&mut self) -> Result<(), RenderError> {
+        self.check_lost()?;
         self.collect_depth_probes();
         self.texture_book.descriptors.retire(self.frame_stamp);
         self.commands.get_mut().clear();
@@ -909,9 +926,11 @@ impl Gpu {
     /// Draw the recorded frame and present it.
     ///
     /// # Errors
-    /// Never: a surface that cannot give a frame is reconfigured and the frame is dropped.
+    /// [`RenderError::DeviceLost`] once `wgpu` has said the device is lost; a surface that cannot
+    /// give a frame is reconfigured and the frame is dropped.
     #[allow(clippy::too_many_lines)]
     pub fn end_frame(&mut self) -> Result<(), RenderError> {
+        self.check_lost()?;
         if !self.frame_open {
             return Ok(());
         }
@@ -1187,11 +1206,21 @@ impl Gpu {
     /// # Errors
     /// Never; the result matches the other backends'.
     pub fn settle(&mut self) -> Result<(), RenderError> {
+        self.check_lost()?;
         if self.frame_open {
             return Ok(());
         }
         self.queue.submit([]);
         Ok(())
+    }
+
+    /// A lost device, once `wgpu` has said the device is lost.
+    fn check_lost(&self) -> Result<(), RenderError> {
+        let reason = self.lost.lock().ok().and_then(|held| held.clone());
+        match reason {
+            Some(reason) => Err(RenderError::DeviceLost { reason }),
+            None => Ok(()),
+        }
     }
 
     /// Whether the last frame found its window can't be seen.

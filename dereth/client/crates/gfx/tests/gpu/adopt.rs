@@ -430,14 +430,20 @@ fn the_device_request_is_the_ordinary_one_with_the_flag_off() {
         off[0],
         "the instance differs only by its version"
     );
-    // The same device extensions, and ray queries' where the device has them.
+    // The same device extensions, then ray queries' where the device has them.
     let rays = [
         "VK_KHR_acceleration_structure",
         "VK_KHR_ray_query",
         "VK_KHR_deferred_host_operations",
     ];
     let expected = if traces {
-        format!("device extensions {rays:?}")
+        let ordinary = off[1].trim_end_matches(']');
+        let rays = rays.map(|r| format!("{r:?}")).join(", ");
+        if ordinary.ends_with('[') {
+            format!("{ordinary}{rays}]")
+        } else {
+            format!("{ordinary}, {rays}]")
+        }
     } else {
         off[1].clone()
     };

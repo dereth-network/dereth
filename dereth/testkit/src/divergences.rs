@@ -483,6 +483,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               and nothing opens without the player saying so.",
     },
     Divergence {
+        id: "CD-device-lost-ends-the-run",
+        title: "A lost graphics device is reported, and the client closes",
+        change: "When the graphics device is lost (the driver removed or reset it, or the card \
+                 stopped responding) the client shows an error box saying so, with what the \
+                 device and its driver said of why, and closes with an error that its crash log \
+                 keeps. It does not make a new device and go on. The final client reset a lost \
+                 device and went on drawing, and closed without a word when the reset failed.",
+        why: "A modern graphics card that stops responding is reset by the system and comes back \
+              as a new device, which nothing drawn so far survives; saying so, and why, leaves the \
+              player and a bug report something to go on instead of a client that vanished.",
+    },
+    Divergence {
         id: "CD-era-action-availability",
         title: "Commands follow the world's era",
         change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has.",

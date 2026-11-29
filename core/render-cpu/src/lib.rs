@@ -93,6 +93,10 @@ pub enum RenderError {
     /// A Vulkan or Win32 call failed.
     #[error("graphics device error: {0}")]
     Device(String),
+    /// The graphics device is gone: the driver removed or reset it, or it stopped responding.
+    /// Nothing more can be drawn on it. `reason` is what the device and the driver said.
+    #[error("the graphics device was lost: {reason}")]
+    DeviceLost { reason: String },
     /// A path the renderer deliberately does not implement; see the message for which and why.
     #[error("unsupported: {0}")]
     Unsupported(&'static str),

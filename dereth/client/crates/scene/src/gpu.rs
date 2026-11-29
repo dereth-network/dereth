@@ -275,6 +275,10 @@ mod imp {
         pub fn present_costs(&mut self) -> Option<dereth_client_runtime::report::PresentCosts> {
             let world = self.world.as_ref()?;
             let c = world.frame_costs();
+            // The frame just ended carried the number before the device's count of frames.
+            let device_frame = self.gpu.frame_stamp().saturating_sub(1);
+            let world_undrawn =
+                !dereth_client_runtime::report::world_drawn_in(c.frame, device_frame);
             #[cfg_attr(not(feature = "remaster"), allow(unused_mut))]
             let mut costs = dereth_client_runtime::report::PresentCosts {
                 walk: c.walk,
@@ -282,13 +286,22 @@ mod imp {
                 draws: c.draws,
                 cells: c.cells,
                 objects: c.objects,
+                device_frame: Some(device_frame),
+                world_undrawn,
                 ..Default::default()
             };
             #[cfg(feature = "remaster")]
             if let Some(r) = world.remaster_frame_costs(&mut self.gpu) {
-                costs.gpu = r.passes;
+                if let Some((frame, passes)) = r.timed {
+                    costs.gpu = passes;
+                    costs.gpu_new = true;
+                    costs.gpu_frame = frame;
+                }
                 costs.items = Some(r.items);
                 costs.forward = Some(r.forward);
+                costs.remaster_draws = Some(r.draws);
+                costs.remaster_indirect = Some(r.indirect);
+                costs.remaster_dispatches = Some(r.dispatches);
             }
             Some(costs)
         }

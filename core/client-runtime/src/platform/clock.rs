@@ -133,9 +133,116 @@ pub fn install_local_utc_offset(f: fn(i64) -> i32) {
 /// The shift from UTC the host's `localtime` would apply to `unix_secs`, in seconds; `0` (UTC)
 /// before the host has installed its answer, which is what the host's own answer is when it
 /// cannot tell.
+///
+/// The host is asked once for each UTC quarter hour ([`OffsetCache`]), and what the asking cost is
+/// added up until [`take_offset_cost`].
 #[must_use]
 pub fn local_utc_offset_secs(unix_secs: i64) -> i32 {
-    LOCAL_UTC_OFFSET.get().map_or(0, |f| f(unix_secs))
+    let Some(host) = LOCAL_UTC_OFFSET.get() else {
+        return 0;
+    };
+    let mut held = OFFSETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (cache, cost) = &mut *held;
+    let started = Instant::now();
+    cache.answer(unix_secs, cost, *host, &mut || {
+        started.elapsed().as_secs_f64()
+    })
+}
+
+/// The answers [`local_utc_offset_secs`] has kept, and what asking cost since it was last taken.
+static OFFSETS: std::sync::Mutex<(OffsetCache, OffsetCost)> =
+    std::sync::Mutex::new((OffsetCache::new(), OffsetCost::new()));
+
+/// What the local offset was asked for since the last take, and what the host's answers cost; the
+/// count and the time start again from nothing.
+pub fn take_offset_cost() -> OffsetCost {
+    let mut held = OFFSETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::take(&mut held.1)
+}
+
+/// How many times the local offset was asked for, how many of those the host answered (the rest
+/// were kept answers), and the seconds the host's answers took.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OffsetCost {
+    pub calls: u32,
+    pub asked: u32,
+    pub secs: f64,
+}
+
+impl OffsetCost {
+    const fn new() -> Self {
+        Self {
+            calls: 0,
+            asked: 0,
+            secs: 0.0,
+        }
+    }
+}
+
+/// The seconds in a quarter hour. Every zone's offset from UTC is a whole number of quarter hours,
+/// and every change of a zone's offset (into or out of daylight saving, or a new rule) falls on a
+/// local hour or half or quarter hour, which is a UTC quarter hour too. So every instant of one UTC
+/// quarter hour has the same offset, and an answer for one is the answer for all of them.
+pub const OFFSET_BUCKET_SECS: i64 = 900;
+
+/// How many quarter hours' answers are kept: the present one and the few fixed instants an
+/// interface formats every frame (a character's birth, a house's dates).
+const OFFSET_ANSWERS: usize = 8;
+
+/// The local offset's answers, kept by UTC quarter hour ([`OFFSET_BUCKET_SECS`]); the oldest kept
+/// answer makes room for a new one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OffsetCache {
+    answers: [(i64, i32); OFFSET_ANSWERS],
+    held: usize,
+    next: usize,
+}
+
+impl Default for OffsetCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OffsetCache {
+    /// No answers kept.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            answers: [(0, 0); OFFSET_ANSWERS],
+            held: 0,
+            next: 0,
+        }
+    }
+
+    /// The offset for `unix_secs`: the answer kept for its quarter hour, or `host`'s, kept. The
+    /// call is counted in `cost`, and so are the host's answer and the seconds it took on `clock`
+    /// (read before and after).
+    pub fn answer(
+        &mut self,
+        unix_secs: i64,
+        cost: &mut OffsetCost,
+        host: impl FnOnce(i64) -> i32,
+        clock: &mut dyn FnMut() -> f64,
+    ) -> i32 {
+        cost.calls = cost.calls.saturating_add(1);
+        let bucket = unix_secs.div_euclid(OFFSET_BUCKET_SECS);
+        if let Some((_, offset)) = self.answers[..self.held].iter().find(|(b, _)| *b == bucket) {
+            return *offset;
+        }
+        let before = clock();
+        let offset = host(unix_secs);
+        cost.secs += (clock() - before).max(0.0);
+        cost.asked = cost.asked.saturating_add(1);
+        self.answers[self.next] = (bucket, offset);
+        self.next = (self.next + 1) % OFFSET_ANSWERS;
+        self.held = (self.held + 1).min(OFFSET_ANSWERS);
+        offset
+    }
 }
 
 /// The simulated step a headless run advances by, one per frame.
@@ -448,8 +555,8 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use super::{
-        FixedStepClock, FrameLimiter, Pacer, SystemClock, Timer, EXTERNAL_TIME_EPSILON,
-        HEADLESS_STEP,
+        FixedStepClock, FrameLimiter, OffsetCache, OffsetCost, Pacer, SystemClock, Timer,
+        EXTERNAL_TIME_EPSILON, HEADLESS_STEP, OFFSET_BUCKET_SECS,
     };
     use std::time::Duration;
 
@@ -492,6 +599,67 @@ mod tests {
             self.starts.push(self.now_us);
             waited
         }
+    }
+
+    /// The host is asked for the local offset once a UTC quarter hour: every other instant of the
+    /// quarter hour has its answer, so the hour a clock changes is still exact, and each call and
+    /// each of the host's answers is counted with the time the host took.
+    #[test]
+    fn the_local_offset_is_asked_once_a_quarter_hour_and_its_cost_is_counted() {
+        // A zone an hour east that goes to two hours at 1:00 UTC on day 0.
+        let zone = |t: i64| if t < 3600 { 3600 } else { 7200 };
+        let mut cache = OffsetCache::new();
+        let mut cost = OffsetCost::default();
+        let asked = std::cell::RefCell::new(Vec::new());
+        // The clock reads 10.0 then 10.25 around each answer the host gives.
+        let mut reads = [10.0, 10.25].into_iter().cycle();
+        let mut clock = || reads.next().unwrap_or(0.0);
+        let mut ask = |t: i64| {
+            cache.answer(
+                t,
+                &mut cost,
+                |t| {
+                    asked.borrow_mut().push(t);
+                    zone(t)
+                },
+                &mut clock,
+            )
+        };
+        // The last quarter hour before the change, three times; then the first one after it.
+        assert_eq!(ask(2700), 3600);
+        assert_eq!(ask(3000), 3600);
+        assert_eq!(ask(3599), 3600);
+        assert_eq!(ask(3600), 7200);
+        assert_eq!(ask(4499), 7200);
+        assert_eq!(
+            *asked.borrow(),
+            [2700, 3600],
+            "the host is asked once a quarter hour"
+        );
+        // An instant before 1970 has its own quarter hour.
+        assert_eq!(ask(-1), 3600);
+        assert_eq!(asked.borrow().last(), Some(&-1));
+        assert_eq!(cost.calls, 6);
+        assert_eq!(cost.asked, 3);
+        assert!((cost.secs - 0.75).abs() < 1e-9, "{cost:?}");
+    }
+
+    /// The answers kept are the newest eight quarter hours asked about; an older one is asked
+    /// again.
+    #[test]
+    fn the_oldest_kept_offset_makes_room_for_a_new_one() {
+        let mut cache = OffsetCache::new();
+        let mut cost = OffsetCost::default();
+        let mut clock = || 0.0;
+        for q in 0..9_i64 {
+            cache.answer(q * OFFSET_BUCKET_SECS, &mut cost, |_| 0, &mut clock);
+        }
+        assert_eq!(cost.asked, 9);
+        // Quarter hour 8 is kept; quarter hour 0 made room for it.
+        cache.answer(8 * OFFSET_BUCKET_SECS, &mut cost, |_| 0, &mut clock);
+        assert_eq!(cost.asked, 9);
+        cache.answer(0, &mut cost, |_| 0, &mut clock);
+        assert_eq!(cost.asked, 10);
     }
 
     /// Each limit spaces the starts of frames by its share of a second on the clock: ten by the

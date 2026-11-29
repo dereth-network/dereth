@@ -153,17 +153,44 @@ pub trait SceneMut: Scene {
     fn set_world_fog(&mut self, on: bool) -> bool;
 }
 
-/// A presentation's failure, as the application reports it: the device's own message.
+/// A presentation's failure, as the application reports it: the device's own message, and
+/// whether the device is gone.
 ///
 /// The trait returns this rather than a renderer's error type, so the application loop names no
 /// renderer; a device presentation converts its errors on the way out, and the message the
 /// application prints (`Display`) is the device error's own text, unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresentError(pub String);
+pub struct PresentError {
+    /// The device error's own text.
+    pub message: String,
+    /// The graphics device is gone, and nothing more can be drawn: the frame loop ends the run
+    /// and tells the player.
+    pub device_lost: bool,
+}
+
+impl PresentError {
+    /// A failure with the device's message `message`; the device is still there.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            device_lost: false,
+        }
+    }
+
+    /// The device is gone; `message` is what the device said of why.
+    #[must_use]
+    pub fn device_lost(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            device_lost: true,
+        }
+    }
+}
 
 impl std::fmt::Display for PresentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -568,6 +595,9 @@ pub struct NullPresentation {
     /// Told when this presentation is dropped.
     #[cfg(test)]
     pub(crate) drop_log: Option<std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>>,
+    /// What the next frame's end answers, in place of success.
+    #[cfg(test)]
+    pub(crate) end_frame_fails: Option<PresentError>,
 }
 
 #[cfg(test)]
@@ -592,6 +622,8 @@ impl NullPresentation {
             world_bands: Vec::new(),
             #[cfg(test)]
             drop_log: None,
+            #[cfg(test)]
+            end_frame_fails: None,
         }
     }
 
@@ -652,6 +684,10 @@ impl Presentation for NullPresentation {
     }
     fn end_frame(&mut self) -> Result<(), PresentError> {
         self.counts.end_frame += 1;
+        #[cfg(test)]
+        if let Some(e) = self.end_frame_fails.take() {
+            return Err(e);
+        }
         Ok(())
     }
     fn skip_frame(&mut self) -> Result<(), PresentError> {

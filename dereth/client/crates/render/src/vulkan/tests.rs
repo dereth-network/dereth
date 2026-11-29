@@ -46,6 +46,27 @@ fn only_the_layouts_report_is_a_warning_and_only_once_its_support_was_under_repo
     }
 }
 
+/// The driver's word that the device is lost becomes a lost device, naming the call; every other
+/// failure stays an ordinary device error.
+#[test]
+fn only_a_lost_device_answer_becomes_a_lost_device() {
+    let lost = vkr::<()>("vkQueueSubmit", Err(vk::Result::ERROR_DEVICE_LOST));
+    assert!(
+        matches!(&lost, Err(RenderError::DeviceLost { reason }) if reason == "vkQueueSubmit: ERROR_DEVICE_LOST"),
+        "{lost:?}"
+    );
+    for other in [
+        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+        vk::Result::ERROR_SURFACE_LOST_KHR,
+        vk::Result::TIMEOUT,
+    ] {
+        assert!(
+            matches!(vk_error("vkQueueSubmit", other), RenderError::Device(_)),
+            "{other}"
+        );
+    }
+}
+
 /// Create a test device, or return `None` when Vulkan is unavailable.
 /// Every test here skips rather than fails in that case: the pure-logic half of each unit is
 /// tested elsewhere and does not need a device.
