@@ -60,8 +60,12 @@ pub struct RemasterLampCapture {
     /// static light's.
     pub places: Vec<([f32; 3], [f32; 3], bool)>,
     /// The remaster's material target, four bytes a pixel: the light class, the material's kind,
-    /// and two bytes the class gives a meaning of its own.
+    /// and two bytes the class gives a meaning of its own (on a room's walls, the room's key).
     pub material: Vec<[u8; 4]>,
+    /// The rooms held, by the keys their walls carry in the material target: each one's cell's
+    /// full id. A key names its room only for as long as it is held, and the same room may carry
+    /// another key had the blocks come in another order.
+    pub rooms: std::collections::BTreeMap<u16, u32>,
     /// Each piece of the view's list of the lamps that reach it, as the device listed them, and
     /// as the processor lists them from the same lamps.
     pub lists: Vec<Vec<u32>>,
@@ -125,6 +129,15 @@ impl SceneDraw {
         }
     }
 
+    /// Have the remaster take the scene's changes from the next frame on in another order than
+    /// they came (the reverse of their blocks' and objects' order), or as they came again.
+    #[cfg(feature = "test-support")]
+    pub fn set_remaster_intake_reversed(&self, reversed: bool, gpu: &mut Gpu) {
+        if let Some(r) = remaster(gpu) {
+            r.renderer().set_intake_reversed(reversed);
+        }
+    }
+
     /// What the running remaster's lamps light; `None` while it is off.
     #[cfg(feature = "test-support")]
     #[must_use]
@@ -163,6 +176,11 @@ impl SceneDraw {
         };
         let back = renderer.read_back()?;
         let material = back.material.as_chunks::<4>().0.to_vec();
+        let rooms = renderer
+            .room_cells()
+            .into_iter()
+            .filter_map(|(key, cell)| Some((u16::try_from(key).ok()?, cell)))
+            .collect();
         let halos = halos_seen(renderer, &back.depth).unwrap_or_default();
         let (light, lists) = renderer.lamp_read_back()?;
         let half = |w: [u8; 2]| f16_to_f32(u16::from_le_bytes(w));
@@ -203,6 +221,7 @@ impl SceneDraw {
             strengths,
             places,
             material,
+            rooms,
             lists,
             reference,
             differences,

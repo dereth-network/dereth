@@ -270,6 +270,10 @@ pub struct Renderer {
     waiting: waiting::Waiting,
     /// How much of the scene's changes a frame takes ([`Self::set_intake_budget`]).
     intake_budget: Option<usize>,
+    /// The scene's changes taken in the reverse of their blocks' and objects' order
+    /// ([`Self::set_intake_reversed`]).
+    #[cfg(any(test, feature = "test-support"))]
+    intake_reversed: bool,
     /// The last frame's view and projection, and whether it drew the sun's shadows.
     view_projection: glam::Mat4,
     eye: Vec3,
@@ -735,6 +739,8 @@ impl Renderer {
             changes: terrain::ChangeCounts::default(),
             waiting: waiting::Waiting::default(),
             intake_budget: None,
+            #[cfg(any(test, feature = "test-support"))]
+            intake_reversed: false,
             view_projection: glam::Mat4::IDENTITY,
             eye: Vec3::ZERO,
             shadowed: false,
@@ -1417,6 +1423,30 @@ impl Renderer {
         self.intake_budget = budget;
     }
 
+    /// Take the scene's changes from the next frame on in another order than they came: in the
+    /// reverse of their blocks' and objects' order (the objects before the blocks, the highest of
+    /// each first), each one's own changes still in their order. What is drawn once every change
+    /// is taken is the same either way.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_intake_reversed(&mut self, reversed: bool) {
+        self.intake_reversed = reversed;
+    }
+
+    /// The rooms held, by the keys their walls carry in the material target: each one's cell's
+    /// full id. A room's key is only its name while it is held, and the same room may carry
+    /// another key had the blocks come in another order.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn room_cells(&self) -> std::collections::BTreeMap<u32, u32> {
+        self.scene
+            .blocks
+            .values()
+            .flat_map(|b| b.rooms.iter())
+            .filter(|r| r.key != NONE)
+            .map(|r| (r.key, r.id))
+            .collect()
+    }
+
     /// Take one frame of the scene: its changes, with their assets read from `src`, then its
     /// state, which the next recording draws. `detail` names the detail pictures the buildings'
     /// shells and the rooms' walls are drawn under, with their tilings, when they are.
@@ -1468,6 +1498,12 @@ impl Renderer {
             meshes: self.skins.meshes(),
         };
         let src: &mut dyn AssetSource = &mut with_skins;
+        #[cfg(any(test, feature = "test-support"))]
+        let deltas = if self.intake_reversed {
+            waiting::reversed(deltas)
+        } else {
+            deltas
+        };
         // The changes whose pictures are ready, in order; the rest wait for theirs.
         let deltas = self.waiting.admit(
             deltas,

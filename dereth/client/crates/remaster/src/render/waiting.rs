@@ -33,6 +33,14 @@ fn subject(d: &SceneDelta) -> Subject {
     }
 }
 
+/// `deltas` in the reverse of their blocks' and objects' order (the objects before the blocks,
+/// the highest of each first), each one's own changes still in the order they came.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn reversed(mut deltas: Vec<SceneDelta>) -> Vec<SceneDelta> {
+    deltas.sort_by_key(|d| std::cmp::Reverse(subject(d)));
+    deltas
+}
+
 /// What taking a change costs a frame, roughly: its placements, rooms and parts, each a row or
 /// more to write and a mesh to make ready, over a little for the change itself.
 #[must_use]

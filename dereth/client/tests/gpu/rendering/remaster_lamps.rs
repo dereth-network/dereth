@@ -15,6 +15,8 @@
 //!   indoor stations, every room the frame shows 2,000 pixels or more of has its walls, on
 //!   average, within [`ROOM_BAND`] display levels of Retail Look's, and the objects indoors
 //!   together within [`OBJECT_BAND`]; the lamps change a quarter or more of the indoor pixels.
+//! - **Whatever order.** The rooms' light is the same whichever order the blocks came in, though
+//!   the rooms' keys in the material target are not: a room is named by its cell.
 //! - **Their glow.** At night a lamp's own flame or glass is bright, and a halo stands round it where
 //!   its light reaches nothing.
 //! - **Nothing kept.** The lamps keep nothing of the rooms from frame to frame: after a walk, their
@@ -224,16 +226,31 @@ fn with_the_lamps_off_nothing_is_listed_or_drawn() {
 const STAMP: f32 = 0.999_998;
 
 /// One station drawn by the remaster with the light per pixel and its lamps as `lamps` says: the
-/// frame's pixels, and on the frame's own grid the remaster's light class, room (the low half of
-/// a room's cell id, on its walls, while the lamps draw) and depth.
+/// frame's pixels, and on the frame's own grid the remaster's light class, room (a room's cell's
+/// full id, on its walls, while the lamps draw; 0 elsewhere) and depth.
 struct Lit {
     rgba: Vec<u8>,
     class: Vec<u8>,
-    room: Vec<u16>,
+    room: Vec<u32>,
     depth: Vec<f32>,
+    /// The rooms held, by the keys their walls carry in the material target, while the lamps
+    /// draw.
+    rooms: std::collections::BTreeMap<u16, u32>,
 }
 
 fn lit(store: &Arc<RetailDatStore>, name: &str, size: (u32, u32), lamps: RemasterLamps) -> Lit {
+    lit_taking(store, name, size, lamps, false)
+}
+
+/// [`lit`], the remaster taking the scene's changes in the reverse of their blocks' and objects'
+/// order when `reversed`.
+fn lit_taking(
+    store: &Arc<RetailDatStore>,
+    name: &str,
+    size: (u32, u32),
+    lamps: RemasterLamps,
+    reversed: bool,
+) -> Lit {
     let station = remaster_frames::stations(store, &[name])
         .pop()
         .expect("the station");
@@ -255,6 +272,9 @@ fn lit(store: &Arc<RetailDatStore>, name: &str, size: (u32, u32), lamps: Remaste
         .draw
         .set_remaster_light(dereth_scene::world_scene::RemasterLight::Pixel, &mut gpu);
     shot.scene.draw.set_remaster_lamps(lamps, &mut gpu);
+    shot.scene
+        .draw
+        .set_remaster_intake_reversed(reversed, &mut gpu);
     for _ in 0..6 {
         shot.step(&mut gpu);
     }
@@ -265,13 +285,12 @@ fn lit(store: &Arc<RetailDatStore>, name: &str, size: (u32, u32), lamps: Remaste
         .draw
         .remaster_capture(&mut gpu)
         .expect("the remaster drew");
-    let material = shot
-        .scene
-        .draw
-        .remaster_lamp_capture(&mut gpu)
-        .map(|l| l.material);
+    let lamp_capture = shot.scene.draw.remaster_lamp_capture(&mut gpu);
+    let material = lamp_capture.as_ref().map(|l| &l.material);
+    let rooms = lamp_capture.as_ref().map(|l| &l.rooms);
+    let held = rooms.cloned().unwrap_or_default();
     let n = (w * h) as usize;
-    let (mut class, mut room, mut depth) = (vec![0u8; n], vec![0u16; n], vec![1.0f32; n]);
+    let (mut class, mut room, mut depth) = (vec![0u8; n], vec![0u32; n], vec![1.0f32; n]);
     for y in 0..c.height {
         for x in 0..c.width {
             let (fx, fy) = (x + c.x, y + c.y);
@@ -280,8 +299,9 @@ fn lit(store: &Arc<RetailDatStore>, name: &str, size: (u32, u32), lamps: Remaste
                 let from = (y * c.width + x) as usize;
                 class[at] = c.class[from];
                 depth[at] = c.depth[from];
-                if let Some(m) = material.as_ref().and_then(|m| m.get(from)) {
-                    room[at] = u16::from(m[2]) | (u16::from(m[3]) << 8);
+                if let Some(m) = material.and_then(|m| m.get(from)).filter(|m| m[0] == ROOM) {
+                    let key = u16::from(m[2]) | (u16::from(m[3]) << 8);
+                    room[at] = rooms.and_then(|r| r.get(&key)).copied().unwrap_or(0);
                 }
             }
         }
@@ -302,6 +322,7 @@ fn lit(store: &Arc<RetailDatStore>, name: &str, size: (u32, u32), lamps: Remaste
         class,
         room,
         depth,
+        rooms: held,
     }
 }
 
@@ -321,9 +342,9 @@ impl Mean {
 
 /// The rooms' walls' mean brightness, each room by its walls' pixels both drew, then every
 /// indoor object's pixel's together.
-fn room_means(retail: &remaster_frames::Frame, r: &Lit) -> (Vec<(u16, Mean)>, Mean) {
+fn room_means(retail: &remaster_frames::Frame, r: &Lit) -> (Vec<(u32, Mean)>, Mean) {
     // ORDER-OK: reported in room order.
-    let mut rooms: std::collections::BTreeMap<u16, (usize, u64, u64)> =
+    let mut rooms: std::collections::BTreeMap<u32, (usize, u64, u64)> =
         std::collections::BTreeMap::new();
     let mut objects = (0usize, 0u64, 0u64);
     for i in 0..r.class.len() {
@@ -381,7 +402,7 @@ fn every_rooms_walls_are_as_bright_as_retail_looks_within_the_band() {
         let (rooms, objects) = room_means(&retail, &r);
         for (id, m) in &rooms {
             eprintln!(
-                "{name} room {id:04x}: {} px, Retail Look {:.2}, lamps {:.2}, {:+.2}",
+                "{name} room {id:08x}: {} px, Retail Look {:.2}, lamps {:.2}, {:+.2}",
                 m.pixels,
                 m.retail,
                 m.lamps,
@@ -412,7 +433,7 @@ fn every_rooms_walls_are_as_bright_as_retail_looks_within_the_band() {
                 .map_or(ROOM_BAND, |a| a.2);
             if m.off().abs() > band {
                 outside.push(format!(
-                    "{name} room {id:04x} ({} px): {:.2} against Retail Look's {:.2}",
+                    "{name} room {id:08x} ({} px): {:.2} against Retail Look's {:.2}",
                     m.pixels, m.lamps, m.retail
                 ));
             }
@@ -438,22 +459,95 @@ fn every_rooms_walls_are_as_bright_as_retail_looks_within_the_band() {
 /// and 6.0 under, in the doorway's house.
 const ROOM_BAND: f64 = 6.0;
 
-/// The rooms outside [`ROOM_BAND`], a station, a room and how far its walls may be from Retail
-/// Look's: three rooms of the indoor station's house and a dungeon's side room, which with the
-/// light per pixel, soft and with no edge, draw darker than Retail Look's, and that is accepted.
-/// Measured at 960 by 540, 25.2, 9.6, 7.4 and 8.8 under (17.3 and under 6 in the house with
-/// retail's own light worked out at every pixel, which lit the hideout's floor 6.5 too bright and
-/// ringed each light where its light reached its most).
-const ACCEPTED_ROOMS: [(&str, u16, f64); 4] = [
-    ("indoor", 0x0053, 26.0),
-    ("indoor", 0x0054, 10.0),
-    ("indoor", 0x0055, 9.0),
-    ("dungeon", 0x04f9, 10.0),
+/// The rooms outside [`ROOM_BAND`], a station, a room by its cell and how far its walls may be
+/// from Retail Look's: three rooms of the indoor station's house and a dungeon's side room, which
+/// with the light per pixel, soft and with no edge, draw darker than Retail Look's, and that is
+/// accepted. Measured at 960 by 540, 25.2, 9.6, 7.4 and 8.8 under (17.3 and under 6 in the house
+/// with retail's own light worked out at every pixel, which lit the hideout's floor 6.5 too bright
+/// and ringed each light where its light reached its most).
+const ACCEPTED_ROOMS: [(&str, u32, f64); 4] = [
+    ("indoor", 0xA9B4_0142, 26.0),
+    ("indoor", 0xA9B4_0143, 10.0),
+    ("indoor", 0xA9B4_0144, 9.0),
+    ("dungeon", 0x019E_0111, 10.0),
 ];
 
 /// How far the objects indoors' mean brightness may be from Retail Look's, display levels:
 /// measured the same way, the farthest is 2.6.
 const OBJECT_BAND: f64 = 4.0;
+
+/// **The rooms' light whatever order the blocks came in**: at the indoor station and a dungeon's,
+/// with the light per pixel and the indoor lamps on, the remaster taking the scene's changes in
+/// the reverse of their blocks' and objects' order gives the rooms other keys in its material
+/// target, and draws the same frame: each pixel shows the same room, every room the frame shows
+/// 2,000 pixels or more of is as bright within [`ORDER_SLACK`] display levels, and the frame's
+/// pixels are on average within [`ORDER_SLACK`] of each other.
+#[test]
+fn the_rooms_light_is_the_same_whatever_order_the_blocks_came_in() {
+    let _gpu = crate::common::gpu_lock();
+    let store = crate::common::dats();
+    let size = (960, 540);
+    let on = RemasterLamps {
+        indoor: true,
+        outdoor: false,
+    };
+    let mut rekeyed = 0;
+    for name in ["indoor", "dungeon"] {
+        let came = lit_taking(&store, name, size, on, false);
+        let other = lit_taking(&store, name, size, on, true);
+        rekeyed += usize::from(came.rooms != other.rooms);
+        let moved = came
+            .room
+            .iter()
+            .zip(&other.room)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(moved, 0, "{name}: {moved} pixels show another room");
+        // ORDER-OK: reported in room order.
+        let mut rooms: std::collections::BTreeMap<u32, (usize, u64, u64)> =
+            std::collections::BTreeMap::new();
+        for (i, room) in came.room.iter().enumerate() {
+            if *room == 0 {
+                continue;
+            }
+            let sum = |px: &[u8]| -> u64 { (0..3).map(|c| u64::from(px[i * 4 + c])).sum() };
+            let e = rooms.entry(*room).or_default();
+            e.0 += 1;
+            e.1 += sum(&came.rgba);
+            e.2 += sum(&other.rgba);
+        }
+        let mut checked = 0;
+        for (id, (n, a, b)) in rooms.iter().filter(|r| r.1 .0 >= 2_000) {
+            #[allow(clippy::cast_precision_loss)] // pixel counts and sums of bytes
+            let (a, b) = (*a as f64 / (n * 3) as f64, *b as f64 / (n * 3) as f64);
+            eprintln!("{name} room {id:08x}: {n} px, {a:.2} as they came, {b:.2} the other way");
+            assert!(
+                (a - b).abs() <= ORDER_SLACK,
+                "{name} room {id:08x}: {a:.2} as the blocks came, {b:.2} the other way"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 2, "{name}: {checked} rooms checked");
+        let total: u64 = came
+            .rgba
+            .iter()
+            .zip(&other.rgba)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        #[allow(clippy::cast_precision_loss)] // a frame's bytes
+        let mean = total as f64 / came.rgba.len() as f64;
+        eprintln!("{name}: the frames differ by {mean:.4} display levels a channel");
+        assert!(
+            mean <= ORDER_SLACK,
+            "{name}: the frames differ by {mean:.4} a channel"
+        );
+    }
+    assert!(rekeyed > 0, "the other order gave no room another key");
+}
+
+/// How far, display levels, a room's mean brightness, or the frame's pixels on average, may
+/// differ between the blocks taken in two orders: measured, not at all at either station.
+const ORDER_SLACK: f64 = 0.05;
 
 /// The lamps' light, and the light classes, of the dungeon station's frame once the body has
 /// turned for a second and a half and walked for a second and a half, the light per pixel on and
