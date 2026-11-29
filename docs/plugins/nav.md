@@ -114,10 +114,11 @@ would:
   back past it. It never uses the turn-to-heading a move does.
 - **It aims where the object is going.** The object's place reaches the client in updates; the
   host reckons its pace from the places it changed to, and aims a moment ahead of it (half a
-  second at its pace, 6 m at most) rather than at where it was last seen. An update that comes
-  late, or one that moves it much less than its pace, is taken as the object stopping: from then
-  it is aimed at where it was last seen, and one or two updates in a row after it stood (its stop
-  put right) do not set the character off again.
+  second at its pace, 6 m at most) rather than at where it was last seen. The object's movement
+  update saying it stopped (it often comes before its place shows it), an update of its place
+  that comes late, or one that moves it much less than its pace, is taken as the object stopping:
+  from then it is aimed at where it was last seen, and one or two updates in a row after it stood
+  (its stop put right) do not set the character off again.
 - **It keeps pace near the range.** While the object moves away, the character walks (holding the
   walk key) from the range out to a metre past it, and runs again beyond, so a faster character
   settles at the object's pace without stopping. It stands only within the range of where the

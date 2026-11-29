@@ -171,10 +171,14 @@ struct Scene {
     sight_known: bool,
     /// Times the body ran into a wall.
     blocked: u32,
-    /// Frames the client takes to turn the run lock over when asked, as its own control does,
-    /// and the turns asked and not yet made: frames left for each.
+    /// Frames the client takes to set the run lock when asked, as its own control does, and the
+    /// state asked and not yet set, with the frames left: a later ask takes the earlier's place.
     lock_lag: u32,
-    lock_turns: Vec<u32>,
+    lock_asked: Option<(u32, bool)>,
+    /// Whether the leader's movement updates reach the follower's client, telling it whether the
+    /// leader moves the moment it starts or stops; and what the latest said.
+    motion: bool,
+    leader_moving: Option<bool>,
 }
 
 impl Places for Scene {
@@ -184,6 +188,10 @@ impl Places for Scene {
 
     fn object(&self, id: ObjectId) -> Option<Position> {
         (id == LEADER).then_some(self.leader)
+    }
+
+    fn moving(&self, id: ObjectId) -> Option<bool> {
+        self.leader_moving.filter(|_| id == LEADER)
     }
 
     fn autorun(&self) -> bool {
@@ -215,7 +223,9 @@ impl Scene {
             sight_known: true,
             blocked: 0,
             lock_lag: 0,
-            lock_turns: Vec::new(),
+            lock_asked: None,
+            motion: false,
+            leader_moving: None,
         }
     }
 
@@ -259,24 +269,23 @@ impl Scene {
         self.me = place(nx, ny, h.rem_euclid(360.0));
     }
 
-    /// Turn the run lock over for each turn asked that is due.
-    fn turn_lock(&mut self, log: &mut Log, now: f64) {
-        let due = self.lock_turns.iter().filter(|&&f| f == 0).count();
-        self.lock_turns.retain(|&f| f > 0);
-        for _ in 0..due {
-            if self.autorun {
+    /// Set the run lock asked, once it is due.
+    fn set_lock(&mut self, log: &mut Log, now: f64) {
+        if let Some((0, on)) = self.lock_asked {
+            self.lock_asked = None;
+            if self.autorun && !on {
                 log.stops.push(now);
             }
-            self.autorun = !self.autorun;
+            self.autorun = on;
         }
     }
 
-    /// A frame gone by for the turns of the run lock asked.
+    /// A frame gone by for the run lock asked.
     fn lock_frame(&mut self, log: &mut Log, now: f64) {
-        for f in &mut self.lock_turns {
+        if let Some((f, _)) = self.lock_asked.as_mut() {
             *f = f.saturating_sub(1);
         }
-        self.turn_lock(log, now);
+        self.set_lock(log, now);
     }
 
     /// What the follow asked of the body this frame.
@@ -292,12 +301,11 @@ impl Scene {
                     self.me = place(x, y, f64::from(h));
                 }
                 NavRequest::Autorun(on) => {
-                    // The client turns its run lock over when asked for the other state than
-                    // it shows, a few frames later.
-                    if self.autorun != on {
-                        self.lock_turns.push(self.lock_lag);
-                    }
-                    self.turn_lock(log, now);
+                    // The client sets its run lock to the state asked a few frames later, the
+                    // latest ask winning.
+                    let lag = self.lock_asked.map_or(self.lock_lag, |(f, _)| f);
+                    self.lock_asked = Some((lag, on));
+                    self.set_lock(log, now);
                 }
                 NavRequest::Hold(key, down) => {
                     if down {
@@ -420,6 +428,9 @@ fn follow(
                 place(lx, ly, lh)
             };
             heard = now;
+        }
+        if scene.motion {
+            scene.leader_moving = Some(moving);
         }
         let truth = place(lx, ly, lh);
         let mut frame =
@@ -657,10 +668,22 @@ fn a_follower_stops_behind_a_leader_whose_stop_is_seen_short_and_corrected_late(
 /// One frame of a chase at 30 frames a second: the follower at `me` after the leader last seen
 /// at `seen`, within 3 m, with the line between clear.
 fn chase_frame(chase: &mut crate::chase::Chase, frame: u32, me: (f64, f64), seen: (f64, f64)) {
+    chase_frame_told(chase, frame, me, seen, None);
+}
+
+/// [`chase_frame`], with what the leader's latest movement update said of its moving.
+fn chase_frame_told(
+    chase: &mut crate::chase::Chase,
+    frame: u32,
+    me: (f64, f64),
+    seen: (f64, f64),
+    moving: Option<bool>,
+) {
     let now = f64::from(frame) / 30.0;
     chase.step(
         &place(me.0, me.1, 0.0),
         place(seen.0, seen.1, 0.0),
+        moving,
         3.0,
         now,
         |_, _| Some(true),
@@ -738,5 +761,71 @@ fn a_follower_standing_behind_a_stopped_leader_stays_put_when_its_place_is_put_r
                 at(frame).1 - stopped + 2.0
             );
         }
+    }
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_leader_whose_movement_says_it_stopped_is_taken_to_stand_before_its_place_shows_it() {
+    // Its place heard once a second, running north at 8.5 m/s; it stops at frame 75, half way
+    // between two updates of its place, and its movement update says so at once. The follower
+    // stands 2.5 m behind where it was last seen.
+    let stop = 75;
+    let seen = |frame: u32| {
+        (
+            0.0,
+            8.5 * f64::from(frame.min(stop) - frame.min(stop) % 30) / 30.0,
+        )
+    };
+    let me = (0.0, seen(stop).1 - 2.5);
+    let mut chase = crate::chase::Chase::default();
+    // Until the next update of its place would be late.
+    for frame in 0..stop + 40 {
+        chase_frame_told(&mut chase, frame, me, seen(frame), Some(frame < stop));
+        if (61..stop).contains(&frame) {
+            assert!(
+                !chase.standing(),
+                "at frame {frame} the leader runs away from it, and it goes on"
+            );
+        }
+        if frame >= stop {
+            assert!(
+                chase.standing(),
+                "at frame {frame}, told the leader stopped, it stands within range of where it \
+                 was last seen"
+            );
+        }
+    }
+}
+
+/// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace
+#[test]
+fn a_follower_told_its_leader_stopped_stands_back_before_the_leaders_place_shows_it() {
+    // Heard of a second apart, a leader that stops dead is known to have stopped the moment its
+    // movement update comes: the follower stands behind where it was last seen, rather than
+    // closing on it until its place is late.
+    const LEAST: f64 = 2.5;
+    for length in [
+        50.0, 50.4, 50.8, 51.2, 51.6, 52.0, 52.4, 52.8, 53.2, 53.6, 54.0,
+    ] {
+        let mut scene = Scene::new((0.0, -8.0, 0.0), (0.0, 0.0));
+        scene.every = 1.0;
+        scene.lock_lag = 1;
+        scene.motion = true;
+        let course = Course::legs((0.0, 0.0), 0.0, &[(0.0, length)]);
+        let stop = 0.5 + course.length() / 8.5;
+        let log = follow(&mut scene, &course, 0.5, 8.5, 3.0, stop + 5.0, 30.0);
+        let (closest, _) = log.gap(stop, stop + 5.0);
+        assert!(
+            closest >= LEAST,
+            "{length} m: it closes to {closest:.2} m of the leader"
+        );
+        assert!(
+            log.frames
+                .iter()
+                .filter(|f| f.0 >= stop + 3.0)
+                .all(|f| !f.3),
+            "{length} m: it stands once the leader stands"
+        );
     }
 }

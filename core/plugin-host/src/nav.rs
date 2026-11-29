@@ -773,20 +773,18 @@ impl Nav {
         self.ask_lock(frame);
     }
 
-    /// Ask the client for the run lock wanted, once it shows any change asked before: it turns
-    /// the lock over at an ask for the other state than it shows, so an ask made while a change
-    /// is on its way would be lost, or undo it.
+    /// Ask the client for the run lock wanted when it is not already so, or asked to be. The
+    /// client takes the state asked, the latest ask winning, so an ask made while another is on
+    /// its way stands; one the client has not shown in time is asked again.
     fn ask_lock(&mut self, frame: &mut HookFrame<'_>) {
-        if self.lock_asked(frame).is_some() {
+        let Some(on) = self.lock_wanted else {
             return;
-        }
-        match self.lock_wanted {
-            Some(on) if on != frame.places.autorun() => {
-                frame.nav(NavRequest::Autorun(on));
-                self.lock_asked = Some((on, frame.local_time));
-            }
-            Some(_) => self.lock_wanted = None,
-            None => {}
+        };
+        if on != self.lock(frame) {
+            frame.nav(NavRequest::Autorun(on));
+            self.lock_asked = Some((on, frame.local_time));
+        } else if on == frame.places.autorun() {
+            self.lock_wanted = None;
         }
     }
 
@@ -1005,6 +1003,7 @@ impl Nav {
                         let drive = r.chase.get_or_insert_with(Chase::default).step(
                             &me,
                             at,
+                            frame.places.moving(object),
                             range,
                             now,
                             |a, b| {

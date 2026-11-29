@@ -17,7 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: roads follow AC2's straighter, without the extra kinks.
 - New Dereth: small objects sit on the ground, barrels are solid, and torch tassels hang.
 - Horizon: the date and time now show as soon as you enter the world.
-- Plugins: nav.follow stops behind a leader that stops.
+- Plugins: nav.follow stops behind a leader as soon as it stops.
 - The client now says so when the graphics card stops responding, instead of vanishing.
 - Horizon uses less memory for its fonts.
 - The client uses about a gigabyte less memory with an art pack installed.

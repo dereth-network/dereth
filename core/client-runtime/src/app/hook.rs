@@ -250,7 +250,8 @@ impl<S: Shell> App<S> {
 
     /// The frame hook's movements, applied to the player's character as a player's turning and
     /// run lock are: a turn goes through the turn-to-heading movement and is reported to the
-    /// server as the camera's turn is; the run lock is toggled by its own action when it differs.
+    /// server as the camera's turn is; the run lock is turned over by its own action when, at the
+    /// movement stage, it is not already in the state asked.
     fn apply_hook_nav(&mut self, requests: &[crate::frame_hook::NavRequest]) {
         use crate::frame_hook::NavRequest;
         for r in requests {
@@ -279,15 +280,9 @@ impl<S: Shell> App<S> {
                     }
                 }
                 NavRequest::Heading(heading) => self.steer_heading(heading.rem_euclid(360.0)),
-                NavRequest::Autorun(on) => {
-                    // The client's own steering: the game's run lock, whatever the interface
-                    // makes of the player's keys.
-                    if self.char_input.auto_run != on {
-                        self.actions.steer(crate::actions::Action::begin(
-                            dereth_client_contract::actions::movement::AUTORUN,
-                        ));
-                    }
-                }
+                // The client's own steering: the game's run lock, whatever the interface makes
+                // of the player's keys, as a wanted state the movement stage settles.
+                NavRequest::Autorun(on) => self.actions.steer_run_lock(on),
                 NavRequest::Hold(key, down) => {
                     // The client's own steering too: the control's press or release reaches the
                     // movement step as the game's own movement, the jump's charge and leap

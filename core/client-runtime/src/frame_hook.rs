@@ -227,6 +227,13 @@ pub trait Places {
     fn player(&self) -> Option<dereth_primitives::Position>;
     /// An object's last known position; `None` for one held in a container, or not placed.
     fn object(&self, id: dereth_primitives::ObjectId) -> Option<dereth_primitives::Position>;
+    /// Whether an object's latest movement update has it moving over the ground (stepping,
+    /// running or moving to something, not standing or turning on the spot); `None` where none
+    /// has come, or it cannot tell. It changes the moment the update arrives, ahead of the
+    /// object's position.
+    fn moving(&self, _id: dereth_primitives::ObjectId) -> Option<bool> {
+        None
+    }
     /// Whether the run lock (autorun) is on.
     fn autorun(&self) -> bool;
     /// Whether a straight line from `from` to `to` is clear of the world (its walls, the ground,
@@ -280,6 +287,10 @@ impl Places for StreamPlaces<'_> {
 
     fn object(&self, id: dereth_primitives::ObjectId) -> Option<dereth_primitives::Position> {
         self.objects.presence(id).and_then(|p| p.position)
+    }
+
+    fn moving(&self, id: dereth_primitives::ObjectId) -> Option<bool> {
+        self.objects.presence(id).and_then(|p| p.moving)
     }
 
     fn autorun(&self) -> bool {
@@ -366,7 +377,8 @@ pub enum NavRequest {
     /// doing: a frame's part of steering round while it runs, which a turn-to-heading would
     /// stop.
     Heading(f32),
-    /// Set the run lock on or off.
+    /// Set the run lock on or off: a state, not a turn of the lock, so asking twice for one
+    /// state leaves it in that state, and of two asks before the client acts the later stands.
     Autorun(bool),
     /// Press (`true`) or let go of one of the game's movement controls, as the game's own
     /// movement: held, a step or a turn goes on until it is let go; the jump charges while held

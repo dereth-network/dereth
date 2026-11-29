@@ -202,3 +202,42 @@ fn a_hooks_held_forward_key_runs_on_when_the_window_loses_focus() {
         app.shutdown();
     }
 }
+
+/// Behaviour: plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock
+/// The run lock a hook asks for is a state, not a turn of the lock: asked on twice in one frame,
+/// and again the next frame, it is on; asked off, it is off; asked on and then off in one frame,
+/// the later ask stands.
+#[test]
+fn a_hooks_run_lock_asked_twice_is_in_the_state_asked() {
+    let mut app = setup();
+    player_description(&mut app, "early-inventory-and-casting");
+    let (queue, _) = holder(&mut app);
+    frames(&mut app, 2);
+    let lock = |app: &dereth_client::app::App| app.probe().char_input().auto_run;
+    assert!(!lock(&app));
+    {
+        let mut q = queue.borrow_mut();
+        q.push_back(vec![NavRequest::Autorun(true), NavRequest::Autorun(true)]);
+        q.push_back(vec![NavRequest::Autorun(true)]);
+    }
+    frames(&mut app, 4);
+    assert!(lock(&app), "asked on twice in a frame, then again: on");
+    {
+        let mut q = queue.borrow_mut();
+        q.push_back(vec![NavRequest::Autorun(false)]);
+        q.push_back(vec![NavRequest::Autorun(false)]);
+    }
+    frames(&mut app, 4);
+    assert!(!lock(&app), "asked off: off");
+    queue
+        .borrow_mut()
+        .push_back(vec![NavRequest::Autorun(true), NavRequest::Autorun(false)]);
+    frames(&mut app, 4);
+    assert!(!lock(&app), "on then off in one frame: off");
+    queue
+        .borrow_mut()
+        .push_back(vec![NavRequest::Autorun(false), NavRequest::Autorun(true)]);
+    frames(&mut app, 4);
+    assert!(lock(&app), "off then on in one frame: on");
+    app.shutdown();
+}

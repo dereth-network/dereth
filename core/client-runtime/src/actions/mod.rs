@@ -48,10 +48,20 @@ pub struct ActionQueue {
     /// Actions injected since the last frame began, spliced in after that frame's expiry sweep.
     injected: Vec<Action>,
     /// The client's own steering of the character since the movement stage last took it.
-    steered: Vec<Action>,
+    steered: Vec<Steer>,
     /// The movement controls the client's own steering holds down now, in the order pressed.
     steered_held: Vec<ActionId>,
     stats: ActionStats,
+}
+
+/// One piece of the client's own steering of the character, as the movement stage takes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Steer {
+    /// An action, offered as the game's own movement.
+    Action(Action),
+    /// The run lock wanted on or off. The movement stage turns the lock over only when it is not
+    /// already so as it reaches this, so asking twice for the same state leaves it in that state.
+    RunLock(bool),
 }
 
 /// Whether `id` is a movement control held down for as long as it acts (a step, a turn, the walk
@@ -129,7 +139,16 @@ impl ActionQueue {
                 self.steered_held.push(action.id);
             }
         }
-        self.steered.push(action);
+        self.steered.push(Steer::Action(action));
+    }
+
+    /// The run lock on or off, for the client's own steering (a frame hook's): a wanted state,
+    /// not a turn of the lock. Only the latest ask since the movement stage last took the
+    /// steering stands, in its place among the other steering.
+    pub fn steer_run_lock(&mut self, on: bool) {
+        self.stats.submitted += 1;
+        self.steered.retain(|s| !matches!(s, Steer::RunLock(_)));
+        self.steered.push(Steer::RunLock(on));
     }
 
     /// Press again each movement control the client's own steering holds: the window's focus
@@ -138,12 +157,12 @@ impl ActionQueue {
     pub fn steer_held_again(&mut self) {
         for id in self.steered_held.clone() {
             self.stats.submitted += 1;
-            self.steered.push(Action::begin(id));
+            self.steered.push(Steer::Action(Action::begin(id)));
         }
     }
 
     /// Take the client's own steering since the movement stage last took it.
-    pub fn take_steered(&mut self) -> Vec<Action> {
+    pub fn take_steered(&mut self) -> Vec<Steer> {
         std::mem::take(&mut self.steered)
     }
 
@@ -214,11 +233,32 @@ mod tests {
         q.steer(Action::begin(JUMP));
         let _ = q.take_steered();
         q.steer_held_again();
-        assert_eq!(q.take_steered(), [Action::begin(FORWARD)]);
+        assert_eq!(q.take_steered(), [Steer::Action(Action::begin(FORWARD))]);
         q.steer(Action::end(FORWARD));
         let _ = q.take_steered();
         q.steer_held_again();
         assert!(q.take_steered().is_empty());
+    }
+
+    /// Behaviour: plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock
+    #[test]
+    fn only_the_latest_run_lock_asked_by_the_clients_steering_stands_in_its_place() {
+        let mut q = ActionQueue::default();
+        q.steer_run_lock(true);
+        q.steer(Action::begin(FORWARD));
+        q.steer_run_lock(true);
+        assert_eq!(
+            q.take_steered(),
+            [Steer::Action(Action::begin(FORWARD)), Steer::RunLock(true)],
+            "two asks for the same state are one"
+        );
+        q.steer_run_lock(true);
+        q.steer_run_lock(false);
+        assert_eq!(
+            q.take_steered(),
+            [Steer::RunLock(false)],
+            "the later ask wins"
+        );
     }
 
     #[test]
@@ -228,7 +268,7 @@ mod tests {
         assert!(!q.player_movement(), "the client's own steering");
         q.begin_frame();
         assert!(q.take().is_empty(), "not among the player's actions");
-        assert_eq!(q.take_steered(), [Action::begin(FORWARD)]);
+        assert_eq!(q.take_steered(), [Steer::Action(Action::begin(FORWARD))]);
         assert!(q.take_steered().is_empty());
     }
 

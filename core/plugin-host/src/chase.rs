@@ -3,10 +3,11 @@
 //!
 //! The host looks at the followed object's place every frame. From the places it changed to, and
 //! when, it reckons the object's pace, where it has got to between two updates of its place, and
-//! whether it stands. A stop shows at once, by a change of place much slower than the pace or one
-//! that comes late; from then the object is where it was last seen, and a change or two right
-//! after it stood (its stop put right) is not taken for it moving on. The character is steered by the journeys' follower over a route that keeps
-//! up with the object:
+//! whether it stands. A stop shows at once: by the object's latest movement update, which says it
+//! stopped before its place does, or by a change of place much slower than the pace or one that
+//! comes late. From then the object is where it was last seen, and a change or two right after it
+//! stood (its stop put right) is not taken for it moving on. The character is steered by the
+//! journeys' follower over a route that keeps up with the object:
 //!
 //! - **While the line to it is clear,** straight at where it is going: its place a moment ahead
 //!   at its pace, so the character does not chase where it was.
@@ -214,12 +215,13 @@ impl Chase {
         (dx / (t1 - t0), dy / (t1 - t0))
     }
 
-    /// Whether the object has stopped or sharply slowed at `now`: its next change of place is
-    /// late, or its latest change was much slower than its pace; or its changes since it stood
-    /// have not yet gone on long enough to show it moving on (a stop's correction may come as a
-    /// change or two in a row).
-    fn stopping(&self, now: f64) -> bool {
-        if self.late(now)
+    /// Whether the object has stopped or sharply slowed at `now`: its latest movement update
+    /// (`moving`) says it is not moving, its next change of place is late, or its latest change
+    /// was much slower than its pace; or its changes since it stood have not yet gone on long
+    /// enough to show it moving on (a stop's correction may come as a change or two in a row).
+    fn stopping(&self, now: f64, moving: Option<bool>) -> bool {
+        if moving == Some(false)
+            || self.late(now)
             || self
                 .changes
                 .back()
@@ -250,13 +252,16 @@ impl Chase {
     }
 
     /// One frame of the follow: the character at `me` after the object seen at `at`, within
-    /// `range` metres, at `now` (seconds, any steady clock). `sight` says whether a straight line
-    /// between two places is clear, `None` where it cannot tell; it is asked a few times a second.
+    /// `range` metres, at `now` (seconds, any steady clock). `moving` is whether the object's
+    /// latest movement update has it moving, `None` where that is not known. `sight` says whether
+    /// a straight line between two places is clear, `None` where it cannot tell; it is asked a few
+    /// times a second.
     #[allow(clippy::cast_possible_truncation)]
     pub fn step(
         &mut self,
         me: &Position,
         at: Position,
+        moving: Option<bool>,
         range: f64,
         now: f64,
         sight: impl FnOnce(&Position, &Position) -> Option<bool>,
@@ -269,9 +274,10 @@ impl Chase {
             self.start_again();
         }
         self.saw(at, now);
-        // A stop shows at once: by a change of place much slower than the pace, or a late one.
-        // From then the object is where it was last seen, neither carried on nor aimed ahead of.
-        let stopping = self.stopping(now);
+        // A stop shows at once: by the movement update that says so, or by a change of place much
+        // slower than the pace, or a late one. From then the object is where it was last seen,
+        // neither carried on nor aimed ahead of.
+        let stopping = self.stopping(now, moving);
         let (vx, vy) = if stopping { (0.0, 0.0) } else { self.pace(now) };
         let leader = if stopping {
             at

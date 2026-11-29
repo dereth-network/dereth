@@ -1,6 +1,7 @@
 //! Movement, camera, and action application.
 
 use super::*;
+use crate::actions::Steer;
 
 impl<S: Shell> App<S> {
     /// What a window's focus loss does to the controls the runtime itself latches.
@@ -276,7 +277,7 @@ impl<S: Shell> App<S> {
         {
             self.player_moves += 1;
         }
-        events.extend(pending);
+        events.extend(pending.into_iter().map(Steer::Action));
         // Under the orbit camera the movement keys are turned into the game's movement as it reads
         // them; the mouse's asks are already the game's.
         match self.orbit {
@@ -284,12 +285,22 @@ impl<S: Shell> App<S> {
                 // While a spell is being cast the turning keys step sideways.
                 let now = dereth_primitives::LocalTime(self.timer.cur_time);
                 let casting = self.objects.world.magic.still_casting(now);
-                events.extend(self.orbit_keys.set_casting(casting, settings));
+                events.extend(
+                    self.orbit_keys
+                        .set_casting(casting, settings)
+                        .into_iter()
+                        .map(Steer::Action),
+                );
                 for e in taken {
-                    events.extend(self.orbit_keys.convert(e, settings));
+                    events.extend(
+                        self.orbit_keys
+                            .convert(e, settings)
+                            .into_iter()
+                            .map(Steer::Action),
+                    );
                 }
             }
-            None => events.extend(taken),
+            None => events.extend(taken.into_iter().map(Steer::Action)),
         }
         if events.is_empty() {
             return;
@@ -297,6 +308,15 @@ impl<S: Shell> App<S> {
         self.read_toggle_run();
         let mut declined = Vec::with_capacity(events.len());
         for e in events {
+            let e = match e {
+                Steer::Action(a) => a,
+                // A run lock wanted: turned over by its own action only when it is not already
+                // so here, after whatever came before it, so asking twice never undoes it.
+                Steer::RunLock(on) if on == self.char_input.auto_run => continue,
+                Steer::RunLock(_) => crate::actions::Action::begin(
+                    dereth_client_contract::actions::movement::AUTORUN,
+                ),
+            };
             // The client UI system's complete first Escape leg returns before a following input
             // event. Leaving it in the declined end-of-batch queue would let an old Space-up
             // launch before cancellation. Non-jump Escape remains with its existing owner.

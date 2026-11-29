@@ -887,8 +887,9 @@ pub static ROWS: &[Behaviour] = &[
         says: "A follow turns while it runs and stops to turn only where the way turns more than \
                45 degrees; it aims where its object is going, eases off to a walk near its range \
                while the object moves away, stands only within range of an object that is not \
-               moving away, stops behind an object that stops without passing it, and goes round \
-               the corner the object turned when something stands between them.",
+               moving away, stops behind an object that stops without passing it (as soon as its \
+               movement says so, before its place does), and goes round the corner the object \
+               turned when something stands between them.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-FOLLOW-PACE"),
@@ -1039,7 +1040,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock",
         says: "A plugin's move to a place started within a frame or two of its last one's arrival \
                takes the run lock over: moves in a row set it once, and it is let go once, after \
-               the last.",
+               the last. The client sets the run lock to the state asked, so asking twice in a \
+               frame or two leaves it in that state, and the later of two asks stands.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-CHAIN"),
