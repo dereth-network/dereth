@@ -409,14 +409,20 @@ fn creation_attribute_and_shade_bars_take_one_step_per_wheel_detent() {
 }
 
 /// The retail files' creation screen over a world's own character-creation table, `change`d from
-/// the shipped one.
+/// the shipped one, and bringing its own map picture when `own_map`, its land in `crop`.
 fn own_table_fixture(
+    own_map: bool,
+    crop: Option<chargen::town_page::LandCrop>,
     change: impl FnOnce(&mut dereth_assets::tables::CharGen),
 ) -> (UiShell, CharGenScreen) {
     let store = Arc::new(dereth_dat::testing::open_store_or_fail());
     let mut shell = UiShell::new(&store, (800, 600)).expect("shell");
     let mut tables = Rc::try_unwrap(load_chargen_tables(&*store, &store).expect("creation tables"))
         .unwrap_or_else(|_| panic!("the one copy"));
+    assert!(!tables.own_map_picture, "the retail files bring none");
+    assert_eq!(tables.own_map_crop, None);
+    tables.own_map_picture = own_map;
+    tables.own_map_crop = crop;
     change(
         &mut Rc::get_mut(&mut tables.world)
             .expect("the one copy")
@@ -450,7 +456,7 @@ fn a_worlds_own_two_starts_are_pinned_by_name_where_they_lie_and_chosen_by_their
         ("Cragstone", at(0x5C8D_003B, 180.0, 60.0)),
         ("Kehan", at(0x7697_0012, 54.0, 38.0)),
     ];
-    let (mut shell, mut screen) = own_table_fixture(|cg| {
+    let (mut shell, mut screen) = own_table_fixture(false, None, |cg| {
         cg.starter_areas = areas
             .iter()
             .map(|(name, p)| StarterArea {
@@ -566,4 +572,244 @@ fn a_worlds_own_two_starts_are_pinned_by_name_where_they_lie_and_chosen_by_their
         screen.do_random(&mut shell.ui);
         assert!(screen.state.start_area < 2, "{}", screen.state.start_area);
     }
+}
+
+/// The screen point the map pages mark map coordinates `(east, north)` at, on their picture drawn
+/// over `map`: their own placement on the picture's marker box, then the picture's scale. With
+/// `crop`, the map pages' placement with the crop framed, on a marker box fine enough that its
+/// truncation is far under a pixel, stretched over `map`.
+fn marked_on_picture(
+    map: dereth_ui::Box2D,
+    crop: Option<chargen::town_page::LandCrop>,
+    (east, north): (f64, f64),
+) -> (f64, f64) {
+    use dereth_client_contract::panels::map::MapFrame;
+    use dereth_ui_screens::mapradar::map::{
+        framed_marker, place_marker_on_map, MarkerArea, PAGE_WORLD, SHIPPED_NOTE_BINDING,
+    };
+    let Some(crop) = crop else {
+        let (w, h) = chargen::town_page::MAP_PICTURE_SIZE;
+        #[allow(clippy::cast_possible_truncation)]
+        let (x, y) = place_marker_on_map(SHIPPED_NOTE_BINDING.2, east as f32, north as f32, (0, 0));
+        return (
+            f64::from(map.x0) + f64::from(x) * f64::from(map.width()) / f64::from(w),
+            f64::from(map.y0) + f64::from(y) * f64::from(map.height()) / f64::from(h),
+        );
+    };
+    let frame = MapFrame {
+        west: PAGE_WORLD.west + crop.west * PAGE_WORLD.side,
+        south: PAGE_WORLD.south + (1.0 - crop.north - crop.side) * PAGE_WORLD.side,
+        side: crop.side * PAGE_WORLD.side,
+    };
+    let fine = MarkerArea {
+        x0: 0,
+        x1: 99_999,
+        y0: 0,
+        y1: 99_999,
+    };
+    let (x, y) = framed_marker(fine, Some(frame), east, north, (0, 0)).expect("in the crop");
+    (
+        f64::from(map.x0) + f64::from(x) / 100_000.0 * f64::from(map.width()),
+        f64::from(map.y0) + f64::from(y) / 100_000.0 * f64::from(map.height()),
+    )
+}
+
+/// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_world_with_its_own_map_picture_has_it_on_the_town_page_and_its_starts_where_the_map_pages_mark_them(
+) {
+    use dereth_assets::tables::StarterArea;
+    use dereth_primitives::{CellId, Frame, Position, Quat, Vec3};
+    use dereth_ui::region::{ImageSource, SurfaceOp, Zoom};
+    let at = |cell: u32, x: f32, y: f32| {
+        Position::new(
+            CellId(cell),
+            Frame::new(Vec3::new(x, y, 15.0), Quat::IDENTITY),
+        )
+    };
+    // One start named for a shipped town: on a world's own picture it is the world's place too.
+    let areas = [
+        ("Holtburg Outpost", at(0xA9B4_0021, 84.0, 132.0)),
+        ("Kehan", at(0x7697_0012, 54.0, 38.0)),
+    ];
+    // Whole, and cropped to a square about the two.
+    let crops = [
+        None,
+        Some(chargen::town_page::LandCrop {
+            west: 0.4,
+            north: 0.2,
+            side: 0.35,
+        }),
+    ];
+    for crop in crops {
+        let (mut shell, mut screen) = own_table_fixture(true, crop, |cg| {
+            cg.starter_areas = areas
+                .iter()
+                .map(|(name, p)| StarterArea {
+                    name: (*name).to_owned(),
+                    locations: vec![*p],
+                })
+                .collect();
+            for h in cg.heritage_groups.values_mut() {
+                h.primary_start_areas = vec![0];
+                h.secondary_start_areas = vec![1];
+            }
+        });
+        screen.set_progress_state(&mut shell.ui, EcgProgress::Town);
+        let root = screen.roots()[0];
+        let map_element = shell
+            .ui
+            .get_child_recursive(root, chargen::town_page::MAP_PICTURE)
+            .expect("the map's picture");
+        let map = shell.ui.screen_box(map_element);
+        // The world's own picture, from its own files, made the map's size.
+        let image = shell
+            .ui
+            .node(map_element)
+            .unwrap()
+            .region
+            .image
+            .clone()
+            .expect("a picture");
+        assert_eq!(image.did, chargen::town_page::OWN_MAP_PICTURE);
+        assert_eq!(image.source, ImageSource::World);
+        assert_eq!(
+            image.op,
+            Some(SurfaceOp::Zoom(chargen::town_page::own_map_zoom(map, crop)))
+        );
+        if crop.is_none() {
+            assert_eq!(
+                image.op,
+                Some(SurfaceOp::Zoom(Zoom::whole([map.width(), map.height()])))
+            );
+        }
+        for (pin_id, _) in chargen::TOWN_BUTTONS {
+            let pin = shell.ui.get_child_recursive(root, pin_id).unwrap();
+            assert!(
+                !shell.ui.node(pin).unwrap().region.flags.visible,
+                "{pin_id:?}"
+            );
+        }
+        for (index, (name, p)) in areas.iter().enumerate() {
+            let id = dereth_ui::ElementId(0x7f01_0000 + u32::try_from(index).unwrap());
+            let pin = shell
+                .ui
+                .get_child_recursive(root, id)
+                .unwrap_or_else(|| panic!("{name}'s pin"));
+            assert!(shell.ui.node(pin).unwrap().region.flags.visible, "{name}");
+            let want = marked_on_picture(
+                map,
+                crop,
+                chargen::town_page::map_coordinates(p.cell.0, p.frame.origin.x, p.frame.origin.y),
+            );
+            let dot = shell.ui.screen_box(pin);
+            let centre = (
+                f64::from(dot.x0 + dot.x1) / 2.0,
+                f64::from(dot.y0 + dot.y1) / 2.0,
+            );
+            assert!(
+                (centre.0 - want.0).abs() <= 1.5 && (centre.1 - want.1).abs() <= 1.5,
+                "{name}: its dot at {centre:?}, the map pages mark it at {want:?}"
+            );
+            click(&mut shell.ui, &mut screen, pin);
+            assert_eq!(
+                screen.state.start_area,
+                u32::try_from(index).unwrap(),
+                "{name}"
+            );
+            let title = shell
+                .ui
+                .get_child_recursive(root, chargen::town_page::TITLE)
+                .unwrap();
+            assert_eq!(
+                shell
+                    .ui
+                    .text_element_mut(title)
+                    .unwrap()
+                    .glyphs
+                    .inq_text(false),
+                *name,
+                "the title names the start"
+            );
+        }
+    }
+
+    // Retail keeps its own map of the four towns and their four pins.
+    let (mut shell, mut screen, _) = fixture(false);
+    let root = screen.roots()[0];
+    let map_element = shell
+        .ui
+        .get_child_recursive(root, chargen::town_page::MAP_PICTURE)
+        .expect("the map's picture");
+    let before = shell.ui.node(map_element).unwrap().region.image.clone();
+    screen.set_progress_state(&mut shell.ui, EcgProgress::Town);
+    let image = shell.ui.node(map_element).unwrap().region.image.clone();
+    assert_eq!(image, before, "the retail map is untouched");
+    assert!(image.is_some_and(|g| g.did != chargen::town_page::OWN_MAP_PICTURE && g.op.is_none()));
+    for (pin_id, _) in chargen::TOWN_BUTTONS {
+        let pin = shell.ui.get_child_recursive(root, pin_id).unwrap();
+        assert!(
+            shell.ui.node(pin).unwrap().region.flags.visible,
+            "{pin_id:?}"
+        );
+    }
+    assert!(shell
+        .ui
+        .get_child_recursive(root, dereth_ui::ElementId(0x7f01_0000))
+        .is_none());
+}
+
+/// A world's own map picture is cropped to the square Horizon's map frames about its land: every
+/// pixel of the marker box not the open sea's color is land, a grid line over the sea is not, and
+/// land filling the box, or none, is the whole picture.
+///
+/// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
+#[test]
+fn a_worlds_own_map_picture_is_cropped_to_the_square_about_its_land() {
+    use dereth_scene::world_map::{land_frame, sea_colour, Square};
+    // The picture made twice its shipped size, three bytes a pixel, blue first.
+    let (w, h) = (257 * 2, 267 * 2);
+    let paint = |bgr: &mut Vec<u8>, x: usize, y: usize, [r, g, b]: [u8; 3]| {
+        bgr[(y * w + x) * 3..][..3].copy_from_slice(&[b, g, r]);
+    };
+    let sea = sea_colour();
+    let mut bgr = [sea[2], sea[1], sea[0]].repeat(w * h);
+    assert_eq!(land_crop(&bgr, (w, h)), None, "all sea");
+    // A grid line across the sea, a little darker; a mark outside the marker box; and land.
+    for x in 0..w {
+        paint(&mut bgr, x, 300, sea.map(|c| c - 8));
+    }
+    paint(&mut bgr, 2, 2, [0, 0, 0]);
+    for y in 100..200 {
+        for x in 200..300 {
+            paint(&mut bgr, x, y, [68, 79, 39]);
+        }
+    }
+    // The marker box at twice its size: 12..496 across and 16..518 down.
+    let whole = Square::WHOLE.side;
+    let square = land_frame(Some([
+        (200.0 - 12.0) / 484.0 * whole,
+        (100.0 - 16.0) / 502.0 * whole,
+        (300.0 - 12.0) / 484.0 * whole,
+        (200.0 - 16.0) / 502.0 * whole,
+    ]));
+    let crop = land_crop(&bgr, (w, h)).expect("cropped to the land");
+    for (got, want) in [
+        (crop.west, square.x / whole),
+        (crop.north, square.y / whole),
+        (crop.side, square.side / whole),
+    ] {
+        assert!((got - want).abs() < 1e-9, "{crop:?} against {square:?}");
+    }
+    // Land over the whole box: the whole picture.
+    for y in 0..h {
+        for x in 0..w {
+            paint(&mut bgr, x, y, [68, 79, 39]);
+        }
+    }
+    assert_eq!(land_crop(&bgr, (w, h)), None, "all land");
 }

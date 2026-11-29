@@ -537,6 +537,8 @@ pub mod town_page {
     pub const HOW_TO: &str = "ID_CharGen_TownHowTo";
     /// The map of Dereth the pins sit on.
     pub const MAP: ElementId = ElementId(0x1000_040A);
+    /// The map's picture, inside its frame.
+    pub const MAP_PICTURE: ElementId = ElementId(0x1000_01EC);
     /// A pin's dot, under its name.
     pub const PIN_DOT: ElementId = ElementId(0x1000_040C);
     /// A pin's name.
@@ -554,6 +556,111 @@ pub mod town_page {
     ];
     /// The least distance from a town's dot to one of its starts' dots.
     pub const DOT_DISTANCE: f64 = 28.0;
+    /// The picture the map pages draw, which a world may bring its own of: the town page draws a
+    /// world's own in place of its map of the four towns.
+    pub const OWN_MAP_PICTURE: dereth_primitives::DataId = crate::mapradar::map::graphic::MAP_IMAGE;
+    /// The map pages' picture's size, across and down, which their marker box is measured on.
+    pub const MAP_PICTURE_SIZE: (i32, i32) = (257, 267);
+
+    /// The screen point of map coordinates `at` (east, north) on the town map `map`, which spans
+    /// the world's landblocks edge to edge.
+    #[must_use]
+    pub fn on_town_map(map: dereth_ui::Box2D, at: (f64, f64)) -> (i32, i32) {
+        let scale = f64::from(map.width()) / MAP_SPAN;
+        let round = |v: f64| dereth_primitives::num::to_i32_f64(v.round());
+        let edge = map_coordinates(0, 0.0, 0.0);
+        (
+            map.x0 + round((at.0 - edge.0) * scale),
+            map.y1 - round((at.1 - edge.1) * scale),
+        )
+    }
+
+    /// The part of a world's own map picture the town page shows: a square of the world, its west
+    /// and north edges and its side as shares of the map pages' marker box, which shows the whole
+    /// world.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct LandCrop {
+        pub west: f64,
+        pub north: f64,
+        pub side: f64,
+    }
+
+    /// The map pages' marker box on their picture drawn over `map`, in screen pixels.
+    fn own_marker_area(map: dereth_ui::Box2D) -> crate::mapradar::map::MarkerArea {
+        use crate::mapradar::map::{MarkerArea, SHIPPED_NOTE_BINDING};
+        let round = |v: f64| dereth_primitives::num::to_i32_f64(v.round());
+        let (w, h) = MAP_PICTURE_SIZE;
+        let across = |x: i32| map.x0 + round(f64::from(x) * f64::from(map.width()) / f64::from(w));
+        let down = |y: i32| map.y0 + round(f64::from(y) * f64::from(map.height()) / f64::from(h));
+        let shipped = SHIPPED_NOTE_BINDING.2;
+        MarkerArea {
+            x0: across(shipped.x0),
+            x1: across(shipped.x1 + 1) - 1,
+            y0: down(shipped.y0),
+            y1: down(shipped.y1 + 1) - 1,
+        }
+    }
+
+    /// The part of the map pages' picture drawn over `map` that `crop` shows, in pixels from
+    /// `map`'s corner: left, top, width and height. The whole of it for `None`.
+    fn crop_rect(map: dereth_ui::Box2D, crop: Option<LandCrop>) -> [f64; 4] {
+        let (w, h) = (f64::from(map.width()), f64::from(map.height()));
+        let Some(crop) = crop else {
+            return [0.0, 0.0, w, h];
+        };
+        let area = own_marker_area(map);
+        let (aw, ah) = (
+            f64::from(area.x1 - area.x0 + 1),
+            f64::from(area.y1 - area.y0 + 1),
+        );
+        [
+            f64::from(area.x0 - map.x0) + crop.west * aw,
+            f64::from(area.y0 - map.y0) + crop.north * ah,
+            crop.side * aw,
+            crop.side * ah,
+        ]
+    }
+
+    /// How the map pages' picture is drawn over `map` for `crop`: its part stretched over the
+    /// whole of `map`.
+    #[must_use]
+    pub fn own_map_zoom(map: dereth_ui::Box2D, crop: Option<LandCrop>) -> dereth_ui::region::Zoom {
+        use dereth_ui::region::Zoom;
+        let size = [map.width(), map.height()];
+        let [x, y, w, h] = crop_rect(map, crop);
+        let unit = |v: f64| dereth_primitives::num::to_i32_f64((v * f64::from(Zoom::UNIT)).round());
+        Zoom {
+            from: [unit(x), unit(y), unit(x + w), unit(y + h)],
+            into: [0, 0, size[0], size[1]],
+            size,
+        }
+    }
+
+    /// The screen point of map coordinates `at` (east, north) on the map pages' picture drawn over
+    /// `map` with `crop`: where the map pages mark them, their marker box drawn at the picture's
+    /// scale and moved with the crop's part of the picture as it is stretched over `map` (less the
+    /// crop's corner, times its scale), so the mark is placed at the scale it is drawn at.
+    #[must_use]
+    pub fn on_own_map(map: dereth_ui::Box2D, crop: Option<LandCrop>, at: (f64, f64)) -> (i32, i32) {
+        use crate::mapradar::map::{place_marker_on_map, MarkerArea};
+        let mut area = own_marker_area(map);
+        if crop.is_some() {
+            let [cx, cy, cw, ch] = crop_rect(map, crop);
+            let round = |v: f64| dereth_primitives::num::to_i32_f64(v.round());
+            let (sx, sy) = (f64::from(map.width()) / cw, f64::from(map.height()) / ch);
+            let across = |x: i32| map.x0 + round((f64::from(x - map.x0) - cx) * sx);
+            let down = |y: i32| map.y0 + round((f64::from(y - map.y0) - cy) * sy);
+            area = MarkerArea {
+                x0: across(area.x0),
+                x1: across(area.x1 + 1) - 1,
+                y0: down(area.y0),
+                y1: down(area.y1 + 1) - 1,
+            };
+        }
+        // LINT-OK: map coordinates, which the map pages hold as `f32`.
+        #[allow(clippy::cast_possible_truncation)]
+        place_marker_on_map(area, at.0 as f32, at.1 as f32, (0, 0))
+    }
 
     /// A position as map coordinates (east, north): the landblock's place on the world grid plus
     /// the offset in it.
@@ -1484,6 +1591,12 @@ pub struct CharGenTables {
     /// The creation texts the world's own files carry (a world from before Throne of Destiny):
     /// where the table names one, the page shows it in place of this interface's own string.
     pub texts: dereth_chargen::CreationTexts,
+    /// Whether the world brings its own map picture, the one its map pages draw: the town page
+    /// then draws that picture and pins each start area where the map pages would mark it.
+    pub own_map_picture: bool,
+    /// The part of the world's own map picture that holds its land, which the town page shows;
+    /// `None` for the whole picture.
+    pub own_map_crop: Option<town_page::LandCrop>,
 }
 
 impl CharGenTables {
@@ -1499,6 +1612,8 @@ impl CharGenTables {
             color_wheel_art: tables.color_wheel_art,
             colors: tables.colors.clone(),
             texts: tables.texts.clone(),
+            own_map_picture: tables.own_map_picture,
+            own_map_crop: tables.own_map_crop,
         })
     }
 }
@@ -2181,7 +2296,8 @@ impl CharGenScreen {
 
     fn uses_world_town_list(&self) -> bool {
         self.tables.as_ref().is_some_and(|tables| {
-            tables.chargen.starter_areas.len() < TOWN_NAMES.len()
+            tables.own_map_picture
+                || tables.chargen.starter_areas.len() < TOWN_NAMES.len()
                 || tables
                     .chargen
                     .starter_areas
@@ -2271,12 +2387,23 @@ impl CharGenScreen {
     /// reads as the town's own. An area named for none of the four (a world's own) has a pin of
     /// its own, its name over its dot, where its start lies on the map; the title and the pane
     /// name it.
+    ///
+    /// A world that brings its own map picture has it in place of the map of the four towns, and
+    /// every area a pin of its own, where the map pages would mark its start on that picture.
     fn update_world_towns(&self, ui: &mut UiSystem, root: ElemHandle) {
         let Some(tables) = &self.tables else { return };
         let areas = &tables.chargen.starter_areas;
+        let own_map = tables.own_map_picture;
+        let town_of = |name: &str| {
+            if own_map {
+                None
+            } else {
+                Self::town_map_index(name)
+            }
+        };
         let chosen = usize::try_from(self.state.start_area).ok();
         let selected = chosen.and_then(|i| areas.get(i));
-        let selected_town = selected.and_then(|area| Self::town_map_index(&area.name));
+        let selected_town = selected.and_then(|area| town_of(&area.name));
         let mut pins = [None; 4];
         let mut template = None;
         for (id, index) in TOWN_BUTTONS {
@@ -2285,9 +2412,7 @@ impl CharGenScreen {
             };
             template.get_or_insert(pin);
             let index = usize::try_from(index).unwrap_or(0);
-            let has = areas
-                .iter()
-                .any(|area| Self::town_map_index(&area.name) == Some(index));
+            let has = areas.iter().any(|area| town_of(&area.name) == Some(index));
             ui.set_visible(pin, has);
             ui.set_state(
                 pin,
@@ -2338,6 +2463,21 @@ impl CharGenScreen {
         let map = ui
             .get_child_recursive(root, town_page::MAP)
             .map(|m| ui.screen_box(m));
+        // The world's own picture, from its own files, its land's part made the size of the map's
+        // picture.
+        let picture = ui
+            .get_child_recursive(root, town_page::MAP_PICTURE)
+            .filter(|_| own_map);
+        let own_picture = picture.map(|p| ui.screen_box(p));
+        if let (Some(n), Some(b)) = (picture.and_then(|p| ui.node_mut(p)), own_picture) {
+            use dereth_ui::region::{GraphicRef, SurfaceOp};
+            let mut g = GraphicRef::world_surface(town_page::OWN_MAP_PICTURE, 0, 0);
+            g.op = Some(SurfaceOp::Zoom(town_page::own_map_zoom(
+                b,
+                tables.own_map_crop,
+            )));
+            n.region.image = Some(g);
+        }
         let scale = map.map_or(DEFAULT_MAP_SCALE, |m| {
             f64::from(m.width()) / town_page::MAP_SPAN
         });
@@ -2346,14 +2486,18 @@ impl CharGenScreen {
             let Ok(index) = u32::try_from(index) else {
                 continue;
             };
-            let Some(town) = Self::town_map_index(&area.name) else {
+            let Some(town) = town_of(&area.name) else {
                 if let (Some(pin), Some(at), Some(map)) = (template, area.locations.first(), map) {
                     let at =
                         town_page::map_coordinates(at.cell.0, at.frame.origin.x, at.frame.origin.y);
+                    let at = match own_picture {
+                        Some(picture) => town_page::on_own_map(picture, tables.own_map_crop, at),
+                        None => town_page::on_town_map(map, at),
+                    };
                     let id = ElementId(WORLD_TOWN_BUTTON_BASE + index);
-                    let dot = ui.get_child_recursive(root, id).or_else(|| {
-                        Self::own_area_pin(ui, pin, id, &area.name, map, at, &mut own_laid)
-                    });
+                    let dot = ui
+                        .get_child_recursive(root, id)
+                        .or_else(|| Self::own_area_pin(ui, pin, id, &area.name, at, &mut own_laid));
                     let state = if chosen == usize::try_from(index).ok() {
                         town_page::PIN_ON
                     } else {
@@ -2466,30 +2610,22 @@ impl CharGenScreen {
     }
 
     /// The pin of an area named for no town on the map, made from the town pin `pin`: a dot,
-    /// the pin's own, where map coordinates `at` lie on the map `map` (it spans the world's
-    /// landblocks edge to edge), moved down a dot at a time off any laid before it (`laid`, their
-    /// centers), which chooses the area; and under it a copy of the whole pin naming the area
-    /// `name`, which takes no clicks. The dot's id is `id`, the copy's [`WORLD_TOWN_NAME_BASE`]
-    /// on from it.
-    #[allow(clippy::too_many_arguments)]
+    /// the pin's own, centered on screen point `at`, moved down a dot at a time off any laid
+    /// before it (`laid`, their centers), which chooses the area; and under it a copy of the whole
+    /// pin naming the area `name`, which takes no clicks. The dot's id is `id`, the copy's
+    /// [`WORLD_TOWN_NAME_BASE`] on from it.
     fn own_area_pin(
         ui: &mut UiSystem,
         pin: ElemHandle,
         id: ElementId,
         name: &str,
-        map: dereth_ui::Box2D,
-        at: (f64, f64),
+        (x, mut y): (i32, i32),
         laid: &mut Vec<(i32, i32)>,
     ) -> Option<ElemHandle> {
         let parent = ui.parent(pin)?;
         let pin_dot = ui.get_child_recursive(pin, town_page::PIN_DOT)?;
         let pin_name = ui.get_child_recursive(pin, town_page::PIN_NAME);
         let dot_box = ui.screen_box(pin_dot);
-        let scale = f64::from(map.width()) / town_page::MAP_SPAN;
-        let round = |v: f64| dereth_primitives::num::to_i32_f64(v.round());
-        let edge = town_page::map_coordinates(0, 0.0, 0.0);
-        let x = map.x0 + round((at.0 - edge.0) * scale);
-        let mut y = map.y1 - round((at.1 - edge.1) * scale);
         let (w, h) = (dot_box.width(), dot_box.height());
         while laid
             .iter()

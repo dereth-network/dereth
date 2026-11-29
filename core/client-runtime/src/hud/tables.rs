@@ -672,18 +672,7 @@ pub(crate) fn skill_values(
     (level, effective, vitae)
 }
 
-/// The map pages' picture, which a world's data may bring its own of.
-pub(crate) const MAP_PICTURE: dereth_primitives::DataId = dereth_primitives::DataId(0x0600_127D);
-
-/// Whether the world `store` holds brings its own map picture: its overlay holds one in place of
-/// the game's.
-pub(crate) fn own_map_picture(store: &dereth_dat::RetailDatStore) -> bool {
-    [Some(store.portal()), store.highres()]
-        .into_iter()
-        .flatten()
-        .filter_map(dereth_dat::DatFile::layer)
-        .any(|layer| layer.record(MAP_PICTURE).is_some())
-}
+pub(crate) use crate::assets::own_map_picture;
 
 /// The towns and landmarks the world `store` holds names itself, for its map pages.
 pub(crate) fn own_places(

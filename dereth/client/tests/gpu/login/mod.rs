@@ -9,6 +9,7 @@ mod chargen_face_tab;
 mod chargen_preview_space;
 mod chargen_special_heritages;
 mod chargen_wizard;
+mod chargen_world_map;
 mod connect_and_patch_screens;
 mod disconnect_and_leave_game;
 mod intro_sequence;

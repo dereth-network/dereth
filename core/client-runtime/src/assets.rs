@@ -301,6 +301,20 @@ pub fn enum_did(
 /// The master `DidMapper` where every enum lookup starts.
 pub const MASTER_DID_MAPPER: DataId = dereth_assets::MASTER_DID_MAPPER;
 
+/// The map pages' picture, which a world's data may bring its own of.
+pub const MAP_PICTURE: DataId = DataId(0x0600_127D);
+
+/// Whether the world `store` holds brings its own map picture: its overlay holds one in place of
+/// the game's.
+#[must_use]
+pub fn own_map_picture(store: &RetailDatStore) -> bool {
+    [Some(store.portal()), store.highres()]
+        .into_iter()
+        .flatten()
+        .filter_map(dereth_dat::DatFile::layer)
+        .any(|layer| layer.record(MAP_PICTURE).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

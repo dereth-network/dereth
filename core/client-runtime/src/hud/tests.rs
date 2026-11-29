@@ -1113,10 +1113,10 @@ fn a_short_component_table_takes_the_mapper_with_the_most_entries_of_those_it_ov
     ignore = "reads the retail dats: --features retail-dats"
 )]
 fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the_games() {
+    use crate::assets::MAP_PICTURE;
     use dereth_assets::Decode as _;
     use dereth_client_contract::panels::map::{page_names, PageNames, WorldPlaces};
     use dereth_dat::overlay::{OverlayDir, OverlayWriter};
-    use tables::MAP_PICTURE;
     let world = dereth_client_model::World::default();
     let store = dereth_dat::testing::open_store_or_fail();
     let era_of = |store: &dereth_dat::RetailDatStore| {

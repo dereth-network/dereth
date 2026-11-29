@@ -139,6 +139,8 @@ fn tables() -> Rc<CharGenTables> {
     }
     Rc::new(CharGenTables {
         texts: dereth_chargen::CreationTexts::default(),
+        own_map_picture: false,
+        own_map_crop: None,
         world: Rc::new(dereth_chargen::CreationTables {
             chargen: CharGen {
                 help_strings: vec![],
@@ -577,4 +579,87 @@ fn a_world_that_names_the_fourth_town_is_shown_its_name() {
     s.fourth_town = Some("Other".into());
     assert_eq!(s.town_name(3), "Other");
     assert_eq!(s.town_name(0), "Holtburg");
+}
+
+/// The town page marks a start on a world's own map picture where the map pages do: at the
+/// picture's own size exactly their placement, and on a picture drawn larger the same place
+/// scaled, within a pixel. Cropped to a world's land, the crop's part of the picture is stretched
+/// over the map and the mark is where the map pages put it with that part framed, scaled the same.
+///
+/// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
+#[test]
+fn a_start_on_a_worlds_own_map_picture_is_where_the_map_pages_mark_it() {
+    use crate::mapradar::map::{
+        framed_marker, place_marker_on_map, MarkerArea, PAGE_WORLD, SHIPPED_NOTE_BINDING,
+    };
+    use dereth_client_contract::panels::map::MapFrame;
+    use dereth_ui::region::Zoom;
+    let (w, h) = town_page::MAP_PICTURE_SIZE;
+    let starts = [(33.6, 42.1), (-1.8, -21.5), (0.0, 0.0), (-60.25, 88.4)];
+    for (east, north) in starts {
+        #[allow(clippy::cast_possible_truncation)]
+        let want = place_marker_on_map(SHIPPED_NOTE_BINDING.2, east as f32, north as f32, (0, 0));
+        let own = dereth_ui::Box2D::from_xywh(0, 0, w, h);
+        assert_eq!(town_page::on_own_map(own, None, (east, north)), want);
+        let at = dereth_ui::Box2D::from_xywh(100, 40, w * 2, h * 2);
+        let (x, y) = town_page::on_own_map(at, None, (east, north));
+        assert!(
+            (x - (100 + want.0 * 2)).abs() <= 1 && (y - (40 + want.1 * 2)).abs() <= 1,
+            "({east}, {north}): ({x}, {y}) against {want:?} doubled"
+        );
+    }
+
+    // Uncropped, the whole picture is drawn over the map.
+    let map = dereth_ui::Box2D::from_xywh(293, 70, 471, 471);
+    assert_eq!(town_page::own_map_zoom(map, None), Zoom::whole([471, 471]));
+
+    // Cropped: the map pages' marks with the crop framed, on a marker box fine enough that their
+    // own truncation is far under a pixel of the map.
+    let crop = town_page::LandCrop {
+        west: 0.3,
+        north: 0.1,
+        side: 0.5,
+    };
+    let frame = MapFrame {
+        west: PAGE_WORLD.west + crop.west * PAGE_WORLD.side,
+        south: PAGE_WORLD.south + (1.0 - crop.north - crop.side) * PAGE_WORLD.side,
+        side: crop.side * PAGE_WORLD.side,
+    };
+    let fine = MarkerArea {
+        x0: 0,
+        x1: 99_999,
+        y0: 0,
+        y1: 99_999,
+    };
+    let zoom = town_page::own_map_zoom(map, Some(crop));
+    assert_eq!((zoom.into, zoom.size), ([0, 0, 471, 471], [471, 471]));
+    // The crop's part of the picture: half the marker box, from 30% across it and 10% down.
+    let area = (
+        6.0 * 471.0 / 257.0,
+        248.0 * 471.0 / 257.0,
+        8.0 * 471.0 / 267.0,
+        259.0 * 471.0 / 267.0,
+    );
+    let from = zoom.from.map(|v| f64::from(v) / f64::from(Zoom::UNIT));
+    let want = [
+        area.0 + 0.3 * (area.1 - area.0),
+        area.2 + 0.1 * (area.3 - area.2),
+        area.0 + 0.8 * (area.1 - area.0),
+        area.2 + 0.6 * (area.3 - area.2),
+    ];
+    for (got, want) in from.iter().zip(want) {
+        assert!((got - want).abs() <= 1.0, "{from:?} against {want:?}");
+    }
+    for (east, north) in [(-20.0, 60.0), (0.0, 10.0), (25.5, 75.25), (-40.0, 0.5)] {
+        let (fx, fy) = framed_marker(fine, Some(frame), east, north, (0, 0)).expect("in the crop");
+        let want = (
+            293.0 + f64::from(fx) / 100_000.0 * 471.0,
+            70.0 + f64::from(fy) / 100_000.0 * 471.0,
+        );
+        let (x, y) = town_page::on_own_map(map, Some(crop), (east, north));
+        assert!(
+            (f64::from(x) - want.0).abs() <= 1.5 && (f64::from(y) - want.1).abs() <= 1.5,
+            "({east}, {north}): ({x}, {y}) against {want:?}"
+        );
+    }
 }

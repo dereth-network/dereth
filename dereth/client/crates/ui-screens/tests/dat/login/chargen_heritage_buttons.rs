@@ -45,6 +45,8 @@ fn tables(store: &dereth_dat::RetailDatStore) -> Rc<CharGenTables> {
         color_wheel_art: ColorWheelArt::default(),
         colors: None,
         texts: dereth_chargen::CreationTexts::default(),
+        own_map_picture: false,
+        own_map_crop: None,
     })
 }
 

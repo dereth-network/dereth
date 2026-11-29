@@ -2626,6 +2626,7 @@ pub(crate) fn load_chargen_tables(
         plug: did(0x1000_0010),
     };
     let texts = dereth_chargen::CreationTexts::read(assets, &cg);
+    let own_map_picture = dereth_client_runtime::assets::own_map_picture(store);
     let tables = Rc::new(CharGenTables {
         texts,
         world: Rc::new(dereth_chargen::CreationTables {
@@ -2638,8 +2639,101 @@ pub(crate) fn load_chargen_tables(
             store: Arc::clone(store),
             cache: std::cell::RefCell::new(std::collections::BTreeMap::new()),
         })),
+        own_map_picture,
+        own_map_crop: own_map_picture.then(|| own_map_crop(store)).flatten(),
     });
     Some(tables)
+}
+
+/// How far a pixel of a world's own map picture may be from the open sea's color, each way, and
+/// still be sea: the grid lines over the sea, blended into a pixel, move it no further.
+const SEA_TOLERANCE: u8 = 12;
+
+/// The part of the world's own map picture in `store` that holds its land, for the creation
+/// screen's town page: the square Horizon's map frames about its land, read off the picture itself,
+/// each pixel of the map pages' marker box that is not the open sea being land. `None` for the
+/// whole picture, and for a picture not in the 24-bit color a converted world's is made in.
+fn own_map_crop(
+    store: &dereth_dat::RetailDatStore,
+) -> Option<dereth_ui_screens::screens::chargen::town_page::LandCrop> {
+    use dereth_assets::Decode as _;
+    use dereth_primitives::AssetSource as _;
+    /// The 24-bit color pixel format, blue first.
+    const R8G8B8: u32 = 20;
+    let id = dereth_client_runtime::assets::MAP_PICTURE;
+    let bytes = store.read(id).ok()?;
+    let rs = dereth_assets::material::RenderSurface::decode_payload(id, &bytes).ok()?;
+    if rs.format != R8G8B8 {
+        return None;
+    }
+    let size = (
+        usize::try_from(rs.width).ok()?,
+        usize::try_from(rs.height).ok()?,
+    );
+    land_crop(rs.payload(&bytes)?, size)
+}
+
+/// [`own_map_crop`] of a picture `w` by `h`, three bytes a pixel, blue first.
+fn land_crop(
+    bgr: &[u8],
+    (w, h): (usize, usize),
+) -> Option<dereth_ui_screens::screens::chargen::town_page::LandCrop> {
+    use dereth_scene::world_map::{land_frame, Square};
+    use dereth_ui_screens::screens::chargen::town_page::{LandCrop, MAP_PICTURE_SIZE};
+    if w == 0 || h == 0 || bgr.len() < w * h * 3 {
+        return None;
+    }
+    let shipped = dereth_ui_screens::mapradar::map::SHIPPED_NOTE_BINDING.2;
+    // The marker box is measured on the picture at its shipped size; a picture made larger has it
+    // as many times larger.
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: a picture's size.
+    let (kx, ky) = (
+        w as f64 / f64::from(MAP_PICTURE_SIZE.0),
+        h as f64 / f64::from(MAP_PICTURE_SIZE.1),
+    );
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // LINT-OK: inside the picture.
+    let edge =
+        |v: i32, k: f64, most: usize| ((f64::from(v) * k).round().max(0.0) as usize).min(most);
+    let (x0, x1) = (edge(shipped.x0, kx, w), edge(shipped.x1 + 1, kx, w));
+    let (y0, y1) = (edge(shipped.y0, ky, h), edge(shipped.y1 + 1, ky, h));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let sea = dereth_scene::world_map::sea_colour();
+    let mut land: Option<[usize; 4]> = None;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = &bgr[(y * w + x) * 3..][..3];
+            let rgb = [p[2], p[1], p[0]];
+            if rgb
+                .iter()
+                .zip(sea)
+                .all(|(c, s)| c.abs_diff(s) <= SEA_TOLERANCE)
+            {
+                continue;
+            }
+            land = Some(land.map_or([x, y, x, y], |[w0, n0, e0, s0]| {
+                [w0.min(x), n0.min(y), e0.max(x), s0.max(y)]
+            }));
+        }
+    }
+    let [west, north, east, south] = land?;
+    // The land's bounds as shares of the marker box, then as pixels of Horizon's whole picture.
+    let whole = Square::WHOLE.side;
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: pixels of a picture.
+    let share = |v: usize, lo: usize, hi: usize| (v - lo) as f64 / (hi - lo) as f64 * whole;
+    let square = land_frame(Some([
+        share(west, x0, x1),
+        share(north, y0, y1),
+        share(east + 1, x0, x1),
+        share(south + 1, y0, y1),
+    ]));
+    (square != Square::WHOLE).then(|| LandCrop {
+        west: square.x / whole,
+        north: square.y / whole,
+        side: square.side / whole,
+    })
 }
 
 /// Palette and palette-set lookup over the dat, with a cache — the host half of

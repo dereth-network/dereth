@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- Character creation shows a world's own map and starting places.
 - New Dereth: joining a server on the land you built skips downloading it.
 - New Dereth: roads follow AC2's straighter, without the extra kinks.
 - New Dereth: small objects sit on the ground, barrels are solid, and torch tassels hang.

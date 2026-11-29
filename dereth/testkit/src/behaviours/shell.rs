@@ -1026,7 +1026,10 @@ pub static ROWS: &[Behaviour] = &[
                shipped map's four towns, the retail interface's town page hides the four pins \
                and draws a dot for each area where its first position lies on the map, the \
                area's name over it. A dot chooses its area, the title and the pane name it, and \
-               the page's Random draws among the world's own areas.",
+               the page's Random draws among the world's own areas. A world that brings its own \
+               map picture has that picture on the page in place of the map of the four towns, \
+               each area's dot where the map pages would mark its first position on it; a world \
+               without one keeps the four towns' map.",
         since: THIS_CLIENT,
         divergence: "CD-world-starting-areas",
         evidence: Evidence::Private("AC-EVID-WORLD-START-AREAS"),
