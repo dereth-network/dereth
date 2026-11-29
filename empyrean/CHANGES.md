@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.3.20 (2026-11-29)
 - New Dereth servers take any land of the world's format, not one exact build.
 - Character creation lists the world's own starting areas, not the land's.
 - Fetching New Dereth's world gets its newest written patch, not the empty base.
