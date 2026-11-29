@@ -44,7 +44,7 @@ use lyceum_foundry::source::{Height, Place, Rotation};
 
 use crate::args::Args;
 use crate::camera::{landblock_of, FlyCamera, Held, RuntimeCamera as _};
-use crate::gizmo::{self, Handle};
+use crate::gizmo::{self, Change, Handle};
 use crate::script::{Camera, Pointer, Step, WeenieChoice};
 use crate::shell::EditorShell;
 use crate::view::View;
@@ -350,25 +350,41 @@ enum Dragged {
 #[derive(Debug, Clone)]
 struct Drag {
     handle: Handle,
+    /// The selection dragged, its landblock, and what the drag moves.
+    selection: Selection,
     landblock: u16,
     what: Dragged,
     /// The pointer's ray when the drag began.
     from: Ray,
     /// The thing's frame when the drag began (landblock meters).
     start: Frame,
+    /// The arrows' directions when the drag began.
+    axes: [Vec3; 3],
     /// Whether the drag has made its first step of the history.
     stepped: bool,
+    /// What the pointer asks of the drag now, and what the session holds of it.
+    want: Option<Change>,
+    applied: Option<Change>,
     /// The rest of the selection, each with its landblock and its frame when the drag began:
     /// moved and turned with it.
-    group: Vec<(u16, Dragged, Frame)>,
+    group: Vec<(Selection, u16, Dragged, Frame)>,
 }
 
-/// What a drag on the handles does: a move (world meters; whether it is the up arrow's) or a turn
-/// (degrees clockwise).
+/// Where a move of the selection puts it: the point under the pointer, or the camera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveTo {
+    Pointer,
+    Camera,
+}
+
+/// Where a thing stands after a drag's change: its landblock meters, its height, its heading, and
+/// whether it was turned.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Change {
-    Move(Vec3, bool),
-    Turn(f32),
+struct Landed {
+    at: Vec3,
+    z: Height,
+    heading: f32,
+    turned: bool,
 }
 
 /// How far the pointer goes, in pixels, before a press in the world draws a box rather than
@@ -446,6 +462,8 @@ pub struct Panels {
     pub map_crop: bool,
     pub show_bounds: bool,
     pub show_hints: bool,
+    /// Whether the move handles point along the selection's own axes, or the world's.
+    pub local_axes: bool,
     pub shelf: crate::browser_state::Shelf,
     pub top_down: bool,
     /// The step the placement fields move by, in meters, and turn by, in degrees; the field
@@ -1320,6 +1338,7 @@ impl EditorApp {
                 map_crop: true,
                 show_bounds: true,
                 show_hints: true,
+                local_axes: true,
                 shelf: crate::browser_state::Shelf::All,
                 top_down: false,
                 step: 0.5,
@@ -2300,6 +2319,9 @@ impl EditorApp {
                 0x1B => actions.push(UiAction::Deselect),
                 0x46 => actions.push(UiAction::ToggleWalk),
                 0x47 => actions.push(UiAction::Snap),
+                0x4C if !ctrl => actions.push(UiAction::Axes),
+                0x48 if !ctrl => actions.push(UiAction::MoveTo(MoveTo::Pointer)),
+                0x43 if !ctrl => actions.push(UiAction::MoveTo(MoveTo::Camera)),
                 0x31 => actions.push(UiAction::Mode(Mode::Select)),
                 0x32 => actions.push(UiAction::Mode(Mode::Place)),
                 0x33 => actions.push(UiAction::Mode(Mode::Terrain)),
@@ -2327,7 +2349,13 @@ impl EditorApp {
             // A drag or a box begun in the world goes on, and ends, over the panels too.
             self.world_tool();
         }
-        // A stroke's dabs are checked together once the button is let go.
+        // A drag's last edit, made as the button comes up, wherever the pointer is.
+        if self.input.released {
+            if let Err(e) = self.finish_drag() {
+                self.panels.message = e;
+            }
+        }
+        // A stroke's dabs, or a drag's steps, are checked together once the button is let go.
         if self.checks_due && !self.input.down {
             if let Err(e) = self.recheck() {
                 self.panels.message = e;
@@ -2643,6 +2671,11 @@ impl EditorApp {
                 self.collide = !self.collide;
                 Ok(())
             }
+            UiAction::Axes => {
+                self.panels.local_axes = !self.panels.local_axes;
+                Ok(())
+            }
+            UiAction::MoveTo(to) => self.move_selection_to(to),
             UiAction::Snap => {
                 if let Some((lb, x, y)) = landblock_of(self.camera.position) {
                     if let Some(g) = self.session.ground(lb, x, y) {
@@ -3457,42 +3490,123 @@ impl EditorApp {
             .find(|s| s.file == *file && s.guid == *guid)
     }
 
-    /// The handles of the selected static or spawn as drawn now, its landblock, its frame there,
-    /// and what a drag on them moves.
-    fn selected_handles(&self) -> Option<(gizmo::Handles, u16, Frame, Dragged)> {
-        let (landblock, f, what) = match self.selection.clone()? {
-            Selection::Static { landblock, index } => {
-                let (_, f) = self.static_frame(landblock, index)?;
-                let which = self.session.origins(landblock).get(index).cloned()?;
-                (landblock, f, Dragged::Static { which })
-            }
-            Selection::Spawn { file, guid } => {
-                let s = self.selected_spawn()?;
-                (s.landblock(), s.frame, Dragged::Spawn { file, guid })
-            }
+    /// The selected static, spawn or building: its landblock, what a drag moves, and its frame
+    /// there now.
+    fn selected_member(&self) -> Option<(Selection, u16, Dragged, Frame)> {
+        let sel = self.selection.clone()?;
+        let (landblock, what, f) = match &sel {
             Selection::Building { landblock, index } => {
                 let b = self
                     .session
-                    .statics(landblock)?
+                    .statics(*landblock)?
                     .buildings
-                    .get(index)?
+                    .get(*index)?
                     .clone();
-                (landblock, b.frame, Dragged::Building { index })
-            }
-            Selection::CellStatic {
-                landblock,
-                cell,
-                index,
-            } => {
-                let (_, f) = self.cell_static_frame(landblock, cell, index)?;
-                (landblock, f, Dragged::CellStatic { cell, index })
+                (*landblock, Dragged::Building { index: *index }, b.frame)
             }
             Selection::Vertex { .. } | Selection::Cell { .. } => return None,
+            other => self.member(other)?,
         };
+        Some((sel, landblock, what, f))
+    }
+
+    /// The handles of the selected static or spawn as drawn now, its landblock, its frame there,
+    /// and what a drag on them moves. While a drag goes on they are drawn where the drag has put
+    /// it, whether or not the world has caught up.
+    fn selected_handles(&self) -> Option<(gizmo::Handles, u16, Frame, Dragged)> {
+        let (sel, landblock, f, what) = self
+            .selected_member()
+            .map(|(sel, lb, what, f)| (sel, lb, f, what))?;
         let view = self.view()?;
-        let origin = add(pick::block_origin(landblock), f.origin);
-        let h = gizmo::handles(&view, self.eye(), origin)?;
+        let shown = self.shown_frame(&sel, f);
+        let origin = add(pick::block_origin(landblock), shown.origin);
+        let axes = gizmo::axes(shown.rotation, self.panels.local_axes);
+        let h = gizmo::handles(&view, self.eye(), origin, &axes)?;
         Some((h, landblock, f, what))
+    }
+
+    /// Where selection `sel` (frame `f` in its landblock now) is drawn: where a drag going on has
+    /// put it, else where it stands.
+    pub(crate) fn shown_frame(&self, sel: &Selection, f: Frame) -> Frame {
+        let Some(drag) = &self.drag else {
+            return f;
+        };
+        let Some(change) = drag.want else {
+            return f;
+        };
+        let pivot = add(pick::block_origin(drag.landblock), drag.start.origin);
+        let member = std::iter::once((&drag.selection, drag.landblock, &drag.what, &drag.start))
+            .chain(drag.group.iter().map(|(s, l, w, st)| (s, *l, w, st)))
+            .find(|(s, ..)| *s == sel);
+        let Some((_, lb, what, start)) = member else {
+            return f;
+        };
+        let Some(l) = self.landed(lb, what, start, pivot, change) else {
+            return f;
+        };
+        let z = match l.z {
+            Height::At(z) => z,
+            Height::Ground => self.session.ground(lb, l.at.x, l.at.y).unwrap_or(l.at.z),
+        };
+        let rotation = if l.turned {
+            lyceum_foundry::compile::heading_quat(l.heading)
+        } else {
+            start.rotation
+        };
+        Frame::new(Vec3::new(l.at.x, l.at.y, z), rotation)
+    }
+
+    /// The dragged things whose drawing in the world has not caught up with the drag, each with
+    /// its model and the frame (landblock meters) the drag has put it at: drawn as their edges.
+    pub(crate) fn drag_ghosts(&self) -> Vec<(u16, DataId, Frame)> {
+        let Some(drag) = &self.drag else {
+            return Vec::new();
+        };
+        if drag.want.is_none() || (drag.want == drag.applied && !self.overlay_busy()) {
+            return Vec::new();
+        }
+        std::iter::once((&drag.selection, drag.landblock, &drag.start))
+            .chain(drag.group.iter().map(|(s, l, _, st)| (s, *l, st)))
+            .filter_map(|(sel, lb, start)| {
+                let model = match sel {
+                    Selection::Static { landblock, index } => {
+                        self.static_frame(*landblock, *index)?.0
+                    }
+                    Selection::CellStatic {
+                        landblock,
+                        cell,
+                        index,
+                    } => self.cell_static_frame(*landblock, *cell, *index)?.0,
+                    Selection::Building { landblock, index } => {
+                        self.session.statics(*landblock)?.buildings.get(*index)?.id
+                    }
+                    Selection::Spawn { .. } => self.selected_spawn_of(sel)?.setup?,
+                    _ => return None,
+                };
+                Some((lb, model, self.shown_frame(sel, *start)))
+            })
+            .collect()
+    }
+
+    /// The spawn `sel` names, as the session reads it now.
+    fn selected_spawn_of(&self, sel: &Selection) -> Option<lyceum_foundry::edit::Spawn> {
+        let Selection::Spawn { file, guid } = sel else {
+            return None;
+        };
+        self.session
+            .spawns()
+            .into_iter()
+            .find(|s| s.file == *file && s.guid == *guid)
+    }
+
+    /// Whether a write of the scratch overlay is still going on: the world drawn is not yet built
+    /// from the last edit.
+    fn overlay_busy(&self) -> bool {
+        self.write_off_frame
+            && self
+                .writing
+                .as_ref()
+                .is_some_and(|w| !w.thread.is_finished())
     }
 
     fn select_tool(&mut self, p: (f32, f32)) -> Result<(), String> {
@@ -3501,13 +3615,18 @@ impl EditorApp {
                 if let Some(handle) = gizmo::handle_at(&h, p) {
                     let from = self.view().ok_or("no view")?.ray(p.0, p.1);
                     let group = self.group_frames();
+                    let selection = self.selection.clone().ok_or("no selection")?;
                     self.drag = Some(Drag {
                         handle,
+                        selection,
                         landblock,
                         what,
                         from,
                         start: f,
+                        axes: gizmo::axes(f.rotation, self.panels.local_axes),
                         stepped: false,
+                        want: None,
+                        applied: None,
                         group,
                     });
                     return Ok(());
@@ -3527,39 +3646,63 @@ impl EditorApp {
                     self.box_select(from, p, add);
                 }
             }
-            return Ok(());
+            // A drag takes the pointer's last place; its edit is made as it ends.
+            return self.drag_follow(p);
         }
-        let Some(drag) = self.drag.clone() else {
-            return Ok(());
-        };
         if !self.input.down {
             return Ok(());
         }
+        self.drag_follow(p)?;
+        // What is drawn of the selection follows the pointer every frame; the edit is made once
+        // the world is built from the one before, so the edits never queue up behind the drag.
+        if let Some(d) = &self.drag {
+            if gizmo::step_now(d.want, d.applied, self.overlay_busy(), false) {
+                self.drag_step()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take the drag going on, if any, to the pointer at `p`: what it asks of the selection now.
+    fn drag_follow(&mut self, p: (f32, f32)) -> Result<(), String> {
+        let Some(drag) = self.drag.clone() else {
+            return Ok(());
+        };
         let to = self.view().ok_or("no view")?.ray(p.0, p.1);
         let pivot = add(pick::block_origin(drag.landblock), drag.start.origin);
         // What the drag does to the primary, as a move (world meters) or a turn (degrees): every
         // other selected static and spawn takes the same.
         let change = match drag.handle {
-            Handle::Turn => {
-                let Some(d) = gizmo::drag_turn(pivot, &drag.from, &to) else {
-                    return Ok(());
-                };
-                Change::Turn(d)
-            }
-            axis => {
-                let Some(d) = gizmo::drag_along(axis, pivot, &drag.from, &to) else {
-                    return Ok(());
-                };
-                let dir = axis.axis().unwrap_or(Vec3::ZERO);
-                Change::Move(
-                    Vec3::new(dir.x * d, dir.y * d, dir.z * d),
-                    axis == Handle::Z,
-                )
-            }
+            Handle::Turn => gizmo::drag_turn(pivot, &drag.from, &to).map(Change::Turn),
+            axis => axis.index().and_then(|i| {
+                let dir = drag.axes[i];
+                gizmo::drag_along_axis(dir, pivot, &drag.from, &to).map(|d| {
+                    Change::Move(
+                        Vec3::new(dir.x * d, dir.y * d, dir.z * d),
+                        axis == Handle::Z,
+                    )
+                })
+            }),
         };
+        if let (Some(change), Some(d)) = (change, self.drag.as_mut()) {
+            d.want = Some(change);
+        }
+        Ok(())
+    }
+
+    /// Make the edit the drag asks for now, into the drag's own step of the history. The world is
+    /// checked once, when the drag ends.
+    fn drag_step(&mut self) -> Result<(), String> {
+        let Some(drag) = self.drag.clone() else {
+            return Ok(());
+        };
+        let Some(change) = drag.want else {
+            return Ok(());
+        };
+        let pivot = add(pick::block_origin(drag.landblock), drag.start.origin);
         let mut ops = Vec::new();
         let members = std::iter::once((drag.landblock, drag.what.clone(), drag.start))
-            .chain(drag.group.iter().cloned());
+            .chain(drag.group.iter().map(|(_, lb, w, f)| (*lb, w.clone(), *f)));
         for (lb, what, start) in members {
             if let Some(op) = self.moved(lb, &what, &start, pivot, change) {
                 ops.push(op);
@@ -3573,48 +3716,107 @@ impl EditorApp {
         } else {
             Op::Batch(ops)
         };
-        self.apply(&op, drag.stepped)?;
+        self.dabbing = true;
+        let applied = self.apply(&op, drag.stepped);
+        self.dabbing = false;
+        applied?;
         if let Some(d) = self.drag.as_mut() {
             d.stepped = true;
+            d.applied = Some(change);
         }
         Ok(())
     }
 
-    /// The operation that moves or turns `what` (whose frame was `start` in landblock `lb` when
-    /// the drag began) by `change`, a turn going about `pivot` (world meters). `None` when it would
-    /// leave its landblock.
-    fn moved(
+    /// End the drag going on, if any: the last of what it asked for made, whatever the world is
+    /// doing.
+    fn finish_drag(&mut self) -> Result<(), String> {
+        let result = match &self.drag {
+            Some(d) if gizmo::step_now(d.want, d.applied, self.overlay_busy(), true) => {
+                self.drag_step()
+            }
+            _ => Ok(()),
+        };
+        self.drag = None;
+        result
+    }
+
+    /// Put the selection (and the rest of a selection of several, by the same move) at the point
+    /// under the pointer, or at the camera, as one step of the history. A thing standing on the
+    /// ground stays on it, at the camera on the ground below it; anything else takes the point's
+    /// height.
+    ///
+    /// # Errors
+    /// Nothing selected that moves, nothing under the pointer, or a place outside the selection's
+    /// landblock.
+    pub fn move_selection_to(&mut self, to: MoveTo) -> Result<(), String> {
+        let (_, lb, what, f) = self
+            .selected_member()
+            .ok_or_else(|| self.say("messages.nothing_to_move"))?;
+        let (point, exact) = match to {
+            MoveTo::Camera => (self.eye(), false),
+            MoveTo::Pointer => {
+                let p = self.input.pointer;
+                let scale = self.gui.scale();
+                let in_world = self
+                    .world_rect
+                    .is_none_or(|r| r.contains(egui::pos2(p.0 / scale, p.1 / scale)));
+                let found = if in_world { self.move_point(p) } else { None };
+                found.ok_or_else(|| self.say("messages.nothing_under_pointer"))?
+            }
+        };
+        let pivot = add(pick::block_origin(lb), f.origin);
+        let change = gizmo::move_to(pivot, point, exact);
+        let first = self
+            .moved(lb, &what, &f, pivot, change)
+            .ok_or_else(|| self.say("messages.outside_landblock"))?;
+        let mut ops = vec![first];
+        for (_, l, w, start) in self.group_frames() {
+            if let Some(op) = self.moved(l, &w, &start, pivot, change) {
+                ops.push(op);
+            }
+        }
+        let op = if ops.len() == 1 {
+            ops.remove(0)
+        } else {
+            Op::Batch(ops)
+        };
+        self.apply(&op, false)?;
+        Ok(())
+    }
+
+    /// The point under pointer `p` a move puts the selection at (world meters), and whether it
+    /// keeps that height exactly: a room's floor, or the top of a static or building, does; the
+    /// ground leaves a thing standing on the ground on it.
+    fn move_point(&mut self, p: (f32, f32)) -> Option<(Vec3, bool)> {
+        if let Some((lb, _, at, _)) = self.cell_point(p) {
+            return Some((add(pick::block_origin(lb), at), true));
+        }
+        let (lb, at, z) = self.place_point(p)?;
+        let base = pick::block_origin(lb);
+        Some((
+            Vec3::new(base.x + at.x, base.y + at.y, at.z),
+            matches!(z, Height::At(_)),
+        ))
+    }
+
+    /// Where `what` (whose frame was `start` in landblock `lb` when the drag began) stands after
+    /// `change`, a turn going about `pivot` (world meters). `None` when it would leave its
+    /// landblock.
+    fn landed(
         &self,
         lb: u16,
         what: &Dragged,
         start: &Frame,
         pivot: Vec3,
         change: Change,
-    ) -> Option<Op> {
+    ) -> Option<Landed> {
         let o = start.origin;
         let base = pick::block_origin(lb);
         let heading = gizmo::heading_of(start.rotation);
         let ground_now = self.session.ground(lb, o.x, o.y);
         let on_ground = ground_now.is_some_and(|g| (o.z - g).abs() < 0.01);
-        let (moved, turn, upright) = match change {
-            Change::Move(d, up) => (Vec3::new(o.x + d.x, o.y + d.y, o.z + d.z), 0.0, up),
-            Change::Turn(deg) => {
-                // About the pivot, clockwise as a heading turns.
-                let (s, c) = (
-                    dereth_primitives::num::math::sinf(deg.to_radians()),
-                    dereth_primitives::num::math::cosf(deg.to_radians()),
-                );
-                let (rx, ry) = (base.x + o.x - pivot.x, base.y + o.y - pivot.y);
-                // The one turned about itself stays exactly where it is.
-                let at = if rx.abs() < 1e-3 && ry.abs() < 1e-3 {
-                    o
-                } else {
-                    let (x, y) = (rx * c + ry * s, -rx * s + ry * c);
-                    Vec3::new(pivot.x + x - base.x, pivot.y + y - base.y, o.z)
-                };
-                (at, deg, false)
-            }
-        };
+        let (moved, turn) = gizmo::changed_origin(o, base, pivot, change);
+        let upright = matches!(change, Change::Move(_, true));
         // What stands in an indoor cell keeps its cell, which may lie outside its landblock's
         // square; what stands outdoors stays in its landblock.
         let indoor = match what {
@@ -3636,8 +3838,32 @@ impl EditorApp {
         } else {
             Height::Ground
         };
-        let h = (heading + turn + 360.0) % 360.0;
-        let turned = matches!(change, Change::Turn(_));
+        Some(Landed {
+            at: moved,
+            z,
+            heading: (heading + turn + 360.0) % 360.0,
+            turned: matches!(change, Change::Turn(_)),
+        })
+    }
+
+    /// The operation that moves or turns `what` (whose frame was `start` in landblock `lb` when
+    /// the drag began) by `change`, a turn going about `pivot` (world meters). `None` when it would
+    /// leave its landblock.
+    fn moved(
+        &self,
+        lb: u16,
+        what: &Dragged,
+        start: &Frame,
+        pivot: Vec3,
+        change: Change,
+    ) -> Option<Op> {
+        let o = start.origin;
+        let Landed {
+            at: moved,
+            z,
+            heading: h,
+            turned,
+        } = self.landed(lb, what, start, pivot, change)?;
         Some(match what {
             Dragged::Static { which } => Op::MoveStatic {
                 landblock: lb,
@@ -3689,8 +3915,14 @@ impl EditorApp {
     }
 
     /// Every selected static and spawn but the primary, with its landblock and its frame now.
-    fn group_frames(&self) -> Vec<(u16, Dragged, Frame)> {
-        self.also.iter().filter_map(|s| self.member(s)).collect()
+    fn group_frames(&self) -> Vec<(Selection, u16, Dragged, Frame)> {
+        self.also
+            .iter()
+            .filter_map(|s| {
+                let (lb, what, f) = self.member(s)?;
+                Some((s.clone(), lb, what, f))
+            })
+            .collect()
     }
 
     /// A selected static's or spawn's landblock, what a drag moves, and its frame now.
@@ -4237,6 +4469,9 @@ impl EditorApp {
                     .collect();
                 self.shelve(&mut gallery);
                 if self.panels.kinds.len() == 1 {
+                    crate::catalog::order_for_search(&mut gallery, &f, |m| {
+                        Some(u64::from(m.raw()))
+                    });
                     return gallery;
                 }
             }
@@ -4262,11 +4497,13 @@ impl EditorApp {
             .partition(|m| f.is_empty() || self.names.label_holds(*m, &f));
         named.extend(rest);
         if gallery.is_empty() {
+            crate::catalog::order_for_search(&mut named, &f, |m| Some(u64::from(m.raw())));
             return named;
         }
         let shown: BTreeSet<DataId> = gallery.iter().copied().collect();
         named.retain(|m| !shown.contains(m));
         gallery.extend(named);
+        crate::catalog::order_for_search(&mut gallery, &f, |m| Some(u64::from(m.raw())));
         gallery
     }
 
@@ -4421,7 +4658,8 @@ impl EditorApp {
     #[must_use]
     pub fn spawn_list(&self) -> Vec<usize> {
         let f = self.panels.weenie_filter.trim().to_lowercase();
-        self.weenies
+        let mut list: Vec<usize> = self
+            .weenies
             .iter()
             .enumerate()
             .filter(|(_, w)| self.panels.weenie_category.is_none_or(|c| w.category == c))
@@ -4435,7 +4673,13 @@ impl EditorApp {
             })
             .filter(|(_, w)| w.matches(&f))
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        // By class id for a search of one; alphabetical otherwise.
+        crate::catalog::order_for_search(&mut list, &f, |i| match &self.weenies[*i].weenie {
+            Weenie::Class(c) => Some(u64::from(*c)),
+            Weenie::Symbol(_) => None,
+        });
+        list
     }
 
     /// How many models each category holds.
@@ -5151,6 +5395,9 @@ impl EditorApp {
                 "save" => (0x53, true),
                 "floor_up" => (0x21, false),
                 "floor_down" => (0x22, false),
+                "axes" => (0x4C, false),
+                "move_here" => (0x48, false),
+                "to_camera" => (0x43, false),
                 other => return Err(format!("{other:?} is not a key a script presses")),
             };
             let key = |vk: usize| dereth_input::keys::Key::new(vk, 0);
@@ -5327,6 +5574,10 @@ enum UiAction {
     Deselect,
     ToggleWalk,
     Snap,
+    /// The move handles switched between the selection's own axes and the world's.
+    Axes,
+    /// The selection put at the point under the pointer, or at the camera.
+    MoveTo(MoveTo),
     /// The flying camera made to stop at things, or to pass through them.
     Collide,
     /// The flying speed a step faster or slower.

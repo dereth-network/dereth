@@ -14,6 +14,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 - Paint what grows, point by point, on a world with a scenery layer.
 - A published world's character creation lists its own starting areas.
 - New Dereth publishes over a land built by any Dereth of the world's format.
+- Faster move and rotate handles, local axes, move here, and id searches sorted by id.
 
 ## 0.2.9 (2026-11-28)
 - New worlds can have finer land, down to 8 m between vertices, and every vertex can be edited.

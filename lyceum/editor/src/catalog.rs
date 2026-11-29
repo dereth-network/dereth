@@ -493,10 +493,61 @@ pub fn server_database(era: EraId) -> Option<PathBuf> {
 /// The import tool's per-user cache, also used by the editor's first-use download.
 pub use lyceum_foundry::export::{database_cache, newest_database, newest_database_for};
 
+/// Whether a search is for an id: hexadecimal digits, after `0x` or holding at least one decimal
+/// digit (`0x7A9B4013`, `2000`, `40b`), and not a word that only looks like one (`bed`).
+#[must_use]
+pub fn id_search(query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    let (prefixed, digits) = match q.strip_prefix("0x") {
+        Some(rest) => (true, rest),
+        None => (false, q.as_str()),
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        && (prefixed || digits.bytes().any(|b| b.is_ascii_digit()))
+}
+
+/// `list` in the order a search for `query` shows it: by each one's `id`, those without one last,
+/// when the search is for an id ([`id_search`]); otherwise as it was. Ties keep their order.
+pub fn order_for_search<T>(list: &mut [T], query: &str, id: impl Fn(&T) -> Option<u64>) {
+    if id_search(query) {
+        list.sort_by_key(|t| id(t).map_or((1, 0), |i| (0, i)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    //! Behaviour: none (tooling: the town a landblock is in)
+    //! Behaviour: none (tooling: the town a landblock is in, and how a search for an id orders)
     use super::*;
+
+    #[test]
+    fn a_search_is_for_an_id_when_it_is_hex_with_a_digit_or_after_0x() {
+        for id in ["0x7A9B4013", "7a9b4013", "2000", " 40b ", "0xbed", "0X1F"] {
+            assert!(id_search(id), "{id}");
+        }
+        for word in ["", "0x", "bed", "drudge", "40 b", "0xbeg", "portal"] {
+            assert!(!id_search(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_search_for_an_id_orders_by_id_and_a_word_keeps_the_order_given() {
+        // Alphabetical, as a list is shown for a word.
+        let names = [
+            ("Apple", Some(30u64)),
+            ("Banana", None),
+            ("Cherry", Some(7)),
+        ];
+        let mut list = names.to_vec();
+        order_for_search(&mut list, "0x7", |e| e.1);
+        assert_eq!(
+            list.iter().map(|e| e.0).collect::<Vec<_>>(),
+            ["Cherry", "Apple", "Banana"]
+        );
+        let mut list = names.to_vec();
+        order_for_search(&mut list, "an", |e| e.1);
+        assert_eq!(list, names);
+    }
 
     #[test]
     fn a_towns_landblock_is_in_the_town_and_open_country_is_in_none() {

@@ -429,7 +429,7 @@ impl EditorApp {
     }
 
     /// The edges of model `m` as its ghost draws them, read once.
-    fn ghost_edges(&mut self, m: DataId) -> std::rc::Rc<Vec<(Vec3, Vec3)>> {
+    pub(super) fn ghost_edges(&mut self, m: DataId) -> std::rc::Rc<Vec<(Vec3, Vec3)>> {
         if let Some(e) = self.ghost_edges.get(&m.raw()) {
             return std::rc::Rc::clone(e);
         }

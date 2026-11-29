@@ -299,6 +299,8 @@ fn a_drag_along_the_east_arrow_moves_the_static_east_by_what_the_pointer_swept()
     let _gpu = gpu_lock();
     let (dir, world) = sample("editor-drag");
     let mut ed = editor(&world);
+    // On the world's axes: the stone faces 30 degrees, and its own right is not east.
+    ed.panels.local_axes = false;
     let stone = stone_west(&mut ed);
     let at = ed
         .view()
@@ -333,13 +335,29 @@ fn a_drag_along_the_east_arrow_moves_the_static_east_by_what_the_pointer_swept()
         pressed: true,
     });
     ed.frame();
-    // Through a point half way, then to the end: two steps of one drag.
+    // Through a point half way, then to the end: two steps of one drag. Each moves the stone, and
+    // its handles with it, before the button comes up.
+    let mut last = (24.0, h.origin);
     for p in [along(1.0), to] {
         ed.queue(HostEvent::CursorMoved {
             x: f64::from(p.0),
             y: f64::from(p.1),
         });
         ed.frame();
+        let x = ed.session.statics(HOLTBURG).unwrap().objects[114]
+            .frame
+            .origin
+            .x;
+        let drawn = ed.handles().unwrap().origin;
+        let (dx, dy) = (drawn.0 - last.1 .0, drawn.1 - last.1 .1);
+        let went = (dx * dx + dy * dy).sqrt();
+        assert!(
+            x > last.0 + 0.1,
+            "moved while dragging: {x} after {}",
+            last.0
+        );
+        assert!(went > 1.0, "its handles too: {drawn:?} after {:?}", last.1);
+        last = (x, drawn);
     }
     ed.queue(HostEvent::MouseInput {
         button: MouseButton::Left,
@@ -692,9 +710,12 @@ fn a_building_moved_off_the_ground_is_warned_of_its_doors_and_a_click_on_the_war
     );
 }
 
-/// Drag along `handle`'s arrow from 60% of it to 140%, as the pointer would over four frames;
-/// answers how far that moves along the arrow, worked out from the pointer's rays.
+/// Drag along `handle`'s arrow, on the world's axes, from 60% of it to 140%, as the pointer would
+/// over four frames; answers how far that moves along the arrow, worked out from the pointer's
+/// rays.
 fn drag_arrow(ed: &mut EditorApp, handle: Handle, origin: Vec3) -> f32 {
+    // On the world's axes, which the move is worked out along.
+    ed.panels.local_axes = false;
     let h = ed.handles().unwrap();
     let tip = h.arrows.iter().find(|(k, _)| *k == handle).unwrap().1;
     let along = |t: f32| {

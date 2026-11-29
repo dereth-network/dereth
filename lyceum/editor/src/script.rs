@@ -44,7 +44,9 @@
 //! `static` or `index`); `pointer` (pixels) or `pointer_at` (`at` with no height is `lift` meters
 //! over the ground); `press`; `drag` (`handle`: `x`, `y`, `z` or `turn`, and `by`: pixels along an
 //! arrow, degrees round the ring), which takes the frames after it; `key` (a key pressed and let
-//! go: `delete`, `escape`, `undo`, `redo`, `save`, and in the Grid tab `floor_up` and
+//! go: `delete`, `escape`, `undo`, `redo`, `save`, `axes` (the move handles between the
+//! selection's own axes and the world's), `move_here` (the selection to the point under the
+//! pointer), `to_camera` (the selection to the camera), and in the Grid tab `floor_up` and
 //! `floor_down`); `new_weenie` (`name`, `from`: a server class, `blank`: a blank of it rather than
 //! a copy); `edit` (an edit as `lyceum edit` reads it);
 //! `live` (true starts the editor's own world and waits for it, false stops it); `export`

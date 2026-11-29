@@ -1,6 +1,8 @@
 //! The Nearby list: what stands round the camera, the world's and the packs' — statics,
 //! buildings, spawns, generators and the packs' own indoor cells — each with its name, its kind and
-//! how far it is, sorted and filtered; a click selects it and flies there.
+//! how far it is, sorted and filtered; a click selects it and flies there. A search finds a thing
+//! by its name, or by its id (a model's, a cell's or a spawn's guid), and a search for an id lists
+//! them by id.
 
 use std::collections::BTreeSet;
 
@@ -76,6 +78,34 @@ pub struct NearbyEntry {
     pub select: Option<Selection>,
     /// The indoor cell a click goes into, for a cell.
     pub cell: Option<u16>,
+    /// Its id: a static's or a building's model, a cell's full id, a spawn's guid when its SQL
+    /// writes one.
+    pub id: Option<u32>,
+}
+
+impl NearbyEntry {
+    /// Whether the entry answers the search `f` (lower case): its name holds it, or for a search
+    /// for an id, its id in hexadecimal does.
+    #[must_use]
+    pub fn matches(&self, f: &str) -> bool {
+        if f.is_empty() || self.name.to_lowercase().contains(f) {
+            return true;
+        }
+        crate::catalog::id_search(f)
+            && self
+                .id
+                .is_some_and(|id| format!("{id:08x}").contains(f.trim_start_matches("0x")))
+    }
+}
+
+/// The number a spawn's SQL writes as its guid (`0x7A9B4013`, or in decimal); `None` for one
+/// named for the world to number.
+fn guid_number(guid: &str) -> Option<u32> {
+    let g = guid.trim();
+    match g.strip_prefix("0x").or_else(|| g.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => g.parse().ok(),
+    }
 }
 
 /// The list as it stands, and how it is shown.
@@ -112,7 +142,7 @@ impl Nearby {
             .entries
             .iter()
             .filter(|e| self.kinds.is_empty() || self.kinds.contains(&e.kind))
-            .filter(|e| f.is_empty() || e.name.to_lowercase().contains(&f))
+            .filter(|e| e.matches(&f))
             .collect();
         let by_distance = |a: &&NearbyEntry, b: &&NearbyEntry| a.distance.total_cmp(&b.distance);
         match self.sort {
@@ -125,6 +155,7 @@ impl Nearby {
             }),
             NearbySort::Kind => v.sort_by(|a, b| a.kind.cmp(&b.kind).then(by_distance(a, b))),
         }
+        crate::catalog::order_for_search(&mut v, &f, |e| e.id.map(u64::from));
         v
     }
 }
@@ -136,7 +167,7 @@ impl EditorApp {
         let eye = self.eye();
         let t = self.text.table();
         let mut out = Vec::new();
-        let mut push = |name: String, kind, lb: u16, at: Vec3, select, cell| {
+        let mut push = |name: String, kind, lb: u16, at: Vec3, select, cell, id| {
             let w = add(pick::block_origin(lb), at);
             let d = w.sub(eye);
             let distance = d.dot(d).sqrt();
@@ -149,6 +180,7 @@ impl EditorApp {
                     at,
                     select,
                     cell,
+                    id,
                 });
             }
         };
@@ -177,6 +209,7 @@ impl EditorApp {
                         o.frame.origin,
                         Some(select),
                         None,
+                        Some(o.id.raw()),
                     );
                 }
                 for (index, b) in info.buildings.iter().enumerate() {
@@ -195,6 +228,7 @@ impl EditorApp {
                         b.frame.origin,
                         Some(select),
                         None,
+                        Some(b.id.raw()),
                     );
                 }
             }
@@ -222,6 +256,7 @@ impl EditorApp {
                         o.frame.origin,
                         Some(select),
                         None,
+                        Some(o.id.raw()),
                     );
                 }
                 let middle = self
@@ -238,6 +273,7 @@ impl EditorApp {
                     middle,
                     Some(select),
                     Some(index),
+                    Some((u32::from(lb) << 16) | u32::from(index)),
                 );
             }
         }
@@ -265,6 +301,7 @@ impl EditorApp {
                 file: s.file.clone(),
                 guid: s.guid.clone(),
             };
+            let id = guid_number(&s.guid);
             push(
                 name,
                 kind,
@@ -272,6 +309,7 @@ impl EditorApp {
                 s.frame.origin,
                 Some(select),
                 None,
+                id,
             );
         }
         out
@@ -420,5 +458,61 @@ impl EditorApp {
                 out.push(UiAction::Nearby(i));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: the world editor's Nearby list)
+    use super::*;
+
+    fn entry(name: &str, distance: f32, id: Option<u32>) -> NearbyEntry {
+        NearbyEntry {
+            name: name.into(),
+            kind: NearbyKind::Spawn,
+            distance,
+            landblock: 0xA9B4,
+            at: Vec3::ZERO,
+            select: None,
+            cell: None,
+            id,
+        }
+    }
+
+    fn names(n: &Nearby) -> Vec<&str> {
+        n.shown().into_iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_search_for_an_id_finds_things_by_id_and_lists_them_by_id() {
+        let mut n = Nearby {
+            entries: vec![
+                entry("Portal to Arwic", 5.0, Some(0x7A9B_4013)),
+                entry("Portal to Yaraq", 9.0, Some(0x7A9B_4002)),
+                entry("Lamp", 1.0, Some(0x0200_040B)),
+                entry("Guide", 2.0, None),
+            ],
+            sort: NearbySort::Name,
+            ..Nearby::default()
+        };
+        n.filter = "0x7A9B40".into();
+        assert_eq!(names(&n), ["Portal to Yaraq", "Portal to Arwic"]);
+        n.filter = "0x7a9b4013".into();
+        assert_eq!(names(&n), ["Portal to Arwic"]);
+        // An id search orders whatever the sort chosen.
+        n.filter = "4".into();
+        n.sort = NearbySort::Distance;
+        assert_eq!(names(&n), ["Lamp", "Portal to Yaraq", "Portal to Arwic"]);
+        // A word finds by name, in the sort chosen.
+        n.filter = "portal".into();
+        n.sort = NearbySort::Name;
+        assert_eq!(names(&n), ["Portal to Arwic", "Portal to Yaraq"]);
+    }
+
+    #[test]
+    fn a_spawns_guid_is_read_in_hex_or_decimal_and_a_named_one_has_none() {
+        assert_eq!(guid_number("0x7A9B4013"), Some(0x7A9B_4013));
+        assert_eq!(guid_number("2056994835"), Some(2_056_994_835));
+        assert_eq!(guid_number("{{guid:guide@A9B4}}"), None);
     }
 }

@@ -55,7 +55,12 @@ The top bar has Select, Place, Spawn and Terrain; Undo and Redo; Play, Live and 
 and the flying speed. The camera keeps two speeds, 10 m/s indoors and 100 m/s outdoors, each as you
 last set it with the buttons or the wheel. Settings picks the playtest's interface, walking or
 flying, the key hints and the UI scale. The status bar shows the landblock and position, the
-Collision and View switches, and the unsaved edits or when you last saved.
+Collision, Local Axes and View switches, and the unsaved edits or when you last saved.
+
+The selection's handles move it along its own right, forward and up, or along east, north and up
+with Local Axes off (L). H puts the selection at the point under the pointer, and C (or Move to
+Camera) where the camera is; something standing on the ground stays on it. A search for an id
+lists what it finds by id.
 
 With Collision on, the camera slides along the ground, walls and objects, as a walking character
 slides along a wall, stops in corners, and passes through doors. Low along the ground it steps over

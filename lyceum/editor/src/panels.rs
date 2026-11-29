@@ -566,6 +566,13 @@ impl EditorApp {
             {
                 out.push(UiAction::Collide);
             }
+            if ui
+                .selectable_label(self.panels.local_axes, t.get("status.local_axes"))
+                .on_hover_text(t.get("status.local_axes_tip"))
+                .clicked()
+            {
+                out.push(UiAction::Axes);
+            }
             ui.menu_button(t.get("status.view"), |ui| {
                 ui.checkbox(&mut self.panels.show_grid, t.get("status.grid"));
                 if self.scenery_spacing().is_some() {
@@ -2132,6 +2139,13 @@ impl EditorApp {
                 }
             }
         });
+        if ui
+            .button(t.get("inspector.to_camera"))
+            .on_hover_text(t.get("inspector.to_camera_tip"))
+            .clicked()
+        {
+            out.push(UiAction::MoveTo(super::MoveTo::Camera));
+        }
         if let Some([x, y, z, hd]) = set {
             let (at, heading) = match room {
                 Some(r) => (
@@ -2282,10 +2296,11 @@ impl EditorApp {
         }
         // The rest of a selection of several: their boxes and marks.
         for s in self.also.clone() {
-            match s {
+            match &s {
                 Selection::Static { landblock, index } => {
-                    if let Some((model, f)) = self.static_frame(landblock, index) {
-                        self.model_box(painter, &view, landblock, model, &f);
+                    if let Some((model, f)) = self.static_frame(*landblock, *index) {
+                        let f = self.shown_frame(&s, f);
+                        self.model_box(painter, &view, *landblock, model, &f);
                     }
                 }
                 Selection::CellStatic {
@@ -2293,8 +2308,9 @@ impl EditorApp {
                     cell,
                     index,
                 } => {
-                    if let Some((model, f)) = self.cell_static_frame(landblock, cell, index) {
-                        self.model_box(painter, &view, landblock, model, &f);
+                    if let Some((model, f)) = self.cell_static_frame(*landblock, *cell, *index) {
+                        let f = self.shown_frame(&s, f);
+                        self.model_box(painter, &view, *landblock, model, &f);
                     }
                 }
                 Selection::Spawn { file, guid } => {
@@ -2302,9 +2318,10 @@ impl EditorApp {
                         .session
                         .spawns()
                         .into_iter()
-                        .find(|x| x.file == file && x.guid == guid)
+                        .find(|x| x.file == *file && x.guid == *guid)
                     {
-                        let o = add(pick::block_origin(sp.landblock()), sp.frame.origin);
+                        let f = self.shown_frame(&s, sp.frame);
+                        let o = add(pick::block_origin(sp.landblock()), f.origin);
                         let top = Vec3::new(o.x, o.y, o.z + 2.0);
                         if let (Some(a), Some(b)) = (view.project(o), view.project(top)) {
                             line(a, b, 3.0, mark::SELECT);
@@ -2330,9 +2347,23 @@ impl EditorApp {
                 );
             }
         }
+        // What a drag has moved but the world does not draw there yet, as its edges.
+        for (lb, model, f) in self.drag_ghosts() {
+            let o = pick::block_origin(lb);
+            for (a, b) in self.ghost_edges(model).iter() {
+                if let (Some(p), Some(q)) = (
+                    view.project(add(o, localtoglobal(&f, *a))),
+                    view.project(add(o, localtoglobal(&f, *b))),
+                ) {
+                    line(p, q, 1.0, mark::OUTLINE);
+                }
+            }
+        }
         match self.selection.clone() {
             Some(Selection::Static { landblock, index }) => {
                 if let Some((model, f)) = self.static_frame(landblock, index) {
+                    let sel = Selection::Static { landblock, index };
+                    let f = self.shown_frame(&sel, f);
                     self.model_box(painter, &view, landblock, model, &f);
                 }
                 self.draw_handles(painter);
@@ -2343,6 +2374,12 @@ impl EditorApp {
                 index,
             }) => {
                 if let Some((model, f)) = self.cell_static_frame(landblock, cell, index) {
+                    let sel = Selection::CellStatic {
+                        landblock,
+                        cell,
+                        index,
+                    };
+                    let f = self.shown_frame(&sel, f);
                     self.model_box(painter, &view, landblock, model, &f);
                 }
                 self.draw_handles(painter);
@@ -2358,7 +2395,9 @@ impl EditorApp {
                     .statics(landblock)
                     .and_then(|i| i.buildings.get(index).cloned())
                 {
-                    self.model_box(painter, &view, landblock, b.id, &b.frame);
+                    let sel = Selection::Building { landblock, index };
+                    let f = self.shown_frame(&sel, b.frame);
+                    self.model_box(painter, &view, landblock, b.id, &f);
                     self.draw_handles(painter);
                 }
             }
@@ -2376,9 +2415,10 @@ impl EditorApp {
                     }
                 }
             }
-            Some(Selection::Spawn { .. }) => {
+            Some(sel @ Selection::Spawn { .. }) => {
                 if let Some(s) = self.selected_spawn() {
-                    let o = add(pick::block_origin(s.landblock()), s.frame.origin);
+                    let f = self.shown_frame(&sel, s.frame);
+                    let o = add(pick::block_origin(s.landblock()), f.origin);
                     let top = Vec3::new(o.x, o.y, o.z + 2.0);
                     if let (Some(a), Some(b)) = (view.project(o), view.project(top)) {
                         line(a, b, 3.0, mark::SELECT);

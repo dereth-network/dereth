@@ -1,15 +1,20 @@
-//! The handles a selected static is moved and turned by: three arrows along east (x), north (y)
-//! and up (z), and a ring about up. Where they are drawn, which one is under the pointer, and
-//! what dragging one does.
+//! The handles a selected static is moved and turned by: three arrows, and a ring about up. Where
+//! they are drawn, which one is under the pointer, and what dragging one does.
 //!
-//! The handles keep their size on screen: an arrow is [`AXIS_SHARE`] of the camera's distance
-//! long. A handle within [`GRAB`] pixels of the pointer is the one a press takes. A drag along an
-//! arrow moves the static by how far the closest point of the arrow's line to the pointer's ray
-//! moved; a drag on the ring turns it by the angle the pointer swept about the static, seen on
-//! the level plane through it.
+//! The arrows point along the static's own right (x), forward (y) and up (z), or along east,
+//! north and up when the world's axes are chosen ([`axes`]). The handles keep their size on
+//! screen: an arrow is [`AXIS_SHARE`] of the camera's distance long. A handle within [`GRAB`]
+//! pixels of the pointer is the one a press takes. A drag along an arrow moves the static by how
+//! far the closest point of the arrow's line to the pointer's ray moved; a drag on the ring turns
+//! it by the angle the pointer swept about the static, seen on the level plane through it.
+//!
+//! A drag follows the pointer every frame in what is drawn of the selection; the edit itself is
+//! made only as often as the world can be built again from it ([`step_now`]), and once more when
+//! the button comes up.
 
+use dereth_primitives::frame::localtoglobal;
 use dereth_primitives::num::math;
-use dereth_primitives::Vec3;
+use dereth_primitives::{Frame, Quat, Vec3};
 use lyceum_foundry::pick::Ray;
 
 use crate::view::View;
@@ -46,6 +51,75 @@ impl Handle {
             Self::Turn => None,
         }
     }
+
+    /// The arrow's place among a set of [`axes`], for an arrow.
+    #[must_use]
+    pub fn index(self) -> Option<usize> {
+        match self {
+            Self::X => Some(0),
+            Self::Y => Some(1),
+            Self::Z => Some(2),
+            Self::Turn => None,
+        }
+    }
+}
+
+/// The directions of the three arrows (x, y, z) of a static turned `rotation`: its own right,
+/// forward and up (`local`), or east, north and up.
+#[must_use]
+pub fn axes(rotation: Quat, local: bool) -> [Vec3; 3] {
+    let world = [Handle::X, Handle::Y, Handle::Z].map(|h| h.axis().unwrap_or(Vec3::ZERO));
+    if !local {
+        return world;
+    }
+    let f = Frame::new(Vec3::ZERO, rotation);
+    world.map(|a| localtoglobal(&f, a))
+}
+
+/// What a drag on the handles does: a move (world meters; whether it keeps its height, as the up
+/// arrow's does) or a turn (degrees clockwise).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    Move(Vec3, bool),
+    Turn(f32),
+}
+
+/// Where a thing whose origin was `o` (landblock meters, the landblock's corner at `base` in world
+/// meters) stands after `change`, a turn going about `pivot` (world meters); and how far it turns,
+/// in degrees clockwise. The thing turned about itself stays exactly where it is.
+#[must_use]
+pub fn changed_origin(o: Vec3, base: Vec3, pivot: Vec3, change: Change) -> (Vec3, f32) {
+    match change {
+        Change::Move(d, _) => (Vec3::new(o.x + d.x, o.y + d.y, o.z + d.z), 0.0),
+        Change::Turn(deg) => {
+            // About the pivot, clockwise as a heading turns.
+            let (s, c) = (math::sinf(deg.to_radians()), math::cosf(deg.to_radians()));
+            let (rx, ry) = (base.x + o.x - pivot.x, base.y + o.y - pivot.y);
+            if rx.abs() < 1e-3 && ry.abs() < 1e-3 {
+                return (o, deg);
+            }
+            let (x, y) = (rx * c + ry * s, -rx * s + ry * c);
+            (
+                Vec3::new(pivot.x + x - base.x, pivot.y + y - base.y, o.z),
+                deg,
+            )
+        }
+    }
+}
+
+/// The move that puts a thing at `from` (world meters) at `to`: one that keeps the height it is
+/// given (`exact`), or one that leaves a thing standing on the ground on the ground there.
+#[must_use]
+pub fn move_to(from: Vec3, to: Vec3, exact: bool) -> Change {
+    Change::Move(sub(to, from), exact)
+}
+
+/// Whether a drag makes its edit now: the pointer asks for a change (`want`) the session does not
+/// hold yet (`applied`), and the world has been built again from the edit before (`busy` is false),
+/// or the button has come up (`released`), when the last of it is always made.
+#[must_use]
+pub fn step_now(want: Option<Change>, applied: Option<Change>, busy: bool, released: bool) -> bool {
+    want.is_some() && want != applied && (released || !busy)
 }
 
 /// The handles of a static at `origin`, as drawn this frame: each arrow from the origin's pixel
@@ -67,15 +141,15 @@ fn sub(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
-/// Where the handles of a static at `origin` (world meters) are drawn; `None` when it is behind
-/// the camera.
+/// Where the handles of a static at `origin` (world meters) are drawn, its arrows along `axes`;
+/// `None` when it is behind the camera.
 #[must_use]
-pub fn handles(view: &View, eye: Vec3, origin: Vec3) -> Option<Handles> {
+pub fn handles(view: &View, eye: Vec3, origin: Vec3, axes: &[Vec3; 3]) -> Option<Handles> {
     let length = (sub(origin, eye).magnitude() * AXIS_SHARE).max(0.25);
     let o = view.project(origin)?;
     let arrows = [Handle::X, Handle::Y, Handle::Z]
         .into_iter()
-        .filter_map(|h| Some((h, view.project(add(origin, h.axis()?, length))?)))
+        .filter_map(|h| Some((h, view.project(add(origin, axes[h.index()?], length))?)))
         .collect();
     let r = length * RING_SHARE;
     #[allow(clippy::cast_precision_loss)] // a few dozen points
@@ -143,11 +217,17 @@ pub fn closest_on_line(origin: Vec3, axis: Vec3, ray: &Ray) -> Option<f32> {
     Some((b * e - c * d) / den)
 }
 
-/// How far a drag along `handle`'s arrow from the pointer's ray `from` to `to` moves a static at
-/// `origin`, in meters along the arrow.
+/// How far a drag along `handle`'s arrow, on the world's axes, from the pointer's ray `from` to
+/// `to` moves a static at `origin`, in meters along the arrow.
 #[must_use]
 pub fn drag_along(handle: Handle, origin: Vec3, from: &Ray, to: &Ray) -> Option<f32> {
-    let axis = handle.axis()?;
+    drag_along_axis(handle.axis()?, origin, from, to)
+}
+
+/// How far a drag along an arrow pointing along `axis` from the pointer's ray `from` to `to` moves
+/// a static at `origin`, in meters along the arrow.
+#[must_use]
+pub fn drag_along_axis(axis: Vec3, origin: Vec3, from: &Ray, to: &Ray) -> Option<f32> {
     Some(closest_on_line(origin, axis, to)? - closest_on_line(origin, axis, from)?)
 }
 
@@ -185,8 +265,8 @@ pub fn drag_turn(origin: Vec3, from: &Ray, to: &Ray) -> Option<f32> {
 
 /// The heading (degrees clockwise from north) a static's rotation `q` (`w, x, y, z`) faces.
 #[must_use]
-pub fn heading_of(q: dereth_primitives::Quat) -> f32 {
-    let f = dereth_primitives::Frame::new(Vec3::ZERO, q);
+pub fn heading_of(q: Quat) -> f32 {
+    let f = Frame::new(Vec3::ZERO, q);
     dereth_primitives::frame::get_heading(&f)
 }
 
@@ -245,6 +325,87 @@ mod tests {
         // And back across south-west, the short way round.
         let d = drag_turn(origin, &to, &ray(Vec3::new(-3.0, 0.1, 20.0), down)).unwrap();
         assert!((d - -178.09).abs() < 0.05, "{d}");
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4 && (a.z - b.z).abs() < 1e-4
+    }
+
+    #[test]
+    fn local_arrows_point_along_the_statics_own_heading_and_world_ones_east_north_and_up() {
+        // Facing east: forward is east, its right is south, up is up.
+        let q = lyceum_foundry::compile::heading_quat(90.0);
+        let [x, y, z] = axes(q, true);
+        assert!(near(y, Vec3::new(1.0, 0.0, 0.0)), "{y:?}");
+        assert!(near(x, Vec3::new(0.0, -1.0, 0.0)), "{x:?}");
+        assert!(near(z, Vec3::new(0.0, 0.0, 1.0)), "{z:?}");
+        let [x, y, z] = axes(q, false);
+        assert_eq!(
+            (x, y, z),
+            (
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0)
+            )
+        );
+    }
+
+    #[test]
+    fn a_drag_along_the_local_forward_arrow_moves_along_the_heading() {
+        // A static facing east, looked down at; the pointer's rays 3 m apart east.
+        let origin = Vec3::new(0.0, 0.0, 0.0);
+        let from = ray(Vec3::new(1.0, 0.0, 10.0), Vec3::new(0.0, 0.1, -1.0));
+        let to = ray(Vec3::new(4.0, 0.0, 10.0), Vec3::new(0.0, 0.1, -1.0));
+        let [_, forward, _] = axes(lyceum_foundry::compile::heading_quat(90.0), true);
+        let d = drag_along_axis(forward, origin, &from, &to).unwrap();
+        assert!((d - 3.0).abs() < 1e-3, "{d}");
+        // The world's north arrow takes nothing of the same drag.
+        let n = drag_along(Handle::Y, origin, &from, &to).unwrap();
+        assert!(n.abs() < 1e-4, "{n}");
+    }
+
+    #[test]
+    fn a_drag_edits_when_the_world_has_caught_up_and_always_when_let_go() {
+        let a = Some(Change::Move(Vec3::new(1.0, 0.0, 0.0), false));
+        let b = Some(Change::Move(Vec3::new(2.0, 0.0, 0.0), false));
+        // A new place, with the world built from the last: made now.
+        assert!(step_now(b, a, false, false));
+        // While the world is still built from the last, it waits.
+        assert!(!step_now(b, a, true, false));
+        // Let go, the last of it is made whatever the world is doing.
+        assert!(step_now(b, a, true, true));
+        // Nothing new, or nothing asked: nothing made.
+        assert!(!step_now(b, b, false, true));
+        assert!(!step_now(None, None, false, true));
+        // The first step of a drag.
+        assert!(step_now(a, None, false, false));
+    }
+
+    #[test]
+    fn a_move_to_a_point_puts_the_first_there_and_the_rest_by_the_same_offset() {
+        let base = Vec3::new(192.0, 384.0, 0.0);
+        let first = Vec3::new(10.0, 20.0, 5.0);
+        let other = Vec3::new(14.0, 18.0, 6.0);
+        let target = Vec3::new(192.0 + 50.0, 384.0 + 60.0, 7.5);
+        let change = move_to(add(base, first, 1.0), target, true);
+        assert_eq!(change, Change::Move(Vec3::new(40.0, 40.0, 2.5), true));
+        let pivot = add(base, first, 1.0);
+        let (at, turn) = changed_origin(first, base, pivot, change);
+        assert!(near(at, Vec3::new(50.0, 60.0, 7.5)), "{at:?}");
+        assert!(turn.abs() < f32::EPSILON);
+        let (at, _) = changed_origin(other, base, pivot, change);
+        assert!(near(at, Vec3::new(54.0, 58.0, 8.5)), "{at:?}");
+    }
+
+    #[test]
+    fn a_turn_carries_the_rest_round_the_pivot_and_leaves_the_pivot_where_it_is() {
+        let base = Vec3::new(0.0, 0.0, 0.0);
+        let pivot = Vec3::new(10.0, 10.0, 0.0);
+        let (at, turn) = changed_origin(pivot, base, pivot, Change::Turn(90.0));
+        assert_eq!((at, turn), (pivot, 90.0));
+        // East of it, a quarter turn clockwise: south of it.
+        let (at, _) = changed_origin(Vec3::new(12.0, 10.0, 3.0), base, pivot, Change::Turn(90.0));
+        assert!(near(at, Vec3::new(10.0, 8.0, 3.0)), "{at:?}");
     }
 
     #[test]
