@@ -7,6 +7,9 @@ what they see, not how it was done.
 
 ## Unreleased
 
+## 0.9.2 (2026-11-30)
+- No changes of its own; built with the latest shared code.
+
 ## 0.9.1 (2026-11-29)
 - Dying far from a lifestone, never bound, now sends you to your start point.
 
