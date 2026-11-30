@@ -285,8 +285,10 @@ pub static DIVERGENCES: &[Divergence] = &[
                  another world's folder is refused, and every record is checked against the \
                  manifest; a manifest too long for one message comes in parts, taken once every \
                  part is in, and the deletions it names are written whether it comes before the \
-                 start of the patch or after it. A refused world is not played: the session ends before the character \
-                 list, and a refusal the client can tell at the start is made before it connects. \
+                 start of the patch or after it. The end of a patch waits for a manifest's missing \
+                 parts a minute at most, and then goes without them. A refused world is not \
+                 played: the session ends before the character list, and a refusal the client can \
+                 tell at the start is made before it connects. \
                  The overlay a client kept for a world over other files than those in use now is \
                  thrown away, and the world patches the files in use afresh.",
         why: "One set of installed files serves every world, each world's changes stay its own, \

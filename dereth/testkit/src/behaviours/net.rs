@@ -555,6 +555,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts",
+        says: "The client's end of a patch waits for the rest of a world's overlay manifest sent \
+               in parts a minute at most from the last part that came; then the parts held are \
+               dropped, the end goes once, and the patch ends without the manifest's deletions.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-MANIFEST-PARTS-STALL"),
+        station: "dereth-client-runtime::lib::ddd::tests::a_patch_waits_a_minute_at_most_for_the_rest_of_a_manifest_sent_in_parts",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "net.dat-patch.a-record-the-manifest-does-not-name-is-refused",
         says: "With the world's overlay manifest in hand, a downloaded record whose bytes are not \
                the ones the manifest names is refused and not written, and the one it names is.",

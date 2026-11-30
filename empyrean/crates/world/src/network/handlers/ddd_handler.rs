@@ -123,6 +123,10 @@ pub const OVERLAY_OTHER_BASE_REASON: &str = "this world's data overlay was made 
 /// after "because").
 pub const OVERLAY_NOT_KEPT_REASON: &str = "this world changes the game's data files, and your client does not take a world's changes. Play it with Dereth, which the world patches";
 
+/// Not ACE (V590): why a client whose patch cannot begin, its `BeginDDD` too long for one message,
+/// is booted (the account-booted message puts it after "because").
+pub const PATCH_TOO_LONG_REASON: &str = "this world's data update is too large to send";
+
 /// The client's iteration lists: boot it when its dats are newer than the server's; when they
 /// are older, start patching (or boot it when patching is off); otherwise end DDD at once.
 pub fn ddd_interrogation_response(
@@ -146,6 +150,24 @@ pub fn ddd_interrogation_response_with(
     message: &mut Payload<'_>,
     session: SessionId,
     enable_dat_patching: bool,
+) -> HandlerResult {
+    ddd_interrogation_response_within(
+        w,
+        message,
+        session,
+        enable_dat_patching,
+        empyrean_net::message_fragment::MAX_MESSAGE_BYTES,
+    )
+}
+
+/// Not ACE (V590): `DDD_InterrogationResponse` where one message carries at most `most_bytes`, so
+/// a test can reach the limit without a world of millions of records.
+pub fn ddd_interrogation_response_within(
+    w: &mut World,
+    message: &mut Payload<'_>,
+    session: SessionId,
+    enable_dat_patching: bool,
+    most_bytes: usize,
 ) -> HandlerResult {
     let mut client_is_missing_iterations = false;
 
@@ -555,6 +577,7 @@ pub fn ddd_interrogation_response_with(
         // Whether the manifest goes: one too long for one message, to a client that joins no
         // parts, is refused (V590).
         let mut manifest_goes = true;
+        let mut manifest_messages = Vec::new();
         let patch_status_message = if overlay_world {
             // DIVERGE (V437, V438): the manifest ahead of the patch, the world's cell records in
             // it, and the overlay's deletions purged.
@@ -565,7 +588,7 @@ pub fn ddd_interrogation_response_with(
                     in_parts,
                 );
                 manifest_goes = dat_overlay::manifest_goes(&manifest);
-                enqueue_send_many(w, session, manifest);
+                manifest_messages = manifest;
                 if let Some(cells) = missing_iterations.get(&DatDatabaseType::Cell) {
                     let sizes = w.ddd_manager.dat_file_sizes.get(&DatDatabaseType::Cell);
                     for files in cells.values() {
@@ -595,6 +618,27 @@ pub fn ddd_interrogation_response_with(
                 &missing_iterations,
             )
         };
+        // DIVERGE (V590): a `BeginDDD` too long for one message cannot go, and without it the
+        // client never learns the patch began. It is booted and told why, and sent nothing of the
+        // patch.
+        if patch_status_message.data.len() > most_bytes {
+            log::error!(
+                "[DDD] client {} is booted: its BeginDDD (0xF7E7) is {} bytes, past the {most_bytes} \
+                 one message can carry, so its patch cannot begin",
+                account(w, session),
+                patch_status_message.data.len()
+            );
+            let boot =
+                game_message_boot_account(Some(&format!(" because {PATCH_TOO_LONG_REASON}")));
+            terminate(
+                w,
+                session,
+                SessionTerminationReason::DATsPatchingDisabled,
+                boot,
+            );
+            return Ok(());
+        }
+        enqueue_send_many(w, session, manifest_messages);
         enqueue_send(w, session, patch_status_message);
         let now = w.now.utc;
         // DIVERGE (V437): a client that keeps overlays is sent its records at the overlay's rate.

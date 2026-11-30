@@ -877,3 +877,70 @@ fn a_manifest_that_comes_after_the_start_of_the_patch_still_deletes_what_it_name
         assert_eq!(readable(&app), [false, false], "{tag}: both are deleted");
     }
 }
+
+/// Behaviour: net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts
+/// A patch whose manifest was sent in parts and one never comes: the client's `0xF7EA` waits for
+/// it a minute by the patch's clock, then goes, and the patch ends without the deletions the
+/// manifest names, so the player is not left on the patch screen.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_patch_whose_manifest_part_never_comes_ends_a_minute_later() {
+    use dereth_protocol::admin::{ManifestPart, OverlayTombstone};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("stalled-manifest-parts").expect("scratch");
+    let (mut manifest, begin, _) = world(&store, 0);
+    let iteration = begin.revisions[0].iteration;
+    let gone = store
+        .portal()
+        .iter_ids()
+        .find(|id| id.raw() >> 24 == 0x06)
+        .expect("a picture");
+    manifest.files[0].revisions = vec![iteration];
+    manifest.files[0].tombstones = vec![OverlayTombstone {
+        id: gone.raw(),
+        mask: 0,
+        iteration,
+    }];
+    // The second of two parts; the first never comes.
+    manifest.part = Some(ManifestPart { index: 1, count: 2 });
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let mut app = app(&store, &settings, scratch.path().join("overlay"), false);
+    let millis = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&millis);
+    app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+        Duration::from_millis(clock.load(Ordering::Relaxed))
+    });
+    let ends = |app: &mut App<NullShell>| {
+        sent(app)
+            .iter()
+            .filter(|b| opcode(b) == DddEndDdd::OPCODE.0)
+            .count()
+    };
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    sent(&mut app);
+    frame(&mut app, &mut state, &[blob(&manifest), blob(&begin)]);
+    for at in [0, 30_000, 59_999] {
+        millis.store(at, Ordering::Relaxed);
+        app.end_patch_whose_manifest_stalls();
+        assert_eq!(ends(&mut app), 0, "{at} ms: the 0xF7EA waits");
+    }
+    millis.store(60_000, Ordering::Relaxed);
+    app.end_patch_whose_manifest_stalls();
+    assert_eq!(ends(&mut app), 1, "a minute: the 0xF7EA goes");
+    millis.store(120_000, Ordering::Relaxed);
+    app.end_patch_whose_manifest_stalls();
+    assert_eq!(ends(&mut app), 0, "once");
+    frame(&mut app, &mut state, &[blob(&DddEndDdd)]);
+    assert!(app.host_state().patch_finished);
+    assert_eq!(app.world_refused(), None, "{:?}", app.ddd().notices());
+    assert!(
+        app.store.read_portal(gone).is_ok(),
+        "the missing part's deletion is not made"
+    );
+}

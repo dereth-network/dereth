@@ -1172,6 +1172,27 @@ impl<S: Shell> App<S> {
         }
     }
 
+    /// A patch whose `0xF7EA` has waited [`crate::bulk_patch::PATCH_START_WAIT`] by
+    /// [`App::patch_clock`] for the rest of a manifest sent in parts, with no part coming in, sends
+    /// it: the parts that came are dropped, and the world is patched without the manifest's checks
+    /// and deletions, as a stream declined for want of the manifest is. A minute is the stream's
+    /// own wait, and the parts were sent ahead of the patch's start.
+    pub(super) fn end_patch_whose_manifest_stalls(&mut self) {
+        if !self.ddd.end_held() {
+            return;
+        }
+        let now = self.patch_clock.now();
+        if self
+            .ddd
+            .end_if_parts_stall(now, crate::bulk_patch::PATCH_START_WAIT)
+            .send_end
+        {
+            if let Some(link) = self.link.as_mut() {
+                link.net.session.send_ddd_end();
+            }
+        }
+    }
+
     /// End the session over `refusal`, the world's data the client did not take: the server is
     /// told goodbye when it was connected to, and the interface shows why, as it shows any
     /// session's end, with its one way out. Nothing of the world is entered.

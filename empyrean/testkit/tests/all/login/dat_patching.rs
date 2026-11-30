@@ -1,7 +1,7 @@
 //! ACE: Source/ACE.Server/Network/Handlers/DDDHandler.cs::DDD_InterrogationResponse
 //! DDD at login: matching dats told over; missing iterations booted when patching off, patched
-//! when on; newer dats booted; latest-only client patched/booted; landblock request sends info
-//! and itself.
+//! when on; newer dats booted; latest-only client patched/booted; a patch too long to begin
+//! booted; landblock request sends info and itself.
 //! Fixture: a virtual-time TestServer, isolated stores and synthetic dats.
 
 use std::net::{IpAddr, Ipv4Addr};
@@ -298,6 +298,87 @@ fn a_client_missing_iterations_is_patched_when_patching_is_on() {
     ts.send_message(id, NetQueue::ClientCache, &DddEndDdd);
     ts.run_until(1.0, |_| false);
     assert_eq!(ts.received::<DddEndDdd>(id).len(), 1);
+}
+
+/// Divergence: V590
+/// A client whose `BeginDDD` is longer than one message can carry is booted and told why, and is
+/// sent nothing of the patch, so it is not left waiting for a patch that never begins; one exactly
+/// at the limit is patched.
+#[test]
+fn a_client_whose_patch_cannot_begin_in_one_message_is_booted_and_told_why() {
+    let compressed = ddd_manager::compress(&[7u8; 600]);
+    let begin = DddBeginDdd {
+        data_expected: u32::try_from(compressed.len() + 4 + 3).unwrap(),
+        revisions: [(2, TEXTURE), (3, SETUP)]
+            .into_iter()
+            .map(|(iteration, id)| proto::admin::PatchRevision {
+                dat_file_type: 0,
+                dat_file_id: 1,
+                iteration,
+                ids_to_download: vec![id],
+                ids_to_purge: Vec::new(),
+            })
+            .collect(),
+    };
+    let longest = blob(&begin).len();
+    let answer = blob(&response(
+        MostlyConsecutiveIntSet {
+            iterations: 1,
+            ints: vec![1],
+        },
+        1,
+        1,
+    ));
+
+    // At the limit: the patch begins.
+    let mut ts = server();
+    let (id, session) = login(&mut ts);
+    ddd_handler::ddd_interrogation_response_within(
+        &mut ts.world,
+        &mut Payload::new(&answer),
+        session,
+        true,
+        longest,
+    )
+    .expect("handled");
+    assert!(
+        ts.run_until(1.0, |ts| !ts.received::<DddBeginDdd>(id).is_empty()),
+        "BeginDDD arrives"
+    );
+    assert_eq!(ts.received::<DddBeginDdd>(id), vec![begin]);
+
+    // A byte past it: booted with the reason, nothing of the patch sent, and the session ends.
+    let mut ts = server();
+    let (id, session) = login(&mut ts);
+    ddd_handler::ddd_interrogation_response_within(
+        &mut ts.world,
+        &mut Payload::new(&answer),
+        session,
+        true,
+        longest - 1,
+    )
+    .expect("handled");
+    assert!(
+        ts.run_until(1.0, |ts| !ts.received::<LoginAccountBooted>(id).is_empty()),
+        "booted"
+    );
+    assert_eq!(
+        ts.received::<LoginAccountBooted>(id),
+        vec![LoginAccountBooted {
+            reason: Some(format!(" because {}", ddd_handler::PATCH_TOO_LONG_REASON))
+        }]
+    );
+    assert_eq!(
+        ddd_opcodes(&ts, id),
+        vec![DddInterrogation::OPCODE.0],
+        "nothing of the patch"
+    );
+    let s = ts.world.sessions.get(session).expect("game half");
+    assert!(!s.begin_ddd_sent && s.ddd_data_queue.is_none());
+    assert!(
+        ts.run_until(5.0, |ts| ts.world.net.session(session).is_none()),
+        "the session ends"
+    );
 }
 
 const ITERATION_FILE: u32 = 0xFFFF_0001;

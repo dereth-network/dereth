@@ -161,6 +161,8 @@ impl<S: Shell> App<S> {
         spans.sub(crate::frame::SubStep::BulkRecords);
         #[cfg(not(target_arch = "wasm32"))]
         self.apply_bulk_records();
+        // A patch's end waits for the rest of a manifest sent in parts for a minute at most.
+        self.end_patch_whose_manifest_stalls();
         spans.sub(crate::frame::SubStep::LogonChecks);
         self.process_logon_event_queue(shell, Vec::new());
         spans.step(FrameStep::PacketStep);
