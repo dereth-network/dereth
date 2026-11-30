@@ -168,7 +168,9 @@ it names that release, and compares the layer it serves with it.
 | another pack (or, with no pack, another `dataset_id`) | downloads the pack (or builds the layer from the release's rows), checks its SHA-256, and swaps it in |
 | another land `digest` | builds its land again, then swaps |
 
-A pack whose `min_empyrean` is newer than the host's Empyrean waits for the server's own update. A
+A pack whose `min_empyrean` is newer than the host's Empyrean waits for the server's own update.
+Both versions may carry a pre-release suffix and compare as semantic versions do, so a pack that
+needs `0.4.0-dev` goes on `0.4.0`, and one that needs `0.4.0` waits on `0.4.0-rc.1`. A
 world that plays the host's own edits (a published Lyceum world, or changes made in the world over
 the database it plays), or a world database or land of its own, is never overwritten. A swap keeps
 the world database it replaces, so it can be undone; anything that fails on the way leaves the

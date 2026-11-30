@@ -217,6 +217,66 @@ pub fn version(v: &str) -> Option<(u64, u64, u64)> {
     it.next().is_none().then_some(out)
 }
 
+/// An Empyrean version, `<major>.<minor>.<patch>` with an optional pre-release suffix (`-rc.1`,
+/// `-dev`), ordered as semantic versioning orders them: a pre-release sorts before its release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerVersion {
+    numbers: (u64, u64, u64),
+    pre: Option<String>,
+}
+
+impl ServerVersion {
+    /// Reads `0.4.0` or `0.4.0-dev` (a leading `v` is allowed); `None` for anything else.
+    #[must_use]
+    pub fn parse(v: &str) -> Option<Self> {
+        let v = v.trim();
+        let (core, pre) = match v.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (v, None),
+        };
+        if let Some(pre) = pre {
+            let ok = pre.split('.').all(|id| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            });
+            if !ok {
+                return None;
+            }
+        }
+        Some(Self {
+            numbers: version(core)?,
+            pre: pre.map(str::to_owned),
+        })
+    }
+}
+
+impl Ord for ServerVersion {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        self.numbers
+            .cmp(&other.numbers)
+            .then_with(|| match (&self.pre, &other.pre) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                // Identifier by identifier: numbers numerically and below words, and a shorter
+                // list first when all else is equal.
+                (Some(a), Some(b)) => {
+                    let key = |id: &str| match id.parse::<u64>() {
+                        Ok(n) => (0, n, String::new()),
+                        Err(_) => (1, 0, id.to_owned()),
+                    };
+                    a.split('.').map(key).cmp(b.split('.').map(key))
+                }
+            })
+    }
+}
+
+impl PartialOrd for ServerVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// What a host serves: the layer it took, from which release, and what that layer was then.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Served {
@@ -380,11 +440,11 @@ pub fn step(newest: &Manifest, host: &Host<'_>) -> Result<Step, String> {
     }
     if world {
         if let Some(needs) = layer.pack.as_ref().and_then(|p| p.min_empyrean.as_deref()) {
-            let wanted = version(needs).ok_or_else(|| {
+            let wanted = ServerVersion::parse(needs).ok_or_else(|| {
                 format!("{} names the minimum Empyrean {needs:?}", newest.release)
             })?;
             // A server whose version doesn't read is taken for one too old.
-            if version(host.empyrean).is_none_or(|has| has < wanted) {
+            if ServerVersion::parse(host.empyrean).is_none_or(|has| has < wanted) {
                 return Ok(Step::WaitsForServer {
                     release: newest.release.clone(),
                     needs: needs.to_owned(),

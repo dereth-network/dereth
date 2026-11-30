@@ -251,6 +251,64 @@ fn a_pack_that_needs_a_newer_empyrean_waits_for_the_servers_update() {
 }
 
 #[test]
+fn a_pre_release_minimum_or_server_is_read_and_sorts_before_its_release() {
+    let was = manifest("v0.1.0", "2026-12-emergence", "d1", Some("aa"), None, None);
+    let served = serving(&was);
+    let built = |min: &str| {
+        manifest(
+            "v0.2.0",
+            "2026-12-emergence",
+            "d2",
+            Some("bb"),
+            Some(min),
+            None,
+        )
+    };
+    let swaps = |now: &Manifest, empyrean: &str| {
+        matches!(step(now, &host(&served, empyrean, None)), Ok(Step::Swap(_)))
+    };
+    // A pack made by a pre-release's import tool goes on that pre-release, a later one and the
+    // release itself; an older release waits.
+    let dev = built("0.4.0-dev");
+    for empyrean in ["0.4.0-dev", "0.4.0-rc.1", "0.4.0", "0.4.1"] {
+        assert!(swaps(&dev, empyrean), "{empyrean}");
+    }
+    assert_eq!(
+        step(&dev, &host(&served, "0.3.20", None)),
+        Ok(Step::WaitsForServer {
+            release: "v0.2.0".into(),
+            needs: "0.4.0-dev".into()
+        })
+    );
+    // A server on a pre-release of the release a pack needs is still older than it.
+    let release = built("0.4.0");
+    for empyrean in ["0.4.0-dev", "0.4.0-rc.2"] {
+        assert!(!swaps(&release, empyrean), "{empyrean}");
+    }
+    assert!(swaps(&release, "0.4.0"));
+    assert!(step(&built("0.4.0-"), &host(&served, "0.4.0", None)).is_err());
+
+    let v = |s: &str| ServerVersion::parse(s).unwrap_or_else(|| panic!("{s} reads"));
+    let ordered = [
+        "0.3.20",
+        "0.4.0-1",
+        "0.4.0-dev",
+        "0.4.0-rc.1",
+        "0.4.0-rc.1.1",
+        "0.4.0-rc.2",
+        "0.4.0-rc.10",
+        "0.4.0",
+        "v0.4.1",
+    ];
+    for pair in ordered.windows(2) {
+        assert!(v(pair[0]) < v(pair[1]), "{} < {}", pair[0], pair[1]);
+    }
+    for bad in ["0.4.0-", "0.4.0-rc..1", "0.4.0-rc_1", "0.4", "0.4.0.1-dev"] {
+        assert_eq!(ServerVersion::parse(bad), None, "{bad}");
+    }
+}
+
+#[test]
 fn a_record_made_before_its_manifest_was_read_compares_by_dataset() {
     let now = manifest(
         "v0.1.0",

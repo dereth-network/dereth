@@ -462,6 +462,29 @@ fn a_new_world_that_needs_a_newer_empyrean_waits_for_its_update() {
 }
 
 #[test]
+fn a_new_world_made_by_a_pre_release_goes_in_on_its_release_and_not_before() {
+    let stand = Stand::default();
+    let temp = world(&stand, "");
+    let dir = temp.path();
+    stand.publish(
+        "v0.2.0",
+        "",
+        &manifest("v0.2.0", "d2", ("v0.2.0", NEW), Some("0.4.0-dev")),
+        &[("2026-12-emergence.pack", NEW)],
+    );
+    check_at(dir, &stand, false, true).unwrap();
+    let r = record(dir);
+    assert_eq!(r.pending, None);
+    assert!(stand.downloads().is_empty());
+    assert!(r.message.unwrap().contains("needs Empyrean 0.4.0-dev"));
+    let mut definition = host_runtime::read_definition(dir).unwrap();
+    definition.version = "0.4.0".into();
+    host_runtime::write_json(&dir.join("host.json"), &definition).unwrap();
+    check_at(dir, &stand, false, true).unwrap();
+    assert_eq!(pending_release(dir).as_deref(), Some("v0.2.0"));
+}
+
+#[test]
 fn a_failed_download_keeps_the_world_it_played() {
     let stand = Stand::default();
     let temp = world(&stand, "");
