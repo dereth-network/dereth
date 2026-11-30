@@ -13825,6 +13825,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.pets.attacks-as-it-is-killed",
+        says: "A pet whose kind names an attack for its death never uses it alive; killed, it uses \
+               it where it stands before it falls, on the creatures its owner may harm within its \
+               area, what lands hurting them and leaving its target effects at once; one that does \
+               no damage of its own lands by the kind's share of strikes that land. A pet that dies \
+               by an order or with its owner uses nothing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-PETS-DEATH-ATTACK"),
+        station: "yalain-testkit::cpu::play::pet_skills::a_pet_killed_uses_its_death_attack_where_it_stands_and_never_alive",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.pets.attacks-where-they-stand",
         says: "A pet's attack whose targets include its user and whose hook has an area is used \
                where the pet stands, wherever its target is: it falls on the creatures its owner may \

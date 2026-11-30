@@ -1658,6 +1658,209 @@ fn a_pets_attack_used_where_it_stands_falls_around_it_and_its_user_effect_goes_o
     assert!(!blasted_other, "the player at peace untouched");
 }
 
+/// The blasts a pet told the player since `from`: the creatures each names.
+fn blasts_by(h: &Harness, b: usize, from: usize, pet: u64) -> Vec<Vec<u64>> {
+    h.world_messages(b, from)
+        .iter()
+        .filter_map(|m| match m {
+            ServerMessage::DoStory(e) if e.action.attacker == pet && e.action.skill == BLAST => {
+                let mut named: Vec<u64> = e
+                    .action
+                    .hooks
+                    .iter()
+                    .map(|k| k.target)
+                    .filter(|t| *t != 0)
+                    .collect();
+                named.sort_unstable();
+                Some(named)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A pet whose kind names an attack for its death never uses it alive, though it reaches: ordered
+/// at a creature, it uses its other. Killed by a creature's blow, it uses that attack where it
+/// stands before it falls, on every creature within its area and none beyond, what lands hurting
+/// them at once; a pet of the kind that dies by its owner's order uses nothing.
+/// Behaviour: server.pets.attacks-as-it-is-killed
+#[test]
+fn a_pet_killed_uses_its_death_attack_where_it_stands_and_never_alive() {
+    let mut h = Harness::new();
+    with_pet(&mut h, 3, 32, None);
+    add_skill(
+        &mut h,
+        BLAST,
+        Usage {
+            min_range: -1.0,
+            max_range: 40.0,
+            valid_targets: 0x30_0980,
+            behavior_other: [0x4100_0077; 3],
+            hooks: vec![Hook {
+                flags: 0x2019,
+                chance: 1.0,
+                radius: 10.0,
+                ..Hook::default()
+            }],
+            ..Usage::default()
+        },
+    );
+    with_skills(&mut h, &[MELEE, BLAST]);
+    if let Some(k) = h.server.pets.kinds.get_mut(&PET_EFFECT) {
+        k.stays = true;
+        k.lands = 1.0;
+        k.death_attack = Some(BLAST);
+    }
+    let (b, me) = summoner(&mut h);
+    let beetles: Vec<u64> = h
+        .server
+        .things
+        .by_id
+        .values()
+        .filter(|t| t.template == BEETLE && t.alive())
+        .map(|t| t.id)
+        .collect();
+    let [near, also, far] = beetles[..] else {
+        panic!("three beetles: {beetles:?}")
+    };
+    let orb = summon(&mut h, b);
+    let at = h
+        .server
+        .things
+        .get(orb)
+        .and_then(|t| t.at)
+        .expect("set down");
+    for (id, east) in [(near, 1.5), (also, -8.0), (far, 20.0)] {
+        put_by(&mut h, id, at, east);
+        if let Some(t) = h.server.things.get_mut(id) {
+            t.max_health = 100_000;
+            t.health = 100_000;
+        }
+    }
+    // It outlasts the beetle's answers until the killing blow.
+    if let Some(t) = h.server.things.get_mut(orb) {
+        t.max_health = 1_000_000;
+        t.health = 1_000_000;
+    }
+    let health_of = |h: &Harness, id: u64| h.server.things.get(id).map_or(0, |t| t.health);
+    let from = h.bots[b].inbox.len();
+    order_attack(&mut h, b, near);
+    for _ in 0..20 {
+        h.step_by(0.25);
+    }
+    assert!(blasts_by(&h, b, from, orb).is_empty(), "not used alive");
+    assert!(
+        !stories_by(&h, b, from, orb).is_empty(),
+        "it struck with its other"
+    );
+    let (also_was, far_was) = (health_of(&h, also), health_of(&h, far));
+    let from = h.bots[b].inbox.len();
+    let clock = h.clock();
+    yalain_world::pets::struck(
+        &mut h.server,
+        &mut h.net,
+        orb,
+        (near, MELEE),
+        2_000_000,
+        clock,
+    );
+    assert!(health_of(&h, also) < also_was, "hurt at once");
+    assert_eq!(health_of(&h, far), far_was, "beyond its area");
+    assert!(h.server.pets.of(me).is_empty(), "the pet is gone");
+    h.run(2);
+    let mut want = vec![near, also];
+    want.sort_unstable();
+    assert_eq!(
+        blasts_by(&h, b, from, orb),
+        vec![want],
+        "one blast, as it died"
+    );
+    // Another of the kind, ordered to die: nothing.
+    let second = summon(&mut h, b);
+    let from = h.bots[b].inbox.len();
+    let clock = h.clock();
+    yalain_world::pets::dies(&mut h.server, &mut h.net, second, 0, clock);
+    h.run(2);
+    assert!(blasts_by(&h, b, from, second).is_empty(), "no blast");
+    assert!(h.server.pets.of(me).is_empty());
+}
+
+/// A death attack that does no damage of its own lands by the kind's share of strikes that land,
+/// for what it leaves: at a share of all, its target effects go on the creature, cast by the pet;
+/// at none, the creature evades and carries nothing.
+/// Behaviour: server.pets.attacks-as-it-is-killed
+#[test]
+fn a_harmless_death_attack_leaves_its_effects_where_it_lands() {
+    let mut h = Harness::new();
+    with_pet(&mut h, 1, 32, None);
+    with_left_effects(&mut h);
+    add_skill(
+        &mut h,
+        BLAST,
+        Usage {
+            min_range: -1.0,
+            max_range: 1.0,
+            valid_targets: 0x30_0980,
+            ui_flags: 0x2EC1,
+            behavior_other: [0x4100_0077; 3],
+            target_effects: vec![BURN],
+            hooks: vec![Hook {
+                flags: 0x2003,
+                chance: 1.0,
+                radius: 5.0,
+                ..Hook::default()
+            }],
+            ..Usage::default()
+        },
+    );
+    with_skills(&mut h, &[MELEE, BLAST]);
+    let (b, me) = summoner(&mut h);
+    let target = beetle(&h);
+    for (lands, result) in [(0.0, 0x4000_000B), (1.0, 0x4000_0008)] {
+        if let Some(k) = h.server.pets.kinds.get_mut(&PET_EFFECT) {
+            k.stays = true;
+            k.lands = lands;
+            k.death_attack = Some(BLAST);
+        }
+        let orb = summon(&mut h, b);
+        let at = h
+            .server
+            .things
+            .get(orb)
+            .and_then(|t| t.at)
+            .expect("set down");
+        put_by(&mut h, target, at, 1.5);
+        let from = h.bots[b].inbox.len();
+        let clock = h.clock();
+        yalain_world::pets::struck(
+            &mut h.server,
+            &mut h.net,
+            orb,
+            (target, MELEE),
+            1_000_000,
+            clock,
+        );
+        h.run(2);
+        let results: Vec<(u64, i32)> = h
+            .world_messages(b, from)
+            .iter()
+            .filter_map(|m| match m {
+                ServerMessage::DoStory(e) if e.action.attacker == orb => Some(e),
+                _ => None,
+            })
+            .flat_map(|e| e.action.hooks.iter().map(|k| (k.target, k.numbers[0])))
+            .filter(|(t, _)| *t != 0)
+            .collect();
+        assert_eq!(results, vec![(target, result)], "lands {lands}");
+        let left = effects::records_of(&h.server, On::Creature(target))
+            .iter()
+            .find(|e| e.state == BURN)
+            .map(|e| e.caster);
+        assert_eq!(left, (lands > 0.0).then_some(orb), "lands {lands}");
+        assert!(h.server.pets.of(me).is_empty());
+    }
+}
+
 const HEAL: u32 = 0x7000_06D8;
 const TENDS_EVERY: f64 = 30.0;
 

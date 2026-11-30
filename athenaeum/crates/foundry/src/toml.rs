@@ -464,6 +464,9 @@ pub fn pet(r: &yalain_world_db::rows::Pet, p: &Prov) -> Table {
     if let Some(v) = r.swing {
         put(&mut t, "swing", Value::from(i64::from(v)));
     }
+    if let Some(v) = r.death_attack {
+        put(&mut t, "death_attack", Value::from(i64::from(v)));
+    }
     if let Some(v) = r.vigor_per_level {
         put(&mut t, "vigor_per_level", Value::from(i64::from(v)));
     }

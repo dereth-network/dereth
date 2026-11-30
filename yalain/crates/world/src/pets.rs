@@ -1692,10 +1692,14 @@ fn calm<S: Store>(s: &mut Server<S>, net: &mut ServerNet, id: u64) {
 /// off the list).
 pub const CORPSE_AFTER: f64 = 1.5;
 
-/// A pet dies (killed by `killer`, ordered, or with its owner: 0): it falls as a creature does,
-/// then it is taken off its owner's list, in one tick (2017, by the order sent: its dead flag and
-/// its death before the removal 253 of 253); its corpse comes after.
+/// A pet dies (killed by `killer`, ordered, or with its owner: 0): killed, it first uses its kind's
+/// death attack, if it has one; it falls as a creature does, then it is taken off its owner's list,
+/// in one tick (2017, by the order sent: its dead flag and its death before the removal 253 of
+/// 253); its corpse comes after.
 pub fn dies<S: Store>(s: &mut Server<S>, net: &mut ServerNet, id: u64, killer: u64, clock: Clock) {
+    if killer != 0 {
+        death_attack(s, net, id, clock);
+    }
     let Some(pet) = s.pets.by_id.remove(&id) else {
         return;
     };
@@ -3149,7 +3153,7 @@ struct Open {
 
 /// A pet's attacks: its template's skills that attack, as the effects on it allow (what its owner
 /// put on it may open one and bar another), those its kind lists alone with their weights (a kind
-/// that lists none: all, alike).
+/// that lists none: all, alike), never the one its kind uses as it is killed.
 fn attacks<S: Store>(s: &Server<S>, id: u64) -> Vec<Open> {
     let Some(stats) = s
         .things
@@ -3159,13 +3163,9 @@ fn attacks<S: Store>(s: &Server<S>, id: u64) -> Vec<Open> {
     else {
         return Vec::new();
     };
-    let listed = s
-        .pets
-        .by_id
-        .get(&id)
-        .and_then(|p| s.pets.kind_of(p.effect))
-        .map(|k| k.attacks.as_slice())
-        .unwrap_or_default();
+    let kind = s.pets.by_id.get(&id).and_then(|p| s.pets.kind_of(p.effect));
+    let listed = kind.map(|k| k.attacks.as_slice()).unwrap_or_default();
+    let at_death = kind.and_then(|k| k.death_attack);
     let weight = |skill: u32| {
         if listed.is_empty() {
             Some(1)
@@ -3185,9 +3185,10 @@ fn attacks<S: Store>(s: &Server<S>, id: u64) -> Vec<Open> {
         .skills
         .iter()
         .filter(|(skill, _)| {
-            usage(*skill).is_none_or(|u| {
-                u.required_effects.iter().all(carries) && !u.barring_effects.iter().any(carries)
-            })
+            Some(*skill) != at_death
+                && usage(*skill).is_none_or(|u| {
+                    u.required_effects.iter().all(carries) && !u.barring_effects.iter().any(carries)
+                })
         })
         .filter_map(|(skill, rating)| {
             Some(Open {
@@ -3330,6 +3331,49 @@ fn blast<S: Store>(
     kind: &PetKind,
     clock: Clock,
 ) -> f64 {
+    let (rolls, clock_free) = blast_told(s, net, id, target, (skill, radius), kind, false);
+    let played = crate::timings::of_thing(s, id, skill.behavior);
+    let lands = crate::timings::lands(&played, 1, clock_free);
+    for (target, outcome, harm) in rolls {
+        if outcome.landed() {
+            s.after(
+                clock,
+                lands,
+                crate::Timer::ThingStrikeLands {
+                    by: id,
+                    target,
+                    skill: skill.skill,
+                    harm,
+                },
+            );
+        } else if outcome == Outcome::Evade {
+            evaded_by(s, net, target, id, clock);
+        }
+    }
+    s.after(
+        clock,
+        lands,
+        crate::Timer::PetUserEffects {
+            pet: id,
+            skill: skill.skill,
+        },
+    );
+    lands
+}
+
+/// A pet's attack falls where it stands: on every creature its owner may harm within its radius of
+/// the pet, never a pet, each rolled and the story told to all who see it. With `effects_land`, an
+/// attack that does no damage of its own lands by the kind's share of strikes that land, for what
+/// it leaves. Returns each roll and the story's time scale.
+fn blast_told<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    id: u64,
+    target: u64,
+    (skill, radius): (AttackSkill, f32),
+    kind: &PetKind,
+    effects_land: bool,
+) -> (Vec<(u64, Outcome, crate::effects::Harm)>, f32) {
     let reached = match (
         s.pets.by_id.get(&id).and_then(|p| conn_of(s, p.owner)),
         s.things.get(id).and_then(|t| t.at),
@@ -3348,7 +3392,12 @@ fn blast<S: Store>(
     let harms = harms(s, skill.skill);
     let mut rolls = Vec::new();
     for t in reached {
-        let (outcome, damage) = roll(s, id, t, kind, harms);
+        let (outcome, damage) = if effects_land && !harms {
+            let lands = s.rng.chance(kind.lands);
+            (if lands { Outcome::Hit } else { Outcome::Evade }, 0)
+        } else {
+            roll(s, id, t, kind, harms)
+        };
         rolls.push((t, outcome, answered(s, t, outcome, damage)));
     }
     let swing =
@@ -3377,33 +3426,61 @@ fn blast<S: Store>(
         }
     }
     crate::combat::to_all_seeing(s, net, id, &st);
-    let played = crate::timings::of_thing(s, id, skill.behavior);
-    let lands = crate::timings::lands(&played, 1, clock_free);
+    (rolls, clock_free)
+}
+
+/// A pet killed uses the attack its kind names for its death where it stands, before it falls: on
+/// every creature its owner may harm within the attack's area of the pet, landing at once where it
+/// lands, its harm its owner's and its skill's target effects cast by the pet; one that does no
+/// damage of its own lands by the kind's share of strikes that land, for what it leaves (2017: each
+/// Taunt Orb killed in view, 11 of 11, used its blast as the killing blow came, a result for the
+/// creature beside it, then fell).
+fn death_attack<S: Store>(s: &mut Server<S>, net: &mut ServerNet, id: u64, clock: Clock) {
+    let Some((kind, owner)) = s
+        .pets
+        .by_id
+        .get(&id)
+        .and_then(|p| Some((s.pets.kind_of(p.effect)?.clone(), p.owner)))
+    else {
+        return;
+    };
+    let Some(skill) = kind.death_attack else {
+        return;
+    };
+    let rating = s
+        .things
+        .get(id)
+        .and_then(|t| t.creature.as_ref())
+        .and_then(|c| c.stats.skills.iter().find(|(k, _)| *k == skill))
+        .map(|(_, r)| *r);
+    let Some(attack) = rating.and_then(|r| crate::missiles::attack_skill(&s.skill_table, skill, r))
+    else {
+        return;
+    };
+    let radius = s
+        .skill_table
+        .skills
+        .get(&skill)
+        .and_then(|d| d.usage.as_ref())
+        .and_then(|u| {
+            u.hooks
+                .iter()
+                .filter(|h| h.flags & crate::skill_use::hook_flag::AREA != 0)
+                .map(|h| h.radius)
+                .reduce(f32::max)
+        })
+        .unwrap_or(0.0);
+    let (rolls, _) = blast_told(s, net, id, 0, (attack, radius), &kind, true);
     for (target, outcome, harm) in rolls {
-        if outcome.landed() {
-            s.after(
-                clock,
-                lands,
-                crate::Timer::ThingStrikeLands {
-                    by: id,
-                    target,
-                    skill: skill.skill,
-                    harm,
-                },
-            );
-        } else if outcome == Outcome::Evade {
-            evaded_by(s, net, target, id, clock);
+        if !outcome.landed() {
+            continue;
         }
+        if harm.left > 0 {
+            let by = (owner, id, skill);
+            crate::combat::hurt_creature_by_skill(s, net, target, by, harm.left, clock);
+        }
+        leaves(s, net, id, target, skill, clock);
     }
-    s.after(
-        clock,
-        lands,
-        crate::Timer::PetUserEffects {
-            pet: id,
-            skill: skill.skill,
-        },
-    );
-    lands
 }
 
 /// An attack a pet used where it stands has landed: its skill's user effects go on the pet, cast by

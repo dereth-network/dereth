@@ -1033,6 +1033,7 @@ What a pet effect makes, or what a contract hires. One row for each effect.
 | `area` | | its missile lands on every creature this many meters from where it falls |
 | `taunts` | | true: its strikes taunt |
 | `ends_on_strike` | | true: it ends as its first strike lands |
+| `death_attack` | | the attack it uses where it stands as it is killed, one its template names; never used alive. One that does no damage of its own lands by `lands`, for the effects it leaves |
 | `vigor_per_level`, `vigor_per_second` | | its greatest vigor for each level; it pays its attacks' vigor, which comes back this much a second |
 | `outdoors_only` | | true: it can't be set down indoors |
 | `attacks` | | the attacks it uses, `{ skill, weight }`, each skill one its template names |

@@ -2113,7 +2113,15 @@ pub fn compile(merged: &Merged, install: &dyn Install) -> Result<Tables, Vec<Pro
                     .filter(|(skill, _)| !named.contains(skill))
                     .map(|(skill, _)| skill.to_string())
                     .collect();
-                if strange.is_empty() {
+                if let Some(skill) = r.death_attack.filter(|s| !named.contains(s)) {
+                    cx.problem(
+                        l,
+                        format!(
+                            "death_attack: template {:08X} names no skill {skill}",
+                            r.template
+                        ),
+                    );
+                } else if strange.is_empty() {
                     t.pet_kinds.insert(r.effect, pet_kind(r));
                 } else {
                     cx.problem(
@@ -3264,6 +3272,7 @@ fn pet_kind(r: &crate::rows::Pet) -> yalain_content::PetKind {
     k.area = r.area.unwrap_or(0.0);
     k.taunts = r.taunts;
     k.ends_on_strike = r.ends_on_strike;
+    k.death_attack = r.death_attack;
     k.vigor_per_level = r
         .vigor_per_level
         .map(|v| i32::try_from(v).unwrap_or(i32::MAX));

@@ -1287,6 +1287,8 @@ pub struct Pet {
     pub taunts: bool,
     /// It ends as its first strike lands.
     pub ends_on_strike: bool,
+    /// The attack it uses where it stands as it is killed; one its template names.
+    pub death_attack: Option<u32>,
     /// Its greatest vigor for each level; the pets' own when left out.
     pub vigor_per_level: Option<u32>,
     /// It pays its attacks' vigor, which comes back this much a second; left out, its attacks cost
@@ -2235,6 +2237,7 @@ pub const FIELDS: &[(&str, &[&str])] = &[
             "area",
             "taunts",
             "ends_on_strike",
+            "death_attack",
             "vigor_per_level",
             "vigor_per_second",
             "outdoors_only",
@@ -5203,6 +5206,7 @@ fn read_row(kind: &str, f: &mut Fields<'_>) -> Option<Row> {
                 area: share(f.float("area")),
                 taunts: f.bool("taunts").unwrap_or(false),
                 ends_on_strike: f.bool("ends_on_strike").unwrap_or(false),
+                death_attack: f.u32("death_attack"),
                 vigor_per_level: f.u32("vigor_per_level"),
                 vigor_per_second: share(f.float("vigor_per_second")),
                 outdoors_only: f.bool("outdoors_only").unwrap_or(false),

@@ -2006,6 +2006,50 @@ fn a_pet_rows_attacks_are_skills_its_template_names_each_weighed() {
     }
 }
 
+/// A pet row may name the attack its kind uses as it is killed: one its template names, else the
+/// compile refuses the row.
+/// Behaviour: server.pets.attacks-as-it-is-killed
+#[test]
+fn a_pet_rows_death_attack_is_a_skill_its_template_names() {
+    let pet = |extra: &str| {
+        format!(
+            "[[pet]]\neffect = 0x70000805\ntemplate = 0x47000846\nflags = 1096\n\
+             attacks = [{{ skill = 840, weight = 1 }}]\n{extra}prov = {{ from = \"authored\" }}\n"
+        )
+    };
+    let mut files = fixture();
+    files.insert("town/server/pets.toml".into(), pet("death_attack = 838\n"));
+    assert_eq!(check(&files), Vec::new());
+    let merged = merge(&read(&files).unwrap()).unwrap();
+    let t = compile(&merged, &Fake::new()).unwrap();
+    let k = t.pet_kinds.get(&0x7000_0805).expect("a kind");
+    assert_eq!(
+        (k.death_attack, k.attacks.clone()),
+        (Some(838), vec![(840, 1)])
+    );
+    files.insert("town/server/pets.toml".into(), pet(""));
+    let merged = merge(&read(&files).unwrap()).unwrap();
+    let t = compile(&merged, &Fake::new()).unwrap();
+    assert_eq!(
+        t.pet_kinds.get(&0x7000_0805).expect("a kind").death_attack,
+        None
+    );
+    files.insert("town/server/pets.toml".into(), pet("death_attack = 839\n"));
+    let merged = merge(&read(&files).unwrap()).unwrap();
+    let problems = compile(&merged, &Fake::new()).unwrap_err();
+    assert!(
+        problems[0]
+            .to_string()
+            .contains("death_attack: template 47000846 names no skill 839"),
+        "{problems:?}"
+    );
+    files.insert(
+        "town/server/pets.toml".into(),
+        pet("death_attack = \"838\"\n"),
+    );
+    assert!(read(&files).is_err());
+}
+
 #[test]
 fn an_area_row_sets_the_conflict_its_landblock_allows_and_peace_is_the_default() {
     use yalain_content::Conflict;

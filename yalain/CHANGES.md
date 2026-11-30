@@ -8,6 +8,7 @@ what they see, not how it was done.
 ## Unreleased
 - Serves world database v0.45.0.
 - Effects that grant perks, like Carenzi Friend and Orulaan's Fortitude, now work.
+- A pet can now blast what is around it as it is killed, where the world says so.
 
 ## 0.9.2 (2026-11-30)
 - No changes of its own; built with the latest shared code.

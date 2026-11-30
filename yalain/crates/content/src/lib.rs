@@ -227,6 +227,9 @@ pub struct PetKind {
     pub taunts: bool,
     /// It ends as its first strike lands, what the strike carries landing first.
     pub ends_on_strike: bool,
+    /// The attack it uses where it stands as it is killed, on every creature within its area, before
+    /// it falls; never one it uses alive.
+    pub death_attack: Option<u32>,
     /// Its greatest vigor for each level (none: the pets' own).
     pub vigor_per_level: Option<i32>,
     /// It pays its attacks' vigor, which comes back this much a second (none: its attacks cost it
@@ -272,6 +275,7 @@ impl PetKind {
             area: 0.0,
             taunts: false,
             ends_on_strike: false,
+            death_attack: None,
             vigor_per_level: None,
             vigor_per_second: None,
             outdoors_only: false,

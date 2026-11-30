@@ -522,6 +522,12 @@ pub const PET: &[Field] = &[
         "it ends as its first strike lands",
     ),
     field(
+        "death_attack",
+        Control::Toml,
+        FIGHT,
+        "the attack it uses as it is killed, one its template names",
+    ),
+    field(
         "vigor_per_level",
         Control::Toml,
         FIGHT,
