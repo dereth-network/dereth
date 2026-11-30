@@ -359,6 +359,7 @@ fn a_step_says_its_line_then_the_lines_heard_with_its_update_in_order() {
             effects_last: false,
             told_refused: false,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             wants: None,
             fellows: false,
             levels: None,

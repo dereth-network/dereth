@@ -120,6 +120,7 @@ fn scroll_step(key: &str, person: u32, scroll: u32) -> Step {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,

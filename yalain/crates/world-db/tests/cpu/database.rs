@@ -3873,6 +3873,92 @@ fn a_steps_or_a_gives_quiet_effects_are_read_compiled_and_need_effects() {
     assert!(read(&step("effects = [0x6F0019F0]\neffects_quiet = 1\n")).is_err());
 }
 
+/// A step's or a give's `effects_spellcraft` and `effects_lasts` are read, compiled and kept
+/// through the quest table's text; a row that names neither puts its effects on at spellcraft 1
+/// for their own durations; either on a row with no effects, or either at 0, is a problem.
+/// Behaviour: server.gives.effects-at-a-spellcraft-for-a-time
+#[test]
+fn a_steps_or_a_gives_effects_spellcraft_and_time_are_read_compiled_and_need_effects() {
+    use yalain_content::quests::EffectsCast;
+    let plain = compile(&merge(&read(&fixture()).unwrap()).unwrap(), &Fake::new()).unwrap();
+    assert!(
+        plain
+            .quests
+            .steps
+            .iter()
+            .all(|s| s.effects_cast == EffectsCast::default()),
+        "a world that says nothing: spellcraft 1, the effects' own durations"
+    );
+    let use_ = yalain_content::quests::Trigger::Use(0x4700_33D0);
+    let step = |extra: &str| {
+        let mut files = fixture();
+        edit(
+            &mut files,
+            "town/server/quests/40000088.toml",
+            "needs = 0\ntrigger = { use = 0x470033D0 }\n",
+            &format!("needs = 0\ntrigger = {{ use = 0x470033D0 }}\n{extra}"),
+        );
+        files
+    };
+    let files = step("effects = [0x6F0019F0]\neffects_spellcraft = 3\neffects_lasts = 2570400\n");
+    assert_eq!(check(&files), Vec::new());
+    let t = compile(&merge(&read(&files).unwrap()).unwrap(), &Fake::new()).unwrap();
+    let cast = t
+        .quests
+        .steps
+        .iter()
+        .find(|s| s.trigger == use_)
+        .map(|s| s.effects_cast);
+    assert_eq!(
+        cast,
+        Some(EffectsCast {
+            spellcraft: Some(3.0),
+            lasts: Some(2_570_400.0)
+        })
+    );
+    assert_eq!(
+        yalain_content::QuestTable::from_text(&t.quests.to_text()).unwrap(),
+        t.quests,
+        "it reads back as written"
+    );
+
+    let mut files = fixture();
+    files.insert(
+        "town/server/gives/470033D0.toml".into(),
+        GIVE_ROW.replace("fx = ", "effects_lasts = 90.5\nfx = "),
+    );
+    assert_eq!(check(&files), Vec::new());
+    let t = compile(&merge(&read(&files).unwrap()).unwrap(), &Fake::new()).unwrap();
+    assert_eq!(
+        t.quests.gives[0].effects_cast,
+        EffectsCast {
+            spellcraft: None,
+            lasts: Some(90.5)
+        }
+    );
+    assert_eq!(
+        yalain_content::QuestTable::from_text(&t.quests.to_text()).unwrap(),
+        t.quests,
+        "it reads back as written"
+    );
+
+    let cast_problem = |files: &Files| {
+        check(files)
+            .iter()
+            .map(ToString::to_string)
+            .any(|m| m.contains("effects_spellcraft") && m.contains("only a row with effects"))
+    };
+    assert!(cast_problem(&step("effects_spellcraft = 2\n")), "a step");
+    let mut files = fixture();
+    files.insert(
+        "town/server/gives/470033D0.toml".into(),
+        GIVE_ROW.replace("effects = [0x6F0019F0]\n", "effects_lasts = 60\n"),
+    );
+    assert!(cast_problem(&files), "a give");
+    assert!(read(&step("effects = [0x6F0019F0]\neffects_spellcraft = 0\n")).is_err());
+    assert!(read(&step("effects = [0x6F0019F0]\neffects_lasts = -5\n")).is_err());
+}
+
 /// A step's `to_fellows` is read, compiled and kept through the quest table's text; a world that
 /// says nothing takes no fellowship along, and a step that takes its player nowhere can't take the
 /// fellows.

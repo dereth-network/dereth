@@ -360,6 +360,7 @@ fn a_teaching_stone_shows_its_page_then_runs_the_step_its_template_triggers() {
             effects_last: false,
             told_refused: false,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             wants: None,
             fellows: false,
             levels: None,

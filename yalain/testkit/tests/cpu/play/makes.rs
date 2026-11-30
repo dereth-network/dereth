@@ -83,6 +83,7 @@ fn a_give_rows_gift_and_a_death_spawn_are_named_with_the_other_rows() {
             effects: Vec::new(),
             text: None,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             fx: None,
             requires: Vec::new(),
             placed: "authored for a test".into(),

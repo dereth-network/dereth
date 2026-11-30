@@ -364,6 +364,7 @@ fn mount<S: Store>(
         giver: None,
         answers: false,
         quiet: false,
+        lasts: None,
     };
     let Some(eid) = effects::add_quietly(s, net, On::Player(world), &def, cast, shape, clock)
     else {

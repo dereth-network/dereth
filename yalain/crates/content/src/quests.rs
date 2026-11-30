@@ -35,12 +35,18 @@
 //!   parts for none), the chance it runs when it may (empty: always), whether its effects tell no
 //!   line (0/1), the recipes it teaches (joined by `,`), its key among its quest's steps, whether
 //!   each of its player's fellows goes where it sends the player (0/1), whether it runs out of
-//!   turn (0/1) and the skills it trains (their numbers, joined by `,`);
+//!   turn (0/1), the skills it trains (their numbers, joined by `,`) and how its effects are put
+//!   on (`SPELLCRAFT:SECONDS`, below);
 //! - `give`: what a person or an object does with an item given it that moves no quest: the template
 //!   given to, the item's template (empty: any item), how many of it it wants (empty: whatever is
 //!   given), the items given back (templates joined by `,`, a count after `x`), its effects (saved
 //!   states joined by `,`), the text shown after them (`string:table`), what the person or the object plays
-//!   (an effect's id, or empty), what it requires (as a step), provenance.
+//!   (an effect's id, or empty), what it requires (as a step), provenance; then, optionally, whether
+//!   its effects tell no line (0/1) and how its effects are put on (`SPELLCRAFT:SECONDS`, below).
+//!
+//! How a step's or a give's effects are put on is the spellcraft their records are put on at and
+//! how long each record lasts in place of its effect's own duration, an empty part for spellcraft
+//! 1 and the effect's own duration.
 
 use std::fmt::Write as _;
 
@@ -337,6 +343,8 @@ pub struct Step {
     /// Its effects tell no line of their own (a recipe or a skill they grant is granted in silence);
     /// its text is still told.
     pub effects_quiet: bool,
+    /// How its effects are put on.
+    pub effects_cast: EffectsCast,
     /// Its update is made for each of the player's fellows as well (a hoard's key opens the hoard
     /// to the whole fellowship).
     pub fellows: bool,
@@ -417,6 +425,56 @@ impl Transformation {
     }
 }
 
+/// How a step or a give puts its effects on the player: the spellcraft they are put on at (none: 1)
+/// and how long each record lasts, in seconds, in place of its effect's own duration (none: the
+/// effect's own).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EffectsCast {
+    pub spellcraft: Option<f32>,
+    pub lasts: Option<f32>,
+}
+
+impl EffectsCast {
+    /// The spellcraft the effects are put on at.
+    #[must_use]
+    pub fn spellcraft(self) -> f32 {
+        self.spellcraft.unwrap_or(1.0)
+    }
+
+    fn word(self) -> String {
+        match (self.spellcraft, self.lasts) {
+            (None, None) => String::new(),
+            (a, b) => format!(
+                "{}:{}",
+                a.map_or_else(String::new, |x| x.to_string()),
+                b.map_or_else(String::new, |x| x.to_string())
+            ),
+        }
+    }
+
+    fn of_word(w: &str) -> Result<Self, String> {
+        if w.is_empty() {
+            return Ok(Self::default());
+        }
+        let (a, b) = w
+            .split_once(':')
+            .ok_or_else(|| format!("effects put on as {w}, not SPELLCRAFT:SECONDS"))?;
+        let part = |x: &str| -> Result<Option<f32>, String> {
+            if x.is_empty() {
+                Ok(None)
+            } else {
+                x.parse()
+                    .map(Some)
+                    .map_err(|_| format!("{x} is not a number"))
+            }
+        };
+        Ok(Self {
+            spellcraft: part(a)?,
+            lasts: part(b)?,
+        })
+    }
+}
+
 /// What a person or an object does with an item given it that moves no quest (a toll, a donation,
 /// an offering, a filled bucket): it keeps the item, says its lines, and gives what it gives.
 #[derive(Debug, Clone, PartialEq)]
@@ -435,6 +493,8 @@ pub struct Give {
     pub text: Option<(u32, u32)>,
     /// Its effects tell no line of their own; its text is still told.
     pub effects_quiet: bool,
+    /// How its effects are put on.
+    pub effects_cast: EffectsCast,
     /// What the person or the object plays as it takes the item.
     pub fx: Option<u32>,
     /// The quests it requires, at a phase or done.
@@ -724,7 +784,7 @@ impl QuestTable {
             });
             let _ = writeln!(
                 out,
-                "step\t{:08X}\t{}\t{trigger}\t{}\t{update}\t{}\t{gives}\t{}\t{requires}\t{takes}\t{to}\t{effects}\t{text}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{recipes}\t{}\t{}\t{}\t{skills}",
+                "step\t{:08X}\t{}\t{trigger}\t{}\t{update}\t{}\t{gives}\t{}\t{requires}\t{takes}\t{to}\t{effects}\t{text}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{recipes}\t{}\t{}\t{}\t{skills}\t{}",
                 s.quest,
                 s.needs,
                 s.tell.as_ref().map(Words::to_text).unwrap_or_default(),
@@ -743,6 +803,7 @@ impl QuestTable {
                 s.key,
                 u8::from(s.to_fellows),
                 u8::from(s.out_of_turn),
+                s.effects_cast.word(),
             );
         }
         for g in &self.gives {
@@ -776,7 +837,7 @@ impl QuestTable {
                 .join(",");
             let _ = writeln!(
                 out,
-                "give\t{:08X}\t{}\t{}\t{gives}\t{effects}\t{}\t{}\t{requires}\t{}\t{}",
+                "give\t{:08X}\t{}\t{}\t{gives}\t{effects}\t{}\t{}\t{requires}\t{}\t{}\t{}",
                 g.to,
                 g.item.map_or_else(String::new, |i| format!("{i:08X}")),
                 g.wants.map_or_else(String::new, |n| n.to_string()),
@@ -784,6 +845,7 @@ impl QuestTable {
                 g.fx.map_or_else(String::new, |f| format!("{f:08X}")),
                 g.placed,
                 u8::from(g.effects_quiet),
+                g.effects_cast.word(),
             );
         }
         for row in &self.rooms {
@@ -914,7 +976,7 @@ impl QuestTable {
                         _ => None,
                     },
                 }),
-                "step" if (9..=26).contains(&c.len()) => {
+                "step" if (9..=27).contains(&c.len()) => {
                     let (kind, tpl) = c[3]
                         .split_once(':')
                         .ok_or_else(|| at(format!("a trigger is kind:template, not {}", c[3])))?;
@@ -1061,6 +1123,7 @@ impl QuestTable {
                         effects_last: false,
                         told_refused: false,
                         effects_quiet: col(20) == "1",
+                        effects_cast: EffectsCast::of_word(col(26)).map_err(at)?,
                         fellows: col(14) == "1",
                         wants: if col(15).is_empty() {
                             None
@@ -1095,7 +1158,7 @@ impl QuestTable {
                         out_of_turn: col(24) == "1",
                     });
                 }
-                "give" if (10..=11).contains(&c.len()) => {
+                "give" if (10..=12).contains(&c.len()) => {
                     let gifts: Vec<(u32, u32)> = c[4]
                         .split(',')
                         .filter(|x| !x.is_empty())
@@ -1123,6 +1186,8 @@ impl QuestTable {
                             .map_err(at)?,
                         text: optional(c[6], pair).map_err(at)?,
                         effects_quiet: c.get(10) == Some(&"1"),
+                        effects_cast: EffectsCast::of_word(c.get(11).copied().unwrap_or(""))
+                            .map_err(at)?,
                         fx: optional(c[7], hex).map_err(at)?,
                         requires: requirements(c[8]).map_err(at)?,
                         placed: c[9].to_string(),
@@ -1156,6 +1221,7 @@ mod tests {
             effects: vec![0x6F00_1DEF],
             text: None,
             effects_quiet: false,
+            effects_cast: EffectsCast::default(),
             fx: None,
             requires: Vec::new(),
             placed: "authored for a test".into(),

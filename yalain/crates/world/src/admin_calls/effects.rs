@@ -59,6 +59,7 @@ fn add<S: Store>(cx: &mut Cx<'_, S>, a: &Args<'_>) -> Vec<String> {
         giver: None,
         answers: false,
         quiet: false,
+        lasts: None,
     };
     if effects::apply_on(cx.s, cx.net, on, state, cast, cx.clock) {
         vec![format!("Effect {state:08X} is on.")]

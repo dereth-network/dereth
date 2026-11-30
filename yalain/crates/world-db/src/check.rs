@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::merge::{merge, Merged};
 use crate::rows::{read, Database, Located, Prov, Row, Source, Trigger, Update};
 use crate::{Files, Problem};
+use yalain_content::quests::EffectsCast;
 
 /// Where a row may come from.
 pub const FROM: [&str; 4] = ["capture", "dat", "derived", "authored"];
@@ -323,6 +324,10 @@ fn check_placed(
 const QUIET_WITHOUT_EFFECTS: &str =
     "effects_quiet: only a row with effects keeps their lines quiet";
 
+/// A step or a give that says how its effects are put on with no effects to put on.
+const CAST_WITHOUT_EFFECTS: &str =
+    "effects_spellcraft, effects_lasts: only a row with effects puts them on so";
+
 /// The checks after reading: keys unique in their scope, references that resolve, provenance.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -531,6 +536,9 @@ pub fn check_database(db: &Database) -> Vec<Problem> {
                 if r.effects_quiet && r.effects.is_empty() {
                     problems.push(at(QUIET_WITHOUT_EFFECTS.into()));
                 }
+                if r.effects_cast != EffectsCast::default() && r.effects.is_empty() {
+                    problems.push(at(CAST_WITHOUT_EFFECTS.into()));
+                }
                 if !r.given_effects.is_empty() {
                     let handed_back = match r.trigger {
                         Trigger::Give(item, _) => !r.takes.contains(&item),
@@ -623,6 +631,9 @@ pub fn check_database(db: &Database) -> Vec<Problem> {
                 }
                 if r.effects_quiet && r.effects.is_empty() {
                     problems.push(at(QUIET_WITHOUT_EFFECTS.into()));
+                }
+                if r.effects_cast != EffectsCast::default() && r.effects.is_empty() {
+                    problems.push(at(CAST_WITHOUT_EFFECTS.into()));
                 }
             }
             Row::Talk(r) => check_talk(r, l, &objects, &mut |m| problems.push(at(m))),

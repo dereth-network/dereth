@@ -452,6 +452,7 @@ fn a_map_found_at_its_place_moves_on_the_quest_it_is_part_of() {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,

@@ -843,6 +843,7 @@ fn a_quest_steps_effects_come_after_its_gifts_and_before_its_update() {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,

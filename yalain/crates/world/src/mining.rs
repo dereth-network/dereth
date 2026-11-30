@@ -968,6 +968,7 @@ pub fn quest_mine_done<S: Store>(
             effects_last: false,
             told_refused: false,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             wants: None,
             fellows: false,
             levels: None,

@@ -1235,6 +1235,7 @@ pub(crate) fn put_on<S: Store>(
         giver: None,
         answers: false,
         quiet: false,
+        lasts: None,
     };
     match def.kind {
         // One that only changes what creatures make of its bearer, which the world's rows say:

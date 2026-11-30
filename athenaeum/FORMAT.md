@@ -436,6 +436,8 @@ What moves a quest on, in its quest's file.
 | `gives_one_of` | | one more item it gives, one of several picked by weight each time it runs: at least two `{ template, weight }`, each weight above 0 (`[{ template = A, weight = 3 }, { template = B, weight = 1 }]`: A three times in four) |
 | `effects`, `text`, `effects_last` | | the effects it puts on the player, by their saved states; a text shown after them; `effects_last = true` tells the quest's update before them |
 | `effects_quiet` | | true: its effects tell none of their own lines (a recipe or a skill they grant is granted in silence); its `text` is still told. Only with `effects` |
+| `effects_spellcraft` | | above 0: the spellcraft its effects go on at (1 when left out). Only with `effects` |
+| `effects_lasts` | | seconds, above 0: how long each record its effects make lasts, in place of each effect's own duration, so an effect with none of its own makes a record too (left out, their own). Only with `effects` |
 | `told_refused` | | true, on a step that gives its quest (`needs = 0`, `bestow`): when the quest is under way or its wait to be taken again is not over, the step still says its line once its pause is over, and the player is told the giving was refused and why |
 | `recipes` | | recipes it teaches, by id: the install's, or the world's `[[recipe]]` rows'; learned after its update and its effects |
 | `skills` | | skills it trains, by their numbers: each trained for good after its recipes, at level 1 by the grant, unraisable and at no cost, told as an effect's grant of a skill is; a player who holds one already gains nothing |
@@ -500,6 +502,7 @@ template given to.
 | `gives_one_of` | | as a step's: one more item, one of several picked by weight |
 | `effects`, `text` | | what it puts on the player, cast by the person, and a text after them |
 | `effects_quiet` | | true: its effects tell none of their own lines; its `text` is still told. Only with `effects` |
+| `effects_spellcraft`, `effects_lasts` | | as a step's: the spellcraft its effects go on at, and how long each record they make lasts. Only with `effects` |
 | `fx` | | what the person or the object plays as it takes the item |
 | `requires` | | as a step's, its events and acts aside; not met, the item is refused |
 | `adds` | | as a step's: what taking the item adds to a tally |

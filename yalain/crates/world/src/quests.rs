@@ -752,15 +752,25 @@ fn requires_hold<S: Store>(
     st.requires.iter().all(|(q, need)| match need {
         Need::Phase(n) => phase_of(held, *q) == *n,
         Need::Done => done(held, *q),
-        Need::Free => {
-            phase_of(held, *q) == 0
-                && s.quests
-                    .quest(*q)
-                    .is_none_or(|d| given_again(d, held, now_unix))
-        }
+        Need::Free => free_to_be_given(s, held, *q, now_unix),
         Need::Failed => failed_during(held, *q, Some(st.quest)),
         Need::NeverDone => !ever_done(&p.play, *q),
     })
+}
+
+/// Is a quest free to be given a player who holds these quests: not under way, and never had or its
+/// wait to be given it again over (a quest the server holds no definition of is never had).
+#[must_use]
+pub fn free_to_be_given<S: Store>(
+    s: &Server<S>,
+    held: &[QuestState],
+    quest: u32,
+    now_unix: i64,
+) -> bool {
+    phase_of(held, quest) == 0
+        && s.quests
+            .quest(quest)
+            .is_none_or(|d| given_again(d, held, now_unix))
 }
 
 /// Why a step that is told when refused may not give its quest now: the quest under way, or its
@@ -2410,7 +2420,7 @@ fn hand_over<S: Store>(
 }
 
 /// A give's step puts the effects the world's rows give it on the item it hands back, each at
-/// spellcraft 1 as a step's own effects are, for its time on the game clock whoever holds the item
+/// spellcraft 1, for its time on the game clock whoever holds the item
 /// after ([`crate::effects::put_on_item`]).
 fn given_effects<S: Store>(
     s: &mut Server<S>,
@@ -2473,7 +2483,8 @@ fn for_fellows<S: Store>(
     }
 }
 
-/// A step's effects on the player (a reward, a recipe learned), cast by the player itself, then
+/// A step's effects on the player (a reward, a recipe learned), cast by the player itself at the
+/// step's spellcraft and for its time where it names them, then
 /// what they say (a text one of them told already is not told again; none of their own lines for a
 /// step whose effects are quiet), then the recipes it teaches by name, then the skills it trains
 /// for good (told as an effect's grant of one is), then what it does to whom the player lets fight
@@ -2494,9 +2505,10 @@ fn step_effects<S: Store>(
     for e in &step.effects {
         let cast = crate::effects::Cast {
             caster: me,
-            spellcraft: 1.0,
+            spellcraft: step.effects_cast.spellcraft(),
             giver: who,
             quiet: step.effects_quiet,
+            lasts: step.effects_cast.lasts,
             ..crate::effects::Cast::default()
         };
         told.extend(crate::effects::recipe_line(&s.effect_table, *e, cast));

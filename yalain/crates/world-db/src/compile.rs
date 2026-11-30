@@ -1459,6 +1459,7 @@ pub fn compile(merged: &Merged, install: &dyn Install) -> Result<Tables, Vec<Pro
                     effects_last: s.effects_last,
                     told_refused: s.told_refused,
                     effects_quiet: s.effects_quiet,
+                    effects_cast: s.effects_cast,
                     fellows: s.fellows,
                     wants: s.wants,
                     levels: (s.least_level.is_some() || s.most_level.is_some())
@@ -1493,6 +1494,7 @@ pub fn compile(merged: &Merged, install: &dyn Install) -> Result<Tables, Vec<Pro
                     effects: g.effects.clone(),
                     text: g.text.map(|r| (r.string, r.table)),
                     effects_quiet: g.effects_quiet,
+                    effects_cast: g.effects_cast,
                     fx: g.fx,
                     requires: g
                         .requires

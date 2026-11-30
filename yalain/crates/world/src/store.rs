@@ -181,7 +181,7 @@ pub fn talk<S: Store>(
     let Some(k) = keeper else {
         return false;
     };
-    let view = page(s, world, id, k.store, 0, function::ENTER_STORE);
+    let view = page(s, world, id, k.store, 0, function::ENTER_STORE, clock.unix);
     progress::private(net, world, &view);
     if let Some(p) = s.players.get_mut(&world) {
         p.shopping = Some((id, k.store, 0));
@@ -198,7 +198,8 @@ fn refs(items: Vec<Item>) -> NativeObject {
     }
 }
 
-/// A page of a store's sales, as the call `f` (entering or updating) sends it.
+/// A page of a store's sales, as the call `f` (entering or updating) sends it, the player's quests
+/// judged at `now_unix` (seconds since 1970).
 #[must_use]
 pub fn page<S: Store>(
     s: &Server<S>,
@@ -207,6 +208,7 @@ pub fn page<S: Store>(
     store: u32,
     pos: u32,
     f: u32,
+    now_unix: i64,
 ) -> ServerMessage {
     let sales = s.stores.sales_of(store);
     let size = u32::try_from(sales.len()).unwrap_or(0);
@@ -218,7 +220,7 @@ pub fn page<S: Store>(
         .iter()
         .skip(pos as usize)
         .take(PAGE as usize)
-        .map(|sale| (*sale, may_have(s, world, sale)))
+        .map(|sale| (*sale, may_have(s, world, sale, now_unix)))
         .filter(|(_, ok)| *ok || !s.stores.hides(store))
         .collect();
     // The list first, its references once the sales are in: a sale is its profile, its icon when
@@ -304,16 +306,20 @@ fn titled_by<S: Store>(s: &Server<S>, keeper: u64, store: u32) -> u32 {
         .unwrap_or(store)
 }
 
-/// Whether a player may have a sale: of its race, of its level, holding its quests at their status.
-fn may_have<S: Store>(s: &Server<S>, world: ConnId, sale: &Sale) -> bool {
+/// Whether a player may have a sale: of its race, of its level, holding its quests at their status,
+/// or free to be given those it is for players who could be given now (the 2013 install's sales
+/// name 39 quests, 33 of them so).
+fn may_have<S: Store>(s: &Server<S>, world: ConnId, sale: &Sale, now_unix: i64) -> bool {
     let Some(p) = s.players.get(&world) else {
         return false;
     };
     let held = &p.play.quests;
-    sale.gate
-        .admits(p.race, crate::examine::level_of(&p.qualities), &|q| {
-            held.iter().find(|h| h.quest == q).map(|h| h.status)
-        })
+    sale.gate.admits(
+        p.race,
+        crate::examine::level_of(&p.qualities),
+        &|q| held.iter().find(|h| h.quest == q).map(|h| h.status),
+        &|q| crate::quests::free_to_be_given(s, held, q, now_unix),
+    )
 }
 
 /// The client turns the store's page.
@@ -322,14 +328,14 @@ pub fn turn_page<S: Store>(
     net: &mut ServerNet,
     world: ConnId,
     forward: bool,
-    now: dereth_primitives::LocalTime,
+    clock: Clock,
 ) {
     let Some((keeper, store, pos)) = s.players.get(&world).and_then(|p| p.shopping) else {
         s.unhandled.note("a store page turned outside a store");
         return;
     };
     if crate::market::is_broker(s, keeper) {
-        crate::market::turn_page(s, net, world, (keeper, store, pos), forward, now);
+        crate::market::turn_page(s, net, world, (keeper, store, pos), forward, clock.local);
         return;
     }
     let size = u32::try_from(s.stores.sales_of(store).len()).unwrap_or(0);
@@ -342,7 +348,15 @@ pub fn turn_page<S: Store>(
     } else {
         pos.saturating_sub(PAGE)
     };
-    let m = page(s, world, keeper, store, pos, function::UPDATE_STORE);
+    let m = page(
+        s,
+        world,
+        keeper,
+        store,
+        pos,
+        function::UPDATE_STORE,
+        clock.unix,
+    );
     progress::private(net, world, &m);
     if let Some(p) = s.players.get_mut(&world) {
         p.shopping = Some((keeper, store, pos));
@@ -353,7 +367,13 @@ pub fn turn_page<S: Store>(
 /// quests change while it shops, since a level or a quest may gate a sale: the page it is on, as it
 /// now stands. A broker's consignments, gated by neither, and a storekeeper the player isn't
 /// shopping with are not answered.
-pub fn update_sales<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId, v: &[Value]) {
+pub fn update_sales<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    v: &[Value],
+    clock: Clock,
+) {
     let Some(Value::Long(asked)) = v.first() else {
         s.unhandled
             .note("a store's sales asked for that do not read");
@@ -365,7 +385,15 @@ pub fn update_sales<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: Con
     if keeper != *asked || crate::market::is_broker(s, keeper) {
         return;
     }
-    let m = page(s, world, keeper, store, pos, function::UPDATE_STORE);
+    let m = page(
+        s,
+        world,
+        keeper,
+        store,
+        pos,
+        function::UPDATE_STORE,
+        clock.unix,
+    );
     progress::private(net, world, &m);
 }
 
@@ -420,7 +448,7 @@ pub fn purchase<S: Store>(
         .stores
         .sales_of(store)
         .into_iter()
-        .find(|x| stock_id(x) == stock && may_have(s, world, x))
+        .find(|x| stock_id(x) == stock && may_have(s, world, x, clock.unix))
         .cloned()
     else {
         let m =
@@ -487,7 +515,15 @@ pub fn purchase<S: Store>(
         }
         let m = session::call(function::REQUEST_DONE, &[Arg::Int(error::NO_ROOM)]).expect("packs");
         progress::private(net, world, &m);
-        let m = page(s, world, keeper, store, pos, function::UPDATE_STORE);
+        let m = page(
+            s,
+            world,
+            keeper,
+            store,
+            pos,
+            function::UPDATE_STORE,
+            clock.unix,
+        );
         progress::private(net, world, &m);
         return;
     }
@@ -504,7 +540,15 @@ pub fn purchase<S: Store>(
     let closed = std::cell::Cell::new(false);
     let mut close = |s: &mut Server<S>, net: &mut ServerNet| {
         opens(s, net, keeper, false);
-        let m = page(s, world, keeper, store, pos, function::UPDATE_STORE);
+        let m = page(
+            s,
+            world,
+            keeper,
+            store,
+            pos,
+            function::UPDATE_STORE,
+            clock.unix,
+        );
         progress::private(net, world, &m);
         closed.set(true);
     };

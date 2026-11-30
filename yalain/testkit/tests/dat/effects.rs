@@ -3688,6 +3688,7 @@ mod world_recipes {
             effects_last: false,
             told_refused: false,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             fellows: false,
             wants: None,
             levels: None,

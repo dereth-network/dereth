@@ -125,6 +125,7 @@ fn step(quest: u32, needs: u32, trigger: Trigger, update: Update) -> Step {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,
@@ -1753,6 +1754,7 @@ fn taking(item: Option<u32>) -> Give {
         effects: Vec::new(),
         text: None,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         fx: None,
         requires: Vec::new(),
         placed: "authored for a test".into(),
@@ -3426,4 +3428,84 @@ fn the_gift_of_a_step_that_pauses_goes_before_the_first_line() {
     let gone = order.iter().position(|x| x.0 == gives::DESTROY_CONTAINED);
     let said = order.iter().position(|x| *x == (SHOW_TEXT, EMOTE_LINE));
     assert!(gone.is_some() && gone < said, "{order:X?}");
+}
+
+/// An effect that does nothing of its own and has no duration: put on plainly, it makes no record.
+const BARE_EFFECT: u32 = 0x6F00_249C;
+
+/// The records of an effect its player holds: their spellcraft and how long each lasts.
+fn records_of(h: &Harness, me: u64, state: u32) -> Vec<(f32, f32)> {
+    h.server.players[&world_of(h, me)]
+        .play
+        .effects
+        .iter()
+        .filter(|e| e.state == state)
+        .map(|e| (e.spellcraft, e.timeout))
+        .collect()
+}
+
+/// How a give's or a step's effects are put on, for a world whose rows give `cast` to a give of
+/// the offering and to a quest step taking the ashes.
+fn casting_world(cast: yalain_content::quests::EffectsCast) -> Harness {
+    let mut h = world();
+    h.server
+        .effect_table
+        .effects
+        .insert(BARE_EFFECT, yalain_testkit::plain_effect(BARE_EFFECT));
+    h.server.quests.gives.push(Give {
+        effects: vec![BARE_EFFECT],
+        effects_cast: cast,
+        ..taking(Some(OFFERING))
+    });
+    h.server.quests.steps[0].effects = vec![BARE_EFFECT];
+    h.server.quests.steps[0].effects_cast = cast;
+    h
+}
+
+/// A give's effects go on at the spellcraft its row names, each record lasting the time its row
+/// names in place of its effect's own duration, so an effect with none of its own is a record too,
+/// one that runs out once that time is up; a give naming neither puts the effect on at spellcraft
+/// 1 for its own duration, here none, so no record.
+/// Behaviour: server.gives.effects-at-a-spellcraft-for-a-time
+#[test]
+fn a_gives_effects_go_on_at_its_spellcraft_for_its_time() {
+    let cast = yalain_content::quests::EffectsCast {
+        spellcraft: Some(3.0),
+        lasts: Some(60.0),
+    };
+    let mut h = casting_world(cast);
+    let (b, me) = player(&mut h, "one", "Elara");
+    let offering = hold(&mut h, me, OFFERING, 1);
+    let _ = give_ashes(&mut h, b, me, offering, 1);
+    assert_eq!(records_of(&h, me, BARE_EFFECT), [(3.0, 60.0)]);
+    h.advance(55.0);
+    h.run(3);
+    assert_eq!(records_of(&h, me, BARE_EFFECT).len(), 1, "still running");
+    h.advance(10.0);
+    h.run(3);
+    assert!(records_of(&h, me, BARE_EFFECT).is_empty(), "run out");
+
+    let mut h = casting_world(yalain_content::quests::EffectsCast::default());
+    let (b, me) = player(&mut h, "one", "Elara");
+    let offering = hold(&mut h, me, OFFERING, 1);
+    let _ = give_ashes(&mut h, b, me, offering, 1);
+    assert!(!holds(&h, me, offering.0), "taken");
+    assert!(records_of(&h, me, BARE_EFFECT).is_empty(), "no record");
+}
+
+/// A quest step's effects go on at the spellcraft and for the time its row names, as a give's do.
+/// Behaviour: server.gives.effects-at-a-spellcraft-for-a-time
+#[test]
+fn a_steps_effects_go_on_at_its_spellcraft_for_its_time() {
+    let cast = yalain_content::quests::EffectsCast {
+        spellcraft: Some(4.0),
+        lasts: Some(2_570_400.0),
+    };
+    let mut h = casting_world(cast);
+    let (b, me) = player(&mut h, "one", "Elara");
+    at_phase(&mut h, QUEST, 2);
+    let ashes = hold(&mut h, me, ASHES, 1);
+    let (_, moved) = give_ashes(&mut h, b, me, ashes, 1);
+    assert!(!moved.is_empty(), "the step ran");
+    assert_eq!(records_of(&h, me, BARE_EFFECT), [(4.0, 2_570_400.0)]);
 }

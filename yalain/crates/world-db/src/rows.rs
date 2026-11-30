@@ -593,6 +593,8 @@ pub struct Step {
     pub told_refused: bool,
     /// Its effects tell no line of their own; its text is still told.
     pub effects_quiet: bool,
+    /// The spellcraft its effects are put on at, and how long their records last.
+    pub effects_cast: yalain_content::quests::EffectsCast,
     /// Its update is made for each of the player's fellows as well.
     pub fellows: bool,
     /// For a give, exactly how many of the item it wants (none: whatever is given).
@@ -649,6 +651,8 @@ pub struct Give {
     pub text: Option<StrRef>,
     /// Its effects tell no line of their own; its text is still told.
     pub effects_quiet: bool,
+    /// The spellcraft its effects are put on at, and how long their records last.
+    pub effects_cast: yalain_content::quests::EffectsCast,
     /// What the person or the object plays as it takes the item.
     pub fx: Option<u32>,
     /// The quests it requires.
@@ -2066,6 +2070,8 @@ pub const FIELDS: &[(&str, &[&str])] = &[
             "effects_last",
             "told_refused",
             "effects_quiet",
+            "effects_spellcraft",
+            "effects_lasts",
             "fellows",
             "wants",
             "least_level",
@@ -2098,6 +2104,8 @@ pub const FIELDS: &[(&str, &[&str])] = &[
             "effects",
             "text",
             "effects_quiet",
+            "effects_spellcraft",
+            "effects_lasts",
             "fx",
             "requires",
             "adds",
@@ -3229,6 +3237,7 @@ fn read_row(kind: &str, f: &mut Fields<'_>) -> Option<Row> {
                 effects_last: f.bool("effects_last").unwrap_or(false),
                 told_refused: f.bool("told_refused").unwrap_or(false),
                 effects_quiet: f.bool("effects_quiet").unwrap_or(false),
+                effects_cast: f.effects_cast(),
                 fellows: f.bool("fellows").unwrap_or(false),
                 wants: f.u32("wants"),
                 least_level: f.int("least_level").and_then(|v| i32::try_from(v).ok()),
@@ -3309,6 +3318,7 @@ fn read_row(kind: &str, f: &mut Fields<'_>) -> Option<Row> {
                 effects: f.ids("effects"),
                 text: f.strref("text"),
                 effects_quiet: f.bool("effects_quiet").unwrap_or(false),
+                effects_cast: f.effects_cast(),
                 fx: f.id("fx"),
                 requires,
                 tallies,
@@ -7517,6 +7527,22 @@ impl<'a> Fields<'a> {
         self.typed(name, "a number of seconds from 0", |v| {
             as_number(v).filter(|s| *s >= 0.0)
         })
+    }
+
+    /// `effects_spellcraft` (above 0) and `effects_lasts` (seconds, above 0): the spellcraft a step's
+    /// or a give's effects are put on at, and how long each record lasts in place of its effect's own
+    /// duration.
+    #[allow(clippy::cast_possible_truncation)]
+    fn effects_cast(&mut self) -> yalain_content::quests::EffectsCast {
+        let above_0 = |v: &toml::Value| {
+            as_number(v)
+                .filter(|x| *x > 0.0 && *x < f64::from(f32::MAX))
+                .map(|x| x as f32)
+        };
+        yalain_content::quests::EffectsCast {
+            spellcraft: self.typed("effects_spellcraft", "a spellcraft above 0", above_0),
+            lasts: self.typed("effects_lasts", "a number of seconds above 0", above_0),
+        }
     }
 
     /// `{ seconds, fx, behavior, text, name }`: how long after the give's answer, from 0; the

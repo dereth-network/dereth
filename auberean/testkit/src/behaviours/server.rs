@@ -8130,6 +8130,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Corpus,
     },
     behaviour! {
+        id: "server.gives.effects-at-a-spellcraft-for-a-time",
+        says: "A step's or a give's effects go on at the spellcraft its row names (1 when it names \
+               none), and each record lasts the time its row names in place of its effect's own \
+               duration, so an effect with none of its own is a record too, running out once that \
+               time is up.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ROW-EFFECT-CAST"),
+        station: "yalain-testkit::cpu::play::gives::a_gives_effects_go_on_at_its_spellcraft_for_its_time",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.gives.fellowship-hand-in",
         says: "An item handed in for a step its fellowship shares is the giver's own: the giver's \
                item is kept, each fellow at the phase the step needs is moved on with it and told it \
@@ -20893,6 +20904,16 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-STORE-GATED-SHOWN"),
         station: "yalain-testkit::cpu::play::trade::a_store_shows_sales_for_others_restricted_and_will_not_sell_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.store.sales-for-players-who-could-be-given-a-quest",
+        says: "A sale for players who could be given its quest now is listed and sold to a player \
+               who never had the quest, or whose wait to be given it again is over, and not while \
+               the quest is under way or its wait runs.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-STORE-ABLE-TO-BE-GIVEN"),
+        station: "yalain-testkit::cpu::play::trade::a_sale_for_players_who_could_be_given_its_quest_is_sold_only_while_they_could",
         tier: Tier::Cpu,
     },
     behaviour! {

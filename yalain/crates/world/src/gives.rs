@@ -551,7 +551,8 @@ pub fn handed<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId, c
 }
 
 /// A give that moves no quest: what the person plays and says, the item kept, what it gives in its
-/// place made from the person, its effects on the player, cast by the person (2017: 1 of 1).
+/// place made from the person, its effects on the player, cast by the person at the row's
+/// spellcraft and for the row's time where it names them (2017: 1 of 1).
 fn takes<S: Store>(
     s: &mut Server<S>,
     net: &mut ServerNet,
@@ -589,9 +590,10 @@ fn takes<S: Store>(
     for e in &row.effects {
         let cast = crate::effects::Cast {
             caster: speaker.id,
-            spellcraft: 1.0,
+            spellcraft: row.effects_cast.spellcraft(),
             giver: Some((speaker.id, speaker.name)),
             quiet: row.effects_quiet,
+            lasts: row.effects_cast.lasts,
             ..crate::effects::Cast::default()
         };
         told.extend(crate::effects::recipe_line(&s.effect_table, *e, cast));

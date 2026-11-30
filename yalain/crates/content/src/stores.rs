@@ -47,7 +47,8 @@ pub struct Sale {
 }
 
 /// Who a sale is for: a player of the race (0: any), of the least level (0: any), holding each
-/// quest at its status (status 0: holding the quest at all).
+/// quest at its status (status 0: holding the quest at all), or, for a quest at
+/// [`ABLE_TO_BE_GIVEN`], one who could be given that quest now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaleGate {
     pub race: u32,
@@ -55,16 +56,30 @@ pub struct SaleGate {
     pub quests: Vec<(u32, u32)>,
 }
 
+/// The status a sale's quest is at when the sale is for players who could be given the quest now,
+/// by the quest's own rules: not under way, and never had or its wait to be given it again over.
+pub const ABLE_TO_BE_GIVEN: u32 = 0x5000_0000;
+
 impl SaleGate {
-    /// Whether a player may have the sale: its race, its level, and its quests with their status.
+    /// Whether a player may have the sale: its race, its level, and its quests with their status
+    /// (`quests` the status a quest is held at, `free` whether a quest could be given now).
     #[must_use]
-    pub fn admits(&self, race: u32, level: i32, quests: &dyn Fn(u32) -> Option<u32>) -> bool {
+    pub fn admits(
+        &self,
+        race: u32,
+        level: i32,
+        quests: &dyn Fn(u32) -> Option<u32>,
+        free: &dyn Fn(u32) -> bool,
+    ) -> bool {
         (self.level == 0 || i64::from(level) >= i64::from(self.level))
             && (self.race == 0 || race == self.race)
-            && self
-                .quests
-                .iter()
-                .all(|(q, want)| quests(*q).is_some_and(|st| *want == 0 || st == *want))
+            && self.quests.iter().all(|(q, want)| {
+                if want & 0xF000_0000 == ABLE_TO_BE_GIVEN {
+                    free(*q)
+                } else {
+                    quests(*q).is_some_and(|st| *want == 0 || st == *want)
+                }
+            })
     }
 
     fn to_text(&self) -> String {

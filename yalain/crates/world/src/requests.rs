@@ -191,13 +191,15 @@ pub fn call<S: Store>(
             crate::inventory::transmute_all(s, net, world, &values, clock);
         }
         crate::store::function::NEXT_SALES => {
-            crate::store::turn_page(s, net, world, true, clock.local);
+            crate::store::turn_page(s, net, world, true, clock);
         }
         crate::store::function::PREV_SALES => {
-            crate::store::turn_page(s, net, world, false, clock.local);
+            crate::store::turn_page(s, net, world, false, clock);
         }
         crate::store::function::LEAVE_STORE => crate::store::leave(s, world),
-        crate::store::function::UPDATE_SALES => crate::store::update_sales(s, net, world, &values),
+        crate::store::function::UPDATE_SALES => {
+            crate::store::update_sales(s, net, world, &values, clock);
+        }
         crate::store::function::PURCHASE => crate::store::purchase(s, net, world, &values, clock),
         crate::skills::function::TRAIN => crate::skills::train(s, net, world, &values),
         crate::skills::function::UNTRAIN => crate::skills::untrain(s, net, world, &values, clock),

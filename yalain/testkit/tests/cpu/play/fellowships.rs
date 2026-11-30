@@ -1573,6 +1573,7 @@ fn a_kill_by_a_player_the_creature_could_not_reach_pays_no_one_and_moves_no_ques
             effects_last: false,
             told_refused: false,
             effects_quiet: false,
+            effects_cast: yalain_content::quests::EffectsCast::default(),
             wants: None,
             fellows: false,
             levels: None,

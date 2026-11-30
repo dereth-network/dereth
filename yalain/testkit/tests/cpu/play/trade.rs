@@ -479,6 +479,91 @@ fn a_store_shows_sales_for_others_restricted_and_will_not_sell_them() {
     assert!(!paid, "nothing paid");
 }
 
+/// A sale for players who could be given its quest now is listed for a player who never had the
+/// quest, left off while the quest is under way and while its wait to be given again runs after it
+/// is done, and listed again once that wait is over; bought while it is left off, nothing is
+/// paid, and bought once listed, it is paid for.
+/// Behaviour: server.store.sales-for-players-who-could-be-given-a-quest
+#[test]
+fn a_sale_for_players_who_could_be_given_its_quest_is_sold_only_while_they_could() {
+    use yalain_content::stores::ABLE_TO_BE_GIVEN;
+    let mut h = gated_shop(true);
+    h.server.stores.sales[2].gate = SaleGate {
+        quests: vec![(QUEST, ABLE_TO_BE_GIVEN)],
+        ..SaleGate::default()
+    };
+    let mut table = quests();
+    table.quests[0].retry = 100.0;
+    h.server.quests = table;
+    let (b, me, view) = enter_gated(&mut h);
+    let ordinals = |v: &Value| listed(v).1.iter().map(|p| p[9].1).collect::<Vec<u32>>();
+    assert_eq!(ordinals(&view), [0, 2, 3], "never had: listed");
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, 3100, 50);
+    }
+    let hold = |h: &mut Harness, status: u32, ago: i64| {
+        let updated = h.clock().unix - ago;
+        for p in h.server.players.values_mut() {
+            p.play.quests = vec![yalain_world::state::QuestState {
+                quest: QUEST,
+                status,
+                phase: u32::from(status == 0x1000_0000),
+                started: updated,
+                updated,
+            }];
+        }
+    };
+    let page = |h: &mut Harness| {
+        let from = h.bots[b].inbox.len();
+        h.ask(
+            b,
+            yalain_world::store::function::UPDATE_SALES,
+            &[Arg::LongInt(KEEPER)],
+            10,
+        );
+        let mut v = calls_of(h, b, from)
+            .into_iter()
+            .find(|(f, _)| *f == UPDATE_STORE)
+            .expect("the page again")
+            .1;
+        ordinals(&v.remove(0))
+    };
+    let paid_for = |h: &mut Harness| {
+        let from = h.bots[b].inbox.len();
+        let stock = yalain_world::store::STOCK_BASE | u64::from(STORE & 0xFFFF) << 8 | 2;
+        let mut g = Builder::new();
+        g.object(
+            0x1B76,
+            &[
+                Slot::Long(stock),
+                Slot::Ref(None),
+                Slot::Long(me),
+                Slot::Int(1),
+                Slot::Long(KEEPER),
+                Slot::Int(0),
+                Slot::Int(0),
+            ],
+        );
+        h.bots[b].send(
+            true,
+            queue::WEENIE,
+            &server_call(PURCHASE, &[Arg::Object(g.graph())]),
+        );
+        h.run(10);
+        h.world_messages(b, from)
+            .iter()
+            .any(|m| matches!(m, ServerMessage::UpdateInt(q) if q.quality == 3100))
+    };
+    hold(&mut h, 0x1000_0000, 0);
+    assert_eq!(page(&mut h), [0, 3], "under way: left off");
+    assert!(!paid_for(&mut h), "under way: not sold");
+    hold(&mut h, 0x3000_0000, 50);
+    assert_eq!(page(&mut h), [0, 3], "done, its wait running: left off");
+    hold(&mut h, 0x3000_0000, 150);
+    assert_eq!(page(&mut h), [0, 2, 3], "done, its wait over: listed");
+    assert!(paid_for(&mut h), "sold once it could be given");
+}
+
 /// Buying a sale with enough money: the money goes down by its price, and the item is made in the
 /// player's pack.
 /// Behaviour: server.store.purchase
@@ -879,6 +964,7 @@ fn quests() -> QuestTable {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,

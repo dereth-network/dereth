@@ -1128,6 +1128,7 @@ fn banner_step(key: &str, template: u32) -> yalain_content::quests::Step {
         effects_last: false,
         told_refused: false,
         effects_quiet: false,
+        effects_cast: yalain_content::quests::EffectsCast::default(),
         wants: None,
         fellows: false,
         levels: None,

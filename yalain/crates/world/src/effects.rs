@@ -29,7 +29,8 @@
 //!
 //! **A record** stays on its own clock: its timeout is its effect's duration at its spellcraft,
 //! longer by a part of its spread drawn evenly where its data gives one
-//! ([`crate::effect_defs::EffectDef::duration_spread_of`]); a new one never replaces or refreshes
+//! ([`crate::effect_defs::EffectDef::duration_spread_of`]), or the time its cast gives in place of
+//! that duration ([`Cast::lasts`]); a new one never replaces or refreshes
 //! an older one, each running out at its cast time plus its timeout, when its client is told it is
 //! gone, up to the most one target holds ([`MOST_OF_ONE_EFFECT`], [`MOST_FROM_OTHERS`]). Records of
 //! a class compete: the one of highest priority (then spellcraft, then the later) is the class's top
@@ -467,6 +468,10 @@ pub struct Cast {
     /// It tells no line of its own: a recipe or a skill it grants is granted in silence (a step's
     /// or a give's `effects_quiet`).
     pub quiet: bool,
+    /// How long its record lasts, in seconds, in place of its effect's own duration (a step's or a
+    /// give's `effects_lasts`): an effect with none of its own is then a record too. None: the
+    /// effect's own.
+    pub lasts: Option<f32>,
 }
 
 /// The fastest an impulse sends anything, in meters a second (2017: every push of the strongest
@@ -985,7 +990,7 @@ pub fn apply_on<S: Store>(
     if warded(s, on, &def) {
         return false;
     }
-    if let On::Player(world) = on {
+    if let (On::Player(world), None) = (on, cast.lasts) {
         let raises = raises_for_good(&def, cast.spellcraft);
         if !raises.is_empty() {
             raise_for_good(s, net, world, &raises);
@@ -1260,7 +1265,7 @@ pub fn apply_on<S: Store>(
             | Kind::Watcher(_)
             | Kind::Ward { .. },
             _,
-        ) if !def.lasts() => false,
+        ) if !def.lasts() && cast.lasts.is_none() => false,
         _ => {
             add_on(s, net, on, &def, cast, Shape::TIMED, clock);
             true
@@ -2305,7 +2310,10 @@ pub(crate) fn add_quietly<S: Store>(
         .get(&def.state)
         .copied()
         .unwrap_or(0.0);
-    let timeout = match (shape.timeout, def.duration.at(cast.spellcraft)) {
+    let timeout = match (
+        shape.timeout.or(cast.lasts),
+        def.duration.at(cast.spellcraft),
+    ) {
         (Some(t), _) => t,
         (None, Some(d)) if spread > 0.0 => d + spread * s.rng.unit(),
         (None, Some(d)) => d,
@@ -2762,6 +2770,7 @@ fn countdown_ended<S: Store>(
         giver: None,
         answers: false,
         quiet: false,
+        lasts: None,
     };
     apply_on(s, net, on, result, cast, clock);
 }
@@ -2802,6 +2811,7 @@ fn immunity_ended<S: Store>(
         giver: None,
         answers: true,
         quiet: false,
+        lasts: None,
     };
     add_on(s, net, on, &def, cast, Shape::TIMED, clock);
 }
