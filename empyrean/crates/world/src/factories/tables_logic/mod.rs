@@ -33,6 +33,10 @@ pub struct LootTablesState {
     /// Not ACE: each spell component's weenie class id, read from this world's spell component
     /// weenies, for dats without the component mapper (`Spell::get_component_wcid`).
     pub(crate) spell_component_wcids: std::sync::OnceLock<std::collections::HashMap<u32, u32>>,
+    /// Not ACE: this world's own loot pools and kind mixes, read on its first drop; `None` when
+    /// it has neither.
+    pub(crate) world_pools:
+        std::sync::OnceLock<Option<std::sync::Arc<crate::loot_pools::WorldPools>>>,
 }
 
 /// C#'s `list[i]` for an `int` index; .NET throws `ArgumentOutOfRangeException` when `i` is out

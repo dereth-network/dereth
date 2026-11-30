@@ -139,7 +139,8 @@ fn row(schema: &J, kind: &J, r: &toml::Table, at: &str, why: &mut Vec<String>) {
 /// Every file of the fixture's world, written as rows, is described by the schema: where it is,
 /// what each row holds, and the type of each value; every kind but the ac1999 world's source loot
 /// inputs is among them.
-/// The fixture's world, with the one optional table its dump leaves out and a rules row.
+/// The fixture's world, with the one optional table its dump leaves out, a rules row, and a loot
+/// pool and kind mix of its own.
 fn fixture_world() -> empyrean_content::WorldContent {
     let pack = Pack::from_bytes(fixture::imported().0.clone()).expect("the fixture's pack");
     let mut c = empyrean_world_db::from_pack(&pack).expect("its world");
@@ -156,6 +157,26 @@ fn fixture_world() -> empyrean_content::WorldContent {
         heritages: Some(Allowed::Only(vec![1, 2])),
         features: [("housing".to_owned(), false)].into(),
         ..WorldRules::default()
+    });
+    // And a loot pool and kind mix of its own.
+    c.loot_pools.push(empyrean_content::loot_pools::LootPool {
+        kind: "Weapon".into(),
+        tier: 1,
+        entries: vec![empyrean_content::loot_pools::PoolEntry {
+            class: c.weenies[0].class_id,
+            weight: 2,
+            heritage: Some("Aluvian".into()),
+            weapon_type: Some("Sword".into()),
+            armor_type: None,
+        }],
+    });
+    c.loot_mixes.push(empyrean_content::loot_pools::LootMix {
+        group: "MagicItem".into(),
+        selection: 1,
+        entries: vec![empyrean_content::loot_pools::MixEntry {
+            kind: "Weapon".into(),
+            weight: 3,
+        }],
     });
     c
 }

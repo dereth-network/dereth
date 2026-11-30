@@ -2957,6 +2957,97 @@ fn a_worlds_rules_are_carried_in_its_pack_and_through_its_sql() {
     );
 }
 
+/// A world's own loot pools and kind mixes are carried in its pack and through its SQL, which
+/// builds the same pack back; a pack whose pool weighs a class otherwise differs from it there. A
+/// world without them has neither table nor SQL for them. A layer whose pool names a class the
+/// world has no weenie of fails its check.
+#[test]
+fn a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_class_fails_its_check()
+{
+    use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
+    use empyrean_content::pack::TableId;
+    let mut c = sample();
+    empyrean_world_db::number(&mut c);
+    let plain = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+    assert_eq!(
+        (
+            plain.count(TableId::LOOT_POOL),
+            plain.count(TableId::LOOT_MIX)
+        ),
+        (0, 0)
+    );
+    assert!(!crate::world_sql::write(&c)
+        .expect("the SQL")
+        .empyrean
+        .contains("empyrean_loot"));
+    let class = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
+        class,
+        weight,
+        heritage: heritage.map(str::to_owned),
+        weapon_type: None,
+        armor_type: None,
+    };
+    c.loot_pools = vec![LootPool {
+        kind: "Jewelry".into(),
+        tier: 2,
+        entries: vec![class(11, 2, None), class(12, 1, Some("Sho"))],
+    }];
+    c.loot_mixes = vec![LootMix {
+        group: "MagicItem".into(),
+        selection: 2601,
+        entries: vec![MixEntry {
+            kind: "Jewelry".into(),
+            weight: 1,
+        }],
+    }];
+    let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+    let pools: Vec<LootPool> = original
+        .all(TableId::LOOT_POOL)
+        .expect("reads")
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(pools, c.loot_pools);
+    assert_eq!(original.count(TableId::LOOT_MIX), 1);
+    let found = differences(&original, &pack_from_sql(&c)).expect("compared");
+    assert!(found.is_empty(), "{found:?}");
+    let mut other = c.clone();
+    other.loot_pools[0].entries[0].weight = 5;
+    let changed = Pack::from_bytes(pack_of(&other).expect("a pack")).expect("reads");
+    let found = differences(&original, &changed).expect("compared");
+    assert!(found.len() == 1 && found[0].contains("weight"), "{found:?}");
+
+    let dir = Scratch::new("loot-pools");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[(
+            "2027-01-own-loot",
+            Some(
+                "[[loot_pool]]
+kind = \"Gem\"
+tier = 1
+[[loot_pool.entry]]
+class = 11
+[[loot_pool.entry]]
+class = 4000
+",
+            ),
+        )],
+    );
+    let checks = empyrean_world_db::world::open(&path, None)
+        .expect("opened")
+        .check();
+    let errors = checks[1].errors();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e == "loot-pool 1 gem entry[1]: class 4000 is in no weenie"),
+        "{errors:?}"
+    );
+    assert!(checks[0].errors().is_empty(), "{:?}", checks[0].errors());
+}
+
 /// A New Dereth world's pack carries when its calendar starts, as its world file says: its
 /// `[calendar] starts_at`, else the first moment of the month its base opens; neither changes the
 /// world's dataset id. A world of an era on ACE's calendar carries none, and a start that is not a

@@ -16,6 +16,7 @@
 //! | the gem and material tables | `gem-count <gem> <tier> <count>`, `material-base <code> <tier> <material>`, `material-color <material> <color> <palette>`, `material-group <group> <tier>` (its materials in their order, one list) |
 //! | `[[loot_policy]]`, `[[version]]` | `loot-policy`, `version` |
 //! | `[[rules]]`, the world's own rules (`empyrean_common::world_rules`) | `rules` |
+//! | `[[loot_pool]]`, `[[loot_mix]]`, a world's own loot pools and kind mixes (`empyrean_content::loot_pools`) | `loot-pool <tier> <kind>` (`loot-pool 3 weapon`), `loot-mix <number> <group>` (`loot-mix 2601 magicitem`), the name in lower case; its entries one list |
 //!
 //! A weenie's property tables (`int`, `did`, `skill`, ..., `spell_book`, `book`) merge by key, so a
 //! patch sets one property (`int.ItemType`); every list (a create list, the emotes, a recipe's
@@ -75,6 +76,14 @@ fn num(t: &Table, field: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("no {field}"))
 }
 
+/// A row's text field `field`, trimmed and in lower case, as an item names it.
+fn text_of(t: &Table, field: &str) -> Result<String, String> {
+    t.get(field)
+        .and_then(Value::as_str)
+        .map(|n| n.trim().to_lowercase())
+        .ok_or_else(|| format!("no {field}"))
+}
+
 fn name_of(t: &Table) -> Result<String, String> {
     t.get("name")
         .and_then(Value::as_str)
@@ -129,6 +138,10 @@ pub fn item_form(text: &str) -> Option<String> {
         "quest" | "event" | "poi" | "name-table" if !rest.is_empty() => {
             Some(format!("{head} {}", rest.to_lowercase()))
         }
+        "loot-pool" | "loot-mix" => match words.as_slice() {
+            [n, name] => Some(format!("{head} {} {}", word_num(n)?, name.to_lowercase())),
+            _ => None,
+        },
         "loot-policy" | "version" | "rules" if rest.is_empty() => Some(head.to_owned()),
         _ => None,
     }
@@ -228,6 +241,12 @@ impl RowKinds for Ac1Rows {
                 z("tier")?
             )),
             "loot_policy" => Item::new("loot-policy"),
+            "loot_pool" => Item::new(format!("loot-pool {} {}", n("tier")?, text_of(t, "kind")?)),
+            "loot_mix" => Item::new(format!(
+                "loot-mix {} {}",
+                n("selection")?,
+                text_of(t, "group")?
+            )),
             "rules" => Item::new("rules"),
             "version" => Item::new("version"),
             other => return Err(format!("no kind of row is called {other}")),
@@ -449,6 +468,8 @@ pub fn content_of(
             "loot_policy" => c
                 .loot_policies
                 .push(kinds::loot_policy_of(table).map_err(err)?),
+            "loot_pool" => c.loot_pools.push(kinds::loot_pool_of(table).map_err(err)?),
+            "loot_mix" => c.loot_mixes.push(kinds::loot_mix_of(table).map_err(err)?),
             "rules" => c.rules = Some(kinds::rules_of(table).map_err(err)?),
             // The world builder's: checked, and not served.
             "name_table" => kinds::name_table_of(table).map_err(err)?,
@@ -549,6 +570,8 @@ pub fn key_fields(kind: &str) -> &'static [&'static str] {
         "treasure_material_base" => &["material_code", "tier", "material_id"],
         "treasure_material_color" => &["material_id", "color_code", "palette_template"],
         "treasure_material_groups" => &["material_group", "tier"],
+        "loot_pool" => &["kind", "tier"],
+        "loot_mix" => &["group", "selection"],
         _ => &[],
     }
 }

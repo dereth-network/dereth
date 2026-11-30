@@ -319,6 +319,10 @@ world_database_api! {
     fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>>;
     fn get_world_keys(&self) -> Option<Arc<empyrean_common::world_keys::WorldKeys>>;
     fn get_world_calendar(&self) -> Option<Arc<empyrean_common::calendar::WorldCalendar>>;
+    /// Not ACE: the world's own loot pools, by kind and tier ([`crate::loot_pools`]).
+    fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool>;
+    /// Not ACE: the world's own kind mixes, by group and number ([`crate::loot_pools`]).
+    fn get_loot_mixes(&self) -> Vec<crate::loot_pools::LootMix>;
     fn get_death_loot_profile(&self, data_id: u32) -> Option<DeathLootProfile>;
     fn cache_all_treasures_death(&self);
     fn get_death_treasure_cache_count(&self) -> i32;
@@ -391,6 +395,10 @@ adders! {
     treasure_material_groups: TreasureMaterialGroups => treasure_material_groups;
     treasure_wielded: TreasureWielded => treasure_wielded;
     version: Version => versions;
+    /// Not ACE: a world's own loot pool ([`crate::loot_pools::LootPool`]).
+    loot_pool: crate::loot_pools::LootPool => loot_pools;
+    /// Not ACE: a world's own kind mix ([`crate::loot_pools::LootMix`]).
+    loot_mix: crate::loot_pools::LootMix => loot_mixes;
 }
 
 impl MemContent {

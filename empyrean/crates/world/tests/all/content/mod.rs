@@ -3,6 +3,7 @@ pub(crate) mod crafting;
 pub(crate) mod emotes;
 pub(crate) mod housing;
 pub(crate) mod loot;
+mod loot_pools;
 pub(crate) mod object_use;
 pub(crate) mod quests;
 mod source_loot;

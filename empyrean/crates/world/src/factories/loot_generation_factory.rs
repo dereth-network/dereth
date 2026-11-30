@@ -419,7 +419,11 @@ pub fn create_random_loot_objects_of_category(
     treasure_item_type: TreasureItemType,
 ) -> Option<WorldObject> {
     let rules = w.era.loot_rules;
-    let mut treasure_roll = roll_wcid_in(rules, treasure_death, category, treasure_item_type)?;
+    // DIVERGE: V588 a world's own loot pools and kind mixes stand in for ACE's where it has them.
+    let pools = crate::loot_pools::WorldPools::of(w);
+    let pools = pools.as_deref();
+    let mut treasure_roll =
+        roll_wcid_with(rules, pools, treasure_death, category, treasure_item_type)?;
 
     // DIVERGE: under the era's `LootTables::PackOnly` rule a rolled weenie the world database lacks
     // is rolled again, so a world older than the loot tables drops what it has. ACE (and the end
@@ -430,7 +434,8 @@ pub fn create_random_loot_objects_of_category(
             && rerolls < PACK_ONLY_REROLLS
             && !world_has_weenie(w, treasure_roll.wcid.0.cast_unsigned())
         {
-            treasure_roll = roll_wcid_in(rules, treasure_death, category, treasure_item_type)?;
+            treasure_roll =
+                roll_wcid_with(rules, pools, treasure_death, category, treasure_item_type)?;
             rerolls += 1;
         }
     }
@@ -467,6 +472,21 @@ pub fn roll_wcid_in(
     rules: LootRules,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
+    treasure_item_type: TreasureItemType,
+) -> Option<TreasureRoll> {
+    roll_wcid_with(rules, None, treasure_death, category, treasure_item_type)
+}
+
+/// [`roll_wcid_in`] with a world's own loot pools and kind mixes, `pools`, where it has them. Not
+/// ACE: the kind is drawn from the world's mix of the group when it holds the one the treasure
+/// type names, and the item from the world's pool of the kind at the type's tier when it holds
+/// one; the rest is ACE's.
+#[must_use]
+pub fn roll_wcid_with(
+    rules: LootRules,
+    pools: Option<&crate::loot_pools::WorldPools>,
+    treasure_death: &TreasureDeath,
+    category: TreasureItemCategory,
     mut treasure_item_type: TreasureItemType,
 ) -> Option<TreasureRoll> {
     // DIVERGE: `LootRules::Ac1999` (V466).
@@ -474,7 +494,7 @@ pub fn roll_wcid_in(
         return None;
     }
     if treasure_item_type == TreasureItemType::Undef {
-        treasure_item_type = roll_item_type(treasure_death, category);
+        treasure_item_type = roll_item_type(pools, treasure_death, category);
     }
 
     if treasure_item_type == TreasureItemType::Undef {
@@ -484,6 +504,12 @@ pub fn roll_wcid_in(
             category
         );
         return None;
+    }
+
+    // DIVERGE: V588 an item of a kind the world holds its own pool of, at this tier, is drawn
+    // from that pool.
+    if let Some(roll) = pools.and_then(|p| p.roll(treasure_death, treasure_item_type)) {
+        return Some(roll);
     }
 
     let mut treasure_roll = TreasureRoll::with_item_type(treasure_item_type);
@@ -639,9 +665,27 @@ pub fn roll_wcid_in(
 /// Rolls for an overall item type, based on the `*_Chances` columns in the treasure_death profile.
 // ACE: LootGenerationFactory.RollItemType
 fn roll_item_type(
+    pools: Option<&crate::loot_pools::WorldPools>,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
 ) -> TreasureItemType {
+    // DIVERGE: V588 a world's own mix of the group, under the number the profile names for it.
+    let selection = match category {
+        TreasureItemCategory::Item => Some(treasure_death.item_treasure_type_selection_chances),
+        TreasureItemCategory::MagicItem => {
+            Some(treasure_death.magic_item_treasure_type_selection_chances)
+        }
+        TreasureItemCategory::MundaneItem => {
+            Some(treasure_death.mundane_item_type_selection_chances)
+        }
+        _ => None,
+    };
+    if let Some(kind) = pools
+        .zip(selection)
+        .and_then(|(p, selection)| p.roll_kind(category, selection))
+    {
+        return kind;
+    }
     match category {
         TreasureItemCategory::Item => {
             treasure_profile_item::roll(treasure_death.item_treasure_type_selection_chances)

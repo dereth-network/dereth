@@ -1,0 +1,283 @@
+//! Divergence: V588
+//! A world's own loot pools and kind mixes stand in for ACE's tables where it has them: what drops
+//! of a kind at a tier is its pool's, the kinds a treasure type's group draws are its mix's, and
+//! everything it leaves out rolls as ACE's does, draw for draw.
+//! Fixture: small worlds of synthetic weenies and pools, with no land.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use empyrean_common::clock::ClockSnapshot;
+use empyrean_common::dotnet::datetime::DotNetDateTime;
+use empyrean_common::thread_safe_random::ThreadSafeRandom;
+use empyrean_common::time::Time;
+use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
+use empyrean_content::models::world::{TreasureDeath, Weenie};
+use empyrean_content::MemContent;
+use empyrean_dat::FakeDats;
+use empyrean_entity::enums::{PropertyInt, PropertyString, Skill, WeenieType};
+use empyrean_tables::enums::{
+    TreasureItemCategory, TreasureItemType, TreasureWeaponType, WeenieClassName,
+};
+use empyrean_testkit::EmptyShard;
+use empyrean_world::factories::loot_generation_factory as lgf;
+use empyrean_world::loot_pools::WorldPools;
+use empyrean_world::managers::property_manager::default_property_manager as dpm;
+use empyrean_world::World;
+
+fn snapshot() -> ClockSnapshot {
+    let utc = DotNetDateTime::new_hms(2026, 9, 22, 12, 0, 0);
+    ClockSnapshot {
+        portal_year_ticks: 0.0,
+        unix_time: Time::get_unix_time_at(utc),
+        utc,
+        monotonic: Duration::ZERO,
+    }
+}
+
+/// A world of `content`, with no land and the default server properties.
+fn world(content: MemContent) -> World {
+    let mut w = World::new(
+        snapshot(),
+        FakeDats::new().build().expect("empty fake dats"),
+    );
+    dpm::load_default_properties(&w.property_manager);
+    w.content = Arc::new(content);
+    empyrean_world::managers::guid_manager::initialize(&mut w, &mut EmptyShard);
+    w
+}
+
+fn thing(class: u32, weenie_type: WeenieType, name: &str) -> Weenie {
+    Weenie::new(class, "thing", weenie_type).with_string(PropertyString::Name, name)
+}
+
+fn entry(class: u32, weight: u32) -> PoolEntry {
+    PoolEntry {
+        class,
+        weight,
+        heritage: None,
+        weapon_type: None,
+        armor_type: None,
+    }
+}
+
+fn pool(kind: &str, tier: u32, entries: Vec<PoolEntry>) -> LootPool {
+    LootPool {
+        kind: kind.into(),
+        tier,
+        entries,
+    }
+}
+
+fn profile(tier: i32) -> TreasureDeath {
+    TreasureDeath {
+        tier,
+        ..TreasureDeath::default()
+    }
+}
+
+/// The world's own gems, at tier 1: a common one and a rare one.
+const COMMON: u32 = 1_000_001;
+const RARE: u32 = 1_000_002;
+
+fn gems() -> MemContent {
+    MemContent::new()
+        .weenie(thing(COMMON, WeenieType::Gem, "Glowing Stone"))
+        .weenie(thing(RARE, WeenieType::Gem, "Dull Stone"))
+        .loot_pool(pool("Gem", 1, vec![entry(COMMON, 3), entry(RARE, 1)]))
+}
+
+/// Each class the drops of `kind` were, and how many times, over `n` seeds.
+fn drops(w: &mut World, p: &TreasureDeath, kind: TreasureItemType, n: u64) -> BTreeMap<u32, u32> {
+    let mut out = BTreeMap::new();
+    for seed in 0..n {
+        ThreadSafeRandom::seed(seed);
+        let o = lgf::create_random_loot_objects_of_category(w, p, TreasureItemCategory::Item, kind)
+            .expect("an item");
+        *out.entry(o.weenie_class_id()).or_insert(0) += 1;
+    }
+    out
+}
+
+/// A gem at tier 1 is one of the world's own tier-1 gems, each as likely as its weight beside the
+/// other's: over 400 drops both drop, the one weighing 3 about three times as often.
+#[test]
+fn a_worlds_own_pool_is_what_drops_of_its_kind_at_its_tier_by_weight() {
+    let mut w = world(gems());
+    let got = drops(&mut w, &profile(1), TreasureItemType::Gem, 400);
+    assert_eq!(got.keys().copied().collect::<Vec<_>>(), [COMMON, RARE]);
+    let (common, rare) = (got[&COMMON], got[&RARE]);
+    assert!(
+        (250..=350).contains(&common) && common + rare == 400,
+        "{got:?}"
+    );
+}
+
+/// A world with no pools has none to draw from; one whose only pool is of another tier rolls a
+/// gem as ACE's tables do, the same gem and the same draws after it.
+#[test]
+fn a_world_without_a_pool_of_the_kind_and_tier_rolls_as_aces_tables_do() {
+    assert!(WorldPools::of(&world(MemContent::new())).is_none());
+    let w = world(gems());
+    let pools = WorldPools::of(&w).expect("the world's pools");
+    for seed in 0..50 {
+        ThreadSafeRandom::seed(seed);
+        let ours = lgf::roll_wcid_with(
+            w.era.loot_rules,
+            Some(&pools),
+            &profile(2),
+            TreasureItemCategory::Item,
+            TreasureItemType::Gem,
+        );
+        let after_ours = ThreadSafeRandom::next(0, 999_999);
+        ThreadSafeRandom::seed(seed);
+        let aces = lgf::roll_wcid(
+            &profile(2),
+            TreasureItemCategory::Item,
+            TreasureItemType::Gem,
+        );
+        let after_aces = ThreadSafeRandom::next(0, 999_999);
+        assert_eq!(ours, aces, "seed {seed}");
+        assert_eq!(after_ours, after_aces, "seed {seed}");
+    }
+}
+
+/// A treasure type's group draws its kinds from the world's own mix under the number it names:
+/// a profile naming mix 2601 for its items, which only the world holds, drops the world's gem;
+/// a world without the mix finds no kind under 2601 in ACE's tables, and drops nothing.
+#[test]
+fn a_treasure_types_group_draws_its_kinds_from_the_worlds_own_mix() {
+    let p = TreasureDeath {
+        tier: 1,
+        item_chance: 100,
+        item_min_amount: 1,
+        item_max_amount: 1,
+        item_treasure_type_selection_chances: 2601,
+        ..TreasureDeath::default()
+    };
+    let mix = LootMix {
+        group: "Item".into(),
+        selection: 2601,
+        entries: vec![MixEntry {
+            kind: "Gem".into(),
+            weight: 1,
+        }],
+    };
+    let mut w = world(
+        MemContent::new()
+            .weenie(thing(COMMON, WeenieType::Gem, "Glowing Stone"))
+            .loot_pool(pool("Gem", 1, vec![entry(COMMON, 1)]))
+            .loot_mix(mix),
+    );
+    for seed in 0..20 {
+        ThreadSafeRandom::seed(seed);
+        let loot = lgf::create_random_loot_objects(&mut w, &p);
+        assert_eq!(
+            loot.iter().map(|o| o.weenie_class_id()).collect::<Vec<_>>(),
+            [COMMON],
+            "seed {seed}"
+        );
+    }
+    let mut w = world(
+        MemContent::new()
+            .weenie(thing(COMMON, WeenieType::Gem, "Glowing Stone"))
+            .loot_pool(pool("Gem", 1, vec![entry(COMMON, 1)])),
+    );
+    ThreadSafeRandom::seed(1);
+    assert!(lgf::create_random_loot_objects(&mut w, &p).is_empty());
+}
+
+/// A weapon drawn from a world's pool is made as its entry's weapon type; a melee weapon whose
+/// weapon skill names none of ACE's melee mutations, and a class the world has no weenie of, are
+/// left out of the pool, however much they weigh.
+#[test]
+fn a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out() {
+    const SWORD: u32 = 1_000_010;
+    const NO_SKILL: u32 = 1_000_011;
+    const NOWHERE: u32 = 1_000_012;
+    let weapon = |class: u32, weapon_type: &str, weight: u32| PoolEntry {
+        weapon_type: Some(weapon_type.into()),
+        ..entry(class, weight)
+    };
+    let w = world(
+        MemContent::new()
+            .weenie(
+                thing(SWORD, WeenieType::MeleeWeapon, "Starlit Sword")
+                    .with_int(PropertyInt::WeaponSkill, Skill::HeavyWeapons.0),
+            )
+            .weenie(thing(NO_SKILL, WeenieType::MeleeWeapon, "Plain Sword"))
+            .loot_pool(pool(
+                "Weapon",
+                1,
+                vec![
+                    weapon(SWORD, "Sword", 1),
+                    weapon(NO_SKILL, "Sword", 500),
+                    weapon(NOWHERE, "Bow", 500),
+                ],
+            )),
+    );
+    let pools = WorldPools::of(&w).expect("the world's pools");
+    for seed in 0..50 {
+        ThreadSafeRandom::seed(seed);
+        let roll = pools
+            .roll(&profile(1), TreasureItemType::Weapon)
+            .expect("the world's weapon pool");
+        assert_eq!(
+            roll.wcid,
+            WeenieClassName(SWORD.cast_signed()),
+            "seed {seed}"
+        );
+        assert_eq!(roll.weapon_type, TreasureWeaponType::Sword);
+        assert_eq!(roll.item_type, TreasureItemType::Weapon);
+    }
+}
+
+/// An entry for a heritage drops only when the item's heritage, rolled from the treasure type's
+/// heritage chances, is that one; an entry for none drops whatever the heritage.
+#[test]
+fn an_entry_for_a_heritage_drops_only_for_that_heritage() {
+    const ALUVIAN: u32 = 1_000_020;
+    const SHO: u32 = 1_000_021;
+    const ANY: u32 = 1_000_022;
+    let of = |class: u32, heritage: Option<&str>| PoolEntry {
+        heritage: heritage.map(str::to_owned),
+        ..entry(class, 1)
+    };
+    let w = world(
+        MemContent::new()
+            .weenie(thing(ALUVIAN, WeenieType::Clothing, "Tunic"))
+            .weenie(thing(SHO, WeenieType::Clothing, "Jerkin"))
+            .weenie(thing(ANY, WeenieType::Clothing, "Shirt"))
+            .loot_pool(pool(
+                "Clothing",
+                1,
+                vec![
+                    of(ALUVIAN, Some("Aluvian")),
+                    of(SHO, Some("Sho")),
+                    of(ANY, None),
+                ],
+            )),
+    );
+    let pools = WorldPools::of(&w).expect("the world's pools");
+    // ACE's heritage chances 1 and 3: always Aluvian, always Sho.
+    for (chances, want) in [(1, [ALUVIAN, ANY]), (3, [SHO, ANY])] {
+        let p = TreasureDeath {
+            unknown_chances: chances,
+            ..profile(1)
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..60 {
+            ThreadSafeRandom::seed(seed);
+            let roll = pools
+                .roll(&p, TreasureItemType::Clothing)
+                .expect("the world's clothing pool");
+            seen.insert(roll.wcid.0.cast_unsigned());
+        }
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            want,
+            "heritage chances {chances}"
+        );
+    }
+}

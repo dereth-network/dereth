@@ -10,6 +10,7 @@ use crate::error::ImportError;
 use crate::import::mysqldump::{DumpSink, Row, TableDef};
 use crate::import::WorldContent;
 use crate::loot::{GroupedTreasureDeath, SourceLootPolicy};
+use crate::loot_pools::{LootMix, LootPool};
 use crate::models::world::*;
 use crate::records::FromRow;
 
@@ -82,6 +83,8 @@ world_rows! {
     grouped_treasure: GroupedTreasureDeath,
     loot_policy: SourceLootPolicy,
     rules: empyrean_common::world_rules::WorldRules,
+    loot_pool: LootPool,
+    loot_mix: LootMix,
     treasure_gem_count: TreasureGemCount,
     treasure_material_base: TreasureMaterialBase,
     treasure_material_color: TreasureMaterialColor,
@@ -343,6 +346,8 @@ impl WorldRows {
             grouped_treasure: self.grouped_treasure,
             loot_policies: self.loot_policy,
             rules: self.rules.into_iter().next(),
+            loot_pools: self.loot_pool,
+            loot_mixes: self.loot_mix,
             treasure_gem_count: self.treasure_gem_count,
             treasure_material_base: self.treasure_material_base,
             treasure_material_color: self.treasure_material_color,

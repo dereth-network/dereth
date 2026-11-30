@@ -19,6 +19,8 @@ empyrean-common.workspace = true
 empyrean-entity.workspace = true
 # The Shard SQL writers (BiotaSQLWriter, CharacterSQLWriter) write empyrean-store rows.
 empyrean-store.workspace = true
+# The treasure kinds and types a world's own loot pools name (`loot_pools`).
+empyrean-tables.workspace = true
 thiserror.workspace = true
 log.workspace = true
 serde_json.workspace = true

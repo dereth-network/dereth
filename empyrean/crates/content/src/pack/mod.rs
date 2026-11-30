@@ -102,4 +102,10 @@ tables! {
     /// key 1; declared only by a world whose era's calendar starts at its launch and that says
     /// when.
     CALENDAR = 24, "calendar";
+    /// A world's own loot pools ([`crate::loot_pools::LootPool`]), keyed by kind and tier
+    /// ([`crate::loot_pools::LootPool::key`]); declared only by a world that has them.
+    LOOT_POOL = 25, "loot_pool";
+    /// A world's own kind mixes ([`crate::loot_pools::LootMix`]), keyed by group and number
+    /// ([`crate::loot_pools::LootMix::key`]); declared only by a world that has them.
+    LOOT_MIX = 26, "loot_mix";
 }

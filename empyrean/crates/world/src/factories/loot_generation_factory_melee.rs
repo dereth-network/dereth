@@ -4,6 +4,7 @@
 use empyrean_common::dotnet::CsCast;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
+use empyrean_entity::enums::{PropertyInt, Skill};
 use empyrean_tables::enums::ext::to_melee_weapon_skill;
 use empyrean_tables::enums::{
     MeleeWeaponSkill, TreasureItemType, TreasureWeaponType, WeenieClassName,
@@ -194,6 +195,32 @@ fn melee_table_skill(wcid: WeenieClassName) -> MeleeWeaponSkill {
     } else {
         MeleeWeaponSkill::Undef
     }
+}
+
+/// Not ACE: whether a melee weapon of class `wcid`, made as a `weapon_type`, has the mutations
+/// [`mutate_melee_weapon`] makes it with: its weapon skill as that reads it (the world's weenie's,
+/// or under the era's `LootTables::PackOnly` rule the loot table's that names it) and its type
+/// name both of its scripts. A world's own loot pool draws only weapons that have.
+pub(crate) fn has_melee_mutations(w: &World, wcid: u32, weapon_type: TreasureWeaponType) -> bool {
+    let skill = w
+        .content
+        .get_cached_weenie(wcid)
+        .and_then(|weenie| {
+            weenie
+                .properties_int
+                .as_ref()
+                .and_then(|p| p.get(&PropertyInt::WeaponSkill).copied())
+        })
+        .unwrap_or(0);
+    let mut weapon_skill = to_melee_weapon_skill(Skill(skill));
+    if weapon_skill == MeleeWeaponSkill::Undef
+        && w.era.loot == empyrean_common::era::LootTables::PackOnly
+    {
+        weapon_skill = melee_table_skill(WeenieClassName(wcid.cast_signed()));
+    }
+    mutation_cache::get_mutation(w, &get_damage_script(weapon_skill, weapon_type)).is_some()
+        && mutation_cache::get_mutation(w, &get_offense_defense_script(weapon_skill, weapon_type))
+            .is_some()
 }
 
 // ACE: LootGenerationFactory.GetOffenseDefenseScript

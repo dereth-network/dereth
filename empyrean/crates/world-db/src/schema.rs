@@ -572,6 +572,35 @@ pub fn rows() -> Value {
         "version".into(),
         plain("version.toml", "version", &[], fields::<Version>(&[])),
     );
+    kinds.insert(
+        "loot_pool".into(),
+        json!({
+            "file": "loot_pool/{tier}-{kind:lower}.toml",
+            "item": "loot-pool {tier} {kind:lower}",
+            "key": ["kind", "tier"],
+            "fields": { "kind": { "name": "TreasureItemType" }, "tier": "int" },
+            "lists": { "entry": { "fields": {
+                "class": "int",
+                "weight": "int",
+                "heritage": { "name": "TreasureHeritageGroup" },
+                "weapon_type": { "name": "TreasureWeaponType" },
+                "armor_type": { "name": "TreasureArmorType" },
+            } } },
+        }),
+    );
+    kinds.insert(
+        "loot_mix".into(),
+        json!({
+            "file": "loot_mix/{selection}-{group:lower}.toml",
+            "item": "loot-mix {selection} {group:lower}",
+            "key": ["group", "selection"],
+            "fields": { "group": { "name": "TreasureItemCategory" }, "selection": "int" },
+            "lists": { "entry": { "fields": {
+                "kind": { "name": "TreasureItemType" },
+                "weight": "int",
+            } } },
+        }),
+    );
     for (kind, file, item, key) in [
         (
             "grouped_treasure",

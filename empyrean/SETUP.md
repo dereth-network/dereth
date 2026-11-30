@@ -944,6 +944,56 @@ take, loot and starter gear, any of the era's systems and formula settings, and 
 server's properties. The server starts from the era's rules (`[era] profile`), lays the world's
 over them, then your `[era]` keys over those: yours win. The log says when a pack carries rules.
 
+## A world's own loot pools
+
+A world built from a world repository may also carry loot of its own. A creature's or chest's
+treasure type says how many items drop, how likely each group is (items, magic items, mundane
+items), the tier, and, for each group, a numbered mix of the kinds of item it draws from. Each kind
+is then drawn from a pool: the classes it can be at that tier. The server's own mixes and pools are
+ACE's, by AC1 class number. A world replaces any of them with rows:
+
+```toml
+# loot_pool/3-weapon.toml: the weapons a tier 3 treasure type drops
+[[loot_pool]]
+kind = "Weapon"
+tier = 3
+[[loot_pool.entry]]
+class = 1000123
+weapon_type = "Sword"
+weight = 3
+[[loot_pool.entry]]
+class = 1000124
+weapon_type = "Bow"
+heritage = "Sho"
+
+# loot_mix/2601-magicitem.toml: what a treasure type naming 2601 for its magic items draws
+[[loot_mix]]
+group = "MagicItem"
+selection = 2601
+[[loot_mix.entry]]
+kind = "Weapon"
+weight = 2
+[[loot_mix.entry]]
+kind = "Jewelry"
+```
+
+- **A pool** is a kind (ACE's names: `Weapon`, `Armor`, `Clothing`, `Jewelry`, `Gem`, `ArtObject`,
+  `Caster`, `ManaStone`, `Consumable`, `HealKit`, `Lockpick`, `SpellComponent`, `Cloak`,
+  `PetDevice`, ...) at a tier from 1 to 8, and its classes, each with a weight (1 when left out).
+  A weapon names its `weapon_type` (`Sword`, `TwoHandedSpear`, `Bow`, `Caster`, ...) and armor its
+  `armor_type` (`Chainmail`, `Covenant`, ...): it is made with that type's mutations, as ACE makes
+  its own. An entry with a `heritage` (Aluvian, Gharundim, Sho or Viamontian) drops only when the
+  item's heritage, rolled from the treasure type's heritage chances, is that one, unless the pool
+  has nothing for that heritage.
+- **A mix** is a group (`Item`, `MagicItem` or `MundaneItem`) and the number a treasure type names
+  for it in that group's column, with its kinds and their weights.
+- What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
+  made from their spells, so they have no pool; spells, cantrips and mutations stay ACE's.
+
+`empyrean-import world check` refuses a pool naming a class the world has no weenie of. A melee
+weapon whose weapon skill and type name none of ACE's melee mutations is left out of its pool when
+the server starts dropping loot, and the log says so.
+
 ## Launcher-managed updates
 
 A launcher-managed host disables the independent updater and stages verified downloads with

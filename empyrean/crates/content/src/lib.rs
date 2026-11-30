@@ -1,7 +1,8 @@
 //! The world content database: the World side of ACE's `Source/ACE.Database` over the read-only,
 //! memory-mapped `world.pack`, and the importer that builds the pack from ACE's SQL dump.
 //!
-//! **Depends on** `empyrean-common`, `empyrean-entity` and `empyrean-store`. **Used by** the
+//! **Depends on** `empyrean-common`, `empyrean-entity`, `empyrean-store` and `empyrean-tables`
+//! (the names of the treasure kinds and types a world's own loot pools give). **Used by** the
 //! gameplay crate (`empyrean-world`), the commands (`empyrean-command`), the server
 //! (`empyrean-server`), the pack builder (`empyrean-import`) and the test kit (`empyrean-testkit`).
 //!
@@ -22,6 +23,7 @@
 //!   Lifestoned JSON formats).
 //! * [`pack`]: the container (our own format).
 //! * [`corrections`]: not ACE; corrections to ACE's stored weenie and spell data, applied on read.
+//! * [`loot_pools`]: not ACE; a world's own loot pools and kind mixes.
 
 pub mod adapter;
 pub mod builders;
@@ -34,6 +36,7 @@ pub mod extensions;
 pub mod gdle;
 pub mod import;
 pub mod loot;
+pub mod loot_pools;
 pub mod models;
 pub mod overlay;
 pub mod own_placements;

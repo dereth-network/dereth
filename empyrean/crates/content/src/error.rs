@@ -19,6 +19,9 @@ pub enum PackError {
     /// Not ACE: the world's calendar doesn't read.
     #[error("invalid world calendar: {0}")]
     InvalidCalendar(String),
+    /// Not ACE: a world's own loot pool or kind mix doesn't read.
+    #[error("invalid loot pools: {0}")]
+    InvalidLootPools(String),
     #[error("magic {0:#018x}, expected {expected:#018x}", expected = crate::pack::format::MAGIC)]
     BadMagic(u64),
 

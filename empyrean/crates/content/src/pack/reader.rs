@@ -255,6 +255,23 @@ impl Pack {
                 "the calendar is one record, key 1".into(),
             ));
         }
+        // Not ACE: a world's own loot pools and mixes each read, under their own keys.
+        for (key, pool) in result.all::<crate::loot_pools::LootPool>(TableId::LOOT_POOL)? {
+            if key != pool.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    pool.item()
+                )));
+            }
+        }
+        for (key, mix) in result.all::<crate::loot_pools::LootMix>(TableId::LOOT_MIX)? {
+            if key != mix.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    mix.item()
+                )));
+            }
+        }
         if policy {
             if result.count(TableId::LOOT_POLICY) != 1
                 || result

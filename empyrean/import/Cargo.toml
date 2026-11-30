@@ -15,6 +15,8 @@ empyrean-common.workspace = true
 empyrean-content.workspace = true
 # `spawns`: the weenie types and property ids a spawn's setup and type are read with.
 empyrean-entity.workspace = true
+# `schema`: the treasure kinds and types a world's own loot pools name.
+empyrean-tables.workspace = true
 # `dat-overlay`: the data files, compared and written as an overlay.
 dereth-dat.workspace = true
 dereth-primitives.workspace = true

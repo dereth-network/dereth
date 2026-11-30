@@ -82,7 +82,8 @@ impl Dialect for Ac1World {
          event <name>, poi <name>, house-portal <house> <cell>, death-treasure <type>, \
          grouped-treasure <type>, wielded-treasure <type>, gem-count <gem> <tier> <count>, \
          material-base <code> <tier> <material>, material-color <material> <color> <palette>, \
-         material-group <group> <tier>, loot-policy, version, or landblock <XXYY>";
+         material-group <group> <tier>, loot-policy, loot-pool <tier> <kind>, \
+         loot-mix <number> <group>, version, or landblock <XXYY>";
     const NAMES_LINEAGE: bool = true;
     type Kind = Kind;
     type Era = EraId;

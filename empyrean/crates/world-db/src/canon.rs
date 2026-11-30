@@ -167,6 +167,10 @@ pub fn number(c: &mut WorldContent) {
         .sort_by_key(|t| (t.material_group, t.tier, t.material_id));
     renumber(&mut c.treasure_material_groups, |t| &mut t.id);
     renumber(&mut c.versions, |v| &mut v.id);
+    c.loot_pools
+        .sort_by_key(empyrean_content::loot_pools::LootPool::key);
+    c.loot_mixes
+        .sort_by_key(empyrean_content::loot_pools::LootMix::key);
 }
 
 fn renumber<T>(rows: &mut [T], id: impl Fn(&mut T) -> &mut u32) {
@@ -254,5 +258,7 @@ pub fn from_pack(p: &Pack) -> Result<WorldContent, PackError> {
         versions: rows(p, TableId::VERSION)?,
         era: p.era(),
         rules: p.get(TableId::RULES, 1)?,
+        loot_pools: rows(p, TableId::LOOT_POOL)?,
+        loot_mixes: rows(p, TableId::LOOT_MIX)?,
     })
 }

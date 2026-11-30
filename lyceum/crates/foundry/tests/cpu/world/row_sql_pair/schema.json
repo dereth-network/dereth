@@ -22,6 +22,9 @@
     "Skill": {
       "6": "MeleeDefense"
     },
+    "TreasureItemType": {
+      "8": "Scroll"
+    },
     "VendorType": {
       "1": "Open"
     },

@@ -538,6 +538,14 @@ impl WorldDatabaseBase {
     pub fn get_world_calendar(&self) -> Option<empyrean_common::calendar::WorldCalendar> {
         self.get(TableId::CALENDAR, 1)
     }
+    /// Not ACE: the world's own loot pools, by kind and tier; none for a world without them.
+    pub fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool> {
+        self.all(TableId::LOOT_POOL)
+    }
+    /// Not ACE: the world's own kind mixes, by group and number; none for a world without them.
+    pub fn get_loot_mixes(&self) -> Vec<crate::loot_pools::LootMix> {
+        self.all(TableId::LOOT_MIX)
+    }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {
         self.get(TableId::LOOT_POLICY, 1)

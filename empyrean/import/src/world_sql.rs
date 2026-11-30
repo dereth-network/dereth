@@ -1,7 +1,8 @@
 //! A world as ACE's world SQL: `world.sql`, ACE's schema (WorldBase.sql at the Launch converter's
 //! pin, an emote action's motion unsigned as ACE's world database releases have it) and every row of ACE's tables as ACE's own SQL writers write it; and `empyrean.sql`, what
 //! stock ACE has no table for, applied after it: the recipes with current-vital preconditions (with
-//! their cook books and the preconditions) and the source loot tables.
+//! their cook books and the preconditions), the source loot tables, the world's own loot pools and
+//! kind mixes, and its rules.
 //!
 //! ACE's writers write ids in hexadecimal, as ACE's content files are, so the importer reads both as
 //! content over an empty database: `empyrean-import --sql <an empty file> --patches world.sql
@@ -328,6 +329,25 @@ pub fn write(c: &WorldContent) -> Result<WorldSql, String> {
             let json = serde_json::to_string(p).map_err(|e| e.to_string())?;
             e.push_str(&format!(
                 "INSERT INTO `empyrean_loot_policy` (`id`,`profile`) VALUES ({n},{});\n",
+                text(&json)
+            ));
+        }
+    }
+    if !c.loot_pools.is_empty() || !c.loot_mixes.is_empty() {
+        e.push_str("-- The world's own loot pools and kind mixes. Requires Empyrean.\nCREATE TABLE `empyrean_loot_pool` (`id` bigint unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\nCREATE TABLE `empyrean_loot_mix` (`id` bigint unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n");
+        for p in &c.loot_pools {
+            let json = serde_json::to_string(p).map_err(|e| e.to_string())?;
+            e.push_str(&format!(
+                "INSERT INTO `empyrean_loot_pool` (`id`,`profile`) VALUES ({},{});\n",
+                p.key(),
+                text(&json)
+            ));
+        }
+        for m in &c.loot_mixes {
+            let json = serde_json::to_string(m).map_err(|e| e.to_string())?;
+            e.push_str(&format!(
+                "INSERT INTO `empyrean_loot_mix` (`id`,`profile`) VALUES ({},{});\n",
+                m.key(),
                 text(&json)
             ));
         }

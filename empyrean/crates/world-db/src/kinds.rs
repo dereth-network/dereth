@@ -4,6 +4,7 @@
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::world_rules::WorldRules;
 use empyrean_content::loot::{GroupedTreasureDeath, SourceLootPolicy};
+use empyrean_content::loot_pools::{LootMix, LootPool};
 use empyrean_content::models::world::{
     CookBook, Encounter, Event, HousePortal, LandblockInstance, LandblockInstanceLink,
     PointsOfInterest, Quest, Recipe, RecipeMod, RecipeModsBool, RecipeModsDID, RecipeModsFloat,
@@ -1450,6 +1451,34 @@ pub fn loot_policy_row(p: &SourceLootPolicy) -> R<Row> {
 
 pub fn loot_policy_of(t: &Table) -> R<SourceLootPolicy> {
     serde_of(t)
+}
+
+/// Not ACE: a world's own loot pool's row ([`empyrean_content::loot_pools`]): its kind, its tier
+/// and its entries, each a `[[loot_pool.entry]]`.
+pub fn loot_pool_row(p: &LootPool) -> R<Row> {
+    serde_row(p)
+}
+
+/// A world's own loot pool read back from its row, and checked.
+pub fn loot_pool_of(t: &Table) -> R<LootPool> {
+    let p: LootPool =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    p.validate()?;
+    Ok(p)
+}
+
+/// Not ACE: a world's own kind mix's row: its group, its number and its entries, each a
+/// `[[loot_mix.entry]]`.
+pub fn loot_mix_row(m: &LootMix) -> R<Row> {
+    serde_row(m)
+}
+
+/// A world's own kind mix read back from its row, and checked.
+pub fn loot_mix_of(t: &Table) -> R<LootMix> {
+    let m: LootMix =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    m.validate()?;
+    Ok(m)
 }
 
 /// A name table's row checked: a heritage the world knows, and at least one slot, each with at

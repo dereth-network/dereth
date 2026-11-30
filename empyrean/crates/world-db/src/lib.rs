@@ -28,6 +28,7 @@
 //! | `treasure_death/`, `grouped_treasure/`, `treasure_wielded/` | treasure type | a wielded type's entries in their order (`[[treasure_wielded.entry]]`) |
 //! | `treasure_*.toml`, `loot_policy.toml`, `version.toml` | the table | |
 //! | `rules.toml` | the world's own rules (`empyrean_common::world_rules`), skills and heritages by name | |
+//! | `loot_pool/`, `loot_mix/` | tier and kind (`3-weapon.toml`), number and group (`2601-magicitem.toml`) | a world's own loot pools and kind mixes (`empyrean_content::loot_pools`): `[[loot_pool]]` its kind, tier and classes (`[[loot_pool.entry]]` class, weight, heritage, weapon or armor type); `[[loot_mix]]` its group, number and kinds (`[[loot_mix.entry]]` kind, weight) |
 //!
 //! A field at its default is left out, and so is `last_modified` when it's the world's stamp
 //! ([`files::META`]). Ids a dump numbers freely aren't written: [`canon::number`] puts a world in

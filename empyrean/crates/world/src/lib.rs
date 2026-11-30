@@ -20,12 +20,14 @@
 //! [`World`] owns all mutable world state, where ACE's static managers live; [`ObjectStore`] is the
 //! single owner of every live object; [`dispatch`] is the generated virtual-method dispatch over
 //! ACE's `WorldObject` class tree; [`sessions`] is the game half of ACE's `Session`; and
-//! [`federation`] is the Dereth Network's world half (not ACE). The ported folders keep ACE's
+//! [`federation`] is the Dereth Network's world half (not ACE); [`loot_pools`] draws a world's
+//! own loot pools and kind mixes in place of ACE's tables (not ACE). The ported folders keep ACE's
 //! layout: [`entity`], [`factories`], [`managers`], [`network`], [`physics`] and
 //! [`world_objects`].
 
 pub mod dispatch;
 pub mod federation;
+pub mod loot_pools;
 pub mod object_store;
 pub mod sessions;
 pub mod source_loot;

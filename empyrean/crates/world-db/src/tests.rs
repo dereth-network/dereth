@@ -217,6 +217,8 @@ fn same(a: &WorldContent, b: &WorldContent) {
     assert_eq!(a.treasure_material_groups, b.treasure_material_groups);
     assert_eq!(a.treasure_wielded, b.treasure_wielded);
     assert_eq!(a.versions, b.versions);
+    assert_eq!(a.loot_pools, b.loot_pools);
+    assert_eq!(a.loot_mixes, b.loot_mixes);
     assert_eq!(a.era, b.era);
 }
 
@@ -1036,6 +1038,119 @@ heritages = ["aluvian", "Gharu'ndim"]
     )
     .expect_err("no such system");
     assert!(e.contains("cow_tipping"), "{e}");
+}
+
+/// A world's own loot pool is a file by its kind and tier, its classes a list of entries, and its
+/// kind mix one by its group and number; both read back as they were. A patch's pool, named in any
+/// case, replaces the pool's classes whole; a weapon without its weapon type is refused.
+#[test]
+fn a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_pools_classes() {
+    use crate::layers::{fold_layers, Layers, PatchLayer};
+    use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
+    let entry = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
+        class,
+        weight,
+        heritage: heritage.map(str::to_owned),
+        weapon_type: Some("Sword".into()),
+        armor_type: None,
+    };
+    let pool = LootPool {
+        kind: "Weapon".into(),
+        tier: 3,
+        entries: vec![entry(509, 3, None), entry(510, 1, Some("Sho"))],
+    };
+    let mix = LootMix {
+        group: "MagicItem".into(),
+        selection: 2601,
+        entries: vec![
+            MixEntry {
+                kind: "Weapon".into(),
+                weight: 2,
+            },
+            MixEntry {
+                kind: "Gem".into(),
+                weight: 1,
+            },
+        ],
+    };
+    let mut c = sample();
+    c.loot_pools = vec![pool];
+    c.loot_mixes = vec![mix];
+    number(&mut c);
+    let mut base = write(&c, default_stamp()).expect("written");
+    let text = &base["loot_pool/3-weapon.toml"];
+    assert_eq!(
+        text.matches("[[loot_pool.entry]]").count(),
+        2,
+        "two entries in {text}"
+    );
+    assert!(text.contains("heritage = \"Sho\""), "{text}");
+    assert!(
+        text.contains("class = 509")
+            && !text.contains(
+                "weight = 1
+"
+            ),
+        "a weight of 1 is left out: {text}"
+    );
+    assert!(
+        base.contains_key("loot_mix/2601-magicitem.toml"),
+        "{base:?}"
+    );
+    same(&c, &world(&base).expect("read back"));
+    base.remove(crate::files::META);
+    let layers = |patch: &str| Layers {
+        base: base.clone(),
+        patches: vec![PatchLayer {
+            id: "2027-01-pools".into(),
+            packs: vec![(
+                "pools".into(),
+                BTreeMap::from([("pools.toml".into(), patch.into())]),
+            )],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let got = fold_layers(
+        layers(
+            "[[loot_pool]]
+kind = \"weapon\"
+tier = 3
+[[loot_pool.entry]]
+class = 509
+weapon_type = \"Axe\"
+",
+        ),
+        c.era,
+        default_stamp(),
+    )
+    .expect("folded");
+    assert_eq!(got.loot_pools.len(), 1, "{:?}", got.loot_pools);
+    assert_eq!(
+        got.loot_pools[0].entries,
+        [PoolEntry {
+            weapon_type: Some("Axe".into()),
+            ..entry(509, 1, None)
+        }]
+    );
+    assert_eq!(got.loot_mixes, c.loot_mixes);
+    let e = fold_layers(
+        layers(
+            "[[loot_pool]]
+kind = \"Weapon\"
+tier = 4
+[[loot_pool.entry]]
+class = 509
+",
+        ),
+        c.era,
+        default_stamp(),
+    )
+    .expect_err("a weapon without its type");
+    assert!(
+        e.contains("loot-pool 4 weapon") && e.contains("weapon_type"),
+        "{e}"
+    );
 }
 
 /// A name table is the world builder's row, one per heritage: a patch may carry one, which the

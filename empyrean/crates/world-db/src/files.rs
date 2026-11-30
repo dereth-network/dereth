@@ -104,19 +104,23 @@ enum Part {
     MaterialColor,
     MaterialGroups,
     LootPolicy,
+    LootPool,
+    LootMix,
     Rules,
     Version,
 }
 
 /// Every kind of row, in the order their files' paths sort.
-const PARTS: [Part; 21] = [
+const PARTS: [Part; 23] = [
     Part::CookBook,
     Part::Encounter,
     Part::Event,
     Part::GroupedTreasure,
     Part::HousePortal,
     Part::Placement,
+    Part::LootMix,
     Part::LootPolicy,
+    Part::LootPool,
     Part::Poi,
     Part::Quest,
     Part::Recipe,
@@ -308,6 +312,28 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
                 );
             }
         }
+        Part::LootPool => {
+            for p in &content.loot_pools {
+                o.add(
+                    format!("loot_pool/{}-{}.toml", p.tier, p.kind.trim().to_lowercase()),
+                    "loot_pool",
+                    kinds::loot_pool_row(p)?,
+                );
+            }
+        }
+        Part::LootMix => {
+            for m in &content.loot_mixes {
+                o.add(
+                    format!(
+                        "loot_mix/{}-{}.toml",
+                        m.selection,
+                        m.group.trim().to_lowercase()
+                    ),
+                    "loot_mix",
+                    kinds::loot_mix_row(m)?,
+                );
+            }
+        }
         Part::Rules => {
             if let Some(r) = &content.rules {
                 o.add("rules.toml".into(), "rules", kinds::rules_row(r)?);
@@ -344,6 +370,8 @@ fn release(content: &mut WorldContent, part: Part) {
         Part::MaterialColor => content.treasure_material_color = Vec::new(),
         Part::MaterialGroups => content.treasure_material_groups = Vec::new(),
         Part::LootPolicy => content.loot_policies = Vec::new(),
+        Part::LootPool => content.loot_pools = Vec::new(),
+        Part::LootMix => content.loot_mixes = Vec::new(),
         Part::Rules => content.rules = None,
         Part::Version => content.versions = Vec::new(),
     }
@@ -472,6 +500,8 @@ pub fn read(files: &BTreeMap<String, String>) -> R<WorldContent> {
         "treasure_material_color",
         "treasure_material_groups",
         "loot_policy",
+        "loot_pool",
+        "loot_mix",
         "rules",
         "version",
         "name_table",

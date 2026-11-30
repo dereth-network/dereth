@@ -13,7 +13,8 @@
 //!   when and where and what becomes of what they made, the combat styles, attacks, weapon types
 //!   and equipment sets, how a creature picks and tolerates its targets, genders, heritages and
 //!   player killer statuses, the radar's colors and when it shows a thing, and the house hooks a
-//!   thing hangs on, the body parts), each value and its name.
+//!   thing hangs on, the body parts), and the treasure kinds, groups, weapon and armor types and
+//!   heritages a world's own loot pools and kind mixes name, each value and its name.
 //! - `rows`: each kind of row a world repository holds, the file it lives in, the item it sets,
 //!   and its fields, maps and lists with what each is written as
 //!   ([`empyrean_world_db::schema`]).
@@ -23,6 +24,11 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use empyrean_tables::enums::{
+    TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
+    TreasureWeaponType,
+};
 
 use empyrean_entity::enums::{
     AceEnum, AttackType, CombatBodyPart, CombatStyle, CreatureType, DestinationType, EmoteCategory,
@@ -119,6 +125,11 @@ pub fn schema() -> serde_json::Value {
         ("RadarColor", names::<RadarColor>()),
         ("HookType", names::<HookType>()),
         ("BodyPart", names::<CombatBodyPart>()),
+        ("TreasureItemType", names::<TreasureItemType>()),
+        ("TreasureItemCategory", names::<TreasureItemCategory>()),
+        ("TreasureWeaponType", names::<TreasureWeaponType>()),
+        ("TreasureArmorType", names::<TreasureArmorType>()),
+        ("TreasureHeritageGroup", names::<TreasureHeritageGroup>()),
     ] {
         enums.insert(
             key.to_owned(),

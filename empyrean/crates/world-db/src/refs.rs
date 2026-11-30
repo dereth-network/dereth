@@ -1,7 +1,7 @@
 //! What a world names that it doesn't have: a placement's class, a create list's, a generator's,
 //! an emote's, a recipe's result, a cook book's recipe, a spell a weenie knows or an emote casts,
 //! a placement's linked child, a weenie's death or wielded treasure type, a treasure generator's
-//! treasure type.
+//! treasure type, a class in one of the world's own loot pools.
 //!
 //! Each is one line, `<what names it>: <what it names> is in no <table>`, in the world's order.
 //!
@@ -121,6 +121,11 @@ pub fn dangling(c: &WorldContent) -> Vec<String> {
             format!("wielded-treasure {}", t.treasure_type),
             t.weenie_class_id,
         );
+    }
+    for p in &c.loot_pools {
+        for (i, e) in p.entries.iter().enumerate() {
+            class(format!("{} entry[{i}]", p.item()), e.class);
+        }
     }
     for w in &c.weenies {
         let me = format!("weenie {}", w.class_id);
