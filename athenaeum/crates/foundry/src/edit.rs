@@ -1292,8 +1292,9 @@ impl Session {
     }
 
     /// Set a field of a `[[pet]]` or `[[pet_limit]]`, by its item. The target's row is changed in
-    /// the file that holds it; a row of another pack or the base is written into the target's
-    /// `server/pets.toml`, which replaces it. A value that leaves the row unread is refused and nothing changes.
+    /// the file that holds it; a row of the base is written into the target's `server/pets.toml`,
+    /// which replaces it. A row of another of the world's packs is refused, naming the pack, as is
+    /// a value that leaves the row unread; nothing changes.
     fn set_pet(&mut self, item: &str, field: &str, value: &str) -> Result<String, String> {
         let row = self
             .pets
@@ -1301,6 +1302,12 @@ impl Session {
             .find(|l| item_key(l).as_deref() == Some(item))
             .cloned()
             .ok_or_else(|| not_found(item))?;
+        if self.pet_layer(&row) == Layer::Other {
+            return Err(format!(
+                "{item} is pack {}'s; this session edits pack {}",
+                row.pack, self.target_name
+            ));
+        }
         let kind = row.row.kind();
         let fields = yalain_world_db::rows::FIELDS
             .iter()

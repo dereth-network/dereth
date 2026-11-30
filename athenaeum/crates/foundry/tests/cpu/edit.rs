@@ -1400,3 +1400,52 @@ fn a_base_pet_taken_away_is_removed_by_item_and_put_back() {
     }
     assert!(s.problems().is_empty(), "{:?}", s.problems());
 }
+
+/// A kind of pet another of the world's packs writes is that pack's: changing it from this session
+/// is refused, naming the pack, and nothing is written, as with its quests. Two packs that each
+/// wrote their own copy of the row would clash when the world is put together.
+#[test]
+fn a_pet_row_of_another_world_pack_is_refused_naming_the_pack() {
+    let mut files = world_files();
+    files.insert(
+        "world.toml".into(),
+        files["world.toml"].replace(
+            "packs = [\"fill-test\"]",
+            "packs = [\"town\", \"fill-test\"]",
+        ),
+    );
+    files.insert(
+        "town/pack.toml".into(),
+        "format_version = 1\nname = \"town\"\nversion = \"0.1.0\"\ngame = \"ac2\"\n".into(),
+    );
+    files.insert(
+        "town/server/pets.toml".into(),
+        "[[pet]]\neffect = 0x7000092A\ntemplate = 0x47000862\nflags = 1096\nprov = { from = \"authored\" }\n"
+            .into(),
+    );
+    let mut s = Session::new(dir(), Box::new(store(&files)), files, base(), None).unwrap();
+    clean(&s);
+    let item = "pet 0x7000092a";
+    let row = s
+        .pets()
+        .iter()
+        .find(|l| matches!(l.row, Row::Pet(_)))
+        .cloned()
+        .expect("the pet");
+    assert_eq!(s.pet_layer(&row), Layer::Other);
+    let before = s.files().clone();
+    let why = s.set(item, "flags", "3128").unwrap_err();
+    assert!(why.contains("pack town's"), "{why}");
+    assert_eq!(s.files(), &before, "nothing written");
+    // Naming the pack makes it the one edited.
+    let mut s = Session::new(
+        dir(),
+        Box::new(store(&before)),
+        before,
+        base(),
+        Some("town"),
+    )
+    .unwrap();
+    s.set(item, "flags", "3128").unwrap();
+    clean(&s);
+}

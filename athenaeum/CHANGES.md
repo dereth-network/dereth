@@ -9,6 +9,7 @@ see, not how it was done.
 ## Unreleased
 - New Quests window for the world's quests and their steps.
 - Fixed editing a pet in the Pets window duplicating its row.
+- Editing another pack's pet is refused, as quests are.
 
 ## 0.1.12 (2026-11-28)
 - Quest steps that give a quest can now say their line when the giving is refused.
