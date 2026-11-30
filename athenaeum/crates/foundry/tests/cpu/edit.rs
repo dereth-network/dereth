@@ -794,6 +794,16 @@ prov = { from = "authored" }
         })
         .expect("the row");
     assert_eq!(written.flags, 3128);
+    let l = s
+        .pets()
+        .iter()
+        .find(|l| matches!(l.row, Row::Pet(_)))
+        .unwrap();
+    assert_eq!(
+        (l.file.as_str(), s.pet_layer(l)),
+        ("fill-test/server/pets.toml", Layer::Target),
+        "a base row is written into the world's pets file"
+    );
     assert_eq!(written.health, vec![(10, 200)], "the rest kept");
     assert_eq!(written.armor, vec![(10, 20), (50, 240)], "the rest kept");
     s.set(
@@ -808,6 +818,39 @@ prov = { from = "authored" }
     assert!(s.set(item, "template", "\"a name\"").is_err());
     assert_eq!(s.files(), &files, "nothing changed");
     assert!(s.problems().is_empty(), "{:?}", s.problems());
+}
+
+/// A kind of pet the world writes in a file of its own is changed in that file, where it stands:
+/// not written again into the pets file beside it.
+#[test]
+fn a_worlds_pet_in_a_file_of_its_own_is_changed_where_it_is() {
+    let mut world = crate::world_files();
+    let file = "fill-test/server/summons.toml";
+    world.insert(
+        file.into(),
+        "# The summoner's pets.\n\n[[pet]]\neffect = 0x7000092A\ntemplate = 0x47000862\nflags = 1096\nprov = { from = \"authored\" }\n\n\
+         [[pet]]\neffect = 0x7000092B\ntemplate = 0x47000863\nprov = { from = \"authored\" }\n"
+            .into(),
+    );
+    let mut s = Session::new(dir(), Box::new(store(&world)), world, base(), None).unwrap();
+    clean(&s);
+    s.set("pet 0x7000092a", "flags", "3128").unwrap();
+    clean(&s);
+    assert_eq!(s.pets().len(), 2, "{:?}", s.pets());
+    let l = s
+        .pets()
+        .iter()
+        .find(|l| matches!(&l.row, Row::Pet(r) if r.effect == 0x7000_092A))
+        .unwrap();
+    assert_eq!(l.file, file);
+    assert!(matches!(&l.row, Row::Pet(r) if r.flags == 3128));
+    assert!(!s.files().contains_key("fill-test/server/pets.toml"));
+    let t = text(&s, file);
+    assert!(
+        t.starts_with("# The summoner's pets.\n\n[[pet]]\neffect = 0x7000092A"),
+        "{t}"
+    );
+    assert_eq!(t.matches("[[pet]]").count(), 2, "{t}");
 }
 
 /// The camp's spots as its row reads: each one's cell and point.

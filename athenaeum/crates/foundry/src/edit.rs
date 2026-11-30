@@ -1291,9 +1291,9 @@ impl Session {
         &self.pets
     }
 
-    /// Set a field of a `[[pet]]` or `[[pet_limit]]`, by its item. The row is changed where the
-    /// target writes it; a row of another pack or the base is written into the target, which
-    /// replaces it. A value that leaves the row unread is refused and nothing changes.
+    /// Set a field of a `[[pet]]` or `[[pet_limit]]`, by its item. The target's row is changed in
+    /// the file that holds it; a row of another pack or the base is written into the target's
+    /// `server/pets.toml`, which replaces it. A value that leaves the row unread is refused and nothing changes.
     fn set_pet(&mut self, item: &str, field: &str, value: &str) -> Result<String, String> {
         let row = self
             .pets
@@ -1314,9 +1314,9 @@ impl Session {
         }
         // The row as it stands, where it came from and all: the field changed is marked a
         // person's when it is written.
-        let (id_field, id, mut table) = match &row.row {
-            Row::Pet(r) => ("effect", r.effect, rowtoml::pet(r, &r.prov)),
-            Row::PetLimit(r) => ("skill", r.skill, rowtoml::pet_limit(r, &r.prov)),
+        let (id_field, mut table) = match &row.row {
+            Row::Pet(r) => ("effect", rowtoml::pet(r, &r.prov)),
+            Row::PetLimit(r) => ("skill", rowtoml::pet_limit(r, &r.prov)),
             _ => return Err(not_found(item)),
         };
         let before = table.clone();
@@ -1335,21 +1335,13 @@ impl Session {
             table.insert(field, Item::Value(v));
         }
         mark_authored(&before, &mut table);
-        let file = format!("{}/server/pets.toml", self.target);
-        let mut doc = self.doc(&file)?;
-        let same = |t: &Table| {
-            t.get(id_field)
-                .and_then(Item::as_integer)
-                .is_some_and(|v| v == i64::from(id))
+        // The target's own row is changed in the file that holds it.
+        let file = match self.layer_of(&row) {
+            Layer::Target => row.file.clone(),
+            _ => self.pets_file(),
         };
-        let there = doc
-            .get_mut(kind)
-            .and_then(Item::as_array_of_tables_mut)
-            .and_then(|a| a.iter_mut().find(|t| same(t)));
-        match there {
-            Some(t) => *t = table,
-            None => push_row(&mut doc, kind, table),
-        }
+        let mut doc = self.doc(&file)?;
+        put_row_where(&mut doc, kind, |t| is_row_of(t, &row.row), table);
         let steps = self.history.len();
         self.commit(vec![(file.clone(), Some(doc.to_string()))]);
         let why: Vec<String> = self
