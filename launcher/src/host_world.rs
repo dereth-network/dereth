@@ -331,6 +331,20 @@ pub trait Releases {
     /// # Errors
     /// A request that fails, or a file over `limit`.
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String>;
+    /// The file named `name` among release `tag`'s files, at most `limit` bytes.
+    ///
+    /// # Errors
+    /// A request that fails, or a file over `limit`; a source that holds no files but manifests.
+    fn asset(
+        &self,
+        repository: &str,
+        tag: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        let _ = (repository, limit);
+        Err(format!("Release {tag} has no {name} here."))
+    }
 }
 
 /// GitHub, as the launcher reaches it.
@@ -350,6 +364,19 @@ impl Releases for GitHub {
 
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
         crate::components::download(url, limit, &mut |_, _| {})
+    }
+
+    fn asset(
+        &self,
+        repository: &str,
+        tag: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        self.bytes(
+            &format!("https://github.com/{repository}/releases/download/{tag}/{name}"),
+            limit,
+        )
     }
 }
 
@@ -601,6 +628,22 @@ impl Releases for Folder {
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
         let rest = url.strip_prefix("folder:").ok_or("not this folder's")?;
         let bytes = std::fs::read(self.0.join(rest)).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > limit {
+            return Err("The file is too large.".into());
+        }
+        Ok(bytes)
+    }
+
+    fn asset(
+        &self,
+        repository: &str,
+        tag: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        let (_, dir) = self.tag_dir(repository, Some(tag))?;
+        let path = dir.join(name);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if bytes.len() as u64 > limit {
             return Err("The file is too large.".into());
         }
@@ -1067,8 +1110,8 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             let built = played_land(&text, dir).map(|l| l.release_digest());
             if built.as_deref() != Some(want.as_str()) {
                 return Err(format!(
-                    "The land built isn't the one {name} {} needs: update Dereth, or the New \
-                     Dereth world in the Library, and build its data set again.",
+                    "The land built isn't the one {name} {} needs: update Dereth, and build \
+                     the New Dereth data set again in the Library.",
                     offer.to.release
                 ));
             }

@@ -73,7 +73,21 @@ fn a_manifest_reads_with_and_without_the_fields_added_within_its_format() {
     assert_eq!(pack.sha256, "aa", "a pack's SHA-256 reads in lowercase");
     assert_eq!(pack.min_empyrean.as_deref(), Some("0.3.20"));
     assert_eq!(m.land.as_ref().map(|l| l.digest.as_str()), Some("l1"));
+    assert_eq!(m.land.as_ref().and_then(|l| l.recipe.clone()), None);
     assert_eq!(m.changed_in(layer), "v0.2.0");
+    // A land whose release carries its recipe names the file and its SHA-256, read in lowercase.
+    let carried = Manifest::parse(
+        r#"{"format":2,"world":"w","release":"v0.1.1","layers":[],
+            "land":{"digest":"l1","recipe":{"asset":"land-recipe.json","sha256":"CC"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        carried.land.and_then(|l| l.recipe),
+        Some(crate::RecipeAsset {
+            asset: "land-recipe.json".into(),
+            sha256: "cc".into()
+        })
+    );
     let old = r#"{"format":2,"world":"w","release":"v0.1.0","layers":[
         {"id":"base","dataset_id":"00","era":"eor","written":true,
          "pack":{"release":"v0.1.0","asset":"base.pack","sha256":"bb","size":1,"sql":[]}}]}"#;

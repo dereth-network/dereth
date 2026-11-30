@@ -1770,6 +1770,7 @@ fn release_of<'a>(
         builder: None,
         inputs,
         previous,
+        recipe: None,
     }
 }
 
@@ -3490,6 +3491,74 @@ fn a_format_2_world_checks_the_land_it_is_served_on_by_format_and_recipe() {
     };
     assert_eq!(check(&land(1)), Ok(true));
     assert_eq!(check(&land(2)), Ok(false));
+}
+
+/// A release of a world of source format 2 carries its land's recipe as a file of its own, named
+/// with its SHA-256 under the manifest's `land`, so a land is built from the release without the
+/// world's repository; a recipe that isn't the one the land's digest names is refused.
+#[test]
+fn a_format_2_worlds_release_carries_the_lands_recipe() {
+    use sha2::Digest as _;
+    let dir = Scratch::new("release-recipe");
+    let path = world(&dir.0, &sample(), &[("1999-12-sudden-season", None)]);
+    std::fs::create_dir_all(dir.0.join("land")).expect("land folder");
+    std::fs::write(dir.0.join("land/vaults.txt"), "a vault\n").expect("vaults");
+    let text = std::fs::read_to_string(&path)
+        .expect("world.toml")
+        .replace("format_version = 1", "format_version = 2")
+        + "[land]\nconverter = \"dereth-art newdereth-world\"\nland_format = 1\nrecipes = \"land/recipes.tsv\"\nconverter_args = [\"--vaults\", \"land/vaults.txt\"]\n";
+    std::fs::write(&path, &text).expect("world.toml");
+    let recipe = dereth_pack::land::Recipe::of_world(&path).expect("a recipe");
+    let inputs = super::digest::inputs_of(&path).expect("digests");
+    let open = || super::open(&path, None, &[]);
+    let keys_at = |layer: &str| Ok(super::cutover::keys_at(&path, layer)?.and_then(|(_, k)| k));
+    let release_with = |recipe: &dereth_pack::land::Recipe, out: &Path| {
+        super::release::release(
+            &open,
+            &keys_at,
+            &|_| Ok(None),
+            &super::release::ReleaseOf {
+                recipe: Some(recipe),
+                ..release_of(&inputs, "v0.1.0", None)
+            },
+            out,
+        )
+    };
+    let out = dir.0.join("out");
+    let m = release_with(&recipe, &out).expect("released");
+    let land = m.land.as_ref().expect("a land");
+    let file = std::fs::read(out.join(dereth_pack::land::RECIPE)).expect("the recipe file");
+    assert_eq!(
+        land.recipe,
+        Some(super::digest::RecipeAsset {
+            asset: dereth_pack::land::RECIPE.into(),
+            sha256: super::release::hex(&sha2::Sha256::digest(&file)),
+        })
+    );
+    let carried =
+        dereth_pack::land::Recipe::parse(std::str::from_utf8(&file).expect("text")).expect("reads");
+    assert_eq!(carried, recipe);
+    assert_eq!(
+        carried.release_digest().expect("a digest"),
+        Some(land.digest.clone())
+    );
+    assert!(std::fs::read_to_string(out.join("SHA256SUMS"))
+        .expect("sums")
+        .contains(dereth_pack::land::RECIPE));
+    // Read back as the next release reads its previous one.
+    let again = super::release::Manifest::parse(&m.to_json()).expect("parses");
+    assert_eq!(again.land, m.land);
+    // Another recipe than the land's: refused, nothing written.
+    let mut other = recipe.clone();
+    other
+        .files
+        .insert("land/vaults.txt".into(), "another vault\n".into());
+    let refused = dir.0.join("refused");
+    assert_eq!(
+        release_with(&other, &refused).map(|_| ()),
+        Err("the land's recipe is not the one its digest names".into())
+    );
+    assert!(!refused.join("manifest.json").exists());
 }
 
 /// A world of source format 2's land digest is of its land format and recipe alone

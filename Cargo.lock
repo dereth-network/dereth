@@ -2185,6 +2185,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-dat",
  "serde",
+ "serde_json",
  "toml",
  "toml_edit",
 ]

@@ -1023,6 +1023,11 @@ impl Backend {
         self.state.library_dir(&self.folders.data)
     }
 
+    /// The launcher's library folder, where the New Dereth data set and its recipe are kept.
+    pub fn library_folder(&self) -> PathBuf {
+        self.library_dir()
+    }
+
     /// Forget Play Again's entries for worlds the list read last no longer names. Only after a list
     /// was read whole: a failed fetch, or one that came back empty, forgets nothing.
     fn forget_unlisted(&mut self) {
@@ -3148,6 +3153,12 @@ impl Backend {
         world.is_file().then_some(world)
     }
 
+    /// The world file of New Dereth's land recipe, from its newest release, kept in the library
+    /// folder ([`crate::release_land`]): what the data set is built from and judged against.
+    pub fn newdereth_recipe(&self) -> Option<PathBuf> {
+        crate::release_land::world_file(&self.library_dir())
+    }
+
     /// The data set built on this computer, while its data files are still there.
     fn newdereth_built(&self) -> Option<&dereth_launch::newdereth::Built> {
         self.state.newdereth.as_ref().filter(|b| b.overlay.is_dir())
@@ -3204,10 +3215,10 @@ impl Backend {
             .zip(ac2.as_deref())
             .map(|(dats, ac2)| dereth_launch::newdereth::missing_inputs(&dats.path, ac2))
             .unwrap_or_default();
-        let world = self.newdereth_world();
+        let world = self.newdereth_recipe();
         let built = self.newdereth_built();
-        // Out of date when the world asks for a land the set is not, or this launcher's converter
-        // makes a later revision of the land the world asks for.
+        // Out of date when the newest release asks for a land the set is not, or this launcher's
+        // converter makes a later revision of the land it asks for.
         let tool_land = built
             .and(world.as_ref())
             .and_then(|_| self.newdereth_tool_land());
@@ -3223,10 +3234,9 @@ impl Backend {
             ac1: self.state.shared_set().is_some(),
             missing,
             world_from: world
-                .as_deref()
-                .and_then(Path::parent)
-                .and_then(crate::world_repos::fetched)
-                .map(|f| f.words()),
+                .as_ref()
+                .and_then(|_| crate::release_land::held(&self.library_dir()))
+                .map(|h| format!("{} {}", crate::world_repos::NEW_DERETH.name, h.release)),
             world: world.map(|w| w.display().to_string()),
             stale,
             built: built.map(|b| crate::newdereth::BuiltView {
@@ -3240,22 +3250,25 @@ impl Backend {
     }
 
     /// Build the New Dereth data set (a thread's work: it runs the art tool, showing how far it
-    /// has got) from the player's Asheron's Call files and Asheron's Call 2 files, for the New
-    /// Dereth world, fetched first by `fetch` (given Lyceum's folder for worlds, answering the
-    /// world's file) when it is not there yet. The set takes the place of the one there only once
-    /// it is whole, and `remember_land` is told it is that world's land. One at a time.
+    /// has got) from the player's Asheron's Call files and Asheron's Call 2 files, for the land
+    /// recipe of New Dereth's newest release, which `recipe` brings up to date in the library
+    /// folder it is given and answers the world file of ([`crate::release_land`]); the recipe kept
+    /// before stands in when the release can't be read. Lyceum's fetched world is never read. The
+    /// set takes the place of the one there only once it is whole, and `remember_land` is told it
+    /// is the land of Lyceum's New Dereth world when it is one that world is served on. One at a
+    /// time.
     ///
     /// # Errors
     /// A launcher that does not offer New Dereth ([`NEW_DERETH_HIDDEN`]), no tool, no files of
-    /// either game, no world, the build, or a set that will not take the old one's place.
+    /// either game, no recipe, the build, or a set that will not take the old one's place.
     pub fn build_newdereth(
         shared: &Shared,
         run: &crate::ac2_look::RunTool<'_>,
-        fetch: &dyn Fn(&Path) -> Result<PathBuf, String>,
+        recipe: &dyn Fn(&Path) -> Result<PathBuf, String>,
         remember_land: &dyn Fn(&Path, &Path),
     ) -> Result<String, String> {
         use dereth_launch::newdereth::{self as nd, Built};
-        let (tool, world, home, dats, ac2, library, of) = {
+        let (tool, lyceum_world, dats, ac2, library, of) = {
             let mut b = lock(shared);
             if !b.new_dereth {
                 return Err(NEW_DERETH_HIDDEN.into());
@@ -3286,11 +3299,7 @@ impl Backend {
             {
                 return Err(first);
             }
-            let world = b.newdereth_world();
-            let home = b.worlds_home.clone();
-            if world.is_none() && home.is_none() {
-                return Err("Lyceum has no folder for worlds on this computer.".into());
-            }
+            let lyceum_world = b.newdereth_world();
             let of = b
                 .state
                 .newdereth
@@ -3300,22 +3309,18 @@ impl Backend {
                 .or(Some(dereth_launch::newdereth::STEPS.len()));
             b.newdereth_failed = None;
             b.newdereth_progress = Some(crate::newdereth::Progress {
-                doing: if world.is_some() {
-                    "Starting".into()
-                } else {
-                    "Fetching the New Dereth world".into()
-                },
+                doing: "Reading New Dereth's newest release".into(),
                 steps: 0,
                 of,
             });
-            (tool, world, home, dats, ac2, b.library_dir(), of)
+            (tool, lyceum_world, dats, ac2, b.library_dir(), of)
         };
         let staging = library.join(nd::BUILDING);
         let set = library.join(nd::FOLDER);
         let made = (|| -> Result<Built, String> {
-            let world = match world {
-                Some(world) => world,
-                None => fetch(home.as_deref().ok_or("Missing folder for worlds")?)?,
+            let world = match recipe(&library) {
+                Ok(world) => world,
+                Err(e) => crate::release_land::world_file(&library).ok_or(e)?,
             };
             if staging.exists() {
                 std::fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -3340,6 +3345,9 @@ impl Backend {
                 .and_then(|t| nd::content_of_stats(&t))
                 .ok_or("The converter's stats.txt names no content.")?;
             let overlay = nd::placed(&wrote, &staging, &set).ok_or("Missing data set folder")?;
+            // Only what something reads goes into the set; the set it replaces goes whole, with
+            // anything an older build left in it.
+            nd::keep_only_used(&staging, &wrote)?;
             let built = Built {
                 land: nd::Land::of(&wrote),
                 overlay,
@@ -3352,7 +3360,9 @@ impl Backend {
             let record = serde_json::to_vec_pretty(&built).map_err(|e| e.to_string())?;
             std::fs::write(staging.join(nd::MARKER), record).map_err(|e| e.to_string())?;
             crate::newdereth::place(&staging, &set, &library.join(nd::REPLACED))?;
-            remember_land(&world, &built.overlay);
+            if let Some(w) = lyceum_world.as_deref().filter(|w| built.serves(w)) {
+                remember_land(w, &built.overlay);
+            }
             Ok(built)
         })();
         let mut b = lock(shared);
@@ -3372,6 +3382,26 @@ impl Backend {
         Ok(format!(
             "Built the New Dereth data set, generation {generation}."
         ))
+    }
+
+    /// [`Self::build_newdereth`] for the land recipe of the newest release `remote` holds
+    /// ([`crate::release_land::bring_up_to_date`]): what the Library's Build and a hosted New
+    /// Dereth world's land both build from. `remember_land` as there.
+    ///
+    /// # Errors
+    /// As [`Self::build_newdereth`].
+    pub fn build_newdereth_from_release(
+        shared: &Shared,
+        run: &crate::ac2_look::RunTool<'_>,
+        remote: &dyn crate::world_repos::Remote,
+        remember_land: &dyn Fn(&Path, &Path),
+    ) -> Result<String, String> {
+        Self::build_newdereth(
+            shared,
+            run,
+            &|library: &Path| crate::release_land::bring_up_to_date(remote, library),
+            remember_land,
+        )
     }
 
     /// Which plugins update without the player: `none`, `all` or `first_party`.
@@ -4556,17 +4586,34 @@ mod tests {
             Some(ac2.display().to_string().as_str())
         );
         assert!(view.ac2_ok && view.ac1 && view.tool);
+        // No release read and no recipe kept: nothing to build from.
         assert_eq!(
             Backend::build_newdereth(&shared, never, &no_fetch, &remember),
-            Err("Lyceum has no folder for worlds on this computer.".into())
+            Err("not fetched".into())
         );
-        // The world, fetched into Lyceum's folder by the build when it is not there yet.
+        // Lyceum's own New Dereth world, which pins another land: never what the set is built
+        // from or judged against.
         let home = dir.join("Lyceum");
         lock(&shared).set_worlds_home(Some(home.clone()));
-        let world = home.join("New Dereth").join("world.toml");
+        let lyceum_world = home.join("New Dereth").join("world.toml");
+        std::fs::create_dir_all(lyceum_world.parent().unwrap()).unwrap();
+        std::fs::write(
+            &lyceum_world,
+            "lineage = []\n[land]\ncontent_sha256 = \"ff99\"\n",
+        )
+        .unwrap();
+        // The land recipe of the newest release, kept in the library by the build.
+        let library = lock(&shared).library_dir();
+        let world = library.join(crate::release_land::FOLDER).join("world.toml");
         // The stand-in's cell file is "cell", which hashes to this.
         const CELL: &str = "39d02b42938b2b75d027ebeb25c9d1fd0b71b6e0453e217a2e85cedc7e4637b4";
         let pin_files = |content: &str, cell: &str| {
+            std::fs::create_dir_all(world.parent().unwrap()).unwrap();
+            std::fs::write(
+                world.with_file_name(crate::release_land::MARKER),
+                r#"{"release":"v0.1.0","digest":"d"}"#,
+            )
+            .unwrap();
             std::fs::write(
                 &world,
                 format!("lineage = []\n[land]\ncontent_sha256 = \"{content}\"\ncell_overlay_sha256 = \"{cell}\"\n"),
@@ -4575,8 +4622,7 @@ mod tests {
         };
         let pin = |content: &str| pin_files(content, CELL);
         let fetch = |at: &Path| -> Result<PathBuf, String> {
-            assert_eq!(at, home);
-            std::fs::create_dir_all(world.parent().unwrap()).unwrap();
+            assert_eq!(at, library);
             pin("aa11");
             Ok(world.clone())
         };
@@ -4617,7 +4663,6 @@ mod tests {
             Ok("Built the New Dereth data set, generation 4.".into())
         );
         let words = asked.lock().unwrap()[0].clone();
-        let library = lock(&shared).library_dir();
         let staging = library.join(dereth_launch::newdereth::BUILDING);
         let dats = lock(&shared).state.shared_set().unwrap().path.clone();
         assert_eq!(
@@ -4649,10 +4694,9 @@ mod tests {
         assert!(!staging.exists());
         // Marked as the launcher's set, so a hosted world plays it without being held to it.
         assert!(dereth_launch::newdereth::is_data_set(&overlay));
-        assert_eq!(
-            remembered.lock().unwrap().as_slice(),
-            [(world.clone(), overlay.clone())]
-        );
+        // Lyceum's world pins another land: not told this one is its land.
+        assert!(remembered.lock().unwrap().is_empty());
+        assert_eq!(lock(&shared).newdereth_land(&lyceum_world), None);
         let view = lock(&shared).snapshot().newdereth;
         assert_eq!(
             view.built,
@@ -4664,6 +4708,7 @@ mod tests {
         );
         assert!(!view.stale);
         assert!(view.progress.is_none());
+        assert_eq!(view.world_from.as_deref(), Some("New Dereth v0.1.0"));
         assert_eq!(lock(&shared).newdereth_land(&world), Some(overlay.clone()));
         // Kept in the launcher's state, read again at the next start.
         let saved = lock(&shared).state.newdereth.clone().unwrap();
@@ -4708,7 +4753,8 @@ mod tests {
         assert!(lock(&shared).snapshot().newdereth.progress.is_none());
         // The failure stays on the data set's row, after its notice has gone, until the next build.
         assert_eq!(lock(&shared).snapshot().newdereth.failed, refused.err());
-        // Rebuilt for the new land, measured against the last build's steps.
+        // Rebuilt for the new land (the release can't be read, so the recipe kept stands in),
+        // measured against the last build's steps.
         *content.lock().unwrap() = "bb22".into();
         seen.lock().unwrap().clear();
         assert!(Backend::build_newdereth(&shared, &run, &no_fetch, &remember).is_ok());
@@ -4721,6 +4767,227 @@ mod tests {
         // A different converter binary is no reason to build again: only the pins are.
         std::fs::write(&tool, b"a newer stand-in").unwrap();
         assert!(!lock(&shared).snapshot().newdereth.stale);
+    }
+
+    /// Every file under `dir`, folders walked into.
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// A launcher ready to build the New Dereth data set, with no Lyceum folder for worlds: its
+    /// art tool and both games' files.
+    fn ready_for_newdereth(name: &str) -> (Shared, Scratch) {
+        let (b, dir) = backend(name);
+        let shared: Shared = Arc::new(Mutex::new(b));
+        let tool = dir.join("client").join(format!(
+            "{}{}",
+            dereth_launch::newdereth::PROGRAM,
+            std::env::consts::EXE_SUFFIX
+        ));
+        std::fs::write(&tool, b"a stand-in").unwrap();
+        let ac2 = dir.join("ac2");
+        write_auberean_set(&ac2, dereth_launch::auberean::END_OF_RETAIL);
+        {
+            let mut b = lock(&shared);
+            let find = dereth_launch::auberean::read_folder(&ac2, &b.state);
+            library::add_find(&mut b.state, find);
+            assert!(b.worlds_home.is_none());
+        }
+        (shared, dir)
+    }
+
+    /// A stand-in converter: it builds land 1001 of format 1 from the recipe of the world file it
+    /// is given, saying so as the converter does.
+    fn land_converter(
+        _: &Path,
+        args: &[std::ffi::OsString],
+        line: &mut dyn FnMut(&str),
+    ) -> Result<(), String> {
+        let after =
+            |flag: &str| PathBuf::from(&args[args.iter().position(|a| a == flag).unwrap() + 1]);
+        let asked = dereth_pack::land::read(&after("--world"))?.ok_or("no land")?;
+        let out = after("--out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("overlay_cell.dat"), b"cell").unwrap();
+        std::fs::write(out.join("overlay_portal.dat"), b"portal").unwrap();
+        let built = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: 1,
+            recipe: asked.recipe_hex(),
+            recipe_generation: 1,
+            land: 1001,
+            world: "newdereth land 1001".into(),
+            content: "c0".into(),
+        };
+        std::fs::write(out.join(dereth_pack::land::BUILT), built.text()).unwrap();
+        // What the set keeps besides, and what it doesn't: a report in the overlay folder, and a
+        // report and a work folder beside it.
+        for kept in ["places.tsv", "world.toml", "vista.toml"] {
+            std::fs::write(out.join(kept), b"kept").unwrap();
+        }
+        std::fs::write(out.join("creatures.tsv"), b"a report").unwrap();
+        std::fs::write(out.parent().unwrap().join("README.txt"), b"a report").unwrap();
+        std::fs::create_dir_all(out.parent().unwrap().join("work").join("ledge-walks")).unwrap();
+        std::fs::write(
+            out.parent().unwrap().join("stats.txt"),
+            "overlay content c0 is land 1001 (land format 1, revision 1)\n",
+        )
+        .unwrap();
+        line("converter 0123456789abcdef");
+        line("step land");
+        line(&format!("built {} 1001", out.display()));
+        Ok(())
+    }
+
+    /// A player with no Lyceum folder builds the New Dereth data set from the land recipe of the
+    /// newest release alone; a newer release whose land is another says Rebuild, and rebuilding
+    /// brings the set to it.
+    #[test]
+    fn a_player_with_no_lyceum_folder_builds_new_dereths_land_from_its_newest_release() {
+        use crate::release_land::tests::{digest, folder_remote, recipe, release};
+        let (shared, dir) = ready_for_newdereth("newdereth-player");
+        let releases = dir.join("releases");
+        let first = recipe("a vault\n");
+        release(&releases, "v0.1.0", &digest(&first), Some(&first));
+        let remote = folder_remote(&releases);
+        let view = lock(&shared).snapshot().newdereth;
+        assert!(
+            view.built.is_none() && view.world.is_none(),
+            "not built: Build"
+        );
+        assert_eq!(
+            Backend::build_newdereth_from_release(&shared, &land_converter, &remote, &|_, _| {}),
+            Ok("Built the New Dereth data set, generation 1001.".into())
+        );
+        let view = lock(&shared).snapshot().newdereth;
+        assert!(
+            view.built.is_some() && !view.stale,
+            "current: nothing to do"
+        );
+        assert_eq!(view.world_from.as_deref(), Some("New Dereth v0.1.0"));
+        // The set holds only what something reads, and the launcher's marker.
+        let set = lock(&shared)
+            .library_dir()
+            .join(dereth_launch::newdereth::FOLDER);
+        let held = |set: &Path| {
+            let mut files: Vec<String> = walk(set)
+                .into_iter()
+                .map(|p| {
+                    p.strip_prefix(set)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let exactly = [
+            "newdereth.json",
+            "overlay/land.toml",
+            "overlay/overlay_cell.dat",
+            "overlay/overlay_portal.dat",
+            "overlay/places.tsv",
+            "overlay/vista.toml",
+            "overlay/world.toml",
+        ];
+        assert_eq!(held(&set), exactly);
+        // The content the build said, kept in the marker now that stats.txt is gone.
+        let marker: dereth_launch::newdereth::Built = serde_json::from_slice(
+            &std::fs::read(set.join(dereth_launch::newdereth::MARKER)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!((marker.content.as_str(), marker.generation), ("c0", 1001));
+        // A leftover an older build left in the set.
+        std::fs::write(set.join("overlay").join("generations.tsv"), b"left over").unwrap();
+        // A newer release, read as the launcher reads it at start: another land, so Rebuild.
+        let second = recipe("two vaults\n");
+        release(&releases, "v0.1.1", &digest(&second), Some(&second));
+        let library = lock(&shared).library_dir();
+        crate::release_land::bring_up_to_date(&remote, &library).unwrap();
+        assert!(
+            lock(&shared).snapshot().newdereth.stale,
+            "the release's land differs: Rebuild"
+        );
+        Backend::build_newdereth_from_release(&shared, &land_converter, &remote, &|_, _| {})
+            .unwrap();
+        assert!(!lock(&shared).snapshot().newdereth.stale);
+        assert_eq!(
+            held(&set),
+            exactly,
+            "the leftover is gone with the set it was in"
+        );
+        let built = lock(&shared).state.newdereth.clone().unwrap();
+        let want = second.land().unwrap().unwrap().recipe_hex();
+        assert_eq!(built.land.map(|l| l.recipe), Some(want));
+    }
+
+    /// A host with no Lyceum folder, whose New Dereth world's release changed its land, builds the
+    /// land from that release's recipe as the update goes in, and the world serves it.
+    #[test]
+    fn a_host_with_no_lyceum_folder_builds_its_worlds_land_from_the_release_and_serves_it() {
+        use crate::release_land::tests::{digest, folder_remote, recipe, release};
+        let (shared, dir) = ready_for_newdereth("newdereth-host");
+        let releases = dir.join("releases");
+        let first = recipe("a vault\n");
+        release(&releases, "v0.1.0", &digest(&first), Some(&first));
+        let remote = folder_remote(&releases);
+        Backend::build_newdereth_from_release(&shared, &land_converter, &remote, &|_, _| {})
+            .unwrap();
+        let overlay = lock(&shared).newdereth_overlay().unwrap();
+        // A hosted New Dereth world on the data set, offered v0.1.1, whose land is another.
+        let world = dir.join("hosted");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(
+            world.join("empyrean.toml"),
+            format!(
+                "[server]\nworld_pack_path = \"world.pack.newdereth\"\n[dat_overlay]\npath = \"{}\"\n[era]\nprofile = \"newdereth\"\n",
+                overlay.display().to_string().replace('\\', "/")
+            ),
+        )
+        .unwrap();
+        let second = recipe("two vaults\n");
+        release(&releases, "v0.1.1", &digest(&second), Some(&second));
+        let to = dereth_world_release::Served {
+            world: "empyrean-world-newdereth".into(),
+            release: "v0.1.1".into(),
+            land: Some(digest(&second)),
+            ..Default::default()
+        };
+        crate::host_runtime::write_json(
+            &world.join(crate::host_world::RECORD),
+            &crate::host_world::Record {
+                pending: Some(crate::host_world::Offer {
+                    to,
+                    build: false,
+                    land_only: true,
+                    land: Some(digest(&second)),
+                    notes: String::new(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let build = move || {
+            Backend::build_newdereth_from_release(&shared, &land_converter, &remote, &|_, _| {})
+                .map(|_| ())
+        };
+        crate::host_world::apply_pending_with(&world, Some(&build)).unwrap();
+        let served = crate::host_world::record(&world).served.unwrap();
+        assert_eq!(served.release, "v0.1.1");
+        let played = dereth_pack::land::BuiltLand::read(&overlay)
+            .unwrap()
+            .unwrap();
+        assert_eq!(played.release_digest(), digest(&second));
     }
 
     #[test]

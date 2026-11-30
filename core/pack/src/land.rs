@@ -87,6 +87,22 @@ pub fn read(world: &Path) -> Result<Option<WorldLand>, String> {
 /// # Errors
 /// As [`read`].
 pub fn of_text(text: &str, folder: &Path) -> Result<Option<WorldLand>, String> {
+    of_text_reading(text, folder, &|name| {
+        let path = folder.join(name);
+        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+    })
+}
+
+/// The land a `world.toml` reading `text` asks for, in the repository folder `folder`, each file
+/// its arguments name read by `read` (by its name there).
+///
+/// # Errors
+/// As [`read`].
+fn of_text_reading(
+    text: &str,
+    folder: &Path,
+    read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<Option<WorldLand>, String> {
     let doc: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let Some(land) = doc.get("land").and_then(toml::Value::as_table) else {
         return Ok(None);
@@ -139,10 +155,7 @@ pub fn of_text(text: &str, folder: &Path) -> Result<Option<WorldLand>, String> {
     // Only a world that names its land by recipe has one: before format 2 the files its arguments
     // name are read by the converter alone.
     let recipe = if by_format {
-        recipe_digest(&converter_args, &|name| {
-            let path = folder.join(name);
-            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
-        })?
+        recipe_digest(&converter_args, read)?
     } else {
         [0; 32]
     };
@@ -154,6 +167,166 @@ pub fn of_text(text: &str, folder: &Path) -> Result<Option<WorldLand>, String> {
         recipe,
         recipes,
     }))
+}
+
+/// The file a world's release carries its land's recipe in ([`Recipe`]), so a land is built from
+/// the release alone, without the world's repository.
+pub const RECIPE: &str = "land-recipe.json";
+
+/// The world file's name in a repository and in a [`Recipe`].
+pub const WORLD_FILE: &str = "world.toml";
+
+/// A land's recipe on its own: the world file, every file its converter's arguments name and its
+/// ledger, by each one's path in the repository (`/`-separated), as text. Written into a folder
+/// ([`Recipe::write_into`]), it is a world the converter builds the land from as it builds it from
+/// the repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Recipe {
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+/// Whether `name` is a file's path inside a repository: relative, `/`-separated, with no part
+/// that leaves it.
+fn inside(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('\\')
+        && !name.starts_with('/')
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'))
+}
+
+impl Recipe {
+    /// The recipe of the world whose world file is `world`, read from its folder: the world file,
+    /// each file a [`FILE_OPTIONS`] option of `[land] converter_args` names, and the ledger
+    /// (`[land] recipes`, or `ledger` before format 2) when there is one.
+    ///
+    /// # Errors
+    /// A world file with no `[land]`, a file that doesn't read or isn't text, or a name that
+    /// leaves the repository.
+    pub fn of_world(world: &Path) -> Result<Self, String> {
+        let folder = world.parent().unwrap_or(Path::new("."));
+        let text =
+            std::fs::read_to_string(world).map_err(|e| format!("{}: {e}", world.display()))?;
+        let doc: toml::Table =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", world.display()))?;
+        let land = doc
+            .get("land")
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| format!("{}: no [land]", world.display()))?;
+        let mut files = std::collections::BTreeMap::from([(WORLD_FILE.to_owned(), text.clone())]);
+        let mut take = |name: &str, needed: bool| -> Result<(), String> {
+            if !inside(name) {
+                return Err(format!(
+                    "{}: [land] names {name}, outside the repository",
+                    world.display()
+                ));
+            }
+            let path = folder.join(name);
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8(bytes)
+                        .map_err(|_| format!("{}: not text", path.display()))?;
+                    files.insert(name.to_owned(), text);
+                    Ok(())
+                }
+                Err(e) if !needed && e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            }
+        };
+        for key in ["recipes", "ledger"] {
+            if let Some(name) = land.get(key).and_then(toml::Value::as_str) {
+                take(name, false)?;
+            }
+        }
+        let words: Vec<&str> = land
+            .get("converter_args")
+            .and_then(toml::Value::as_array)
+            .map(|a| a.iter().filter_map(toml::Value::as_str).collect())
+            .unwrap_or_default();
+        let mut words = words.into_iter();
+        while let Some(w) = words.next() {
+            if FILE_OPTIONS.contains(&w) {
+                if let Some(name) = words.next() {
+                    take(name, true)?;
+                }
+            }
+        }
+        Ok(Self { files })
+    }
+
+    /// The recipe its [`RECIPE`] file's text says.
+    ///
+    /// # Errors
+    /// Text that isn't a recipe, one with no world file, or a name that leaves the repository.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let recipe: Self = serde_json::from_str(text)
+            .map_err(|e| format!("{RECIPE} is not a land recipe: {e}"))?;
+        if !recipe.files.contains_key(WORLD_FILE) {
+            return Err(format!("{RECIPE} holds no {WORLD_FILE}"));
+        }
+        if let Some(name) = recipe.files.keys().find(|n| !inside(n)) {
+            return Err(format!("{RECIPE} names {name}, outside the repository"));
+        }
+        Ok(recipe)
+    }
+
+    /// The text of its [`RECIPE`] file: the same recipe always the same bytes.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut text = serde_json::to_string_pretty(self).unwrap_or_default();
+        text.push('\n');
+        text
+    }
+
+    /// The land its world file asks for, its files read from the recipe itself.
+    ///
+    /// # Errors
+    /// A world file whose `[land]` doesn't read, or a file its arguments name that the recipe
+    /// lacks.
+    pub fn land(&self) -> Result<Option<WorldLand>, String> {
+        let world = self
+            .files
+            .get(WORLD_FILE)
+            .ok_or("the recipe holds no world file")?;
+        of_text_reading(world, Path::new(""), &|name| {
+            self.files
+                .get(name)
+                .map(|t| t.as_bytes().to_vec())
+                .ok_or_else(|| format!("the recipe holds no {name}"))
+        })
+    }
+
+    /// The digest a release names its land by ([`land_digest`]), for a world that names its land
+    /// by format and recipe; `None` for one that doesn't.
+    ///
+    /// # Errors
+    /// As [`Self::land`].
+    pub fn release_digest(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .land()?
+            .filter(WorldLand::by_format)
+            .map(|w| land_digest(w.land_format.unwrap_or_default(), &w.recipe_hex())))
+    }
+
+    /// Write its files into the folder `dir`, each at its path there: a world the converter builds
+    /// the land from. Answers the world file.
+    ///
+    /// # Errors
+    /// A name that leaves the folder, or a file that won't be written.
+    pub fn write_into(&self, dir: &Path) -> Result<PathBuf, String> {
+        for (name, text) in &self.files {
+            if !inside(name) {
+                return Err(format!("the recipe names {name}, outside its folder"));
+            }
+            let to = dir.join(name);
+            if let Some(d) = to.parent() {
+                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            }
+            std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        Ok(dir.join(WORLD_FILE))
+    }
 }
 
 /// The digest of a land's recipe: the converter's arguments `words`, in order, with the bytes of
@@ -417,6 +590,92 @@ mod tests {
         let land = land.unwrap();
         assert!(!land.by_format());
         assert_eq!((land.land_format, land.recipes), (None, None));
+    }
+
+    const RECIPE_WORLD: &str = "format_version = 2\nkey = \"w\"\n[land]\nland_format = 1\n\
+        recipes = \"land/recipes.tsv\"\n\
+        converter_args = [\"--table\", \"fitted\", \"--vaults\", \"land/vaults.txt\", \"--start\", \"land/start.toml\"]\n";
+
+    /// A world's recipe holds the world file, every file its arguments name and its ledger, and
+    /// nothing else of the repository; written into another folder it asks for the same land.
+    #[test]
+    fn a_recipe_carries_the_world_file_and_the_files_its_land_is_built_from_alone() {
+        let dir = tempdir::Dir::new();
+        std::fs::create_dir_all(dir.0.join("land")).unwrap();
+        for (name, body) in [
+            ("land/vaults.txt", "a vault\n"),
+            ("land/start.toml", "east = 1.0\n"),
+            ("land/recipes.tsv", "1\tabc\n"),
+            ("rows.txt", "not the land's"),
+        ] {
+            std::fs::write(dir.0.join(name), body).unwrap();
+        }
+        std::fs::write(dir.0.join("world.toml"), RECIPE_WORLD).unwrap();
+        let recipe = Recipe::of_world(&dir.0.join("world.toml")).unwrap();
+        assert_eq!(
+            recipe.files.keys().collect::<Vec<_>>(),
+            [
+                "land/recipes.tsv",
+                "land/start.toml",
+                "land/vaults.txt",
+                "world.toml"
+            ]
+        );
+        let asked = read(&dir.0.join("world.toml")).unwrap().unwrap();
+        let held = recipe.land().unwrap().unwrap();
+        assert_eq!(
+            (held.recipe, held.land_format, held.recipes),
+            (
+                asked.recipe,
+                Some(1),
+                Some(PathBuf::from("land/recipes.tsv"))
+            )
+        );
+        assert_eq!(
+            recipe.release_digest().unwrap(),
+            Some(land_digest(1, &asked.recipe_hex()))
+        );
+        // Through its file and into a folder of its own: the same recipe, the same land.
+        let again = Recipe::parse(&recipe.text()).unwrap();
+        assert_eq!(again, recipe);
+        let other = tempdir::Dir::new();
+        let world = again.write_into(&other.0).unwrap();
+        assert_eq!(read(&world).unwrap().unwrap().recipe, asked.recipe);
+        assert!(!other.0.join("rows.txt").exists());
+        // A file of the land's changed: another digest.
+        std::fs::write(dir.0.join("land/vaults.txt"), "another vault\n").unwrap();
+        let changed = Recipe::of_world(&dir.0.join("world.toml")).unwrap();
+        assert_ne!(
+            changed.release_digest().unwrap(),
+            recipe.release_digest().unwrap()
+        );
+    }
+
+    /// A recipe naming a file outside its folder is refused, read or written, and so is one with
+    /// no world file or a land file it lacks.
+    #[test]
+    fn a_recipe_never_names_a_file_outside_its_folder() {
+        for name in ["../x", "/x", "a/../../x", "a\\x", "c:x", ""] {
+            let text = serde_json::json!({ "files": { "world.toml": "", name: "x" } }).to_string();
+            assert!(Recipe::parse(&text).is_err(), "{name}");
+            let recipe = Recipe {
+                files: [(name.to_owned(), "x".to_owned())].into(),
+            };
+            let dir = tempdir::Dir::new();
+            assert!(recipe.write_into(&dir.0.join("in")).is_err(), "{name}");
+        }
+        assert!(Recipe::parse(r#"{"files":{"land/a.txt":"x"}}"#).is_err());
+        let lacking = Recipe {
+            files: [(WORLD_FILE.to_owned(), RECIPE_WORLD.to_owned())].into(),
+        };
+        assert!(lacking.release_digest().is_err());
+        let dir = tempdir::Dir::new();
+        std::fs::write(
+            dir.0.join("world.toml"),
+            "[land]\nconverter_args = [\"--vaults\", \"../vaults.txt\"]\n",
+        )
+        .unwrap();
+        assert!(Recipe::of_world(&dir.0.join("world.toml")).is_err());
     }
 
     #[test]

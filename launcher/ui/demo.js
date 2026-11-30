@@ -499,7 +499,7 @@
     const set = (state.auberean?.dat_sets ?? []).find((d) => d.origin.kind === "shared");
     return {
       tool: true, ac2: set?.path ?? null, ac2_ok: !!set, ac1: state.dat_sets.some((d) => d.kind === "modern"), missing: [],
-      world: "C:\\Users\\you\\Documents\\Lyceum\\New Dereth\\world.toml", world_from: "New Dereth v0.1.0", built: newDerethBuilt, stale: false, progress: null,
+      world: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth-release\\world.toml", world_from: "New Dereth v0.1.0", built: newDerethBuilt, stale: false, progress: null,
       failed: newDerethFailed,
     };
   };
@@ -763,14 +763,14 @@
     }),
     get_dats: ({ id }) => { getDats(id); },
     build_newdereth: () => {
-      // `#library=newdereth-refused`: the world on this computer pins another land.
+      // `#library=newdereth-refused`: the newest release needs a newer land than this launcher builds.
       if (window.demoNewDerethRefused) {
-        newDerethFailed = "The New Dereth world on this computer is at land generation 6, made with a different converter (dereth 47ced4bf5) than this launcher's. Update the New Dereth world to a newer land generation, or build with the converter the world names. Everything it said is in C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\newdereth-build.log.";
+        newDerethFailed = "New Dereth's newest release needs a newer land (format 2) than this launcher builds (format 1). Update Dereth. Everything it said is in C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\newdereth-build.log.";
         throw newDerethFailed;
       }
       newDerethFailed = null;
-      newDerethBuilt = { generation: 4, converter: "0123456789abcdef", overlay: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth\\overlay" };
-      return "Built the New Dereth data set, generation 4.";
+      newDerethBuilt = { generation: 1002, converter: "0123456789abcdef", overlay: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth\\overlay" };
+      return "Built the New Dereth data set, generation 1002.";
     },
     cancel_get_dats: () => { if (download) download.stage = "cancelled"; },
     cancel_job: () => { job = null; },

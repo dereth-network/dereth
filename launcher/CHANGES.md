@@ -9,6 +9,8 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- New Dereth's data set builds from its newest release; Lyceum isn't needed.
+- The Library's New Dereth data set keeps only the files it uses.
 
 ## 0.5.12 (2026-11-29)
 - New Dereth is now offered.

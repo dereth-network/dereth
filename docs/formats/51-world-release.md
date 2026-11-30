@@ -2,7 +2,8 @@
 
 **Not a retail format.** A world repository (rows and recipes kept as layers: a base, then one
 patch per month, listed in its `world.toml`) is released as a set of files: the packs of its
-written layers, their world SQL, `manifest.json` and `SHA256SUMS`. This page is what a host, a
+written layers, their world SQL, the land's recipe when its land is built by a converter,
+`manifest.json` and `SHA256SUMS`. This page is what a host, a
 launcher or a test reads from a release, and how the release's numbers move.
 
 **Writer:** `empyrean-import world release` (and `world plan`, which says what the next release
@@ -17,6 +18,7 @@ host), which the launcher follows releases with (its `host_world`).
 |---|---|
 | `<layer>.pack` | The world at a written layer, as the server loads it. A release packs only worlds no earlier release packed: a later manifest names the earlier release's pack. |
 | `<layer>.world.sql`, `<layer>.empyrean.sql` | The same world as ACE's world SQL and Empyrean's own tables, loaded in that order into an empty database. |
+| `land-recipe.json` | For a world of source format 2 whose land is built by a converter: its land's recipe on its own, so the land is built from the release without the world's repository (below). |
 | `manifest.json` | Every layer of the world, in order, and where its world is. |
 | `SHA256SUMS` | Every other file's SHA-256, as `sha256sum` writes it. |
 
@@ -36,7 +38,7 @@ A JSON object, two spaces deep, its keys in order. Fields marked *added* were ad
 | `previous` | string or null | *Added.* The tag of the release before, which this one was built after. |
 | `format_version` | number | *Added.* The world's `format_version`. |
 | `builder` | string or null | *Added.* The commit of the program that built the release. |
-| `land` | object or null | *Added.* For a world whose land is built by a converter (its `[land]` names one): `digest`, the land recipe's digest (section 3); `content_sha256` and `generation`, what `[land]` says the recipe builds (each null when it doesn't say). |
+| `land` | object or null | *Added.* For a world whose land is built by a converter (its `[land]` names one): `digest`, the land recipe's digest (section 3); `content_sha256` and `generation`, what `[land]` says the recipe builds (each null when it doesn't say); and `recipe`, for a world of source format 2, `{ "asset": "land-recipe.json", "sha256" }`, the release's file holding the recipe and its SHA-256 (*added*; absent in a release made before releases carried it). |
 | `layers` | array | Every layer, the base first. |
 
 Each layer:
@@ -118,6 +120,14 @@ So the land a release names moves with the land format or the recipe (the conver
 the files they name), never with what `[land.authored]` records of the land it was written on; and a
 host tells from a built land's `land.toml` (its format and recipe) whether it serves that land.
 `content_sha256` and `generation` are `[land.authored]`'s `content_sha256` and `land`.
+
+**The land's recipe file**, `land-recipe.json`, is a JSON object whose `files` maps each file's path
+in the repository (`/`-separated, relative, never leaving it) to its text: `world.toml`, each file a
+file option of `[land] converter_args` names, and the recipe ledger (`[land] recipes`). Written into
+a folder of its own, it is a world the converter builds the land from as it builds it from the
+repository, and the digest worked out from it as above is the manifest's land `digest`, which a
+reader checks before it builds. A release made before releases carried it gives the same files from
+its tag's archive.
 
 **Canonical JSON** has no spaces. A table's keys are in order of their UTF-8 bytes. A string
 escapes `"` and `\` with a backslash, the backspace, form feed, line feed, carriage return and tab

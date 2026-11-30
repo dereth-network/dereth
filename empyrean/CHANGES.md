@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- A world release carries its land's recipe, so hosts build the land without the repository.
 
 ## 0.3.20 (2026-11-29)
 - New Dereth servers take any land of the world's format, not one exact build.

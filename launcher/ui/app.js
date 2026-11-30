@@ -2404,7 +2404,14 @@ function newDereth() {
   const p = n.progress;
   const said = p ? `${esc(p.doing)}…`
     : n.stale ? "New Dereth's land has changed since this was built."
-    : n.built ? `Built, generation ${n.built.generation}.` : "Not built yet.";
+    : n.built ? "" : "Not built yet.";
+  // A built set goes by its land's number; the release its recipe is from, on hovering.
+  const setTitle = n.built ? `New Dereth ${n.built.generation}` : "New Dereth data set";
+  const from = n.built && n.world_from ? ` title="${esc(`From ${n.world_from}`)}"` : "";
+  // AC2's files by the name the Auberean Library gives them, the game said: the rows above are
+  // Asheron's Call's own sets.
+  const ac2Set = librarySets("auberean").find((s) => s.path === n.ac2);
+  const ac2Name = ac2Set ? `Asheron's Call 2 ${setName(ac2Set)}` : "Asheron's Call 2 data files";
   const why = !n.tool ? "This Dereth has no art tool." : !n.ac1 ? "Add your Asheron's Call data files first." : "";
   // Each file the land needs that either game's files lack, with where it comes from.
   const missing = (n.missing ?? []).map((m) => `<div class="sub warn">${esc(m)}</div>`).join("");
@@ -2412,12 +2419,10 @@ function newDereth() {
   const button = label ? `<button class="btn" data-act="newdereth-build" ${p || why || missing || !n.ac2_ok ? "disabled" : ""}>${label}</button>` : "";
   const bar = p ? `<div class="get-bar">${stepBar(p)}</div>` : "";
   return `${caption}<div class="list">
-      <div class="row static"><div class="grow"><div class="name">Asheron's Call 2 data files</div>
+      <div class="row static"><div class="grow"><div class="name">${esc(ac2Name)}</div>
         <div class="sub muted small path" title="${esc(n.ac2)}">${esc(n.ac2)}</div>${n.ac2_ok ? "" : `<div class="sub bad">These files do not check.</div>`}</div></div>
-      <div class="row static"><div class="grow"><div class="name">New Dereth data set <span class="muted small">${said}</span></div>
-        ${n.built ? `<div class="sub muted small path" title="${esc(n.built.overlay)}">${esc(n.built.overlay)}</div>` : ""}
-        ${n.built?.converter ? `<div class="sub muted small">Converter ${esc(n.built.converter)}</div>` : ""}
-        ${n.world_from ? `<div class="sub muted small">World: ${esc(n.world_from)}</div>` : ""}${bar}
+      <div class="row static"><div class="grow"><div class="name"${from}>${setTitle}${said ? ` <span class="muted small">${said}</span>` : ""}</div>
+        ${n.built ? `<div class="sub muted small path" title="${esc(n.built.overlay)}">${esc(n.built.overlay)}</div>` : ""}${bar}
         ${why ? `<div class="sub warn">${why}</div>` : missing}
         ${n.failed && !p ? `<div class="sub bad small said">The last build failed: ${esc(n.failed)}</div>` : ""}</div>
         <div class="btns">${button}</div></div></div>${setBelow("auberean")}`;

@@ -39,6 +39,7 @@ mod places;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod registration;
 mod relayed;
+mod release_land;
 mod services;
 mod share;
 mod shortcut;
@@ -322,15 +323,10 @@ async fn build_ac2_look(b: State<'_, Shared>) -> Cmd<String> {
 }
 
 /// Build the New Dereth data set from the player's own Asheron's Call and Asheron's Call 2
-/// files, fetching the New Dereth world for Lyceum first when it is not there yet. Refused while a
-/// hosted world playing the set runs: it has its files open, and takes the new set when it next
-/// starts.
+/// files, for the land recipe of New Dereth's newest release. Refused while a hosted world playing
+/// the set runs: it has its files open, and takes the new set when it next starts.
 #[tauri::command]
-async fn build_newdereth(
-    b: State<'_, Shared>,
-    c: State<'_, components::Shared>,
-    h: State<'_, hosts::Shared>,
-) -> Cmd<String> {
+async fn build_newdereth(b: State<'_, Shared>, h: State<'_, hosts::Shared>) -> Cmd<String> {
     if let Some(running) = hosts::views(&h)
         .iter()
         .find(|v| v.plays.data_set && host_runtime::active(&v.folder))
@@ -341,27 +337,17 @@ async fn build_newdereth(
         ));
     }
     let shared = b.inner().clone();
-    let lyceum = c.inner().clone();
     // Everything the build says, kept for after its notice has gone.
     let log = backend::lock(&shared)
         .folders()
         .data
         .join(dereth_launch::newdereth::BUILD_LOG);
     tauri::async_runtime::spawn_blocking(move || {
-        let fetch = |home: &Path| {
-            let offered = world_repos::NEW_DERETH;
-            let remote = world_repos::GitHub {
-                owner: offered.owner,
-                repo: offered.repo,
-            };
-            let world = world_repos::fetch(&remote, &offered, home)?;
-            components::list_fetched(&lyceum, &world);
-            Ok(world)
-        };
-        Backend::build_newdereth(
+        let remote = release_land::remote();
+        Backend::build_newdereth_from_release(
             &shared,
             &|program, args, line| newdereth::run_tool(program, args, line, &log),
-            &fetch,
+            remote.as_ref(),
             &components::remember_repository_land,
         )
     })
@@ -1115,37 +1101,31 @@ fn main() {
             ));
             Backend::load_list(&shared);
             // A hosted world whose release changed its land builds the New Dereth data set again
-            // before it goes in: the Library's world brought up to date, then built.
+            // before it goes in, from the newest release's land recipe.
             let building = shared.clone();
-            let lyceum = app.state::<components::Shared>().inner().clone();
             host_world::set_land_builder(Box::new(move || {
                 let log = backend::lock(&building)
                     .folders()
                     .data
                     .join(dereth_launch::newdereth::BUILD_LOG);
-                let offered = world_repos::NEW_DERETH;
-                let remote = world_repos::GitHub {
-                    owner: offered.owner,
-                    repo: offered.repo,
-                };
-                if let Some(world) = backend::lock(&building).newdereth_world() {
-                    if let Some(dir) = world.parent() {
-                        world_repos::update(&remote, dir)?;
-                    }
-                }
-                let fetch = |home: &Path| {
-                    let world = world_repos::fetch(&remote, &offered, home)?;
-                    components::list_fetched(&lyceum, &world);
-                    Ok(world)
-                };
-                Backend::build_newdereth(
+                let remote = release_land::remote();
+                Backend::build_newdereth_from_release(
                     &building,
                     &|program, args, line| newdereth::run_tool(program, args, line, &log),
-                    &fetch,
+                    remote.as_ref(),
                     &components::remember_repository_land,
                 )
                 .map(|_| ())
             }));
+            // New Dereth's newest release's land recipe, read at start, so the Library says when
+            // the data set is to be built again.
+            if new_dereth {
+                let library = backend::lock(&shared).library_folder();
+                std::thread::spawn(move || {
+                    let _ =
+                        release_land::bring_up_to_date(release_land::remote().as_ref(), &library);
+                });
+            }
             // Every plugin source's list is read at start, and the updates the setting allows are
             // applied.
             let checking = shared.clone();

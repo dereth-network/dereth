@@ -45,9 +45,11 @@
 //! release its digest or its pack last changed in; a pack's `min_empyrean` is the version of the
 //! Empyrean whose import tool made it ([`EMPYREAN`]), the oldest a host may serve it on, and a
 //! host on an older one waits for its server's update. `land`, for a world whose land is built by a
-//! converter, is `{ "digest", "content_sha256", "generation" }`: the digest of its recipe (the
-//! converter's pins and the files they name) and what the recipe builds. `SHA256SUMS` lists every
-//! file written.
+//! converter, is `{ "digest", "content_sha256", "generation", "recipe" }`: the digest of its recipe
+//! (the converter's pins and the files they name), what the recipe builds, and, for a world that
+//! names its land by format and recipe, the release's own copy of the recipe
+//! (`{ "asset": "land-recipe.json", "sha256" }`, `dereth_pack::land::Recipe`), from which a land
+//! is built without the world's repository. `SHA256SUMS` lists every file written.
 //!
 //! **The version** moves by one rule, from the release before (`--previous`; none: `0.1.0`):
 //! the world's `format_version` grew, the major number; a layer added, taken away, renamed, moved
@@ -189,6 +191,7 @@ impl Manifest {
                 "digest": l.digest,
                 "content_sha256": l.content_sha256,
                 "generation": l.generation,
+                "recipe": l.recipe.as_ref().map(|r| json!({ "asset": r.asset, "sha256": r.sha256 })),
             })),
             "layers": layers,
         });
@@ -249,6 +252,13 @@ impl Manifest {
                 digest: s(&v["land"], "digest")?,
                 content_sha256: opt(&v["land"], "content_sha256"),
                 generation: v["land"]["generation"].as_u64(),
+                recipe: match &v["land"]["recipe"] {
+                    Value::Object(_) => Some(super::digest::RecipeAsset {
+                        asset: s(&v["land"]["recipe"], "asset")?,
+                        sha256: s(&v["land"]["recipe"], "sha256")?.to_ascii_lowercase(),
+                    }),
+                    _ => None,
+                },
             }),
             _ => None,
         };
@@ -531,6 +541,9 @@ pub struct ReleaseOf<'a> {
     pub builder: Option<&'a str>,
     pub inputs: &'a Inputs,
     pub previous: Option<&'a Manifest>,
+    /// The land's recipe, which the release carries as a file of its own for a world that names
+    /// its land by format and recipe.
+    pub recipe: Option<&'a dereth_pack::land::Recipe>,
 }
 
 /// A world's release: every layer folded and checked once, the packs of the written layers whose
@@ -716,6 +729,19 @@ pub fn release(
     let faults = version_faults(previous, &manifest);
     if !faults.is_empty() {
         return Err(format!("nothing released:\n{}", faults.join("\n")));
+    }
+    let mut manifest = manifest;
+    if let (Some(land), Some(recipe)) = (manifest.land.as_mut(), of.recipe) {
+        // Only the recipe the land's digest names: a host checks it against that digest.
+        if recipe.release_digest()?.as_deref() != Some(land.digest.as_str()) {
+            return Err("the land's recipe is not the one its digest names".into());
+        }
+        let text = recipe.text();
+        write(out, dereth_pack::land::RECIPE, text.as_bytes())?;
+        land.recipe = Some(super::digest::RecipeAsset {
+            asset: dereth_pack::land::RECIPE.to_owned(),
+            sha256: hex(&Sha256::digest(text.as_bytes())),
+        });
     }
     write(out, "manifest.json", manifest.to_json().as_bytes())?;
     write_sums(out)?;
@@ -965,6 +991,13 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     } else {
         version
     };
+    // A world that names its land by format and recipe carries its recipe in each release.
+    let recipe = match &inputs.land {
+        Some(_) if inputs.format_version >= u64::from(dereth_pack::land::LAND_BY_FORMAT) => {
+            Some(dereth_pack::land::Recipe::of_world(&world)?)
+        }
+        _ => None,
+    };
     let open = || super::open(&world, dumps.as_deref(), &dats);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
     let calendar_at = |era| super::calendar_of(&world, era);
@@ -979,6 +1012,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
             builder: builder.as_deref(),
             inputs: &inputs,
             previous: previous.as_ref(),
+            recipe: recipe.as_ref(),
         },
         &out,
     )?;

@@ -85,6 +85,16 @@ pub struct Land {
     pub digest: String,
     pub content_sha256: Option<String>,
     pub generation: Option<u64>,
+    /// The release's file holding the recipe, when it carries one: a land is built from the
+    /// release alone.
+    pub recipe: Option<RecipeAsset>,
+}
+
+/// A release's file holding its land's recipe (`dereth_pack::land::RECIPE`), and its SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeAsset {
+    pub asset: String,
+    pub sha256: String,
 }
 
 /// A world as its files make it: its format, every layer and its land.
@@ -226,6 +236,7 @@ fn land_of(dir: &Path, file: &toml::Table) -> Result<Option<Land>, String> {
                 .and_then(|a| a.get("land"))
                 .and_then(toml::Value::as_integer)
                 .and_then(|g| u64::try_from(g).ok()),
+            recipe: None,
         }));
     }
     let mut text = format!(
@@ -259,6 +270,7 @@ fn land_of(dir: &Path, file: &toml::Table) -> Result<Option<Land>, String> {
             .get("generation")
             .and_then(toml::Value::as_integer)
             .and_then(|g| u64::try_from(g).ok()),
+        recipe: None,
     }))
 }
 

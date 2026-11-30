@@ -81,7 +81,9 @@
 //! `ledges.tsv` (each placement with ledges AC1's bodies do not
 //! climb, and the land raised and ramps made for them), `ramps.tsv` (each ramp, and the walk
 //! along its foot before and after) and `sky.tsv` (each AC2 sky object of each day, and what it
-//! became). The same inputs give the same bytes, the reports too.
+//! became). The same inputs give the same bytes, the reports too. With `--reports off` (the
+//! launcher's builds) only `stats.txt` is written beside the overlay folder, and the overlay
+//! folder holds no `creatures.tsv`: the land is the same either way.
 //!
 //! Everything it writes is made from the player's own installs and stays with them.
 
@@ -319,6 +321,9 @@ pub struct Args {
     /// numbered in its ledger as the next generation; for a world of format 2, a recipe its
     /// recipe ledger does not hold yet, added to it.
     pub new_land: bool,
+    /// Whether the build writes its reports (`--reports on|off`, on unless told): off, it writes
+    /// beside the overlay folder only `stats.txt`, and no `creatures.tsv` in it.
+    pub reports: bool,
     /// The land a world of source format 2 asks for, by format and recipe; `None` for a world that
     /// pins its land's exact content ([`Self::pin`]).
     pub land: Option<FormatLand>,
@@ -388,13 +393,15 @@ impl Args {
     /// The arguments after `newdereth-world`: the world repository's `world.toml` (`--world`),
     /// whose `[land]` gives the converter's arguments, the ledger and the land it pins; the AC1
     /// install (`--dats`), the AC2 install (`--ac2-dats`) and the overlay folder (`--out`); and
-    /// `--new-land` to build land the repository does not pin yet. The files `[land]` names are
-    /// read from the repository's folder.
+    /// `--new-land` to build land the repository does not pin yet, and `--reports off` to write
+    /// none of the build's reports. The files `[land]` names are read from the repository's
+    /// folder.
     ///
     /// # Errors
     /// An argument missing or unknown, or a `world.toml` that does not read or has no `[land]`.
     pub fn parse_world(args: &[String]) -> Result<Self, String> {
         let (mut world, mut dats, mut ac2, mut out, mut new_land) = (None, None, None, None, false);
+        let mut reports = true;
         let mut a = args.iter();
         while let Some(k) = a.next() {
             if k == "--new-land" {
@@ -410,6 +417,13 @@ impl Args {
                 "--dats" => dats = Some(v),
                 "--ac2-dats" => ac2 = Some(v),
                 "--out" => out = Some(v),
+                "--reports" => {
+                    reports = match v.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("--reports {v}: on or off")),
+                    };
+                }
                 _ => return Err(format!("unknown argument {k} {v}")),
             }
         }
@@ -500,6 +514,7 @@ impl Args {
             });
         }
         parsed.new_land = new_land;
+        parsed.reports = reports;
         parsed.command = std::iter::once("dereth-art newdereth-world".to_owned())
             .chain(args.iter().cloned())
             .collect::<Vec<_>>()
@@ -598,6 +613,7 @@ impl Args {
             any_install,
             pin: None,
             new_land: false,
+            reports: true,
             land: None,
             command: std::iter::once("dereth-art newdereth-world".to_owned())
                 .chain(args.iter().cloned())
@@ -2387,11 +2403,13 @@ pub fn build(args: &Args) -> Result<u32, String> {
         .map_err(|e| format!("map picture: {e:?}"))?;
     pw.flush(0).map_err(|e| format!("{e:?}"))?;
     drop(pw);
-    write_png(
-        &beside_of(&args.out).join("map-picture.png"),
-        &map_rgb,
-        map_size,
-    )?;
+    if args.reports {
+        write_png(
+            &beside_of(&args.out).join("map-picture.png"),
+            &map_rgb,
+            map_size,
+        )?;
+    }
     // The world's own rules, which Empyrean reads from the overlay folder: AC2's dungeons lie
     // under its land, so a position is in a dungeon by its cell (Empyrean's V563).
     let rules = args.out.join(WORLD_RULES);
@@ -2457,10 +2475,12 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let environments_path = args.out.join(ENVIRONMENTS);
     std::fs::write(&environments_path, &environments_tsv)
         .map_err(|e| format!("{}: {e}", environments_path.display()))?;
-    // The ids each creature look's weenie names.
-    let creature_table = args.out.join(creatures::TABLE);
-    std::fs::write(&creature_table, creatures::table(&creatures_made))
-        .map_err(|e| format!("{}: {e}", creature_table.display()))?;
+    // The ids each creature look's weenie names, for a world's author.
+    if args.reports {
+        let creature_table = args.out.join(creatures::TABLE);
+        std::fs::write(&creature_table, creatures::table(&creatures_made))
+            .map_err(|e| format!("{}: {e}", creature_table.display()))?;
+    }
     // The land's grounds by name, for a world builder's terrain brush.
     let ground_names = args.out.join(art::GROUND_NAMES);
     std::fs::write(&ground_names, art::ground_names_table(&ground.names))
@@ -3097,10 +3117,14 @@ pub fn build(args: &Args) -> Result<u32, String> {
             &sky.as_ref().map(|s| s.tsv.clone()).unwrap_or_default(),
         ),
     ] {
+        // The launcher reads the content it built from `stats.txt` alone.
+        if !args.reports && name != "stats.txt" {
+            continue;
+        }
         let p = beside.join(name);
         std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
     }
-    if let Some((kinds, setups)) = &layer_tsvs {
+    if let (Some((kinds, setups)), true) = (&layer_tsvs, args.reports) {
         for (name, body) in [("layer-kinds.tsv", kinds), ("layer-setups.tsv", setups)] {
             let p = beside.join(name);
             std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -3590,6 +3614,14 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
         );
         assert!(!a.new_land);
         assert!(world_args(&w, &["--new-land"]).expect("reads").new_land);
+        // The reports are written unless the command line says off.
+        assert!(a.reports);
+        assert!(
+            !world_args(&w, &["--reports", "off"])
+                .expect("reads")
+                .reports
+        );
+        assert!(world_args(&w, &["--reports", "maybe"]).is_err());
         // The command line gives the installs and the folder, and nothing else.
         assert!(world_args(&w, &["--ledger", "x.tsv"]).is_err());
         let _ = std::fs::remove_dir_all(folder);

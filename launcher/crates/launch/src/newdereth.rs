@@ -137,12 +137,12 @@ impl FormatRefusal {
     pub fn words(&self) -> String {
         if self.world > self.converter {
             format!(
-                "The New Dereth world on this computer needs a newer land (format {}) than this launcher builds (format {}). Update Dereth.",
+                "New Dereth's newest release needs a newer land (format {}) than this launcher builds (format {}). Update Dereth.",
                 self.world, self.converter
             )
         } else {
             format!(
-                "The New Dereth world on this computer is older than this launcher's land (format {}, the world's {}). Update the New Dereth world.",
+                "New Dereth's newest release is older than this launcher's land (format {}, the release's {}). Build it again once New Dereth has a newer release.",
                 self.converter, self.world
             )
         }
@@ -281,11 +281,14 @@ pub fn missing_inputs(dats: &Path, ac2: &Path) -> Vec<String> {
 }
 
 /// The tool's arguments that build the data set for the world `world` (its `world.toml`) from
-/// Asheron's Call's files `dats` and Asheron's Call 2's `ac2` into the folder `out`.
+/// Asheron's Call's files `dats` and Asheron's Call 2's `ac2` into the folder `out`, writing none
+/// of the build's reports.
 #[must_use]
 pub fn build_args(world: &Path, dats: &Path, ac2: &Path, out: &Path) -> Vec<OsString> {
     vec![
         COMMAND.into(),
+        "--reports".into(),
+        "off".into(),
         "--world".into(),
         world.into(),
         "--dats".into(),
@@ -295,6 +298,68 @@ pub fn build_args(world: &Path, dats: &Path, ac2: &Path, out: &Path) -> Vec<OsSt
         "--out".into(),
         out.into(),
     ]
+}
+
+/// The files of the data set's folder of data files that something reads, all a build keeps: the
+/// two containers; the land's identity (`land.toml`); its places, which Dereth's map and Empyrean
+/// read; the world's rules, which Empyrean reads; the views behind character select, which Dereth
+/// reads; and the names and environments Lyceum reads when it opens a world over the set.
+pub const KEPT: [&str; 9] = [
+    "overlay_cell.dat",
+    "overlay_portal.dat",
+    "land.toml",
+    "places.tsv",
+    "world.toml",
+    "vista.toml",
+    "dungeon-names.tsv",
+    "ground-names.tsv",
+    "environments.tsv",
+];
+
+/// Leave in the folder a build wrote, `staging`, only what the data set keeps: its folder of data
+/// files `overlay` (inside it) holding [`KEPT`]' files, and [`MARKER`] beside it. Everything else
+/// the build wrote, its reports among them, goes.
+///
+/// # Errors
+/// A file or folder that won't be taken away, or a folder of data files outside `staging`.
+pub fn keep_only_used(staging: &Path, overlay: &Path) -> Result<(), String> {
+    let rel = overlay
+        .strip_prefix(staging)
+        .map_err(|_| format!("{} is not inside {}", overlay.display(), staging.display()))?;
+    let drop = |p: &Path| -> Result<(), String> {
+        let gone = if p.is_dir() {
+            std::fs::remove_dir_all(p)
+        } else {
+            std::fs::remove_file(p)
+        };
+        gone.map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let entries = |dir: &Path| -> Result<Vec<std::fs::DirEntry>, String> {
+        std::fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{}: {e}", dir.display()))
+    };
+    // Beside the folder of data files: the marker alone, and the folders on the way down to it.
+    let mut dir = staging.to_path_buf();
+    for next in rel.components() {
+        for e in entries(&dir)? {
+            let name = e.file_name();
+            let keep = name == next.as_os_str() || (dir == staging && name == MARKER);
+            if !keep {
+                drop(&e.path())?;
+            }
+        }
+        dir.push(next);
+    }
+    for e in entries(overlay)? {
+        let name = e.file_name();
+        let keep = e.path().is_file() && KEPT.iter().any(|k| name == *k);
+        if !keep {
+            drop(&e.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The content digest and generation a build's `stats.txt` names, from its line `overlay content
@@ -513,6 +578,8 @@ mod tests {
             args,
             [
                 "newdereth-world",
+                "--reports",
+                "off",
                 "--world",
                 "w/world.toml",
                 "--dats",
@@ -730,7 +797,7 @@ mod tests {
         );
         assert!(r.words().contains("Update Dereth"));
         let r = FormatRefusal::of("refused format 1 2").expect("reads");
-        assert!(r.words().contains("Update the New Dereth world"));
+        assert!(r.words().contains("once New Dereth has a newer release"));
         assert_eq!(FormatRefusal::of("refused land 4 - -"), None);
         assert_eq!(
             content_of_stats("overlay content ABC is land 1001 (land format 1)\n"),

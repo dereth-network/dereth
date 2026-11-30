@@ -78,6 +78,16 @@ pub struct Land {
     pub digest: String,
     pub content_sha256: Option<String>,
     pub generation: Option<u64>,
+    /// The release's own copy of the recipe, when it carries one: its file's name among the
+    /// release's files, and its SHA-256.
+    pub recipe: Option<RecipeAsset>,
+}
+
+/// A release's file holding its land's recipe, and the SHA-256 the manifest names it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeAsset {
+    pub asset: String,
+    pub sha256: String,
 }
 
 /// A release's manifest, as a host needs it.
@@ -137,6 +147,13 @@ impl Manifest {
                 digest: s(&v["land"], "digest")?,
                 content_sha256: opt(&v["land"], "content_sha256"),
                 generation: v["land"]["generation"].as_u64(),
+                recipe: match &v["land"]["recipe"] {
+                    Value::Object(_) => Some(RecipeAsset {
+                        asset: s(&v["land"]["recipe"], "asset")?,
+                        sha256: s(&v["land"]["recipe"], "sha256")?.to_ascii_lowercase(),
+                    }),
+                    _ => None,
+                },
             }),
             _ => None,
         };
