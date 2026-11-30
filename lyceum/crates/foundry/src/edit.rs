@@ -458,9 +458,17 @@ struct RecordChecks {
 }
 
 impl RecordChecks {
-    /// What the records in `scope` of `set` hold now, checked: again over only what changed.
-    fn run(&mut self, set: &DatSet, scope: &crate::validate::Scope) -> crate::validate::Report {
-        use crate::validate::{scope_ids, scope_ids_in, validate_each, Scope};
+    /// What the records in `scope` of `set` hold now, checked: again over only what changed. The
+    /// world is built over `under` ([`crate::validate::validate_over`]).
+    fn run(
+        &mut self,
+        set: &DatSet,
+        scope: &crate::validate::Scope,
+        under: crate::validate::Under<'_>,
+    ) -> crate::validate::Report {
+        use crate::validate::{
+            scope_ids, scope_ids_in, validate_each_over as validate_each, Scope,
+        };
         let every = matches!(scope, Scope::All);
         let again = matches!(&self.found, Some((was, _)) if *was == every) && !self.all;
         let (lbs, portal) = (&self.landblocks, &self.portal);
@@ -473,13 +481,13 @@ impl RecordChecks {
             found.retain(|(t, id), _| !changed(*t, *id));
             let ids = scope_ids_in(scope, &self.landblocks, &self.portal);
             found.extend(
-                validate_each(set, &ids)
+                validate_each(set, &ids, under)
                     .into_iter()
                     .filter(|(_, r)| r.checked > 0),
             );
             found
         } else {
-            validate_each(set, &scope_ids(set, scope))
+            validate_each(set, &scope_ids(set, scope), under)
                 .into_iter()
                 .collect()
         };
@@ -6948,10 +6956,11 @@ impl Session {
     /// An overlay that will not open.
     pub fn check(&self, dir: &Path) -> Result<Vec<Fault>, Error> {
         let layered = self.base.with_overlay(dir, Some(&self.world.key))?;
-        let mut report = self
-            .record_checks
-            .borrow_mut()
-            .run(&layered, &crate::validate::Scope::of(&self.compiled));
+        let mut report = self.record_checks.borrow_mut().run(
+            &layered,
+            &crate::validate::Scope::of(&self.compiled),
+            Some(&self.compiled.imported),
+        );
         report
             .warnings
             .extend(self.compiled.warnings.values().flatten().cloned());

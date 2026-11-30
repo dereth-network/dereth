@@ -14,14 +14,18 @@
 //!
 //! And two warnings, which stop nothing:
 //!
-//! - a static the overlay places or moves that stands inside a building ([`crate::footprint`]),
+//! - a static the world places or moves that stands inside a building ([`crate::footprint`]),
 //!   drawn in its walls and in the way of whoever walks in. The base's own statics are never
-//!   warned of: retail stands 1,658 of them inside its buildings on purpose. Nor is a static
+//!   warned of: retail stands 1,658 of them inside its buildings on purpose; nor are those of the
+//!   layer the world is built over ([`Under`]), a converted land's among them. Nor is a static
 //!   whose model draws nothing (a collision or a light alone, which no retail model is): a
 //!   converted land places those where its entrances' shells stand on purpose.
-//! - a room the overlay makes or changes whose lights are too many: the client lights a room from
-//!   the lights standing in it and in every room it sees, the [`LIGHT_POOL`] nearest the room
-//!   kept, so a room that sees more loses some, by distance.
+//! - a room the world itself makes or changes whose lights are too many: the client lights a room
+//!   from the lights standing in it and in every room it sees, the [`LIGHT_POOL`] nearest the room
+//!   kept, so a room that sees more loses some, by distance. Retail's own rooms go past it (7.8%
+//!   of them), and so do a converted land's, so a room the layer under the world holds as it is
+//!   (the base files, and the land or other imports the world is built over, [`Under`]) is never
+//!   warned of. A landblock's crowded rooms make one warning, with their count.
 //!
 //! The checks are calibrated on retail: over the end-of-retail files and over Infiltration's
 //! (February 2005) with no overlay every check passes, so a check that fails names a fault in the
@@ -75,6 +79,11 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
+/// The records the layer a world is built over holds besides the base files (its imports, such as
+/// a converted land), by file and id: a record the world holds as this layer does is not the
+/// world's own.
+pub type Under<'a> = Option<&'a crate::compile::Records>;
+
 /// How many static lights the client keeps for the room a player stands in, at its default
 /// detail: those standing in the room and in the rooms it sees, the nearest first.
 pub const LIGHT_POOL: usize = 40;
@@ -92,6 +101,7 @@ fn model(id: DataId) -> bool {
 
 struct Checker<'a> {
     set: &'a DatSet,
+    under: Under<'a>,
     report: Report,
     environments: Environments,
     /// Whether each model read carries a light.
@@ -258,8 +268,9 @@ impl Checker<'_> {
         drawn
     }
 
-    /// Warn of each room of landblock `id`'s that the overlay makes or changes and whose pool of
-    /// lights (those standing in it and in the rooms it sees) holds more than [`LIGHT_POOL`].
+    /// Warn, once for landblock `id`, of its rooms that the world makes or changes (that read
+    /// otherwise than the layer under the world, [`Under`], holds them) and whose pool of lights
+    /// (those standing in each and in the rooms it sees) holds more than [`LIGHT_POOL`].
     fn lights(&mut self, id: u32, info: &LandblockInfo) {
         let block = id & 0xFFFF_0000;
         let mut rooms: BTreeMap<u32, (dereth_assets::EnvCell, bool)> = BTreeMap::new();
@@ -268,7 +279,12 @@ impl Checker<'_> {
             let Some(bytes) = self.set.cell.read(cid).ok() else {
                 continue;
             };
-            let changed = self.set.cell.base().read(cid).ok().as_deref() != Some(&bytes[..]);
+            let beneath = self
+                .under
+                .and_then(|u| u.get(&ModernDat::Cell)?.get(&cid.raw()))
+                .map(|st| st.bytes.to_vec())
+                .or_else(|| self.set.cell.base().read(cid).ok());
+            let changed = beneath.as_deref() != Some(&bytes[..]);
             if let Ok(c) = self.set.decode::<dereth_assets::EnvCell>(cid, &bytes) {
                 rooms.insert(cid.raw() & 0xFFFF, (c, changed));
             }
@@ -285,43 +301,53 @@ impl Checker<'_> {
                 .count();
             own.insert(*n, count);
         }
-        for (n, (c, changed)) in &rooms {
-            if !changed {
-                continue;
-            }
-            let pool = own.get(n).copied().unwrap_or(0)
-                + c.visible_cells
-                    .iter()
-                    .filter(|v| u32::from(**v) != *n)
-                    .map(|v| own.get(&u32::from(*v)).copied().unwrap_or(0))
-                    .sum::<usize>();
-            if pool > LIGHT_POOL {
-                self.warning(
-                    block | n,
-                    format!(
-                        "{pool} lights stand in this room and the rooms it sees; the client lights \
-                         it with the {LIGHT_POOL} nearest"
-                    ),
-                );
-            }
-        }
+        let crowded: Vec<(u32, usize)> = rooms
+            .iter()
+            .filter(|(_, (_, changed))| *changed)
+            .map(|(n, (c, _))| {
+                let pool = own.get(n).copied().unwrap_or(0)
+                    + c.visible_cells
+                        .iter()
+                        .filter(|v| u32::from(**v) != *n)
+                        .map(|v| own.get(&u32::from(*v)).copied().unwrap_or(0))
+                        .sum::<usize>();
+                (*n, pool)
+            })
+            .filter(|(_, pool)| *pool > LIGHT_POOL)
+            .collect();
+        let Some(&(worst, most)) = crowded.iter().max_by_key(|(n, pool)| (*pool, u32::MAX - n))
+        else {
+            return;
+        };
+        let rooms = match crowded.len() {
+            1 => "1 room sees".to_owned(),
+            n => format!("{n} rooms see"),
+        };
+        self.warning(
+            id,
+            format!(
+                "{rooms} more than {LIGHT_POOL} lights (the most, {most}, in {:#010X}): the client \
+                 lights each room with the {LIGHT_POOL} nearest",
+                block | worst
+            ),
+        );
     }
 
     /// Warn of every static that stands inside one of its landblock's buildings and that the
-    /// files themselves do not put there: the base's own statics are the world's, and the base
-    /// puts many inside its buildings on purpose (lights, furniture, a ring of stones in a
-    /// courtyard). A static whose model draws nothing is not drawn in the walls: a converted
+    /// layer under the world ([`Under`], else the files themselves) does not put there: that
+    /// layer's statics are not the world's, and the base puts many inside its buildings on purpose
+    /// (lights, furniture, a ring of stones in a courtyard). A static whose model draws nothing is not drawn in the walls: a converted
     /// land places the collision of its entrances' shells and their ramps so on purpose.
     fn footprints(&mut self, id: u32, info: &LandblockInfo) {
         if info.buildings.is_empty() || info.objects.is_empty() {
             return;
         }
-        let base: Vec<ObjectEntry> = self
-            .set
-            .cell
-            .base()
-            .read(DataId(id))
-            .ok()
+        let beneath = self
+            .under
+            .and_then(|u| u.get(&ModernDat::Cell)?.get(&id))
+            .map(|st| st.bytes.to_vec())
+            .or_else(|| self.set.cell.base().read(DataId(id)).ok());
+        let base: Vec<ObjectEntry> = beneath
             .and_then(|b| self.set.decode::<LandblockInfo>(DataId(id), &b).ok())
             .map(|i| i.objects)
             .unwrap_or_default();
@@ -491,8 +517,15 @@ impl Checker<'_> {
 /// them or not).
 #[must_use]
 pub fn validate(set: &DatSet, scope: &Scope) -> Report {
+    validate_over(set, scope, None)
+}
+
+/// [`validate`] of a world built over `under` (its imports' records): what that layer holds as the
+/// world reads it is not warned of as the world's own.
+#[must_use]
+pub fn validate_over(set: &DatSet, scope: &Scope, under: Under<'_>) -> Report {
     let mut report = Report::default();
-    for (_, r) in validate_each(set, &scope_ids(set, scope)) {
+    for (_, r) in validate_each_over(set, &scope_ids(set, scope), under) {
         report.checked += r.checked;
         report.problems.extend(r.problems);
         report.warnings.extend(r.warnings);
@@ -570,8 +603,19 @@ pub fn scope_ids_in(
 /// checks find depends on it and on the records it names, never on another record's checks.
 #[must_use]
 pub fn validate_each(set: &DatSet, ids: &[(ModernDat, u32)]) -> Vec<((ModernDat, u32), Report)> {
+    validate_each_over(set, ids, None)
+}
+
+/// [`validate_each`] of a world built over `under` ([`validate_over`]).
+#[must_use]
+pub fn validate_each_over(
+    set: &DatSet,
+    ids: &[(ModernDat, u32)],
+    under: Under<'_>,
+) -> Vec<((ModernDat, u32), Report)> {
     let mut c = Checker {
         set,
+        under,
         report: Report::default(),
         environments: Environments::default(),
         lit: BTreeMap::new(),

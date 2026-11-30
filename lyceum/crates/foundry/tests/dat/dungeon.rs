@@ -2415,7 +2415,10 @@ fn an_ac2_kits_lights_stand_in_a_room_and_a_room_seeing_more_than_forty_is_warne
     }
     s.save().unwrap();
     let ac2 = ac2_install();
-    let crowded = |w: &[String]| w.iter().any(|w| w.contains("lights stand in this room"));
+    let crowded = |w: &[String]| {
+        w.iter()
+            .any(|w| w.contains("1 room sees more than 40 lights"))
+    };
     let built =
         lyceum_foundry::compile::build_with(&world, &dats, None, false, Some(&ac2)).unwrap();
     assert!(!crowded(&built.warnings), "{:?}", built.warnings);
@@ -2425,6 +2428,85 @@ fn an_ac2_kits_lights_stand_in_a_room_and_a_room_seeing_more_than_forty_is_warne
     let built =
         lyceum_foundry::compile::build_with(&world, &dats, None, false, Some(&ac2)).unwrap();
     assert!(crowded(&built.warnings), "{:?}", built.warnings);
+
+    // That world's overlay as the land another world is built over, and the world changing none
+    // of it: the land's crowded room is the land's, not the world's, so nothing is warned of.
+    // Checked over the base files alone, the same room would be.
+    let land = dir.path().join("land");
+    copy_dir(&built.out.join("overlay"), &land);
+    let (dir2, world2) = super::sample::sample("dungeon-ac2-lights-over");
+    std::fs::write(
+        dir2.path().join("holtburg/records/ac2.toml"),
+        "[[ac2-kit]]\nkit = \"basic\"\n",
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&world2).unwrap();
+    let imports = format!(
+        "imports = [{:?}]\npacks",
+        land.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(&world2, text.replacen("packs", &imports, 1)).unwrap();
+    let over =
+        lyceum_foundry::compile::build_with(&world2, &dats, None, false, Some(&ac2)).unwrap();
+    assert!(!crowded(&over.warnings), "{:?}", over.warnings);
+    let raw = lyceum_foundry::validate::validate(
+        &lyceum_foundry::dats::DatSet::open(&dats)
+            .unwrap()
+            .with_overlay(&over.out.join("overlay"), None)
+            .unwrap(),
+        &lyceum_foundry::validate::Scope::All,
+    );
+    assert!(crowded(&raw.warnings), "{:?}", raw.warnings);
+
+    // A room the world over the land makes and crowds is still warned of.
+    let mut s2 = Session::open_with(&world2, &dats, None, Some(ac2_install())).unwrap();
+    s2.set_today("2026-11-21 00:00:00");
+    let lb2 = empty_landblocks(&store).find(|b| *b != lb).unwrap();
+    let hall2 = place_ac2(
+        &mut s2,
+        lb2,
+        "straight",
+        "own",
+        Vec3::new(100.0, 100.0, -40.0),
+        "NS",
+    );
+    let name2 = s2.cell_names(lb2)[&hall2].clone();
+    for k in 0..41 {
+        #[allow(clippy::cast_precision_loss)]
+        let y = 92.0 + 0.4 * k as f32;
+        s2.apply(&Op::PlaceCellStatic {
+            landblock: lb2,
+            cell: name2.clone(),
+            model: lights[0].setup,
+            at: [100.0, y, -35.0],
+            rotation: Rotation::Heading(0.0),
+        })
+        .unwrap();
+    }
+    s2.save().unwrap();
+    let over =
+        lyceum_foundry::compile::build_with(&world2, &dats, None, false, Some(&ac2)).unwrap();
+    let mine: Vec<&String> = over
+        .warnings
+        .iter()
+        .filter(|w| w.contains("more than 40 lights"))
+        .collect();
+    assert_eq!(mine.len(), 1, "{:?}", over.warnings);
+    assert!(
+        mine[0].starts_with(&format!("{:#06X}", lb2)) && mine[0].contains("1 room sees"),
+        "{mine:?}"
+    );
+}
+
+/// Copy every file of folder `from` into a new folder `to`.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, to.join(p.file_name().unwrap())).unwrap();
+        }
+    }
 }
 
 /// AC2's tomb on its own 15 m grid: its halls a square each, its ramps stairs, its rooms' floors,

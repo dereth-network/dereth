@@ -3507,7 +3507,11 @@ fn build_inner(
         // is moved into place.
         let report = {
             let layered = base.with_overlay(&staging.join("overlay"), Some(&world.key))?;
-            let mut report = crate::validate::validate(&layered, &crate::validate::Scope::of(&c));
+            let mut report = crate::validate::validate_over(
+                &layered,
+                &crate::validate::Scope::of(&c),
+                Some(&c.imported),
+            );
             report
                 .warnings
                 .extend(c.warnings.values().flatten().cloned());

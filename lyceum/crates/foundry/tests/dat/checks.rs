@@ -69,6 +69,48 @@ fn a_static_a_pack_places_inside_a_holtburg_house_is_warned_of() {
         "{:?}",
         built.warnings
     );
+
+    // That world's overlay as the land another world is built over: the stone is the land's own,
+    // not the world's, and is not warned of; a stone the world places there itself is.
+    let land = dir.path().join("land");
+    std::fs::create_dir_all(&land).unwrap();
+    for e in std::fs::read_dir(built.out.join("overlay")).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, land.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let (dir2, world2) = super::sample::sample("pack-footprint-over");
+    let text = std::fs::read_to_string(&world2).unwrap();
+    let imports = format!(
+        "imports = [{:?}]\npacks",
+        land.display().to_string().replace('\\', "/")
+    );
+    std::fs::write(&world2, text.replacen("packs", &imports, 1)).unwrap();
+    let over = compile::build(&world2, &dats, None, false).unwrap();
+    assert!(
+        !over
+            .warnings
+            .iter()
+            .any(|w| w.contains("stands inside building")),
+        "{:?}",
+        over.warnings
+    );
+    let edits = dir2.path().join("holtburg/edits/landblocks/A9B4.toml");
+    let mut text = std::fs::read_to_string(&edits).unwrap();
+    text.push_str("\n[[static]]\nmodel = 0x0200040B\nat = [80.5, 38.5, \"ground\"]\n");
+    std::fs::write(&edits, text).unwrap();
+    let over = compile::build(&world2, &dats, None, false).unwrap();
+    let inside: Vec<&String> = over
+        .warnings
+        .iter()
+        .filter(|w| w.contains("stands inside building"))
+        .collect();
+    assert_eq!(inside.len(), 1, "{:?}", over.warnings);
+    assert!(
+        inside[0].contains("(0x0200040B at 80.5, 38.5"),
+        "{inside:?}"
+    );
 }
 
 /// A static whose model draws nothing (a collision alone, as a converted land stands at its
