@@ -15,7 +15,9 @@
 //! times a second, and when nothing in it moves it is made in the pose it holds. One that moves is made an AC1 setup whose default
 //! animation is that idle, cut where it comes back to its start ([`make_mover`]): a part for each mesh carried whole
 //! by a bone, and for each bone of a mesh wholly weighted to single bones; a part that moves has no
-//! collision. One whose meshes bend as it moves (a flag, a curtain, a creature) is left out.
+//! collision. One whose meshes bend as it moves (a banner, a flag) is frozen in the frame of its
+//! idle nearest its rest ([`make_frozen`]), but for a creature standing on AC2's ground, which is
+//! left out (a figure on a pedestal stays, a statue).
 //!
 //! **Models:** each part's most detailed level, its vertices moved into the entity's frame (its
 //! pose, its attachment, its scale) and every part laid into one AC1 model (more where one would
@@ -680,6 +682,8 @@ pub fn place_statics(
     };
     let mut left_of: BTreeMap<(u32, &'static str), usize> = BTreeMap::new();
     let mut models: BTreeMap<u32, Result<Model, &'static str>> = BTreeMap::new();
+    // The frozen statics that play as creatures ([`plays_as_creature`]).
+    let mut creatures = std::collections::BTreeSet::new();
     let mut pending: Vec<Pending> = Vec::new();
     let mut setups: BTreeMap<ModelKey, (DataId, usize)> = BTreeMap::new();
     // The objects that draw nothing but an effect, by object and scale, and their placements.
@@ -713,9 +717,16 @@ pub fn place_statics(
                     .scale
                     .unwrap_or(auberean_primitives::Vec3::new(1.0, 1.0, 1.0));
                 if let std::collections::btree_map::Entry::Vacant(slot) = models.entry(object) {
-                    slot.insert(make_model(
-                        &wr, ac2, object, false, pictures, ids, out, max_levels,
-                    )?);
+                    let mut m =
+                        make_model(&wr, ac2, object, false, pictures, ids, out, max_levels)?;
+                    // One whose idle bends it is frozen ([`make_frozen`]).
+                    if matches!(m, Err(why) if why == MOVES_BENDING) {
+                        m = make_frozen(&wr, ac2, object, pictures, ids, out, max_levels)?;
+                        if m.is_ok() && plays_as_creature(&wr, object) {
+                            creatures.insert(object);
+                        }
+                    }
+                    slot.insert(m);
                 }
                 let model = match models.get(&object) {
                     Some(Ok(model)) => model,
@@ -800,6 +811,21 @@ pub fn place_statics(
                     }
                     None => unreachable!("made above"),
                 };
+                // A frozen creature standing on AC2's ground is left for the world's own creatures;
+                // one standing on something else is a statue on its pedestal.
+                if creatures.contains(&object) {
+                    let o = offset.frame.origin;
+                    let (wx, wy) = (
+                        bx as f64 * AC2_BLOCK + f64::from(o.x),
+                        by as f64 * AC2_BLOCK + f64::from(o.y),
+                    );
+                    let lowest = f64::from(o.z) + f64::from(model.lo.z * scale.z);
+                    if under(wx, wy).is_some_and(|u| lowest - u.0 <= grounded::HIGHEST) {
+                        skip(&mut st, A_CREATURE);
+                        *left_of.entry((object, A_CREATURE)).or_default() += 1;
+                        continue;
+                    }
+                }
                 // A moving static turns its parts whole only at a scale the same along each axis.
                 let even = (scale.x - scale.y).abs() < 1e-3 && (scale.x - scale.z).abs() < 1e-3;
                 if model.frames.is_some() && !(even && scale.x > 0.0) {
@@ -1610,6 +1636,35 @@ pub const NO_MESH: &str = "draws nothing: its look resolves to no mesh";
 /// It moves, and its meshes bend as they move (weights blended over bones that move apart: a
 /// flag, a curtain, a creature), which AC1's models cannot.
 pub const MOVES_BENDING: &str = "moves, bending (blended weights)";
+/// Left out: its idle bends it and carries it about (a creature), so no frame of it stands still.
+pub const MOVES_CARRIED: &str = "moves about, bending";
+/// Left out: a creature that bends as it plays (a saddled mount at its post), left for the world's
+/// own creatures to stand there.
+pub const A_CREATURE: &str = "a creature, left for the world's own creatures";
+/// The behavior table AC2's creatures share.
+const CREATURES: u32 = 0x4400_0015;
+
+/// Whether AC2 object `object` plays as AC2's creatures do (their shared behavior table). Frozen,
+/// such a static stands as a creature where it stands on AC2's ground (a saddled mount at its
+/// post, left for the world's own creatures, [`A_CREATURE`]), and as a statue where it stands on
+/// something else (a figure on its pedestal, kept).
+fn plays_as_creature(wr: &WorldRecords, object: u32) -> bool {
+    let records = CachedRecords::new(wr);
+    parts_of(
+        wr,
+        auberean_primitives::DataId(object),
+        &Mat4::IDENTITY,
+        auberean_primitives::Vec3::new(1.0, 1.0, 1.0),
+    )
+    .iter()
+    .find_map(|p| p.played)
+    .is_some_and(|played| {
+        auberean_world::look::Look::of_record(&records, played.look)
+            .is_ok_and(|l| l.behavior_table.0 == CREATURES)
+    })
+}
+/// Its idle bends it (a banner, a flag): frozen in the frame of its idle nearest its rest.
+pub const MADE_FROZEN: &str = "still: frozen in its idle, which bends it";
 /// It moves, and a moving part grows, shrinks or shears as it moves, which AC1's frames cannot.
 pub const MOVES_SCALING: &str = "moves, scaling its parts";
 /// It moves, and is placed at a scale not the same along each axis, under which its parts would
@@ -1714,9 +1769,23 @@ enum Stance {
     /// the idle's first frame (meters; a tree at rest, 0 for the others).
     Still(Vec<Carry>, &'static str, f32),
     /// Moving: each frame at 30 a second, each part's carry; and whether the idle comes back to
-    /// its start where the frames end (else they end where it comes nearest).
-    Moving(Vec<Vec<Carry>>, bool),
+    /// its start where the frames end (else they end where it comes nearest); and how it would be
+    /// frozen ([`Freeze`]).
+    Moving(Vec<Vec<Carry>>, bool, Freeze),
 }
+
+/// How a moving object would be frozen when AC1 cannot play it (its meshes bend): the frame of
+/// its idle nearest its rest pose, and how far its idle carries its groups' and root bones'
+/// origins from where they rest, meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Freeze {
+    nearest: usize,
+    carried: f32,
+}
+
+/// The farthest an idle may carry a frozen object's groups' and root bones' origins from where
+/// they rest, meters: a banner swings about where it hangs; a creature AC2 carries about moves.
+const FROZEN_CARRIED: f32 = 0.05;
 
 /// Each part group's pose with every bone at its default pose, as a body stands when nothing
 /// animates it: a bone's transform is its own then its parent's, its skin the same with scales,
@@ -1924,10 +1993,14 @@ fn stance(wr: &WorldRecords, parts: &[Part], meshes: &[Option<Mesh>]) -> Stance 
         let off = distance(&rest, &first);
         return Stance::Still(rest, MADE_AT_REST, off);
     }
+    let at_rest = rest_poses(&body);
+    let mut carried = carried_from(&body, &at_rest, &idle);
     let mut frames = vec![first];
     for _ in 1..=MAX_FRAMES {
         body.advance(&records, 1.0 / FPS);
-        frames.push(carries_in(parts, &weighted, &body, &body.pose(&records)));
+        let poses = body.pose(&records);
+        carried = carried.max(carried_from(&body, &at_rest, &poses));
+        frames.push(carries_in(parts, &weighted, &body, &poses));
     }
     if frames.iter().all(|f| frames_differ(f, &frames[0]) <= SAME) {
         let held = frames.swap_remove(0);
@@ -1948,7 +2021,36 @@ fn stance(wr: &WorldRecords, parts: &[Part], meshes: &[Option<Mesh>]) -> Stance 
         ),
     };
     frames.truncate(period);
-    Stance::Moving(frames, looped)
+    let rest = carries_in(parts, &weighted, &body, &at_rest);
+    let nearest = (0..frames.len())
+        .min_by(|&a, &b| {
+            distance(&rest, &frames[a])
+                .total_cmp(&distance(&rest, &frames[b]))
+                .then(a.cmp(&b))
+        })
+        .unwrap_or(0);
+    Stance::Moving(frames, looped, Freeze { nearest, carried })
+}
+
+/// How far `poses` carry a body's groups and root bones from where they stand at `rest`, meters:
+/// the farthest any of their origins moves. A banner swinging about where it hangs turns its root
+/// but leaves it in place.
+fn carried_from(body: &Body, rest: &[PartPose], poses: &[PartPose]) -> f32 {
+    let apart = |a: &Mat4, b: &Mat4| {
+        let d = [0, 1, 2].map(|k| a.0[3][k] - b.0[3][k]);
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    };
+    let mut most = 0.0f32;
+    for ((part, r), p) in body.parts.iter().zip(rest).zip(poses) {
+        most = most.max(apart(&r.world, &p.world));
+        let parents = part.skeleton.as_ref().map(|s| s.parents.as_slice());
+        for (b, (rb, pb)) in r.bones.iter().zip(&p.bones).enumerate() {
+            if parents.is_none_or(|p| p.get(b).copied().flatten().is_none()) {
+                most = most.max(apart(rb, pb));
+            }
+        }
+    }
+    most
 }
 
 /// A transform split into a scale along each of its own axes, a rotation and a translation
@@ -2077,56 +2179,11 @@ pub(crate) fn make_model(
     let rounded = rounds != Rounds::default();
     let rounds = if passes { Rounds::default() } else { rounds };
     match stance {
-        Stance::Still(carries, made, off) => {
-            let inputs = parts
-                .iter()
-                .zip(meshes)
-                .zip(carries)
-                .filter_map(|((p, m), carry)| {
-                    Some(Input {
-                        m: m?,
-                        carry,
-                        only: None,
-                        detail: p.detail,
-                        look: p.look.clone(),
-                        physics: true,
-                        scale: tested_at,
-                    })
-                })
-                .collect();
-            let Some(b) = build(ac2, inputs, pictures, ids, out, max_levels)? else {
-                return Ok(Err(DRAWS_NOTHING));
-            };
-            let (lo, hi) = box_of(&b.corners, &b.collision.points);
-            let mut verts = b.corners;
-            verts.extend(b.collision.points.iter().copied());
-            let passed = passes && (rounded || !b.collision.rings.is_empty());
-            let collision = (!passes && !b.collision.rings.is_empty()).then_some(b.collision);
-            let collision_part = collision
-                .as_ref()
-                .map(|c| collision_model(c, Vec3::new(1.0, 1.0, 1.0), ids, out))
-                .transpose()?;
-            Ok(Ok(Model {
-                parts: b.parts,
-                lo,
-                hi,
-                xy: reach(&verts),
-                verts,
-                collision,
-                collision_part,
-                triangles: b.triangles,
-                physics: b.physics,
-                kept: b.kept,
-                shown: b.shown,
-                made,
-                off,
-                frames: None,
-                looped: false,
-                rounds,
-                passed,
-            }))
-        }
-        Stance::Moving(frames, looped) => Ok(make_mover(
+        Stance::Still(carries, made, off) => make_still(
+            ac2, &parts, meshes, carries, made, off, tested_at, passes, rounds, rounded, pictures,
+            ids, out, max_levels,
+        ),
+        Stance::Moving(frames, looped, _) => Ok(make_mover(
             ac2, &parts, meshes, &frames, looped, tested_at, passes, pictures, ids, out, max_levels,
         )?
         .map(|mut m| {
@@ -2135,6 +2192,124 @@ pub(crate) fn make_model(
             m
         })),
     }
+}
+
+/// A still model of `parts` (with their `meshes`) carried as `carries` say, made `made`.
+#[allow(clippy::too_many_arguments)]
+fn make_still(
+    ac2: &Ac2,
+    parts: &[Part],
+    meshes: Vec<Option<Mesh>>,
+    carries: Vec<Carry>,
+    made: &'static str,
+    off: f32,
+    tested_at: auberean_primitives::Vec3,
+    passes: bool,
+    rounds: Rounds,
+    rounded: bool,
+    pictures: &mut Pictures,
+    ids: &mut Ids,
+    out: &mut Records,
+    max_levels: usize,
+) -> Result<Result<Model, &'static str>, String> {
+    let inputs = parts
+        .iter()
+        .zip(meshes)
+        .zip(carries)
+        .filter_map(|((p, m), carry)| {
+            Some(Input {
+                m: m?,
+                carry,
+                only: None,
+                detail: p.detail,
+                look: p.look.clone(),
+                physics: true,
+                scale: tested_at,
+            })
+        })
+        .collect();
+    let Some(b) = build(ac2, inputs, pictures, ids, out, max_levels)? else {
+        return Ok(Err(DRAWS_NOTHING));
+    };
+    let (lo, hi) = box_of(&b.corners, &b.collision.points);
+    let mut verts = b.corners;
+    verts.extend(b.collision.points.iter().copied());
+    let passed = passes && (rounded || !b.collision.rings.is_empty());
+    let collision = (!passes && !b.collision.rings.is_empty()).then_some(b.collision);
+    let collision_part = collision
+        .as_ref()
+        .map(|c| collision_model(c, Vec3::new(1.0, 1.0, 1.0), ids, out))
+        .transpose()?;
+    Ok(Ok(Model {
+        parts: b.parts,
+        lo,
+        hi,
+        xy: reach(&verts),
+        verts,
+        collision,
+        collision_part,
+        triangles: b.triangles,
+        physics: b.physics,
+        kept: b.kept,
+        shown: b.shown,
+        made,
+        off,
+        frames: None,
+        looped: false,
+        rounds,
+        passed,
+    }))
+}
+
+/// AC2 object `object` frozen, where its idle bends it (a banner, a flag) and AC1 bends no model:
+/// made still in the frame of its idle nearest its rest. Left out when its idle carries it about
+/// ([`MOVES_CARRIED`]), and as [`make_model`] makes it when its idle bends nothing. One that plays
+/// as AC2's creatures do is left out where it stands on AC2's ground ([`plays_as_creature`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn make_frozen(
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    object: u32,
+    pictures: &mut Pictures,
+    ids: &mut Ids,
+    out: &mut Records,
+    max_levels: usize,
+) -> Result<Result<Model, &'static str>, String> {
+    let parts = parts_of(
+        wr,
+        auberean_primitives::DataId(object),
+        &Mat4::IDENTITY,
+        auberean_primitives::Vec3::new(1.0, 1.0, 1.0),
+    );
+    let meshes: Vec<Option<Mesh>> = parts.iter().map(|p| wr.get::<Mesh>(p.mesh.0)).collect();
+    let Stance::Moving(frames, _, freeze) = stance(wr, &parts, &meshes) else {
+        return make_model(wr, ac2, object, false, pictures, ids, out, max_levels);
+    };
+    if freeze.carried > FROZEN_CARRIED {
+        return Ok(Err(MOVES_CARRIED));
+    }
+    let still = frames.into_iter().nth(freeze.nearest).unwrap_or_default();
+    let tested_at = object_scale(wr, object);
+    let passes = players_pass(wr, object, None);
+    let rounds = Rounds::of(wr, object, &meshes, tested_at);
+    let rounded = rounds != Rounds::default();
+    let rounds = if passes { Rounds::default() } else { rounds };
+    make_still(
+        ac2,
+        &parts,
+        meshes,
+        still,
+        MADE_FROZEN,
+        0.0,
+        tested_at,
+        passes,
+        rounds,
+        rounded,
+        pictures,
+        ids,
+        out,
+        max_levels,
+    )
 }
 
 /// The scale AC2 tests object `object`'s collision at along each axis, sign and all: its entity
@@ -3289,6 +3464,48 @@ mod tests {
         assert!(torch.lo.z < -2.8, "the pole stands whole");
         let tree = made(0x4700_0002, &mut ids, &mut out);
         assert_eq!(tree.made, MADE_AT_REST);
+    }
+
+    /// The banners round a camp's cauldron bend as AC2 plays them, which AC1 cannot: they are
+    /// frozen in a frame of their idle. A creature AC2 carries about as it plays is left out; a
+    /// saddled mount plays as a creature, which the placement leaves out on the ground.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_bending_banner_is_frozen_and_a_creature_carried_about_is_left_out() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let mut make = |object: u32, frozen: bool| {
+            if frozen {
+                make_frozen(&wr, &ac2, object, &mut pictures, &mut ids, &mut out, 1)
+            } else {
+                make_model(
+                    &wr,
+                    &ac2,
+                    object,
+                    false,
+                    &mut pictures,
+                    &mut ids,
+                    &mut out,
+                    1,
+                )
+            }
+            .expect("reads")
+        };
+        assert_eq!(make(0x4700_0945, false).err(), Some(MOVES_BENDING));
+        let banners = make(0x4700_0945, true).expect("frozen");
+        assert_eq!(banners.made, MADE_FROZEN);
+        assert!(banners.frames.is_none());
+        assert_eq!(make(0x4700_03A4, true).err(), Some(MOVES_CARRIED));
+        // A saddled mount plays as a creature, and is left out where it stands on the ground.
+        assert!(make(0x4700_3DE9, true).is_ok());
+        assert!(plays_as_creature(&wr, 0x4700_3DE9));
+        assert!(!plays_as_creature(&wr, 0x4700_0945));
     }
 
     /// The made model of AC2 object `object`.

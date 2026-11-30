@@ -3901,7 +3901,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         1,
-        "d02ce8ffd677a4415cfcbc4dc9d7556451a63923494dde0c6be975da5df4bffd",
+        "c3ba7e25cbc1e2e47f17c13a8e5f67b9f1343a8de0020d8f7d024677ce39587e",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

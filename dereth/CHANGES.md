@@ -15,6 +15,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - Navigator: map spots and the destination belong to the character that picked them.
 - New Dereth: objects standing inside entrance halls now show from inside them.
+- New Dereth: banners and flags now stand in place.
+- New Dereth: some trees' leaves no longer show as dark squares.
 
 ## 0.4.25 (2026-11-29)
 - Character creation shows a world's own map and starting places.

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use auberean_assets::material::{
-    Material, MaterialInstance, MaterialModifier, DIFFUSE_COLOR, DIFFUSE_MAP,
+    Material, MaterialInstance, MaterialLayer, MaterialModifier, DIFFUSE_COLOR, DIFFUSE_MAP,
 };
 use auberean_world::look::PartLook;
 use dereth_assets::Surface;
@@ -22,6 +22,9 @@ pub const MODEL_IMAGE_CATEGORY: u32 = 4;
 /// A picture is drawn cut out when this share of its texels is clear, measured on its level this
 /// many texels a side (the AC2 look's rule).
 pub const CLEAR_SHARE: f64 = 0.25;
+/// A picture AC2 tests by its alpha is drawn cut out when this share of its texels is clear: AC2
+/// cuts away every clear texel of it, however few (a tree's leaves, a fifth of their picture).
+pub const TESTED_CLEAR_SHARE: f64 = 0.01;
 pub const CLEAR_SIZE: u32 = 128;
 /// AC1's surface kinds.
 pub const SURFACE_IMAGE: u32 = 2;
@@ -68,8 +71,9 @@ impl Shown {
 pub type Made = (Option<(DataId, bool)>, u32, &'static str);
 
 /// What a surface is made once for: its AC2 material, how it is shown, whether it is drawn from
-/// both sides, whether AC2 blends it by its alpha untested, and whether that alpha is its picture's.
-pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool, bool);
+/// both sides, whether AC2 blends it by its alpha untested, whether that alpha is its picture's,
+/// and whether AC2 tests it.
+pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool, bool, bool);
 
 /// AC2's kind for a material a mesh names directly rather than through an instance.
 pub const DIRECT_MATERIAL_KIND: u32 = 2;
@@ -192,6 +196,15 @@ pub fn layer_switch(
 /// The first layer's alpha test switch the template's parameters write.
 pub const ALPHA_TEST_FIELD: u32 = 8;
 
+/// Whether AC2 tests a material made ready from `template` and `modifiers` by its alpha: its first
+/// layer's alpha test, as the template's parameters switch it.
+pub fn tests_alpha(template: &Material, modifiers: &[MaterialModifier]) -> bool {
+    template
+        .layers
+        .first()
+        .is_some_and(|l| layer_switch(template, modifiers, ALPHA_TEST_FIELD, l.alpha_test != 0))
+}
+
 /// Whether AC2 blends a material made ready from `template` and `modifiers` by its picture's alpha
 /// rather than testing it: its first layer blends by the source's alpha, and its alpha test is off.
 /// AC2 then draws every texel with some alpha, partly see-through.
@@ -213,13 +226,64 @@ pub const ARG_TEXTURE: u32 = 2;
 /// The bits of an argument that say what it reads; the rest change how.
 pub const ARG_SELECT: u32 = 0x0F;
 
+/// The device AC2 draws for at its highest material detail: shader-capable hardware, the high
+/// detail flag and linear fog. A material keeps the layers whose required flags it has and whose
+/// excluded flags it lacks.
+pub const HIGH_DETAIL_DEVICE: u32 = 0x0020_0000 | 0x0004_0000 | 0x0008_0000;
+
+/// The layer AC2 draws a material made ready from `template` with first at its highest detail
+/// ([`HIGH_DETAIL_DEVICE`]): the first it keeps, else its first.
+#[must_use]
+pub fn drawn_layer(template: &Material) -> Option<&MaterialLayer> {
+    let d = HIGH_DETAIL_DEVICE;
+    template
+        .layers
+        .iter()
+        .find(|l| l.flags_set & d == l.flags_set && l.flags_clear & d == 0)
+        .or_else(|| template.layers.first())
+}
+
+/// Whether a layer's pixel program text takes its alpha from a texture: an instruction writing
+/// the result's alpha reads a texture register's alpha (the diffuse map's, `mul r0.a, c4.a,
+/// t1.a`), not the layer's color alone (`mov r0.a, c4.a`).
+#[must_use]
+pub fn program_alpha_from_texture(text: &[u8]) -> bool {
+    String::from_utf8_lossy(text).lines().any(|line| {
+        let code: String = line
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        code.split_once("r0.a,").is_some_and(|(op, read)| {
+            !op.contains(',')
+                && read.split(',').any(|a| {
+                    let a = a.trim_start_matches('-');
+                    a.starts_with('t')
+                        && a[1..].starts_with(|c: char| c.is_ascii_digit())
+                        && (a.ends_with(".a") || !a.contains('.'))
+                })
+        })
+    })
+}
+
 /// Whether the alpha AC2 draws a material made ready from `template` with is its diffuse
-/// picture's: its first layer's first stage's alpha operation reads the stage's texture. A stage
-/// whose alpha is the lit color's (the barrels', whose pictures keep their gloss in their alpha)
-/// draws every texel of the picture whole, however clear the picture's alpha. A stage of an
-/// operation not known here is taken to read it.
+/// picture's, in the layer it draws ([`drawn_layer`]): a pixel program's alpha read from a texture
+/// ([`program_alpha_from_texture`]); else the layer's first stage's alpha operation reading the
+/// stage's texture. One whose alpha is the lit color's (the barrels', whose pictures keep their
+/// gloss in their alpha) draws every texel of the picture whole, however clear the picture's
+/// alpha; a tree's leaves, whose simplest layer takes the lit color's alpha but whose drawn layer
+/// takes the leaf picture's, are cut out by it. A stage of an operation not known here is taken
+/// to read it.
 pub fn alpha_from_picture(template: &Material) -> bool {
-    let Some(s) = template.layers.first().and_then(|l| l.stages.first()) else {
+    let Some(l) = drawn_layer(template) else {
+        return true;
+    };
+    if !l.pixel_shader.is_empty() {
+        return program_alpha_from_texture(&l.pixel_shader);
+    }
+    let Some(s) = l.stages.first() else {
         return true;
     };
     let reads = |arg: u32| arg & ARG_SELECT == ARG_TEXTURE;
@@ -301,7 +365,8 @@ pub fn surface_of(
     let both = ready.as_ref().is_some_and(|(t, m)| two_sided(t, m));
     let blends = ready.as_ref().is_some_and(|(t, m)| blends_untested(t, m));
     let alpha = ready.as_ref().is_none_or(|(t, _)| alpha_from_picture(t));
-    if let Some(s) = made.get(&(mi, how.key(), both, blends, alpha)) {
+    let tested = ready.as_ref().is_some_and(|(t, m)| tests_alpha(t, m));
+    if let Some(s) = made.get(&(mi, how.key(), both, blends, alpha, tested)) {
         return Ok(*s);
     }
     let list = if let Shown::Picture(l) = how { l } else { 0 };
@@ -319,15 +384,24 @@ pub fn surface_of(
     };
     let (surface, cut) = match (how, side) {
         (Shown::Clear, _) => {
-            made.insert((mi, how.key(), both, blends, alpha), (None, list, way));
+            made.insert(
+                (mi, how.key(), both, blends, alpha, tested),
+                (None, list, way),
+            );
             return Ok((None, list, way));
         }
         (Shown::Picture(_), Some(side)) if ac2.picture(list, side).is_some() => {
-            // A picture whose alpha AC2 does not draw with is drawn whole, however clear.
+            // A picture whose alpha AC2 does not draw with is drawn whole, however clear; one AC2
+            // tests by it is cut out wherever it is clear.
+            let share = if tested && !blends {
+                TESTED_CLEAR_SHARE
+            } else {
+                CLEAR_SHARE
+            };
             let cut = alpha
                 && taken_at(&levels, CLEAR_SIZE)
                     .and_then(|s| ac2.picture(list, s))
-                    .is_some_and(|p| p.clear_share() >= CLEAR_SHARE);
+                    .is_some_and(|p| p.clear_share() >= share);
             let (tex, _) = pictures.texture(ac2, list, side, MODEL_IMAGE_CATEGORY, ids, out)?;
             // A mostly clear picture AC2 blends is blended here too: cut out at AC1's alpha
             // reference, its partly clear texels (a sail's canvas) would be thrown away.
@@ -358,16 +432,17 @@ pub fn surface_of(
     let id = ids.next_for(
         0x08,
         &format!(
-            "surface {mi:08X} {:?} {both} {blends}{}",
+            "surface {mi:08X} {:?} {both} {blends}{}{}",
             how.key(),
-            if alpha { "" } else { " vertex alpha" }
+            if alpha { "" } else { " vertex alpha" },
+            if tested { " tested" } else { "" }
         ),
     );
     out.add(id, surface.encode());
     // A cut-out picture is drawn from each side, as is a material AC2 draws without culling.
     let sides = cut || both;
     made.insert(
-        (mi, how.key(), both, blends, alpha),
+        (mi, how.key(), both, blends, alpha, tested),
         (Some((id, sides)), list, way),
     );
     Ok((Some((id, sides)), list, way))
@@ -512,6 +587,44 @@ mod tests {
         let mut bare = template();
         bare.layers[0].stages.clear();
         assert!(alpha_from_picture(&bare));
+    }
+
+    #[test]
+    fn the_layer_drawn_at_high_detail_says_where_a_materials_alpha_comes_from() {
+        // A tree's leaves: the simplest layer takes the lit color's alpha, the high-detail one's
+        // program the leaf picture's.
+        let mut t = template();
+        t.layers[0].flags_set = 0x0011_0000;
+        t.layers[0].stages[0].alpha_op = OP_SELECT_ARG2;
+        let mut high = t.layers[0].clone();
+        high.flags_set = 0x0024_0000;
+        high.pixel_shader = b"ps.1.1
+ tex t1 ; diffuse
++mul r0.a, c4.a, t1.a ; alpha
+"
+        .to_vec();
+        t.layers.push(high.clone());
+        assert!(std::ptr::eq(drawn_layer(&t).unwrap(), &t.layers[1]));
+        assert!(alpha_from_picture(&t));
+        // The barrels': the program takes the layer's color alone, and the gloss from the picture.
+        t.layers[1].pixel_shader = b"+mov r0.a, c4.a ; material
+ mad r0.rgb, r1, t1.a, r0 ; gloss
+"
+        .to_vec();
+        assert!(!alpha_from_picture(&t));
+        // With no layer kept at high detail, the first is drawn.
+        t.layers[1].flags_set = 0x0010_0000;
+        assert!(std::ptr::eq(drawn_layer(&t).unwrap(), &t.layers[0]));
+        assert!(!alpha_from_picture(&t));
+        assert!(program_alpha_from_texture(b"mov r0.a, t0.a"));
+        // A template's parameter turns its alpha test on: the leaves'.
+        let mut leaves = template();
+        assert!(!tests_alpha(&leaves, &[]));
+        let mut test = cull_parameter(4010, 1);
+        test.fields[0].words[0] = ALPHA_TEST_FIELD;
+        leaves.parameters.parameters.push(test);
+        assert!(tests_alpha(&leaves, &[]));
+        assert!(!program_alpha_from_texture(b"mov r0.rgb, t1"));
     }
 
     #[test]
