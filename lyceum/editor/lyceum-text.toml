@@ -1667,9 +1667,8 @@ section_properties = "Server properties"
 
 [areas]
 no_table = "The data files have no character-creation table."
-head = "Starting areas. Changes go into {pack}."
-new = "New area"
-add_here = "Add here"
+new = "Name:"
+add_here = "Add"
 changed_in = "changed in {pack}"
 below = "Below"
 below_tip = "Take this pack's change of it away."
@@ -1684,7 +1683,6 @@ last_place = "An area keeps one place at least: take the area out instead."
 no_floor = "There is no floor under the camera in this cell."
 off_land = "There is no land under the camera."
 under_ground = "The camera is under the ground."
-world_starts = "Characters start at this world's Start points: the area's own, else Start: {first}."
 starts_at = "Starts at Start: {start}"
 
 [tables]

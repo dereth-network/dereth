@@ -218,7 +218,6 @@ impl EditorApp {
         let file = self.areas_file();
         let text = self.session.rows_text(&file);
         let pack = self.session.packs()[self.session.target()].name.clone();
-        ui.label(t.fill("areas.head", &[("pack", &pack)]));
         // A repository's own starts, which its server puts characters at.
         if self.areas.starts.is_none() {
             self.areas.starts = Some(
@@ -231,12 +230,6 @@ impl EditorApp {
             );
         }
         let starts = self.areas.starts.clone().unwrap_or_default();
-        if let Some(first) = starts.first() {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                t.fill("areas.world_starts", &[("first", &first.area)]),
-            );
-        }
         let mut change: Option<(String, Option<ShownArea>, AreaChange)> = None;
         ui.horizontal(|ui| {
             ui.label(t.get("areas.new"));
