@@ -71,6 +71,116 @@ fn a_static_a_pack_places_inside_a_holtburg_house_is_warned_of() {
     );
 }
 
+/// A static whose model draws nothing (a collision alone, as a converted land stands at its
+/// entrances' shells) is not warned of inside a building; a drawn one at the same place is. No
+/// retail model draws nothing, so the exemption never hides a retail model placed there.
+#[test]
+fn a_static_that_draws_nothing_inside_a_holtburg_house_is_not_warned_of() {
+    use dereth_assets::{GfxObj, Setup};
+    use dereth_dat::ModernDat;
+    use dereth_primitives::EraId;
+    use lyceum_foundry::compile::{Records, Staged};
+
+    let dats = dereth_dat::testing::dat_dir();
+    let set = DatSet::open(&dats).unwrap();
+    let draws_nothing = |set: &DatSet, g: DataId| {
+        set.read_portal(g)
+            .and_then(|b| set.decode::<GfxObj>(g, &b).ok())
+            .is_some_and(|o| o.polygons.is_empty())
+    };
+    let gfx: Vec<DataId> = set
+        .portal
+        .iter_ids()
+        .filter(|i| i.raw() >> 24 == 0x01)
+        .collect();
+    assert!(!gfx.iter().any(|g| draws_nothing(&set, *g)));
+
+    // The stone of the warning above, and a copy of it whose part draws nothing, both at the
+    // middle of the house.
+    let stone = DataId(0x0200_040B);
+    let mut setup = set
+        .decode::<Setup>(stone, &set.read_portal(stone).unwrap())
+        .unwrap();
+    let part = setup.parts[0];
+    let mut model = set
+        .decode::<GfxObj>(part, &set.read_portal(part).unwrap())
+        .unwrap();
+    let free = |top: u32| {
+        (0x0000_FF00..0x00FF_FFFF)
+            .rev()
+            .map(|low| DataId(top | low))
+            .find(|id| !set.has_portal(*id))
+            .unwrap()
+    };
+    let (part_id, setup_id) = (free(0x0100_0000), free(0x0200_0000));
+    model.id = part_id;
+    model.flags &= !2;
+    model.polygons.clear();
+    model.drawing_bsp = None;
+    setup.id = setup_id;
+    setup.parts = vec![part_id; setup.parts.len()];
+    let statics = DataId(0xA9B4_FFFE);
+    let mut info =
+        LandblockInfo::decode_payload(statics, &set.cell.read(statics).unwrap()).unwrap();
+    let mut at = info.objects[0];
+    at.frame.origin = dereth_primitives::Vec3::new(79.5, 37.5, 0.0);
+    let fp = Footprints::of(&set, 0xA9B4, &info, &mut Environments::default());
+    at.frame.origin.z = (0..200)
+        .map(|k| f32::from(u8::try_from(k).unwrap()) * 0.5)
+        .find(|z| {
+            let mut p = at.frame.origin;
+            p.z = *z;
+            fp.building_at(p) == Some(8)
+        })
+        .expect("a height inside the house");
+    let mut hidden = at;
+    hidden.id = setup_id;
+    let mut drawn = at;
+    drawn.id = stone;
+    info.objects.push(hidden);
+    info.objects.push(drawn);
+
+    let staged = |bytes: Vec<u8>| Staged {
+        bytes: bytes.into(),
+        version: 1,
+    };
+    let mut records = Records::new();
+    let portal = records.entry(ModernDat::Portal).or_default();
+    portal.insert(part_id.raw(), staged(model.encode_for(EraId::Eor).unwrap()));
+    portal.insert(
+        setup_id.raw(),
+        staged(setup.encode_for(EraId::Eor).unwrap()),
+    );
+    records
+        .entry(ModernDat::Cell)
+        .or_default()
+        .insert(statics.raw(), staged(info.encode_for(EraId::Eor).unwrap()));
+    let dir = dereth_dat::testing::ScratchDir::new("checks-draws-nothing").unwrap();
+    let overlay = dir.path().join("overlay");
+    compile::write_records(
+        &records,
+        &std::collections::BTreeMap::new(),
+        &set,
+        "draws-nothing",
+        &overlay,
+    )
+    .unwrap();
+    let layered = set.with_overlay(&overlay, None).unwrap();
+    let report = validate(
+        &layered,
+        &Scope::Only([(ModernDat::Cell, BTreeSet::from([statics.raw()]))].into()),
+    );
+    let n = info.objects.len();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].contains(&format!("static {} (0x0200040B", n - 1))
+            && report.warnings[0].ends_with("stands inside building 8 (0x01000BC3)"),
+        "{:?}",
+        report.warnings
+    );
+}
+
 /// The sample's NPC as first written: two of its parts transcribed one digit wrong, which drew
 /// him as nothing in both clients.
 #[test]

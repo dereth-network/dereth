@@ -16,7 +16,9 @@
 //!
 //! - a static the overlay places or moves that stands inside a building ([`crate::footprint`]),
 //!   drawn in its walls and in the way of whoever walks in. The base's own statics are never
-//!   warned of: retail stands 1,658 of them inside its buildings on purpose.
+//!   warned of: retail stands 1,658 of them inside its buildings on purpose. Nor is a static
+//!   whose model draws nothing (a collision or a light alone, which no retail model is): a
+//!   converted land places those where its entrances' shells stand on purpose.
 //! - a room the overlay makes or changes whose lights are too many: the client lights a room from
 //!   the lights standing in it and in every room it sees, the [`LIGHT_POOL`] nearest the room
 //!   kept, so a room that sees more loses some, by distance.
@@ -94,6 +96,8 @@ struct Checker<'a> {
     environments: Environments,
     /// Whether each model read carries a light.
     lit: BTreeMap<u32, bool>,
+    /// Whether each model read draws anything.
+    drawn: BTreeMap<u32, bool>,
 }
 
 impl Checker<'_> {
@@ -231,6 +235,29 @@ impl Checker<'_> {
         lit
     }
 
+    /// Whether model `id` draws anything: a GfxObj with polygons to draw, or a setup with one
+    /// such part. A model that does not decode is taken as drawn.
+    fn draws(&mut self, id: DataId) -> bool {
+        if let Some(d) = self.drawn.get(&id.raw()) {
+            return *d;
+        }
+        let gfx_draws = |set: &DatSet, g: DataId| {
+            set.read_portal(g)
+                .and_then(|b| set.decode::<dereth_assets::GfxObj>(g, &b).ok())
+                .is_none_or(|o| !o.polygons.is_empty())
+        };
+        let drawn = if id.raw() >> 24 == 0x02 {
+            self.set
+                .read_portal(id)
+                .and_then(|b| self.set.decode::<dereth_assets::Setup>(id, &b).ok())
+                .is_none_or(|s| s.parts.iter().any(|p| gfx_draws(self.set, *p)))
+        } else {
+            gfx_draws(self.set, id)
+        };
+        self.drawn.insert(id.raw(), drawn);
+        drawn
+    }
+
     /// Warn of each room of landblock `id`'s that the overlay makes or changes and whose pool of
     /// lights (those standing in it and in the rooms it sees) holds more than [`LIGHT_POOL`].
     fn lights(&mut self, id: u32, info: &LandblockInfo) {
@@ -283,7 +310,8 @@ impl Checker<'_> {
     /// Warn of every static that stands inside one of its landblock's buildings and that the
     /// files themselves do not put there: the base's own statics are the world's, and the base
     /// puts many inside its buildings on purpose (lights, furniture, a ring of stones in a
-    /// courtyard).
+    /// courtyard). A static whose model draws nothing is not drawn in the walls: a converted
+    /// land places the collision of its entrances' shells and their ramps so on purpose.
     fn footprints(&mut self, id: u32, info: &LandblockInfo) {
         if info.buildings.is_empty() || info.objects.is_empty() {
             return;
@@ -306,7 +334,7 @@ impl Checker<'_> {
         let footprints = Footprints::of(self.set, landblock, info, &mut self.environments);
         for (s, b) in statics_inside(info, &footprints) {
             let o = info.objects[s];
-            if !changed(&o) {
+            if !changed(&o) || !self.draws(o.id) {
                 continue;
             }
             self.warning(
@@ -547,6 +575,7 @@ pub fn validate_each(set: &DatSet, ids: &[(ModernDat, u32)]) -> Vec<((ModernDat,
         report: Report::default(),
         environments: Environments::default(),
         lit: BTreeMap::new(),
+        drawn: BTreeMap::new(),
     };
     ids.iter()
         .map(|&(t, id)| {
