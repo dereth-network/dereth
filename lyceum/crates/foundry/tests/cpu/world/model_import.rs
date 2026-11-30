@@ -406,18 +406,42 @@ fn fit_reads_imported_drawing_and_collision_in_their_placement_frames() {
     assert_eq!(report.volume, None);
 }
 
-/// A world over files whose setups reach the top of the client's setup range (a land near full)
-/// gets no setup id past it: the client would make no model of `0x02010000`. The build is
-/// refused, naming the kind and the span, and its models are numbered within theirs.
+/// A world whose own setups reach the top of its band gets no setup id past it: past it come
+/// the ids of a land's props, creatures and the rest of the land, and past `0x0200FFFF` the client
+/// makes no model at all. The build is refused, naming the kind and the span.
 #[test]
 fn a_world_whose_setup_range_is_full_is_refused_rather_than_numbered_past_it() {
-    let f = Fixture::with_portal("model-setup-full", &[(0x0200_FFFF, vec![2; 16])]);
+    let f = Fixture::with_portal("model-setup-full", &[(0x0200_5FFF, vec![2; 16])]);
     source(&f, json!([{"name":"arch","mesh":0}]), "mesh");
     let why = compile::build(&f.path().join("world.toml"), &f.dats(), None, false)
         .unwrap_err()
         .to_string();
     assert!(
-        why.contains("no setup id is left") && why.contains("0x02000000 to 0x0200FFFF is full"),
+        why.contains("no setup id is left") && why.contains("0x02000000 to 0x02005FFF is full"),
         "{why}"
+    );
+}
+
+/// A world built over a converted land numbers its own models after the base's own records, not
+/// after the land's: the land's props, creatures and other records (here a setup and a model of
+/// each band) are past the world's band, so a land built again never meets a world's ids.
+#[test]
+fn a_world_over_a_lands_records_numbers_its_models_below_them() {
+    let f = Fixture::with_portal(
+        "model-over-land",
+        &[
+            (0x0100_8000, vec![1; 16]),
+            (0x0100_C000, vec![1; 16]),
+            (0x0200_6000, vec![2; 16]),
+            (0x0200_B000, vec![2; 16]),
+            (0x0200_F46D, vec![2; 16]),
+        ],
+    );
+    source(&f, json!([{"name":"arch","mesh":0}]), "mesh");
+    let lock = build(&f);
+    assert_eq!(lock.get(Kind::Setup, "sample:arch"), Some(0x0200_0002));
+    assert_eq!(
+        lock.get(Kind::GfxObj, "sample:arch-part-0-lod-0"),
+        Some(0x0100_0002)
     );
 }

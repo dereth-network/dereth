@@ -13,7 +13,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 ## Unreleased
 - Fixed removing a weenie you brought into a world leaving its spawns behind.
 - The world's map picture now follows your land edits.
-- Worlds can no longer make models the client can't load.
+- Worlds can no longer make models the client can't load, or take a land's ids.
 - Packs can add contracts, so a world's quests show in the Journal.
 - Playtest characters are ordinary players unless you tick Admin.
 - New Top Down view.

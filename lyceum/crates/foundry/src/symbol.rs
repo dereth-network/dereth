@@ -84,23 +84,24 @@ impl Kind {
         Self::ALL.into_iter().find(|k| k.name() == s)
     }
 
-    /// For the kinds that are records: the id span their new ids are taken from, inclusive. Each
-    /// is the range the client reads that type's records from, and no wider: the client makes no
-    /// model of a GfxObj or Setup id past it, and takes the record for something else. Surfaces
-    /// also need their span because cells name them by their low 16 bits. Pictures stay below the
-    /// client's own records at `0x06F00000`.
+    /// For the kinds that are records: the id span their new ids are taken from, inclusive. A
+    /// world's own records end where its band does ([`dereth_dat::bands::worlds`]): past it come
+    /// the props of a converted land's rooms, its creatures and the rest of it, so a world never
+    /// takes an id a land holds or will. Its new ids follow the highest record its base holds in
+    /// the span: just above retail's, over the client's files.
     #[must_use]
-    pub const fn span(self) -> Option<(u32, u32)> {
-        match self {
-            Self::GfxObj => Some((0x0100_0000, 0x0100_FFFF)),
-            Self::Setup => Some((0x0200_0000, 0x0200_FFFF)),
-            Self::Environment => Some((0x0D00_0000, 0x0D00_FFFF)),
-            Self::Degrade => Some((0x1100_0000, 0x1100_FFFF)),
-            Self::RenderSurface => Some((0x0600_0000, 0x06EF_FFFF)),
-            Self::SurfaceTexture => Some((0x0500_0000, 0x05FF_FFFF)),
-            Self::Surface => Some((0x0800_0000, 0x0800_FFFF)),
-            Self::Wcid | Self::Guid | Self::Cell | Self::Treasure => None,
-        }
+    pub fn span(self) -> Option<(u32, u32)> {
+        let kind = match self {
+            Self::GfxObj => 0x01,
+            Self::Setup => 0x02,
+            Self::SurfaceTexture => 0x05,
+            Self::RenderSurface => 0x06,
+            Self::Surface => 0x08,
+            Self::Environment => 0x0D,
+            Self::Degrade => 0x11,
+            Self::Wcid | Self::Guid | Self::Cell | Self::Treasure => return None,
+        };
+        dereth_dat::bands::worlds(kind).map(|(_, last)| (kind << 24, last))
     }
 
     /// Whether ids of this kind are written in hexadecimal: every kind but the weenie class and
@@ -112,7 +113,7 @@ impl Kind {
 
     /// Whether this kind is a record in the data files.
     #[must_use]
-    pub const fn is_record(self) -> bool {
+    pub fn is_record(self) -> bool {
         self.span().is_some()
     }
 }
