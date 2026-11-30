@@ -303,19 +303,15 @@ fn a_lever_linked_to_a_door_while_the_world_runs_opens_it_when_the_playtest_char
         assert!(ed.frame());
     }
     ed.capture(&shots.join("arrived.png")).unwrap();
-    // A door open is one the world lets things pass through.
-    const ETHEREAL: u32 = 0x4;
+    // A door opens by its motion alone: an open one is in its On motion.
     let start = std::time::Instant::now();
-    while ed
-        .play_object_state(door_guid)
-        .is_none_or(|s| s & ETHEREAL == 0)
-    {
+    while ed.play_object_motion(door_guid) != Some(dereth_animation::MotionCommand::ON) {
         assert!(ed.frame());
         // Only against a hang: the door opening is what ends the wait.
         assert!(
             start.elapsed() < std::time::Duration::from_secs(120),
             "the door did not open: {:?}",
-            ed.play_object_state(door_guid)
+            ed.play_object_motion(door_guid)
         );
     }
     for _ in 0..30 {

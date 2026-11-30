@@ -516,14 +516,16 @@ impl EditorApp {
         Some(world.character.as_ref()?.position())
     }
 
-    /// The physics state the playtest's world holds for object `guid` (a door's opens it to
-    /// pass through, `0x4`), once it knows the object.
+    /// The motion the playtest's world has object `guid` in, once it knows the object: a door
+    /// opens by its motion alone, so an open one is in [`MotionCommand::ON`].
+    ///
+    /// [`MotionCommand::ON`]: dereth_animation::MotionCommand::ON
     #[must_use]
-    pub fn play_object_state(&self, guid: u32) -> Option<u32> {
-        let play = self.playing.as_ref()?;
-        play.game
-            .objects
-            .physics_state(dereth_primitives::ObjectId(guid))
+    pub fn play_object_motion(&self, guid: u32) -> Option<dereth_animation::MotionCommand> {
+        let world = self.playing.as_ref()?.game.world.as_ref()?;
+        world
+            .server_object_motion(dereth_primitives::ObjectId(guid))
+            .map(|(_, forward)| forward)
     }
 
     /// The playtest character as its client knows it: its level, and how many enchantments are

@@ -220,12 +220,15 @@ fn a_sho_war_mage_with_her_skills_chosen_is_made_by_the_server_played_as_and_giv
     // A Lugian now: the same character, given a Lugian's body.
     ed.characters.recipe.heritage = Some("Lugian".into());
     ed.characters.save().unwrap();
+    // The editor keeps no backup: the recipe makes the character again whenever it is wanted.
     let mark = ed.live_log(0).len();
     ed.play_until_entered(&[]).unwrap();
-    assert!(ed
-        .live_log(mark)
-        .iter()
-        .any(|l| l.contains("Playtest character updated;")));
+    let log = ed.live_log(mark);
+    assert!(
+        log.iter()
+            .any(|l| l.contains("Playtest character updated.")),
+        "{log:#?}"
+    );
     assert_eq!(ed.characters.made.as_ref().map(|m| m.id), Some(made.id));
     let start = std::time::Instant::now();
     while ed.play_int(188).is_none_or(|h| h == 0) {

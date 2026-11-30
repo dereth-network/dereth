@@ -38,9 +38,9 @@
 /// rather than an entry silently lost.
 pub const KNOWN_RED: &[(&str, &str, &str)] = &[];
 
-/// Binaries whose every test is `#[ignore]`d on purpose, so "0 passed 0 failed" is their designed
-/// resting state and not a gate behind a feature. A NO-TESTS result for any binary not listed here
-/// is still a fault.
+/// Binaries whose every test is `#[ignore]`d on purpose, or plays against a server the sweep does
+/// not start, so "0 passed 0 failed" is their designed resting state and not a gate behind a
+/// forgotten feature. A NO-TESTS result for any binary not listed here is still a fault.
 pub const KNOWN_NO_TESTS: &[(&str, &str)] = &[
     (
         "dereth-clipboard::roundtrip",
@@ -49,6 +49,11 @@ pub const KNOWN_NO_TESTS: &[(&str, &str)] = &[
     (
         "dereth-client::rendering::remaster_metalfx",
         "MetalFX draws only over Metal: off a Mac its one test is ignored",
+    ),
+    (
+        "lyceum-editor::world::live_restore",
+        "plays against the editor's own server: built only with the live-server-tests \
+         feature, which the sweep does not turn on",
     ),
 ];
 

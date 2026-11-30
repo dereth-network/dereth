@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod fly;
-mod looks;
+mod weenie_looks;
 
 #[test]
 fn the_usage_names_the_scripted_mode() {

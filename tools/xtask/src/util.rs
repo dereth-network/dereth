@@ -228,15 +228,25 @@ pub(crate) const NAMED_OTHERWISE: &[(&str, &str)] = &[
 ];
 
 /// The directory of the workspace crate `krate` (a package name). An `empyrean-*` crate is looked
-/// for under `empyrean/crates/` and `empyrean/`, any other under `core/`, `dereth/`,
-/// `dereth/client/crates/`, `launcher/crates/` and `tools/`; a name found in none gives its would-be `core/` path,
-/// which the caller's read then reports as missing.
+/// for under `empyrean/crates/` and `empyrean/`, a `lyceum-*` one under `lyceum/` and
+/// `lyceum/crates/`, any other under `core/`, `dereth/`, `dereth/client/crates/`,
+/// `launcher/crates/` and `tools/`; a name found in none gives its would-be `core/` path, which the
+/// caller's read then reports as missing.
 pub fn crate_dir(ws: &Path, krate: &str) -> PathBuf {
     if let Some((dir, _)) = NAMED_OTHERWISE.iter().find(|(_, name)| *name == krate) {
         return ws.join(dir);
     }
     if let Some(dir) = ac2_crate_dir(ws, krate) {
         return dir;
+    }
+    if let Some(short) = krate.strip_prefix("lyceum-") {
+        if let Some(dir) = ["lyceum", "lyceum/crates"]
+            .iter()
+            .map(|g| ws.join(g).join(short))
+            .find(|d| d.join("Cargo.toml").is_file())
+        {
+            return dir;
+        }
     }
     let (short, groups): (&str, &[&str]) = match krate.strip_prefix("empyrean-") {
         Some(short) => (short, &["empyrean/crates", "empyrean"]),
@@ -295,6 +305,7 @@ pub fn crate_name(group: &str, short: &str) -> String {
         ("yalain" | "yalain/crates", s) => format!("yalain-{s}"),
         ("athenaeum", s) => format!("athenaeum-{s}"),
         ("empyrean" | "empyrean/crates", s) => format!("empyrean-{s}"),
+        ("lyceum" | "lyceum/crates", s) => format!("lyceum-{s}"),
         (_, "xtask") => "xtask".to_owned(),
         (_, s) => format!("dereth-{s}"),
     }
