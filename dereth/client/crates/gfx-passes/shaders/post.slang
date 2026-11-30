@@ -65,6 +65,13 @@ struct Push
     uint bloom;
     // The bloom's first step down: 1 to weigh each box by its brightness.
     uint first;
+    // The size the picture read was made at (for the anti-aliasing, the history's), and the
+    // bloom's first level's. A frame drawn smaller than its targets draws into their top-left
+    // corner, so the part of a picture a pass reads can be less than this.
+    float made_width;
+    float made_height;
+    float bloom_width;
+    float bloom_height;
 };
 
 [[vk::push_constant]]
@@ -127,10 +134,10 @@ float3 from_ycocg(float3 c)
     return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
 
-// Texture `t` (`size` pixels) at `pos` (pixels), by Catmull-Rom's curve through the four by four
-// texels round it, from nine bilinear samples: sharper than one bilinear sample, so what is laid
-// over itself frame after frame does not blur.
-float3 catmull_rom(uint t, float2 pos, float2 size)
+// Texture `t` (made at `size` pixels) at `pos` (pixels), by Catmull-Rom's curve through the four by
+// four texels round it, from nine bilinear samples: sharper than one bilinear sample, so what is
+// laid over itself frame after frame does not blur. Only its top-left `drawn` pixels are read.
+float3 catmull_rom(uint t, float2 pos, float2 drawn, float2 size)
 {
     float2 p1 = floor(pos - 0.5) + 0.5;
     float2 f = pos - p1;
@@ -139,9 +146,18 @@ float3 catmull_rom(uint t, float2 pos, float2 size)
     float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
     float2 w12 = w1 + w2;
-    float2 p0 = (p1 - 1.0) / size;
-    float2 p3 = (p1 + 2.0) / size;
-    float2 p12 = (p1 + w2 / w12) / size;
+    float2 a = p1 - 1.0;
+    float2 b = p1 + 2.0;
+    float2 m = p1 + w2 / w12;
+    if (any(drawn < size))
+    {
+        a = clamp(a, 0.5, drawn - 0.5);
+        b = clamp(b, 0.5, drawn - 0.5);
+        m = clamp(m, 0.5, drawn - 0.5);
+    }
+    float2 p0 = a / size;
+    float2 p3 = b / size;
+    float2 p12 = m / size;
     float3 c = float3(0.0, 0.0, 0.0);
     c += sampled(t, float2(p0.x, p0.y)).rgb * w0.x * w0.y;
     c += sampled(t, float2(p12.x, p0.y)).rgb * w12.x * w0.y;
@@ -278,7 +294,8 @@ Taa fs_taa(float4 position : SV_Position)
     float3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
     float3 lo = m1 - sigma * 1.25;
     float3 hi = m1 + sigma * 1.25;
-    float3 had = to_ycocg(compress(catmull_rom(push.history, f.last, extent)));
+    float2 made = float2(push.made_width, push.made_height);
+    float3 had = to_ycocg(compress(catmull_rom(push.history, f.last, extent, made)));
     // Held: moved toward the mean until it is inside the spread.
     float3 d = had - m1;
     float3 reach = (hi - lo) * 0.5 + 1e-5;
@@ -311,8 +328,28 @@ Check fs_taa_check(float4 position : SV_Position)
     Found f = found_at(p);
     Check o;
     o.history = float4(now, 1.0);
-    o.shown = f.found ? float4(catmull_rom(push.history, f.last, extent), 1.0) : float4(now, 0.0);
+    float2 made = float2(push.made_width, push.made_height);
+    o.shown =
+        f.found ? float4(catmull_rom(push.history, f.last, extent, made), 1.0) : float4(now, 0.0);
     return o;
+}
+
+// The bloom's picture read at `uv`, held within the part of it drawn while `held` (that part is
+// less than the picture): `texel` is a pixel of the picture as it was made.
+float3 bloom_read(float2 uv, float2 texel, bool held)
+{
+    if (held)
+    {
+        float2 drawn = float2(push.source_width, push.source_height);
+        uv = clamp(uv, 0.5 * texel, (drawn - 0.5) * texel);
+    }
+    return sampled(push.source, uv).rgb;
+}
+
+// Whether less of the bloom's picture is drawn than it was made at, either way.
+bool bloom_held(float2 made)
+{
+    return any(float2(push.source_width, push.source_height) < made);
 }
 
 // The bloom's first step and each after: the picture read, a quarter the pixels, from thirteen
@@ -321,21 +358,23 @@ Check fs_taa_check(float4 position : SV_Position)
 [shader("fragment")]
 float4 fs_bloom_down(float4 position : SV_Position) : SV_Target0
 {
-    float2 texel = 1.0 / float2(push.source_width, push.source_height);
+    float2 made = float2(push.made_width, push.made_height);
+    bool held = bloom_held(made);
+    float2 texel = 1.0 / made;
     float2 uv = position.xy * 2.0 * texel;
-    float3 a = sampled(push.source, uv + texel * float2(-2.0, -2.0)).rgb;
-    float3 b = sampled(push.source, uv + texel * float2(0.0, -2.0)).rgb;
-    float3 c = sampled(push.source, uv + texel * float2(2.0, -2.0)).rgb;
-    float3 d = sampled(push.source, uv + texel * float2(-2.0, 0.0)).rgb;
-    float3 e = sampled(push.source, uv).rgb;
-    float3 f = sampled(push.source, uv + texel * float2(2.0, 0.0)).rgb;
-    float3 g = sampled(push.source, uv + texel * float2(-2.0, 2.0)).rgb;
-    float3 h = sampled(push.source, uv + texel * float2(0.0, 2.0)).rgb;
-    float3 i = sampled(push.source, uv + texel * float2(2.0, 2.0)).rgb;
-    float3 j = sampled(push.source, uv + texel * float2(-1.0, -1.0)).rgb;
-    float3 k = sampled(push.source, uv + texel * float2(1.0, -1.0)).rgb;
-    float3 l = sampled(push.source, uv + texel * float2(-1.0, 1.0)).rgb;
-    float3 m = sampled(push.source, uv + texel * float2(1.0, 1.0)).rgb;
+    float3 a = bloom_read(uv + texel * float2(-2.0, -2.0), texel, held);
+    float3 b = bloom_read(uv + texel * float2(0.0, -2.0), texel, held);
+    float3 c = bloom_read(uv + texel * float2(2.0, -2.0), texel, held);
+    float3 d = bloom_read(uv + texel * float2(-2.0, 0.0), texel, held);
+    float3 e = bloom_read(uv, texel, held);
+    float3 f = bloom_read(uv + texel * float2(2.0, 0.0), texel, held);
+    float3 g = bloom_read(uv + texel * float2(-2.0, 2.0), texel, held);
+    float3 h = bloom_read(uv + texel * float2(0.0, 2.0), texel, held);
+    float3 i = bloom_read(uv + texel * float2(2.0, 2.0), texel, held);
+    float3 j = bloom_read(uv + texel * float2(-1.0, -1.0), texel, held);
+    float3 k = bloom_read(uv + texel * float2(1.0, -1.0), texel, held);
+    float3 l = bloom_read(uv + texel * float2(-1.0, 1.0), texel, held);
+    float3 m = bloom_read(uv + texel * float2(1.0, 1.0), texel, held);
     float3 boxes[5] = { (j + k + l + m) * 0.25, (a + b + d + e) * 0.25, (b + c + e + f) * 0.25,
                         (d + e + g + h) * 0.25, (e + f + h + i) * 0.25 };
     float weights[5] = { 0.5, 0.125, 0.125, 0.125, 0.125 };
@@ -356,17 +395,19 @@ float4 fs_bloom_down(float4 position : SV_Position) : SV_Target0
 [shader("fragment")]
 float4 fs_bloom_up(float4 position : SV_Position) : SV_Target0
 {
-    float2 texel = 1.0 / float2(push.source_width, push.source_height);
+    float2 made = float2(push.made_width, push.made_height);
+    bool held = bloom_held(made);
+    float2 texel = 1.0 / made;
     float2 uv = position.xy * 0.5 * texel;
-    float3 c = sampled(push.source, uv).rgb * 4.0;
-    c += (sampled(push.source, uv + texel * float2(-1.0, 0.0)).rgb
-          + sampled(push.source, uv + texel * float2(1.0, 0.0)).rgb
-          + sampled(push.source, uv + texel * float2(0.0, -1.0)).rgb
-          + sampled(push.source, uv + texel * float2(0.0, 1.0)).rgb) * 2.0;
-    c += sampled(push.source, uv + texel * float2(-1.0, -1.0)).rgb
-         + sampled(push.source, uv + texel * float2(1.0, -1.0)).rgb
-         + sampled(push.source, uv + texel * float2(-1.0, 1.0)).rgb
-         + sampled(push.source, uv + texel * float2(1.0, 1.0)).rgb;
+    float3 c = bloom_read(uv, texel, held) * 4.0;
+    c += (bloom_read(uv + texel * float2(-1.0, 0.0), texel, held)
+          + bloom_read(uv + texel * float2(1.0, 0.0), texel, held)
+          + bloom_read(uv + texel * float2(0.0, -1.0), texel, held)
+          + bloom_read(uv + texel * float2(0.0, 1.0), texel, held)) * 2.0;
+    c += bloom_read(uv + texel * float2(-1.0, -1.0), texel, held)
+         + bloom_read(uv + texel * float2(1.0, -1.0), texel, held)
+         + bloom_read(uv + texel * float2(-1.0, 1.0), texel, held)
+         + bloom_read(uv + texel * float2(1.0, 1.0), texel, held);
     return float4(c / 16.0, 1.0);
 }
 
@@ -413,7 +454,16 @@ float4 fs_tonemap(float4 position : SV_Position) : SV_Target0
         float2 uv = (float2(p) + 0.5) / extent;
         if (push.bloom != 0xFFFFFFFF)
         {
-            float3 b = sampled(push.bloom, uv).rgb / tone.w;
+            // The bloom's first level, half the size shown each way, read where its part drawn
+            // lies when that is less than the level.
+            float2 made = float2(push.bloom_width, push.bloom_height);
+            float2 drawn = max(ceil(extent * 0.5), 1.0);
+            float2 at = uv;
+            if (any(drawn < made))
+            {
+                at = clamp(uv * drawn, 0.5, drawn - 0.5) / made;
+            }
+            float3 b = sampled(push.bloom, at).rgb / tone.w;
             c = lerp(c, b, tone.y);
         }
         float4 grade = row(push.post, POST_GRADE);

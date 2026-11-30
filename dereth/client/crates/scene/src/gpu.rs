@@ -120,6 +120,10 @@ mod imp {
         /// the remaster of every world loaded from now on.
         #[cfg(feature = "remaster")]
         look_file: Option<std::path::PathBuf>,
+        /// Whether the window is in the background, as the frame loop last said
+        /// ([`Self::set_in_background`]).
+        #[cfg(feature = "remaster")]
+        background: bool,
     }
 
     /// A decoded retail surface and the six vertices that stretch it over the back buffer.
@@ -354,6 +358,8 @@ mod imp {
                 marks_white: None,
                 #[cfg(feature = "remaster")]
                 look_file: None,
+                #[cfg(feature = "remaster")]
+                background: false,
             })
         }
 
@@ -826,6 +832,18 @@ mod imp {
             self.window_shown = shown;
         }
 
+        /// Whether the window is in the background, from the next world drawn on: the remaster
+        /// draws its world cheaply there, and as the player's settings ask again once the window
+        /// is the active one.
+        pub fn set_in_background(&mut self, background: bool) {
+            #[cfg(feature = "remaster")]
+            {
+                self.background = background;
+            }
+            #[cfg(not(feature = "remaster"))]
+            let _ = background;
+        }
+
         /// Whether the world is hidden and the override view distance, pushed in once a frame by
         /// [`dereth_client_runtime::teleport::Teleport`].
         pub fn set_world_view_state(&mut self, hidden: bool, view_distance: Option<f32>) {
@@ -1048,6 +1066,8 @@ mod imp {
                 // the override FOV distance over the normal FOV for the whole of the
                 // world and sky passes.
                 let gpu = &mut self.gpu;
+                #[cfg(feature = "remaster")]
+                world.set_remaster_background(self.background, gpu);
                 let (marks, white) = (&self.world_marks, self.marks_white);
                 dereth_render::camera::view_distance_override::with(self.view_distance, || {
                     world.draw(ws, gpu)?;

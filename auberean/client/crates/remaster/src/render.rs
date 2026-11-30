@@ -1266,6 +1266,7 @@ impl Remaster {
             gbuffer: dereth_gfx_passes::gbuffer::Targets {
                 width,
                 height,
+                made: (width, height),
                 albedo,
                 normal,
                 light,

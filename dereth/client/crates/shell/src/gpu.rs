@@ -984,6 +984,10 @@ mod imp {
             SceneRenderer::window_hidden(self)
         }
 
+        fn set_in_background(&mut self, background: bool) {
+            SceneRenderer::set_in_background(self, background);
+        }
+
         fn wait_idle(&mut self) -> Result<(), dereth_client_runtime::present::PresentError> {
             SceneRenderer::wait_idle(self).map_err(crate::present::present_error)
         }

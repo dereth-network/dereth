@@ -317,7 +317,7 @@ impl RtAoPass {
         self.frames
     }
 
-    /// The frame's plan, its target made at the world's size: `None` when the screen-space
+    /// The frame's plan, its target made at the size the world's were: `None` when the screen-space
     /// occlusion draws it, because the pass is off, the device does not trace rays, the
     /// occlusion is not drawn (`ao`, its settings when it is) or the frame built no acceleration
     /// structures (`traced`).
@@ -338,15 +338,15 @@ impl RtAoPass {
             return Ok(None);
         }
         let raw = match self.raw {
-            Some(r) if (r.width, r.height) == (t.width, t.height) => r,
+            Some(r) if (r.width, r.height) == t.made => r,
             old => {
                 if let Some(r) = old {
                     gfx.destroy_texture(r.texture);
                 }
                 let texture = gfx.create_texture(&TextureDesc {
                     label: "remaster traced occlusion",
-                    width: t.width,
-                    height: t.height,
+                    width: t.made.0,
+                    height: t.made.1,
                     mips: 1,
                     format: RAW,
                     usage: TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED,
@@ -354,8 +354,8 @@ impl RtAoPass {
                 let r = Raw {
                     texture,
                     index: gfx.bind_texture(texture)?,
-                    width: t.width,
-                    height: t.height,
+                    width: t.made.0,
+                    height: t.made.1,
                 };
                 self.raw = Some(r);
                 r

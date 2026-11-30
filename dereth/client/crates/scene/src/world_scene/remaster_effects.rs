@@ -27,6 +27,15 @@ pub type RemasterSkinBodies = std::collections::BTreeMap<u32, std::sync::Arc<Rem
 pub use dereth_remaster::render::water::WaterSettings as RemasterWater;
 
 impl SceneDraw {
+    /// Whether the window is in the background, for the remaster's next frame: it draws its
+    /// world cheaply there, without making or letting go of anything, and as the player's
+    /// settings ask again once the window is the active one.
+    pub fn set_remaster_background(&self, background: bool, gpu: &mut Gpu) {
+        if let Some(r) = remaster(gpu) {
+            r.renderer().set_background(background);
+        }
+    }
+
     /// How the remaster draws the water and the puddles, from its next frame on, and from when
     /// it is turned on.
     pub fn set_remaster_water(&mut self, settings: RemasterWater, gpu: &mut Gpu) {

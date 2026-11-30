@@ -22,6 +22,7 @@ mod pack_fight_frames;
 mod pack_launcher_frames;
 mod pack_nameplate_frames;
 mod pack_toggle_frames;
+mod remaster_background_frames;
 pub(crate) mod remaster_frames;
 pub(crate) mod remaster_look_frames;
 mod remaster_off_frames;

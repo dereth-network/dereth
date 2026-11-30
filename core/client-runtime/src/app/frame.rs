@@ -483,6 +483,8 @@ impl<S: Shell> App<S> {
             spans.step(FrameStep::DrawWorld);
             self.events.push(FrameEvent::Step(FrameStep::DrawWorld));
             self.present.set_game_viewport(shell.game_viewport());
+            self.present
+                .set_in_background(!self.pump.state.is_active_app);
             if let Err(e) = self.present.draw_scene(self.world.as_ref()) {
                 tracing::warn!("draw failed: {e}");
                 if self.note_device_lost(&e) {

@@ -192,6 +192,12 @@ impl PostPass {
         self.passes.set_upscaling(display);
     }
 
+    /// Whether the upscaler set is passed over from the next frame on: its targets are kept, and
+    /// the frame is not brought up to the display's size.
+    pub fn skip_upscaler(&mut self, skipped: bool) {
+        self.passes.skip_upscaler(skipped);
+    }
+
     /// Whether the passes run: asked for, or because an upscaler takes the scene from them.
     #[must_use]
     pub fn runs(&self) -> bool {
@@ -384,6 +390,25 @@ impl PostPlan {
         self.passes.output()
     }
 
+    /// Whether the frames are gathered, by the anti-aliasing or an upscaler: the moving parts and
+    /// the grass then write their motion.
+    #[must_use]
+    pub fn gathers(&self) -> bool {
+        self.passes.gathers()
+    }
+
+    /// The size [`Self::output`] was made at.
+    #[must_use]
+    pub fn output_made(&self) -> (u32, u32) {
+        self.passes.output_made()
+    }
+
+    /// The size of the picture [`Self::output`] holds, from its target's top-left corner.
+    #[must_use]
+    pub fn shown_size(&self) -> (u32, u32) {
+        self.passes.shown_size()
+    }
+
     /// Record the passes. `t` are the frame's targets with the scene's colors this pass's own
     /// ([`Self::scene_targets`]); `frame` the frame's constants' index; `outdoor_depth` the depth
     /// the outdoors are placed by, as the resolve has it; `draw` the scene's items', instances'
@@ -407,18 +432,20 @@ impl PostPlan {
         ),
     ) -> Result<Gathered, dereth_gfx::Error> {
         let p = self.passes.targets();
+        let drawn = self.passes.drawn();
         let full = Rect {
             x: 0,
             y: 0,
-            width: p.width,
-            height: p.height,
+            width: drawn.0,
+            height: drawn.1,
         };
         let constants = self.passes.constants();
 
-        // The moving parts' last places, and the grass's, as the wind bent it.
+        // The moving parts' last places, and the grass's, as the wind bent it, where the frames
+        // are gathered.
         let grass = grass.filter(|g| g.blades());
         let motion = match p.motion {
-            Some(motion) if self.moving_count > 0 || grass.is_some() => {
+            Some(motion) if self.passes.gathers() && (self.moving_count > 0 || grass.is_some()) => {
                 r.timestamp("motion");
                 let mut touches = vec![
                     Touch::Buffer(self.commands, Use::Indirect),

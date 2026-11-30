@@ -646,6 +646,14 @@ pub struct RemasterCounts {
     pub particle_items: u32,
     /// Whether the last frame drew water.
     pub water: bool,
+    /// The size the last frame drew, and whether it drew the water's mirror, the grass's motion
+    /// and the upscaler.
+    pub drawn: (u32, u32),
+    pub mirrored: bool,
+    pub grass_motion: bool,
+    pub upscaled: bool,
+    /// Textures its device has made since it was made.
+    pub textures_made: u64,
     /// What the sun's shadows counted.
     pub shadows: ShadowStats,
     /// The bytes its retained scene holds on the device: its pools' buffers and its textures; and
@@ -701,6 +709,11 @@ impl SceneDraw {
             forward: s.last_forward,
             particle_items: s.last_particle_items,
             water: s.last_water,
+            drawn: s.last_drawn,
+            mirrored: s.last_mirrored,
+            grass_motion: s.last_grass_motion,
+            upscaled: s.last_upscaled,
+            textures_made: renderer.device().stats().textures_made,
             shadows: renderer.shadows().1,
             resident_bytes: renderer.resident_bytes(),
             pool_bytes_used: renderer.pool_bytes().iter().map(|p| p.1).sum(),

@@ -440,7 +440,7 @@ impl WaterPass {
         let copy = match self.copy {
             Some(c)
                 if (c.format, c.width, c.height, c.shared)
-                    == (scene, t.width, t.height, t.shared) =>
+                    == (scene, t.made.0, t.made.1, t.shared) =>
             {
                 c
             }
@@ -450,8 +450,8 @@ impl WaterPass {
                 }
                 let desc = TextureDesc {
                     label: "remaster water copy",
-                    width: t.width,
-                    height: t.height,
+                    width: t.made.0,
+                    height: t.made.1,
                     mips: 1,
                     format: scene,
                     usage: TextureUsage::SAMPLED | TextureUsage::TRANSFER_DST,
@@ -464,8 +464,8 @@ impl WaterPass {
                     texture,
                     index: gfx.bind_texture(texture)?,
                     format: scene,
-                    width: t.width,
-                    height: t.height,
+                    width: t.made.0,
+                    height: t.made.1,
                     shared: t.shared,
                 };
                 self.copy = Some(c);

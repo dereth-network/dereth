@@ -217,7 +217,14 @@ struct Pictures {
     /// The depth and the motion as pictures, for an upscaler that takes them so.
     #[cfg(any(all(feature = "dlss", windows), target_os = "macos"))]
     input_pictures: (Bound2, Bound2),
+    /// Zeros, copied over every buffer when it starts over: a copy on the device, where a fill
+    /// can cost the processor the buffers' whole size (Direct3D 12 stages it).
+    zeros: Kept,
 }
+
+/// The most bytes of zeros the upscaler keeps to start its buffers over from, copied as many
+/// times as a buffer needs.
+const ZEROS: u64 = 1 << 24;
 
 /// A picture and its index in the table.
 #[cfg(any(all(feature = "dlss", windows), target_os = "macos"))]
@@ -256,6 +263,22 @@ impl Pictures {
                 make("remaster upscaler depth", dereth_gfx::Format::R32Float)?,
                 make("remaster upscaler motion", LINEAR)?,
             )
+        };
+        // As large as the largest buffer, up to [`ZEROS`]: the display's at eight bytes a pixel.
+        let zeros = {
+            let bytes = (u64::from(display.0) * u64::from(display.1) * 8).clamp(16, ZEROS);
+            let buffer = gfx.create_buffer(&BufferDesc {
+                label: "remaster upscaler zeros",
+                size: bytes,
+                usage: BufferUsage::TRANSFER_SRC | BufferUsage::TRANSFER_DST,
+                location: Location::Gpu,
+            })?;
+            gfx.write_buffer(buffer, 0, &vec![0; usize::try_from(bytes).unwrap_or(16)])?;
+            Kept {
+                buffer,
+                index: super::scene::NONE,
+                bytes,
+            }
         };
         let mut make = |size: (u32, u32), pixel: u64| -> Result<Kept, dereth_gfx::Error> {
             let bytes = (u64::from(size.0) * u64::from(size.1) * pixel).max(16);
@@ -317,6 +340,7 @@ impl Pictures {
                 })?;
                 (texture, gfx.bind_texture(texture)?)
             },
+            zeros,
         };
         Ok(pictures)
     }
@@ -349,6 +373,7 @@ impl Pictures {
         for k in self.all() {
             gfx.destroy_buffer(k.buffer);
         }
+        gfx.destroy_buffer(self.zeros.buffer);
         gfx.destroy_texture(self.shown.0);
         gfx.destroy_texture(self.opaque.0);
         #[cfg(any(all(feature = "dlss", windows), target_os = "macos"))]
@@ -635,6 +660,12 @@ impl UpscalePass {
     #[must_use]
     pub fn dither(&self) -> Option<u32> {
         self.settings.runs().then_some(self.place)
+    }
+
+    /// Passed over for a frame drawn without it: what it keeps is kept for the next frame it
+    /// draws, which starts its history over.
+    pub fn pass_over(&mut self) {
+        self.start_over = true;
     }
 
     /// Off, what it keeps is let go.
@@ -990,7 +1021,12 @@ impl UpscalePlan {
         r.timestamp("upscale");
         if self.start_over {
             for k in p.all() {
-                r.fill_buffer(k.buffer, 0, k.bytes, 0)?;
+                let mut at = 0;
+                while at < k.bytes {
+                    let n = (k.bytes - at).min(p.zeros.bytes);
+                    r.copy_buffer(p.zeros.buffer, 0, k.buffer, at, n)?;
+                    at += n;
+                }
             }
         }
         // What it takes from the frame.

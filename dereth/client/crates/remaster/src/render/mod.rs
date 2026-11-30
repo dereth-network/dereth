@@ -154,6 +154,12 @@ pub struct RenderStats {
     pub last_particle_items: u32,
     /// Whether the last frame drew water.
     pub last_water: bool,
+    /// The size the last frame drew, and whether it drew the water's mirror, the grass's motion
+    /// and the upscaler.
+    pub last_drawn: (u32, u32),
+    pub last_mirrored: bool,
+    pub last_grass_motion: bool,
+    pub last_upscaled: bool,
     /// Bodies posed, their vertices, and the time posing them took, in nanoseconds (an
     /// instrument's count, read from the wall clock).
     pub skin_poses: u64,
@@ -300,6 +306,8 @@ pub struct Renderer {
     /// item, and which of the two lists the device sorted instead: for the checks.
     blended: [Vec<u32>; 2],
     blended_sorted: [bool; 2],
+    /// Whether the window is in the background ([`Self::set_background`]).
+    background: bool,
 }
 
 /// A raw shader from the embedded blobs.
@@ -774,7 +782,23 @@ impl Renderer {
             drawn_sizes: DrawnSizes::default(),
             blended: Default::default(),
             blended_sorted: [false; 2],
+            background: false,
         })
+    }
+
+    /// Whether the window is in the background, from the next frame on. There the frame is drawn
+    /// cheaply ([`background_size`]): at half the display's size each way into the corner of the
+    /// targets the player's settings made, without the water's mirror, the grass's motion or the
+    /// upscaler. Nothing is made or let go either way: what those passes keep stays for the
+    /// frames that draw them again, and only what was gathered over the frames starts over.
+    pub fn set_background(&mut self, on: bool) {
+        self.background = on;
+    }
+
+    /// Whether the window is in the background.
+    #[must_use]
+    pub fn background(&self) -> bool {
+        self.background
     }
 
     /// Whether the targets the frame uses one after another share their memory
@@ -1677,7 +1701,7 @@ impl Renderer {
     /// The targets for a world of `width` by `height`, made again when its size changes.
     fn targets_for(&mut self, width: u32, height: u32) -> Result<Targets, dereth_gfx::Error> {
         if let Some(t) = self.targets {
-            if (t.width, t.height) == (width, height) {
+            if t.made == (width, height) {
                 return Ok(t);
             }
             for x in [
@@ -1730,6 +1754,7 @@ impl Renderer {
         let t = Targets {
             width,
             height,
+            made: (width, height),
             albedo,
             normal,
             light,
@@ -1814,6 +1839,16 @@ impl Renderer {
     fn sampler(&self, which: usize) -> u32 {
         self.samplers.get(which).map_or(0, |(_, i)| *i)
     }
+}
+
+/// The size a frame in the background draws for a display of `display`, whose targets were made
+/// at `made`: half the display's each way, never more than the targets.
+#[must_use]
+pub fn background_size(display: (u32, u32), made: (u32, u32)) -> (u32, u32) {
+    (
+        display.0.div_ceil(2).clamp(1, made.0.max(1)),
+        display.1.div_ceil(2).clamp(1, made.1.max(1)),
+    )
 }
 
 /// The first `count` of the samplers retail's request table names, by request, sharper or softer
@@ -2654,5 +2689,24 @@ impl Renderer {
     #[must_use]
     pub fn pack_counts(&self) -> crate::assets::pack::PackCounts {
         self.packs.counts(&self.tables)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::background_size;
+
+    /// In the background the frame is half the display each way, rounded up, and never more than
+    /// the player's settings made the targets: at the least render scale it is the whole of them.
+    ///
+    /// Behaviour: remaster.background.a-background-frame-is-half-the-display-each-way
+    #[test]
+    fn a_background_frame_is_half_the_display_each_way_and_never_more_than_its_targets() {
+        assert_eq!(background_size((2560, 1440), (2560, 1440)), (1280, 720));
+        assert_eq!(background_size((2560, 1440), (1715, 965)), (1280, 720));
+        assert_eq!(background_size((641, 481), (641, 481)), (321, 241));
+        assert_eq!(background_size((2560, 1440), (1280, 720)), (1280, 720));
+        assert_eq!(background_size((2560, 1440), (1000, 600)), (1000, 600));
+        assert_eq!(background_size((1, 1), (1, 1)), (1, 1));
     }
 }

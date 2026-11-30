@@ -269,6 +269,7 @@ impl PlanarReflection {
         let t = Targets {
             width,
             height,
+            made: (width, height),
             albedo,
             normal,
             light,

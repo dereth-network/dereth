@@ -9,8 +9,13 @@ use dereth_gfx::{Format, SharedMemory, Texture};
 /// The G-buffer's targets and the world's colors, at the world's size.
 #[derive(Debug, Clone, Copy)]
 pub struct Targets {
+    /// The size the frame draws, from the targets' top-left corner: [`Self::made`] or less.
     pub width: u32,
     pub height: u32,
+    /// The size the targets were made at. A frame drawn smaller draws into their top-left
+    /// corner, and each pass makes its own targets at this size too, so a frame of another size
+    /// makes nothing new.
+    pub made: (u32, u32),
     pub albedo: Texture,
     pub normal: Texture,
     pub light: Texture,

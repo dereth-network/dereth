@@ -196,7 +196,7 @@ pub struct TaaTargets {
 #[derive(Debug, Clone, Copy)]
 pub struct Gathered(pub Bound);
 
-/// The passes' targets, at the world's size.
+/// The passes' targets, at the size the world's were made at ([`Targets::made`]).
 #[derive(Debug, Clone, Copy)]
 pub struct PostTargets {
     pub width: u32,
@@ -268,6 +268,11 @@ pub struct PostPass {
     settings: PostSettings,
     /// The display's size, while an upscaler brings the frame up to it.
     display: Option<(u32, u32)>,
+    /// Whether the upscaler is passed over: its targets are kept, but the frame is not brought up
+    /// to the display's size.
+    upscaler_skipped: bool,
+    /// The size the last frame drew.
+    drawn: (u32, u32),
     constants: PerFrame,
     targets: Option<PostTargets>,
     /// Frames drawn, the last one's view and projection together (unmoved), and how far this
@@ -298,6 +303,9 @@ pub struct PostPlan {
     /// upscaler takes.
     fresh: bool,
     hdr: bool,
+    /// The size the frame draws, and whether an upscaler brings it up to the display's.
+    drawn: (u32, u32),
+    upscaled: bool,
 }
 
 /// The `i`th number of the base-`b` Halton sequence, in [0, 1).
@@ -378,6 +386,8 @@ impl PostPass {
             sampler: (sampler, sampler_index),
             settings: PostSettings::default(),
             display: None,
+            upscaler_skipped: false,
+            drawn: (0, 0),
             constants: PerFrame::new(gfx, "remaster post constants", 160, BufferUsage::default())?,
             targets: None,
             frame: 0,
@@ -423,6 +433,13 @@ impl PostPass {
         self.display = display;
     }
 
+    /// Whether the upscaler is passed over from the next frame on, while one is set
+    /// ([`Self::set_upscaling`]): the targets made for it are kept, and the bloom and the tone map
+    /// run at the size the frame draws, on the scene's own colors.
+    pub fn skip_upscaler(&mut self, skipped: bool) {
+        self.upscaler_skipped = skipped;
+    }
+
     /// Whether the passes run: asked for, or because an upscaler takes the scene from them.
     #[must_use]
     pub fn runs(&self) -> bool {
@@ -466,7 +483,7 @@ impl PostPass {
     #[must_use]
     pub fn dither(&self) -> Option<(u32, u32)> {
         let s = self.settings;
-        if !s.runs() || !s.taa || s.check {
+        if !s.runs() || !s.taa || s.check || self.display.is_some() {
             return None;
         }
         let frames = s.frames.clamp(1, 8);
@@ -474,14 +491,21 @@ impl PostPass {
     }
 
     /// Move `camera`'s projection by this frame's part of a pixel, for a world of `extent`
-    /// pixels, when the anti-aliasing runs; the camera as it was.
+    /// pixels, when the anti-aliasing runs (not while an upscaler is set in its place, even one
+    /// passed over); the camera as it was.
     pub fn jitter(&mut self, camera: &mut Camera, extent: (u32, u32)) -> Camera {
         let held = *camera;
         self.jitter = [0.0; 2];
         // Checking the motion, the projection holds still, so the comparison is of the motion
         // alone.
         let s = self.settings;
-        if !s.runs() || !s.taa || s.check || extent.0 == 0 || extent.1 == 0 {
+        if !s.runs()
+            || !s.taa
+            || s.check
+            || self.display.is_some()
+            || extent.0 == 0
+            || extent.1 == 0
+        {
             return held;
         }
         let place = self.frame % s.frames.clamp(1, 8) + 1;
@@ -505,7 +529,7 @@ impl PostPass {
             Uses::upscaled(self.settings, d)
         });
         if let Some(p) = self.targets {
-            if (p.width, p.height, p.uses) == (t.width, t.height, uses) {
+            if (p.width, p.height, p.uses) == (t.made.0, t.made.1, uses) {
                 return Ok(p);
             }
             for x in p.textures() {
@@ -529,7 +553,7 @@ impl PostPass {
                 index: gfx.bind_texture(texture)?,
             })
         };
-        let (w, h) = (t.width, t.height);
+        let (w, h) = t.made;
         // The bloom's levels are of what it reads, which an upscaler leaves at the display's size.
         let (bloom_w, bloom_h) = uses.display.unwrap_or((w, h));
         let scene = make(w, h, scene_format)?;
@@ -601,8 +625,15 @@ impl PostPass {
             return Ok(None);
         }
         let targets = self.targets_for(gfx, t)?;
+        // Gathered at another size, the history is another picture's.
+        let drawn = (t.width, t.height);
+        if drawn != self.drawn {
+            self.last_view_proj = None;
+            self.drawn = drawn;
+        }
+        let upscaled = targets.uses.display.is_some() && !self.upscaler_skipped;
         // The anti-aliasing, or an upscaler in its place, gathers the frames.
-        let gathers = targets.uses.motion;
+        let gathers = targets.uses.taa || upscaled;
         let view_proj = camera.projection * camera.view;
         let still = self.last_view_proj == Some(view_proj);
         let fresh = !gathers || self.last_view_proj.is_none();
@@ -673,6 +704,8 @@ impl PostPass {
             }),
             fresh: fresh || camera.previous_view_projection.is_none(),
             hdr: s.hdr,
+            drawn,
+            upscaled,
         }))
     }
 }
@@ -696,7 +729,33 @@ impl PostPlan {
     /// game then writes the moving objects' motion.
     #[must_use]
     pub fn gathers(&self) -> bool {
-        self.targets.uses.motion
+        self.targets.uses.taa || self.upscaled
+    }
+
+    /// The size the frame draws.
+    #[must_use]
+    pub fn drawn(&self) -> (u32, u32) {
+        self.drawn
+    }
+
+    /// The size [`Self::output`] was made at: the display's where an upscaler is set, the
+    /// world's otherwise.
+    #[must_use]
+    pub fn output_made(&self) -> (u32, u32) {
+        self.targets
+            .uses
+            .display
+            .unwrap_or((self.targets.width, self.targets.height))
+    }
+
+    /// The size of the picture the tone map leaves in [`Self::output`], from its top-left corner:
+    /// the display's where an upscaler brought the frame up to it, the size drawn otherwise.
+    #[must_use]
+    pub fn shown_size(&self) -> (u32, u32) {
+        match self.targets.uses.display {
+            Some(display) if self.upscaled => display,
+            _ => self.drawn,
+        }
     }
 
     /// The passes' constants' index in the table.
@@ -751,8 +810,8 @@ impl PostPlan {
         let full = Rect {
             x: 0,
             y: 0,
-            width: p.width,
-            height: p.height,
+            width: self.drawn.0,
+            height: self.drawn.1,
         };
         let read = 1 - self.write;
         r.timestamp("anti-aliasing");
@@ -802,8 +861,8 @@ impl PostPlan {
                             a.marks[read].index,
                         ],
                         (0, (0, 0)),
-                        NONE,
-                        0,
+                        (NONE, 0),
+                        [(p.width, p.height), (0, 0)],
                     ),
                 )?;
                 d.draw(3, 1, 0, 0);
@@ -825,31 +884,41 @@ impl PostPlan {
     ) -> Result<(), dereth_gfx::Error> {
         let p = self.targets;
         // What the bloom and the tone map run at.
-        let (shown_w, shown_h) = p.uses.display.unwrap_or((p.width, p.height));
+        let (shown_w, shown_h) = self.shown_size();
+        // The size the frames were gathered at: the display's from an upscaler, the world's from
+        // the anti-aliasing or the scene's colors.
+        let gathered_made = match p.uses.display {
+            Some(display) if self.upscaled => display,
+            _ => (p.width, p.height),
+        };
 
-        // The bloom: down the chain, then back up it.
-        if let Some(bloom) = p.bloom {
+        // The bloom: down the chain, then back up it, each level drawn at the size the picture
+        // shown asks of it, into the level made.
+        if let Some(made) = p.bloom {
+            let mut bloom = made;
+            for (level, (w, h)) in bloom.iter_mut().zip(bloom_sizes(shown_w, shown_h)) {
+                (level.1, level.2) = (w, h);
+            }
+            let made_of = |k: usize| (made[k].1, made[k].2);
             r.timestamp("bloom");
-            let mut from = (source, shown_w, shown_h);
+            let mut from = ((source, shown_w, shown_h), gathered_made);
             for (k, level) in bloom.iter().enumerate() {
                 self.bloom_pass(
                     r,
-                    "bloom down",
-                    self.down,
+                    ("bloom down", self.down),
                     *level,
                     from,
                     k == 0,
                     Load::Clear([0.0; 4]),
                 )?;
-                from = *level;
+                from = (*level, made_of(k));
             }
             for k in (0..BLOOM_LEVELS - 1).rev() {
                 self.bloom_pass(
                     r,
-                    "bloom up",
-                    self.up,
+                    ("bloom up", self.up),
                     bloom[k],
-                    bloom[k + 1],
+                    (bloom[k + 1], made_of(k + 1)),
                     false,
                     Load::Keep,
                 )?;
@@ -886,8 +955,8 @@ impl PostPlan {
                         frame,
                         [NONE; 7],
                         (source.index, (shown_w, shown_h)),
-                        p.bloom.map_or(NONE, |b| b[0].0.index),
-                        0,
+                        (p.bloom.map_or(NONE, |b| b[0].0.index), 0),
+                        [gathered_made, p.bloom.map_or((0, 0), |b| (b[0].1, b[0].2))],
                     ),
                 )?;
                 d.draw(3, 1, 0, 0);
@@ -897,16 +966,14 @@ impl PostPlan {
         Ok(())
     }
 
-    /// One step of the bloom: `to` drawn by `pipeline` from `from`; `first`, the first step
-    /// down.
-    #[allow(clippy::too_many_arguments)]
+    /// One step of the bloom, `name` drawn by `pipeline`: `to` (at the size drawn) from `from`
+    /// (at the size drawn, then the size it was made at); `first`, the first step down.
     fn bloom_pass(
         &self,
         r: &mut Recorder<'_>,
-        name: &'static str,
-        pipeline: Pipeline,
+        (name, pipeline): (&'static str, Pipeline),
         to: (Bound, u32, u32),
-        from: (Bound, u32, u32),
+        (from, made): ((Bound, u32, u32), (u32, u32)),
         first: bool,
         load: Load,
     ) -> Result<(), dereth_gfx::Error> {
@@ -934,8 +1001,8 @@ impl PostPlan {
                         0,
                         [NONE; 7],
                         (from.0.index, (from.1, from.2)),
-                        NONE,
-                        u32::from(first),
+                        (NONE, u32::from(first)),
+                        [made, (0, 0)],
                     ),
                 )?;
                 d.draw(3, 1, 0, 0);
@@ -952,17 +1019,25 @@ impl PostPlan {
         frame: u32,
         taa: [u32; 7],
         source: (u32, (u32, u32)),
-        bloom: u32,
-        first: u32,
+        (bloom, first): (u32, u32),
+        made: [(u32, u32); 2],
     ) -> Vec<u8> {
         #[allow(clippy::cast_precision_loss)] // a target's size
-        let size = [
-            (source.1 .0 as f32).to_bits(),
-            (source.1 .1 as f32).to_bits(),
-        ];
+        let float = |v: u32| (v as f32).to_bits();
         let mut w = vec![frame, self.constants];
         w.extend(taa);
-        w.extend([source.0, self.sampler, size[0], size[1], bloom, first]);
+        w.extend([
+            source.0,
+            self.sampler,
+            float(source.1 .0),
+            float(source.1 .1),
+            bloom,
+            first,
+            float(made[0].0),
+            float(made[0].1),
+            float(made[1].0),
+            float(made[1].1),
+        ]);
         push_words(&w)
     }
 }

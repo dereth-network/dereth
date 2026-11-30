@@ -419,7 +419,8 @@ impl LampsPass {
         })
     }
 
-    /// The frame's lamps written, their light's target made at the world's size (`t`'s).
+    /// The frame's lamps written, their light's target made at the size the world's were
+    /// (`t`'s [`Targets::made`]).
     ///
     /// # Errors
     /// What the device refuses.
@@ -430,15 +431,15 @@ impl LampsPass {
         f: &LampsFrame<'_>,
     ) -> Result<LampsPlan, dereth_gfx::Error> {
         let light = match self.light {
-            Some((tex, index, w, h)) if (w, h) == (t.width, t.height) => (tex, index),
+            Some((tex, index, w, h)) if (w, h) == t.made => (tex, index),
             old => {
                 if let Some((tex, ..)) = old {
                     gfx.destroy_texture(tex);
                 }
                 let tex = gfx.create_texture(&TextureDesc {
                     label: "remaster lamps' light",
-                    width: t.width,
-                    height: t.height,
+                    width: t.made.0,
+                    height: t.made.1,
                     mips: 1,
                     format: LAMP_LIGHT,
                     usage: TextureUsage::COLOR_TARGET
@@ -446,7 +447,7 @@ impl LampsPass {
                         | TextureUsage::TRANSFER_SRC,
                 })?;
                 let index = gfx.bind_texture(tex)?;
-                self.light = Some((tex, index, t.width, t.height));
+                self.light = Some((tex, index, t.made.0, t.made.1));
                 (tex, index)
             }
         };

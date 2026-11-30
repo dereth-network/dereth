@@ -98,14 +98,12 @@ const GI: Format = Format::Rgba16Float;
 /// in two, then blurred back up to the world's own pixels by their surfaces.
 const SCREEN_SCALE: u32 = 2;
 
-/// The pass's targets: the light, at the world's size, and the screen's two before it is blurred,
-/// at [`SCREEN_SCALE`]'s share of it.
+/// The pass's targets: the light, at the size the world's were made at, and the screen's two before
+/// it is blurred, at [`SCREEN_SCALE`]'s share of it.
 #[derive(Debug, Clone, Copy)]
 struct GiTargets {
     width: u32,
     height: u32,
-    /// The screen's two's size.
-    screen: (u32, u32),
     /// The memory `gi` shares, where it shares one.
     shared: Option<dereth_gfx::SharedMemory>,
     /// The bounced light at the world's size: written whole, and read by the resolve alone, it
@@ -249,8 +247,9 @@ impl GiPass {
         gfx: &mut Device,
         t: &Targets,
     ) -> Result<GiTargets, dereth_gfx::Error> {
+        let (width, height) = t.made;
         if let Some(a) = self.targets {
-            if (a.width, a.height, a.shared) == (t.width, t.height, t.shared) {
+            if (a.width, a.height, a.shared) == (width, height, t.shared) {
                 return Ok(a);
             }
             for x in [a.gi, a.raw, a.across] {
@@ -258,10 +257,7 @@ impl GiPass {
             }
         }
         let usage = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED | TextureUsage::TRANSFER_SRC;
-        let screen = (
-            t.width.div_ceil(SCREEN_SCALE),
-            t.height.div_ceil(SCREEN_SCALE),
-        );
+        let screen = (width.div_ceil(SCREEN_SCALE), height.div_ceil(SCREEN_SCALE));
         let desc = |(width, height): (u32, u32)| TextureDesc {
             label: "remaster bounced light",
             width,
@@ -271,8 +267,8 @@ impl GiPass {
             usage,
         };
         let gi = match t.shared {
-            Some(m) => gfx.create_texture_in(&desc((t.width, t.height)), m)?,
-            None => gfx.create_texture(&desc((t.width, t.height)))?,
+            Some(m) => gfx.create_texture_in(&desc((width, height)), m)?,
+            None => gfx.create_texture(&desc((width, height)))?,
         };
         let (raw, across) = (
             gfx.create_texture(&desc(screen))?,
@@ -284,9 +280,8 @@ impl GiPass {
             gfx.bind_texture(across)?,
         ];
         let a = GiTargets {
-            width: t.width,
-            height: t.height,
-            screen,
+            width,
+            height,
             shared: t.shared,
             gi,
             raw,
@@ -586,6 +581,12 @@ impl GiPlan {
         pools: [u32; 9],
     ) -> Result<(), dereth_gfx::Error> {
         let g = self.targets;
+        // The sizes the frame draws, at the world's size and at the screen's share.
+        let drawn = (t.width, t.height);
+        let screen_drawn = (
+            t.width.div_ceil(SCREEN_SCALE),
+            t.height.div_ceil(SCREEN_SCALE),
+        );
         let mut gbuffer = vec![
             Touch::Texture(t.albedo, Use::Sampled),
             Touch::Texture(t.normal, Use::Sampled),
@@ -687,7 +688,7 @@ impl GiPlan {
             touches.push(Touch::Buffer(b.probes, Use::StorageRead));
             fullscreen(
                 r,
-                (g.gi, (g.width, g.height)),
+                (g.gi, drawn),
                 apply,
                 push_words(&[
                     frame,
@@ -718,14 +719,14 @@ impl GiPlan {
         ]);
         words.extend(s.screen_reach.max(0.5).to_le_bytes());
         words.extend(SCREEN_SCALE.to_le_bytes());
-        fullscreen(r, (g.raw, g.screen), screen, words, &gbuffer)?;
+        fullscreen(r, (g.raw, screen_drawn), screen, words, &gbuffer)?;
         // Across at the screen's share, from its own; then up, at the world's size, from the
         // screen's share, which brings it back to every pixel.
         let mut touches = gbuffer.clone();
         touches.push(Touch::Texture(g.raw, Use::Sampled));
         fullscreen(
             r,
-            (g.across, g.screen),
+            (g.across, screen_drawn),
             blur,
             push_words(&[
                 frame,
@@ -743,7 +744,7 @@ impl GiPlan {
         touches.push(Touch::Texture(g.across, Use::Sampled));
         fullscreen(
             r,
-            (g.gi, (g.width, g.height)),
+            (g.gi, drawn),
             blur,
             push_words(&[
                 frame,

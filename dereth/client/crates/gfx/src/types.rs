@@ -608,6 +608,9 @@ pub struct Stats {
     pub buffers: u32,
     /// Textures alive, lent images not counted.
     pub textures: u32,
+    /// Textures made since the device was, lent images not counted: work that makes none leaves
+    /// it as it was.
+    pub textures_made: u64,
     /// Samplers alive.
     pub samplers: u32,
     /// Recordings submitted or finished.

@@ -125,6 +125,39 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "remaster.background.a-background-frame-draws-less-and-makes-nothing",
+        says: "While the window is in the background the remaster draws its world at half the \
+               display's size each way, without the water's mirror, the grass's motion or the \
+               upscaler, and going into the background and out of it makes no texture and \
+               builds no pipeline.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-BACKGROUND"),
+        station: "dereth-client::gpu::rendering::remaster_background::a_background_frame_is_drawn_at_half_size_without_the_mirror_the_grass_motion_or_the_upscaler",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "remaster.background.a-background-frame-is-half-the-display-each-way",
+        says: "In the background the remaster's frame is half the display each way, and never \
+               larger than the player's own render size made its pictures.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-BACKGROUND-SIZE"),
+        station: "dereth-remaster::lib::render::tests::a_background_frame_is_half_the_display_each_way_and_never_more_than_its_targets",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "remaster.background.the-active-window-draws-as-the-players-settings-ask-again",
+        says: "Once the window is the active one again the remaster draws as the player's \
+               settings ask, and the picture settles back to the one drawn before the window \
+               went to the background.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-BACKGROUND-RETURN"),
+        station: "dereth-client::gpu::rendering::remaster_background::back_in_the_foreground_the_frame_is_the_one_the_players_settings_draw",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "remaster.build.the-desktop-client-carries-the-remaster-and-the-browser-client-never-does",
         says: "The desktop client is built with the remaster, and the browser client never is: neither \
                its manifest nor anything it depends on for its target asks for it.",

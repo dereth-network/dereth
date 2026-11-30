@@ -241,6 +241,9 @@ pub trait Presentation: std::fmt::Debug {
     fn window_hidden(&self) -> bool {
         false
     }
+    /// Whether the window is in the background (not the active one), said before each frame's
+    /// world is drawn: a presentation may draw the world more cheaply there.
+    fn set_in_background(&mut self, _background: bool) {}
     /// The last release of the shutdown sequence.
     fn wait_idle(&mut self) -> Result<(), PresentError>;
 

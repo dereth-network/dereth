@@ -678,6 +678,7 @@ impl Device {
             shares,
         });
         self.stats.textures += 1;
+        self.stats.textures_made += 1;
         Ok(Texture(id))
     }
 

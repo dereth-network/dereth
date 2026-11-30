@@ -118,6 +118,8 @@ pub struct Plan {
     ao: Option<super::ao::AoPlan>,
     /// The post passes' frame, when they run.
     post: Option<super::post::PostPlan>,
+    /// Whether the window is in the background: the grass writes no motion.
+    background: bool,
     /// The upscaler's frame, when one stands in for the anti-aliasing.
     upscale: Option<super::upscale::UpscalePlan>,
     /// The water pass's frame, when it runs.
@@ -157,13 +159,27 @@ impl Renderer {
         // Every pass lights the frame by the intent: retail's light with the look laid over it.
         frame.light = self.intents.of(&frame).light.clone();
         // With an upscaler on the world is drawn at the render size, which is otherwise the
-        // display's, and the post passes bring the frame up to the display's.
+        // display's, and the post passes bring the frame up to the display's. In the background
+        // it is drawn smaller still, into the corner of the same targets, with no upscaler: the
+        // targets, the upscaler's and the samplers stay as the player's settings made them.
         let display = (area.width, area.height);
-        let render = self.upscale.settings().render_size(display);
+        let made = self.upscale.settings().render_size(display);
+        let background = self.background;
+        let render = if background {
+            super::background_size(display, made)
+        } else {
+            made
+        };
         self.use_mip_bias(self.upscale.settings().mip_bias(display))?;
         self.post
             .set_upscaling(self.upscale.settings().runs().then_some(display));
-        let (camera, dither) = match self.upscale.next_jitter(render, display) {
+        self.post.skip_upscaler(background);
+        let jitter = if background {
+            None
+        } else {
+            self.upscale.next_jitter(render, display)
+        };
+        let (camera, dither) = match jitter {
             Some(clip) => (
                 self.post.jitter_by(&mut frame.camera, clip),
                 self.upscale.dither().map(free_turns),
@@ -175,7 +191,11 @@ impl Renderer {
                     .map(|(place, count)| sequence_turns(place, count)),
             ),
         };
-        let targets = self.targets_for(render.0, render.1)?;
+        let targets = Targets {
+            width: render.0,
+            height: render.1,
+            ..self.targets_for(made.0, made.1)?
+        };
         self.area = (
             u32::try_from(area.x).unwrap_or(0),
             u32::try_from(area.y).unwrap_or(0),
@@ -236,6 +256,10 @@ impl Renderer {
             &self.scene,
         )?;
         let upscale = match &post {
+            Some(_) if background => {
+                self.upscale.pass_over();
+                None
+            }
             Some(p) if self.upscale.settings().runs() => {
                 let inputs = p.upscale_inputs();
                 Some(
@@ -382,7 +406,7 @@ impl Renderer {
                 &camera,
                 &rows,
                 &written,
-                render,
+                made,
                 &self.instances,
             )?
         } else {
@@ -427,7 +451,7 @@ impl Renderer {
             };
             let ask = air.then(|| super::sky::AirAsk {
                 low_fog,
-                size: (targets.width, targets.height),
+                size: targets.made,
                 shared: targets.shared,
                 clouds: super::sky::cloud_map(&frame)
                     .and_then(|m| Some((m, self.scene.sky_picture(m.gfx)?, self.sampler(0)))),
@@ -544,13 +568,15 @@ impl Renderer {
             }
             _ => None,
         };
-        // The scene mirrored in the water nearest the eye, where the reflections are not traced.
+        // The scene mirrored in the water nearest the eye, where the reflections are not traced;
+        // not in the background.
         let water_traced = self.water.wants_rays() && rt.is_some();
         let planar = match &sky_rows {
             Some(sky)
                 if self.water.settings().on
                     && self.water.settings().planar
                     && !water_traced
+                    && !background
                     && frame.landscape
                     && !drawn.inside =>
             {
@@ -813,7 +839,7 @@ impl Renderer {
                 scene: &self.scene,
                 clip: camera.projection * camera.view,
                 eye: camera.eye,
-                pixels: super::forest::pixels_a_meter(camera.projection, targets.height),
+                pixels: super::forest::pixels_a_meter(camera.projection, targets.made.1),
                 constants: self.constants.index,
                 clamp: samplers[1],
                 weather: weather
@@ -846,6 +872,12 @@ impl Renderer {
         let gi = self
             .gi
             .prepare(&mut self.gfx, &frame, &self.scene, &targets, rt)?;
+        self.stats.last_drawn = render;
+        self.stats.last_mirrored = planar.is_some();
+        self.stats.last_upscaled = upscale.is_some();
+        self.stats.last_grass_motion = !background
+            && grass.as_ref().is_some_and(super::grass::GrassPlan::blades)
+            && post.as_ref().is_some_and(super::post::PostPlan::gathers);
         Ok(Some(Plan {
             pipelines,
             targets: post.as_ref().map_or(targets, |p| p.scene_targets(targets)),
@@ -935,6 +967,7 @@ impl Renderer {
             sky_probe,
             planar,
             post,
+            background,
             upscale,
             weather,
         }))
@@ -2024,7 +2057,10 @@ impl Plan {
                 self.frame,
                 (outdoor_depth, outdoor_depth_index),
                 ([self.items, self.instances, self.vertices], self.indices),
-                (self.upscale.as_ref(), self.grass.as_ref()),
+                (
+                    self.upscale.as_ref(),
+                    self.grass.as_ref().filter(|_| !self.background),
+                ),
             )?),
             None => None,
         };
@@ -2053,6 +2089,16 @@ impl Plan {
             .post
             .as_ref()
             .map_or((t.color, t.index[5]), super::post::PostPlan::output);
+        // The size of the picture shown, from its target's corner: the display's where an
+        // upscaler brought it up to that, the size drawn otherwise.
+        let shown_size = self
+            .post
+            .as_ref()
+            .map_or((t.width, t.height), super::post::PostPlan::shown_size);
+        let shown_made = self
+            .post
+            .as_ref()
+            .map_or(t.made, super::post::PostPlan::output_made);
         // The frame's depth: the world's, without the grass outdoors.
         let (depth_kept, depth_kept_index) = if self.grass.is_some() && !self.inside {
             (t.outdoor_depth, t.index[6])
@@ -2083,9 +2129,24 @@ impl Plan {
             |d| {
                 d.set_pipeline(self.pipelines.composite)?;
                 #[allow(clippy::cast_precision_loss)] // targets' sizes
-                let depth_scale = [
-                    t.width as f32 / self.area.width as f32,
-                    t.height as f32 / self.area.height as f32,
+                let scale = |size: (u32, u32)| {
+                    [
+                        size.0 as f32 / self.area.width as f32,
+                        size.1 as f32 / self.area.height as f32,
+                    ]
+                };
+                let depth_scale = scale((t.width, t.height));
+                let color_scale = if shown_size == (self.area.width, self.area.height) {
+                    [1.0, 1.0]
+                } else {
+                    scale(shown_size)
+                };
+                #[allow(clippy::cast_precision_loss)] // targets' sizes
+                let shown_floats = [
+                    shown_size.0 as f32,
+                    shown_size.1 as f32,
+                    shown_made.0 as f32,
+                    shown_made.1 as f32,
                 ];
                 d.push(
                     0,
@@ -2096,6 +2157,13 @@ impl Plan {
                         u32::try_from(self.area.y).unwrap_or(0),
                         depth_scale[0].to_bits(),
                         depth_scale[1].to_bits(),
+                        color_scale[0].to_bits(),
+                        color_scale[1].to_bits(),
+                        shown_floats[0].to_bits(),
+                        shown_floats[1].to_bits(),
+                        shown_floats[2].to_bits(),
+                        shown_floats[3].to_bits(),
+                        self.clamp,
                     ]),
                 )?;
                 d.draw(3, 1, 0, 0);

@@ -52,7 +52,7 @@ impl Default for AoSettings {
     }
 }
 
-/// The pass's targets, at the world's size.
+/// The pass's targets, at the size the world's were made at ([`Targets::made`]).
 #[derive(Debug, Clone, Copy)]
 struct AoTargets {
     width: u32,
@@ -80,9 +80,10 @@ pub struct AoPass {
     settings: AoSettings,
     constants: PerFrame,
     targets: Option<AoTargets>,
-    /// Frames drawn, and the last one's view and projection together.
+    /// Frames drawn, the last one's view and projection together, and the size it drew.
     frame: u32,
     last_view_proj: Option<Mat4>,
+    drawn: (u32, u32),
 }
 
 /// One frame of the pass, as [`AoPass::prepare`] made it.
@@ -92,6 +93,8 @@ pub struct AoPlan {
     gather: Pipeline,
     upsample: Pipeline,
     targets: AoTargets,
+    /// The size the frame draws, at full resolution.
+    drawn: (u32, u32),
     /// The history this frame writes, and the one it reads.
     write: usize,
     constants: u32,
@@ -135,6 +138,7 @@ impl AoPass {
             targets: None,
             frame: 0,
             last_view_proj: None,
+            drawn: (0, 0),
         })
     }
 
@@ -189,15 +193,16 @@ impl AoPass {
         gfx: &mut Device,
         t: &Targets,
     ) -> Result<AoTargets, dereth_gfx::Error> {
+        let (width, height) = t.made;
         if let Some(a) = self.targets {
-            if (a.width, a.height, a.shared) == (t.width, t.height, t.shared) {
+            if (a.width, a.height, a.shared) == (width, height, t.shared) {
                 return Ok(a);
             }
             for x in [a.raw, a.history[0], a.history[1], a.ao] {
                 gfx.destroy_texture(x);
             }
         }
-        let (hw, hh) = (t.width.div_ceil(2), t.height.div_ceil(2));
+        let (hw, hh) = (width.div_ceil(2), height.div_ceil(2));
         let usage = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLED | TextureUsage::TRANSFER_SRC;
         let desc = |width, height, format| TextureDesc {
             label: "remaster occlusion",
@@ -213,7 +218,7 @@ impl AoPass {
         };
         let mut make = |width, height, format| gfx.create_texture(&desc(width, height, format));
         let history = [make(hw, hh, HALF)?, make(hw, hh, HALF)?];
-        let ao = make(t.width, t.height, FULL)?;
+        let ao = make(width, height, FULL)?;
         let index = [
             gfx.bind_texture(raw)?,
             gfx.bind_texture(history[0])?,
@@ -221,8 +226,8 @@ impl AoPass {
             gfx.bind_texture(ao)?,
         ];
         let a = AoTargets {
-            width: t.width,
-            height: t.height,
+            width,
+            height,
             shared: t.shared,
             raw,
             history,
@@ -254,6 +259,12 @@ impl AoPass {
             return Ok(None);
         }
         let targets = self.targets_for(gfx, t)?;
+        // Gathered at another size, the history is another picture's.
+        let drawn = (t.width, t.height);
+        if drawn != self.drawn {
+            self.last_view_proj = None;
+            self.drawn = drawn;
+        }
         let view_proj = camera.projection * camera.view;
         // Still: the view the same as last frame's, to the bit, and something gathered.
         let still = self.last_view_proj == Some(view_proj);
@@ -285,8 +296,8 @@ impl AoPass {
             );
             rows.0.push(
                 [
-                    targets.width.div_ceil(2) as f32,
-                    targets.height.div_ceil(2) as f32,
+                    drawn.0.div_ceil(2) as f32,
+                    drawn.1.div_ceil(2) as f32,
                     if still { 1.0 } else { 0.0 },
                     if s.indoors { 1.0 } else { 0.0 },
                 ]
@@ -313,6 +324,7 @@ impl AoPass {
             gather: self.gather,
             upsample: self.upsample,
             targets,
+            drawn,
             write,
             constants: self.constants.index,
         }))
@@ -334,12 +346,13 @@ impl AoPlan {
         outdoor_depth: (Texture, u32),
     ) -> Result<(), dereth_gfx::Error> {
         let a = self.targets;
+        let (width, height) = self.drawn;
         let read = 1 - self.write;
         let half = Rect {
             x: 0,
             y: 0,
-            width: a.width.div_ceil(2),
-            height: a.height.div_ceil(2),
+            width: width.div_ceil(2),
+            height: height.div_ceil(2),
         };
         let push = |raw: u32, history: u32| {
             push_words(&[
@@ -411,8 +424,8 @@ impl AoPlan {
                 area: Some(Rect {
                     x: 0,
                     y: 0,
-                    width: a.width,
-                    height: a.height,
+                    width,
+                    height,
                 }),
             },
             |d| {

@@ -462,6 +462,7 @@ impl Device {
             lent: false,
         })?;
         self.stats.textures += 1;
+        self.stats.textures_made += 1;
         Ok(id)
     }
 
