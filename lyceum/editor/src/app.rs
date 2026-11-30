@@ -2552,6 +2552,11 @@ impl EditorApp {
             UiAction::PutBackSaved(w) => self.put_back_saved(&w),
             UiAction::PutBackServer(c) => self.put_back_server(c),
             UiAction::DeleteWeenie(w) => self.delete_weenie(&w),
+            UiAction::DeleteWeenieWithUses(w) => self.delete_weenie_with_uses(&w),
+            UiAction::KeepWeenie => {
+                self.definition.delete_asking = None;
+                Ok(())
+            }
             UiAction::RemoveInPatch(c, gone) => {
                 self.rows_remove(&rows_edit::Removable::Weenie(c), gone)
             }
@@ -5691,8 +5696,11 @@ enum UiAction {
     /// A weenie's file put back as saved; the pack's change of a server's class taken away.
     PutBackSaved(Weenie),
     PutBackServer(u32),
-    /// A pack's own weenie deleted, once nothing names it.
+    /// A pack's own weenie deleted, once nothing names it; one a repository's layer makes, asked
+    /// about first while anything does: deleted with what names it, or kept.
     DeleteWeenie(Weenie),
+    DeleteWeenieWithUses(Weenie),
+    KeepWeenie,
     /// A world repository's weenie taken away in the patch being edited (`true`), or no longer.
     RemoveInPatch(u32, bool),
     /// The editor back to the weenie it showed before, or forward again.

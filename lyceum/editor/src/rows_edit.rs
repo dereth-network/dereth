@@ -74,6 +74,14 @@ pub fn patch_name(title: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
+/// Whether a weenie of the layer being edited offers Put back as below: one the layer changes
+/// (`set`) that the world below has. One the layer makes (`own`) has nothing below to go back
+/// to: taking its row away would take it out of the world, so it is deleted instead.
+#[must_use]
+pub fn offers_put_back(set: bool, own: bool) -> bool {
+    set && !own
+}
+
 impl EditorApp {
     /// Edit the repository the Rows tab has open, in its newest layer that can be shown; or none,
     /// when it has none open.
@@ -256,17 +264,17 @@ impl EditorApp {
     }
 
     /// A weenie menu's entries for weenie class `class` of the repository being edited: put back
-    /// as below, when its layer changes it (`set`); and in a patch, taken away or kept.
+    /// as below, when its layer changes one the world below has (`set`, and not `own`); and in a
+    /// patch, taken away or kept. One the layer makes (`own`) is deleted instead.
     pub(super) fn layer_menu(
         &mut self,
         ui: &mut egui::Ui,
         class: u32,
-        set: bool,
-        patch: bool,
+        (set, own, patch): (bool, bool, bool),
         out: &mut Vec<super::UiAction>,
     ) {
         let t = self.text.table();
-        if set
+        if offers_put_back(set, own)
             && ui
                 .button(t.get("definition.put_back_below"))
                 .on_hover_text(t.get("definition.put_back_below_about"))
@@ -478,6 +486,16 @@ mod tests {
             "wielded-treasure 9"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn put_back_as_below_is_offered_only_for_a_weenie_the_world_below_has() {
+        assert!(offers_put_back(true, false), "changed here, below too");
+        assert!(
+            !offers_put_back(true, true),
+            "the layer's own: deleted instead"
+        );
+        assert!(!offers_put_back(false, false), "nothing changed here");
     }
 
     #[test]

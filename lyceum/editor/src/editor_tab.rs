@@ -383,8 +383,12 @@ impl EditorApp {
     /// stands again everywhere.
     ///
     /// # Errors
-    /// The pack being edited does not change it.
+    /// The pack being edited does not change it, or it is a class the repository's layer being
+    /// edited makes, which nothing below it has to put back: it is deleted instead.
     pub fn put_back_server(&mut self, class: u32) -> Result<(), String> {
+        if self.session.layer_makes(class) {
+            return Err(self.say("messages.nothing_below"));
+        }
         let (file, mine) = self
             .session
             .weenie_file(&Weenie::Class(class))
@@ -398,12 +402,17 @@ impl EditorApp {
 
     /// The pack being edited's own weenie `w` deleted, as one step: refused while anything names
     /// it, the Definition pane then listing what does. The editor, the pane and the spawn tool let
-    /// go of it.
+    /// go of it. One the repository's layer being edited makes, still named, is asked about
+    /// first ([`Self::delete_weenie_question`]): deleted with what names it, or kept.
     ///
     /// # Errors
     /// One of the server's weenies, another pack's, or one still named anywhere.
     pub fn delete_weenie(&mut self, w: &Weenie) -> Result<(), String> {
         let named = self.session.named_anywhere(w);
+        if !named.is_empty() && matches!(w, Weenie::Class(c) if self.session.layer_makes(*c)) {
+            self.definition.delete_asking = Some(w.clone());
+            return Ok(());
+        }
         if !named.is_empty() {
             let name = self.weenie_entry(w).map_or_else(
                 || super::form::weenie_label(w, &self.text.table()),
@@ -417,6 +426,28 @@ impl EditorApp {
         }
         let op = self.session.weenie_removal(w).map_err(|e| e.to_string())?;
         self.apply(&op, false)?;
+        self.let_go_of_weenie(w);
+        Ok(())
+    }
+
+    /// Weenie `w` deleted with everything that names it, as one step, once the question before
+    /// it is answered so: its spawns, and the rows of other weenies that name it.
+    ///
+    /// # Errors
+    /// What [`lyceum_foundry::edit::Session::weenie_removal_with_uses`] refuses.
+    pub fn delete_weenie_with_uses(&mut self, w: &Weenie) -> Result<(), String> {
+        self.definition.delete_asking = None;
+        let op = self
+            .session
+            .weenie_removal_with_uses(w)
+            .map_err(|e| e.to_string())?;
+        self.apply(&op, false)?;
+        self.let_go_of_weenie(w);
+        Ok(())
+    }
+
+    /// The editor, the pane and the spawn tool let go of weenie `w`, deleted.
+    fn let_go_of_weenie(&mut self, w: &Weenie) {
         self.editor.forget(w);
         if self.editor.weenie().is_none() {
             self.editor.open = false;
@@ -425,7 +456,6 @@ impl EditorApp {
         if self.panels.weenie.as_ref() == Some(w) {
             self.panels.weenie = None;
         }
-        Ok(())
     }
 
     /// The editor's tab: its weenie's head, Back and Forward and the menu, and the form.
@@ -595,8 +625,14 @@ impl EditorApp {
                         out.push(UiAction::PutBackServer(c));
                     }
                 }
-                if let (Some(c), Some(Owner::Layer { set, patch, .. })) = (class, owner) {
-                    self.layer_menu(ui, c, *set, *patch, out);
+                if let (
+                    Some(c),
+                    Some(Owner::Layer {
+                        set, own, patch, ..
+                    }),
+                ) = (class, owner)
+                {
+                    self.layer_menu(ui, c, (*set, *own, *patch), out);
                 }
                 if matches!(
                     owner,

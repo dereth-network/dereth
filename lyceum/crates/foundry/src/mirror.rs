@@ -348,6 +348,17 @@ impl Mirror {
             .collect()
     }
 
+    /// The weenie classes of the world below the layer.
+    #[must_use]
+    pub fn below_classes(&self) -> BTreeSet<u32> {
+        self.below
+            .iter()
+            .filter(|(_, b)| b.kind == "weenie")
+            .filter_map(|(_, b)| b.row.get("class")?.as_integer())
+            .filter_map(|c| u32::try_from(c).ok())
+            .collect()
+    }
+
     /// Whether the world below the layer has item `item`.
     #[must_use]
     pub fn below_has(&self, item: &str) -> bool {

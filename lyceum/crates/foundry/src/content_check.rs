@@ -2,11 +2,11 @@
 //!
 //! - **Types:** each property's value is of its table's type, and each property id is one the
 //!   server's schema has for that type (when the schema is known).
-//! - **Classes:** every class an emote action, a generator profile or a create-list row names is a
-//!   pack's weenie (`{{wcid:...}}`) or a class of the world database (when it is known). A
-//!   generator's treasure entry names a loot table instead, as a death treasure (data id 35) and a
-//!   wielded treasure (data id 32) do: one the packs and the world do not have is a warning (when
-//!   the world's are known), as the server makes nothing of it.
+//! - **Classes:** every class a spawn, an emote action, a generator profile or a create-list row
+//!   names is a pack's weenie (`{{wcid:...}}`) or a class of the world database (when it is
+//!   known). A generator's treasure entry names a loot table instead, as a death treasure (data id
+//!   35) and a wielded treasure (data id 32) do: one the packs and the world do not have is a
+//!   warning (when the world's are known), as the server makes nothing of it.
 //! - **Quests** (warnings, as the server stamps an unregistered quest too): every quest a quest
 //!   action names is registered, in a pack's `quest` rows or the world database's; and a quest a
 //!   pack registers is used. An emote set's `quest` is the label a quest or test action answers
@@ -250,6 +250,9 @@ pub fn check(
                     &mut lines,
                     &mut fault,
                 );
+            }
+            "landblock_instance" => {
+                class("weenie_Class_Id", "a spawn", &mut lines, &mut fault);
             }
             "weenie_properties_spell_book" => {
                 if let Some(v) = row.get("spell") {

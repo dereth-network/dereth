@@ -306,6 +306,7 @@ impl EditorApp {
             }
         }
         self.delete_dungeon_question(ui.ctx(), &mut pass.actions);
+        self.delete_weenie_question(ui.ctx(), &mut pass.actions);
         self.creator_dialog(ui.ctx(), &mut pass.actions);
         pass
     }

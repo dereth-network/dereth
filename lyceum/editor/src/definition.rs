@@ -70,6 +70,9 @@ pub struct Definition {
     pub menu_button: Option<egui::Rect>,
     pub menu_items: Vec<String>,
     pub delete_button: Option<egui::Rect>,
+    /// The weenie whose Delete is being asked about, and the question's Delete, as drawn last.
+    pub delete_asking: Option<Weenie>,
+    pub delete_with_uses_button: Option<egui::Rect>,
     /// What names a weenie, as last found.
     pub(super) used_by: Option<super::usages::UsedBy>,
     /// Where a weenie appears, as last gathered and drawn.
@@ -264,6 +267,84 @@ impl EditorApp {
         });
     }
 
+    /// The question before a weenie the repository's layer makes is deleted while anything names
+    /// it, over the whole window: what names it, one line each, and the choice to delete those
+    /// too, or to cancel. A treasure table that holds it is changed by hand first.
+    pub(super) fn delete_weenie_question(&mut self, ctx: &egui::Context, out: &mut Vec<UiAction>) {
+        let Some(w) = self.definition.delete_asking.clone() else {
+            return;
+        };
+        let t = self.text.table();
+        let named = self.session.named_anywhere(&w);
+        let name = self
+            .weenie_entry(&w)
+            .map_or_else(|| super::form::weenie_label(&w, &t), |e| e.name.clone());
+        let mut lines: Vec<String> = named
+            .spawns
+            .iter()
+            .map(|s| {
+                t.fill(
+                    "definition.delete_spawn",
+                    &[
+                        ("guid", &s.guid),
+                        ("landblock", &format!("{:04X}", s.landblock())),
+                    ],
+                )
+            })
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for (by, how) in &named.by {
+            let words = self.use_words(*how);
+            if !seen.insert((by.clone(), words.clone())) {
+                continue;
+            }
+            let by_name = self
+                .weenie_entry(by)
+                .map_or_else(|| super::form::weenie_label(by, &t), |e| e.name.clone());
+            lines.push(format!("{by_name} {words}"));
+        }
+        for id in &named.loot {
+            lines.push(format!(
+                "{} {}",
+                t.fill("usages.in_loot", &[("id", id)]),
+                t.get("usages.lists")
+            ));
+        }
+        const SHOWN: usize = 12;
+        let shown = egui::Modal::new(egui::Id::new("delete weenie")).show(ctx, |ui| {
+            ui.label(t.fill(
+                "definition.delete_asking",
+                &[("name", &name), ("n", &named.places())],
+            ));
+            ui.add_space(4.0);
+            for line in lines.iter().take(SHOWN) {
+                ui.label(format!("• {line}"));
+            }
+            if lines.len() > SHOWN {
+                ui.weak(t.fill("usages.more", &[("n", &(lines.len() - SHOWN))]));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let all = ui
+                    .add_enabled(
+                        named.loot.is_empty(),
+                        egui::Button::new(t.get("definition.delete_all")),
+                    )
+                    .on_disabled_hover_text(t.get("definition.delete_loot_first"));
+                self.definition.delete_with_uses_button = Some(all.rect);
+                if all.clicked() {
+                    out.push(UiAction::DeleteWeenieWithUses(w.clone()));
+                }
+                if ui.button(t.get("definition.delete_cancel")).clicked() {
+                    out.push(UiAction::KeepWeenie);
+                }
+            });
+        });
+        if shown.should_close() {
+            out.push(UiAction::KeepWeenie);
+        }
+    }
+
     /// The pane's menu: Make a copy, Find usages, Copy class id, New weenie; for the pack's
     /// change of a server's weenie, Put back the server's; for the pack's own, Delete.
     fn definition_menu(
@@ -307,8 +388,14 @@ impl EditorApp {
                     out.push(UiAction::PutBackServer(*c));
                 }
             }
-            if let (Weenie::Class(c), Owner::Layer { set, patch, .. }) = (w, owner) {
-                self.layer_menu(ui, *c, *set, *patch, out);
+            if let (
+                Weenie::Class(c),
+                Owner::Layer {
+                    set, own, patch, ..
+                },
+            ) = (w, owner)
+            {
+                self.layer_menu(ui, *c, (*set, *own, *patch), out);
             }
             if item(ui, t.get("creator.open")).clicked() {
                 out.push(UiAction::NewWeenie(None));

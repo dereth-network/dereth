@@ -1434,6 +1434,52 @@ pub fn outdoor_cell(x: f32, y: f32) -> u32 {
 
 /// A token's symbol, qualified for the pack whose file names it: `{{wcid:guide}}` in pack
 /// `holtburg` is `holtburg:guide`. `None` for a value that is no token.
+/// Weenie `w` as a message names it: its class, or its symbol.
+fn weenie_words(w: &Weenie) -> String {
+    match w {
+        Weenie::Class(c) => c.to_string(),
+        Weenie::Symbol(s) => s.clone(),
+    }
+}
+
+/// SQL `text` of a weenie without its rows that name the weenie `names` says a value names: its
+/// create-list rows and generator profiles (but a generator's treasure entries, which name loot
+/// tables), its emote sets that answer to it (with their actions), and its emote actions.
+fn without_uses(text: &str, names: &dyn Fn(&str) -> bool) -> String {
+    let mut doc = crate::content::SqlDoc::parse(text);
+    let named = |doc: &crate::content::SqlDoc, r| doc.raw(r, "weenie_Class_Id").is_some_and(names);
+    for table in [
+        "weenie_properties_create_list",
+        "weenie_properties_generator",
+    ] {
+        while let Some(r) = doc.rows(table).into_iter().find(|r| {
+            named(&doc, *r)
+                && !doc
+                    .raw(*r, "where_Create")
+                    .and_then(sql_ids::number)
+                    .is_some_and(|p| p & sql_ids::TREASURE_PLACE != 0)
+        }) {
+            doc.remove_row(r);
+        }
+    }
+    while let Some(i) = doc.emote_sets().iter().position(|e| named(&doc, e.emote)) {
+        doc.remove_emote_set(i);
+    }
+    loop {
+        let sets = doc.emote_sets();
+        let Some((i, at)) = sets.iter().enumerate().find_map(|(i, e)| {
+            doc.actions(e)
+                .iter()
+                .position(|a| named(&doc, *a))
+                .map(|at| (i, at))
+        }) else {
+            break;
+        };
+        doc.remove_action(i, at);
+    }
+    doc.render()
+}
+
 pub(crate) fn token_symbol(pack: &str, v: &str) -> Option<String> {
     let inner = v.trim().strip_prefix("{{")?.strip_suffix("}}")?;
     let (_, sym) = inner.split_once(':')?;
@@ -1916,6 +1962,116 @@ impl Session {
     /// One of the server's weenies (a pack's change of one is put back instead), another pack's,
     /// one whose file writes other weenies too, or one still named anywhere.
     pub fn weenie_removal(&self, w: &Weenie) -> Result<Op, Error> {
+        let op = self.weenie_file_removal(w)?;
+        let named = self.named_anywhere(w);
+        if !named.is_empty() {
+            return Err(Error::Refused(format!(
+                "{} is still used in {} place(s)",
+                weenie_words(w),
+                named.places()
+            )));
+        }
+        Ok(op)
+    }
+
+    /// The change that takes the pack being edited's own weenie `w` away with everything that
+    /// names it, as one step: each of its spawns, and each row of another weenie that names it
+    /// (a create-list row, a generator profile, an emote set or action), that weenie written
+    /// without them. A weenie of the world below a repository's layer is written into the layer
+    /// so. Nothing is left naming a weenie the world no longer has.
+    ///
+    /// # Errors
+    /// As [`Self::weenie_removal`] but for its uses; a loot table that holds it, a spawn written
+    /// in a file with others, or a weenie naming it whose rows the session doesn't hold (the
+    /// server's own, or another pack's): each is changed by hand first.
+    pub fn weenie_removal_with_uses(&self, w: &Weenie) -> Result<Op, Error> {
+        let last = self.weenie_file_removal(w)?;
+        let named = self.named_anywhere(w);
+        if !named.loot.is_empty() {
+            return Err(Error::Refused(format!(
+                "{} loot table(s) hold {}: take it out of them first",
+                named.loot.len(),
+                weenie_words(w)
+            )));
+        }
+        let mut ops = Vec::new();
+        for s in &named.spawns {
+            if s.server {
+                ops.push(Op::RemoveServerSpawn {
+                    file: s.file.clone(),
+                    guid: s.guid.clone(),
+                });
+                continue;
+            }
+            let others = self.packs[s.pack]
+                .sql
+                .iter()
+                .find(|f| f.path == s.file)
+                .map_or(0, |f| sql_ids::instances(&f.text).len());
+            if others > 1 {
+                return Err(Error::Refused(format!(
+                    "{} places other spawns too: take {} away there by hand",
+                    s.file.display(),
+                    s.guid
+                )));
+            }
+            ops.push(Op::RemoveSpawn {
+                file: s.file.clone(),
+            });
+        }
+        let pack = self.packs[self.target].name.clone();
+        let names = |v: &str| match w {
+            Weenie::Class(c) => sql_ids::number(v) == Some(*c),
+            Weenie::Symbol(s) => token_symbol(&pack, v).as_deref() == Some(s.as_str()),
+        };
+        let mut by: Vec<&Weenie> = named.by.iter().map(|(b, _)| b).collect();
+        by.dedup();
+        let mut done = BTreeSet::new();
+        for b in by {
+            let (file, text) = self.rows_of(b).ok_or_else(|| {
+                Error::Refused(format!(
+                    "{} names {}, and its rows aren't this pack's: change it by hand",
+                    weenie_words(b),
+                    weenie_words(w)
+                ))
+            })?;
+            if !done.insert(file.clone()) {
+                continue;
+            }
+            ops.push(Op::WriteSql {
+                file,
+                text: Some(without_uses(&text, &names)),
+            });
+        }
+        ops.push(last);
+        Ok(Op::Batch(ops))
+    }
+
+    /// The SQL file weenie `w`'s rows are written in by the pack being edited, and its text: its
+    /// own file, or for a weenie of the world below a repository's layer, the layer's file it
+    /// would be changed in, holding it as the world below has it. `None` for another pack's, or
+    /// the server's own beside no repository.
+    fn rows_of(&self, w: &Weenie) -> Option<(PathBuf, String)> {
+        if let Some((file, mine)) = self.weenie_file(w) {
+            let text = self.packs[self.target]
+                .sql
+                .iter()
+                .find(|f| f.path == file)
+                .map(|f| f.text.clone());
+            return text.filter(|_| mine).map(|t| (file, t));
+        }
+        let (Weenie::Class(c), Some(m)) = (w, &self.mirror) else {
+            return None;
+        };
+        let mut row = toml::Table::new();
+        row.insert("class".into(), toml::Value::Integer(i64::from(*c)));
+        let item = crate::repo::item_of(m.vocabulary(), "weenie", &row)?;
+        Some((m.file_of("weenie", &item), m.below_text(&item)?))
+    }
+
+    /// The change that takes the pack being edited's own weenie `w`'s file away, whatever names
+    /// it.
+    fn weenie_file_removal(&self, w: &Weenie) -> Result<Op, Error> {
         let sym = match w {
             Weenie::Symbol(s) => s.clone(),
             Weenie::Class(c) if self.layer_makes(*c) => c.to_string(),
@@ -1943,13 +2099,6 @@ impl Session {
             return Err(Error::Refused(format!(
                 "{} writes {others} weenies: it is changed by hand",
                 file.display()
-            )));
-        }
-        let named = self.named_anywhere(w);
-        if !named.is_empty() {
-            return Err(Error::Refused(format!(
-                "{sym} is still used in {} place(s)",
-                named.places()
             )));
         }
         Ok(Op::WriteSql { file, text: None })
@@ -6973,9 +7122,10 @@ impl Session {
         let learned = !self.retail.is_empty();
         let mut world_classes: Option<BTreeSet<u32>> =
             learned.then(|| self.retail.keys().copied().collect());
-        // A world repository's: the layer's own, beside those of the world below it, which the
-        // session learned when it opened the repository.
-        if let (Some(w), Some(m)) = (world_classes.as_mut(), &self.mirror) {
+        // A world repository's: those of the world below it and the layer's own, and none of
+        // the server's weenies learned beside it to place, which the world lacks until placed.
+        if let Some(m) = &self.mirror {
+            let mut w = m.below_classes();
             w.extend(
                 m.classes_in(
                     self.packs[self.target]
@@ -6984,6 +7134,7 @@ impl Session {
                         .map(|f| (f.path.as_path(), f.text.as_str())),
                 ),
             );
+            world_classes = Some(w);
         }
         let known = crate::content_check::Known {
             world_classes,

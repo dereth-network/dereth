@@ -11,6 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Fixed removing a weenie you brought into a world leaving its spawns behind.
 
 ## 0.3.0 (2026-11-30)
 - Light and building warnings skip what the world's land already has; lights warn once per landblock.

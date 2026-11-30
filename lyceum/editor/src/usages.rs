@@ -133,7 +133,7 @@ impl EditorApp {
 
     /// How a weenie names another, in words: what its list does with it, or its emote's, and
     /// which emote.
-    fn use_words(&self, how: Use) -> String {
+    pub(super) fn use_words(&self, how: Use) -> String {
         let t = self.text.table();
         let (key, category) = use_key(how);
         match category {

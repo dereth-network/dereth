@@ -525,3 +525,161 @@ fn a_repository_opened_to_edit_writes_a_scripts_spawn_as_its_layers_placement_ro
         .collect();
     assert_eq!(placed, [(0x7010_1800, 100), (0x7010_1801, 100)]);
 }
+
+/// [`repo`]'s world with class 200, which only the server's database beside it has, brought into
+/// the layer by placing it, as the world builder brings one in; the world below's weenie 100
+/// already names it in a generator profile.
+fn brought_in(f: &Fixture, world: &Path) -> Session {
+    let mut s = session(f, world);
+    let database = std::fs::read_to_string(pair().join("weenie-200.sql")).unwrap();
+    s.learn_server_beside(lyceum_foundry::sql_ids::server_content(&database));
+    let file = s.class_file(200, "Drudge");
+    s.apply(&Op::Batch(vec![
+        Op::WriteSql {
+            file,
+            text: Some(database),
+        },
+        Op::PlaceSpawn {
+            landblock: HOME,
+            weenie: Weenie::Class(200),
+            origin: Vec3::new(50.0, 60.0, 8.0),
+            heading: 0.0,
+        },
+    ]))
+    .unwrap();
+    s
+}
+
+/// The checks' faults, without the warnings.
+fn faults(f: &Fixture, s: &Session) -> Vec<String> {
+    let (_scratch, first) =
+        lyceum_foundry::scratch::Scratch::create(&f.path().join("scratch"), s).unwrap();
+    s.check(&first.dir)
+        .unwrap()
+        .into_iter()
+        .filter(|x| !x.warning)
+        .map(|x| x.text)
+        .collect()
+}
+
+/// A weenie the layer brought in has nothing below it to put back to: deleted while it is still
+/// placed and named, it is refused, and nothing changes; deleted with its uses, it goes as one
+/// step with its placement and the world below's generator profile that names it (the layer's
+/// change of that weenie), leaving nothing that names a weenie the world lacks. Undo brings all
+/// of it back.
+#[test]
+fn a_weenie_the_layer_brought_in_is_deleted_with_its_spawn_and_generator_profile_or_not_at_all() {
+    let f = Fixture::new("repo-spawns-delete-own");
+    let world = repo(&f);
+    let pack_dir = world.parent().unwrap().join("base/emergence");
+    let (weenie, rows, generator) = (
+        pack_dir.join("weenie/00200.toml"),
+        pack_dir.join("landblock/0101.toml"),
+        pack_dir.join("weenie/00100.toml"),
+    );
+    let mut s = brought_in(&f, &world);
+    let drudge = Weenie::Class(200);
+    assert!(s.layer_makes(200));
+    assert!(!s.layer_makes(100), "the world below has it");
+    let named = s.named_anywhere(&drudge);
+    assert_eq!(named.spawns.len(), 1, "{named:?}");
+    assert!(
+        named
+            .by
+            .contains(&(Weenie::Class(100), lyceum_foundry::sql_ids::Use::Generator)),
+        "{named:?}"
+    );
+
+    // Not deleted while named: nothing changes.
+    let steps = s.history().0;
+    let e = s.weenie_removal(&drudge).unwrap_err().to_string();
+    assert!(e.contains("still used in 2 place(s)"), "{e}");
+    assert_eq!(s.history().0, steps);
+    assert!(s.rows_text(&weenie).is_some());
+
+    // Deleted with its uses: one step.
+    let op = s.weenie_removal_with_uses(&drudge).unwrap();
+    s.apply(&op).unwrap();
+    assert_eq!(s.history().0, steps + 1);
+    assert_eq!(s.rows_text(&weenie), None);
+    let placed = s.rows_text(&rows).unwrap_or_default();
+    assert!(!placed.contains("class = 200"), "{placed}");
+    let changed = s.rows_text(&generator).expect("the layer's change of 100");
+    assert!(
+        changed.contains("weenie_class_id = 300") && !changed.contains("weenie_class_id = 200"),
+        "{changed}"
+    );
+    assert!(s.named_anywhere(&drudge).is_empty());
+    assert!(
+        !faults(&f, &s)
+            .iter()
+            .any(|t| t.contains("names class 200,")),
+        "{:?}",
+        faults(&f, &s)
+    );
+
+    s.undo().unwrap();
+    assert!(s.rows_text(&weenie).is_some());
+    assert!(s.rows_text(&rows).unwrap().contains("class = 200"));
+    assert_eq!(s.rows_text(&generator), None);
+}
+
+/// A weenie of the world below changed in the layer is still put back as below: the layer's
+/// row goes, and the world keeps the weenie as below has it.
+#[test]
+fn a_weenie_of_the_world_below_put_back_is_the_world_belows_again() {
+    let f = Fixture::new("repo-spawns-put-back");
+    let world = repo(&f);
+    let row = world
+        .parent()
+        .unwrap()
+        .join("base/emergence/weenie/00100.toml");
+    let mut s = session(&f, &world);
+    let below = s.mirror().unwrap().below_text("weenie 100").unwrap();
+    let file = s.class_file(100, "drudgetest");
+    s.apply(&Op::WriteSql {
+        file: file.clone(),
+        text: Some(below.replace("'drudgetest'", "'drudgechanged'")),
+    })
+    .unwrap();
+    assert!(s.rows_text(&row).is_some());
+    assert!(!s.layer_makes(100));
+
+    // What Put back as below does.
+    let (file, mine) = s.weenie_file(&Weenie::Class(100)).unwrap();
+    assert!(mine);
+    s.apply(&Op::WriteSql { file, text: None }).unwrap();
+    assert_eq!(s.rows_text(&row), None);
+    assert!(s.weenie_file(&Weenie::Class(100)).is_none());
+    assert!(s.server_weenies().contains_key(&100));
+    assert_eq!(
+        s.mirror().unwrap().below_text("weenie 100").as_deref(),
+        Some(below.as_str())
+    );
+}
+
+/// A placement of a class the world doesn't hold is a fault of the checks, even a class the
+/// server's database beside the repository has: the world builder can bring that one in, but
+/// until it does the world lacks it.
+#[test]
+fn a_placement_of_a_class_the_world_lacks_is_a_fault() {
+    let f = Fixture::new("repo-spawns-dangling");
+    let world = repo(&f);
+    f.write(
+        "repo/base/emergence/landblock/0101.toml",
+        &format!("{OWN}\n[[placement]]\nguid = 0x70101801\nclass = 200\ncell = 0x01010009\nat = [1.0, 2.0, 3.0]\nrotation = [1.0, 0.0, 0.0, 0.0]\n"),
+    );
+    let mut s = session(&f, &world);
+    s.learn_server_beside(lyceum_foundry::sql_ids::server_content(
+        &std::fs::read_to_string(pair().join("weenie-200.sql")).unwrap(),
+    ));
+    let found = faults(&f, &s);
+    assert!(
+        found.iter().any(|t| t.contains("a spawn names class 200,")),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|t| t.contains("names class 100,")),
+        "the world below's class is the world's: {found:?}"
+    );
+}
