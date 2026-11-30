@@ -90,6 +90,7 @@ fn geyser() -> ContentObject {
 fn quest() -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: QUEST,
         name: yalain_content::Words::Ref(0, 0),
         description: (0, 0),

@@ -394,6 +394,7 @@ it on to, is missing) is said in the words of the quest's name in the install's 
 | `challenge` | | its challenge level |
 | `duration` | | seconds of the player's time in the world it may take, 0 for none |
 | `duration_by_calendar` | | true: its `duration` runs on the calendar, its player in the world or not, and a player away as it runs out finds the quest failed on entering; false when left out |
+| `ends_as_given` | | true: it runs out as it is given, failing at once (untold, if hidden) with its `retry` wait from then, so an item that needs it able to be given waits that long between uses; it names no `duration`; false when left out |
 | `timed_phase` | | the one phase the duration runs in; left out, every phase from its giving |
 | `retry` | | seconds by the calendar before it is given again |
 | `cancel_wait` | | seconds by the calendar after its player cancels it before it is given again; 300 when left out |

@@ -88,6 +88,7 @@ fn gem_give(item: u32, effect: u32) -> Give {
 fn quest(id: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_2958),
         description: (0x6C45_9364, 0x2500_2958),

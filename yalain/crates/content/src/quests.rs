@@ -20,7 +20,8 @@
 //!   (joined by `,`; empty: every phase's is 1), the one phase its duration runs in (0 or left out:
 //!   all of them), the wait after a cancel in seconds (empty: the rule's), whether it fails when its
 //!   player leaves the world (0/1), whether it fails when its player is taken through portal
-//!   space (0/1) and whether its duration runs on the calendar (0/1);
+//!   space (0/1), whether its duration runs on the calendar (0/1) and whether it runs out as it is
+//!   given (0/1);
 //! - `step`: quest, the phase it needs (0: the quest not under way), the trigger (`use:TEMPLATE`,
 //!   `useon:ITEM:TARGET`, `give:ITEM:TARGET`, `arrive:TEMPLATE`, `take:TEMPLATE`, `kill:TEMPLATE`, `done:QUEST`, `given:QUEST`), the giver's line
 //!   (`string:table`, `=` and literal text, or empty), the update (`bestow`, `advance:N`, `complete`), experience, items
@@ -69,6 +70,8 @@ pub struct QuestDef {
     /// Its duration runs on the calendar, its player in the world or not (else only while its
     /// player is in the world).
     pub duration_by_calendar: bool,
+    /// It runs out as it is given: given, it fails at once, its wait to be given again from then.
+    pub ends_as_given: bool,
     /// The one phase its duration runs in, from when that phase comes (0: all, from its giving).
     pub timed_phase: u32,
     pub retry: f64,
@@ -673,7 +676,7 @@ impl QuestTable {
                 .join(",");
             let _ = writeln!(
                 out,
-                "quest\t{:08X}\t{}\t{}\t{:08X}\t{}\t{j}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{effects}\t{subs}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "quest\t{:08X}\t{}\t{}\t{:08X}\t{}\t{j}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{effects}\t{subs}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 q.id,
                 q.name.to_text(),
                 r(q.description),
@@ -704,6 +707,7 @@ impl QuestTable {
                 u8::from(q.fails_on_logout),
                 u8::from(q.fails_on_teleport),
                 u8::from(q.duration_by_calendar),
+                u8::from(q.ends_as_given),
             );
         }
         for s in &self.steps {
@@ -899,7 +903,7 @@ impl QuestTable {
                         .map_err(at)?;
                     t.rooms.push(row);
                 }
-                "quest" if (13..=29).contains(&c.len()) => t.quests.push(QuestDef {
+                "quest" if (13..=30).contains(&c.len()) => t.quests.push(QuestDef {
                     id: hex(c[1]).map_err(at)?,
                     name: Words::from_text(c[2]).map_err(at)?,
                     description: pair(c[3]).map_err(at)?,
@@ -944,6 +948,7 @@ impl QuestTable {
                     fails_on_logout: c.get(26) == Some(&"1"),
                     fails_on_teleport: c.get(27) == Some(&"1"),
                     duration_by_calendar: c.get(28) == Some(&"1"),
+                    ends_as_given: c.get(29) == Some(&"1"),
                     once: c.get(18) == Some(&"1"),
                     fellows: match c.get(19) {
                         Some(v) if !v.is_empty() => Fellows::of_word(num(v).map_err(at)?),

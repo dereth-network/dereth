@@ -1523,6 +1523,7 @@ fn a_kill_by_a_player_the_creature_could_not_reach_pays_no_one_and_moves_no_ques
         }
         h.server.quests.quests.push(QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: QUEST,
             name: yalain_content::Words::Ref(1, 2),
             description: (3, 4),

@@ -1074,6 +1074,7 @@ const BANNER_QUEST: u32 = 0x8000_02C7;
 fn banner_quest() -> yalain_content::quests::QuestDef {
     yalain_content::quests::QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: BANNER_QUEST,
         name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_16A1),
         description: (0x6C45_9364, 0x2500_16A1),

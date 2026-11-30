@@ -39,6 +39,14 @@
 //! the time played where all of it was recorded; 1,651 waits to be taken again fell by the time
 //! that passed, of which 1,583 had a character away a minute or more.
 //!
+//! **Running out as it is given.** A quest a world's row says runs out as it is given fails the
+//! moment it is given, as one whose time has run out does (untold, when hidden), and its wait to be
+//! taken again runs from then: a hidden quest that holds only a wait, given by an item's use, keeps
+//! the item from being used again until the wait is over. A quest with no phases and no such row
+//! stays under way when given. Inferred: such a quest's setup sets a duration of exactly 0, apart
+//! from the -1 or nothing of a quest with none, the items say they may be used once in the wait,
+//! and a player who used one twice 23.45 h apart, its wait 22 h, was not refused.
+//!
 //! **Death, leaving and portals.** A quest may fail when its player dies, when its player leaves
 //! the world, or when its player is taken through portal space; the quest's setup in the install
 //! says which, and a world's row may say otherwise. A death fails it in the death's tick, before
@@ -2728,6 +2736,10 @@ pub fn apply_led<S: Store>(
     if up == Update::Bestow {
         start_timer(s, world, &def, clock);
         triggered(s, net, world, Trigger::Given(quest), None, clock);
+        // One that runs out as it is given fails at once, its wait to be given again from now.
+        if def.ends_as_given {
+            fail(s, net, world, quest, clock);
+        }
     } else if matches!(up, Update::Advance(_)) && def.timed_phase == phase && phase > 1 {
         start_timer(s, world, &def, clock);
     }

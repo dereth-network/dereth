@@ -9722,6 +9722,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.items.quest-ending-as-given-waits-between-uses",
+        says: "A quest a world's row says runs out as it is given fails the moment it is given, untold \
+               when hidden, its wait to be given again from then: an item whose use gives it and that \
+               needs it able to be given is used once, refused as mysterious inside the wait, and used \
+               again once it is over.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-QUEST-ZERO-DURATION"),
+        station: "yalain-testkit::cpu::play::items::a_charge_whose_quest_runs_out_as_given_is_used_once_in_its_wait",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.items.start-item-rows",
         says: "A new character is given, as it first enters, what the world's `[[start_item]]` rows give, \
                as many of each as they say.",
@@ -18938,6 +18949,16 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC2-EVID-WDB-QUEST-PAY-2017"),
         station: "yalain-testkit::corpus::world_db::the_quests_with_no_setup_pay_what_2017_paid_whole",
         tier: Tier::Corpus,
+    },
+    behaviour! {
+        id: "server.quests.phaseless-quest-stays-under-way",
+        says: "A quest with no phases that no world's row says runs out as it is given stays under way \
+               when given: nothing advances or completes it, and an item needing it able to be given is \
+               refused.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-QUEST-PHASELESS"),
+        station: "yalain-testkit::cpu::play::items::a_phaseless_quest_not_marked_to_run_out_stays_under_way_when_given",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "server.quests.points-a-pattern-supports",

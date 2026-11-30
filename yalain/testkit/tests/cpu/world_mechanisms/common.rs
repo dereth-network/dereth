@@ -52,6 +52,7 @@ pub(super) fn quest() -> QuestDef {
         challenge: -999,
         duration: 0.0,
         duration_by_calendar: false,
+        ends_as_given: false,
         timed_phase: 0,
         retry: 0.0,
         xp: 0,

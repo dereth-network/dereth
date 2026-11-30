@@ -130,6 +130,7 @@ fn hall() -> Harness {
     );
     h.server.quests.quests.push(QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: ENTER_QUEST,
         name: yalain_content::Words::Ref(0x6EE1_B009, 0x2500_1446),
         description: (0x0121_67D6, 0x2500_1446),

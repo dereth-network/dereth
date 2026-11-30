@@ -38,6 +38,7 @@ fn hall_quest(h: &mut Harness) {
         .quests
         .push(yalain_content::quests::QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: HALL_QUEST,
             name: yalain_content::Words::Ref(0, 0),
             description: (0, 0),

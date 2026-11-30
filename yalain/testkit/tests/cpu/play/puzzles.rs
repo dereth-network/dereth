@@ -77,6 +77,7 @@ fn tile(id: u64, template: u32, x: f32) -> ContentObject {
 fn quest(id: u32, phases: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: yalain_content::Words::Ref(0, 0),
         description: (0, 0),

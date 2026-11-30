@@ -30,6 +30,7 @@ fn string_arg(s: &str) -> Arg {
 pub(super) fn quest(phases: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: QUEST,
         name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),
         description: (0x6C45_9364, 0x2500_17EE),

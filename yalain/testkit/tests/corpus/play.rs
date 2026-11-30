@@ -252,6 +252,7 @@ fn a_day_of_heals_and_crafts() -> Vec<ServerMessage> {
         .quests
         .push(yalain_content::quests::QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: quest,
             name: yalain_content::Words::Ref(1, 2),
             description: (3, 4),
@@ -643,6 +644,7 @@ fn a_visit() -> Vec<ServerMessage> {
     h.server.quests = QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: 0x4000_0088,
             name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),
             description: (0x6C45_9364, 0x2500_17EE),

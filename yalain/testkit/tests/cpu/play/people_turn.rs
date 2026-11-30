@@ -81,6 +81,7 @@ fn giving() -> QuestTable {
     QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: QUEST,
             name: Words::Ref(0xA860_7CEC, 0x2500_0A7E),
             description: (0x6C45_9364, 0x2500_0A7E),

@@ -62,6 +62,7 @@ fn object(id: u64, template: u32, kind: Kind, origin: [f32; 3]) -> ContentObject
 fn quest(id: u32, xp: u64, challenge: i32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),
         description: (0x6C45_9364, 0x2500_17EE),

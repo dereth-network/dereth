@@ -793,6 +793,7 @@ fn a_quest_steps_effects_come_after_its_gifts_and_before_its_update() {
     let quest = 0x4000_0016;
     h.server.quests.quests.push(QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: quest,
         name: yalain_content::Words::Ref(1, 2),
         description: (3, 4),

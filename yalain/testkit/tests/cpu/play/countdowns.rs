@@ -274,6 +274,7 @@ fn log_off(h: &mut Harness, b: usize, id: u64) {
 fn quest_def() -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: QUEST,
         name: yalain_content::Words::Ref(0, 0),
         description: (0, 0),

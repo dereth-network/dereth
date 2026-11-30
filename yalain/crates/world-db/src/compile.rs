@@ -597,6 +597,7 @@ fn subquest_definitions(quests: &mut yalain_content::QuestTable, install: &dyn I
             fails_on_logout: def.fails.logout,
             fails_on_teleport: def.fails.teleport,
             duration_by_calendar: false,
+            ends_as_given: false,
             once: def.once,
             fellows: def.fellows,
             ranges: def.ranges,
@@ -1272,6 +1273,12 @@ pub fn compile(merged: &Merged, install: &dyn Install) -> Result<Tables, Vec<Pro
                     Some(of) => t.content.companions.entry(of).or_default().push(q.id),
                     None => {}
                 }
+                if q.ends_as_given && q.duration.is_some_and(|d| d > 0.0) {
+                    cx.problem(
+                        l,
+                        "ends_as_given: a quest that runs out as it is given has no duration",
+                    );
+                }
                 t.quests.quests.push(QuestDef {
                     id: q.id,
                     name: def.name,
@@ -1298,6 +1305,7 @@ pub fn compile(merged: &Merged, install: &dyn Install) -> Result<Tables, Vec<Pro
                     fails_on_logout: q.fails_on_logout.unwrap_or(def.fails.logout),
                     fails_on_teleport: q.fails_on_teleport.unwrap_or(def.fails.teleport),
                     duration_by_calendar: q.duration_by_calendar,
+                    ends_as_given: q.ends_as_given,
                     once: q.once.unwrap_or(def.once),
                     // A row says whether; left out, the setup does, and a quest with no setup
                     // stays the killer's. A row that shares a quest whose setup says nothing has

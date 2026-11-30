@@ -80,6 +80,7 @@ fn person() -> ContentObject {
 fn hidden_quest() -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id: QUEST,
         name: Words::Ref(0, 0),
         description: (0, 0),

@@ -70,6 +70,7 @@ fn place(id: u64, template: u32, kind: Kind, origin: [f32; 3]) -> ContentObject 
 fn quest(id: u32, phases: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: Words::Ref(0xA860_7CEC, 0x2500_2958),
         description: (0x6C45_9364, 0x2500_2958),

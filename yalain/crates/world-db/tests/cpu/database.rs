@@ -4875,6 +4875,45 @@ fn an_effect_name_row_compiles_to_the_state_its_name_stands_for() {
     }
 }
 
+/// A quest row may say the quest runs out as it is given; left out, it doesn't. One that does may
+/// name no duration.
+#[test]
+fn a_quest_row_may_say_it_runs_out_as_it_is_given() {
+    const QUEST: &str = "town/server/quests/40000088.toml";
+    let mut files = fixture();
+    let t = compile(&merge(&read(&files).unwrap()).unwrap(), &Fake::new()).unwrap();
+    assert!(
+        !t.quests
+            .quest(0x4000_0088)
+            .expect("the quest")
+            .ends_as_given
+    );
+    edit(
+        &mut files,
+        QUEST,
+        "duration = 72000\n",
+        "retry = 79200\nends_as_given = true\n",
+    );
+    assert_eq!(check(&files), Vec::new());
+    let t = compile(&merge(&read(&files).unwrap()).unwrap(), &Fake::new()).unwrap();
+    let q = t.quests.quest(0x4000_0088).expect("the quest");
+    assert!(q.ends_as_given);
+    assert!((q.retry - 79_200.0).abs() < f64::EPSILON);
+    edit(
+        &mut files,
+        QUEST,
+        "ends_as_given = true\n",
+        "ends_as_given = true\nduration = 10\n",
+    );
+    let problems = compile(&merge(&read(&files).unwrap()).unwrap(), &Fake::new()).unwrap_err();
+    assert!(
+        problems.iter().any(|p| p
+            .to_string()
+            .contains("ends_as_given: a quest that runs out as it is given has no duration")),
+        "{problems:?}"
+    );
+}
+
 /// Two objects of one template at one place, each naming its own event, compile to gates of their
 /// own.
 #[test]

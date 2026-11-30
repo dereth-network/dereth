@@ -136,6 +136,7 @@ fn world() -> Harness {
     h.server.quests = QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: TOKEN_QUEST,
             name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),
             description: (0x6C45_9364, 0x2500_17EE),
@@ -948,6 +949,132 @@ fn an_item_that_needs_its_quest_able_to_be_given_waits_as_a_giving_does() {
         refusal::WRONG_QUEST_STATUS,
         "done, and done once"
     );
+}
+
+/// A hidden quest with no phases, given by an item's second use effect (a quest's effect of the giving
+/// kind), the item needing it able to be given: a charge of mana, say.
+/// `ends_as_given`: whether the quest runs out as it is given. The harness, a player in the world
+/// (its client, itself, its connection) and its stack of three charges.
+fn charge_world(ends_as_given: bool) -> (Harness, (usize, u64, yalain_net::ConnId), u64) {
+    const CONTROL: u32 = 0x4000_026A;
+    const CHARGE: u32 = 0x4700_150B;
+    const GIVES: u32 = 0x6F00_3E46;
+    let mut h = world();
+    let control = QuestDef {
+        id: CONTROL,
+        journals: Vec::new(),
+        hidden: true,
+        retry: 60.0,
+        ends_as_given,
+        ..h.server.quests.quests[0].clone()
+    };
+    h.server.quests.quests.push(control);
+    let mut charge = Props::default();
+    charge
+        .set("Item_UsageAction", Prop::Word(0x1F))
+        .set("Item_IsDestroyOnUse", Prop::Bool(true))
+        .set("Item_IsStackable", Prop::Bool(true))
+        .set("Item_MaxStackSize", Prop::Int(10))
+        .set("Usage_RequiredQuest", Prop::Word(CONTROL))
+        .set(
+            "Usage_RequiredQuestStatus",
+            Prop::Word(item_use::CAN_BE_BESTOWED),
+        );
+    template(&mut h, CHARGE, charge);
+    h.server.item_uses.insert(
+        CHARGE,
+        vec![
+            UsageEffect {
+                state: LUCK,
+                spellcraft: 1.0,
+            },
+            UsageEffect {
+                state: GIVES,
+                spellcraft: 1.0,
+            },
+        ],
+    );
+    let gives = def(
+        GIVES,
+        Kind::Quest {
+            quest: CONTROL,
+            update: yalain_world::quests::update::BESTOW,
+        },
+        None,
+    );
+    h.server.effect_table.effects.insert(GIVES, gives);
+    let who = in_world(&mut h);
+    let item = give(&mut h, who.2, CHARGE, 3);
+    (h, who, item)
+}
+
+/// The control quest of [`charge_world`] as a player holds it.
+fn control_held(h: &Harness, world: yalain_net::ConnId) -> Option<QuestState> {
+    h.server.players[&world]
+        .play
+        .quests
+        .iter()
+        .find(|q| q.quest == 0x4000_026A)
+        .copied()
+}
+
+/// The quest updates a client was told since `from`.
+fn quest_updates(h: &Harness, b: usize, from: usize) -> usize {
+    h.world_messages(b, from)
+        .iter()
+        .filter(|m| {
+            matches!(m, ServerMessage::PlayerCall(c) if c.function.0 == yalain_world::quests::UPDATE_QUEST)
+        })
+        .count()
+}
+
+/// A charge whose hidden control quest runs out as it is given, which its use's second effect gives:
+/// the use puts on the charge's own effect, then gives the quest, which fails at once, nothing told, its wait
+/// to be given again from then; a second charge inside the wait is refused as mysterious (10043) and
+/// does nothing; once the wait is over a charge is used again, and gives and ends the quest again.
+/// Behaviour: server.items.quest-ending-as-given-waits-between-uses
+#[test]
+fn a_charge_whose_quest_runs_out_as_given_is_used_once_in_its_wait() {
+    let (mut h, (b, me, world), charge) = charge_world(true);
+    let from = send_use(&mut h, b, me, charge, 0.2);
+    assert_eq!(answers(&h, b, from)[0].status, 0, "the first");
+    assert_eq!(records_from(&h, world, charge).len(), 1, "its own effect");
+    let first = control_held(&h, world).expect("given");
+    assert_eq!(first.status, status::FAILED, "ended as it was given");
+    assert_eq!(quest_updates(&h, b, from), 0, "hidden: nothing told");
+    run_for(&mut h, 30.0);
+    let from = send_use(&mut h, b, me, charge, 0.2);
+    assert_eq!(
+        answers(&h, b, from)[0].status,
+        refusal::MYSTERIOUS_USE,
+        "inside the wait"
+    );
+    assert_eq!(control_held(&h, world), Some(first), "nothing done");
+    assert_eq!(held(&h, world, 0x4700_150B).map(|(_, n)| n), Some(2));
+    run_for(&mut h, 30.0);
+    let from = send_use(&mut h, b, me, charge, 0.2);
+    assert_eq!(answers(&h, b, from)[0].status, 0, "the wait over");
+    let again = control_held(&h, world).expect("given again");
+    assert_eq!(again.status, status::FAILED);
+    assert!(again.updated >= first.updated + 60, "{again:?}");
+    assert_eq!(held(&h, world, 0x4700_150B).map(|(_, n)| n), Some(1));
+}
+
+/// A hidden quest with no phases that no row says runs out as it is given (a portal's quest given by
+/// a death, which a place needs under way) stays under way when an item's use gives it, and the item
+/// that needs it able to be given is then refused.
+/// Behaviour: server.quests.phaseless-quest-stays-under-way
+#[test]
+fn a_phaseless_quest_not_marked_to_run_out_stays_under_way_when_given() {
+    let (mut h, (b, me, world), charge) = charge_world(false);
+    let from = send_use(&mut h, b, me, charge, 0.2);
+    assert_eq!(answers(&h, b, from)[0].status, 0);
+    let held_now = control_held(&h, world).expect("given");
+    assert_eq!((held_now.status, held_now.phase), (status::UNDERWAY, 1));
+    run_for(&mut h, 61.0);
+    assert_eq!(control_held(&h, world), Some(held_now), "still under way");
+    let from = send_use(&mut h, b, me, charge, 0.2);
+    assert_eq!(answers(&h, b, from)[0].status, refusal::MYSTERIOUS_USE);
 }
 
 /// An item that needs a hidden quest is refused as mysterious (10043), never as lacking the quest

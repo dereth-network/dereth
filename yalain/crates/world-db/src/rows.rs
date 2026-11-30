@@ -474,6 +474,9 @@ pub struct Quest {
     pub fails_on_teleport: Option<bool>,
     /// Its duration runs on the calendar, its player in the world or not.
     pub duration_by_calendar: bool,
+    /// It runs out as it is given: given, it fails at once (untold, if hidden), and its wait to be
+    /// given again runs from then.
+    pub ends_as_given: bool,
     /// Whether it is given only once.
     pub once: Option<bool>,
     /// Whether a kill's move on it reaches the killer's fellows; left out, as the quest's setup in
@@ -2040,6 +2043,7 @@ pub const FIELDS: &[(&str, &[&str])] = &[
             "fails_on_logout",
             "fails_on_teleport",
             "duration_by_calendar",
+            "ends_as_given",
             "once",
             "fellows",
             "companion_of",
@@ -3151,6 +3155,7 @@ fn read_row(kind: &str, f: &mut Fields<'_>) -> Option<Row> {
             fails_on_logout: f.bool("fails_on_logout"),
             fails_on_teleport: f.bool("fails_on_teleport"),
             duration_by_calendar: f.bool("duration_by_calendar").unwrap_or(false),
+            ends_as_given: f.bool("ends_as_given").unwrap_or(false),
             once: f.bool("once"),
             fellows: f.bool("fellows"),
             companion_of: f.id("companion_of"),

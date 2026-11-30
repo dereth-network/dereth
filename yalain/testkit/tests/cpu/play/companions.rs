@@ -27,6 +27,7 @@ const TOTEM_T: u32 = 0x4700_2F42;
 fn quest(id: u32, table: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: Words::Ref(0xA860_7CEC, table),
         description: (0x6C45_9364, table),

@@ -850,6 +850,7 @@ fn quest_kept(h: &mut Harness, world: ConnId, phase: Option<u32>) {
     h.server.quests = QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             timed_phase: 0,
             id: KEPT_BY,
             name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),

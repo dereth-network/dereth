@@ -310,6 +310,7 @@ fn a_teaching_stone_shows_its_page_then_runs_the_step_its_template_triggers() {
     h.server.quests = QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: QUEST,
             name: Words::Ref(0xA860_7CEC, 0x2500_17EA),
             description: (0x6C45_9364, 0x2500_17EA),
@@ -1011,6 +1012,7 @@ fn use_answers(h: &Harness, b: usize, from: usize) -> Vec<(u32, u32, f32)> {
 fn portal_quest(id: u32) -> yalain_content::quests::QuestDef {
     yalain_content::quests::QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: yalain_content::Words::Ref(0xA860_7CEC, 0x2500_17EE),
         description: (0x6C45_9364, 0x2500_17EE),

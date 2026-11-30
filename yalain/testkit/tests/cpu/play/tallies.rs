@@ -76,6 +76,7 @@ fn object(id: u64, template: u32, origin: [f32; 3]) -> ContentObject {
 fn quest(id: u32) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: Words::Ref(0xA860_7CEC, TABLE),
         description: (0x6C45_9364, TABLE),

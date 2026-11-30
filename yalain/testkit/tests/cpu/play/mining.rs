@@ -721,6 +721,7 @@ fn with_mine_quest(h: &mut Harness, quest: u32) {
         .quests
         .push(yalain_content::quests::QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: quest,
             name: yalain_content::Words::Ref(1, 0x2500_14B4),
             description: (2, 0x2500_14B4),
@@ -1120,6 +1121,7 @@ fn the_hoards_time_runs_out_and_its_miner_is_sent_out() {
     h.server.quests = QuestTable {
         quests: vec![QuestDef {
             duration_by_calendar: false,
+            ends_as_given: false,
             id: MINE,
             name: yalain_content::Words::Ref(0, 0),
             description: (0, 0),

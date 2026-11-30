@@ -383,6 +383,7 @@ fn entries(con: &Connection) -> BTreeMap<u64, Vec<Entry>> {
 fn timed_quest(id: u32, duration: f64, retry: f64) -> QuestDef {
     QuestDef {
         duration_by_calendar: false,
+        ends_as_given: false,
         id,
         name: yalain_content::Words::Ref(0, 0),
         description: (0, 0),
