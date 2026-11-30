@@ -13,6 +13,13 @@ pub const MAX_FRAGEMENT_SIZE: i32 = 464;
 pub const MAX_FRAGMENT_DATA_SIZE: i32 = 448;
 /// ACE `PacketFragmentHeader.HeaderSize`.
 pub const FRAGMENT_HEADER_SIZE: i32 = 16;
+/// Not ACE's (V590): the most fragments one message can be cut into, the largest count a
+/// fragment's header holds.
+pub const MAX_FRAGMENTS: usize = u16::MAX as usize;
+/// Not ACE's (V590): the longest message that can be sent, [`MAX_FRAGMENTS`] fragments of
+/// [`MAX_FRAGMENT_DATA_SIZE`] bytes (29,359,680 bytes, about 28 MiB).
+#[allow(clippy::cast_sign_loss)]
+pub const MAX_MESSAGE_BYTES: usize = MAX_FRAGMENTS * MAX_FRAGMENT_DATA_SIZE as usize;
 
 /// ACE `MessageFragment`: one outbound message being cut into fragments.
 #[derive(Debug, Clone)]

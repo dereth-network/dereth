@@ -14,7 +14,7 @@ use crate::enums::{SessionState, SessionTerminationReason};
 use crate::game_message_group::GameMessageGroup;
 use crate::handlers::authentication_handler;
 use crate::message_buffer::MessageBuffer;
-use crate::message_fragment::MessageFragment;
+use crate::message_fragment::{MessageFragment, MAX_FRAGMENTS, MAX_MESSAGE_BYTES};
 use crate::network_bundle::NetworkBundle;
 use crate::packets::packet_reject_retransmit::packet_reject_retransmit;
 use crate::server_packet::{ServerPacket, MAX_PACKET_SIZE};
@@ -173,6 +173,20 @@ impl NetworkSession {
     /// The `GameMessage` overloads: the message joins its group's bundle.
     pub fn enqueue_send(&mut self, message: OutboundMessage) {
         if self.is_released {
+            return;
+        }
+        // DIVERGE (V590): a message longer than the most fragments a count can say is not sent.
+        // ACE's count wraps, and the client is sent a cut-off message or none, with every message
+        // bundled after it lost.
+        let length = message.data.len();
+        if length > MAX_MESSAGE_BYTES {
+            log::error!(
+                "message {:#010X} on {:?} is {length} bytes, {} fragments, past the {MAX_FRAGMENTS} \
+                 ({MAX_MESSAGE_BYTES} bytes) one message can be cut into: it is not sent",
+                message.opcode(),
+                message.group,
+                length.div_ceil(MAX_MESSAGE_BYTES / MAX_FRAGMENTS),
+            );
             return;
         }
         let bundle = &mut self.current_bundles[message.group.index()];

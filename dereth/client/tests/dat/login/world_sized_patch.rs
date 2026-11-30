@@ -219,6 +219,7 @@ fn world(app: &App) -> (DddOverlayManifest, DddBeginDdd, Vec<DddData>) {
             records: named.chain(rest).collect(),
             tombstones: Vec::new(),
         }],
+        part: None,
     };
     let next = dereth_dat::overlay::base_iterations(store.portal())
         .last()

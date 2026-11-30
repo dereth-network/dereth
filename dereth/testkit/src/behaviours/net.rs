@@ -452,6 +452,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "net.dat-patch.a-bulk-stream-is-held-up-while-it-waits-for-room-or-has-ended",
+        says: "A patch stream is held up, bringing nothing more until records are taken from it, \
+               while its reader waits for room and once it has ended, and not while records can \
+               still come; how long it has been held up is counted by the caller's clock.",
+        since: THIS_CLIENT,
+        divergence: "CD-bulk-patch",
+        evidence: Evidence::Private("AC-EVID-BULK-PATCH-HELD-UP"),
+        station: "dereth-client-runtime::lib::bulk_patch::stream::tests::a_stream_is_held_up_while_its_reader_waits_for_room_and_once_it_has_ended",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "net.dat-patch.a-bulk-stream-nobody-answers-fails-so-the-patch-falls-back",
         says: "A patch stream whose port is refused, or that a firewall keeps from opening, fails at \
                once, so the patch comes the old way.",
@@ -477,6 +488,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-bulk-patch",
         evidence: Evidence::Private("AC-EVID-BULK-PATCH-WAITS-FOR-MANIFEST"),
         station: "dereth-client-runtime::lib::app::tests::bulk_patch::a_streamed_patch_whose_manifest_comes_after_the_stream_waits_for_it_and_is_kept",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined",
+        says: "A patch stream that has brought all it can while the world's manifest has not come \
+               waits a minute by the patch's clock, applying nothing, then is declined with every \
+               record still pending; they come the old way and the patch completes.",
+        since: THIS_CLIENT,
+        divergence: "CD-bulk-patch",
+        evidence: Evidence::Private("AC-EVID-BULK-PATCH-LOST-MANIFEST"),
+        station: "dereth-client-runtime::lib::app::tests::bulk_patch::a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_stream_has_all_it_can_bring",
         tier: Tier::Dat,
     },
     behaviour! {
@@ -508,6 +530,17 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-P41B-DAT-PATCH-MALFORMED"),
         station: "dereth-client::dat::net::dat_patch_apply::a_malformed_record_is_refused_and_not_one_byte_is_written",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.dat-patch.a-manifest-sent-in-parts-is-joined-in-any-order",
+        says: "A world's overlay manifest sent in parts is taken only once every part has come, in \
+               whatever order, and is then the manifest it was cut from; a part naming an index \
+               past its count is dropped.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-MANIFEST-PARTS"),
+        station: "dereth-client-runtime::lib::ddd::tests::a_manifest_sent_in_parts_is_taken_once_every_part_has_come_in_any_order",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "net.dat-patch.a-record-the-manifest-does-not-name-is-refused",

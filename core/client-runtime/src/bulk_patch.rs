@@ -29,6 +29,15 @@ pub fn frame_share(
     floor.max(spacing)
 }
 
+/// How long a stream that has brought all it can waits for what its records wait for, the
+/// world's manifest and the start of the patch, before it is declined, so that its records come
+/// as `0xF7E2`s, which wait for neither. The server sends both ahead of its offer, so by the time
+/// a stream has brought every record, or as many as the client holds, they have had the whole
+/// stream's time already; a minute more lets the longest manifest, about 28 MiB, cross a slow
+/// line, and declines well before the server gives up on a stream the client has stopped reading
+/// (five minutes). Measured by [`App::patch_clock`](crate::app::App::patch_clock).
+pub const PATCH_START_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The clock a frame's share of the stream is measured by: the time since some fixed moment.
 /// The client's reads the machine's clock; a test's moves as the test says.
 pub struct WorkClock(Box<dyn FnMut() -> std::time::Duration + Send>);
@@ -140,6 +149,8 @@ mod stream {
     struct Budget {
         state: Mutex<(usize, bool)>,
         freed: Condvar,
+        /// Whether the reader is waiting for room for its next record.
+        waiting: AtomicBool,
     }
 
     impl Budget {
@@ -150,11 +161,13 @@ mod stream {
                 return false;
             };
             while !s.1 && s.0 > 0 && s.0 + n > most {
+                self.waiting.store(true, Ordering::Release);
                 s = match self.freed.wait(s) {
                     Ok(s) => s,
                     Err(_) => return false,
                 };
             }
+            self.waiting.store(false, Ordering::Release);
             if s.1 {
                 return false;
             }
@@ -188,6 +201,8 @@ mod stream {
         records: AtomicU64,
         bytes: AtomicU64,
         all: AtomicBool,
+        /// The stream has ended, with every record or not.
+        done: AtomicBool,
     }
 
     /// A patch stream being read.
@@ -204,6 +219,8 @@ mod stream {
         bytes: u64,
         /// The record bytes the offer said the stream carries, 0 when it said none.
         expected: u64,
+        /// When [`Self::held_for`] first found the stream held up, by the caller's clock.
+        held_since: Option<Duration>,
         /// Whether every record's arrival has been reported, and the tenths of the patch
         /// reported applied.
         all_noted: bool,
@@ -261,6 +278,7 @@ mod stream {
                         }
                         Err(e) => Msg::Failed(e.to_string()),
                     };
+                    counted.done.store(true, Ordering::Release);
                     let _ = tx.send(end);
                 })?;
             Ok(Self {
@@ -273,6 +291,7 @@ mod stream {
                 records: 0,
                 bytes: 0,
                 expected: 0,
+                held_since: None,
                 all_noted: false,
                 tenths: 0,
             })
@@ -395,6 +414,28 @@ mod stream {
                     self.take(Msg::Failed("the stream's thread ended".to_owned()));
                     true
                 }
+            }
+        }
+
+        /// Whether the stream can bring nothing more until records are taken from it: it has
+        /// ended, with every record or not, or its reader waits for room for the next.
+        #[must_use]
+        pub fn held_up(&self) -> bool {
+            self.end.is_some()
+                || self.arrived.done.load(Ordering::Acquire)
+                || self.budget.waiting.load(Ordering::Acquire)
+        }
+
+        /// How long, by the caller's clock at `now`, the stream has been [held
+        /// up](Self::held_up) without a break, as far as the calls have seen; `None` while it is
+        /// not.
+        pub fn held_for(&mut self, now: Duration) -> Option<Duration> {
+            if self.held_up() {
+                let since = *self.held_since.get_or_insert(now);
+                Some(now.saturating_sub(since))
+            } else {
+                self.held_since = None;
+                None
             }
         }
 

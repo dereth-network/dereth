@@ -221,6 +221,7 @@ fn world(store: &RetailDatStore, n: u32) -> (DddOverlayManifest, DddBeginDdd, Ve
                 .collect(),
             tombstones: Vec::new(),
         }],
+        part: None,
     };
     let next = dereth_dat::overlay::base_iterations(store.portal())
         .last()
@@ -651,6 +652,101 @@ fn a_streamed_patch_whose_manifest_comes_after_the_stream_waits_for_it_and_is_ke
         portal_iterations(&first) + 1,
         "the revision is recorded"
     );
+}
+
+/// Behaviour: net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined
+/// A stream that has brought every record while the world's manifest has not come waits for it
+/// for a minute by the patch's clock, applying nothing; then it is declined with every record
+/// still pending, the server sends them as `0xF7E2`s, and the patch completes with them in the
+/// world's overlay.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_stream_has_all_it_can_bring(
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-lost-manifest").expect("scratch");
+    let (_manifest, begin, records) = world(&store, 12);
+    let (port, server) = serve(&records);
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+    let millis = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&millis);
+    app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+        Duration::from_millis(clock.load(Ordering::Relaxed))
+    });
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    let _ = sent(&mut app);
+    // The begin and the offer come; the manifest, sent ahead of them, never does.
+    frame(&mut app, &mut state, &[blob(&begin)]);
+    frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
+    assert!(app.bulk.is_some(), "the stream is open");
+    server.join().unwrap();
+    let since = std::time::Instant::now();
+    while !app
+        .bulk
+        .as_ref()
+        .is_some_and(crate::bulk_patch::BulkDownload::held_up)
+    {
+        assert!(
+            since.elapsed() < GUARD,
+            "the stream brings every record and ends"
+        );
+        std::thread::yield_now();
+    }
+
+    // A minute by the patch's clock, less a millisecond: still waiting, nothing applied or sent.
+    for at in [0, 1_000, 30_000, 59_999] {
+        millis.store(at, Ordering::Relaxed);
+        app.apply_bulk_records();
+        app.process_logon_event_queue(&mut NullShell, Vec::new());
+        assert!(app.bulk.is_some(), "{at} ms: the stream waits");
+        assert_eq!(downloaded(&mut app), 0, "{at} ms: nothing is applied");
+        assert!(
+            declines(&sent(&mut app)).is_empty(),
+            "{at} ms: nothing is declined"
+        );
+    }
+
+    // The minute is up: declined with every record, none of them applied.
+    millis.store(60_000, Ordering::Relaxed);
+    app.apply_bulk_records();
+    app.process_logon_event_queue(&mut NullShell, Vec::new());
+    assert!(app.bulk.is_none(), "the stream is done with");
+    let mut named: Vec<(u32, u32, u32)> = declines(&sent(&mut app))
+        .into_iter()
+        .flat_map(|d| d.pending)
+        .collect();
+    named.sort_unstable();
+    let want: Vec<(u32, u32, u32)> = records.iter().map(|d| (0, 1, d.resource_id)).collect();
+    assert_eq!(named, want, "every record, once");
+    assert_eq!(downloaded(&mut app), 0);
+
+    // The server sends them the old way, and the patch completes.
+    let rest: Vec<Vec<u8>> = records.iter().map(blob).collect();
+    frame(&mut app, &mut state, &rest);
+    assert!(
+        sent(&mut app)
+            .iter()
+            .any(|b| opcode(b) == DddEndDdd::OPCODE.0),
+        "the client ends the patch"
+    );
+    frame(&mut app, &mut state, &[blob(&DddEndDdd)]);
+    assert!(app.host_state().patch_finished);
+    assert_eq!(app.world_refused(), None, "{:?}", app.ddd().notices());
+    for d in &records {
+        assert_eq!(
+            app.store.read_portal(DataId(d.resource_id)).unwrap(),
+            d.data,
+            "{:#010X}",
+            d.resource_id
+        );
+    }
 }
 
 /// Behaviour: net.dat-patch.a-bulk-stream-is-applied-a-frame-share-at-a-time

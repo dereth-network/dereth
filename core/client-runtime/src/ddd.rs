@@ -442,6 +442,8 @@ pub struct DddPatcher {
     unchecked: Vec<(DatTarget, u32)>,
     /// Whether the manifest has arrived.
     manifest_seen: bool,
+    /// The parts of a manifest sent in parts that have arrived, by index, until all of them have.
+    manifest_parts: BTreeMap<u32, DddOverlayManifest>,
     /// The world whose iteration lists the last answer to the server's question carried, when it
     /// named one.
     answered: Option<String>,
@@ -538,6 +540,37 @@ pub fn decode(record: Box<DddData>) -> Decoded {
     }
 }
 
+/// The most parts a manifest sent in parts may have: far past any world's (a part carries
+/// about 95,000 records), and a bound on what a server can make the client hold.
+pub const MOST_MANIFEST_PARTS: u32 = 4096;
+
+/// The manifest `parts` make, taken in index order: the first part's world and byte count, and
+/// each file's records, deletions and revisions from every part that names it, in order.
+fn join_manifest(parts: BTreeMap<u32, DddOverlayManifest>) -> DddOverlayManifest {
+    let mut joined = DddOverlayManifest::default();
+    for (index, part) in parts {
+        if index == 0 {
+            joined.world_key = part.world_key;
+            joined.total_bytes = part.total_bytes;
+        }
+        for f in part.files {
+            match joined
+                .files
+                .iter_mut()
+                .find(|j| (j.dat_file_type, j.dat_file_id) == (f.dat_file_type, f.dat_file_id))
+            {
+                Some(j) => {
+                    j.revisions.extend(f.revisions);
+                    j.records.extend(f.records);
+                    j.tombstones.extend(f.tombstones);
+                }
+                None => joined.files.push(f),
+            }
+        }
+    }
+    joined
+}
+
 impl DddPatcher {
     /// A patcher writing into `target`, the world's overlay; with none, every record is refused.
     #[must_use]
@@ -554,6 +587,7 @@ impl DddPatcher {
             created: BTreeSet::new(),
             unchecked: Vec::new(),
             manifest_seen: false,
+            manifest_parts: BTreeMap::new(),
             answered: None,
             switched: false,
             asked_again: false,
@@ -686,6 +720,40 @@ impl DddPatcher {
                     let _ = t.dir.remove(c);
                 }
             }
+        }
+    }
+
+    /// `0xF7EC`, whole or one part of a manifest sent in parts: a whole one is taken at once
+    /// ([`Self::on_manifest`]); a part is held until every part has come, in whatever order, and
+    /// the manifest they make is taken then. A part that names an index past its count, or a
+    /// count past [`MOST_MANIFEST_PARTS`], is noted and dropped; one of another count than the
+    /// parts held starts a manifest of its own.
+    pub fn on_manifest_part(&mut self, m: &DddOverlayManifest) {
+        let Some(part) = m.part else {
+            self.manifest_parts.clear();
+            self.on_manifest(m);
+            return;
+        };
+        if part.index >= part.count || part.count > MOST_MANIFEST_PARTS {
+            self.note(format!(
+                "0xF7EC names itself part {} of {}, which is no part of a manifest: dropped",
+                part.index, part.count
+            ));
+            return;
+        }
+        let held = self
+            .manifest_parts
+            .values()
+            .next()
+            .and_then(|p| p.part)
+            .map(|p| p.count);
+        if held.is_some_and(|c| c != part.count) {
+            self.manifest_parts.clear();
+        }
+        self.manifest_parts.insert(part.index, m.clone());
+        if u32::try_from(self.manifest_parts.len()).is_ok_and(|n| n == part.count) {
+            let joined = join_manifest(std::mem::take(&mut self.manifest_parts));
+            self.on_manifest(&joined);
         }
     }
 
@@ -1059,6 +1127,7 @@ impl DddPatcher {
         self.asked_again = false;
         // Each exchange's manifest is its own.
         self.manifest_seen = false;
+        self.manifest_parts.clear();
     }
 
     /// Answer whether this `QualifiedDataID` needs a `0xF7E3` sent
@@ -2153,6 +2222,7 @@ mod tests {
                 }],
                 tombstones: Vec::new(),
             }],
+            part: None,
         };
         let mut patcher = DddPatcher::new(Some(OverlayTarget::with_bases(
             overlay.clone(),
@@ -2252,6 +2322,7 @@ mod tests {
                 records: Vec::new(),
                 tombstones: Vec::new(),
             }],
+            part: None,
         };
         let mut patcher = DddPatcher::new(Some(OverlayTarget::with_bases(
             overlay.clone(),
@@ -2300,6 +2371,7 @@ mod tests {
                 records: Vec::new(),
                 tombstones: Vec::new(),
             }],
+            part: None,
         };
         let patcher = |tag: &str| {
             let overlay = OverlayDir::new(&dir.join(tag)).expect("an overlay folder");
@@ -2435,6 +2507,7 @@ mod tests {
                 }],
                 tombstones: Vec::new(),
             }],
+            part: None,
         });
         assert_eq!(p.refused(), None, "{:?}", p.notices());
         assert!(p.take_switched());
@@ -2553,6 +2626,7 @@ mod tests {
                     }],
                     tombstones: Vec::new(),
                 }],
+                part: None,
             });
             (p, root, start)
         };
@@ -2603,6 +2677,117 @@ mod tests {
             "the session's container goes with the refusal"
         );
         drop(p);
+        drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.a-manifest-sent-in-parts-is-joined-in-any-order
+    /// A manifest sent in parts is taken only once every part has come, in whatever order they
+    /// came, and is then the manifest it was cut from: the same records held to their hashes and
+    /// the same deletions. A part naming an index past its count is dropped.
+    #[test]
+    fn a_manifest_sent_in_parts_is_taken_once_every_part_has_come_in_any_order() {
+        use dereth_protocol::admin::{
+            ManifestPart, OverlayFileManifest, OverlayRecord, OverlayTombstone,
+        };
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-manifest-parts").expect("scratch directory");
+        let dir = scratch.path().to_path_buf();
+        let base = language_file(&dir.join("base"), [0x2100_0001, 0x2100_0002], 1);
+        let record = |i: u32| OverlayRecord {
+            id: 0x2100_0010 + i,
+            iteration: 2,
+            size: 4,
+            sha256: [u8::try_from(i).unwrap(); 32],
+        };
+        let tombstone = |i: u32| OverlayTombstone {
+            id: 0x2100_0020 + i,
+            mask: 0,
+            iteration: 2,
+        };
+        let file =
+            |revisions: Vec<u32>, records: Vec<OverlayRecord>, tombstones| OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions,
+                records,
+                tombstones,
+            };
+        let manifest = |files, part| DddOverlayManifest {
+            world_key: "a world".into(),
+            total_bytes: 77,
+            files,
+            part,
+        };
+        let whole = manifest(
+            vec![file(
+                vec![2],
+                (0..5).map(record).collect(),
+                (0..2).map(tombstone).collect(),
+            )],
+            None,
+        );
+        // The parts as a server cuts them: the file named again where its records run on, its
+        // revisions only in the first, its deletions after its records.
+        let of = |index| Some(ManifestPart { index, count: 3 });
+        let parts = [
+            manifest(
+                vec![file(vec![2], (0..2).map(record).collect(), Vec::new())],
+                of(0),
+            ),
+            manifest(
+                vec![file(Vec::new(), (2..5).map(record).collect(), Vec::new())],
+                of(1),
+            ),
+            manifest(
+                vec![file(
+                    Vec::new(),
+                    Vec::new(),
+                    (0..2).map(tombstone).collect(),
+                )],
+                of(2),
+            ),
+        ];
+        let patcher = |tag: &str| {
+            let overlay = OverlayDir::new(&dir.join(tag)).expect("an overlay folder");
+            DddPatcher::new(Some(OverlayTarget::with_bases(
+                overlay,
+                [(DatTarget::Local, base.clone())],
+                "a world",
+            )))
+        };
+        let mut from_whole = patcher("whole");
+        from_whole.on_manifest_part(&whole);
+        assert!(from_whole.manifest_seen());
+        assert_eq!(from_whole.expected.len(), 5);
+
+        for (tag, order) in [
+            ("in-order", [0, 1, 2]),
+            ("backwards", [2, 1, 0]),
+            ("mixed", [1, 2, 0]),
+        ] {
+            let mut p = patcher(tag);
+            // A part past its count is no part of this manifest.
+            let mut stray = parts[0].clone();
+            stray.part = Some(ManifestPart { index: 3, count: 3 });
+            p.on_manifest_part(&stray);
+            for (n, i) in order.into_iter().enumerate() {
+                assert!(!p.manifest_seen(), "{tag}: not before every part, {n} in");
+                p.on_manifest_part(&parts[i]);
+            }
+            assert!(p.manifest_seen(), "{tag}: every part is in");
+            assert_eq!(p.refused(), None, "{tag}");
+            assert_eq!(p.expected, from_whole.expected, "{tag}: the same records");
+            assert_eq!(
+                p.manifest_tombstones, from_whole.manifest_tombstones,
+                "{tag}: the same deletions"
+            );
+            assert_eq!(p.exact, from_whole.exact, "{tag}");
+        }
         drop(scratch);
     }
 

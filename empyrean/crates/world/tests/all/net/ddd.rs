@@ -945,3 +945,127 @@ mod real_content {
         }
     }
 }
+
+/// Divergence: V591
+/// A manifest past one part's bytes goes to a client that joins parts as parts of at most that
+/// many bytes of records and deletions each, every one naming the world, its index and their
+/// count, and each far inside the longest message; their files' records, deletions and revisions,
+/// taken in order, are the whole one's. A client that joins none is sent it whole, and one that
+/// fits in a part goes whole, byte for byte, to either.
+#[test]
+fn a_long_overlay_manifest_goes_in_parts_only_to_a_client_that_joins_them() {
+    use dereth_protocol::admin::{
+        DddOverlayManifest, ManifestPart, OverlayFileManifest, OverlayRecord, OverlayTombstone,
+    };
+    use empyrean_world::managers::dat_overlay::{
+        game_messages_overlay_manifest, manifest_parts, MANIFEST_PART_BYTES,
+    };
+
+    let file = |id: u32, records: u32, tombstones: u32, revisions: Vec<u32>| OverlayFileManifest {
+        dat_file_type: id / 10,
+        dat_file_id: id % 10,
+        base_name: format!("file {id}"),
+        base_fingerprint: [7; 32],
+        base_records: Some([8; 32]),
+        base_iterations: 4,
+        exact_iterations: id == 12,
+        revisions,
+        records: (0..records)
+            .map(|i| OverlayRecord {
+                id: i,
+                iteration: 5,
+                size: i % 1000,
+                sha256: [u8::try_from(i % 251).unwrap(); 32],
+            })
+            .collect(),
+        tombstones: (0..tombstones)
+            .map(|i| OverlayTombstone {
+                id: 0x8000_0000 | i,
+                mask: 0,
+                iteration: 6,
+            })
+            .collect(),
+    };
+    // About 4.4 MB of records and deletions: past one part.
+    let long = DddOverlayManifest {
+        world_key: "a long world".into(),
+        total_bytes: 123_456,
+        files: vec![file(1, 100_000, 10, vec![5, 6]), file(12, 30, 3, vec![6])],
+        part: None,
+    };
+    let decode = |m: &empyrean_world::network::game_messages::game_message::GameMessage| {
+        assert_eq!(m.data[..4], 0xF7ECu32.to_le_bytes());
+        dereth_protocol::read_body::<DddOverlayManifest>(&m.data[4..]).expect("a manifest")
+    };
+
+    let parts: Vec<DddOverlayManifest> = game_messages_overlay_manifest(long.clone(), true)
+        .iter()
+        .map(|m| {
+            assert!(m.data.len() < empyrean_net::message_fragment::MAX_MESSAGE_BYTES);
+            decode(m)
+        })
+        .collect();
+    let count = u32::try_from(parts.len()).unwrap();
+    assert_eq!(count, 2, "4.4 MB in parts of 4 MiB");
+    let mut joined: Vec<OverlayFileManifest> = Vec::new();
+    for (index, p) in (0..).zip(&parts) {
+        assert_eq!(p.part, Some(ManifestPart { index, count }));
+        assert_eq!(
+            (p.world_key.as_str(), p.total_bytes),
+            ("a long world", 123_456)
+        );
+        let bytes: usize = p
+            .files
+            .iter()
+            .map(|f| f.records.len() * 44 + f.tombstones.len() * 12)
+            .sum();
+        assert!(bytes <= MANIFEST_PART_BYTES, "part {index}: {bytes} bytes");
+        for f in &p.files {
+            match joined.iter_mut().find(|j| j.dat_file_id == f.dat_file_id) {
+                Some(j) => {
+                    assert!(
+                        f.revisions.is_empty(),
+                        "revisions only where a file is first named"
+                    );
+                    j.revisions.extend(f.revisions.iter().copied());
+                    j.records.extend(f.records.iter().cloned());
+                    j.tombstones.extend(f.tombstones.iter().copied());
+                }
+                None => joined.push(f.clone()),
+            }
+        }
+    }
+    assert_eq!(joined, long.files, "the parts are the whole manifest");
+
+    // A client that joins no parts: the whole manifest in one message.
+    let whole = game_messages_overlay_manifest(long.clone(), false);
+    assert_eq!(whole.len(), 1);
+    assert_eq!(decode(&whole[0]), long);
+
+    // One that fits in a part goes whole either way, byte for byte.
+    let short = DddOverlayManifest {
+        files: vec![file(1, 50, 2, vec![5])],
+        ..long.clone()
+    };
+    let to_joiner = game_messages_overlay_manifest(short.clone(), true);
+    let to_other = game_messages_overlay_manifest(short.clone(), false);
+    assert_eq!(to_joiner.len(), 1);
+    assert_eq!(to_joiner[0].data, to_other[0].data);
+    assert_eq!(decode(&to_joiner[0]), short);
+
+    // Small parts: every part takes something, deletions follow their file's records.
+    let small = manifest_parts(short.clone(), 44 * 7);
+    assert_eq!(
+        small.len(),
+        8,
+        "50 records 7 a part, then the last one and the deletions"
+    );
+    assert!(small.iter().all(|p| p
+        .files
+        .iter()
+        .map(|f| f.records.len() + f.tombstones.len())
+        .sum::<usize>()
+        > 0));
+    assert_eq!(small[7].files[0].records.len(), 1);
+    assert_eq!(small[7].files[0].tombstones.len(), 2);
+}

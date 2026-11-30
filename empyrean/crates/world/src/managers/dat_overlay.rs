@@ -444,6 +444,7 @@ pub fn manifest(dats: &DatManager, client: &ClientBases<'_>) -> proto::DddOverla
         world_key: dats.portal_dat().overlay_world_key().unwrap_or_default(),
         total_bytes: u32::try_from(total).unwrap_or(u32::MAX),
         files,
+        part: None,
     }
 }
 
@@ -455,6 +456,108 @@ pub fn game_message_overlay_manifest(m: &proto::DddOverlayManifest) -> GameMessa
         GameMessageGroup::DatabaseQueue,
         m,
     )
+}
+
+/// Not ACE (V591): the most bytes of records and deletions one part of a manifest sent in parts
+/// carries, about 95,000 records: far inside the longest message (V590), and quick to resend.
+pub const MANIFEST_PART_BYTES: usize = 4 << 20;
+
+/// The bytes one record takes in a manifest: its id, iteration, size and SHA-256.
+const MANIFEST_RECORD_BYTES: usize = 44;
+/// The bytes one deletion takes in a manifest: its id, mask and iteration.
+const MANIFEST_TOMBSTONE_BYTES: usize = 12;
+
+/// Not ACE (V591): the `0xF7EC`s that carry the world's manifest `m` to a client: one, whole,
+/// unless the client joins a manifest sent in parts (`in_parts`) and its records and deletions
+/// pass [`MANIFEST_PART_BYTES`], when it is sent as the parts [`manifest_parts`] cuts. A
+/// manifest too long for one message, to a client that takes no parts, is refused when it is
+/// sent (V590).
+#[must_use]
+pub fn game_messages_overlay_manifest(
+    m: proto::DddOverlayManifest,
+    in_parts: bool,
+) -> Vec<GameMessage> {
+    let parts = if in_parts {
+        manifest_parts(m, MANIFEST_PART_BYTES)
+    } else {
+        vec![m]
+    };
+    parts.iter().map(game_message_overlay_manifest).collect()
+}
+
+/// Not ACE (V591): the world's manifest `m` cut into parts of at most about `most` bytes of
+/// records and deletions each, in order: every part names the world and its byte count; a file
+/// whose records run on past a part is named again in the next with the rest, its revisions only
+/// in the first part that names it; a file's deletions follow its records. A manifest that fits
+/// in one part is returned whole, as it is, with no part named.
+#[must_use]
+pub fn manifest_parts(m: proto::DddOverlayManifest, most: usize) -> Vec<proto::DddOverlayManifest> {
+    let size: usize = m
+        .files
+        .iter()
+        .map(|f| {
+            f.records.len() * MANIFEST_RECORD_BYTES + f.tombstones.len() * MANIFEST_TOMBSTONE_BYTES
+        })
+        .sum();
+    if size <= most {
+        return vec![m];
+    }
+    // Every part has room for at least one record, so each takes something.
+    let most = most.max(MANIFEST_RECORD_BYTES);
+    let proto::DddOverlayManifest {
+        world_key,
+        total_bytes,
+        files,
+        ..
+    } = m;
+    let mut parts: Vec<Vec<proto::OverlayFileManifest>> = vec![Vec::new()];
+    let mut room = most;
+    for mut header in files {
+        let records = std::mem::take(&mut header.records);
+        let tombstones = std::mem::take(&mut header.tombstones);
+        let revisions = std::mem::take(&mut header.revisions);
+        let mut records = records.into_iter();
+        let mut tombstones = tombstones.into_iter();
+        let mut piece = proto::OverlayFileManifest {
+            revisions,
+            ..header.clone()
+        };
+        loop {
+            while room >= MANIFEST_RECORD_BYTES {
+                let Some(r) = records.next() else { break };
+                piece.records.push(r);
+                room -= MANIFEST_RECORD_BYTES;
+            }
+            if records.len() == 0 {
+                while room >= MANIFEST_TOMBSTONE_BYTES {
+                    let Some(t) = tombstones.next() else { break };
+                    piece.tombstones.push(t);
+                    room -= MANIFEST_TOMBSTONE_BYTES;
+                }
+            }
+            let done = records.len() == 0 && tombstones.len() == 0;
+            if let Some(part) = parts.last_mut() {
+                part.push(piece);
+            }
+            if done {
+                break;
+            }
+            parts.push(Vec::new());
+            room = most;
+            piece = header.clone();
+        }
+    }
+    let count = u32::try_from(parts.len()).unwrap_or(u32::MAX);
+    parts
+        .into_iter()
+        .zip(0..)
+        .map(|(files, index)| proto::DddOverlayManifest {
+            world_key: world_key.clone(),
+            total_bytes,
+            files,
+            part: Some(proto::ManifestPart { index, count }),
+        })
+        .collect()
 }
 
 /// `0xF7E7` for a world with a data overlay: ACE's revisions, with the overlay's deletions purged

@@ -261,6 +261,7 @@ fn manifest(world: &str, base_fingerprint: [u8; 32], sha256: [u8; 32]) -> DddOve
             }],
             tombstones: Vec::new(),
         }],
+        part: None,
     }
 }
 

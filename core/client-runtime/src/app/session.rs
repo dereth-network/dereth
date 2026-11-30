@@ -840,7 +840,7 @@ impl<S: Shell> App<S> {
                         // than the one the files read through, is read through its own folder
                         // from now on, before the server asks again.
                         dereth_client_net::client_session::DddEvent::OverlayManifest(m) => {
-                            self.ddd.on_manifest(m);
+                            self.ddd.on_manifest_part(m);
                             if self.ddd.take_switched() {
                                 let base = self
                                     .base_store
@@ -1065,9 +1065,11 @@ impl<S: Shell> App<S> {
     /// [`App::patch_clock`]), so the screens go on drawing the patch's progress while it is
     /// written. They wait for the world's manifest and its `0xF7E7`: the server sends both ahead of
     /// its offer, but the manifest is large and can come after the stream has begun, and a record
-    /// saved before it would be kept for a world the client had not yet been told of. Once a
-    /// stream has ended and every record it brought is applied, one that broke, or ended with
-    /// records still pending, is declined, and the server sends what is pending as `0xF7E2`s.
+    /// saved before it would be kept for a world the client had not yet been told of; a stream
+    /// that has brought all it can and still waits for them after
+    /// [`crate::bulk_patch::PATCH_START_WAIT`] is declined. Once a stream has ended and every
+    /// record it brought is applied, one that broke, or ended with records still pending, is
+    /// declined, and the server sends what is pending as `0xF7E2`s.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn apply_bulk_records(&mut self) {
         use dereth_client_contract::pregame::DddEvent as UiDdd;
@@ -1078,6 +1080,33 @@ impl<S: Shell> App<S> {
         let ready = (self.ddd.manifest_seen() || self.ddd.refusal().is_some())
             && self.ddd.phase() == crate::ddd::DddPhase::Patching;
         if !ready {
+            // A stream that has brought all it can, and whose records still wait after
+            // [`crate::bulk_patch::PATCH_START_WAIT`], is declined: what is pending comes as
+            // `0xF7E2`s, which wait for neither. With no start of the patch, nothing is pending, and
+            // the decline names nothing: the whole offer.
+            let now = self.patch_clock.now();
+            let Some(held) = download
+                .held_for(now)
+                .filter(|h| *h >= crate::bulk_patch::PATCH_START_WAIT)
+            else {
+                return;
+            };
+            self.bulk = None;
+            let pending = self.ddd.pending_wire();
+            let missing = if self.ddd.manifest_seen() {
+                "the start of the patch (0xF7E7)"
+            } else {
+                "the world's manifest (0xF7EC)"
+            };
+            tracing::warn!(
+                "the patch stream has brought what it can, and {missing} has not come in {:.0} s \
+                 since: the stream is declined, and the {} records pending come as 0xF7E2s",
+                held.as_secs_f64(),
+                pending.len()
+            );
+            if let Some(link) = self.link.as_mut() {
+                link.net.session.send_ddd_bulk_decline(&pending);
+            }
             return;
         }
         let share = crate::bulk_patch::frame_share(self.patch_share, frame_spacing);
@@ -1917,11 +1946,13 @@ pub fn ddd_interrogation_response(
         }
     }
     // A client that keeps the world's records takes the world's own places document too, which
-    // names the world's towns and landmarks on its maps and is not among its records.
+    // names the world's towns and landmarks on its maps and is not among its records, and joins a
+    // manifest too long for one message sent in parts.
     let mut flags = if keeps_overlay {
         DddInterrogationResponse::FLAG_OVERLAY
             | DddInterrogationResponse::FLAG_RECORDS
             | DddInterrogationResponse::FLAG_PLACES
+            | DddInterrogationResponse::FLAG_MANIFEST_PARTS
     } else {
         0
     };

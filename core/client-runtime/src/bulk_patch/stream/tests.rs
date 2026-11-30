@@ -273,6 +273,54 @@ fn a_stream_holds_no_more_bytes_than_its_bound_until_the_frame_loop_drains_them(
     assert_eq!(d.ended(), Some(&Ok(())));
 }
 
+/// Behaviour: net.dat-patch.a-bulk-stream-is-held-up-while-it-waits-for-room-or-has-ended
+/// A stream is held up, bringing nothing more until records are taken from it, while its reader
+/// waits for room and once it has ended, and not while records can still come; how long it has
+/// been held up is counted by the caller's clock from the first call that found it so.
+#[test]
+fn a_stream_is_held_up_while_its_reader_waits_for_room_and_once_it_has_ended() {
+    let (go_tx, go) = mpsc::channel::<()>();
+    let (addr, _hello) = serve(move |mut s| {
+        s.write_all(&framed(&record(1, 1000))).unwrap();
+        // The second record only once the test says, so the first is all there is for now.
+        let _ = go.recv();
+        for id in 2..=4 {
+            s.write_all(&framed(&record(id, 1000))).unwrap();
+        }
+        s.write_all(&0u32.to_le_bytes()).unwrap();
+    });
+    let mut d = open(
+        addr,
+        Limits {
+            queued: 1500,
+            ..Limits::default()
+        },
+    );
+    assert!(d.wait(GUARD), "the first record");
+    assert!(!d.held_up(), "more can come");
+    assert_eq!(d.held_for(Duration::from_secs(5)), None);
+    go_tx.send(()).unwrap();
+    // The second record has no room behind the first until the first is taken.
+    let since = std::time::Instant::now();
+    while !d.held_up() {
+        assert!(since.elapsed() < GUARD, "the reader comes to wait for room");
+        std::thread::yield_now();
+    }
+    assert_eq!(d.held_for(Duration::from_secs(7)), Some(Duration::ZERO));
+    assert_eq!(
+        d.held_for(Duration::from_secs(9)),
+        Some(Duration::from_secs(2))
+    );
+    // Taking the records lets the rest come, and the stream ends: held up again.
+    let mut ids = Vec::new();
+    while d.ended().is_none() {
+        assert!(d.wait(GUARD));
+        ids.extend(d.drain(1).iter().map(|r| r.resource_id));
+    }
+    assert_eq!(ids, [1, 2, 3, 4]);
+    assert!(d.held_up(), "ended");
+}
+
 /// Behaviour: net.dat-patch.a-bulk-stream-the-client-stops-reading-closes
 #[test]
 fn a_stream_dropped_by_the_client_stops_its_reader_and_closes_the_connection() {

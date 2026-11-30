@@ -231,6 +231,7 @@ impl Push {
             world_key: world_key.to_owned(),
             total_bytes: data_expected,
             files,
+            part: None,
         };
         let begin = (!revisions.is_empty()).then_some(DddBeginDdd {
             data_expected,

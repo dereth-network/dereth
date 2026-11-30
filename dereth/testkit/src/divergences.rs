@@ -283,7 +283,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                  there rather than deleting them. With a server that sends the world's overlay \
                  manifest, an overlay made against other files, for a blocked world or for \
                  another world's folder is refused, and every record is checked against the \
-                 manifest. A refused world is not played: the session ends before the character \
+                 manifest; a manifest too long for one message comes in parts, taken once every \
+                 part is in. A refused world is not played: the session ends before the character \
                  list, and a refusal the client can tell at the start is made before it connects. \
                  The overlay a client kept for a world over other files than those in use now is \
                  thrown away, and the world patches the files in use afresh.",
@@ -465,7 +466,7 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "CD-bulk-patch",
         title: "The patch can come as one TCP stream",
-        change: "Answering a server's update exchange with an overlay of its own, the desktop                  client asks for the patch as a stream (a flag in its answer, which a server that                  knows none ignores). A server that offers one (Empyrean) names a port and a                  single-use token; the client reads every record from a TCP connection to that                  port at the server's address, as fast as the connection carries them, and                  applies each as the record message it stands for, checked against the overlay                  manifest as before: once the manifest and the start of the patch are in, and for                  a share of each frame, so the screens go on drawing its progress. An offer it did not ask for, or cannot open, is declined                  whole; a stream that breaks, stalls or ends early is declined with the records                  still pending, which the server then sends the old way. The browser's client and                  --no-bulk-patch never ask. The final client had no such stream.",
+        change: "Answering a server's update exchange with an overlay of its own, the desktop                  client asks for the patch as a stream (a flag in its answer, which a server that                  knows none ignores). A server that offers one (Empyrean) names a port and a                  single-use token; the client reads every record from a TCP connection to that                  port at the server's address, as fast as the connection carries them, and                  applies each as the record message it stands for, checked against the overlay                  manifest as before: once the manifest and the start of the patch are in, and for                  a share of each frame, so the screens go on drawing its progress. An offer it did not ask for, or cannot open, is declined                  whole; a stream that breaks, stalls or ends early is declined with the records                  still pending, which the server then sends the old way, and so is one that has brought all it can while its records still wait for the manifest or the start of the patch a minute later. The browser's client and                  --no-bulk-patch never ask. The final client had no such stream.",
         why: "The update exchange's own messages need a fixed rate the slowest client can keep \
               up with; past it the client's lost-packet list overflows and the patch stops. A \
               stream paced by TCP takes a large world's data in a fraction of the time.",

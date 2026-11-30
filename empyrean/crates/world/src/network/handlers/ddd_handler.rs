@@ -216,6 +216,9 @@ pub fn ddd_interrogation_response_with(
             || extension
                 .as_ref()
                 .is_some_and(|r| dat_overlay::holds_land(&dats, r)));
+    // DIVERGE (V591): a client that joins a manifest sent in parts is sent a long one so.
+    let in_parts =
+        asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_MANIFEST_PARTS != 0;
     let mut client_bases = extension
         .as_ref()
         .map(dat_overlay::ClientBases::of)
@@ -240,13 +243,13 @@ pub fn ddd_interrogation_response_with(
                 account(w, session)
             );
             // The manifest first, so the client can say which files it needs.
-            enqueue_send(
+            enqueue_send_many(
                 w,
                 session,
-                dat_overlay::game_message_overlay_manifest(&dat_overlay::manifest(
-                    &dats,
-                    &client_bases,
-                )),
+                dat_overlay::game_messages_overlay_manifest(
+                    dat_overlay::manifest(&dats, &client_bases),
+                    in_parts,
+                ),
             );
             let boot =
                 game_message_boot_account(Some(&format!(" because {OVERLAY_OTHER_BASE_REASON}")));
@@ -301,6 +304,7 @@ pub fn ddd_interrogation_response_with(
                         world_key: our_world.clone(),
                         total_bytes: 0,
                         files: Vec::new(),
+                        part: None,
                     },
                 ),
             );
@@ -552,13 +556,14 @@ pub fn ddd_interrogation_response_with(
             // DIVERGE (V437, V438): the manifest ahead of the patch, the world's cell records in
             // it, and the overlay's deletions purged.
             if overlay_patching {
-                enqueue_send(
+                // DIVERGE (V591): in parts to a client that joins them.
+                enqueue_send_many(
                     w,
                     session,
-                    dat_overlay::game_message_overlay_manifest(&dat_overlay::manifest(
-                        &dats,
-                        &client_bases,
-                    )),
+                    dat_overlay::game_messages_overlay_manifest(
+                        dat_overlay::manifest(&dats, &client_bases),
+                        in_parts,
+                    ),
                 );
                 if let Some(cells) = missing_iterations.get(&DatDatabaseType::Cell) {
                     let sizes = w.ddd_manager.dat_file_sizes.get(&DatDatabaseType::Cell);

@@ -213,3 +213,71 @@ fn one_bundle_per_five_milliseconds() {
     now = now.advanced(Duration::from_millis(1));
     assert_eq!(net.poll(now).count(), 1, "5 ms later: the second bundle");
 }
+
+/// Divergence: V590
+/// A message of 65,535 fragments, the most a fragment's count can say, reaches the client whole.
+/// One a byte longer would take 65,536: it is not sent at all, never with its count wrapped, and
+/// the message queued after it in the same bundle still goes.
+#[test]
+fn a_message_past_65535_fragments_is_not_sent_and_the_one_behind_it_still_goes() {
+    use empyrean_net::message_fragment::{
+        MAX_FRAGMENTS, MAX_FRAGMENT_DATA_SIZE, MAX_MESSAGE_BYTES,
+    };
+    assert_eq!(MAX_FRAGMENTS, 65_535);
+    assert_eq!(
+        MAX_MESSAGE_BYTES,
+        65_535 * usize::try_from(MAX_FRAGMENT_DATA_SIZE).unwrap()
+    );
+
+    let mut h = harness();
+    let c = h.add_client(client_addr(10, 50_001), "most", "pw");
+    assert!(connect(&mut h, c, Duration::from_secs(5)));
+    let id = session_of(&h, c).expect("session");
+
+    let most = message(0xF101, MAX_MESSAGE_BYTES);
+    let past = message(0xF102, MAX_MESSAGE_BYTES + 1);
+    let behind = message(0xF103, 40);
+    for data in [&most, &past, &behind] {
+        h.net.server.send(
+            id,
+            OutboundMessage {
+                group: GameMessageGroup::DatabaseQueue,
+                data: data.clone(),
+            },
+        );
+    }
+
+    let mut got: Vec<Vec<u8>> = Vec::new();
+    let both = h.run_until(Duration::from_secs(120), TICK, |h| {
+        while let Some(m) = h.clients[c].poll() {
+            let mut data = m.opcode.to_le_bytes().to_vec();
+            data.extend_from_slice(&m.body);
+            got.push(data);
+        }
+        got.len() >= 2
+    });
+    assert!(both, "the longest message and the one behind it arrive");
+    // A while longer: nothing else comes.
+    h.run_until(Duration::from_secs(2), TICK, |h| {
+        while let Some(m) = h.clients[c].poll() {
+            let mut data = m.opcode.to_le_bytes().to_vec();
+            data.extend_from_slice(&m.body);
+            got.push(data);
+        }
+        false
+    });
+    // The small one may overtake the long one: only what arrives is asserted, not its order.
+    got.sort_by_key(|d| u32::from_le_bytes(d[..4].try_into().unwrap()));
+    let opcodes: Vec<u32> = got
+        .iter()
+        .map(|d| u32::from_le_bytes(d[..4].try_into().unwrap()))
+        .collect();
+    assert_eq!(
+        opcodes,
+        [0xF101, 0xF103],
+        "the one past the limit never goes"
+    );
+    assert!(got[0] == most, "the longest message whole");
+    assert!(got[1] == behind);
+    assert_eq!(h.clients[c].rejected, 0);
+}

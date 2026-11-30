@@ -352,6 +352,7 @@ impl Bridge {
                 world_key: self.world_key.clone(),
                 total_bytes: 0,
                 files: Vec::new(),
+                part: None,
             });
             let ask = dats::interrogation();
             self.say_encoded(&ask);

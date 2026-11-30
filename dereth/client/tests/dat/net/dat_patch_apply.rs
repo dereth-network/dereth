@@ -1386,6 +1386,7 @@ fn manifest(
                 })
                 .collect(),
         }],
+        part: None,
     }
 }
 
