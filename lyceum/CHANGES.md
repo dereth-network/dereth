@@ -15,6 +15,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 - The world's map picture now follows your land edits.
 - Worlds can no longer make models the client can't load, or take a land's ids.
 - Packs can add contracts, so a world's quests show in the Journal.
+- New Contracts page in the Tables tab.
 - Playtest characters are ordinary players unless you tick Admin.
 - New Top Down view.
 

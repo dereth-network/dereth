@@ -67,6 +67,7 @@ pub mod compile;
 pub mod conflict;
 pub mod content;
 pub mod content_check;
+pub mod contract_views;
 pub mod dats;
 pub mod dialect;
 pub mod drops;

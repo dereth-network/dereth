@@ -25,9 +25,10 @@
 //! `dungeons_shown` (which game's dungeons the Dungeons tab lists: `ac2`, `ac1` or `all`);
 //! `pull_find` (what its list of AC1's dungeons to pull is narrowed to); `rows_item` (the Rows tab's item found by its name
 //! and chosen); `add_area` (a starting area of that name given a place where the camera is);
-//! `tables_page` (the Tables tab's page: `skills`, `heritages`, `experience` or
-//! `creature-types`); `tables_find` (what
-//! its list is narrowed to); `edit_weenie` (the weenie editor opened on that class);
+//! `tables_page` (the Tables tab's page: `skills`, `heritages`, `experience`,
+//! `creature-types` or `contracts`); `tables_find` (what
+//! its list is narrowed to); `tables_contract` (the contract of that number opened on the
+//! Contracts page, the pack being edited's first); `edit_weenie` (the weenie editor opened on that class);
 //! `weenie` (the spawn tool's: a symbol or a class id); `dungeon` (`new`: a new dungeon near the
 //! camera, gone into; `leave`: out of it again; a landblock, `FD04`: the dungeon there, gone into); `look` (the dungeon's look: the landblock of the
 //! world's dungeon whose look it takes, `0163`); `add_ac2_kits` (true: AC2's dungeon kits asked
@@ -127,10 +128,13 @@ pub struct Step {
     pub rows_item: Option<String>,
     /// A starting area added where the camera is, by its name (a new one, or a place more).
     pub add_area: Option<String>,
-    /// The Tables tab's page: `skills`, `heritages` or `experience`.
+    /// The Tables tab's page: `skills`, `heritages`, `experience`, `creature-types` or
+    /// `contracts`.
     pub tables_page: Option<String>,
     /// What the Tables tab's list is narrowed to, by name.
     pub tables_find: Option<String>,
+    /// The contract opened on the Contracts page, by its number.
+    pub tables_contract: Option<u32>,
     /// Which game's dungeons the Dungeons tab lists: `ac2`, `ac1` or `all`.
     pub dungeons_shown: Option<String>,
     /// What the pull section's list of AC1's dungeons is narrowed to.
@@ -305,6 +309,10 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
         .get("tables_find")
         .and_then(toml::Value::as_str)
         .map(str::to_owned);
+    s.tables_contract = t
+        .get("tables_contract")
+        .and_then(toml::Value::as_integer)
+        .and_then(|v| u32::try_from(v).ok());
     s.dungeons_shown = t
         .get("dungeons_shown")
         .and_then(toml::Value::as_str)

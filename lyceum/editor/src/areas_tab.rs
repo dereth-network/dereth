@@ -127,7 +127,7 @@ impl EditorApp {
     }
 
     /// A place where the camera is, or why there is none.
-    fn place_here(&mut self) -> Result<toml::Value, String> {
+    pub(super) fn place_here(&mut self) -> Result<toml::Value, String> {
         let spot = self
             .camera_spot()
             .ok_or_else(|| self.say("messages.off_world"))?;

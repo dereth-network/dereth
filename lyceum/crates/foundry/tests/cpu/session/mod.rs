@@ -1,5 +1,6 @@
 mod bsp;
 mod check;
+mod contracts;
 mod delete_weenie;
 mod edit;
 mod fit;

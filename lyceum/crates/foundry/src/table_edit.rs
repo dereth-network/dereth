@@ -1,5 +1,6 @@
 //! One row of the game's tables ([`crate::tables`]) changed in a records file, field by field: the
-//! file's other rows, its comments and the row's own lines that stay the same are kept.
+//! file's other rows, its comments and the row's own lines that stay the same are kept; the
+//! file's opening comments stay when its first row goes.
 //!
 //! A row is found by its key: the fields that name what it changes (a starter area's `name`, a
 //! heritage skill's `heritage` and `skill`), names compared as the tables compare them, spaces and
@@ -145,7 +146,24 @@ pub fn set_fields(
         }
     }
     if row.iter().all(|(k, _)| key.iter().any(|(kk, _)| *kk == k)) {
-        rows.remove(at);
+        let gone = rows.remove(at);
+        // The first row's leading comments are the file's own: the next row keeps them.
+        let head = gone
+            .decor()
+            .prefix()
+            .and_then(toml_edit::RawString::as_str)
+            .map(str::trim_end)
+            .filter(|h| !h.is_empty());
+        if let (0, Some(head), Some(next)) = (at, head, rows.get_mut(0)) {
+            let own = next
+                .decor()
+                .prefix()
+                .and_then(toml_edit::RawString::as_str)
+                .unwrap_or_default()
+                .trim_start()
+                .to_owned();
+            next.decor_mut().set_prefix(format!("{head}\n\n{own}"));
+        }
     }
     if rows.is_empty() {
         doc.remove(kind);

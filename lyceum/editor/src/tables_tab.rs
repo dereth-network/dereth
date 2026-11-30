@@ -1,5 +1,5 @@
 //! The Tables tab: the game's tables as the world has them, changed as the pack being edited's
-//! rows of them in its `records/` ([`lyceum_foundry::table_views`]). Four pages:
+//! rows of them in its `records/` ([`lyceum_foundry::table_views`]). Five pages:
 //!
 //! - **Skills:** each skill's trained and specialized cost and its formula; a new skill, copied
 //!   from another.
@@ -10,6 +10,8 @@
 //!   anything is written; a higher cap gives each level it adds its experience.
 //! - **Creature types:** the names the game shows for creature types, each renamed or taken out;
 //!   a new type, numbered past the highest.
+//! - **Contracts:** every contract the world's packs write, each opened to change its words, its
+//!   quest flags and its places; a new one, a copy, or one taken out ([`super::contracts_page`]).
 //!
 //! A number is typed and written when its field is left. What the pack changes is marked, and
 //! "Below" takes the pack's change of it away.
@@ -34,6 +36,7 @@ pub enum Page {
     Heritages,
     Experience,
     CreatureTypes,
+    Contracts,
 }
 
 /// The Tables tab's state.
@@ -50,6 +53,11 @@ pub struct TablesView {
     pub new_creature_type: String,
     /// Why the last value typed was refused, by its field.
     pub refused: Option<(String, String)>,
+    /// The contract opened on the Contracts page: its pack's place in the world's list, and its
+    /// number.
+    pub contract: Option<(usize, u32)>,
+    /// What a quest flag's list is narrowed to.
+    pub flag_find: String,
 }
 
 /// One row change: the records file, the row's kind, its key, and the fields it sets (`None`
@@ -107,7 +115,7 @@ impl EditorApp {
     }
 
     /// The pack being edited's records file `name`.
-    fn records_file(&self, name: &str) -> std::path::PathBuf {
+    pub(super) fn records_file(&self, name: &str) -> std::path::PathBuf {
         self.session.packs()[self.session.target()]
             .dir
             .join("records")
@@ -171,7 +179,13 @@ impl EditorApp {
     }
 
     /// A text field: its text now, typed and given back once left (and changed).
-    fn words(&mut self, ui: &mut egui::Ui, id: &str, now: &str, width: f32) -> Option<String> {
+    pub(super) fn words(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        now: &str,
+        width: f32,
+    ) -> Option<String> {
         let typing = self
             .tables
             .typing
@@ -205,6 +219,7 @@ impl EditorApp {
                 (Page::Heritages, "tables.heritages"),
                 (Page::Experience, "tables.experience"),
                 (Page::CreatureTypes, "tables.creature_types"),
+                (Page::Contracts, "tables.contracts"),
             ] {
                 ui.selectable_value(&mut self.tables.page, p, t.get(key));
             }
@@ -227,6 +242,7 @@ impl EditorApp {
             Page::Heritages => self.heritages_page(ui, &t, &skills, &pack, &mut change),
             Page::Experience => self.experience_page(ui, &t, &pack, &mut change),
             Page::CreatureTypes => self.creature_types_page(ui, &t, &pack, &mut change),
+            Page::Contracts => self.contracts_page(ui, &t, &pack),
         }
         if let Some(c) = change {
             match self.table_change(&c) {
@@ -236,7 +252,7 @@ impl EditorApp {
         }
     }
 
-    fn shown(&self, name: &str) -> bool {
+    pub(super) fn shown(&self, name: &str) -> bool {
         let want = self.tables.filter.trim().to_lowercase();
         want.is_empty() || name.to_lowercase().contains(&want)
     }

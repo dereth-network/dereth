@@ -5251,11 +5251,22 @@ impl EditorApp {
                 "heritages" => tables_tab::Page::Heritages,
                 "experience" => tables_tab::Page::Experience,
                 "creature-types" => tables_tab::Page::CreatureTypes,
+                "contracts" => tables_tab::Page::Contracts,
                 other => return Err(format!("{other:?} is not a page of the Tables tab")),
             };
         }
         if let Some(find) = &s.tables_find {
             find.clone_into(&mut self.tables.filter);
+        }
+        if let Some(id) = s.tables_contract {
+            let target = self.session.target();
+            let pack = lyceum_foundry::contract_views::contracts(self.session.packs())
+                .iter()
+                .filter(|c| c.id() == id)
+                .min_by_key(|c| c.pack != target)
+                .map(|c| c.pack)
+                .ok_or_else(|| format!("no pack writes contract {id}"))?;
+            self.tables.contract = Some((pack, id));
         }
         if let Some(shown) = &s.dungeons_shown {
             self.dungeon_list.game_shown = match shown.as_str() {
@@ -5899,6 +5910,9 @@ mod areas_tab;
 
 #[path = "tables_tab.rs"]
 mod tables_tab;
+
+#[path = "contracts_page.rs"]
+mod contracts_page;
 
 #[path = "pull_dungeon.rs"]
 mod pull_dungeon;
