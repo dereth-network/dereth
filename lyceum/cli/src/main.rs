@@ -12,8 +12,8 @@
 //! ```text
 //! lyceum new <folder> [--empty] [--era eor|infiltration]   a new world, from the sample or
 //!                                               empty, built on that era's files
-//! lyceum new <folder> --era newdereth --on <overlay>   a New Dereth world on its land, its
-//!                                               calendar starting this month
+//!                                               (a New Dereth world is a fork of the official
+//!                                               one, which the launcher's New World makes)
 //! lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 //! lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>]
 //!                 [--schema <json>]
@@ -91,7 +91,7 @@ use lyceum_foundry::{
 };
 
 const USAGE: &str = "\
-lyceum new <folder> [--empty] [--era eor|infiltration|newdereth] [--spacing 24|12|8 | --on <overlay>]
+lyceum new <folder> [--empty] [--era eor|infiltration] [--spacing 24|12|8 | --on <overlay>]
 lyceum upgrade <world.toml> [--check]
 lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>] [--schema <json>]
@@ -1302,8 +1302,7 @@ fn run_export(args: &Args) -> ExitCode {
         Some(Some(era)) => Some(era),
         Some(None) => return usage("--era is launch, infiltration or eor"),
     };
-    // A plain world's file, for its era and rules: one the command line names an era for is read
-    // only for its rules, and the export says why it doesn't read.
+    // A plain world's file, for its era: the export says why one doesn't read.
     let plain = match (repository, named) {
         (true, _) => None,
         (false, None) => match lyceum_foundry::world::World::read(Path::new(world)) {
@@ -1317,10 +1316,6 @@ fn run_export(args: &Args) -> ExitCode {
             .as_ref()
             .map_or(export::Era::Eor, |w| export::Era::of(w.era))
     });
-    // The rules a plain world plays, when another era's than its database's (New Dereth's).
-    let rules = plain
-        .as_ref()
-        .and_then(|w| export::Rules::of(w.era, w.starts_at.as_deref()));
     let named = args.path("empyrean");
     let program = import_program(named.as_deref());
     if named.is_some() && program.is_none() {
@@ -1335,7 +1330,6 @@ fn run_export(args: &Args) -> ExitCode {
         world_sql: world_sql.as_deref(),
         importer: importer.as_ref().map(|i| i as &dyn export::Importer),
         gdle_quests: gdle_quests.as_deref(),
-        rules,
     };
     let land = args.path("on");
     match export::export_on(Path::new(world), &dats, land.as_deref(), &opts) {
@@ -1586,10 +1580,13 @@ fn main() -> ExitCode {
             let era = match args.value("era").map(lyceum_foundry::world::EraId::parse) {
                 None => lyceum_foundry::world::EraId::Eor,
                 Some(Some(era)) => era,
-                Some(None) => return usage("--era is eor, infiltration or newdereth"),
+                Some(None) => return usage("--era is eor or infiltration"),
             };
-            if era == lyceum_foundry::world::EraId::NewDereth && args.value("on").is_none() {
-                return usage("a New Dereth world starts on its land: --on <its overlay folder>");
+            if era == lyceum_foundry::world::EraId::NewDereth {
+                return usage(
+                    "a New Dereth world is a fork of the official New Dereth world, not a new one: \
+                     the launcher's New World makes one",
+                );
             }
             let spacing = match args.value("spacing").map(str::parse::<u32>) {
                 None => 24,

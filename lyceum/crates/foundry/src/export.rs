@@ -7,7 +7,9 @@
 //! | GDLE | `dats/`, as for ACE; `json/`, its content as GDLE's files (the import tool's `gdle`), with `quests.json`, the quests the world adds or changes, merged into the server's own `quests.json` when it is given, and its loot tables as GDLE's own lists: `wieldedTreasure.json`, and `treasureLoot.json` for the `loot` list of GDLE's `treasureTables.json` |
 //!
 //! A world repository, whose world file lists its layers, is exported for Empyrean alone, as
-//! [`crate::publish::publish`] writes it over the repository's land ([`export_on`]).
+//! [`crate::publish::publish`] writes it over the repository's land ([`export_on`]). A New Dereth
+//! world is always one: a plain world built on New Dereth's files has no era's world database to
+//! go over, and its export is refused ([`Era::exported`]).
 //!
 //! Each export also writes a `README.txt` that says where the files go and what players need. A
 //! retail client reads only plain files: its players need the baked files, or a server that patches
@@ -171,15 +173,34 @@ impl Era {
         }
     }
 
-    /// The export's era for a world built on `era`.
+    /// The era whose data files and world database a world built on `era`'s files is read with:
+    /// New Dereth's files are the end of retail's. What a plain world is exported over is
+    /// [`Self::exported`].
     #[must_use]
     pub const fn of(era: dereth_primitives::EraId) -> Self {
         match era {
             dereth_primitives::EraId::Launch => Self::Launch,
-            // New Dereth is built on the end of retail's files.
             dereth_primitives::EraId::Eor | dereth_primitives::EraId::NewDereth => Self::Eor,
             dereth_primitives::EraId::Infiltration => Self::Infiltration,
         }
+    }
+
+    /// The era whose world database a plain world built on `era` is exported over. A New Dereth
+    /// world has none: its rows are the New Dereth world repository's, never another era's
+    /// database, so only a world repository (one forked from it) is exported for New Dereth.
+    ///
+    /// # Errors
+    /// A New Dereth world.
+    pub fn exported(era: dereth_primitives::EraId) -> Result<Self, Error> {
+        if era == dereth_primitives::EraId::NewDereth {
+            return Err(Error::Refused(
+                "a New Dereth world is exported from the New Dereth world repository, not over \
+                 another era's world database: start it as a fork of the official New Dereth \
+                 world (the launcher's New World does) and export that"
+                    .into(),
+            ));
+        }
+        Ok(Self::of(era))
     }
 
     /// The data files the era's world is drawn from, as a README names them.
@@ -227,27 +248,6 @@ impl Importer for ImportProgram {
     }
 }
 
-/// The rules a world plays when they are another era's than its world database's (New Dereth's,
-/// over the end of retail's database): that era, and when its calendar starts, for an era whose
-/// calendar runs from the world's launch. The server's `[era] profile` and `launched_at`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rules<'a> {
-    pub era: dereth_primitives::EraId,
-    pub launched_at: Option<&'a str>,
-}
-
-impl<'a> Rules<'a> {
-    /// The rules of a world built on `era` with its calendar starting at `starts_at`, when they
-    /// are not its world database's era's ([`Era::of`]).
-    #[must_use]
-    pub fn of(era: dereth_primitives::EraId, starts_at: Option<&'a str>) -> Option<Self> {
-        (Era::of(era).id() != era).then_some(Self {
-            era,
-            launched_at: starts_at,
-        })
-    }
-}
-
 /// What an export is for and where it goes.
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
@@ -262,8 +262,6 @@ pub struct Options<'a> {
     pub importer: Option<&'a dyn Importer>,
     /// GDLE's own `quests.json`, which the world's quests are merged into.
     pub gdle_quests: Option<&'a Path>,
-    /// The rules the world plays, when another era's than its world database's.
-    pub rules: Option<Rules<'a>>,
 }
 
 impl std::fmt::Debug for Options<'_> {
@@ -275,7 +273,6 @@ impl std::fmt::Debug for Options<'_> {
             .field("world_sql", &self.world_sql)
             .field("importer", &self.importer.is_some())
             .field("gdle_quests", &self.gdle_quests)
-            .field("rules", &self.rules)
             .finish()
     }
 }
@@ -465,10 +462,11 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// Refuse an export a world built on `era` cannot have: its content over another era's world
 /// database, or the baked data files of an era a bake does not write.
 fn refuse_era(era: dereth_primitives::EraId, opts: &Options<'_>) -> Result<(), Error> {
-    Era::of(era).require_export_support()?;
+    let base = Era::exported(era)?;
+    base.require_export_support()?;
     let named = crate::dats::era_name(era);
-    // A world's database is its files' era's: New Dereth's is the end of retail's.
-    if opts.era != Era::of(era) {
+    // A world's database is its files' era's.
+    if opts.era != base {
         return Err(Error::Refused(format!(
             "this world is built on the {named} files, so its content goes over the {named} \
              world database, not {}",
@@ -842,7 +840,7 @@ fn write(
             let n = write_sql(sql, &sql_dir, |rel, _| rel.to_path_buf())?;
             wrote.push(format!("{}: {n} file(s)", sql_dir.display()));
             let pack = out.join("world.pack");
-            let profile = opts.rules.map_or(opts.era.word(), |r| r.era.name());
+            let profile = opts.era.word();
             let mut args = vec![
                 OsStr::new("--sql"),
                 dump.as_os_str(),
@@ -863,7 +861,7 @@ fn write(
             let version = run(importer, &[OsStr::new("--version")])
                 .map(|v| first_line(&v).to_owned())
                 .unwrap_or_else(|_| "empyrean-import".into());
-            empyrean_readme(key, opts.era, opts.rules, &version, &dump)
+            empyrean_readme(key, opts.era, &version, &dump)
         }
         Target::Ace => {
             bake(overlay, dats, out, &mut wrote)?;
@@ -1134,21 +1132,11 @@ Retail players: their client reads only its own data files, never an overlay. Th
 data files baked with this world (lyceum export --for ace writes them), copied over a copy of
 their own files.";
 
-fn empyrean_readme(
-    key: &str,
-    era: Era,
-    rules: Option<Rules<'_>>,
-    version: &str,
-    dump: &Path,
-) -> String {
+fn empyrean_readme(key: &str, era: Era, version: &str, dump: &Path) -> String {
     let dump = dump
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    // The rules the world plays: its database's era's, unless it says another's.
-    let profile = rules.map_or(era.word(), |r| r.era.name());
-    let launched = rules
-        .and_then(|r| r.launched_at)
-        .map_or_else(String::new, |at| format!("\n  launched_at = \"{at}\""));
+    let profile = era.word();
     format!(
         "{key}, a Lyceum world, exported for Empyrean.
 
@@ -1164,7 +1152,7 @@ elsewhere):
   dat_files_directory = \"<{data_files}>\"
 
   [era]
-  profile = \"{profile}\"{launched}
+  profile = \"{profile}\"
 
   [dat_overlay]
   path = \"overlay\"
@@ -1395,7 +1383,6 @@ mod tests {
                     world_sql: None,
                     importer: Some(&recorder),
                     gdle_quests: Some(&missing),
-                    rules: None,
                 };
                 refused(export_compiled(
                     &missing,
@@ -1447,7 +1434,6 @@ era = \"infiltration\"
             world_sql,
             importer: None,
             gdle_quests: None,
-            rules: None,
         };
         let e = export(&world, &dir, &opts(Target::Empyrean, Era::Eor, None))
             .unwrap_err()
@@ -1738,7 +1724,6 @@ era = \"infiltration\"
                 world_sql: Some(&dump),
                 importer: Some(&recorder),
                 gdle_quests: None,
-                rules: None,
             },
         )
         .unwrap();
@@ -1782,72 +1767,72 @@ era = \"infiltration\"
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A New Dereth world goes over the end of retail's world database and plays New Dereth's
-    /// rules: its world pack is built for them, and the README gives the server New Dereth's
-    /// profile and the world's calendar start. An end-of-retail world has no rules of its own.
+    /// A plain New Dereth world has no era's world database to go over: its export is refused
+    /// before anything is written, for every server, and no world database is fetched or built.
+    /// (A New Dereth world is a fork of the New Dereth world repository, exported as one.)
     #[test]
-    fn a_new_dereth_world_is_exported_with_its_own_rules_over_the_end_of_retails_database() {
+    fn a_plain_new_dereth_world_is_refused_and_goes_over_no_other_eras_database() {
         use dereth_primitives::EraId;
-        assert_eq!(Rules::of(EraId::Eor, None), None);
-        assert_eq!(Rules::of(EraId::Infiltration, None), None);
-        let rules = Rules::of(EraId::NewDereth, Some("2026-11-01T00:00:00Z"));
+        assert!(Era::exported(EraId::NewDereth).is_err());
+        assert_eq!(Era::exported(EraId::Eor).unwrap(), Era::Eor);
         assert_eq!(
-            rules,
-            Some(Rules {
-                era: EraId::NewDereth,
-                launched_at: Some("2026-11-01T00:00:00Z")
-            })
+            Era::exported(EraId::Infiltration).unwrap(),
+            Era::Infiltration
         );
         let dir = scratch("empyrean-newdereth");
-        let dats = dir.join("dats");
-        std::fs::create_dir_all(&dats).unwrap();
-        let overlay = dir.join("overlay");
-        std::fs::create_dir_all(&overlay).unwrap();
-        std::fs::write(overlay.join("overlay_cell.dat"), b"cells").unwrap();
-        let dump = dir.join("ACE-World-Database-v0.9.296.sql");
-        std::fs::write(&dump, b"-- dump").unwrap();
         let out = dir.join("out");
         let recorder = Recorder::default();
-        export_compiled(
-            &overlay,
-            &BTreeMap::new(),
-            "nd-world",
-            &dats,
-            &Options {
-                target: Target::Empyrean,
-                out: &out,
-                era: Era::of(EraId::NewDereth),
-                world_sql: Some(&dump),
-                importer: Some(&recorder),
-                gdle_quests: None,
-                rules,
-            },
+        for era in [Era::Eor, Era::Infiltration, Era::Launch] {
+            for target in Target::ALL {
+                let opts = Options {
+                    target,
+                    out: &out,
+                    era,
+                    world_sql: None,
+                    importer: Some(&recorder),
+                    gdle_quests: None,
+                };
+                let Err(Error::Refused(why)) = refuse_era(EraId::NewDereth, &opts) else {
+                    panic!("{era:?} {target:?}: not refused");
+                };
+                assert!(why.contains("New Dereth world repository"), "{why}");
+            }
+        }
+        // A world file of New Dereth's, exported: refused before anything is written.
+        std::fs::create_dir_all(dir.join("plain/mine")).unwrap();
+        std::fs::write(
+            dir.join("plain/world.toml"),
+            "format_version = 1
+key = \"plain\"
+era = \"newdereth\"
+packs = [\"mine\"]
+",
         )
         .unwrap();
-        // Its database is the end of retail's, and no other era's.
-        let over = |era| Options {
+        std::fs::write(
+            dir.join("plain/mine/pack.toml"),
+            "name = \"mine\"
+format_version = 1
+version = \"0.1.0\"
+",
+        )
+        .unwrap();
+        let opts = Options {
             target: Target::Empyrean,
             out: &out,
-            era,
+            era: Era::Eor,
             world_sql: None,
-            importer: None,
+            importer: Some(&recorder),
             gdle_quests: None,
-            rules,
         };
-        refuse_era(EraId::NewDereth, &over(Era::Eor)).unwrap();
-        assert!(refuse_era(EraId::NewDereth, &over(Era::Infiltration)).is_err());
-        let runs = recorder.runs.borrow();
-        let era = runs[0].iter().position(|a| a == "--era").unwrap();
-        assert_eq!(runs[0][era + 1], "newdereth");
-        let readme = std::fs::read_to_string(out.join("README.txt")).unwrap();
-        for said in [
-            "profile = \"newdereth\"",
-            "launched_at = \"2026-11-01T00:00:00Z\"",
-            "the end-of-retail world",
-        ] {
-            assert!(readme.contains(said), "{said}: {readme}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
+        let refused = export(&dir.join("plain/world.toml"), &dir, &opts).unwrap_err();
+        assert!(
+            refused.to_string().contains("New Dereth world repository"),
+            "{refused}"
+        );
+        assert!(recorder.runs.borrow().is_empty(), "no import tool run");
+        assert!(!out.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1976,7 +1961,6 @@ era = \"infiltration\"
                 world_sql: None,
                 importer: None,
                 gdle_quests: None,
-                rules: None,
             },
         )
         .unwrap_err()

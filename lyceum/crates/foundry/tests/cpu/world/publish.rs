@@ -239,7 +239,6 @@ fn a_plain_worlds_export_numbers_its_overlay_by_its_content() {
         world_sql: Some(&dump),
         importer: Some(&tool),
         gdle_quests: None,
-        rules: None,
     };
     let ledger = f.path().join("world.generations.tsv");
 
@@ -299,7 +298,6 @@ fn a_world_repository_is_exported_for_empyrean_as_it_is_published() {
         world_sql: None,
         importer: Some(&tool),
         gdle_quests: None,
-        rules: None,
     };
 
     // An earlier export of the world as a plain world's.
@@ -332,6 +330,84 @@ fn a_world_repository_is_exported_for_empyrean_as_it_is_published() {
         .unwrap_err()
         .to_string();
     assert!(why.contains("only Empyrean"), "{why}");
+}
+
+/// A New Dereth world of the player's own, forked from the official one (its layers, then one
+/// of the player's own on top), is exported from its own rows at its newest layer, the player's:
+/// the world pack is built from the repository, over no era's world database, so none of another
+/// era's rows (the end of retail's spawns among them) are in it. A plain New Dereth world, which
+/// would have gone over the end of retail's database, is refused.
+#[test]
+fn a_forked_new_dereth_world_is_exported_from_its_own_rows_and_a_plain_one_is_refused() {
+    use lyceum_foundry::export::{export, Era, Options, Target};
+    let f = Fixture::new("export-fork");
+    let world = repo(&f, PICTURE);
+    let forked = std::fs::read_to_string(&world)
+        .unwrap()
+        .replace("key = \"test-repo\"", "key = \"mine\"")
+        .replace("lineage = []", "lineage = [\"2026-12-mine\"]");
+    std::fs::write(&world, forked).unwrap();
+    f.write(
+        "repo/patches/2026-12-mine/patch.toml",
+        "id = \"2026-12-mine\"\ntitle = \"mine\"\ndate = \"2026-12-01\"\nafter = \"\"\npacks = [\"mine\"]\n",
+    );
+    f.write(
+        "repo/patches/2026-12-mine/packs/mine/pack.toml",
+        "name = \"mine\"\nversion = \"1\"\n",
+    );
+    f.write(
+        "repo/patches/2026-12-mine/packs/mine/quest/B.toml",
+        "[[quest]]\nname = \"B\"\n",
+    );
+    let tool = Tool::default();
+    let out = f.path().join("for-empyrean");
+    let opts = Options {
+        target: Target::Empyrean,
+        out: &out,
+        era: Era::Eor,
+        world_sql: None,
+        importer: Some(&tool),
+        gdle_quests: None,
+    };
+    export(&world, &f.dats(), &opts).unwrap();
+    let asked = tool.asked.borrow().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(&asked[0][..2], ["world", "build"]);
+    let layer = asked[0].iter().position(|a| a == "--layer").unwrap();
+    assert_eq!(asked[0][layer + 1], "2026-12-mine", "the player's layer");
+    assert!(
+        !asked[0].iter().any(|a| a == "--sql" || a == "--era"),
+        "no era's world database: {asked:?}"
+    );
+    let config: toml::Table =
+        toml::from_str(&std::fs::read_to_string(out.join("empyrean.toml")).unwrap()).unwrap();
+    assert_eq!(config["era"]["profile"].as_str(), Some("newdereth"));
+    let readme = std::fs::read_to_string(out.join("README.txt")).unwrap();
+    assert!(!readme.contains("the end-of-retail world"), "{readme}");
+
+    // The same world as a plain world of New Dereth's files: refused, and nothing is built.
+    let plain = f.write(
+        "plain/world.toml",
+        "format_version = 1\ngame = \"ac1\"\nkey = \"plain\"\nera = \"newdereth\"\npacks = [\"mine\"]\n",
+    );
+    f.write(
+        "plain/mine/pack.toml",
+        "name = \"mine\"\nformat_version = 1\nversion = \"0.1.0\"\n",
+    );
+    let elsewhere = f.path().join("plain-export");
+    let why = export(
+        &plain,
+        &f.dats(),
+        &Options {
+            out: &elsewhere,
+            ..opts
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(why.contains("New Dereth world repository"), "{why}");
+    assert!(!elsewhere.exists());
+    assert_eq!(tool.asked.borrow().len(), 1, "the import tool was not run");
 }
 
 /// Each record of the served overlay with the iteration it is in, file by file.

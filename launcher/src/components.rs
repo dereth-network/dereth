@@ -2207,36 +2207,22 @@ pub fn world_folder_name(name: &str) -> Option<String> {
 }
 
 /// The `lyceum` arguments that make a new world in `dir`, from the sample or `empty`, built on the
-/// files of `era` (`eor`, the default, or `infiltration`), or for `newdereth` a New Dereth world,
-/// its era's rules and a calendar of its own, started on the Library's New Dereth data set, its
-/// folder of data files `land` (the end of retail's files under it).
+/// files of `era` (`eor`, the default, or `infiltration`). A New Dereth world is no new world but a
+/// fork of the official one ([`crate::world_repos::fork`]).
 ///
 /// # Errors
-/// Another era, or New Dereth with no data set built.
+/// Another era.
 fn new_world_args(
     dir: &Path,
     empty: bool,
     era: Option<&str>,
-    land: Option<&Path>,
 ) -> Result<Vec<std::ffi::OsString>, String> {
     let mut args: Vec<std::ffi::OsString> = vec!["new".into(), dir.into()];
     match era {
         None | Some("eor") => {}
         Some("infiltration") => args.extend(["--era".into(), "infiltration".into()]),
-        Some("newdereth") => {
-            let land = land.ok_or(crate::host_config::NO_DATA_SET)?;
-            args.extend([
-                "--era".into(),
-                "newdereth".into(),
-                "--on".into(),
-                land.into(),
-            ]);
-            return Ok(args);
-        }
         Some(_) => {
-            return Err(
-                "A world is built on the end-of-retail, Infiltration or New Dereth files.".into(),
-            )
+            return Err("A world is built on the end-of-retail or Infiltration files.".into())
         }
     }
     if empty {
@@ -2247,13 +2233,16 @@ fn new_world_args(
 
 /// Make a new Lyceum world called `name` in `parent` (Lyceum's folder in Documents unless the
 /// person chose another), from the sample or `empty`, built on the files of `era` (`eor`, the
-/// default, or `infiltration`), or on the Library's New Dereth data set (`newdereth`), and open
-/// the editor on it. A Lyceum whose `lyceum` command cannot
-/// make worlds yet opens its own start screen instead, which can.
+/// default, or `infiltration`), and open the editor on it. A Lyceum whose `lyceum` command cannot
+/// make worlds yet opens its own start screen instead, which can. A New Dereth world
+/// (`newdereth`) is a fork of the official New Dereth world's newest release, every row of it
+/// with a layer of the player's own on top ([`crate::world_repos::fork`]), opened over its land
+/// as a fetched world is.
 // A command is given each piece of the launcher's state it reads, one argument each.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn new_lyceum_world(
+    app: tauri::AppHandle,
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
     name: String,
@@ -2263,18 +2252,15 @@ pub async fn new_lyceum_world(
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
 ) -> Result<(), String> {
-    let land = if era.as_deref() == Some("newdereth") {
-        let b = crate::backend::lock(&backend);
-        if !b.offers_new_dereth() {
-            return Err(crate::backend::NEW_DERETH_HIDDEN.into());
-        }
-        b.newdereth_overlay()
-    } else {
-        None
-    };
+    let fork = era.as_deref() == Some("newdereth");
+    if fork && !crate::backend::lock(&backend).offers_new_dereth() {
+        return Err(crate::backend::NEW_DERETH_HIDDEN.into());
+    }
     let folder = world_folder_name(&name).ok_or("Give the world a name with letters or digits.")?;
     // Refused before anything is made.
-    new_world_args(Path::new(&folder), empty, era.as_deref(), land.as_deref())?;
+    if !fork {
+        new_world_args(Path::new(&folder), empty, era.as_deref())?;
+    }
     let (lyceum, parent) = {
         let mut store = lock(&shared);
         let lyceum = lyceum_command(&store)?;
@@ -2290,15 +2276,30 @@ pub async fn new_lyceum_world(
             "There is already a {folder} folder there. Choose another name."
         ));
     }
+    if fork {
+        let world = tauri::async_runtime::spawn_blocking(move || {
+            use crate::world_repos::{self, GitHub, NEW_DERETH};
+            std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            let remote = GitHub {
+                owner: NEW_DERETH.owner,
+                repo: NEW_DERETH.repo,
+            };
+            world_repos::fork(&remote, &NEW_DERETH, &dir, &world_repos::today())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        list_fetched(&shared, &world);
+        let built = |w: &Path| crate::backend::lock(&backend).newdereth_land(w);
+        let Some(land) = land_for(&app, Some(&world), &built) else {
+            return Ok(());
+        };
+        let ac2 = lyceum_ac2(&shared, &backend);
+        return open_editor(&shared, Some(world), dats, classic, land, ac2);
+    }
     let output = tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         let mut cmd = command(&lyceum);
-        cmd.args(new_world_args(
-            &dir,
-            empty,
-            era.as_deref(),
-            land.as_deref(),
-        )?);
+        cmd.args(new_world_args(&dir, empty, era.as_deref())?);
         cmd.output().map_err(|e| e.to_string())
     })
     .await
@@ -4020,45 +4021,27 @@ mod tests {
         Arc::new(std::sync::atomic::AtomicBool::new(on))
     }
 
-    /// Lyceum's page offers New Dereth's world to fetch only while the launcher offers New Dereth.
-    /// A new world on New Dereth plays New Dereth's era, started on the Library's data set with the
-    /// end of retail's files under it; with no set built it is refused, saying to build one. The other eras are
-    /// built on their own files.
+    /// A new world on the end of retail's or Infiltration's files is made by Lyceum on its own
+    /// files. New Dereth is no era Lyceum makes a new world on: a New Dereth world is a fork of the
+    /// official one, which the launcher makes itself.
     #[test]
-    fn a_new_new_dereth_world_starts_on_the_librarys_data_set() {
-        let (dir, land) = (
-            Path::new("worlds/mine"),
-            Path::new("library/newdereth/overlay"),
-        );
+    fn a_new_world_is_made_on_its_eras_files_and_new_dereth_is_never_a_new_plain_world() {
+        let dir = Path::new("worlds/mine");
         let words = |a: Vec<std::ffi::OsString>| -> Vec<String> {
             a.iter()
                 .map(|s| s.to_string_lossy().replace('\\', "/"))
                 .collect()
         };
+        assert!(new_world_args(dir, true, Some("newdereth")).is_err());
         assert_eq!(
-            words(new_world_args(dir, true, Some("newdereth"), Some(land)).unwrap()),
-            [
-                "new",
-                "worlds/mine",
-                "--era",
-                "newdereth",
-                "--on",
-                "library/newdereth/overlay"
-            ]
-        );
-        assert_eq!(
-            new_world_args(dir, true, Some("newdereth"), None),
-            Err(crate::host_config::NO_DATA_SET.to_owned())
-        );
-        assert_eq!(
-            words(new_world_args(dir, true, Some("infiltration"), None).unwrap()),
+            words(new_world_args(dir, true, Some("infiltration")).unwrap()),
             ["new", "worlds/mine", "--era", "infiltration", "--empty"]
         );
         assert_eq!(
-            words(new_world_args(dir, true, Some("eor"), Some(land)).unwrap()),
+            words(new_world_args(dir, true, Some("eor")).unwrap()),
             ["new", "worlds/mine", "--empty"]
         );
-        assert!(new_world_args(dir, true, Some("launch"), None).is_err());
+        assert!(new_world_args(dir, true, Some("launch")).is_err());
     }
 
     #[test]

@@ -85,34 +85,6 @@ pub struct Fetched {
 }
 
 impl Fetched {
-    /// Where its files are from, in words for the page: the release (`New Dereth v0.1.0`), or the
-    /// branch's commit while the repository has no release. A repository no longer offered is
-    /// named by its address's last part.
-    #[must_use]
-    pub fn words(&self) -> String {
-        let name = OFFERED
-            .iter()
-            .find(|o| {
-                GitHub {
-                    owner: o.owner,
-                    repo: o.repo,
-                }
-                .source_is(&self.source)
-            })
-            .map_or_else(
-                || self.source.rsplit('/').next().unwrap_or_default(),
-                |o| o.name,
-            );
-        match &self.release {
-            Some(tag) => format!("{name} {tag}"),
-            None => format!(
-                "{} at {} ({name} has no release yet)",
-                self.branch,
-                &self.commit[..self.commit.len().min(10)]
-            ),
-        }
-    }
-
     /// Its release alone, as the page shows it under the world's name (`v0.1.0`), or its branch's
     /// commit while the repository has no release (`main at 0123456789`).
     #[must_use]
@@ -457,6 +429,187 @@ pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<Path
     Ok(dir.join("world.toml"))
 }
 
+/// Start a new world of the player's own in the new folder `dir` as a fork of `offered`: its newest
+/// release (before its first, its branch's newest commit), every layer and row of it, with one
+/// layer of the player's own on top, the patch `<yyyy-mm>-<key>` holding the pack `<key>`, where
+/// the world's edits go. The folder's name is the world's key. Its patch is dated `today`
+/// (`YYYY-MM-DD`), or the first day the world's layers allow when that is later: the base's month,
+/// or the newest patch's date. The fork is the player's world, not a fetched one: it carries no
+/// [`MARKER`], so Update never touches it. Answers its world file.
+///
+/// # Errors
+/// A folder already there, a key the world has as a pack or patch name, the remote's errors, a
+/// release that doesn't check, and an archive that won't unpack or holds no world repository.
+pub fn fork(
+    remote: &dyn Remote,
+    offered: &Offered,
+    dir: &Path,
+    today: &str,
+) -> Result<PathBuf, String> {
+    let key = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|k| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        .ok_or_else(|| format!("{} cannot name a world.", dir.display()))?
+        .to_owned();
+    if dir.exists() {
+        return Err(format!(
+            "There is already a {key} folder there. Choose another name."
+        ));
+    }
+    let (release, commit) = newest(remote, offered.branch)?;
+    let archive = remote.archive(&commit)?;
+    let staging = dir.with_file_name(format!(".{key}-forking"));
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    }
+    let made = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+        unpack(&archive, &staging)?;
+        let from = match &release {
+            Some(tag) => format!("{} {tag}", offered.name),
+            None => format!("{} at {}", offered.name, &commit[..commit.len().min(10)]),
+        };
+        for (path, text) in own_layer(&staging, &key, &from, &remote.source(), today)? {
+            if let Some(d) = path.parent() {
+                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            }
+            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    made?;
+    Ok(dir.join("world.toml"))
+}
+
+/// The files that make world repository `root` the player's world `key`, forked from `from`
+/// (`New Dereth v0.1.0`, at address `source`): its world file with the key and the player's layer
+/// at the end of its lineage, and that layer's patch, notes and empty pack, as a world builder's
+/// New Patch writes them.
+fn own_layer(
+    root: &Path,
+    key: &str,
+    from: &str,
+    source: &str,
+    today: &str,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    let world_path = root.join("world.toml");
+    let text = std::fs::read_to_string(&world_path)
+        .map_err(|_| format!("{source} holds no world.toml"))?;
+    let mut world: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{source}: world.toml: {e}"))?;
+    let lineage: Vec<String> = world
+        .get("lineage")
+        .and_then(toml_edit::Item::as_array)
+        .ok_or_else(|| format!("{source} is no world repository: its world.toml has no lineage"))?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    // Every pack the world has, the base's and each patch's, by name: no two may share one.
+    let mut packs: Vec<String> = world
+        .get("packs")
+        .and_then(toml_edit::Item::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    // The first day the player's layer may take: the base's month, then each patch's date.
+    let mut first = world
+        .get("base")
+        .and_then(|b| b.get("month"))
+        .and_then(toml_edit::Item::as_str)
+        .map(|m| format!("{m}-01"))
+        .unwrap_or_default();
+    for id in &lineage {
+        let path = root.join("patches").join(id).join("patch.toml");
+        let patch: toml::Table = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .ok_or_else(|| format!("{source}: patches/{id}/patch.toml does not read"))?;
+        if let Some(date) = patch.get("date").and_then(toml::Value::as_str) {
+            first = first.max(date.to_owned());
+        }
+        if let Some(list) = patch.get("packs").and_then(toml::Value::as_array) {
+            packs.extend(
+                list.iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+    }
+    if packs.iter().any(|p| p == key) {
+        return Err(format!(
+            "{from} has a pack called {key}. Choose another name."
+        ));
+    }
+    let date = first.max(today.to_owned());
+    let id = format!("{}-{key}", &date[..7.min(date.len())]);
+    if lineage.contains(&id) {
+        return Err(format!("{from} has a patch {id}. Choose another name."));
+    }
+    let q = |s: &str| toml::Value::String(s.to_owned()).to_string();
+    world["key"] = toml_edit::value(key);
+    world["lineage"]
+        .as_array_mut()
+        .ok_or("world.toml's lineage is not a list")?
+        .push(id.as_str());
+    let after = lineage.last().map_or("", String::as_str);
+    let dir = root.join("patches").join(&id);
+    Ok(vec![
+        (
+            world_path,
+            format!(
+                "# {key}: a world of your own, forked from {from} ({source}). Your changes go in\n\
+                 # the last layer, {id}.\n{world}"
+            ),
+        ),
+        (
+            dir.join("patch.toml"),
+            format!(
+                "id = {}\ntitle = {}\ndate = {}\nafter = {}\npacks = [{}]\n",
+                q(&id),
+                q(key),
+                q(&date),
+                q(after),
+                q(key)
+            ),
+        ),
+        (dir.join("NOTES.md"), format!("# {key}\n")),
+        (
+            dir.join("packs").join(key).join("pack.toml"),
+            format!("name = {}\nversion = \"1\"\n", q(key)),
+        ),
+    ])
+}
+
+/// Today's date in UTC, `YYYY-MM-DD`.
+#[must_use]
+pub fn today() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
+    // The civil date of a day count from 1970-01-01 (Howard Hinnant's days-to-civil).
+    let z = i64::try_from(days).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// What [`update`] did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -704,7 +857,7 @@ mod tests {
         let f = fetched(&home.join("New Dereth")).unwrap();
         assert_eq!(f.commit, format!("{:040x}", 2));
         assert_eq!(f.release, None);
-        assert_eq!(f.words(), "main at 0000000000 (a-world has no release yet)");
+        assert_eq!(f.version(), "main at 0000000000");
         assert_eq!(f.files.len(), 2);
         assert!(changes(&home.join("New Dereth"), &f).unwrap().is_empty());
         let listed = crate::components::list_worlds(Some(&home), &[]);
@@ -798,7 +951,6 @@ mod tests {
         let f = fetched(dir).unwrap();
         assert_eq!(f.release.as_deref(), Some("v0.2.0"));
         assert_eq!(f.commit, at(2));
-        assert_eq!(f.words(), "a-world v0.2.0");
         assert_eq!(f.version(), "v0.2.0", "the page's line under its name");
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -965,6 +1117,218 @@ mod tests {
             "one"
         );
         assert_eq!(fetched(dir).unwrap().release.as_deref(), Some("v0.1.0"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A world repository's words for the shared pack format, enough to read its layers.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct Layers;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    enum Class {
+        Class,
+    }
+
+    impl std::fmt::Display for Class {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("class")
+        }
+    }
+
+    impl dereth_pack::SymbolKind for Class {
+        const KINDS: &'static [Self] = &[Self::Class];
+        fn kind_name(self) -> &'static str {
+            "class"
+        }
+        fn numbering(self) -> dereth_pack::Numbering {
+            dereth_pack::Numbering::Counted {
+                start: 1_000_000,
+                world_sets: true,
+            }
+        }
+        fn written_in_hex(self) -> bool {
+            false
+        }
+    }
+
+    impl dereth_pack::Dialect for Layers {
+        const GAME: &'static str = dereth_pack::DEFAULT_GAME;
+        const PRODUCT: &'static str = "a world builder";
+        const BUILD_COMMAND: &'static str = "a world build";
+        const ITEM_FORMS: &'static str = "an item as the world's rows name it";
+        const NAMES_LINEAGE: bool = true;
+        type Kind = Class;
+        type Era = ();
+        fn era(_name: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn item(text: &str, _words: &[&str]) -> Option<String> {
+            Some(text.trim().to_owned())
+        }
+    }
+
+    /// The repository forked, as a test names it.
+    const OFFICIAL_REPO: Offered = Offered {
+        name: "a-world",
+        ..NEW_DERETH
+    };
+
+    const OFFICIAL: &str = "# The official world.\nformat_version = 1\nkey = \"official\"\ngame = \"ac1\"\nera = \"newdereth\"\npacks = [\"base\"]\nlineage = []\n\n[base]\nmonth = \"2026-12\"\n\n[land]\ncontent_sha256 = \"00\"\n";
+
+    fn official(world: &'static str) -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("world.toml", world),
+            ("base/pack.toml", "name = \"base\"\nversion = \"1\"\n"),
+            (
+                "base/weenie/2000001.toml",
+                "class = 2000001\nname = \"Guard\"\n",
+            ),
+            (
+                "base/landblock/A9B4.toml",
+                "[[spawn]]\nguid = 0x7A9B4001\nclass = 2000001\n",
+            ),
+        ]
+    }
+
+    fn layer_ids(world: &Path) -> Vec<String> {
+        dereth_pack::lineage::Lineage::read_world_file::<Layers>(
+            &dereth_pack::store::DiskStore,
+            world,
+        )
+        .unwrap()
+        .layers
+        .into_iter()
+        .map(|l| l.id)
+        .collect()
+    }
+
+    /// A new New Dereth world is a fork of the official world's newest release: every row of it,
+    /// in the official layers, with one layer of the player's own on top, named for the world and
+    /// holding the empty pack its edits go into. It is the player's world: named by its folder,
+    /// listed among their own, and never updated by the launcher.
+    #[test]
+    fn a_new_new_dereth_world_holds_the_official_rows_under_a_layer_of_its_own() {
+        let home = home("fork");
+        let remote = Fake::new(official(OFFICIAL));
+        remote.release("v0.1.0");
+        remote.commit(official(
+            "format_version = 1\nkey = \"official\"\nera = \"newdereth\"\npacks = [\"base\"]\nlineage = []\n# unreleased\n",
+        ));
+        let dir = home.join("my-dereth");
+        std::fs::create_dir_all(&home).unwrap();
+        let world = fork(&remote, &OFFICIAL_REPO, &dir, "2027-02-14").unwrap();
+        assert_eq!(world, dir.join("world.toml"));
+        // The release's rows, not the branch's newer commit.
+        for row in ["base/weenie/2000001.toml", "base/landblock/A9B4.toml"] {
+            assert!(dir.join(row).is_file(), "{row}");
+        }
+        let text = std::fs::read_to_string(&world).unwrap();
+        assert!(!text.contains("unreleased"), "{text}");
+        assert!(text.contains("forked from a-world v0.1.0"), "{text}");
+        let table: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!(table["key"].as_str(), Some("my-dereth"));
+        assert_eq!(table["era"].as_str(), Some("newdereth"));
+        assert!(
+            table.contains_key("land"),
+            "its land is the official world's"
+        );
+        // Its layers: the official base, then the player's own, whose pack is the last.
+        let lineage = dereth_pack::lineage::Lineage::read_world_file::<Layers>(
+            &dereth_pack::store::DiskStore,
+            &world,
+        )
+        .unwrap();
+        assert_eq!(
+            layer_ids(&world),
+            [dereth_pack::lineage::BASE, "2027-02-my-dereth"]
+        );
+        assert_eq!(lineage.layers[0].packs, [dir.join("base")]);
+        let own = dir.join("patches/2027-02-my-dereth/packs/my-dereth");
+        assert_eq!(lineage.layers[1].packs, std::slice::from_ref(&own));
+        assert!(own.join("pack.toml").is_file());
+        assert!(crate::lyceum_world::is_repository(&world));
+        // The player's world, not a fetched one.
+        assert!(fetched(&dir).is_none());
+        assert!(update(&remote, &dir).is_err());
+        let listed = crate::components::list_worlds(Some(&home), &[]);
+        assert!(
+            listed.iter().any(|(w, mine)| *w == world && *mine),
+            "{listed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The player's layer comes after every official one: dated today, or the first day the world
+    /// allows when that is later (the base's month, the newest patch's date), after the newest
+    /// patch.
+    #[test]
+    fn the_players_layer_comes_after_every_official_layer() {
+        let home = home("fork-dates");
+        std::fs::create_dir_all(&home).unwrap();
+        // Before the base's month: the first of that month.
+        let remote = Fake::new(official(OFFICIAL));
+        let world = fork(&remote, &OFFICIAL_REPO, &home.join("early"), "2026-11-29").unwrap();
+        let patch =
+            std::fs::read_to_string(home.join("early/patches/2026-12-early/patch.toml")).unwrap();
+        assert!(patch.contains("date = \"2026-12-01\""), "{patch}");
+        assert!(patch.contains("after = \"\""), "{patch}");
+        assert_eq!(
+            layer_ids(&world),
+            [dereth_pack::lineage::BASE, "2026-12-early"]
+        );
+        // After an official patch dated later than today.
+        let mut files = official(
+            "format_version = 1\nkey = \"official\"\nera = \"newdereth\"\npacks = [\"base\"]\nlineage = [\"2027-01-frost\"]\n",
+        );
+        files.push((
+            "patches/2027-01-frost/patch.toml",
+            "id = \"2027-01-frost\"\ntitle = \"Frost\"\ndate = \"2027-01-20\"\nafter = \"\"\npacks = [\"frost\"]\n",
+        ));
+        files.push((
+            "patches/2027-01-frost/packs/frost/pack.toml",
+            "name = \"frost\"\nversion = \"1\"\n",
+        ));
+        let remote = Fake::new(files);
+        let world = fork(&remote, &OFFICIAL_REPO, &home.join("late"), "2026-11-29").unwrap();
+        assert_eq!(
+            layer_ids(&world),
+            [dereth_pack::lineage::BASE, "2027-01-frost", "2027-01-late"]
+        );
+        let patch =
+            std::fs::read_to_string(home.join("late/patches/2027-01-late/patch.toml")).unwrap();
+        assert!(patch.contains("date = \"2027-01-20\""), "{patch}");
+        assert!(patch.contains("after = \"2027-01-frost\""), "{patch}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A name the official world has as a pack, a folder already there, or a repository that is
+    /// no world repository is refused, and nothing is left behind.
+    #[test]
+    fn a_fork_named_as_an_official_pack_or_onto_a_folder_is_refused() {
+        let home = home("fork-refused");
+        std::fs::create_dir_all(home.join("taken")).unwrap();
+        let remote = Fake::new(official(OFFICIAL));
+        let refused = fork(&remote, &OFFICIAL_REPO, &home.join("base"), "2027-02-14").unwrap_err();
+        assert!(refused.contains("has a pack called base"), "{refused}");
+        assert!(
+            fork(&remote, &OFFICIAL_REPO, &home.join("taken"), "2027-02-14")
+                .unwrap_err()
+                .contains("already")
+        );
+        let remote = Fake::new(vec![(
+            "world.toml",
+            "format_version = 1\nkey = \"a-world\"\npacks = [\"base\"]\n",
+        )]);
+        assert!(fork(&remote, &OFFICIAL_REPO, &home.join("plain"), "2027-02-14").is_err());
+        let names: Vec<_> = std::fs::read_dir(&home)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            names,
+            [std::ffi::OsString::from("taken")],
+            "nothing left behind"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -482,13 +482,14 @@ impl EditorApp {
                         world_sql: None,
                         importer: importer.as_ref().map(|i| i as &dyn Importer),
                         gdle_quests: None,
-                        rules: None,
                     };
                     export::export_on(&path, &dats, land.as_deref(), &opts)
                         .map(|d| d.out.display().to_string())
                         .map_err(|e| e.to_string())
                 })
             } else {
+                // A plain world goes over its era's world database; a New Dereth world has none.
+                let era = Era::exported(world.era).map_err(|e| e.to_string())?;
                 let key = world.key.clone();
                 let staging = std::env::temp_dir().join(format!(
                     "lyceum-export-{}-{}",
@@ -508,8 +509,6 @@ impl EditorApp {
                 let gdle_quests = Some(self.gdle_quests.trim())
                     .filter(|q| target == export::Target::Gdle && !q.is_empty())
                     .map(std::path::PathBuf::from);
-                let era = Era::of(world.era);
-                let (rules_era, starts_at) = (world.era, world.starts_at.clone());
                 Box::new(move || {
                     let importer = import.map(ImportProgram);
                     let opts = Options {
@@ -519,7 +518,6 @@ impl EditorApp {
                         world_sql: world_sql.as_deref(),
                         importer: importer.as_ref().map(|i| i as &dyn Importer),
                         gdle_quests: gdle_quests.as_deref(),
-                        rules: export::Rules::of(rules_era, starts_at.as_deref()),
                     };
                     let done = export::export_compiled(&staging, &sql, &key, &dats, &opts)
                         .map(|d| d.out.display().to_string())
