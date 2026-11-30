@@ -73,6 +73,7 @@ const ui = {
   lyExport: {},            // per Lyceum world: the server chosen to export it for
   lyPublish: {},           // per Lyceum world: the hosted world chosen to publish it to
   lyDelete: null,          // the Lyceum world whose Delete asks to be confirmed, by its world file
+  lyUpdateAsk: null,       // the official world whose Update asks whether to lose the player's changes, by its world file
   addFind: null,           // { purpose: "retail" | "dats", find }: a folder read from Library, waiting to be confirmed
   shownPasswords: {},      // per account on Accounts ("<world>/<account>"): its kept password as shown, null when none is kept
   // Auberean's realm: the account and password as typed, the listed world whose page is open, and
@@ -1410,12 +1411,12 @@ function lyceumRow(w, on, busy) {
   // A Lyceum world is published to the Empyrean worlds you host.
   const hosts = (ui.snap.hosts ?? []).filter((h) => (h.game ?? "dereth") === "dereth");
   const btns = `<button class="btn" data-lyceum-world="${esc(w.path)}" ${on && !busy ? "" : "disabled"}>Open</button>
-    ${w.fetched ? `<button class="btn" data-ly-update="${esc(w.path)}" ${!busy && !c?.running ? "" : "disabled"} title="Bring it up to its repository's newest. Refused while you have changed its files.">Update</button>` : ""}
+    ${w.fetched ? `<button class="btn" data-ly-update="${esc(w.path)}" ${!busy && !c?.running ? "" : "disabled"} title="Update to the latest official world version.">Update</button>` : ""}
     ${w.outdated ? `<button class="btn" data-lyceum-upgrade="${esc(w.path)}" ${on && !busy && !c.running ? "" : "disabled"} title="Bring the world's files up to this Lyceum's format, keeping a backup">Upgrade</button>` : ""}`;
   const row = `<div class="row ly-row" data-ly-row="${esc(w.path)}"><span class="fold-mark">${open ? "▾" : "▸"}</span>
-      <div class="grow"><div class="name">${esc(worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(parentOf(w.path))}</div>
-      ${w.fetched ? `<div class="sub">Fetched: ${esc(w.fetched)}</div>` : ""}
-      ${w.outdated ? `<div class="sub warn">Its files are from an older Lyceum.</div>` : ""}</div>
+      <div class="grow"><div class="name">${esc(worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(w.fetched ?? parentOf(w.path))}</div>
+      ${w.outdated ? `<div class="sub warn">Its files are from an older Lyceum.</div>` : ""}
+      ${lyceumUpdateAsk(w)}</div>
       <div class="btns">${btns}</div></div>`;
   if (!open) return row;
   const target = ui.lyExport[w.path] ?? "empyrean";
@@ -1437,6 +1438,23 @@ function lyceumRow(w, on, busy) {
   return `<div class="ly-world open">${row}${detail}</div>`;
 }
 
+// An official world's Update over the player's own changes, asked in place: Yes replaces the folder
+// with the newest release, No leaves it as it is.
+function lyceumUpdateAsk(w) {
+  if (ui.lyUpdateAsk !== w.path) return "";
+  return `<div class="share-row confirm" data-stop><span class="warn">You have made changes to the world and updating will destroy those changes. Update?</span>
+    <button class="btn mini-btn" data-ly-update="${esc(w.path)}" data-overwrite="1">Yes</button><button class="btn mini-btn" data-act="ly-update-cancel">No</button></div>`;
+}
+
+// Update a fetched world. One whose files the player changed is updated only once they say yes,
+// which overwrites their changes.
+async function updateLyceumWorld(world, overwrite) {
+  ui.lyUpdateAsk = null;
+  const r = await act("update_world_repository", { world, overwrite });
+  if (r?.kind === "changed") { ui.lyUpdateAsk = world; render(); return; }
+  if (r?.said) toast(r.said);
+}
+
 // A Lyceum world's Delete, confirmed in place.
 function lyceumDeleteRow(w, busy, running) {
   if (ui.lyDelete === w.path) {
@@ -1452,18 +1470,22 @@ function makePage() {
   const on = ready("lyceum");
   const worlds = c?.worlds ?? [];
   const busy = c?.busy;
-  const mine = worlds.filter((w) => w.home);
-  const elsewhere = worlds.filter((w) => !w.home);
+  // The official worlds (New Dereth's) the launcher fetched stay among the official worlds, never
+  // among the player's own.
+  const official = worlds.filter((w) => w.fetched);
+  const mine = worlds.filter((w) => w.home && !w.fetched);
+  const elsewhere = worlds.filter((w) => !w.home && !w.fetched);
   const rows = mine.map((w) => lyceumRow(w, on, busy)).join("")
     || `<p class="muted">${on ? "No worlds." : "Download Lyceum to build a world."}</p>`;
   const others = elsewhere.length
     ? `<h2>OTHER WORLDS</h2><div class="list">${elsewhere.map((w) => lyceumRow(w, on, busy)).join("")}</div>` : "";
-  // The server worlds to fetch (New Dereth's): those not in the folder for worlds yet.
-  const toFetch = (c?.offered ?? []).filter((o) => !mine.some((w) => worldName(w.path) === o.folder));
+  // The official worlds to fetch: those not in the folder for worlds yet.
+  const toFetch = (c?.offered ?? []).filter((o) => !worlds.some((w) => w.home && worldName(w.path) === o.folder));
   const fetchRows = toFetch.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
-      <div class="sub">The server world's own rows, to open and edit in Lyceum. Update brings it up to date later.</div></div>
+      <div class="sub">${esc(o.about)}</div></div>
       <div class="btns"><button class="btn" data-ly-fetch="${esc(o.name)}" ${on && !busy && c?.home && ui.lyFetching !== o.name ? "" : "disabled"}>${ui.lyFetching === o.name ? "Fetching…" : "Fetch"}</button></div></div>`).join("");
-  const fetchable = fetchRows ? `<h2>SERVER WORLDS</h2><div class="list">${fetchRows}</div>` : "";
+  const officialRows = official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;
+  const fetchable = officialRows ? `<h2>OFFICIAL WORLDS</h2><div class="list">${officialRows}</div>` : "";
   let pending = "";
   const d = ui.lyceumDraft;
   if (d) {
@@ -3171,7 +3193,7 @@ document.addEventListener("click", async (ev) => {
     if (world) await act("open_lyceum", { world, dats: defaultDats(), classic: defaultClassicDats() });
     return;
   }
-  if (d.lyUpdate) { const said = await act("update_world_repository", { world: d.lyUpdate }); if (said) toast(said); return; }
+  if (d.lyUpdate) { await updateLyceumWorld(d.lyUpdate, d.overwrite === "1"); return; }
   if (d.lyceumUpgrade) { await act("upgrade_lyceum_world", { world: d.lyceumUpgrade }); return; }
   if (d.get) { await act("get_component", { product: d.get }); return; }
   if (d.remove) { await act("remove_component", { product: d.remove }); return; }
@@ -3254,6 +3276,7 @@ document.addEventListener("click", async (ev) => {
     case "key-save": await saveKey(); break;
     case "delete-cancel": ui.confirmDelete = null; render(); break;
     case "ly-delete-cancel": ui.lyDelete = null; render(); break;
+    case "ly-update-cancel": ui.lyUpdateAsk = null; render(); break;
     case "ly-new": ui.lyceumDraft = { name: "", parent: null, era: "eor" }; render(); focusSoon("ly-name"); break;
     case "ly-cancel": ui.lyceumDraft = null; render(); break;
     case "ly-parent": { const where = await act("choose_lyceum_parent"); if (where) { ui.lyceumDraft.parent = where; render(); } break; }

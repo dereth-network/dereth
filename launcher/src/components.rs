@@ -145,9 +145,9 @@ pub struct LyceumWorld {
     /// What it changes, counted, as `lyceum facts` says; none until Lyceum has said, or from a
     /// Lyceum without the command.
     pub facts: Option<serde_json::Value>,
-    /// For a world repository the launcher fetched ([`crate::world_repos`]): where its files are
-    /// from, in words (its release, or its branch's commit before the first), which Update brings
-    /// up to the newest.
+    /// For a world repository the launcher fetched ([`crate::world_repos`]): the release its files
+    /// are from (`v0.1.0`; its branch's commit before the first), which Update brings up to the
+    /// newest.
     pub fetched: Option<String>,
 }
 
@@ -507,7 +507,7 @@ pub fn views(shared: &Shared) -> Vec<View> {
                             .world
                             .parent()
                             .and_then(crate::world_repos::fetched)
-                            .map(|f| f.words()),
+                            .map(|f| f.version()),
                     }
                 })
                 .collect();
@@ -1868,16 +1868,28 @@ pub fn list_fetched(shared: &Shared, world: &Path) {
     look_again(shared);
 }
 
+/// What Update on a fetched world did, for the page: done, in words, or not done because the
+/// player changed the world's files and hasn't said those changes may go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum WorldUpdate {
+    Done { said: String },
+    Changed,
+}
+
 /// Bring fetched world repository `world` (its world file) up to its newest release (before the
-/// first, its branch's newest commit) ([`crate::world_repos::update`]): what was done, in words.
+/// first, its branch's newest commit) ([`crate::world_repos::update`]). A world whose files the
+/// player changed is left alone and answered as changed, unless `overwrite`, once the player has
+/// said yes to losing those changes ([`crate::world_repos::update_overwriting`]).
 ///
 /// # Errors
-/// A world the launcher didn't fetch, local changes, and the fetch's errors.
+/// A world the launcher didn't fetch, and the fetch's errors.
 #[tauri::command]
 pub async fn update_world_repository(
     shared: State<'_, Shared>,
     world: PathBuf,
-) -> Result<String, String> {
+    overwrite: bool,
+) -> Result<WorldUpdate, String> {
     use crate::world_repos::{self, GitHub, Updated};
     let dir = world
         .parent()
@@ -1896,18 +1908,25 @@ pub async fn update_world_repository(
         .copied()
         .ok_or_else(|| format!("{} is no longer a world the launcher fetches.", f.source))?;
     let done = tauri::async_runtime::spawn_blocking(move || {
-        world_repos::update(
-            &GitHub {
-                owner: offered.owner,
-                repo: offered.repo,
-            },
-            &dir,
-        )
+        let remote = GitHub {
+            owner: offered.owner,
+            repo: offered.repo,
+        };
+        if overwrite {
+            return world_repos::update_overwriting(&remote, &dir).map(Some);
+        }
+        if !world_repos::changes(&dir, &f)?.is_empty() {
+            return Ok(None);
+        }
+        world_repos::update(&remote, &dir).map(Some)
     })
     .await
     .map_err(|e| e.to_string())??;
+    let Some(done) = done else {
+        return Ok(WorldUpdate::Changed);
+    };
     look_again(&shared);
-    Ok(match done {
+    let said = match done {
         Updated::Current { .. } => format!("{} is up to date.", offered.name),
         Updated::Moved {
             release: Some(tag), ..
@@ -1921,7 +1940,8 @@ pub async fn update_world_repository(
                 &to[..to.len().min(10)]
             )
         }
-    })
+    };
+    Ok(WorldUpdate::Done { said })
 }
 
 /// The land world `world` is opened over: `Some(None)` for a world that takes none, `None` when

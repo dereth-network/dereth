@@ -9,10 +9,10 @@
 //!   archive is unpacked into a folder of its own named for the world. Beside the files, [`MARKER`]
 //!   records where they came from, the release and the commit, and each file's SHA-256 as fetched.
 //!   No git is needed on the player's computer.
-//! - **Updating** is read-only: when every file is still as fetched, the folder is replaced by the
-//!   newest release (or, before the first, the branch's newest commit); when any was changed, added
-//!   or taken away, nothing is touched and the files are named, so a player's own edits are never
-//!   thrown away by an update.
+//! - **Updating** replaces the folder with the newest release (or, before the first, the branch's
+//!   newest commit) when every file is still as fetched. When any was changed, added or taken away,
+//!   [`update`] touches nothing and names the files; only [`update_overwriting`], once the player
+//!   has said their changes may go, replaces the folder over them.
 //!
 //! A world author who wants the branch rather than its releases keeps a clone of the repository
 //! in the world's folder: the launcher never updates a folder it didn't fetch.
@@ -32,6 +32,8 @@ pub struct Offered {
     /// Its name, as the page shows it, and the folder it is fetched into.
     pub name: &'static str,
     pub folder: &'static str,
+    /// What it is, as the page shows it under its name before it is fetched.
+    pub about: &'static str,
     /// Its public address's owner and repository (the mirror of the world's own), and the branch
     /// fetched before its first release.
     pub owner: &'static str,
@@ -43,6 +45,7 @@ pub struct Offered {
 pub const NEW_DERETH: Offered = Offered {
     name: "New Dereth",
     folder: "New Dereth",
+    about: "The official New Dereth world database. Open and edit with Lyceum and contribute your changes back to the community!",
     owner: "dereth-network",
     repo: "empyrean-world-newdereth",
     branch: "main",
@@ -108,6 +111,19 @@ impl Fetched {
                 &self.commit[..self.commit.len().min(10)]
             ),
         }
+    }
+
+    /// Its release alone, as the page shows it under the world's name (`v0.1.0`), or its branch's
+    /// commit while the repository has no release (`main at 0123456789`).
+    #[must_use]
+    pub fn version(&self) -> String {
+        self.release.clone().unwrap_or_else(|| {
+            format!(
+                "{} at {}",
+                self.branch,
+                &self.commit[..self.commit.len().min(10)]
+            )
+        })
     }
 }
 
@@ -466,10 +482,24 @@ pub enum Updated {
 /// A folder that wasn't fetched, local changes, the remote's errors, and a release that doesn't
 /// check.
 pub fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
+    update_with(remote, dir, false)
+}
+
+/// Bring fetched folder `dir` up to the newest release of `remote` as [`update`] does, but over
+/// the player's own changes, once they have said those may go: a folder with any is replaced by
+/// the newest release, even one at that release already.
+///
+/// # Errors
+/// A folder that wasn't fetched, the remote's errors, and a release that doesn't check.
+pub fn update_overwriting(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
+    update_with(remote, dir, true)
+}
+
+fn update_with(remote: &dyn Remote, dir: &Path, overwrite: bool) -> Result<Updated, String> {
     let f =
         fetched(dir).ok_or_else(|| format!("{} was not fetched by the launcher", dir.display()))?;
     let changed = changes(dir, &f)?;
-    if !changed.is_empty() {
+    if !changed.is_empty() && !overwrite {
         let shown: Vec<&str> = changed.iter().take(5).map(String::as_str).collect();
         return Err(format!(
             "This world's files were changed here ({}{}), so it isn't updated: an update would lose those changes. Move the folder aside to fetch it again.",
@@ -482,7 +512,7 @@ pub fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
         ));
     }
     let (release, commit) = newest(remote, &f.branch)?;
-    if commit == f.commit {
+    if commit == f.commit && changed.is_empty() {
         // The same files, now a release's: only the record says so.
         if release != f.release {
             let marker = Fetched {
@@ -630,6 +660,10 @@ mod tests {
         assert_eq!(offered(true), [NEW_DERETH]);
         assert!(offered(false).is_empty());
         assert!(OFFERED.contains(&NEW_DERETH), "updated when fetched before");
+        assert_eq!(
+            NEW_DERETH.about,
+            "The official New Dereth world database. Open and edit with Lyceum and contribute your changes back to the community!"
+        );
     }
 
     const WORLD: &str = "format_version = 1\nkey = \"a-world\"\nera = \"newdereth\"\npacks = [\"base/emergence\"]\nlineage = []\n";
@@ -765,6 +799,86 @@ mod tests {
         assert_eq!(f.release.as_deref(), Some("v0.2.0"));
         assert_eq!(f.commit, at(2));
         assert_eq!(f.words(), "a-world v0.2.0");
+        assert_eq!(f.version(), "v0.2.0", "the page's line under its name");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Before the repository's first release, the line under a fetched world's name is its
+    /// branch's commit.
+    #[test]
+    fn before_its_first_release_a_fetched_worlds_version_is_its_branchs_commit() {
+        let f = Fetched {
+            branch: "main".into(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            ..Fetched::default()
+        };
+        assert_eq!(f.version(), "main at 0123456789");
+    }
+
+    /// When the player says yes to losing their changes, an update replaces a changed folder with
+    /// the newest release: their edits and files of their own go, the release's come back, and the
+    /// record is the release's. Saying no is the plain update, which touches nothing.
+    #[test]
+    fn an_update_the_player_says_yes_to_overwrites_their_changes_and_no_leaves_them() {
+        let home = home("overwrite");
+        let remote = Fake::new(files("one"));
+        remote.release("v0.1.0");
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        remote.commit(files("two"));
+        remote.release("v0.2.0");
+        std::fs::write(dir.join("base/emergence/pack.toml"), "mine").unwrap();
+        std::fs::write(dir.join("base/emergence/extra.toml"), "also mine").unwrap();
+
+        // No: the plain update refuses and touches nothing.
+        assert!(update(&remote, dir).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "mine"
+        );
+        assert!(dir.join("base/emergence/extra.toml").exists());
+        assert_eq!(fetched(dir).unwrap().release.as_deref(), Some("v0.1.0"));
+
+        // Yes: the newest release takes the folder's place.
+        assert_eq!(
+            update_overwriting(&remote, dir).unwrap(),
+            Updated::Moved {
+                from: at(1),
+                to: at(2),
+                release: Some("v0.2.0".into()),
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "two"
+        );
+        assert!(!dir.join("base/emergence/extra.toml").exists());
+        let f = fetched(dir).unwrap();
+        assert_eq!(f.release.as_deref(), Some("v0.2.0"));
+        assert!(changes(dir, &f).unwrap().is_empty());
+
+        // At the newest release already, yes still puts the release's files back.
+        std::fs::write(dir.join("base/emergence/pack.toml"), "mine again").unwrap();
+        assert_eq!(
+            update_overwriting(&remote, dir).unwrap(),
+            Updated::Moved {
+                from: at(2),
+                to: at(2),
+                release: Some("v0.2.0".into()),
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "two"
+        );
+        // An unchanged folder updates as before.
+        assert_eq!(
+            update_overwriting(&remote, dir).unwrap(),
+            Updated::Current {
+                commit: at(2),
+                release: Some("v0.2.0".into()),
+            }
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 

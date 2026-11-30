@@ -440,8 +440,10 @@
     latest: null, latest_notes: "", latest_size: null,
     offer: { kind: "none" }, checking: false, busy: false, progress: null, message: null, error: false, running: false, auto: null, worlds: [],
     home: product === "lyceum" ? "C:\\Users\\you\\Documents\\Lyceum" : null,
-    offered: product === "lyceum" ? [{ name: "New Dereth", folder: "New Dereth", owner: "dereth-network", repo: "empyrean-world-newdereth", branch: "main" }] : [],
+    offered: product === "lyceum" ? [{ name: "New Dereth", folder: "New Dereth", about: "The official New Dereth world database. Open and edit with Lyceum and contribute your changes back to the community!", owner: "dereth-network", repo: "empyrean-world-newdereth", branch: "main" }] : [],
   }));
+  // The fetched official worlds Lyceum has opened, whose files the demo counts as changed.
+  const lyChanged = new Set();
   // A Lyceum world as the backend lists it.
   const lyWorld = (path, home, extra = {}) => ({ path, home, key: path.split("\\").slice(-2, -1)[0], era: "eor", saved: Math.floor(Date.now() / 1000) - 3 * 86400, outdated: false, facts: null, fetched: null, ...extra });
   // The ACE world each era's world database is made from, as Get world database records it.
@@ -717,12 +719,16 @@
       }
     },
     remove_component: ({ product }) => { const c = components.find((c) => c.product === product); c.installed = null; c.offer = offerOf(c); c.message = product === "auberean" ? "Removed Auberean." : `Removed ${product[0].toUpperCase()}${product.slice(1)}. Your worlds are kept.`; },
-    open_lyceum: () => { message = { kind: "info", text: "The app opens Lyceum here." }; },
+    open_lyceum: ({ world }) => { if (world) lyChanged.add(world); message = { kind: "info", text: "The app opens Lyceum here." }; },
     open_worlds_folder: () => {},
     choose_lyceum_world: () => {},
     upgrade_lyceum_world: ({ world }) => { const c = components.find((c) => c.product === "lyceum"); c.worlds.find((w) => w.path === world).outdated = false; c.message = "2 source file(s) upgraded; world.lock is unchanged."; },
-    fetch_world_repository: ({ name }) => { const c = components.find((c) => c.product === "lyceum"); const path = `${c.home}\\${name}\\world.toml`; c.worlds.unshift(lyWorld(path, true, { era: "newdereth", fetched: "New Dereth v0.1.0" })); return path; },
-    update_world_repository: ({ world }) => `${world.split("\\").slice(-2, -1)[0]} is up to date.`,
+    fetch_world_repository: ({ name }) => { const c = components.find((c) => c.product === "lyceum"); const path = `${c.home}\\${name}\\world.toml`; c.worlds.unshift(lyWorld(path, true, { era: "newdereth", fetched: "v0.1.0" })); return path; },
+    update_world_repository: ({ world, overwrite }) => {
+      if (lyChanged.has(world) && !overwrite) return { kind: "changed" };
+      lyChanged.delete(world);
+      return { kind: "done", said: `${world.split("\\").slice(-2, -1)[0]} is up to date.` };
+    },
     delete_lyceum_world: ({ world }) => { const c = components.find((c) => c.product === "lyceum"); c.worlds = c.worlds.filter((w) => w.path !== world); },
     export_lyceum_world: ({ world, target }) => {
       const c = components.find((c) => c.product === "lyceum");

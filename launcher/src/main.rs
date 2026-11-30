@@ -2140,6 +2140,93 @@ mod tests {
         }
     }
 
+    /// Lyceum's page lists the official worlds under their own heading, with what each is before it
+    /// is fetched; once fetched, a world stays there, never among the player's own, with its
+    /// release under its name and no line saying when it was fetched.
+    #[test]
+    fn a_fetched_official_world_stays_under_official_worlds_with_its_release() {
+        let page = page_function("makePage");
+        assert!(
+            page.contains("<h2>OFFICIAL WORLDS</h2>") && !page.contains("SERVER WORLDS"),
+            "{page}"
+        );
+        assert!(
+            page.contains("const official = worlds.filter((w) => w.fetched);")
+                && page.contains("const mine = worlds.filter((w) => w.home && !w.fetched);")
+                && page.contains("const elsewhere = worlds.filter((w) => !w.home && !w.fetched);"),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                r#"const officialRows = official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;"#
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<div class="sub">${esc(o.about)}</div>"#),
+            "{page}"
+        );
+        let row = page_function("lyceumRow");
+        assert!(
+            row.contains(r#"${esc(w.fetched ?? parentOf(w.path))}"#),
+            "{row}"
+        );
+        assert!(!row.contains("Fetched:"), "{row}");
+        assert!(
+            row.contains(r#"title="Update to the latest official world version.">Update</button>"#),
+            "{row}"
+        );
+        // The release the line shows is the fetch record's.
+        let f = crate::world_repos::Fetched {
+            release: Some("v0.1.0".into()),
+            ..crate::world_repos::Fetched::default()
+        };
+        assert_eq!(f.version(), "v0.1.0");
+    }
+
+    /// Update on an official world the player changed asks in the page whether to lose those
+    /// changes; only Yes updates over them, and No leaves the world as it is.
+    #[test]
+    fn updating_a_changed_official_world_asks_first_and_only_yes_overwrites() {
+        let ask = page_function("lyceumUpdateAsk");
+        assert!(
+            ask.contains("You have made changes to the world and updating will destroy those changes. Update?"),
+            "{ask}"
+        );
+        assert!(
+            ask.contains(r#"data-ly-update="${esc(w.path)}" data-overwrite="1">Yes</button>"#)
+                && ask.contains(r#"data-act="ly-update-cancel">No</button>"#),
+            "{ask}"
+        );
+        assert!(
+            page_function("lyceumRow").contains("${lyceumUpdateAsk(w)}"),
+            "drawn in the row"
+        );
+        let update = page_function("updateLyceumWorld");
+        let called = update
+            .find(r#"act("update_world_repository", { world, overwrite })"#)
+            .expect("the call");
+        let asked = update
+            .find(r#"if (r?.kind === "changed") { ui.lyUpdateAsk = world;"#)
+            .expect("the question");
+        assert!(called < asked, "{update}");
+        let app = include_str!("../ui/app.js");
+        assert!(app.contains(
+            r#"if (d.lyUpdate) { await updateLyceumWorld(d.lyUpdate, d.overwrite === "1"); return; }"#
+        ));
+        assert!(app.contains(r#"case "ly-update-cancel": ui.lyUpdateAsk = null; render(); break;"#));
+        // The backend answers by the names the page reads.
+        assert_eq!(
+            serde_json::to_value(crate::components::WorldUpdate::Changed).unwrap(),
+            serde_json::json!({ "kind": "changed" })
+        );
+        assert_eq!(
+            serde_json::to_value(crate::components::WorldUpdate::Done { said: "x".into() })
+                .unwrap(),
+            serde_json::json!({ "kind": "done", "said": "x" })
+        );
+    }
+
     fn page_function(name: &str) -> &'static str {
         let page = include_str!("../ui/app.js");
         let at = page
