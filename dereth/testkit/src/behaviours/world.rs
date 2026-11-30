@@ -1474,6 +1474,14 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "radar.filter.a-thing-the-client-could-not-put-in-the-world-is-not-on-the-radar",
+        says: "A thing the server puts where the client cannot put it into the world, such as                inside a building's walls, is neither drawn nor on the radar or the minimap,                though the server knows where it is.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1494-RADAR-IN-WORLD"),
+        station: "dereth-client-runtime::lib::hud::tests::a_thing_the_client_could_not_put_in_the_world_is_not_on_the_radar",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "radar.filter.is-the-difference-between-a-crowded-radar-and-a-readable-one",
         says: "The same recorded scene drawn with nothing filtered out puts far more on the radar \
                than the client does, in every recording -- which is the difference between a ring \

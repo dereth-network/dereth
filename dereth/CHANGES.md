@@ -38,6 +38,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - The radar and minimap no longer show things that aren't in the world.
 - Plugins: windows can offer a pip that rolls them up to their title bar.
 - Fixed objects sometimes standing sunk into the floor after a teleport.
+- The radar and minimap no longer show things that aren't in the world.
 
 ## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.

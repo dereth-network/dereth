@@ -1268,3 +1268,127 @@ fn a_worlds_places_name_the_same_towns_from_its_places_record_as_from_an_older_f
     );
     assert_eq!(overlay("neither", None, None), None);
 }
+
+/// A thing the server puts where the client cannot put it into the world is on neither the radar
+/// nor the minimap. Two portals, both shown on the radar by what the server says of them, are sent
+/// to Holtburg: one onto open ground, one into a house's room while naming the land cell outside
+/// it, which the house's walls refuse. The one refused keeps the position it was sent and stands
+/// in no cell, and only the other is in the world.
+///
+/// Behaviour: radar.filter.a-thing-the-client-could-not-put-in-the-world-is-not-on-the-radar
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_thing_the_client_could_not_put_in_the_world_is_not_on_the_radar() {
+    use dereth_primitives::{CellId, Frame, LocalTime, Position, Quat, Vec3};
+    use dereth_protocol::Message as _;
+    use std::f32::consts::FRAC_1_SQRT_2;
+
+    const OPEN: ObjectId = ObjectId(0x7000_0001);
+    const WALLED: ObjectId = ObjectId(0x7000_0002);
+    // Holtburg's land cell in front of the house, and two points carrying it: bare ground well
+    // clear of the house, and two metres inside one of its rooms.
+    let outdoors = |x: f32, y: f32, z: f32| {
+        Position::new(
+            CellId(0xA9B4_0029),
+            Frame::new(
+                Vec3::new(x, y, z),
+                Quat::new(FRAC_1_SQRT_2, 0.0, 0.0, -FRAC_1_SQRT_2),
+            ),
+        )
+    };
+    let open = outdoors(133.00, 5.15, 94.20);
+    let walled = outdoors(138.60, 7.00, 94.082);
+    let create = |id: ObjectId, at: Position| {
+        let payload = dereth_protocol::objects::ObjectCreatePayload {
+            id,
+            objdesc: Default::default(),
+            physicsdesc: dereth_protocol::types::PhysicsDesc {
+                bitfield: dereth_protocol::types::physicsdesc::flags::POSITION
+                    | dereth_protocol::types::physicsdesc::flags::SETUP,
+                setup_id: Some(0x0200_01B3),
+                position: Some(dereth_protocol::types::PositionWire {
+                    objcell_id: at.cell.raw(),
+                    frame: dereth_protocol::types::Frame {
+                        origin: at.frame.origin.into(),
+                        orientation: at.frame.rotation.into(),
+                    },
+                }),
+                state: 0x0C0C,
+                ..Default::default()
+            },
+            wdesc: dereth_protocol::types::PublicWeenieDesc {
+                name: "Portal".into(),
+                obj_type: 0x0001_0000,
+                header: dereth_protocol::types::weeniedesc::header::RADAR_ENUM,
+                radar_enum: Some(dereth_client_contract::radar::radar_enum::SHOW_ALWAYS),
+                ..Default::default()
+            },
+        };
+        dereth_client_net::client_session::SessionEvent::WorldObject {
+            opcode: dereth_protocol::objects::ItemCreateObject::OPCODE,
+            body: dereth_protocol::write_body(&dereth_protocol::objects::ItemCreateObject(payload))
+                .expect("the create encodes"),
+        }
+    };
+
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store_or_fail());
+    let cfg = crate::scene::SceneConfig {
+        landblock: 0xA9B4,
+        character: true,
+        ..crate::scene::SceneConfig::default()
+    };
+    let (mut ws, _residency) = crate::world_build::load(&store, &cfg).expect("the world loads");
+    let mut objects = crate::objects::ObjectStream::new();
+    objects.apply_event(&create(OPEN, open), LocalTime(2.0));
+    objects.apply_event(&create(WALLED, walled), LocalTime(2.0));
+    // Five frames: the refused portal is tried again on each and refused again.
+    let mut counters = crate::world_objects::ObjectCounters::default();
+    for frame in 0..5 {
+        let now = LocalTime(2.0 + f64::from(frame) / 20.0);
+        crate::world_objects::sync_objects(
+            &mut ws,
+            &store,
+            &cfg,
+            &mut objects,
+            &mut counters,
+            &mut crate::world_objects::NoAppearance,
+        )
+        .expect("the objects synchronise");
+        let c = ws.character.as_mut().expect("a body");
+        objects.sync_physics_at(&store, &mut c.world, now);
+        c.update(now);
+    }
+    let c = ws.character.as_ref().expect("a body");
+    let placed = |id| {
+        c.world
+            .by_object_id(id)
+            .and_then(|h| c.world.get(h))
+            .is_some_and(|o| o.cell.is_some())
+    };
+    assert!(placed(OPEN), "the portal on open ground is in the world");
+    assert!(!placed(WALLED), "the house's walls refuse the other");
+    assert!(
+        objects.presence(WALLED).and_then(|p| p.position).is_some(),
+        "the refused portal keeps the position it was sent"
+    );
+
+    let mut hud = Hud::new();
+    hud.sync(
+        &objects,
+        Some(ViewerFrame {
+            position: c.position(),
+            heading_degrees: 0.0,
+        }),
+    );
+    let shown = |id| {
+        hud.radar
+            .iter()
+            .find(|e| e.id == id)
+            .is_some_and(dereth_client_contract::radar::showable)
+    };
+    assert!(shown(OPEN), "the portal in the world is on the radar");
+    assert!(!shown(WALLED), "the portal in no cell is on the radar");
+}

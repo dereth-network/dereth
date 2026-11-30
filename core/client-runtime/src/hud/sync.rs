@@ -17,7 +17,11 @@ impl Hud {
             let Some(w) = world.weenie(id) else { continue };
             let pwd = &w.pwd;
             let pos = presence.position.as_ref();
-            let in_world = pos.is_some();
+            // The radar draws an object only while its physics object stands in a cell. A body
+            // the client could not put into the world (its placement refused, or its block not
+            // yet whole) keeps the position it was sent but has no cell, and it is no more on the
+            // radar than it is drawn.
+            let in_world = pos.is_some() && world.physics(id).is_some_and(|p| p.cell.is_some());
             // Conversion to player space is exactly `localtolocal`
             // `(player.position, &out, obj.position, {0,0,0})` — which is
             // what makes the radar heading-up, because `localtolocal` applies the player frame's
