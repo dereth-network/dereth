@@ -2434,7 +2434,7 @@ function newDereth() {
     return `${caption}<div class="list"><p class="muted">No new dereth data files yet.</p></div>${setButtons("auberean", { game: "auberean", plain: true })}`;
   }
   const p = n.progress;
-  const said = p ? `${esc(p.doing)}…`
+  const said = p ? `Step ${p.steps}: ${esc(p.doing)}…`
     : n.stale ? "New Dereth's land has changed since this was built."
     : n.built ? "" : "Not built yet.";
   // A built set goes by its land's number; the release its recipe is from, on hovering.
@@ -2460,11 +2460,11 @@ function newDereth() {
         <div class="btns">${button}</div></div></div>${setBelow("auberean")}`;
 }
 
-// How far a build has got: its steps against those a build takes, or a sweep when that is unknown.
+// How far a build has got: its steps against those the last build took, or a sweep before any
+// build has said; the step itself is named on the line above.
 function stepBar(p) {
   const frac = p.of ? Math.min(1, p.steps / p.of) : null;
-  return `<div class="bar ${frac == null ? "sweep" : ""}"><i style="width:${frac == null ? 33 : (frac * 100).toFixed(1)}%"></i></div>
-    <div class="sub">Step ${p.steps}${p.of ? ` of about ${p.of}` : ""}</div>`;
+  return `<div class="bar ${frac == null ? "sweep" : ""}"><i style="width:${frac == null ? 33 : (frac * 100).toFixed(1)}%"></i></div>`;
 }
 
 // Build the New Dereth data set; how it went is said when it ends.
