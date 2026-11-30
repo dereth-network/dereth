@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.
 - New Dereth: objects standing inside entrance halls now show from inside them.
 - New Dereth: banners and flags now stand in place.
