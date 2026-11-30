@@ -566,3 +566,361 @@ pub fn place(pl: &Place, p: &Prov) -> Table {
     put(&mut t, "prov", prov(p));
     t
 }
+
+/// A number of seconds or a share, as TOML writes a float: as read, nothing lost.
+fn float(v: f64) -> Value {
+    Value::from(v)
+}
+
+/// A number held to a float's precision, written as short as reads back the same.
+fn single(v: f32) -> Value {
+    parse(&format!("{v:?}"))
+}
+
+fn int(v: impl Into<i64>) -> Value {
+    Value::from(v.into())
+}
+
+fn numbers(v: &[u32]) -> Value {
+    Value::Array(v.iter().map(|n| int(*n)).collect())
+}
+
+fn inline<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+    let mut t = InlineTable::new();
+    for (k, v) in pairs {
+        t.insert(k, v);
+    }
+    Value::InlineTable(t)
+}
+
+/// `[[quest]]`.
+#[must_use]
+pub fn quest(q: &yalain_world_db::rows::Quest, p: &Prov) -> Table {
+    let mut t = Table::new();
+    put(&mut t, "id", hex(q.id));
+    if let Some(n) = &q.id_name {
+        put(&mut t, "id_name", Value::from(n.as_str()));
+    }
+    if let Some(s) = q.state {
+        put(&mut t, "state", hex(s));
+    }
+    if let Some(v) = q.challenge {
+        put(&mut t, "challenge", int(v));
+    }
+    for (name, v) in [
+        ("duration", q.duration),
+        ("retry", q.retry),
+        ("cancel_wait", q.cancel_wait),
+        ("xp_share", q.xp_share),
+    ] {
+        if let Some(v) = v {
+            put(&mut t, name, float(v));
+        }
+    }
+    if let Some(v) = q.timed_phase {
+        put(&mut t, "timed_phase", int(v));
+    }
+    for (name, v) in [
+        ("xp", q.xp),
+        ("xp_least", q.xp_least),
+        ("xp_most", q.xp_most),
+    ] {
+        if let Some(v) = v {
+            put(&mut t, name, int(i64::try_from(v).unwrap_or(i64::MAX)));
+        }
+    }
+    for (name, v) in [
+        ("xp_share_level", q.xp_share_level),
+        ("min_level", q.min_level),
+    ] {
+        if let Some(v) = v {
+            put(&mut t, name, int(v));
+        }
+    }
+    if let Some(v) = q.qp {
+        put(&mut t, "qp", int(v));
+    }
+    for (name, v) in [
+        ("xp_whole", q.xp_whole),
+        ("cancellable", q.cancellable),
+        ("visible", q.visible),
+        ("fails_on_death", q.fails_on_death),
+        ("fails_on_logout", q.fails_on_logout),
+        ("fails_on_teleport", q.fails_on_teleport),
+        ("once", q.once),
+        ("fellows", q.fellows),
+    ] {
+        if let Some(v) = v {
+            put(&mut t, name, Value::from(v));
+        }
+    }
+    for (name, on) in [
+        ("duration_by_calendar", q.duration_by_calendar),
+        ("ends_as_given", q.ends_as_given),
+    ] {
+        if on {
+            put(&mut t, name, Value::from(true));
+        }
+    }
+    if let Some(c) = q.companion_of {
+        put(&mut t, "companion_of", hex(c));
+    }
+    put(&mut t, "prov", prov(p));
+    t
+}
+
+/// A step's trigger, as `{ use = T }` and the rest.
+#[must_use]
+pub fn trigger(tr: &yalain_world_db::rows::Trigger) -> Value {
+    use yalain_world_db::rows::Trigger as T;
+    match tr {
+        T::Use(x) => inline([("use", hex(*x))]),
+        T::UseOn(x, on) => inline([("use", hex(*x)), ("on", hex(*on))]),
+        T::Give(x, to) => inline([("give", hex(*x)), ("to", hex(*to))]),
+        T::GiveClass(c, to) => inline([("give_class", int(*c)), ("to", hex(*to))]),
+        T::Arrive(x) => inline([("arrive", hex(*x))]),
+        T::ArriveFrom(x, from) => inline([("arrive", hex(*x)), ("from", hex64(*from))]),
+        T::Take(x) => inline([("take", hex(*x))]),
+        T::Kill(x) => inline([("kill", hex(*x))]),
+        T::KillIn(x, camp) => inline([("kill", hex(*x)), ("camp", Value::from(camp.as_str()))]),
+        T::KillNear(x, m) => inline([("kill", hex(*x)), ("within", int(*m))]),
+        T::HurtNear(x, m) => inline([("hurt", hex(*x)), ("within", int(*m))]),
+        T::Done(q) => inline([("done", hex(*q))]),
+        T::Given(q) => inline([("given", hex(*q))]),
+    }
+}
+
+/// A step's `requires`: the quests it needs, then its events, tallies, kingdom, acts, crafts,
+/// untraining, hero, orders of uses and camps fought; nothing when it requires nothing.
+fn requires(s: &yalain_world_db::rows::Step) -> Option<Value> {
+    use yalain_content::item_rows::SequenceNeed;
+    use yalain_content::tallies::Holds;
+    use yalain_world_db::rows::Need;
+    let mut a = Array::new();
+    for (q, need) in &s.requires {
+        a.push(match need {
+            Need::Phase(n) => inline([("quest", hex(*q)), ("phase", int(*n))]),
+            Need::Done => inline([("quest", hex(*q)), ("done", Value::from(true))]),
+            Need::NeverDone => inline([("quest", hex(*q)), ("done", Value::from(false))]),
+            Need::Free => inline([("quest", hex(*q)), ("free", Value::from(true))]),
+            Need::Failed => inline([("quest", hex(*q)), ("failed", Value::from(true))]),
+        });
+    }
+    for e in &s.events {
+        a.push(inline([("event", Value::from(e.as_str()))]));
+    }
+    for g in &s.tallies {
+        let tally = Value::from(g.tally.as_str());
+        a.push(match g.holds {
+            Holds::Full => inline([("tally", tally), ("full", Value::from(true))]),
+            Holds::NotFull => inline([("tally", tally), ("full", Value::from(false))]),
+            Holds::AtLeast(n) => inline([("tally", tally), ("at_least", int(n))]),
+            Holds::Below(n) => inline([("tally", tally), ("below", int(n))]),
+        });
+    }
+    if let Some(k) = s.kingdom {
+        let word = yalain_content::kingdoms::kingdom::word(k).unwrap_or_default();
+        a.push(inline([("kingdom", Value::from(word))]));
+    }
+    for act in &s.acts {
+        a.push(inline([("act", hex(*act))]));
+    }
+    for c in &s.crafts {
+        let craft = match c.skills.as_slice() {
+            [one] => hex(*one),
+            many => ids(many),
+        };
+        a.push(inline([("craft", craft), ("at_least", int(c.at_least))]));
+    }
+    if s.untraining {
+        a.push(inline([("untraining", Value::from(true))]));
+    }
+    if s.heroes {
+        a.push(inline([("hero", Value::from(true))]));
+    }
+    for g in &s.sequences {
+        let key = Value::from(g.key.as_str());
+        a.push(match g.need {
+            SequenceNeed::At(n) => inline([("sequence", key), ("at", int(n))]),
+            SequenceNeed::Done => inline([("sequence", key), ("done", Value::from(true))]),
+        });
+    }
+    for c in &s.fought {
+        a.push(inline([("fought", Value::from(c.as_str()))]));
+    }
+    (!a.is_empty()).then_some(Value::Array(a))
+}
+
+/// `[[step]]`; the place it leads to as given (qualify it first when the row moves to another
+/// pack).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn step(s: &yalain_world_db::rows::Step, p: &Prov) -> Table {
+    use yalain_world_db::rows::Update;
+    let mut t = Table::new();
+    put(&mut t, "key", Value::from(s.key.as_str()));
+    put(&mut t, "quest", hex(s.quest));
+    put(&mut t, "needs", int(s.needs));
+    put(&mut t, "trigger", trigger(&s.trigger));
+    if let Some(r) = requires(s) {
+        put(&mut t, "requires", r);
+    }
+    put(
+        &mut t,
+        "update",
+        Value::from(match s.update {
+            Update::Bestow => "bestow",
+            Update::Advance => "advance",
+            Update::Complete => "complete",
+            Update::Fail => "fail",
+            Update::Nothing => "none",
+        }),
+    );
+    if let Some(v) = s.phase {
+        put(&mut t, "phase", int(v));
+    }
+    if let Some(r) = s.tell {
+        put(&mut t, "tell", strref(r));
+    }
+    if let Some(v) = &s.tell_text {
+        put(&mut t, "tell_text", Value::from(v.as_str()));
+    }
+    if let Some(v) = s.xp {
+        put(&mut t, "xp", int(i64::try_from(v).unwrap_or(i64::MAX)));
+    }
+    for (name, v) in [
+        ("gives", &s.gives),
+        ("effects", &s.effects),
+        ("recipes", &s.recipes),
+        ("takes", &s.takes),
+        ("given_effects", &s.given_effects),
+    ] {
+        if !v.is_empty() {
+            put(&mut t, name, ids(v));
+        }
+    }
+    for (name, v) in [
+        ("counts", &s.counts),
+        ("skills", &s.skills),
+        ("races", &s.races),
+    ] {
+        if !v.is_empty() {
+            put(&mut t, name, numbers(v));
+        }
+    }
+    if !s.gives_one_of.is_empty() {
+        let a = s
+            .gives_one_of
+            .iter()
+            .map(|(tpl, w)| inline([("template", hex(*tpl)), ("weight", int(*w))]))
+            .collect();
+        put(&mut t, "gives_one_of", Value::Array(a));
+    }
+    if let Some(r) = s.text {
+        put(&mut t, "text", strref(r));
+    }
+    if let Some(v) = &s.to {
+        put(&mut t, "to", Value::from(v.as_str()));
+    }
+    for (name, on) in [
+        ("effects_last", s.effects_last),
+        ("told_refused", s.told_refused),
+        ("effects_quiet", s.effects_quiet),
+        ("fellows", s.fellows),
+        ("to_fellows", s.to_fellows),
+        ("out_of_turn", s.out_of_turn),
+    ] {
+        if on {
+            put(&mut t, name, Value::from(true));
+        }
+    }
+    if let Some(v) = s.effects_cast.spellcraft {
+        put(&mut t, "effects_spellcraft", single(v));
+    }
+    if let Some(v) = s.effects_cast.lasts {
+        put(&mut t, "effects_lasts", single(v));
+    }
+    if let Some(v) = s.wants {
+        put(&mut t, "wants", int(v));
+    }
+    for (name, v) in [("least_level", s.least_level), ("most_level", s.most_level)] {
+        if let Some(v) = v {
+            put(&mut t, name, int(v));
+        }
+    }
+    for (name, v) in [
+        ("xp_share", s.xp_share),
+        ("chance", s.chance),
+        ("pause", s.pause),
+    ] {
+        if let Some(v) = v {
+            put(&mut t, name, float(v));
+        }
+    }
+    if let Some(v) = s.again_after {
+        put(&mut t, "again_after", int(v));
+    }
+    if let Some(x) = &s.transforms {
+        let mut i = InlineTable::new();
+        i.insert("seconds", float(x.seconds));
+        if !x.fx.is_empty() {
+            i.insert("fx", ids(&x.fx));
+        }
+        if let Some(b) = x.behavior {
+            i.insert("behavior", hex(b));
+        }
+        if let Some((string, table)) = x.text {
+            i.insert("text", strref(StrRef { table, string }));
+            if x.name != 0 {
+                i.insert("name", hex(x.name));
+            }
+        }
+        put(&mut t, "transforms", Value::InlineTable(i));
+    }
+    if let Some(a) = &s.adds {
+        put(
+            &mut t,
+            "adds",
+            inline([("tally", Value::from(a.tally.as_str())), ("by", int(a.by))]),
+        );
+    }
+    if let Some(e) = &s.escort {
+        let mut i = InlineTable::new();
+        i.insert("template", hex(e.template));
+        if e.icon != 0 {
+            i.insert("icon", hex(e.icon));
+        }
+        if let Some(u) = e.until {
+            i.insert("until", int(u));
+        }
+        if let Some(f) = e.far {
+            i.insert("far", single(f));
+        }
+        if e.portal_fails {
+            i.insert("portal_fails", Value::from(true));
+        }
+        put(&mut t, "escort", Value::InlineTable(i));
+    }
+    if let Some(v) = s.permissions {
+        let mut i = InlineTable::new();
+        if v.grant != 0 {
+            i.insert("grant", hex(v.grant));
+        }
+        if v.revoke != 0 {
+            i.insert("revoke", hex(v.revoke));
+        }
+        put(&mut t, "permissions", Value::InlineTable(i));
+    }
+    put(&mut t, "prov", prov(p));
+    t
+}
+
+/// A step written into another pack: the place it leads to named with the pack `pack` it was of,
+/// unless it names one already. (Camps are named across packs by key alone.)
+#[must_use]
+pub fn qualified_step(s: &yalain_world_db::rows::Step, pack: &str) -> yalain_world_db::rows::Step {
+    yalain_world_db::rows::Step {
+        to: s.to.as_deref().map(|r| qualified(r, pack)),
+        ..s.clone()
+    }
+}

@@ -575,6 +575,7 @@ impl Editor<'_> {
             ("Map", self.map_open),
             ("Characters", self.characters_open),
             ("Pets", self.pets.open),
+            ("Quests", self.quests.open),
             (FILE_WINDOW, self.viewing.is_some()),
         ];
         let view = self.world_rect;

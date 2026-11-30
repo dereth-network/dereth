@@ -470,6 +470,10 @@ impl Install for DatInstall<'_> {
         }
     }
 
+    fn string(&self, string: u32, table: u32) -> Option<String> {
+        self.text(string, table)
+    }
+
     fn variables(&self, string: u32, table: u32) -> Option<Vec<u32>> {
         self.local.as_ref()?;
         Some(

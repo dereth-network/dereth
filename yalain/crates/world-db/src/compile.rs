@@ -124,6 +124,10 @@ pub trait Install {
     fn variables(&self, _string: u32, _table: u32) -> Option<Vec<u32>> {
         None
     }
+    /// A string of the install's text, when the text is at hand and holds it.
+    fn string(&self, _string: u32, _table: u32) -> Option<String> {
+        None
+    }
 }
 
 /// The server's tables.

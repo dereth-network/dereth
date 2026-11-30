@@ -14,7 +14,8 @@
 //!
 //! **The panels.** Along the top: save, undo and redo; what to place (a person, an object, a camp
 //! or a place, and its template) and the button that places it at the next click on the ground;
-//! Find rows, Map, and Pets (the world's kinds of pet); the moment of the day; and play ([`play`]:
+//! Find rows, Map, Pets (the world's kinds of pet) and Quests (the world's quests and their steps);
+//! the moment of the day; and play ([`play`]:
 //! the playtest character, Characters, Live, Play in the world view (and in a window of its own),
 //! To camera, Restart). On the left, the rows near
 //! the camera, each with the letter of where it came from (C recorded sessions, D the
@@ -45,6 +46,7 @@ use crate::view::{self, View};
 mod fields;
 mod pets;
 pub mod play;
+pub mod quests;
 
 /// How far from the camera rows are drawn as bodies and listed, meters.
 pub const NEAR: f32 = 160.0;
@@ -297,6 +299,10 @@ pub struct Editor<'w> {
     typing: fields::Typing,
     /// The Pets window.
     pub pets: pets::Pets,
+    /// The Quests window, and the quests' names in the install and whether each has a
+    /// description, by id and saved state.
+    pub quests: quests::Quests,
+    quest_names: HashMap<(u32, Option<u32>), (String, bool)>,
     pub status: String,
     pub live: Live,
     pub programs: Programs,
@@ -600,6 +606,8 @@ impl<'w> Editor<'w> {
             fields_of: None,
             typing: fields::Typing::default(),
             pets: pets::Pets::default(),
+            quests: quests::Quests::default(),
+            quest_names: HashMap::new(),
             status: String::new(),
             live: Live::default(),
             programs,
@@ -3602,6 +3610,14 @@ impl<'w> Editor<'w> {
                 {
                     self.pets.open = !self.pets.open;
                 }
+                if ui
+                    .button("Quests")
+                    .on_hover_text("the world's quests and their steps")
+                    .clicked()
+                    && !self.bring_back("Quests")
+                {
+                    self.quests.open = !self.quests.open;
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.snap.on, "Snap").on_hover_text(
@@ -3672,6 +3688,9 @@ impl<'w> Editor<'w> {
         }
         if shown(self, "Pets") {
             self.pets_window(&ctx);
+        }
+        if shown(self, "Quests") {
+            self.quests_window(&ctx);
         }
         self.closing_window(&ctx);
         self.clashes_window(&ctx);

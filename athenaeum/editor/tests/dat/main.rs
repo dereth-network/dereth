@@ -1536,6 +1536,114 @@ fn the_pets_window_adds_a_kind_of_pet_and_a_limit_and_shows_every_field() {
     );
 }
 
+/// The Quests window lists the world's quests, with their names in the install and whether each
+/// is hidden; a quest chosen shows every field of it and of each of its steps, and a change made
+/// shows as the world's own row.
+#[test]
+fn the_quests_window_lists_the_quests_and_shows_a_quests_fields_and_steps() {
+    let mut e = editor("quests");
+    e.quests.open = true;
+    let list = e.quest_list().to_vec();
+    let quests = e
+        .session
+        .quests()
+        .iter()
+        .filter(|l| matches!(l.row, Row::Quest(_)))
+        .count();
+    assert_eq!(list.len(), quests);
+    assert!(quests > 1000, "the database has its quests");
+    let named = list.iter().filter(|q| !q.name.is_empty()).count();
+    assert!(named * 2 > quests, "{named} of {quests} named");
+    let hidden = list.iter().filter(|q| q.hidden).count();
+    assert!(hidden < quests, "{hidden} of {quests} hidden");
+    // Hidden by their rows, and by having no description to show.
+    let said_hidden = e
+        .session
+        .quests()
+        .iter()
+        .filter(|l| matches!(&l.row, Row::Quest(q) if q.visible == Some(false)))
+        .count();
+    assert!(
+        hidden > said_hidden,
+        "{hidden} hidden, {said_hidden} by their rows"
+    );
+    // A quest of several steps, with a name.
+    let steps_of = |e: &athenaeum_editor::app::Editor<'_>, id: u32| -> Vec<Row> {
+        e.session
+            .quests()
+            .iter()
+            .filter(|l| matches!(&l.row, Row::Step(s) if s.quest == id))
+            .map(|l| l.row.clone())
+            .collect()
+    };
+    let q = list
+        .iter()
+        .find(|q| !q.name.is_empty() && steps_of(&e, q.id).len() >= 2)
+        .expect("a named quest of steps")
+        .clone();
+    e.quests.chosen = Some(q.item.clone());
+    let ctx = egui::Context::default();
+    draw_panels(&mut e, &ctx);
+    draw_panels(&mut e, &ctx);
+    let shown = |e: &athenaeum_editor::app::Editor<'_>| {
+        let row = |item: &str| {
+            e.session
+                .quests()
+                .iter()
+                .find(|l| yalain_world_db::merge::item_key(l).as_deref() == Some(item))
+                .map(|l| l.row.clone())
+                .unwrap()
+        };
+        for (item, fields) in e.quest_fields() {
+            let r = row(item);
+            let want: Vec<(String, String)> = athenaeum_foundry::fields::of(&r)
+                .iter()
+                .map(|f| {
+                    (
+                        f.name.to_string(),
+                        athenaeum_foundry::fields::text(&r, f.name),
+                    )
+                })
+                .collect();
+            assert_eq!(fields, &want, "{item}");
+        }
+    };
+    shown(&e);
+    let drawn = e.quest_fields();
+    assert_eq!(drawn[0].0, q.item);
+    assert_eq!(
+        drawn.len(),
+        1 + steps_of(&e, q.id).len(),
+        "the quest, then its steps"
+    );
+    assert!(drawn[1..].iter().all(|(item, _)| item.starts_with("step ")));
+
+    e.session.set(&q.item, "retry", "60.0").unwrap();
+    draw_panels(&mut e, &ctx);
+    shown(&e);
+    let retry = e.quest_fields()[0]
+        .1
+        .iter()
+        .find(|(n, _)| n == "retry")
+        .map(|(_, t)| t.clone());
+    assert_eq!(retry.as_deref(), Some("60.0"));
+    let l = e
+        .session
+        .quests()
+        .iter()
+        .find(|l| yalain_world_db::merge::item_key(l).as_deref() == Some(q.item.as_str()))
+        .unwrap()
+        .clone();
+    assert_eq!(e.session.quest_layer(&l), athenaeum_foundry::Layer::Target);
+    let listed = e.quest_list().iter().find(|l| l.item == q.item).cloned();
+    assert_eq!(listed.map(|l| l.mark), Some(" (changed)"));
+    assert!(
+        e.session.problems().is_empty(),
+        "{:?}",
+        e.session.problems()
+    );
+}
+
 /// A storekeeper placed and selected has a shop title in the inspector: set, it is the world's own
 /// shop and the inspector shows it; emptied, the shop is gone and the world builds clean.
 #[test]

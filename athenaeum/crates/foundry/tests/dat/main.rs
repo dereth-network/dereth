@@ -696,3 +696,50 @@ fn a_shop_title_makes_a_copy_of_the_keepers_store_under_its_title() {
     assert!(s.shops(&install).is_empty(), "its shop goes with it");
     assert!(s.problems().is_empty(), "{:?}", s.problems());
 }
+
+/// Every quest and step of the database, written as the Quests window writes it, reads back as the
+/// same row: a row of the database changed in a world loses nothing it said.
+#[test]
+fn every_quest_and_step_of_the_database_is_written_as_it_reads() {
+    use yalain_world_db::rows::Row;
+    let db = yalain_world_db::rows::read(&world::load(&database()).expect("the database's files"))
+        .expect("the database reads");
+    let rows: Vec<Row> = db
+        .rows()
+        .filter(|l| matches!(l.row, Row::Quest(_) | Row::Step(_)))
+        .map(|l| l.row.clone())
+        .collect();
+    assert!(rows.len() > 1000, "the database has its quests");
+    let mut doc = toml_edit::DocumentMut::new();
+    let mut quests = toml_edit::ArrayOfTables::new();
+    let mut steps = toml_edit::ArrayOfTables::new();
+    for r in &rows {
+        match r {
+            Row::Quest(q) => quests.push(athenaeum_foundry::toml::quest(q, &q.prov)),
+            Row::Step(s) => steps.push(athenaeum_foundry::toml::step(s, &s.prov)),
+            _ => unreachable!(),
+        }
+    }
+    doc.insert("quest", toml_edit::Item::ArrayOfTables(quests));
+    doc.insert("step", toml_edit::Item::ArrayOfTables(steps));
+    let mut files = yalain_world_db::Files::new();
+    files.insert(
+        "world.toml".into(),
+        "format_version = 1\nkey = \"round-trip\"\ngame = \"ac2\"\nera = \"eor\"\npacks = [\"all\"]\n"
+            .into(),
+    );
+    files.insert(
+        "all/pack.toml".into(),
+        "format_version = 1\nname = \"all\"\nversion = \"0.1.0\"\ngame = \"ac2\"\nauthors = [\"tests\"]\nlicense = \"CC0-1.0\"\n".into(),
+    );
+    files.insert("all/server/quests.toml".into(), doc.to_string());
+    let again = yalain_world_db::rows::read(&files).expect("the rows written read");
+    let read: Vec<Row> = again.rows().map(|l| l.row.clone()).collect();
+    let (quests, steps): (Vec<&Row>, Vec<&Row>) =
+        rows.iter().partition(|r| matches!(r, Row::Quest(_)));
+    let want: Vec<&Row> = quests.into_iter().chain(steps).collect();
+    assert_eq!(read.len(), want.len());
+    for (a, b) in read.iter().zip(want) {
+        assert_eq!(a, b);
+    }
+}

@@ -9,7 +9,8 @@
 //! packs is that pack's, and is left alone.
 //!
 //! **Where rows go.** People, objects and camps stand in a landblock and are written in its file,
-//! `<target>/server/landblocks/XXYY.toml`; places in `<target>/server/places.toml`. A row moved
+//! `<target>/server/landblocks/XXYY.toml`; places in `<target>/server/places.toml`; a quest of the
+//! base changed, and its steps, in `<target>/server/quests/QUEST.toml`. A row moved
 //! into another landblock goes to that landblock's file (its key kept where it is free there). A
 //! new row's key is the kind's word and a number (`person-1`, `static-2`, `camp-1`, `place-3`),
 //! the first that names nothing in the world or its base. Every row the session writes says it
@@ -175,6 +176,8 @@ pub struct Session {
     entries: Vec<Entry>,
     /// The world's `[[pet]]` and `[[pet_limit]]` rows as they stand.
     pets: Vec<Located>,
+    /// The world's `[[quest]]` and `[[step]]` rows as they stand.
+    quests: Vec<Located>,
     /// The world's `[[keeper]]` and `[[store]]` rows as they stand, and the ids its lockfiles give
     /// its shops.
     shops: Vec<Located>,
@@ -306,6 +309,7 @@ impl Session {
             world_packs: BTreeSet::new(),
             entries: Vec::new(),
             pets: Vec::new(),
+            quests: Vec::new(),
             shops: Vec::new(),
             shop_ids: BTreeMap::new(),
             index: HashMap::new(),
@@ -667,6 +671,11 @@ impl Session {
                     removed.push((item.clone(), self.base.merged.rows[*i].clone()));
                 }
             }
+            self.quests = rows
+                .iter()
+                .filter(|l| matches!(l.row, Row::Quest(_) | Row::Step(_)))
+                .cloned()
+                .collect();
             self.pets = rows
                 .iter()
                 .filter(|l| matches!(l.row, Row::Pet(_) | Row::PetLimit(_)))
@@ -1211,6 +1220,13 @@ impl Session {
         {
             return self.set_pet(item, field, value);
         }
+        if self
+            .quests
+            .iter()
+            .any(|l| item_key(l).as_deref() == Some(item))
+        {
+            return self.set_quest(item, field, value);
+        }
         if field == "key" {
             return Err("a row's key names it: place a new row to have another".into());
         }
@@ -1354,6 +1370,11 @@ impl Session {
     /// of the world's packs', or the base's.
     #[must_use]
     pub fn pet_layer(&self, l: &Located) -> Layer {
+        self.layer_of(l)
+    }
+
+    /// Where a row is written: the target's, another of the world's packs', or the base's.
+    fn layer_of(&self, l: &Located) -> Layer {
         if l.pack == self.target_name {
             Layer::Target
         } else if self.world_packs.contains(&l.pack) {
@@ -1428,6 +1449,107 @@ impl Session {
         // A pet the world took away comes back as this row.
         take_remove(&mut doc, item);
         push_row(&mut doc, kind, table);
+        let steps = self.history.len();
+        self.commit(vec![(file.clone(), Some(doc.to_string()))]);
+        let why: Vec<String> = self
+            .problems
+            .iter()
+            .filter(|p| p.file == file)
+            .map(ToString::to_string)
+            .collect();
+        if !why.is_empty() && self.history.len() > steps {
+            self.undo();
+            self.history.clear_redo();
+            return Err(why.join("\n"));
+        }
+        Ok(item.to_string())
+    }
+
+    /// The world's `[[quest]]` and `[[step]]` rows as they stand.
+    #[must_use]
+    pub fn quests(&self) -> &[Located] {
+        &self.quests
+    }
+
+    /// Where a `[[quest]]` or `[[step]]` of [`Session::quests`] is written: the target's, another
+    /// of the world's packs', or the base's.
+    #[must_use]
+    pub fn quest_layer(&self, l: &Located) -> Layer {
+        self.layer_of(l)
+    }
+
+    /// The base's row of a quest's or a step's item, when the world's row replaces one, or the
+    /// base's own row.
+    #[must_use]
+    pub fn quest_was(&self, item: &str) -> Option<&Located> {
+        self.base_items
+            .get(item)
+            .map(|i| &self.base.merged.rows[*i])
+    }
+
+    /// Set a field of a `[[quest]]` or `[[step]]`, by its item. The row is changed where the
+    /// target writes it; a row of the base is written into the target (in
+    /// `server/quests/QUEST.toml`, its references named with the base's pack), which replaces it.
+    /// A value that leaves the row unread is refused and nothing changes.
+    fn set_quest(&mut self, item: &str, field: &str, value: &str) -> Result<String, String> {
+        let row = self
+            .quests
+            .iter()
+            .find(|l| item_key(l).as_deref() == Some(item))
+            .cloned()
+            .ok_or_else(|| not_found(item))?;
+        let layer = self.quest_layer(&row);
+        if layer == Layer::Other {
+            return Err(format!(
+                "{item} is pack {}'s; this session edits pack {}",
+                row.pack, self.target_name
+            ));
+        }
+        let kind = row.row.kind();
+        let fields = yalain_world_db::rows::FIELDS
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(&[][..], |(_, f)| *f);
+        if !fields.contains(&field) {
+            return Err(format!(
+                "{field} is not a field of [[{kind}]]: one of {}",
+                fields.join(", ")
+            ));
+        }
+        // The row as it stands, where it came from and all: the field changed is marked a
+        // person's when it is written.
+        let (named, quest, mut table) = match &row.row {
+            Row::Quest(q) => (&["id"][..], q.id, rowtoml::quest(q, &q.prov)),
+            Row::Step(s) if layer == Layer::Base => (
+                &["key", "quest"][..],
+                s.quest,
+                rowtoml::step(&rowtoml::qualified_step(s, &row.pack), &s.prov),
+            ),
+            Row::Step(s) => (&["key", "quest"][..], s.quest, rowtoml::step(s, &s.prov)),
+            _ => return Err(not_found(item)),
+        };
+        if named.contains(&field) {
+            return Err(format!(
+                "{field} names the row: write a new one to have another"
+            ));
+        }
+        let before = table.clone();
+        if value.trim().is_empty() {
+            table.remove(field);
+        } else {
+            let v = value
+                .trim()
+                .parse::<Value>()
+                .map_err(|e| format!("{field}: {value:?} is not a TOML value: {e}"))?;
+            table.insert(field, Item::Value(v));
+        }
+        mark_authored(&before, &mut table);
+        let file = match layer {
+            Layer::Target => row.file.clone(),
+            _ => format!("{}/server/quests/{quest:08X}.toml", self.target),
+        };
+        let mut doc = self.doc(&file)?;
+        put_row_where(&mut doc, kind, |t| is_row_of(t, &row.row), table);
         let steps = self.history.len();
         self.commit(vec![(file.clone(), Some(doc.to_string()))]);
         let why: Vec<String> = self
@@ -1670,7 +1792,7 @@ impl Session {
         };
         let mut doc = self.doc(&file)?;
         if layer == Layer::Target {
-            remove_pet_row(&mut doc, &row.row);
+            remove_listed_row(&mut doc, &row.row);
         }
         if self.base_items.contains_key(item) {
             push_remove(&mut doc, item);
@@ -1981,7 +2103,7 @@ impl Session {
     }
 
     /// Put a base row back as the base has it: the target's row of its item and its removals
-    /// go. A placed row's item, or a kind of pet's.
+    /// go. A placed row's item, a kind of pet's, a quest's or a step's.
     ///
     /// # Errors
     /// The base has no such row, or a file that is not TOML.
@@ -1991,11 +2113,12 @@ impl Session {
         }
         let prefix = format!("{}/", self.target);
         let parsed = ItemKey::parse(&item.split_whitespace().collect::<Vec<_>>());
-        // The target's own row of a kind of pet, by its file.
-        let pet = self
+        // The target's own row of a kind of pet, a quest or a step, by its file.
+        let listed = self
             .pets
             .iter()
-            .find(|l| item_key(l).as_deref() == Some(item) && self.pet_layer(l) == Layer::Target)
+            .chain(&self.quests)
+            .find(|l| item_key(l).as_deref() == Some(item) && self.layer_of(l) == Layer::Target)
             .map(|l| (l.file.clone(), l.row.clone()));
         let (kind, key) = match &parsed {
             Some(ItemKey::Object { key, .. }) => ("object", key.clone()),
@@ -2004,9 +2127,15 @@ impl Session {
             Some(ItemKey::Clearing { key, .. }) => ("clearing", key.clone()),
             Some(ItemKey::Pet { .. }) => ("pet", String::new()),
             Some(ItemKey::PetLimit { .. }) => ("pet_limit", String::new()),
-            _ => return Err(format!("{item}: not a placed row or a kind of pet")),
+            Some(ItemKey::Quest { .. }) => ("quest", String::new()),
+            Some(ItemKey::Step { .. }) => ("step", String::new()),
+            _ => {
+                return Err(format!(
+                    "{item}: not a placed row, a kind of pet, a quest or a step"
+                ))
+            }
         };
-        let own = match &pet {
+        let own = match &listed {
             Some((file, _)) => Some(file.clone()),
             None => self
                 .entry(item)
@@ -2024,8 +2153,8 @@ impl Session {
             let mut doc = self.doc(&f)?;
             let mut changed = take_remove(&mut doc, item);
             if own.as_deref() == Some(f.as_str()) {
-                changed |= match &pet {
-                    Some((_, row)) => remove_pet_row(&mut doc, row),
+                changed |= match &listed {
+                    Some((_, row)) => remove_listed_row(&mut doc, row),
                     None => remove_row(&mut doc, kind, &key),
                 };
             }
@@ -2292,22 +2421,33 @@ fn remove_row(doc: &mut DocumentMut, kind: &str, key: &str) -> bool {
     true
 }
 
-/// Take a `[[pet]]` or `[[pet_limit]]` table out, the one of `row`'s effect or skill. Answers
-/// whether there was one.
-fn remove_pet_row(doc: &mut DocumentMut, row: &Row) -> bool {
-    let (kind, field, id) = match row {
-        Row::Pet(r) => ("pet", "effect", r.effect),
-        Row::PetLimit(r) => ("pet_limit", "skill", r.skill),
-        _ => return false,
-    };
-    let Some(aot) = doc.get_mut(kind).and_then(Item::as_array_of_tables_mut) else {
-        return false;
-    };
-    let Some(i) = aot.iter().position(|t| {
+/// Whether `t` is the table of `row`, a `[[pet]]`, `[[pet_limit]]`, `[[quest]]` or `[[step]]`: the
+/// one of its effect, skill, id, or quest and key.
+fn is_row_of(t: &Table, row: &Row) -> bool {
+    let is = |field: &str, id: u32| {
         t.get(field)
             .and_then(Item::as_integer)
             .is_some_and(|v| v == i64::from(id))
-    }) else {
+    };
+    match row {
+        Row::Pet(r) => is("effect", r.effect),
+        Row::PetLimit(r) => is("skill", r.skill),
+        Row::Quest(r) => is("id", r.id),
+        Row::Step(r) => {
+            is("quest", r.quest) && t.get("key").and_then(Item::as_str) == Some(r.key.as_str())
+        }
+        _ => false,
+    }
+}
+
+/// Take a `[[pet]]`, `[[pet_limit]]`, `[[quest]]` or `[[step]]` table out, the one of `row`
+/// ([`is_row_of`]). Answers whether there was one.
+fn remove_listed_row(doc: &mut DocumentMut, row: &Row) -> bool {
+    let kind = row.kind();
+    let Some(aot) = doc.get_mut(kind).and_then(Item::as_array_of_tables_mut) else {
+        return false;
+    };
+    let Some(i) = aot.iter().position(|t| is_row_of(t, row)) else {
         return false;
     };
     aot.remove(i);
