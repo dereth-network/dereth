@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.4.0 (2026-11-30)
 - Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.
 - A world release carries its land's recipe, so hosts build the land without the repository.
 
