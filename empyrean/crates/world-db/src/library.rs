@@ -22,6 +22,7 @@
 //! - its death, inventory, shop and Olthoi treasure types (`death-treasure`) and its wielded
 //!   treasure type, with the classes that list names;
 //! - the quests its emotes name, where the world has them;
+//! - each spell's projectile, the class it launches, where the world has it;
 //! - a placement's class and the placements it links.
 //!
 //! The treasure tables every treasure type draws on (gem counts and materials) come whole with
@@ -287,6 +288,16 @@ pub fn select(world: &WorldContent, wanted: &Wanted) -> (WorldContent, Taken) {
         }
         // Every wielded type now wanted, not yet taken, adds its classes.
         let mut grew = false;
+        // So does every wanted spell's projectile; a spell whose projectile the world lacks
+        // launches nothing there either, so it isn't listed as missing.
+        for s in &world.spells {
+            if let Some(p) = s.wcid.filter(|&p| p != 0) {
+                if spells.has(&s.id) && !classes.contains(&p) && by_class.contains_key(&p) {
+                    todo.push(p);
+                    grew = true;
+                }
+            }
+        }
         for t in &world.treasure_wielded {
             if wielded.has(&t.treasure_type) && !wielded_done.contains(&t.treasure_type) {
                 todo.push(t.weenie_class_id);
@@ -533,6 +544,21 @@ mod tests {
         assert_eq!(out.treasure_death.len(), 2);
         assert!(out.weenies.is_empty());
         assert_eq!(taken.missing, ["quest gone", "weenie 99", "weenie nothing"]);
+    }
+
+    #[test]
+    fn a_spell_brings_the_projectile_it_launches_where_the_world_has_one() {
+        let mut w = world();
+        w.spells[0].wcid = Some(30);
+        // Spell 6 launches a class the world doesn't have.
+        w.spells[1].wcid = Some(31);
+        w.weenies.push(weenie(30, "flamebolt"));
+        let (out, taken) = select(&w, &parse("spell all\n").expect("reads"));
+        assert_eq!(classes(&out), [30]);
+        assert!(taken.missing.is_empty());
+        // A creature's spell brings its projectile too.
+        let (out, _) = select(&w, &parse("weenie 20\n").expect("reads"));
+        assert!(classes(&out).contains(&30));
     }
 
     #[test]
