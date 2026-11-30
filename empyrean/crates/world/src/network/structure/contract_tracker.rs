@@ -97,7 +97,8 @@ impl ContractTracker {
     }
 
     // ACE: ContractTracker.Version
-    /// `Contract.Version`: a missing contract is ACE's `NullReferenceException`.
+    /// `Contract.Version`: a missing contract is ACE's `NullReferenceException`. Only trackers of
+    /// contracts the table has are written (V589).
     pub fn version(&mut self, w: &World) -> u32 {
         self.contract(w)
             .expect("ACE: Contract is null (NullReferenceException)")
@@ -126,6 +127,12 @@ impl ContractTracker {
         self.init(contract_id);
 
         let Some(player) = player else { return };
+
+        // DIVERGE (V589): a contract the world's contract table lacks has no quest flags to read,
+        // so its tracker stays Available (ACE throws).
+        if self.contract(w).is_none() {
+            return;
+        }
 
         // Started, Stamped, Timer or Progress
         self.check_and_set_stage(w, player);

@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fetching a world now takes Dereth's own world releases by default.
 - Worlds can define their own loot pools, spells and mutations, starting from ACE's as rows.
 - New Dereth now uses the end-of-retail weapon skills, such as Heavy and Light Weapons.
+- Fixed a crash when a character held a contract the world doesn't have.
 
 ## 0.4.0 (2026-11-30)
 - Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.

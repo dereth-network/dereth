@@ -104,6 +104,11 @@ fn session_of(w: &World, player: ObjectGuid) -> empyrean_net::SessionId {
 
 /// `Player.Session.Network.EnqueueSend(new GameEventSendClientContractTracker(Player.Session, contract))`.
 fn send_tracker(w: &mut World, player: ObjectGuid, contract: &CharacterPropertiesContractRegistry) {
+    // DIVERGE (V589): a contract the world's contract table lacks is not sent (ACE throws); the
+    // client keeps no contract it has no entry for.
+    if get_contract_from_dat(w, contract.contract_id).is_none() {
+        return;
+    }
     let session = session_of(w, player);
     let msg = game_event_send_client_contract_tracker(w, session, contract);
     enqueue_send(w, session, msg);
@@ -118,6 +123,9 @@ pub fn contract_tracker_table(w: &World, player: ObjectGuid) -> Vec<(u32, Contra
 
     contract_ids
         .into_iter()
+        // DIVERGE (V589): a contract the world's contract table lacks is left out of the table
+        // (ACE throws); the character keeps it.
+        .filter(|&c| get_contract_from_dat(w, c).is_some())
         .map(|c| {
             (
                 c,
@@ -129,29 +137,44 @@ pub fn contract_tracker_table(w: &World, player: ObjectGuid) -> Vec<(u32, Contra
 
 // ACE: ContractManager.ContractManager
 /// Constructs a new ContractManager for a Player: `RefreshMonitoredQuestFlags` over the player's
-/// Character.
+/// Character. Each contract the character holds that the world's contract table lacks is logged
+/// once here, as the character loads (V589).
 #[must_use]
 pub fn contract_manager_new(dats: &DatManager, character: &Character) -> ContractManager {
     let mut manager = ContractManager::default();
-    refresh_monitored_quest_flags_from(&mut manager, dats, character);
+    for contract_id in refresh_monitored_quest_flags_from(&mut manager, dats, character) {
+        log::warn!(
+            "{} (0x{:08X}) holds contract {contract_id}, which this world's contract table lacks: it is kept but not tracked or sent",
+            character.name,
+            character.id
+        );
+    }
     manager
 }
 
+/// Returns the ids of the contracts the character holds that the world's contract table lacks,
+/// which watch no quest flags.
 fn refresh_monitored_quest_flags_from(
     manager: &mut ContractManager,
     dats: &DatManager,
     character: &Character,
-) {
+) -> Vec<u32> {
     use contract_strings as cs;
 
     let monitored_quest_flags = &mut manager.monitored_quest_flags;
     monitored_quest_flags.clear();
 
+    let mut unknown = Vec::new();
+
     let contracts = character.get_contracts();
 
     for contract in contracts {
-        let dat_contract = get_contract_from_dat_in(dats, contract.contract_id)
-            .expect("ACE: datContract is null (NullReferenceException)");
+        // DIVERGE (V589): a contract the world's contract table lacks watches nothing (ACE
+        // throws); the character keeps it.
+        let Some(dat_contract) = get_contract_from_dat_in(dats, contract.contract_id) else {
+            unknown.push(contract.contract_id);
+            continue;
+        };
 
         if !monitored_quest_flags.contains_key(&contract.contract_id) {
             monitored_quest_flags.add(contract.contract_id, DotNetHashSet::new());
@@ -174,9 +197,13 @@ fn refresh_monitored_quest_flags_from(
             }
         }
     }
+
+    unknown
 }
 
 // ACE: ContractManager.RefreshMonitoredQuestFlags
+/// The contracts the world's contract table lacks were logged as the character loaded, so they
+/// are passed over silently here.
 fn refresh_monitored_quest_flags(w: &mut World, player: ObjectGuid) {
     let dats = std::sync::Arc::clone(&w.dats);
     let character = character(w, player).clone();

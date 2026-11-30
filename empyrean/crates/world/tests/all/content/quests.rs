@@ -63,6 +63,7 @@ const WEENIE_ERROR: u32 = 0x028A;
 const TRANSIENT: u32 = 0x02EB;
 const UPDATE_TITLE: u32 = 0x002B;
 const CONTRACT_TRACKER: u32 = 0x0315;
+const CONTRACT_TRACKER_TABLE: u32 = 0x0314;
 const PRIVATE_DATA_ID: u32 = 0x02D7;
 
 /// The rows `QuestVectors.cs` installs (`quests/quest_table.json`).
@@ -985,6 +986,150 @@ fn contracts_add_track_quest_updates_and_abandon() {
         chats(&take_sent()),
         ["You currently have the maximum amount of contracts for this character and cannot take on another! You must abandon at least one contract before you can accept the contract for Nothing."]
     );
+}
+
+/// A contract the world's contract table lacks, as a world that added it to its own table and
+/// was later played without it leaves on a character.
+const UNKNOWN_CONTRACT: u32 = 2850;
+
+/// The world with PLAYER loaded from a saved character holding contract 7 and
+/// `UNKNOWN_CONTRACT`, as a character entering the world is loaded, and the lines logged at
+/// warning or above while it loaded.
+fn world_with_saved_contracts() -> (World, Vec<String>) {
+    let mut w = world();
+    w.objects.remove(player());
+
+    let mut biota = empyrean_entity::Biota {
+        id: PLAYER,
+        weenie_class_id: PLAYER_WCID,
+        weenie_type: WeenieType::Creature,
+        ..Default::default()
+    };
+    biota.set_property(PropertyDataId::CombatTable, 0x3000_0000);
+    let held = |contract_id| CharacterPropertiesContractRegistry {
+        character_id: PLAYER,
+        contract_id,
+        ..Default::default()
+    };
+    let character = Character {
+        id: PLAYER,
+        account_id: 7,
+        name: "Tester".to_owned(),
+        character_properties_contract_registry: vec![held(7), held(UNKNOWN_CONTRACT)],
+        ..Default::default()
+    };
+
+    let (p, lines) = crate::log_capture::capture_at(log::Level::Warn, || {
+        CtorEnv::with_world(&w, |env| {
+            empyrean_world::world_objects::player::player_from_biota_with_character(
+                env,
+                Class::Player,
+                biota,
+                Vec::new(),
+                Vec::new(),
+                character,
+                Some(S),
+            )
+        })
+    });
+    w.objects.insert(p).expect("fresh");
+    empyrean_world::world_objects::player::player_ctor_load_possessions(&mut w, player());
+    (w, lines)
+}
+
+/// The lines naming `UNKNOWN_CONTRACT`.
+fn naming_unknown_contract(lines: &[String]) -> Vec<&String> {
+    lines
+        .iter()
+        .filter(|l| l.contains(&UNKNOWN_CONTRACT.to_string()))
+        .collect()
+}
+
+/// A character saved holding a contract the world's contract table lacks loads; the login's
+/// contract table and the trackers a quest update sends carry its known contracts only, and its
+/// saved contracts still hold the unknown one.
+/// Divergence: V589
+#[test]
+fn a_character_holding_a_contract_the_world_lacks_loads_and_is_sent_its_known_contracts_only() {
+    let (mut w, _) = world_with_saved_contracts();
+
+    start_capture();
+    empyrean_world::world_objects::player_networking::send_contract_tracker_table(&mut w, player());
+    let sent = take_sent();
+    assert_eq!(kinds(&sent), [CONTRACT_TRACKER_TABLE]);
+    let table = &sent[0].2;
+    assert_eq!(
+        (
+            u16::from_le_bytes([table[16], table[17]]),
+            u16::from_le_bytes([table[18], table[19]])
+        ),
+        (1, 32),
+        "one tracker in 32 buckets"
+    );
+    assert_eq!(u32_at(table, 20), 7, "the known contract");
+
+    // RatHuntStarted is contract 7's: its stamp resends contract 7 alone.
+    start_capture();
+    qm::stamp(&mut w, &mut me(), "RatHuntStarted");
+    let sent = take_sent();
+    assert_eq!(kinds(&sent), [CONTRACT_TRACKER]);
+    assert_eq!(
+        (tracker(&sent[0].2).0, tracker(&sent[0].2).1),
+        (7, 2),
+        "contract 7, InProgress"
+    );
+
+    assert_eq!(
+        character(&w).get_contracts_ids(),
+        [7, UNKNOWN_CONTRACT],
+        "the saved contracts keep the unknown one"
+    );
+    assert_eq!(
+        cm::get_contract_tracker(&w, player(), UNKNOWN_CONTRACT).map(|t| t.stage),
+        Some(1),
+        "its tracker stays Available"
+    );
+}
+
+/// The contract a character holds that the world's contract table lacks is logged once, naming
+/// the character and the contract, as the character loads; sending its contracts, taking on
+/// another and a quest update log nothing more.
+/// Divergence: V589
+#[test]
+fn a_contract_the_world_lacks_is_logged_once_as_its_character_loads() {
+    let (mut w, loading) = world_with_saved_contracts();
+    let logged = naming_unknown_contract(&loading);
+    assert_eq!(logged.len(), 1, "{loading:?}");
+    assert!(logged[0].contains("Tester"), "{logged:?}");
+
+    let ((), later) = crate::log_capture::capture_at(log::Level::Warn, || {
+        start_capture();
+        empyrean_world::world_objects::player_networking::send_contract_tracker_table(
+            &mut w,
+            player(),
+        );
+        assert!(cm::add(&mut w, player(), 9));
+        qm::stamp(&mut w, &mut me(), "RatHuntStarted");
+        take_sent();
+    });
+    assert!(naming_unknown_contract(&later).is_empty(), "{later:?}");
+}
+
+/// Abandoning a contract the world's contract table lacks takes it off the character and sends
+/// the client nothing, which never listed it.
+/// Divergence: V589
+#[test]
+fn a_contract_the_world_lacks_is_abandoned_without_a_tracker_sent() {
+    let (mut w, _) = world_with_saved_contracts();
+
+    start_capture();
+    empyrean_world::world_objects::player_contracts::handle_action_abandon_contract(
+        &mut w,
+        player(),
+        UNKNOWN_CONTRACT,
+    );
+    assert!(take_sent().is_empty());
+    assert_eq!(character(&w).get_contracts_ids(), [7]);
 }
 
 // ------------------------------------------------------------------ Player_Character
