@@ -40,6 +40,8 @@ empyrean-dat.workspace = true
 empyrean-net.workspace = true
 log.workspace = true
 zlib-rs.workspace = true
+# Not ACE: a converted land's own records, its places among them (V578).
+dereth-pack.workspace = true
 # Not ACE: the Dereth Network's protocol (`src/federation/`), and the saved form of its records.
 dereth-network-protocol.workspace = true
 serde = { workspace = true, features = ["rc"] }
@@ -51,8 +53,6 @@ dereth-client-net = { workspace = true, features = ["test-support"] }
 # The Dereth client's patcher, to patch a client's overlay from what the server sends.
 dereth-client-runtime.workspace = true
 dereth-dat = { workspace = true, features = ["test-support"] }
-# What a land built on a player's computer says it is.
-dereth-pack.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 dereth-client-model.workspace = true

@@ -301,14 +301,13 @@ pub fn build_args(world: &Path, dats: &Path, ac2: &Path, out: &Path) -> Vec<OsSt
 }
 
 /// The files of the data set's folder of data files that something reads, all a build keeps: the
-/// two containers; the land's identity (`land.toml`); its places, which Dereth's map and Empyrean
-/// read; the world's rules, which Empyrean reads; the views behind character select, which Dereth
-/// reads; and the names and environments Lyceum reads when it opens a world over the set.
-pub const KEPT: [&str; 9] = [
+/// two containers (the portal overlay holds the land's identity and its places, which Dereth's map
+/// and Empyrean read); the world's rules, which Empyrean reads; the views behind character select,
+/// which Dereth reads; and the names and environments Lyceum reads when it opens a world over the
+/// set.
+pub const KEPT: [&str; 7] = [
     "overlay_cell.dat",
     "overlay_portal.dat",
-    "land.toml",
-    "places.tsv",
     "world.toml",
     "vista.toml",
     "dungeon-names.tsv",
@@ -421,13 +420,13 @@ pub struct Built {
     /// The steps its build took, which the next build's progress is measured against.
     #[serde(default)]
     pub steps: usize,
-    /// What land it is, as its `land.toml` says, for a world that names its land by format and
-    /// recipe; `None` for one that pins its exact content.
+    /// What land it is, as its overlay says ([`Land::of`]), for a world that names its land by
+    /// format and recipe; `None` for one that pins its exact content.
     #[serde(default)]
     pub land: Option<Land>,
 }
 
-/// What a land built for a world of format 2 is, as its overlay folder's `land.toml` says.
+/// What a land built for a world of format 2 is, as its overlay folder says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Land {
     pub format: u32,
@@ -438,7 +437,8 @@ pub struct Land {
 }
 
 impl Land {
-    /// The land a built land's `land.toml` (in `overlay`) says, if it has one.
+    /// The land a built land's overlay folder `overlay` says it is
+    /// (`dereth_pack::land::BuiltLand::read`), if it says.
     #[must_use]
     pub fn of(overlay: &Path) -> Option<Self> {
         let b = dereth_pack::land::BuiltLand::read(overlay).ok().flatten()?;

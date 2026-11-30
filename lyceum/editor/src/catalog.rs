@@ -9,14 +9,15 @@
 //! Dungeons tab opens at once.
 //!
 //! A model is labeled with the town it stands in ([`Towns`]): the world's own places, when its
-//! import names them (`places.tsv`), else the game's map's notes.
+//! import names them (its places record, or an older import's places file), else the game's map's
+//! notes.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use dereth_assets::Region;
 use dereth_client_contract::panels::map::MapPlace;
-use dereth_client_runtime::map_places::{Naming, WORLD_PLACES_FILE};
+use dereth_client_runtime::map_places::Naming;
 use dereth_primitives::EraId;
 use lyceum_foundry::buildings::Catalog as Buildings;
 use lyceum_foundry::dats::DatSet;
@@ -386,13 +387,14 @@ pub struct Towns {
 
 impl Towns {
     /// The towns of a world whose imports are `imports`: the places document of the last that
-    /// holds one, as the build carries it into the world's overlay.
+    /// holds one (its portal overlay's places record, else its places file), as the build carries
+    /// it into the world's overlay.
     #[must_use]
     pub fn of_imports(imports: &[PathBuf]) -> Self {
         let document = imports
             .iter()
             .rev()
-            .find_map(|i| std::fs::read_to_string(i.join(WORLD_PLACES_FILE)).ok());
+            .find_map(|i| dereth_pack::land::places(i).ok().flatten());
         Self::of_document(document.as_deref())
     }
 
@@ -593,7 +595,7 @@ place\tlandmark\tpublished\t-\tDrudge Windmill (Point of Interest)\t0xA9B90031 1
         let (a, b) = (dir.join("a"), dir.join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        std::fs::write(b.join(WORLD_PLACES_FILE), doc).unwrap();
+        std::fs::write(b.join(dereth_pack::land::PLACES_FILE), doc).unwrap();
         assert_eq!(Towns::of_imports(&[a.clone(), b]), own);
         assert_eq!(Towns::of_imports(&[a]), Towns::default());
         let _ = std::fs::remove_dir_all(&dir);

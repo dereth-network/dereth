@@ -789,7 +789,7 @@ pub fn land_is_built(land: &release::Land, text: &str, dir: &Path) -> Option<boo
     Some(built.release_digest() == land.digest)
 }
 
-/// The land the world configured by `text` in `dir` plays, as its `land.toml` says; `None` for a
+/// The land the world configured by `text` in `dir` plays, as its overlay says; `None` for a
 /// world on no land, or one that says nothing (a land made before lands were named by format).
 fn played_land(text: &str, dir: &Path) -> Option<dereth_pack::land::BuiltLand> {
     let folder = PathBuf::from(host_config::plays(text, dir).dat_overlay?);

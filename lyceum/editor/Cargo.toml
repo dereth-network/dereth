@@ -46,6 +46,8 @@ dereth-primitives.workspace = true
 # The model browser's pictures: the files a model is read from, its parts, the preview light,
 # and the cached PNGs.
 dereth-dat.workspace = true
+# The towns a land's places record names, for the model browser's names.
+dereth-pack.workspace = true
 dereth-world-data.workspace = true
 # The flying camera's collision: the client's physics, and the ground's mesh its scenery stands on.
 dereth-physics.workspace = true

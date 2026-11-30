@@ -7,15 +7,18 @@ and so can each player. This page says how a world names the land it needs, how 
 and how a client and a server agree on one, from a world's source format 2. A world of format 1
 pins its land's exact bytes instead, and reads as it always has.
 
-**Readers:** `dereth_pack::land` (what a world asks for, the recipe, the land number, `land.toml`);
+**Readers:** `dereth_pack::land` (what a world asks for, the recipe, the land number, the land's
+own records and the files older lands held instead);
 the converter (`dereth-art`'s `ac2_world`); Lyceum's land check and `lyceum publish`
 (`lyceum_foundry::repo_world`, `lyceum_foundry::publish`); the launcher's data set
 (`dereth_launch::newdereth`); the client's world folders (`dereth_client_runtime::world_overlay`,
 `dereth_client_runtime::ddd`); Empyrean's data patch (`ddd_handler`) and `empyrean-import world check
 --land`. Tests: `dereth-pack`'s `land` tests, the converter's format-2 and pinned-conversion tests,
 Lyceum's `a_format_2_repository_is_served_on_its_land…`, the client's
-`a_land_world_starts_from_the_land_built_here…`, and Empyrean's
-`a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it`.
+`a_land_world_starts_from_the_land_built_here…` and
+`a_worlds_places_name_the_same_towns_from_its_places_record…`, and Empyrean's
+`a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it` and
+`a_land_streamed_to_a_player_carries_what_land_it_is_and_its_places`.
 
 ## 1. What a world asks for
 
@@ -71,17 +74,63 @@ alone: a character, the world's listing, its places and everything else that nam
 key.
 
 The converter writes the land in **one iteration** past its base files, and says what land it is
-beside its containers in `land.toml`:
+in its portal overlay's land record (§4a): its format, the converter's revision, the recipe's digest
+and generation, its number, its world, and the digest of what it holds (for notes, never compared).
+A land is its two containers, `overlay_cell.dat` and `overlay_portal.dat`, and the world's own files
+the converter writes beside them (its rules, its views behind character select, its placements and
+its reports for a world builder).
 
-```toml
-format = 1
-revision = 1
-recipe = "…"             # the recipe's digest, hex
-recipe_generation = 1
-land = 1001
-world = "empyrean-world-newdereth land 1001"
-content = "…"            # the digest of what it holds: for notes, never compared
-```
+## 4a. The land's own records
+
+Two records of the portal overlay say what the land is and name its places. They lie in the portal
+file's material-instance range, past its one placeholder at `0x18000000` and below the scenery
+layer's first tile at `0x18001000` ([50-scenery-layer.md](50-scenery-layer.md)): the game's files
+hold nothing there.
+
+| id | record |
+|---|---|
+| `0x18000001` | the land record: what land it is |
+| `0x18000002` | the places record: the land's named places |
+
+Every number is little-endian; a `text` is a `u32` byte count and UTF-8. Each record starts with a
+magic word and the version, 1; a record of another version is refused, never guessed at.
+
+**The land record:**
+
+| field | type | what |
+|---|---|---|
+| magic | `u32` | `LAND` (`0x444E414C`) |
+| version | `u32` | 1 |
+| format | `u32` | the land format it was made in (§2) |
+| revision | `u32` | the converter's revision that made it (§2) |
+| recipe | `text` | the recipe's digest, hex (§3) |
+| recipe generation | `u32` | the recipe's generation in the world's recipe ledger (§3) |
+| land | `u32` | its number (§4) |
+| world | `text` | the world its overlay names: `<world key> land <n>` |
+| content | `text` | the digest of what it holds, hex: for notes, never compared |
+
+The record names the content it is written with, so the content digest (and the pinned conversion
+of §2) is taken over every other record of the land.
+
+**The places record:** the land's places document (`dereth-places-store`, the form a server
+publishes its places in) whole, whose `town` and `landmark` lines a client names its maps by in
+place of the game's map's notes. The converter writes it from AC2's map labels unless
+`--names off`.
+
+| field | type | what |
+|---|---|---|
+| magic | `u32` | `PLCS` (`0x53434C50`) |
+| version | `u32` | 1 |
+| document | `text` | the places document |
+
+Both are world records like any other: a server serving the land serves them, a world published
+over the land keeps them in the land's iteration, and a client sent the land, or starting its folder
+from a land it built, holds them.
+
+**Lands built before the records** said the same in two files beside the containers, `land.toml`
+(the land record's fields, in TOML) and `places.tsv` (the places document). Every reader takes the
+record, and only when the portal overlay holds none reads the file. A folder a world builder made
+for a world that is not a converted land may still name its places in `places.tsv`.
 
 A host's land and a player's land are the same land exactly when their numbers agree, because the
 same converter makes the same bytes from the same installs and recipe.
@@ -112,7 +161,7 @@ client the land it built (`--local-land <folder>`).
 2. A server whose world is another, or a server on a land whose client named none, sends its
    world's name and asks again.
 3. Told a land's world it holds no folder for yet, the client starts that folder from the land it
-   built when the land's `land.toml` names the very same world, then answers from it.
+   built when the land's land record names the very same world, then answers from it.
 4. The server compares iterations, as for any world:
    - **the same land:** the client lacks only the iterations of what is served over the land, and is
      sent those records alone, whatever `[dat_overlay] patching` says;

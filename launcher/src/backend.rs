@@ -5024,7 +5024,6 @@ mod tests {
         let out = after("--out");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("overlay_cell.dat"), b"cell").unwrap();
-        std::fs::write(out.join("overlay_portal.dat"), b"portal").unwrap();
         let built = dereth_pack::land::BuiltLand {
             format: 1,
             revision: 1,
@@ -5034,10 +5033,30 @@ mod tests {
             world: "newdereth land 1001".into(),
             content: "c0".into(),
         };
-        std::fs::write(out.join(dereth_pack::land::BUILT), built.text()).unwrap();
+        // The portal overlay, holding what land it is and its places.
+        let mut portal = dereth_dat::DatWriter::create(
+            &out.join("overlay_portal.dat"),
+            0x400,
+            1,
+            0,
+            0x400 + 0x400 * 64,
+        )
+        .unwrap();
+        for (id, record) in [
+            (dereth_pack::land::LAND_RECORD, built.record()),
+            (
+                dereth_pack::land::PLACES_RECORD,
+                dereth_pack::land::places_record("dereth-places-store\t1\n"),
+            ),
+        ] {
+            portal
+                .save(dereth_primitives::DataId(id), &record, 1, 2, 0)
+                .unwrap();
+        }
+        drop(portal);
         // What the set keeps besides, and what it doesn't: a report in the overlay folder, and a
         // report and a work folder beside it.
-        for kept in ["places.tsv", "world.toml", "vista.toml"] {
+        for kept in ["world.toml", "vista.toml"] {
             std::fs::write(out.join(kept), b"kept").unwrap();
         }
         std::fs::write(out.join("creatures.tsv"), b"a report").unwrap();
@@ -5099,10 +5118,8 @@ mod tests {
         };
         let exactly = [
             "newdereth.json",
-            "overlay/land.toml",
             "overlay/overlay_cell.dat",
             "overlay/overlay_portal.dat",
-            "overlay/places.tsv",
             "overlay/vista.toml",
             "overlay/world.toml",
         ];

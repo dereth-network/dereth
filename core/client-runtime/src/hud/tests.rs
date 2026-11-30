@@ -1195,3 +1195,76 @@ fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the
     assert!(!other.own_map_picture && !other.draws_own_map());
     assert!(matches!(names_of(&other), PageNames::Notes(_)));
 }
+
+/// **A world names its own towns and landmarks the same from its portal overlay's places record
+/// as from the places document an older overlay folder held beside its containers**, and the
+/// record stands over a stale file.
+///
+/// Behaviour: none (this client's own map pages, for a world that names its own places)
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_worlds_places_name_the_same_towns_from_its_places_record_as_from_an_older_folders_file() {
+    use dereth_dat::overlay::{OverlayDir, OverlayWriter};
+    const PLACES: &str = "dereth-places-store\t1\nworld\ta world\n\
+        place\ttown\tpublished\t-\tKehan\t0xC6A90001 12.000 34.000 56.000\t0\t0\t-\t-\n\
+        place\tlandmark\tpublished\t-\tDrudge Windmill\t0xA9B40001 1.000 2.000 3.000\t0\t0\t-\t-\n";
+    let world = dereth_client_model::World::default();
+    let store = dereth_dat::testing::open_store_or_fail();
+    let scratch = dereth_dat::testing::ScratchDir::new("own-places-record").expect("scratch");
+    let overlay = |name: &str, record: Option<&str>, file: Option<&str>| {
+        let dir = OverlayDir::new(&scratch.path().join(name)).expect("an overlay folder");
+        let base = store.portal().base();
+        let mut w = OverlayWriter::open_or_create(
+            &dir.container(dereth_dat::ModernDat::Portal),
+            &base,
+            "portal.dat",
+            "a world",
+            1,
+        )
+        .expect("the overlay");
+        let (id, bytes) = match record {
+            Some(doc) => (
+                dereth_pack::land::PLACES_RECORD,
+                dereth_pack::land::places_record(doc),
+            ),
+            None => (0x0600_4D10, vec![1, 2, 3]),
+        };
+        w.save(&base, DataId(id), &bytes, 1, 1_000_000, 1)
+            .expect("the world's record");
+        w.flush(1).expect("flushed");
+        drop(w);
+        if let Some(text) = file {
+            std::fs::write(dir.path().join(crate::map_places::WORLD_PLACES_FILE), text)
+                .expect("the places file");
+        }
+        let laid = store
+            .clone()
+            .with_overlay(&dir, Some("a world"))
+            .expect("the overlay opens over the portal");
+        let mut h = Hud::new();
+        h.load_tables(&laid, &world);
+        h.era.own_places
+    };
+    let from_record = overlay("record", Some(PLACES), None);
+    let names = from_record
+        .as_ref()
+        .map(|p| p.0.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        names,
+        Some(vec!["Kehan".to_owned(), "Drudge Windmill".to_owned()])
+    );
+    assert_eq!(overlay("file", None, Some(PLACES)), from_record);
+    assert_eq!(
+        overlay(
+            "both",
+            Some(PLACES),
+            Some("dereth-places-store\t1\nworld\tstale\n")
+        ),
+        from_record,
+        "the record stands over a stale file"
+    );
+    assert_eq!(overlay("neither", None, None), None);
+}

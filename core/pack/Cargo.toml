@@ -12,6 +12,8 @@ autotests = false
 [dependencies]
 # Its errors carry the data files' own, read or written.
 dereth-dat.workspace = true
+# The ids of the land's own records in its portal overlay.
+dereth-primitives.workspace = true
 # The world, pack and lock files.
 serde.workspace = true
 # A land recipe a release carries.

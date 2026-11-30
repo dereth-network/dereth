@@ -167,7 +167,7 @@ pub fn check_inputs(repo: &Repo, dats: &Path) -> Result<(), String> {
 /// A land pinned and none given, one given and none pinned, or one that isn't the pinned land.
 pub fn check_land(repo: &Repo, overlay: Option<&Path>) -> Result<(), String> {
     // From source format 2 a world names its land by format and recipe, and the land says what it
-    // is beside its overlay.
+    // is in its overlay.
     if let Some(asked) =
         dereth_pack::land::read(&repo.path)?.filter(dereth_pack::land::WorldLand::by_format)
     {
@@ -179,9 +179,8 @@ pub fn check_land(repo: &Repo, overlay: Option<&Path>) -> Result<(), String> {
         };
         let built = dereth_pack::land::BuiltLand::read(overlay)?.ok_or_else(|| {
             format!(
-                "{} says no land it is ({} missing): build the land for {}:\n  dereth-art newdereth-world --world {} --dats <AC1 install> --ac2-dats <AC2 install> --out <folder>",
+                "{} says no land it is (its portal overlay has no land record): build the land for {}:\n  dereth-art newdereth-world --world {} --dats <AC1 install> --ac2-dats <AC2 install> --out <folder>",
                 overlay.display(),
-                dereth_pack::land::BUILT,
                 repo.path.display(),
                 repo.path.display(),
             )

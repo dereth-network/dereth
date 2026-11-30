@@ -1102,16 +1102,40 @@ fn take_a_turn_with(
     turn
 }
 
+/// How a land's overlay says what land it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Says {
+    /// In the file a land built before its records held beside its containers.
+    File,
+    /// In its portal overlay's land record, with its places record beside it, as a land is built
+    /// now and a published world serves it.
+    Records,
+}
+
+/// What land the land of world `world` is.
+fn built_land(world: &str) -> dereth_pack::land::BuiltLand {
+    let (_, land) = empyrean_dat::data_overlay::split_land(world).expect("a land's world");
+    dereth_pack::land::BuiltLand {
+        format: 1,
+        revision: land / 1000,
+        recipe: "aa".into(),
+        recipe_generation: land % 1000,
+        land,
+        world: world.to_owned(),
+        content: "bb".into(),
+    }
+}
+
 /// A land's overlay of the world `world` in `dir`: [`ADDED`] as `bytes` in the land's iteration,
 /// and with `served`, a record served over the land in the next, as a published world holds it;
-/// with `says`, the land's own `land.toml`.
+/// saying what land it is as `says` says.
 fn land_world(
     store: &RetailDatStore,
     dir: &Path,
     world: &str,
     bytes: &[u8],
     served: bool,
-    says: bool,
+    says: Says,
 ) -> OverlayDir {
     let out = OverlayDir::new(dir).expect("an overlay folder");
     let file = store.portal().base();
@@ -1125,6 +1149,17 @@ fn land_world(
     )
     .expect("the overlay");
     w.put(ADDED, bytes, 3, revision, 0).expect("put");
+    if says == Says::Records {
+        for (id, record) in [
+            (dereth_pack::land::LAND_RECORD, built_land(world).record()),
+            (
+                dereth_pack::land::PLACES_RECORD,
+                dereth_pack::land::places_record(PLACES),
+            ),
+        ] {
+            w.put(DataId(id), &record, 1, revision, 0).expect("put");
+        }
+    }
     w.add_iteration(revision, 0).expect("the land's iteration");
     if served {
         w.put(DataId(ADDED.0 + 1), &[4; 32], 3, revision + 1, 0)
@@ -1132,18 +1167,9 @@ fn land_world(
         w.add_iteration(revision + 1, 0).expect("the publish's");
     }
     w.flush(0).expect("flushed");
-    if says {
-        let (_, land) = empyrean_dat::data_overlay::split_land(world).expect("a land's world");
-        let built = dereth_pack::land::BuiltLand {
-            format: 1,
-            revision: land / 1000,
-            recipe: "aa".into(),
-            recipe_generation: land % 1000,
-            land,
-            world: world.to_owned(),
-            content: "bb".into(),
-        };
-        std::fs::write(dir.join(dereth_pack::land::BUILT), built.text()).expect("land.toml");
+    if says == Says::File {
+        std::fs::write(dir.join(dereth_pack::land::BUILT), built_land(world).text())
+            .expect("land.toml");
     }
     out
 }
@@ -1159,11 +1185,11 @@ fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
     let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
     let world = empyrean_dat::data_overlay::land_world("New World", 1001);
     let served = scratch.path().join("served");
-    land_world(&base, &served, &world, &[1; 16], true, false);
+    land_world(&base, &served, &world, &[1; 16], true, Says::Records);
     let dats = overlaid(&base_dir, &served, dereth_primitives::ContainerEra::Modern);
     // The same land, built on the player's computer.
     let same = scratch.path().join("built-same");
-    land_world(&base, &same, &world, &[1; 16], false, true);
+    land_world(&base, &same, &world, &[1; 16], false, Says::Records);
     let turn = take_a_turn_with(
         &dats,
         &base,
@@ -1177,10 +1203,11 @@ fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
         turn.records, 1,
         "the record served over the land alone: {turn:?}"
     );
-    // Another land of the world, built by another Dereth: the land comes too.
+    // Another land of the world, built by an older Dereth, which said what land it is in a file:
+    // the land comes too, its own records with it.
     let other = scratch.path().join("built-other");
     let older = empyrean_dat::data_overlay::land_world("New World", 1000);
-    land_world(&base, &other, &older, &[2; 16], false, true);
+    land_world(&base, &other, &older, &[2; 16], false, Says::File);
     let turn = take_a_turn_with(
         &dats,
         &base,
@@ -1189,8 +1216,8 @@ fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
         true,
     );
     assert_eq!(
-        turn.records, 2,
-        "the land and what is served over it: {turn:?}"
+        turn.records, 4,
+        "the land, what land it is and its places, and what is served over it: {turn:?}"
     );
     // With patching off, only a client on the land itself is sent anything: what is served over
     // it. One on another land is turned away.
@@ -1210,6 +1237,40 @@ fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
         false,
     );
     assert_eq!((turn.records, turn.booted), (0, true), "{turn:?}");
+}
+
+/// A land streamed to a player who didn't build it carries what land it is and its places: the
+/// client's folder for the land's world says the land and names its places as the land does, and
+/// the places the server sends a Dereth client are the land's record.
+#[test]
+fn a_land_streamed_to_a_player_carries_what_land_it_is_and_its_places() {
+    use dereth_client_runtime::world_overlay as wo;
+    let scratch = dereth_dat::testing::ScratchDir::new("empyrean-streamed-land").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let world = empyrean_dat::data_overlay::land_world("New World", 1001);
+    let served = scratch.path().join("served");
+    land_world(&base, &served, &world, &[1; 16], true, Says::Records);
+    let dats = overlaid(&base_dir, &served, dereth_primitives::ContainerEra::Modern);
+    assert_eq!(
+        empyrean_world::managers::dat_overlay::world_places(&dats).as_deref(),
+        Some(PLACES),
+        "the server's places are the land's record"
+    );
+    let root = scratch.path().join("player");
+    let turn = take_a_turn_with(&dats, &base, &root, &[], true);
+    assert!(!turn.booted, "{turn:?}");
+    let folder = wo::world_folder(&root, &world);
+    assert_eq!(
+        dereth_pack::land::BuiltLand::read(&folder),
+        Ok(Some(built_land(&world))),
+        "what land it is"
+    );
+    assert_eq!(
+        dereth_pack::land::places(&folder),
+        Ok(Some(PLACES.to_owned())),
+        "its places"
+    );
 }
 
 /// Two worlds taking turns at one address, each one revision past the same base: the client keeps

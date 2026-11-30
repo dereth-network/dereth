@@ -501,7 +501,7 @@ pub fn patcher(store: &RetailDatStore, cfg: &Config) -> crate::ddd::DddPatcher {
 }
 
 /// The land this computer built for the world `world` (a land's world name, `<key> land <n>`): the
-/// folder of `lands` whose `land.toml` names that world.
+/// folder of `lands` whose land (`dereth_pack::land::BuiltLand::read`) names that world.
 #[must_use]
 pub fn local_land<'a>(lands: &'a [PathBuf], world: &str) -> Option<&'a Path> {
     dereth_dat::overlay::split_land(world)?;

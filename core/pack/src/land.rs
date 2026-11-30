@@ -15,9 +15,15 @@
 //! recipe's generation ([`land_number`]): the same number on every machine for the same land, so a
 //! client that built the land itself and a server that did are on the same land exactly when their
 //! numbers agree. The land's overlay names its world by that number
-//! (`dereth_dat::overlay::land_world`), and the built land says all of it in [`BUILT`].
+//! (`dereth_dat::overlay::land_world`), and the built land says all of it in its portal overlay's
+//! [`LAND_RECORD`]; its named places are its [`PLACES_RECORD`]. A land built before those records
+//! said the same in two files beside its containers, [`BUILT`] and [`PLACES_FILE`], which are
+//! still read when the records are not there.
 
 use std::path::{Path, PathBuf};
+
+use dereth_dat::{DatError, DatFile, DatFolder, DiskFolder, ModernDat};
+use dereth_primitives::DataId;
 
 /// The options of a world's `converter_args` whose value is a file of the repository.
 pub const FILE_OPTIONS: [&str; 5] = [
@@ -35,8 +41,27 @@ pub const LAND_BY_FORMAT: u32 = 2;
 /// ([`land_number`]).
 pub const RECIPES: u32 = 1000;
 
-/// The file a built land's overlay folder holds beside its containers: what land it is.
+/// The file a land built before [`LAND_RECORD`] held beside its containers: what land it is.
+/// Read only when the portal overlay holds no such record.
 pub const BUILT: &str = "land.toml";
+
+/// The portal overlay's record that says what land it is ([`BuiltLand::record`]): in the
+/// material-instance range, below the scenery layer's tiles, where the game's files hold nothing.
+pub const LAND_RECORD: u32 = 0x1800_0001;
+
+/// The portal overlay's record holding the world's named places: a places document
+/// (`dereth-places-store`), whole ([`places_record`]).
+pub const PLACES_RECORD: u32 = 0x1800_0002;
+
+/// The file an overlay folder names its world's places in when its portal overlay holds no
+/// [`PLACES_RECORD`]: a land built before the record, or a world made by a builder.
+pub const PLACES_FILE: &str = "places.tsv";
+
+/// The records' format version, each record's second word.
+pub const RECORD_VERSION: u32 = 1;
+
+const LAND_MAGIC: u32 = u32::from_le_bytes(*b"LAND");
+const PLACES_MAGIC: u32 = u32::from_le_bytes(*b"PLCS");
 
 /// What a world's `world.toml` asks of its land.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,7 +415,8 @@ pub fn land_digest(format: u32, recipe_hex: &str) -> String {
     dereth_dat::generations::hex(&dereth_dat::generations::digest([(0, text.as_bytes())]))
 }
 
-/// What a built land is, as its overlay folder's [`BUILT`] says.
+/// What a built land is, as its portal overlay's [`LAND_RECORD`] (or, for a land built before
+/// it, its overlay folder's [`BUILT`]) says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltLand {
     /// The land format it was made in.
@@ -427,21 +453,75 @@ impl BuiltLand {
         )
     }
 
-    /// The land the overlay folder `dir` holds, as its [`BUILT`] says; `None` for a folder with
-    /// none (a land made before format 2, or no land).
+    /// The land the overlay folder `dir` on disk holds ([`Self::read_in`]).
     ///
     /// # Errors
-    /// A file that is there but does not read.
+    /// As [`Self::read_in`].
     pub fn read(dir: &Path) -> Result<Option<Self>, String> {
-        let path = dir.join(BUILT);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
+        Self::read_in(&DiskFolder::new(dir))
+    }
+
+    /// The land the overlay folder `folder` holds, as its portal overlay's [`LAND_RECORD`] says,
+    /// else its [`BUILT`]; `None` for a folder with neither (a land made before format 2, or no
+    /// land).
+    ///
+    /// # Errors
+    /// A record or file that is there but does not read.
+    pub fn read_in(folder: &dyn DatFolder) -> Result<Option<Self>, String> {
+        if let Some(bytes) = portal_record(folder, LAND_RECORD)? {
+            return Self::from_record(&bytes)
+                .map(Some)
+                .map_err(|e| format!("{}: the land record: {e}", portal_path(folder).display()));
+        }
+        let Some(text) = folder_text(folder, BUILT)? else {
+            return Ok(None);
         };
         Self::parse(&text)
             .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display()))
+            .map_err(|e| format!("{}: {e}", folder.path().join(BUILT).display()))
+    }
+
+    /// The land as its [`LAND_RECORD`] holds it (`docs/formats/52-converted-land.md`): every
+    /// number a little-endian `u32`, every text a `u32` byte count and UTF-8.
+    #[must_use]
+    pub fn record(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for v in [LAND_MAGIC, RECORD_VERSION, self.format, self.revision] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        put_text(&mut out, &self.recipe);
+        for v in [self.recipe_generation, self.land] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        put_text(&mut out, &self.world);
+        put_text(&mut out, &self.content);
+        out
+    }
+
+    /// The land a [`LAND_RECORD`]'s bytes say.
+    ///
+    /// # Errors
+    /// Bytes that are not a land record of [`RECORD_VERSION`], or that end early or run over.
+    pub fn from_record(bytes: &[u8]) -> Result<Self, String> {
+        let mut r = Reader(bytes);
+        if r.u32()? != LAND_MAGIC {
+            return Err("not a land record".into());
+        }
+        let version = r.u32()?;
+        if version != RECORD_VERSION {
+            return Err(format!("a land record of version {version}"));
+        }
+        let land = Self {
+            format: r.u32()?,
+            revision: r.u32()?,
+            recipe: r.text()?,
+            recipe_generation: r.u32()?,
+            land: r.u32()?,
+            world: r.text()?,
+            content: r.text()?,
+        };
+        r.end()?;
+        Ok(land)
     }
 
     /// The land a [`BUILT`] file's text says.
@@ -513,6 +593,148 @@ impl BuiltLand {
              their files changed): build it again"
                 .to_owned()
         })
+    }
+}
+
+/// A world's places document as its [`PLACES_RECORD`] holds it: the document whole, a `u32` byte
+/// count and UTF-8, after the record's magic and version.
+#[must_use]
+pub fn places_record(document: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in [PLACES_MAGIC, RECORD_VERSION] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    put_text(&mut out, document);
+    out
+}
+
+/// The places document a [`PLACES_RECORD`]'s bytes hold.
+///
+/// # Errors
+/// Bytes that are not a places record of [`RECORD_VERSION`], or that end early or run over.
+pub fn places_of_record(bytes: &[u8]) -> Result<String, String> {
+    let mut r = Reader(bytes);
+    if r.u32()? != PLACES_MAGIC {
+        return Err("not a places record".into());
+    }
+    let version = r.u32()?;
+    if version != RECORD_VERSION {
+        return Err(format!("a places record of version {version}"));
+    }
+    let document = r.text()?;
+    r.end()?;
+    Ok(document)
+}
+
+/// The places document of the overlay folder `dir` on disk ([`places_in`]).
+///
+/// # Errors
+/// As [`places_in`].
+pub fn places(dir: &Path) -> Result<Option<String>, String> {
+    places_in(&DiskFolder::new(dir))
+}
+
+/// The places document the overlay folder `folder` names its world's towns and landmarks in: its
+/// portal overlay's [`PLACES_RECORD`], else its [`PLACES_FILE`]; `None` for a folder with neither.
+///
+/// # Errors
+/// A record or file that is there but does not read as text.
+pub fn places_in(folder: &dyn DatFolder) -> Result<Option<String>, String> {
+    if let Some(bytes) = portal_record(folder, PLACES_RECORD)? {
+        return places_of_record(&bytes)
+            .map(Some)
+            .map_err(|e| format!("{}: the places record: {e}", portal_path(folder).display()));
+    }
+    folder_text(folder, PLACES_FILE)
+}
+
+/// Where `folder`'s portal overlay is, for messages.
+fn portal_path(folder: &dyn DatFolder) -> PathBuf {
+    folder
+        .path()
+        .join(dereth_dat::overlay::container_name(ModernDat::Portal))
+}
+
+/// Record `id` of `folder`'s portal overlay; `None` for a folder without one, or an overlay
+/// without the record.
+fn portal_record(folder: &dyn DatFolder, id: u32) -> Result<Option<Vec<u8>>, String> {
+    let name = dereth_dat::overlay::container_name(ModernDat::Portal);
+    let storage = match folder.open(name) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", portal_path(folder).display())),
+    };
+    let file = DatFile::from_storage(portal_path(folder), storage)
+        .map_err(|e| format!("{}: {e}", portal_path(folder).display()))?;
+    match file.read(DataId(id)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(DatError::NotFound(_)) => Ok(None),
+        Err(e) => Err(format!(
+            "{}: {id:#010X}: {e}",
+            portal_path(folder).display()
+        )),
+    }
+}
+
+/// The file `name` of `folder`, as text; `None` when there is none.
+fn folder_text(folder: &dyn DatFolder, name: &str) -> Result<Option<String>, String> {
+    let path = folder.path().join(name);
+    let file = match folder.open(name) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    // The storage fills whole buffers only: past the last whole one, a byte at a time.
+    while file.read_exact_at(bytes.len() as u64, &mut chunk).is_ok() {
+        bytes.extend_from_slice(&chunk);
+    }
+    let mut byte = [0u8; 1];
+    while file.read_exact_at(bytes.len() as u64, &mut byte).is_ok() {
+        bytes.push(byte[0]);
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| format!("{}: not UTF-8 text", path.display()))
+}
+
+/// A text as the records hold it: a `u32` byte count and UTF-8.
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    let len = u32::try_from(text.len()).expect("a text the records hold is under 4 GiB");
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// The records' fields, read in order.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Result<&[u8], String> {
+        if self.0.len() < n {
+            return Err("the record ends early".into());
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn text(&mut self) -> Result<String, String> {
+        let n = usize::try_from(self.u32()?).map_err(|e| e.to_string())?;
+        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "a text that is not UTF-8".into())
+    }
+
+    fn end(&self) -> Result<(), String> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{} bytes past the record's end", self.0.len()))
+        }
     }
 }
 
@@ -732,5 +954,95 @@ mod tests {
             ..built
         };
         assert!(other.mismatch(&w).unwrap().contains("recipe"));
+    }
+
+    /// A portal overlay in `dir` holding `records`, as a converter leaves one.
+    fn portal_overlay(dir: &Path, records: &[(u32, Vec<u8>)]) {
+        let mut w = dereth_dat::DatWriter::create(
+            &dir.join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+            0x400,
+            1,
+            0,
+            0x400 + 0x400 * 64,
+        )
+        .unwrap();
+        for (id, bytes) in records {
+            w.save(DataId(*id), bytes, 1, 2, 0).unwrap();
+        }
+    }
+
+    fn a_land() -> BuiltLand {
+        BuiltLand {
+            format: 1,
+            revision: 1,
+            recipe: "ab12".into(),
+            recipe_generation: 1,
+            land: 1001,
+            world: "a-world land 1001".into(),
+            content: "cd34".into(),
+        }
+    }
+
+    const PLACES: &str = "dereth-places-store\t1\nworld\ta-world\n\
+        place\ttown\tpublished\t-\tKehan\t0x12340001 1.000 2.000 3.000\t0\t0\t-\t-\n";
+
+    #[test]
+    fn a_lands_record_holds_what_its_file_held_and_reads_back_as_written() {
+        let land = a_land();
+        let bytes = land.record();
+        assert_eq!(&bytes[..8], b"LAND\x01\0\0\0", "its magic and version");
+        assert_eq!(BuiltLand::from_record(&bytes), Ok(land.clone()));
+        assert_eq!(BuiltLand::parse(&land.text()), Ok(land));
+        // Cut short, run over, another record's or a later version's: refused.
+        assert!(BuiltLand::from_record(&bytes[..bytes.len() - 1]).is_err());
+        assert!(BuiltLand::from_record(&[bytes.as_slice(), &[0]].concat()).is_err());
+        assert!(BuiltLand::from_record(&places_record(PLACES)).is_err());
+        let mut later = bytes;
+        later[4] = 2;
+        assert!(BuiltLand::from_record(&later)
+            .unwrap_err()
+            .contains("version 2"));
+        let record = places_record(PLACES);
+        assert_eq!(&record[..8], b"PLCS\x01\0\0\0");
+        assert_eq!(places_of_record(&record).as_deref(), Ok(PLACES));
+        assert!(places_of_record(&a_land().record()).is_err());
+    }
+
+    #[test]
+    fn a_land_and_its_places_read_the_same_from_its_records_as_from_the_files_of_an_older_land() {
+        let land = a_land();
+        // A land built now: both in its portal overlay, nothing beside it.
+        let now = tempdir::Dir::new();
+        portal_overlay(
+            &now.0,
+            &[
+                (LAND_RECORD, land.record()),
+                (PLACES_RECORD, places_record(PLACES)),
+            ],
+        );
+        // A land built before the records: its portal overlay without them, the two files beside.
+        let before = tempdir::Dir::new();
+        portal_overlay(&before.0, &[(0x0600_0001, vec![1, 2, 3])]);
+        std::fs::write(before.0.join(BUILT), land.text()).unwrap();
+        std::fs::write(before.0.join(PLACES_FILE), PLACES).unwrap();
+        for dir in [&now.0, &before.0] {
+            assert_eq!(BuiltLand::read(dir), Ok(Some(land.clone())), "{dir:?}");
+            assert_eq!(places(dir), Ok(Some(PLACES.to_owned())), "{dir:?}");
+        }
+        // The records stand over stale files, and a folder with neither names nothing.
+        std::fs::write(now.0.join(BUILT), a_land().text().replace("1001", "1002")).unwrap();
+        std::fs::write(now.0.join(PLACES_FILE), "dereth-places-store\t1\n").unwrap();
+        assert_eq!(BuiltLand::read(&now.0), Ok(Some(land)));
+        assert_eq!(places(&now.0), Ok(Some(PLACES.to_owned())));
+        let none = tempdir::Dir::new();
+        assert_eq!(BuiltLand::read(&none.0), Ok(None));
+        assert_eq!(places(&none.0), Ok(None));
+        // A record that is there but broken is said, not passed over for a file.
+        let broken = tempdir::Dir::new();
+        portal_overlay(&broken.0, &[(LAND_RECORD, b"LAND".to_vec())]);
+        std::fs::write(broken.0.join(BUILT), a_land().text()).unwrap();
+        assert!(BuiltLand::read(&broken.0)
+            .unwrap_err()
+            .contains("the land record"));
     }
 }

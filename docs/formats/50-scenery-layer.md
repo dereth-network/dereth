@@ -34,6 +34,9 @@ The records lie in the portal file's material-instance range, past its one place
 
 A missing tile record is a tile of no kinds and no water.
 
+The ids below the first tile, `0x18000001` to `0x18000FFF`, are not the layer's: a converted land
+keeps its own records there ([52-converted-land.md](52-converted-land.md), section 4a).
+
 ## 3. The head
 
 Every number is little-endian; `f32` is IEEE single precision, `bool` a byte of 0 or 1, and a

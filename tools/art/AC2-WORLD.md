@@ -48,9 +48,8 @@ It writes the overlay folder `ac2-world/overlay`:
 
 | File | What |
 |---|---|
-| `overlay_cell.dat`, `overlay_portal.dat` | The world's records over the two game files. |
+| `overlay_cell.dat`, `overlay_portal.dat` | The world's records over the two game files. The portal overlay also holds AC2's towns and landmarks, which the map shows, and for a world of format 2 what land it is (below). |
 | `world.toml` | The world's own rules: its dungeons are told apart by cell, and it places its own things. |
-| `places.tsv` | AC2's towns and landmarks, which the map shows. |
 | `creatures.tsv` | AC2's creatures, each family the creature tables name and every look of it, made into the portal overlay at ids of their own (`0xB000` and on, a block of `0x100` a family): the setup, motion table, combat table and texture swaps a world's weenie names for each look. |
 | `environments.tsv` | Each AC2 cell mesh a building's rooms or a dungeon is drawn with, the environment made of it, and the surfaces its cells name. |
 
@@ -61,7 +60,7 @@ the same bytes on every build from the same files.
 
 The repository's `converter_args` choose these options:
 
-- `--names off` leaves out `places.tsv`.
+- `--names off` leaves out the towns and landmarks.
 - The land grows by AC2's own scenery as its scenery layer (`docs/formats/50-scenery-layer.md`):
   AC2's scenes on AC2's 10 m vertices, grown by the client and the server alike. `--scenery
   scenes` grows AC1 scenes made of samples of AC2's cover instead.
@@ -100,7 +99,7 @@ rows need (`[land] land_format`) and its recipe, the converter's arguments and t
 numbered in its recipe ledger (`[land] recipes`). The converter builds the land only in the format
 the world names, numbers it by its own revision and the recipe's generation (land `revision × 1000 +
 recipe`), names its overlay's world by that number (`<world key> land <n>`), and says what land it is
-in `overlay/land.toml`. Any host's build, and any player's, of the same recipe by a converter of the
+in a record of its portal overlay. Any host's build, and any player's, of the same recipe by a converter of the
 same revision is the same land, so a player who built it is sent only what the server serves over
 it. A new recipe is added to the ledger by its author's `--new-land` build.
 `newdereth-world --version` says the converter's land format and revision.
@@ -122,7 +121,7 @@ patching = true
 
 The server reads the world as your AC1 files with the overlay over them, reads the world's rules
 from `world.toml` (it places no world-database content on this world's land, only what the world
-places itself), and publishes `places.tsv` to the map. Players' clients take the overlay from the
+places itself), and publishes the world's towns and landmarks to the map. Players' clients take the overlay from the
 server the first time they join: about 125 MB, a minute or so on a local network. Open the server's
 TCP port as well as its UDP ports so the stream can use it (SETUP.md, section 3.5).
 

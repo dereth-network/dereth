@@ -328,7 +328,7 @@ pub struct Config {
     /// [`Self::port`] as ever. `None`: the address it connects to.
     pub overlay_address: Option<(String, u32)>,
     /// `--local-land <dir>`, any number of times: a land this computer built itself (a converter's
-    /// overlay folder, saying what land it is in its `land.toml`). A server whose world is that
+    /// overlay folder, whose portal overlay says what land it is). A server whose world is that
     /// land (`<key> land <n>`) is joined over it, its folder for the world started from it, so the
     /// server sends only what it serves over the land.
     pub local_lands: Vec<PathBuf>,

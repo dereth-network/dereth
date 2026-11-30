@@ -21,7 +21,7 @@
 //! `--dats`, closure and rooms aren't checked.
 //!
 //! `--land` names the land a world of source format 2 is served on (the converter's overlay
-//! folder, which says what land it is in its `land.toml`): the check fails unless it is a land of
+//! folder, whose portal overlay says what land it is): the check fails unless it is a land of
 //! the format the world names, made from the world's recipe, whatever converter made it.
 //!
 //! `check` folds every layer and lists, layer by layer, what the fold found (conflicts, stale
@@ -308,7 +308,7 @@ fn run_check(args: &[String]) -> Result<bool, String> {
             .filter(dereth_pack::land::WorldLand::by_format)
             .ok_or("--land is for a world of source format 2, which names its land by format")?;
         let built = dereth_pack::land::BuiltLand::read(dir)?
-            .ok_or_else(|| format!("{} says no land it is (no land.toml)", dir.display()))?;
+            .ok_or_else(|| format!("{} says no land it is (no land record)", dir.display()))?;
         if let Some(why) = built.mismatch(&asked) {
             println!(
                 "land: error: {} can't serve this world: {why}",

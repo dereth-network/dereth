@@ -911,8 +911,8 @@ path = "ac2-world/overlay"
 patching = true
 ```
 
-The server reads the world's own rules from the folder's `world.toml` and its places from
-`places.tsv`, and streams the overlay to each Dereth client the first time it joins. Open the TCP
+The server reads the world's own rules from the folder's `world.toml` and its places from the
+portal overlay, and streams the overlay to each Dereth client the first time it joins. Open the TCP
 port for that stream ([3.5](#35-firewall)). The overlay holds the game's files' content, so never
 share or publish it.
 

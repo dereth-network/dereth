@@ -173,16 +173,17 @@ pub fn world_weenies(
     }
 }
 
-/// The file in a world's overlay folder naming its own towns and landmarks: a places document,
-/// whose places the world publishes in place of the world database's
-/// ([`crate::portal_table::with_own_places`]).
+/// The file in a world's overlay folder naming its own towns and landmarks when its portal overlay
+/// holds no places record: a places document, whose places the world publishes in place of the
+/// world database's ([`crate::portal_table::with_own_places`]).
 pub const WORLD_PLACES_FILE: &str = empyrean_world::managers::dat_overlay::WORLD_PLACES_FILE;
 
-/// The world's own places document, from [`WORLD_PLACES_FILE`] in its overlay folder; `None` for
-/// a world with no overlay, or none of the file.
+/// The world's own places document, from its overlay folder: its portal overlay's places record,
+/// else [`WORLD_PLACES_FILE`] (`dereth_pack::land::places`); `None` for a world with no overlay, or
+/// a folder with neither.
 ///
 /// # Errors
-/// When the file is there and cannot be read as text.
+/// When the record or file is there and cannot be read as text.
 pub fn world_places(
     config: &MasterConfiguration,
     base: &PathBase,
@@ -191,10 +192,5 @@ pub fn world_places(
     if overlay.is_empty() {
         return Ok(None);
     }
-    let file = base.resolve(overlay).join(WORLD_PLACES_FILE);
-    match std::fs::read_to_string(&file) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", file.display())),
-    }
+    dereth_pack::land::places(&base.resolve(overlay))
 }

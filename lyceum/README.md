@@ -279,8 +279,8 @@ starts_at = "2026-12-01T00:00:00Z"  # a New Dereth world's: its calendar's first
 `--era infiltration` an Infiltration one, and `--spacing 12` or `8` one on a finer land.
 `--on <overlay>` starts an empty world on the world another tool made (the AC2-in-AC1 world's
 overlay folder, for one): it is the world's import, its land and grid are the world's, and a build
-carries its rules, place names and placements (`world.toml`, `places.tsv`, `placements.tsv`) into
-the world's own overlay. `--era newdereth --on <New Dereth's land>` makes a New Dereth world: it
+carries its rules, place names and placements (`world.toml`, the land's places record or an older
+land's `places.tsv`, `placements.tsv`) into the world's own overlay. `--era newdereth --on <New Dereth's land>` makes a New Dereth world: it
 plays New Dereth's rules over the end of retail's files and world database, and its calendar starts
 on the first of the month it was made in (`[calendar]`), which Live and an export for Empyrean give
 the server.

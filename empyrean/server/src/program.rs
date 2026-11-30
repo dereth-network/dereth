@@ -1497,8 +1497,7 @@ fn start_status_endpoint(
         });
         if own.is_some() {
             log::info!(
-                "The world's own places ({}) are published in place of the world database's",
-                dat_directory::WORLD_PLACES_FILE
+                "The world's own places, from its overlay, are published in place of the world database's"
             );
         } else if era.names_own_places {
             log::info!(

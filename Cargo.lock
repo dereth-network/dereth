@@ -2184,6 +2184,7 @@ name = "dereth-pack"
 version = "0.0.0"
 dependencies = [
  "dereth-dat",
+ "dereth-primitives",
  "serde",
  "serde_json",
  "toml",
@@ -3089,6 +3090,7 @@ dependencies = [
  "dereth-network-hub",
  "dereth-network-link",
  "dereth-network-protocol",
+ "dereth-pack",
  "dereth-primitives",
  "dereth-server-updater",
  "dereth-server-websocket",
@@ -4197,6 +4199,7 @@ dependencies = [
  "dereth-dat",
  "dereth-desktop",
  "dereth-input",
+ "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
  "dereth-progression",

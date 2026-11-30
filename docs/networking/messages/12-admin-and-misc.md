@@ -181,9 +181,10 @@ about the player's own combine is shown as retail shows it.
 ### 5.4 The world's own places (this client and Empyrean only)
 
 A world may name its own towns and landmarks, which its maps show in place of the game's map
-notes: a places document in its overlay folder (`places.tsv`, the form a server publishes its places
-in). A client the server patches gets the world's data files but not that document, so the server
-sends it:
+notes: a places document its overlay holds (the form a server publishes its places in), as a record
+of its portal overlay ([52-converted-land.md](../../formats/52-converted-land.md), section 4a) or, in
+a folder made before that record, as `places.tsv` beside its containers. A client the server patches
+gets the record with the world's data files, but not the file, so the server sends the document:
 
 - **The capability.** Bit 5 of the `0xF7E6` flag word says the client names its maps by a world's
   own places document; the client sets it whenever it keeps the world's records in an overlay.

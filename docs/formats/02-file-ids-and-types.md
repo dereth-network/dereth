@@ -188,7 +188,9 @@ rebuild can omit them entirely.
 
 Dereth keeps its own skinned-body record in the empty `RenderMesh` range, a world's overlay
 adding it for a setup at `0x19000000` over the setup's low sixteen bits. It is not a retail
-format; `dereth_assets::skinned` lays it out.
+format; `dereth_assets::skinned` lays it out. Its scenery layer and a converted land's own records
+lie in the `MaterialInstance` range past its placeholder
+([50-scenery-layer.md](50-scenery-layer.md), [52-converted-land.md](52-converted-land.md)).
 
 ## 8. Where reimplementations differ
 

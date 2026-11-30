@@ -97,6 +97,9 @@ dereth-launch = { path = "crates/launch", features = ["testing"] }
 dereth-datfetch = { path = "../core/datfetch", features = ["testing"] }
 # The SHA-256 a test's stand-in for an art pack's download answers, as the shelf computes it.
 dereth-plugin-package = { path = "../core/plugin-package" }
+# A stand-in converter's portal overlay, holding the land's own records.
+dereth-dat = { path = "../core/dat" }
+dereth-primitives = { path = "../core/primitives" }
 
 
 [profile.test-release]

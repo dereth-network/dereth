@@ -318,6 +318,17 @@ pub fn publish(
         s.base(),
         &crate::repo_world::world_starts(&repo),
     );
+    // What land it is served over, in the served portal overlay as in the land's own: a land
+    // built before its land record said it in a file beside its containers, which is not served.
+    if let Some(l) = &land {
+        records.entry(ModernDat::Portal).or_default().insert(
+            dereth_pack::land::LAND_RECORD,
+            crate::compile::Staged {
+                bytes: l.record().into(),
+                version: 1,
+            },
+        );
+    }
     let n = match &land {
         Some(l) => Numbered::served(&served_ledger(out, &l.world), &records, &c.tombstones)?,
         None => Numbered::of(world_toml, &records, &c.tombstones)?,
@@ -364,10 +375,6 @@ pub fn publish(
         },
         Some(&follow),
     )?;
-    if let Some(l) = &land {
-        let p = overlay.join(dereth_pack::land::BUILT);
-        std::fs::write(&p, l.text()).map_err(|e| Error::io(&p, e))?;
-    }
     crate::compile::carry_world_files(s.world(), &overlay)?;
 
     // The world pack, by the server's own tool.

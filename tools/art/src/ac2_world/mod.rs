@@ -25,7 +25,10 @@
 //!   ([`sky`]); and AC1's character-creation table (`0x0E000002`) with the world's one starting
 //!   area, on dry land by Cragstone and named for the nearest of AC2's towns ([`start`]), or
 //!   near the point a world's own `start.toml` gives (`--start FILE`, a world repository's
-//!   `land/start.toml`);
+//!   `land/start.toml`); unless `--names off`, the places record (`0x18000002`): AC2's towns and
+//!   landmarks where AC2's map names them, which Dereth's map shows in place of AC1's notes
+//!   ([`names`]); and for a world of source format 2, the land record (`0x18000001`): what land
+//!   it is (`dereth_pack::land`);
 //! - with `--vista FILE` (a world repository's `land/vista.toml`), `vista.toml`: the views Dereth
 //!   picks from behind character select, where each camera stands and which way it looks, checked
 //!   to read as Dereth reads them;
@@ -39,10 +42,9 @@
 //! - `world.toml`: the world's own rules for Empyrean (`dungeons_by_cells`, since AC2's dungeons
 //!   lie under its land; `own_placements`, since the world is built from AC2's content, not a
 //!   world database's);
-//! - unless `--names off`, `places.tsv`: AC2's towns and landmarks where AC2's map names them,
-//!   which Dereth's map shows in place of AC1's notes ([`names`]); and `dungeon-names.tsv`: each
-//!   AC2 dungeon, the AC1 block it went under and its name where the portals that lead in give
-//!   one, from the install's own strings ([`dungeon_names`]);
+//! - unless `--names off`, `dungeon-names.tsv`: each AC2 dungeon, the AC1 block it went under
+//!   and its name where the portals that lead in give one, from the install's own strings
+//!   ([`dungeon_names`]);
 //! - every AC2 dungeon written under an AC1 block, those `--vaults LIST` names where it puts
 //!   them and the rest under free blocks beyond AC2's landmass ([`vaults`]), and with
 //!   `--placements LIST`, `placements.tsv`: the things the world places itself (a
@@ -281,7 +283,8 @@ pub struct Args {
     pub table: String,
     /// The most levels of detail a static's models are given (one unless asked).
     pub levels: usize,
-    /// Whether the overlay folder names AC2's towns and landmarks (`places.tsv`); on unless asked.
+    /// Whether the portal overlay names AC2's towns and landmarks (its places record); on unless
+    /// asked.
     pub names: bool,
     /// AC2 dungeons written under AC1 blocks (`--vaults`, [`vaults`]).
     pub vaults: Option<PathBuf>,
@@ -2264,8 +2267,27 @@ pub fn build(args: &Args) -> Result<u32, String> {
     );
     eprintln!("{start_line}");
 
+    // AC2's towns and landmarks, which Dereth's map names in place of AC1's notes: a record of the
+    // portal overlay.
+    let (places_record, named) = if args.names {
+        eprintln!("naming AC2's places");
+        let (doc, towns, landmarks) = names::document(
+            &labels,
+            dereth_dat::overlay::plain_world(world_key),
+            |x, y| w.height_at(x, y, true),
+        );
+        let line = format!(
+            "places: {towns} towns and {landmarks} landmarks of AC2's {} map labels",
+            labels.len()
+        );
+        (Some(dereth_pack::land::places_record(&doc)), line)
+    } else {
+        (None, "places: none (--names off)".to_owned())
+    };
+
     // The overlay's iteration, from everything it holds (the map picture is drawn from the land,
-    // which is in it), so a changed overlay is a new iteration to a client holding an older one.
+    // which is in it, and the land record names this content), so a changed overlay is a new
+    // iteration to a client holding an older one.
     let content = crate::ac2_world::iteration::digest(
         records
             .iter()
@@ -2286,7 +2308,12 @@ pub fn build(args: &Args) -> Result<u32, String> {
                 )
                 .as_slice(),
             )))
-            .chain(art_records.0.iter().map(|(id, b)| (id.raw(), b.as_slice()))),
+            .chain(art_records.0.iter().map(|(id, b)| (id.raw(), b.as_slice())))
+            .chain(
+                places_record
+                    .iter()
+                    .map(|b| (dereth_pack::land::PLACES_RECORD, b.as_slice())),
+            ),
     );
     let ledger_path = &args.ledger;
     // A first build has no ledger yet: its content is the first generation. A world of format 2
@@ -2378,6 +2405,41 @@ pub fn build(args: &Args) -> Result<u32, String> {
         pw.put(*id, bytes, version, portal_iteration, 0)
             .map_err(|e| format!("{id:?}: {e:?}"))?;
     }
+    // The land's own records: its places, and for a land of a world of format 2, what land it is.
+    // A folder an older converter wrote keeps neither file beside them.
+    let built = match (&numbered, &args.land) {
+        (Some(n), Some(l)) => Some(dereth_pack::land::BuiltLand {
+            format: LAND_FORMAT,
+            revision: LAND_REVISION,
+            recipe: crate::ac2_world::iteration::hex(&l.recipe),
+            recipe_generation: n.recipe_generation,
+            land: n.land,
+            world: n.world.clone(),
+            content: hex.clone(),
+        }),
+        _ => None,
+    };
+    for (id, record) in [
+        (dereth_pack::land::PLACES_RECORD, places_record.clone()),
+        (
+            dereth_pack::land::LAND_RECORD,
+            built.as_ref().map(dereth_pack::land::BuiltLand::record),
+        ),
+    ] {
+        if let Some(bytes) = record {
+            pw.put(DataId(id), &bytes, 1, portal_iteration, 0)
+                .map_err(|e| format!("{id:#010X}: {e:?}"))?;
+        } else {
+            pw.forget(DataId(id))
+                .map_err(|e| format!("{id:#010X}: {e:?}"))?;
+        }
+    }
+    for name in [dereth_pack::land::BUILT, dereth_pack::land::PLACES_FILE] {
+        let p = args.out.join(name);
+        if p.exists() {
+            std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
     for i in &portal_iterations {
         pw.add_iteration(*i, 0).map_err(|e| format!("{e:?}"))?;
     }
@@ -2431,26 +2493,6 @@ pub fn build(args: &Args) -> Result<u32, String> {
     } else if placed.exists() {
         std::fs::remove_file(&placed).map_err(|e| format!("{}: {e}", placed.display()))?;
     }
-    // AC2's towns and landmarks, which Dereth's map names in place of AC1's notes.
-    let places = args.out.join(PLACES);
-    let named = if args.names {
-        eprintln!("naming AC2's places");
-        let (doc, towns, landmarks) = names::document(
-            &labels,
-            dereth_dat::overlay::plain_world(world_key),
-            |x, y| w.height_at(x, y, true),
-        );
-        std::fs::write(&places, doc).map_err(|e| format!("{}: {e}", places.display()))?;
-        format!(
-            "{PLACES}: {towns} towns and {landmarks} landmarks of AC2's {} map labels",
-            labels.len()
-        )
-    } else {
-        if places.exists() {
-            std::fs::remove_file(&places).map_err(|e| format!("{}: {e}", places.display()))?;
-        }
-        format!("{PLACES}: none (--names off)")
-    };
     // AC2's dungeons by the names of the portals that lead in, from the player's own strings.
     let dungeon_names_path = args.out.join(dungeon_names::FILE);
     let dungeons_named = if args.names {
@@ -2489,6 +2531,14 @@ pub fn build(args: &Args) -> Result<u32, String> {
     // Read it all back through the overlay over AC1's own files.
     eprintln!("verifying");
     step("verifying");
+    // The land's own records read back as every reader reads them.
+    if dereth_pack::land::BuiltLand::read(&args.out)? != built {
+        return Err("the land record reads back otherwise".into());
+    }
+    let places_back = dereth_pack::land::places(&args.out)?;
+    if places_back.map(|d| dereth_pack::land::places_record(&d)) != places_record {
+        return Err("the places record reads back otherwise".into());
+    }
     let od = OverlayDir::new(&args.out).map_err(|e| format!("{e:?}"))?;
     let cl = od
         .layer_over(ModernDat::Cell, &cell, Some(world_key))
@@ -3078,7 +3128,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
             p.display()
         );
     }
-    let _ = writeln!(readme, "overlay/places.tsv: AC2's towns and landmarks where AC2's map names them, which Dereth's map shows in place of AC1's notes (on by default; --names off leaves it out).");
+    let _ = writeln!(readme, "The portal overlay's places record (0x18000002): AC2's towns and landmarks where AC2's map names them, which Dereth's map shows in place of AC1's notes (on by default; --names off leaves it out). For a world's land, its land record (0x18000001) says what land it is.");
     let _ = writeln!(readme, "overlay/dungeon-names.tsv: each AC2 dungeon, the AC1 block it lies under and its name, the name of the portals that lead in from the AC2 install's own strings (on by default; --names off leaves it out).");
     let _ = writeln!(readme, "overlay/environments.tsv: each AC2 cell mesh, whether a building's rooms or the dungeons are drawn with it, the environment made of it and the surfaces its cells name.");
     let _ = writeln!(readme, "overlay/creatures.tsv: AC2's creatures, every look of each family, and the setup, motion table, combat table, texture swaps and creature type a world's weenie names for each.");
@@ -3130,20 +3180,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             std::fs::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
         }
     }
-    // A land of a world of format 2 says what land it is beside its containers, and a new
-    // recipe goes into the world's ledger now that its land is built.
+    // A new recipe of a world of format 2 goes into the world's ledger now that its land is
+    // built.
     if let (Some(n), Some(l)) = (&numbered, &args.land) {
-        let built = dereth_pack::land::BuiltLand {
-            format: LAND_FORMAT,
-            revision: LAND_REVISION,
-            recipe: crate::ac2_world::iteration::hex(&l.recipe),
-            recipe_generation: n.recipe_generation,
-            land: n.land,
-            world: n.world.clone(),
-            content: hex.clone(),
-        };
-        let p = args.out.join(dereth_pack::land::BUILT);
-        std::fs::write(&p, built.text()).map_err(|e| format!("{}: {e}", p.display()))?;
         if n.new_recipe {
             record_recipe(l)?;
             eprintln!(
@@ -3305,8 +3344,6 @@ fn par_rows<T: Send, F: Fn(usize) -> T + Sync>(n: usize, f: F) -> Vec<T> {
 
 /// The file of the world's own rules in its overlay folder, as Empyrean reads it.
 const WORLD_RULES: &str = "world.toml";
-/// The file in the overlay folder that names the world's towns and landmarks, as Dereth reads it.
-const PLACES: &str = "places.tsv";
 /// The file in the overlay folder that names the views behind character select, as Dereth reads it.
 const VISTA: &str = dereth_client_runtime::vista::FILE;
 
@@ -3844,11 +3881,11 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// The converter's revision and the content it makes of the test sets, pinned: a change to
     /// what the converter makes from the same installs is a new land, so it raises
     /// [`LAND_REVISION`] and pins the content anew here. The same content on every machine is what
-    /// lets a land's number name it: pinned on macOS (aarch64), and the same pin holds on
-    /// Windows (x86_64).
+    /// lets a land's number name it: pinned on Windows (x86_64), and the same pin must hold on
+    /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         1,
-        "67088ca3fa4f956361cb9556c1d3363e51b28bd997bb308d1588d2088835f6f7",
+        "d02ce8ffd677a4415cfcbc4dc9d7556451a63923494dde0c6be975da5df4bffd",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

@@ -4,8 +4,9 @@
 //! world map draws them and the frame hook's plugins read them, one set. Portals, lifestones,
 //! vendors and the rest the server places are not in the data: the client learns them per world.
 //!
-//! A world may name its own towns and landmarks ([`Naming`]): a places document in its overlay
-//! folder ([`WORLD_PLACES_FILE`]), in the form a server publishes its places in, whose `town` and
+//! A world may name its own towns and landmarks ([`Naming`]): a places document its overlay holds
+//! (`dereth_pack::land::places_in`: its portal overlay's places record, or for an older folder its
+//! [`WORLD_PLACES_FILE`]), in the form a server publishes its places in, whose `town` and
 //! `landmark` lines name them in place of the game's map's notes. Online, the places the world's
 //! server publishes name them instead, when it says they are the world's own
 //! ([`published_own_places`]), and so does the folder's document when the server that patched the
@@ -145,9 +146,10 @@ fn within(b: &Building, (ns, ew): (f64, f64), reach: f64) -> bool {
     (b.ns - ns).powi(2) + (b.ew - ew).powi(2) <= reach * reach
 }
 
-/// The file in a world's overlay folder that names its own towns and landmarks: a places
-/// document (`dereth-places-store`), of which the `town` and `landmark` lines are read.
-pub const WORLD_PLACES_FILE: &str = "places.tsv";
+/// The file in a world's overlay folder that names its own towns and landmarks when its portal
+/// overlay holds no places record: a places document (`dereth-places-store`), of which the `town`
+/// and `landmark` lines are read.
+pub const WORLD_PLACES_FILE: &str = dereth_pack::land::PLACES_FILE;
 
 /// What names a world's towns and landmarks.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,23 +171,25 @@ impl Naming {
         }
     }
 
-    /// The naming of the world `store` holds, by its overlay folder's places document
-    /// ([`WORLD_PLACES_FILE`]).
+    /// The naming of the world `store` holds, by its overlay's places document
+    /// (`dereth_pack::land::places_in`).
     #[must_use]
     pub fn read(store: &RetailDatStore) -> Self {
         Self::of(world_document(store).as_deref())
     }
 }
 
-/// The places document in the overlay folder of the world `store` holds, `None` without one.
+/// The places document of the overlay of the world `store` holds, `None` without one.
 fn world_document(store: &RetailDatStore) -> Option<String> {
-    store
-        .overlay_dir()
-        .and_then(|dir| read_whole(&*dir.folder().open(WORLD_PLACES_FILE).ok()?))
+    let dir = store.overlay_dir()?;
+    dereth_pack::land::places_in(&**dir.folder())
+        .map_err(|e| tracing::warn!("the world's own places: {e}"))
+        .ok()
+        .flatten()
 }
 
-/// The towns and landmarks the world `store` holds names itself (its overlay folder's places
-/// document, [`WORLD_PLACES_FILE`]); `None` when it names none of its own.
+/// The towns and landmarks the world `store` holds names itself (its overlay's places document,
+/// `dereth_pack::land::places_in`); `None` when it names none of its own.
 #[must_use]
 pub fn own_places_of(store: &RetailDatStore) -> Option<Vec<Place>> {
     world_document(store).as_deref().and_then(own_places)

@@ -118,7 +118,7 @@ recipe <the recipe's digest, hex>
 
 So the land a release names moves with the land format or the recipe (the converter's arguments and
 the files they name), never with what `[land.authored]` records of the land it was written on; and a
-host tells from a built land's `land.toml` (its format and recipe) whether it serves that land.
+host tells from a built land's land record (its format and recipe) whether it serves that land.
 `content_sha256` and `generation` are `[land.authored]`'s `content_sha256` and `land`.
 
 **The land's recipe file**, `land-recipe.json`, is a JSON object whose `files` maps each file's path

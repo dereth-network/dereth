@@ -962,12 +962,14 @@ version = "0.5.12"
 dependencies = [
  "auberean-friends",
  "ctrlc",
+ "dereth-dat",
  "dereth-datfetch",
  "dereth-launch",
  "dereth-pack",
  "dereth-places",
  "dereth-plugin-package",
  "dereth-plugin-template",
+ "dereth-primitives",
  "dereth-world-release",
  "flate2",
  "gilrs",
@@ -998,6 +1000,7 @@ name = "dereth-pack"
 version = "0.0.0"
 dependencies = [
  "dereth-dat",
+ "dereth-primitives",
  "serde",
  "serde_json",
  "toml 1.1.6+spec-1.1.0",

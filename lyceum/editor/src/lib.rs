@@ -17,8 +17,8 @@
 //! its panels (`egui`, docked with `egui_dock`, with `egui_extras`' tables), and for the model
 //! browser's pictures the files a model is read from (`dereth-dat`), its parts
 //! (`dereth-world-data`), the preview's light (`dereth-world-render`) and the cached pictures'
-//! format (`png`), and for its names the region record (`dereth-assets`) and the world map's
-//! places (`dereth-ui-screens`). **Used by** nothing: it is an application.
+//! format (`png`), and for its names the region record (`dereth-assets`), the world map's places
+//! (`dereth-ui-screens`) and a land's own places in its overlay (`dereth-pack`). **Used by** nothing: it is an application.
 //!
 //! **Must never** change what the client does: it is a separate application that builds on the
 //! client's crates, and the client brings up none of this.

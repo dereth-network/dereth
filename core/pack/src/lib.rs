@@ -2,9 +2,9 @@
 //! keeps their ids, format versions and upgrades, and the conflicts between packs, each game's
 //! words supplied by its builder.
 //!
-//! **Depends on** `dereth-dat` (its errors), `serde`, `toml` and `toml_edit`. **Used by** each
-//! world builder, which supplies its game's words for the format as a [`Dialect`]: Lyceum
-//! (`lyceum-foundry`) is one.
+//! **Depends on** `dereth-dat` (its errors and a land's portal overlay), `dereth-primitives` (the
+//! overlay's record ids), `serde`, `toml` and `toml_edit`. **Used by** each world builder, which
+//! supplies its game's words for the format as a [`Dialect`]: Lyceum (`lyceum-foundry`) is one.
 //!
 //! **Must never** know a game's records, operations or server content: what a symbol names, what
 //! a world is built on and what an override's items are called are the dialect's. And it reads
