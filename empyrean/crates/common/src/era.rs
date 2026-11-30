@@ -123,10 +123,11 @@ pub enum StartPositions {
     /// is the start position.
     Towns(&'static [TownStart]),
     /// The world's own starting areas, from its data: the points of interest named
-    /// [`WORLD_START_PREFIX`] and an area's name. The starter area the client chose starts at the
-    /// one of its name, any other at the first by name; a world with none starts at the
-    /// character-generation location. The start is a point's destination; recalls are enabled,
-    /// and the instantiation point is the start position.
+    /// [`WORLD_START_PREFIX`] and an area's name, `Start: Arwic`, each point a spot of the area
+    /// (`Start: Arwic #2` another of Arwic's). The starter area the client chose starts at a spot
+    /// of its name, chosen evenly, any other at the first area by name; a world with none starts
+    /// at the character-generation location. The start is a point's destination; recalls are
+    /// enabled, and the instantiation point is the start position.
     FromWorld,
 }
 

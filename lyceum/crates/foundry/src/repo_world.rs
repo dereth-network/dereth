@@ -289,9 +289,9 @@ pub fn launched_at(repo: &Repo) -> Result<Option<String>, String> {
 /// area's name (`Start: Arwic`), as the server finds them, case aside.
 pub const START_PREFIX: &str = "Start: ";
 
-/// One of a repository's own starting areas: the point of interest `Start: <area>`, and the
-/// destination of the weenie it names (its cell, its place in the cell's landblock and its turn,
-/// `w x y z`), when that weenie has one.
+/// A spot of one of a repository's own starting areas: the point of interest `Start: <area>` (or
+/// `Start: <area> #<n>`, another spot of it), and the destination of the weenie it names (its
+/// cell, its place in the cell's landblock and its turn, `w x y z`), when that weenie has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldStart {
     pub area: String,
@@ -300,16 +300,15 @@ pub struct WorldStart {
     pub turn: Option<[f64; 4]>,
 }
 
-/// The repository's own starting areas, by their points' names (case aside), each as the newest
-/// layer that sets it has it: where a world that starts its characters from its own points puts
-/// them ([`start_for`]).
+/// The spots of the repository's own starting areas, by their points' names (case aside), each as
+/// the newest layer that sets it has it: where a world that starts its characters from its own
+/// points puts them ([`start_for`]).
 #[must_use]
 pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
     let mut starts: std::collections::BTreeMap<String, (String, i64)> =
         std::collections::BTreeMap::new();
     type Place = (i64, Option<[f64; 3]>, Option<[f64; 4]>);
     let mut places: std::collections::BTreeMap<i64, Place> = std::collections::BTreeMap::new();
-    let prefix = START_PREFIX.to_lowercase();
     for pack in repo.layers.iter().flat_map(|l| &l.packs) {
         for text in pack.files.values() {
             // Only a point of interest or a weenie with a destination is read.
@@ -333,12 +332,8 @@ pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
                 ) else {
                     continue;
                 };
-                let lower = name.to_lowercase();
-                if let Some(area) = lower
-                    .starts_with(&prefix)
-                    .then(|| name[START_PREFIX.len()..].to_owned())
-                {
-                    starts.insert(lower, (area, class));
+                if let Some(area) = dereth_assets::tables::world_start_area(name) {
+                    starts.insert(name.to_lowercase(), (area.to_owned(), class));
                 }
             }
             for weenie in rows("weenie") {

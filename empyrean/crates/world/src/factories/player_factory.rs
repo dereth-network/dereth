@@ -25,7 +25,7 @@ use std::sync::Arc;
 use dereth_primitives::ContainerEra;
 
 use empyrean_common::dotnet::CsCast;
-use empyrean_common::era::{StartPositions, TownStart, WORLD_START_PREFIX};
+use empyrean_common::era::{StartPositions, TownStart};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_dat::file_types::palette_set::PaletteSetExt;
 use empyrean_dat::file_types::sex_cg::SexCgExt;
@@ -966,35 +966,58 @@ pub fn create(
 /// Olthoi lair, retail's table's five.
 const ACE_START_AREAS: [&str; 5] = ["Holtburg", "Shoushi", "Yaraq", "Sanamar", "OlthoiLair"];
 
-/// Not ACE (V570): the world's starting area for the starter area named `starter_area_name`: the
-/// point of interest named [`WORLD_START_PREFIX`] and that name, else the world's first such point
-/// by name; its weenie's destination. `None` when the world has no starting area with one.
+/// Not ACE (V570, V587): the world's starting area for the starter area named
+/// `starter_area_name`: its points of interest `Start: <name>` and `Start: <name> #<n>`
+/// ([`dereth_assets::tables::world_start_area`]), else the world's first such area by name; the
+/// destination of one of its points' weenies, chosen evenly when it has several. `None` when the
+/// world has no starting area with one.
 fn world_start(w: &World, starter_area_name: &str) -> Option<Position> {
     w.content.cache_all_points_of_interest();
-    let prefix = WORLD_START_PREFIX.to_lowercase();
-    let starts: Vec<_> = w
+    // By name, so an area's spots are in a fixed order.
+    let starts: Vec<(String, Position)> = w
         .content
         .get_points_of_interest_cache()
         .into_iter()
-        .filter_map(|(name, poi)| Some((name, poi?)))
-        .filter(|(name, _)| name.starts_with(&prefix))
+        .filter_map(|(_, poi)| {
+            let poi = poi?;
+            let area = dereth_assets::tables::world_start_area(&poi.name)?.to_lowercase();
+            let weenie = w.content.get_cached_weenie(poi.weenie_class_id)?;
+            let at = weenie.get_position(PositionType::Destination)?;
+            Some((area, Position::from_position(&at)))
+        })
         .collect();
-    let wanted = format!("{prefix}{}", starter_area_name.to_lowercase());
-    let chosen = starts
+    let wanted = starter_area_name.to_lowercase();
+    let area = starts
         .iter()
-        .find(|(name, _)| *name == wanted)
-        .or_else(|| starts.first())?;
-    let weenie = w.content.get_cached_weenie(chosen.1.weenie_class_id)?;
-    weenie
-        .get_position(PositionType::Destination)
-        .map(|p| Position::from_position(&p))
+        .find(|(a, _)| *a == wanted)
+        .or_else(|| starts.iter().min_by(|a, b| a.0.cmp(&b.0)))?
+        .0
+        .clone();
+    let spots: Vec<&Position> = starts
+        .iter()
+        .filter(|(a, _)| *a == area)
+        .map(|(_, p)| p)
+        .collect();
+    Some(*spots[spot_of(spots.len())])
 }
 
-/// The first location of the selected character-generation area.
+/// Not ACE (V587): which of an area's `n` spots a new character starts at, chosen evenly as
+/// retail's server spread new characters over a town's Training Academies. One spot draws no
+/// number.
+fn spot_of(n: usize) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let last = i32::try_from(n - 1).unwrap_or(i32::MAX);
+    usize::try_from(ThreadSafeRandom::next(0, last)).unwrap_or(0)
+}
+
+/// A location of the selected character-generation area: its first in ACE.
+// DIVERGE (V587): one of its locations chosen evenly, as retail's server did.
 fn char_gen_location(starter_area: &dereth_assets::tables::StarterArea) -> Position {
     let loc = starter_area
         .locations
-        .first()
+        .get(spot_of(starter_area.locations.len()))
         .unwrap_or_else(|| throw(&AceThrow::IndexOutOfRange(0)));
     Position::from_components(
         loc.cell.0,

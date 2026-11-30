@@ -709,6 +709,14 @@ fn land_table() -> dereth_assets::tables::CharGen {
 
 /// The starter areas the served overlay's creation table names.
 fn served_areas(out: &Path) -> Vec<String> {
+    served_spots(out)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The starter areas the served overlay's creation table names, each with its number of spots.
+fn served_spots(out: &Path) -> Vec<(String, usize)> {
     use dereth_assets::Decode as _;
     let file = dereth_dat::DatFile::open(
         &out.join("overlay")
@@ -718,13 +726,18 @@ fn served_areas(out: &Path) -> Vec<String> {
     let id = dereth_primitives::DataId(CREATION_TABLE);
     let table =
         dereth_assets::tables::CharGen::decode_payload(id, &file.read(id).unwrap()).unwrap();
-    table.starter_areas.into_iter().map(|a| a.name).collect()
+    table
+        .starter_areas
+        .into_iter()
+        .map(|a| (a.name, a.locations.len()))
+        .collect()
 }
 
 /// **A world with its own starting areas serves a creation table listing them**: published over its
 /// land, a world with `Start: <area>` points serves the land's creation table with one starter area
 /// each, in order of their names; a world with one names it (where the land's table named the town
-/// its start point lay by); and a world with none serves the land's table as the land has it.
+/// its start point lay by); an area's several points (`Start: Arwic #2`) are one area with several
+/// spots; and a world with none serves the land's table as the land has it.
 #[test]
 fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
     let f = Fixture::new("publish-starts");
@@ -789,6 +802,11 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
     let out = f.path().join("one");
     publish(&world, &f.dats(), &out, &operator).unwrap();
     assert_eq!(served_areas(&out), ["Arwic"]);
+
+    starts(&[("Start: Arwic", 2_300_001), ("Start: Arwic #2", 2_300_004)]);
+    let out = f.path().join("spots");
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(served_spots(&out), [("Arwic".to_owned(), 2)], "one area");
 
     starts(&[("Arwic Vault", 2_300_003)]);
     let out = f.path().join("none");

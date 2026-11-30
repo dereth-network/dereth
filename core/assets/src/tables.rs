@@ -819,8 +819,25 @@ pub struct CharGen {
 }
 
 /// What a world names its own starting areas by: a point of interest named this and the area's
-/// name (`Start: Arwic`).
+/// name (`Start: Arwic`). A point named so with ` #` and a number after the area's name
+/// (`Start: Arwic #2`) is another spot of the same area.
 pub const WORLD_START_PREFIX: &str = "Start: ";
+
+/// The starting area point of interest `name` is a spot of ([`WORLD_START_PREFIX`], case aside):
+/// `Arwic` for `Start: Arwic` and `Start: Arwic #2`. `None` for a point that is no starting area.
+#[must_use]
+pub fn world_start_area(name: &str) -> Option<&str> {
+    let head = name.get(..WORLD_START_PREFIX.len())?;
+    if !head.eq_ignore_ascii_case(WORLD_START_PREFIX) {
+        return None;
+    }
+    let area = &name[WORLD_START_PREFIX.len()..];
+    let spot = area.rfind(" #").filter(|&i| {
+        let n = &area[i + 2..];
+        i > 0 && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    });
+    Some(spot.map_or(area, |i| &area[..i]))
+}
 
 impl CharGen {
     /// This table with `areas` as its starter areas, in order, in place of its own: every heritage
@@ -839,27 +856,31 @@ impl CharGen {
 
     /// The table a world serves over its land's: one starter area for each of the world's own
     /// starting areas, its points of interest `Start: <area>` (`starts`, each its name and where it
-    /// stands), in order of the areas' names, case aside; every heritage is offered them all.
+    /// stands), in order of the areas' names, case aside; every heritage is offered them all. An
+    /// area's spots are its points ([`world_start_area`]), in order of their names, case aside.
     /// `None` for a world with none, which serves its land's table.
     #[must_use]
     pub fn with_world_starts(&self, starts: &[(String, Position)]) -> Option<Self> {
-        let mut areas: Vec<StarterArea> = starts
+        let mut points: Vec<(&str, &str, Position)> = starts
             .iter()
-            .filter_map(|(name, at)| {
-                let area = name.get(WORLD_START_PREFIX.len()..)?;
-                name[..WORLD_START_PREFIX.len()]
-                    .eq_ignore_ascii_case(WORLD_START_PREFIX)
-                    .then(|| StarterArea {
-                        name: area.to_owned(),
-                        locations: vec![*at],
-                    })
-            })
+            .filter_map(|(name, at)| Some((world_start_area(name)?, name.as_str(), *at)))
             .collect();
-        if areas.is_empty() {
+        if points.is_empty() {
             return None;
         }
-        areas.sort_by_key(|a| a.name.to_lowercase());
-        areas.dedup_by_key(|a| a.name.to_lowercase());
+        points.sort_by_key(|(area, name, _)| (area.to_lowercase(), name.to_lowercase()));
+        let mut areas: Vec<StarterArea> = Vec::new();
+        for (area, _, at) in points {
+            match areas.last_mut() {
+                Some(last) if last.name.to_lowercase() == area.to_lowercase() => {
+                    last.locations.push(at);
+                }
+                _ => areas.push(StarterArea {
+                    name: area.to_owned(),
+                    locations: vec![at],
+                }),
+            }
+        }
         Some(self.with_starter_areas(areas))
     }
 }
@@ -2132,6 +2153,54 @@ mod tests {
             "no starting area"
         );
         assert!(land.with_world_starts(&[]).is_none());
+    }
+
+    /// **Several points of one starting area are one area with several spots**: two points of the
+    /// same name, or a point named with ` #` and a number after the area's name, add a spot to the
+    /// area rather than a second area, so the client is offered the area once.
+    #[test]
+    fn several_points_of_one_starting_area_are_one_area_with_several_spots() {
+        let land = land_table();
+        let points = [
+            ("Start: Arwic #2".to_owned(), at(0x6498_002D)),
+            ("Start: Kehan".to_owned(), at(0x7A65_0010)),
+            ("Start: Arwic".to_owned(), at(0x6498_002C)),
+            ("start: arwic".to_owned(), at(0x6498_002E)),
+        ];
+        let made = land
+            .with_world_starts(&points)
+            .expect("the world has starting areas");
+        let names: Vec<&str> = made.starter_areas.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Arwic", "Kehan"], "one area each");
+        let mut arwic: Vec<u32> = made.starter_areas[0]
+            .locations
+            .iter()
+            .map(|p| p.cell.0)
+            .collect();
+        arwic.sort_unstable();
+        assert_eq!(arwic, [0x6498_002C, 0x6498_002D, 0x6498_002E]);
+        for h in made.heritage_groups.values() {
+            assert_eq!(h.primary_start_areas, vec![0, 1]);
+        }
+    }
+
+    /// **A starting area's name is its point's after `Start: `, less a spot number**: ` #` and
+    /// digits at the end mark another spot; anything else is part of the name.
+    #[test]
+    fn a_starting_areas_name_is_its_points_less_a_spot_number() {
+        for (name, area) in [
+            ("Start: Arwic", Some("Arwic")),
+            ("start: Arwic #2", Some("Arwic")),
+            ("Start: Arwic #12", Some("Arwic")),
+            ("Start: Arwic #", Some("Arwic #")),
+            ("Start: Arwic #b", Some("Arwic #b")),
+            ("Start: Fort 2", Some("Fort 2")),
+            ("Start: #2", Some("#2")),
+            ("Arwic Vault", None),
+            ("Start:", None),
+        ] {
+            assert_eq!(world_start_area(name), area, "{name}");
+        }
     }
 
     /// The nibble swap, and nothing but the nibble swap.

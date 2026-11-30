@@ -1742,6 +1742,186 @@ fn a_character_starts_at_the_starting_area_it_chose_of_the_worlds_own_table() {
     }
 }
 
+/// The landblocks new characters choosing starter area `area` start in over `draws` creations
+/// in a world of table `cg` and era `era`, from the server's random source seeded with `seed`.
+fn starts_over(
+    cg: &empyrean_dat::file_types::CharGen,
+    content: Option<&Arc<MemContent>>,
+    era: empyrean_common::era::EraId,
+    area: u32,
+    draws: usize,
+    seed: u64,
+) -> Vec<u32> {
+    empyrean_common::thread_safe_random::ThreadSafeRandom::seed(seed);
+    (0..draws)
+        .map(|_| {
+            let mut w = world_with(
+                dats_builder()
+                    .with_char_gen(cg.clone())
+                    .build()
+                    .expect("fake dats"),
+            );
+            if let Some(c) = content {
+                w.content = Arc::clone(c) as _;
+            }
+            w.era = era.rules();
+            let mut m = request("Aldric", 1, ABILITIES, standard_sacs());
+            m.result.start_area = area;
+            let (result, p) = create(&mut w, &m);
+            assert_eq!(result, CreateResult::Success);
+            p.player
+                .get_position(PositionType::Location)
+                .unwrap()
+                .landblock_id()
+                .raw()
+                >> 16
+        })
+        .collect()
+}
+
+/// **A new character starts at one of its starter area's places, chosen evenly**: over many
+/// creations every place of the chosen area is used, as retail's server spread new characters over
+/// a town's Training Academies, in a world that starts from the table and in one that starts at its
+/// own areas.
+///
+/// Divergence: V587
+#[test]
+fn a_new_character_starts_at_each_of_its_starter_areas_places_over_many_creations() {
+    let mut cg = char_gen();
+    let at = Frame::new(
+        Vec3::new(12.32, 28.48, 0.005),
+        Quat::new(0.6, 0.0, 0.0, 0.8),
+    );
+    let places = [0x8602_01AD, 0x8603_01AD, 0x8604_01AD];
+    cg.starter_areas[0].locations = places
+        .iter()
+        .map(|&c| DatPosition::new(CellId(c), at))
+        .collect();
+    cg.starter_areas.push(StarterArea {
+        name: "Cragstone".into(),
+        locations: vec![
+            DatPosition::new(CellId(0x5C8D_003B), at),
+            DatPosition::new(CellId(0x5C8E_003B), at),
+        ],
+    });
+    for (era, area, want) in [
+        (
+            empyrean_common::era::EraId::Eor,
+            0,
+            vec![0x8602, 0x8603, 0x8604],
+        ),
+        (
+            empyrean_common::era::EraId::NewDereth,
+            2,
+            vec![0x5C8D, 0x5C8E],
+        ),
+    ] {
+        let starts = starts_over(&cg, None, era, area, 48, 0x5EED);
+        let seen: std::collections::BTreeSet<u32> = starts.iter().copied().collect();
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            want,
+            "{era:?}: {starts:04X?}"
+        );
+        assert_eq!(
+            starts,
+            starts_over(&cg, None, era, area, 48, 0x5EED),
+            "the same seed, the same starts"
+        );
+    }
+}
+
+/// **A starter area of one place always starts there**, however the server's random source is
+/// seeded.
+///
+/// Divergence: V587
+#[test]
+fn a_starter_area_of_one_place_always_starts_there() {
+    let cg = char_gen();
+    assert_eq!(cg.starter_areas[0].locations.len(), 1);
+    for seed in [1, 2, 3, 0x5EED] {
+        let starts = starts_over(&cg, None, empyrean_common::era::EraId::Eor, 0, 8, seed);
+        assert!(
+            starts.iter().all(|&lb| lb == sample::START_CELL.0 >> 16),
+            "{starts:04X?}"
+        );
+    }
+}
+
+/// **A world's starting area of several points starts at each of them**: `Start: Arwic` and
+/// `Start: Arwic #2` are two spots of Arwic, and over many creations a character choosing Arwic
+/// starts at both; the world's creation table offers Arwic once, with both spots.
+///
+/// Divergence: V587
+#[test]
+fn a_worlds_starting_area_of_several_points_starts_at_each_of_them() {
+    use empyrean_content::models::world::PointsOfInterest;
+    let starts = [
+        ("Start: Arwic #2", 2_300_003, 0x6499_002C),
+        ("Start: Holtburg", 2_300_002, 0x5592_000C),
+        ("Start: Arwic", 2_300_001, 0x6498_002C),
+    ];
+    let mut c = content();
+    let mut points = Vec::new();
+    for (name, class, cell) in starts {
+        c = c
+            .point_of_interest(PointsOfInterest {
+                id: class,
+                name: name.into(),
+                weenie_class_id: class,
+                ..PointsOfInterest::default()
+            })
+            .weenie(
+                ContentWeenie::new(class, "start", WeenieType::Portal).with_position(
+                    PositionType::Destination,
+                    cell,
+                    [122.0, 76.0, 126.5],
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+            );
+        points.push((
+            name.to_owned(),
+            DatPosition {
+                cell: CellId(cell),
+                frame: Frame::new(Vec3::new(122.0, 76.0, 126.5), Quat::new(1.0, 0.0, 0.0, 0.0)),
+            },
+        ));
+    }
+    let table = char_gen()
+        .with_world_starts(&points)
+        .expect("the world has starting areas");
+    let areas: Vec<(&str, usize)> = table
+        .starter_areas
+        .iter()
+        .map(|a| (a.name.as_str(), a.locations.len()))
+        .collect();
+    assert_eq!(
+        areas,
+        [("Arwic", 2), ("Holtburg", 1)],
+        "the client sees Arwic once"
+    );
+    let content = Arc::new(c);
+    for era in [
+        empyrean_common::era::EraId::NewDereth,
+        empyrean_common::era::EraId::Eor,
+    ] {
+        let seen: std::collections::BTreeSet<u32> =
+            starts_over(&table, Some(&content), era, 0, 32, 0x5EED)
+                .into_iter()
+                .collect();
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            [0x6498, 0x6499],
+            "{era:?}"
+        );
+        let holtburg: std::collections::BTreeSet<u32> =
+            starts_over(&table, Some(&content), era, 1, 8, 0x5EED)
+                .into_iter()
+                .collect();
+        assert_eq!(holtburg.into_iter().collect::<Vec<_>>(), [0x5592]);
+    }
+}
+
 // ---- an era's listed start positions ----------------------------------------------------------------
 
 fn recalls_disabled(p: &CreatedPlayer) -> Option<bool> {
