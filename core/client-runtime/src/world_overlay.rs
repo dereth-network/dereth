@@ -496,7 +496,7 @@ pub fn patcher(store: &RetailDatStore, cfg: &Config) -> crate::ddd::DddPatcher {
     });
     let mut p = crate::ddd::DddPatcher::new(target);
     p.set_blocklist(blocklist(cfg));
-    p.set_local_lands(cfg.local_lands.clone());
+    p.set_dat_overlays(cfg.dat_overlays.clone());
     p
 }
 
@@ -988,5 +988,47 @@ mod tests {
                 .unwrap(),
             b"base"
         );
+    }
+
+    /// Behaviour: none (tooling: which of several overlays a world on a land built here starts
+    /// from)
+    /// Each overlay is matched by the land it says it is, not by where it is in the list or what
+    /// its folder is called; of two that are the same land, the first is used, and a folder that
+    /// says nothing is passed over.
+    #[test]
+    fn of_several_dat_overlays_the_first_whose_land_is_the_servers_world_is_the_one_used() {
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("overlay-several-lands").expect("scratch");
+        let land = |name: &str, n: u32| {
+            let dir = scratch.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let says = dereth_pack::land::BuiltLand {
+                format: 1,
+                revision: 1,
+                recipe: "aa".into(),
+                recipe_generation: 1,
+                land: n,
+                world: dereth_dat::overlay::land_world("World", n),
+                content: "bb".into(),
+            };
+            std::fs::write(dir.join(dereth_pack::land::BUILT), says.text()).unwrap();
+            dir
+        };
+        let silent = scratch.path().join("silent");
+        std::fs::create_dir_all(&silent).unwrap();
+        let one = land("a", 1001);
+        let two = land("b", 1002);
+        let two_again = land("c", 1002);
+        let world = |n: u32| dereth_dat::overlay::land_world("World", n);
+        let overlays = [silent.clone(), one.clone(), two.clone(), two_again.clone()];
+        assert_eq!(local_land(&overlays, &world(1002)), Some(two.as_path()));
+        assert_eq!(local_land(&overlays, &world(1001)), Some(one.as_path()));
+        let reversed = [two_again.clone(), two, one];
+        assert_eq!(
+            local_land(&reversed, &world(1002)),
+            Some(two_again.as_path())
+        );
+        assert_eq!(local_land(&reversed, &world(1003)), None);
+        assert_eq!(local_land(&reversed, "World"), None, "not a land's world");
     }
 }

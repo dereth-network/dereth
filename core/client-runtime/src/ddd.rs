@@ -418,9 +418,9 @@ impl OverlayTarget {
 #[derive(Debug)]
 pub struct DddPatcher {
     target: Option<OverlayTarget>,
-    /// The lands this computer built ([`crate::config::Config::local_lands`]): a world on one of
-    /// them starts its folder from it.
-    local_lands: Vec<PathBuf>,
+    /// The lands this computer built ([`crate::config::Config::dat_overlays`]), in order: a world
+    /// on one of them starts its folder from the first that is that land.
+    dat_overlays: Vec<PathBuf>,
     /// Which side is behind, when the server's world is a land this computer has another of: said
     /// after the server's refusal.
     land_hint: Option<String>,
@@ -549,7 +549,7 @@ impl DddPatcher {
             expected: BTreeMap::new(),
             manifest_tombstones: BTreeMap::new(),
             blocklist: BTreeSet::new(),
-            local_lands: Vec::new(),
+            dat_overlays: Vec::new(),
             land_hint: None,
             created: BTreeSet::new(),
             unchecked: Vec::new(),
@@ -629,9 +629,10 @@ impl DddPatcher {
         self.overlay_refusal.as_ref()
     }
 
-    /// The lands this computer built, which a world on one of them starts from.
-    pub fn set_local_lands(&mut self, lands: Vec<PathBuf>) {
-        self.local_lands = lands;
+    /// The lands this computer built, in order, which a world on one of them starts from: the
+    /// first whose land is that world.
+    pub fn set_dat_overlays(&mut self, lands: Vec<PathBuf>) {
+        self.dat_overlays = lands;
     }
 
     /// Which side is to update, when the server's world is a land this computer built another
@@ -899,7 +900,7 @@ impl DddPatcher {
                 .all(|p| self.created.iter().any(|c| target.dir.container(*c) == *p));
         let empty = crate::world_overlay::open_folder(&to).is_ok_and(|d| d.containers().is_empty());
         if empty && !wrote_ahead {
-            match crate::world_overlay::local_land(&self.local_lands, &world) {
+            match crate::world_overlay::local_land(&self.dat_overlays, &world) {
                 Some(land) => match crate::world_overlay::seed_from_land(land, &to) {
                     Ok(n) => tracing::info!(
                         "DDD the world {world:?} starts from the land built here, {} ({n} file(s))",
@@ -911,7 +912,7 @@ impl DddPatcher {
                         to.display()
                     ),
                 },
-                None => self.land_hint = land_hint(&self.local_lands, &world),
+                None => self.land_hint = land_hint(&self.dat_overlays, &world),
             }
         }
         let next = crate::world_overlay::open_folder(&to).map_err(|e| {
@@ -2347,8 +2348,8 @@ mod tests {
 
     /// Behaviour: none (tooling: a world on a land this computer built starts from it)
     /// A server's world on a land this computer built (`<key> land <n>`) starts its folder from
-    /// that land, so what the land holds is not sent again; the world's older lands kept at that
-    /// server are let go past the one before it.
+    /// that land, not from another land handed over ahead of it, so what the land holds is not
+    /// sent again; the world's older lands kept at that server are let go past the one before it.
     #[test]
     fn a_land_world_starts_from_the_land_built_here_and_its_older_lands_are_let_go() {
         const ADDRESS: &str = "127.0.0.1:9000";
@@ -2369,6 +2370,16 @@ mod tests {
             content: "bb".into(),
         };
         std::fs::write(built.join(dereth_pack::land::BUILT), says.text()).expect("land.toml");
+        // Another land built here, handed over ahead of it, which this world does not start from.
+        let other_world = dereth_dat::overlay::land_world("World", 1000);
+        let other = scratch.path().join("library/other/overlay");
+        land_overlay(&other, &base, &other_world, RECORD, &[9u8; 24]);
+        let other_says = dereth_pack::land::BuiltLand {
+            land: 1000,
+            world: other_world,
+            ..says.clone()
+        };
+        std::fs::write(other.join(dereth_pack::land::BUILT), other_says.text()).expect("land.toml");
         let root = scratch.path().join("server");
         // Two older lands of the world, and another world, already kept at this server.
         for (n, name) in [
@@ -2401,7 +2412,7 @@ mod tests {
             )
             .for_each_world_in(&root, ADDRESS, ADDRESS),
         ));
-        p.set_local_lands(vec![built.clone()]);
+        p.set_dat_overlays(vec![other, built.clone()]);
         p.on_interrogation();
         p.answered_for(None);
         p.on_manifest(&DddOverlayManifest {

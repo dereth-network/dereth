@@ -1016,7 +1016,7 @@ fn take_a_turn_with(
     let mut patcher = DddPatcher::new(Some(
         OverlayTarget::new(dir, base, ADDRESS).for_each_world_in(root, ADDRESS, &world),
     ));
-    patcher.set_local_lands(lands.to_vec());
+    patcher.set_dat_overlays(lands.to_vec());
     let answer = |store: &RetailDatStore| {
         let laid = wo::laid_world(store);
         (

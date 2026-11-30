@@ -104,9 +104,10 @@ pub struct LaunchRequest<'a> {
     /// The place package of the world's era ([`crate::places`]), when one is built: the Dereth
     /// client's travel takes it in as hints.
     pub nav_hints: Option<PathBuf>,
-    /// The lands this computer built (New Dereth's data set): the Dereth client starts a world on
-    /// one of them from it, so its server sends only what it serves over the land.
-    pub local_lands: Vec<PathBuf>,
+    /// The lands this computer built (New Dereth's data set), each handed to the Dereth client as
+    /// a `--dat-overlay` in order: the client starts a world on one of them from it, so its server
+    /// sends only what it serves over the land.
+    pub dat_overlays: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,8 +266,8 @@ pub fn plan(req: &LaunchRequest<'_>) -> Result<LaunchPlan, PlanError> {
             if let Some(hints) = &req.nav_hints {
                 args.extend([plain("--nav-hints"), plain(hints.display().to_string())]);
             }
-            for land in &req.local_lands {
-                args.extend([plain("--local-land"), plain(land.display().to_string())]);
+            for land in &req.dat_overlays {
+                args.extend([plain("--dat-overlay"), plain(land.display().to_string())]);
             }
             args.extend(describe(req.world).args().into_iter().map(Arg::Plain));
             // The world's plugin policy, for the client's plugin host to honour and show.
@@ -411,7 +412,7 @@ mod tests {
             art_packs: Vec::new(),
             interface: None,
             nav_hints: None,
-            local_lands: Vec::new(),
+            dat_overlays: Vec::new(),
         }
     }
 
@@ -440,24 +441,30 @@ mod tests {
         );
     }
 
-    /// Behaviour: none (tooling: the Dereth client is handed the lands this computer built, and a
-    /// retail client never is)
+    /// Behaviour: none (tooling: the Dereth client is handed the lands this computer built, each
+    /// as a `--dat-overlay` in order, and a retail client never is)
     #[test]
-    fn the_lands_built_here_reach_the_dereth_client_and_never_retail() {
+    fn the_lands_built_here_reach_the_dereth_client_as_dat_overlays_and_never_retail() {
         let w = world(Emulator::Empyrean);
         let lands = |i: &Installation| {
             let mut r = req(&w, i);
-            r.local_lands = vec![PathBuf::from("/lib/newdereth/overlay")];
+            r.dat_overlays = vec![
+                PathBuf::from("/lib/newdereth/overlay"),
+                PathBuf::from("/lib/other/overlay"),
+            ];
             let argv = plan(&r).unwrap().argv("x");
+            assert!(!argv.iter().any(|a| a == "--local-land"), "{argv:?}");
             argv.iter()
-                .position(|a| a == "--local-land")
-                .map(|at| argv[at + 1].clone())
+                .enumerate()
+                .filter(|(_, a)| *a == "--dat-overlay")
+                .map(|(at, _)| argv[at + 1].clone())
+                .collect::<Vec<_>>()
         };
         assert_eq!(
-            lands(&inst(ClientKind::Dereth)).as_deref(),
-            Some("/lib/newdereth/overlay")
+            lands(&inst(ClientKind::Dereth)),
+            ["/lib/newdereth/overlay", "/lib/other/overlay"]
         );
-        assert_eq!(lands(&inst(ClientKind::Retail)), None);
+        assert!(lands(&inst(ClientKind::Retail)).is_empty());
     }
 
     /// The client knows the later files and the older pair: a world naming the 1999 pair as its

@@ -195,6 +195,33 @@ fn the_classic_dat_dir_switch_names_where_the_older_files_are_and_is_optional() 
     }
 }
 
+/// Behaviour: none (tooling: the overlays a world on a land built here starts from)
+#[test]
+fn dat_overlays_are_given_in_order_under_the_new_name_or_the_old_one() {
+    assert!(parse(&[]).expect("parses").dat_overlays.is_empty());
+    let c = parse(&["--dat-overlay", "one"]).expect("parses");
+    assert_eq!(c.dat_overlays, [PathBuf::from("one")]);
+    let c = parse(&["--local-land", "one"]).expect("parses");
+    assert_eq!(c.dat_overlays, [PathBuf::from("one")]);
+    let c = parse(&[
+        "--dat-overlay",
+        "one",
+        "--local-land",
+        "two",
+        "--dat-overlay",
+        "three",
+    ])
+    .expect("parses");
+    assert_eq!(
+        c.dat_overlays,
+        [
+            PathBuf::from("one"),
+            PathBuf::from("two"),
+            PathBuf::from("three")
+        ]
+    );
+}
+
 /// Behaviour: none (experimental)
 #[cfg(feature = "fidelity")]
 #[test]

@@ -154,14 +154,15 @@ publishes into its old folder or past the count that client holds.
 ## 6. Joining
 
 A client keeps a folder for each world each server serves. A player's launcher hands the Dereth
-client the land it built (`--local-land <folder>`).
+client each land it built, one `--dat-overlay <folder>` apiece; the first whose land is the server's
+world is the one used.
 
 1. The client answers the data patch's question from the folder of the world it played at that
    server last, naming that world, or names none.
 2. A server whose world is another, or a server on a land whose client named none, sends its
    world's name and asks again.
-3. Told a land's world it holds no folder for yet, the client starts that folder from the land it
-   built when the land's land record names the very same world, then answers from it.
+3. Told a land's world it holds no folder for yet, the client starts that folder from the first
+   land it built whose land record (§4a) names the very same world, then answers from it.
 4. The server compares iterations, as for any world:
    - **the same land:** the client lacks only the iterations of what is served over the land, and is
      sent those records alone, whatever `[dat_overlay] patching` says;

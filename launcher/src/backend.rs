@@ -1835,7 +1835,7 @@ impl Backend {
             interface: interface::default_of(&self.state),
             nav_hints: self.place_packages.get(&world.slug).cloned(),
             // The land built here: a server on that very land sends only what it serves over it.
-            local_lands: self.newdereth_overlay().into_iter().collect(),
+            dat_overlays: self.newdereth_overlay().into_iter().collect(),
         };
         let plan = match plan(&req) {
             Ok(p) => p,
