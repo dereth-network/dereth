@@ -835,7 +835,9 @@ pub fn number(
                     id += 1;
                 }
                 if id > hi {
-                    return Err(Error::Refused(format!("no {kind} id is left for {symbol}")));
+                    return Err(Error::Refused(format!(
+                        "no {kind} id is left for {symbol}: {lo:#010X} to {hi:#010X} is full"
+                    )));
                 }
                 id
             }

@@ -405,3 +405,19 @@ fn fit_reads_imported_drawing_and_collision_in_their_placement_frames() {
     assert_eq!(report.within_five_cm, 0);
     assert_eq!(report.volume, None);
 }
+
+/// A world over files whose setups reach the top of the client's setup range (a land near full)
+/// gets no setup id past it: the client would make no model of `0x02010000`. The build is
+/// refused, naming the kind and the span, and its models are numbered within theirs.
+#[test]
+fn a_world_whose_setup_range_is_full_is_refused_rather_than_numbered_past_it() {
+    let f = Fixture::with_portal("model-setup-full", &[(0x0200_FFFF, vec![2; 16])]);
+    source(&f, json!([{"name":"arch","mesh":0}]), "mesh");
+    let why = compile::build(&f.path().join("world.toml"), &f.dats(), None, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("no setup id is left") && why.contains("0x02000000 to 0x0200FFFF is full"),
+        "{why}"
+    );
+}
