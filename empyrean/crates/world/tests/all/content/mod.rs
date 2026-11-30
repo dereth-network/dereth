@@ -1,3 +1,4 @@
+mod ace_loot_rows;
 pub(crate) mod chess;
 pub(crate) mod crafting;
 pub(crate) mod emotes;

@@ -3220,6 +3220,7 @@ dependencies = [
  "empyrean-common",
  "empyrean-content",
  "empyrean-entity",
+ "empyrean-world",
  "serde",
  "serde_json",
  "sha2",

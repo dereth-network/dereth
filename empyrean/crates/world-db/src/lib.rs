@@ -8,9 +8,11 @@
 //! (`dereth-dat`) for the records a layer's data files hold, the asset decoders (`dereth-assets`)
 //! and shared shapes (`dereth-primitives`) for the rooms and environments in them, the
 //! entity crate (`empyrean-entity`) for ACE's names of property types, attributes, skills, body
-//! parts, positions and emotes, `empyrean-common` for times and eras, `toml` to read the files and
-//! `serde`/`serde_json` for the source loot tables, which are serde models. **Used by** the
-//! importer (`empyrean-import world`), which checks and builds a world of layers from its rows.
+//! parts, positions and emotes, `empyrean-common` for times and eras, the server's world
+//! (`empyrean-world`) for ACE's loot tables and rolls that `loot-rows` writes out, `toml` to read
+//! the files and `serde`/`serde_json` for the source loot tables, which are serde models.
+//! **Used by** the importer (`empyrean-import world`), which checks and builds a world of layers
+//! from its rows.
 //!
 //! **Must never** write a dump's own ids into a row: they are numbered by rule when the rows are
 //! read, so a row says only what a world holds and the same rows always make the same pack.

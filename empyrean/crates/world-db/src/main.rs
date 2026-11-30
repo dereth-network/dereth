@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! empyrean-world-db rows <world.pack> <empty folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>]
+//! empyrean-world-db loot-rows <empty folder> [--source <project> --revision <commit>] [--era <era>]
 //! empyrean-world-db pack <world.toml | folder of rows> <out.pack>
 //! empyrean-world-db check <world.toml | folder of rows> <world.pack>
 //! empyrean-world-db compare <a.pack> <b.pack>
@@ -16,7 +17,9 @@
 //! `rows` writes every record of a pack as rows, the same bytes for the same pack; `--source` and
 //! `--revision` say where they came from. `--only` writes just the items a list names and
 //! everything they reach, a library of the pack's rows ([`empyrean_world_db::library`]); `--era`
-//! names the era the rows are for in place of the pack's. `pack` folds a world's layers (or reads one folder of
+//! names the era the rows are for in place of the pack's. `loot-rows` writes ACE's end-of-retail
+//! loot pools and kind mixes as a world's own rows (`empyrean_world::ace_loot_rows`), for a world
+//! to hold and edit in place of ACE's tables. `pack` folds a world's layers (or reads one folder of
 //! rows) and builds its pack, numbered by rule. `check` builds that pack and lists every record of
 //! the given pack it doesn't hold field for field, ids aside; it fails on any.
 //! `compare` lists the same of two packs. `checkpoints` reports each checkpoint layer. `parity`
@@ -124,7 +127,7 @@ fn parity(at: &Path, layer: &str, rest: &[String], dumps: Option<&Path>) -> Resu
 }
 
 fn run(args: &[String]) -> Result<bool, String> {
-    let usage = "usage: empyrean-world-db rows <world.pack> <folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>] | pack <world> <out.pack> | check <world> <world.pack> | compare <a.pack> <b.pack> | checkpoints <world.toml> [--keys] | parity <world.toml> <layer> [--pack <the layer's pack>] [--against <pack>]; any of them with --dumps <folder>";
+    let usage = "usage: empyrean-world-db rows <world.pack> <folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>] | loot-rows <folder> [--source <project> --revision <commit>] [--era <era>] | pack <world> <out.pack> | check <world> <world.pack> | compare <a.pack> <b.pack> | checkpoints <world.toml> [--keys] | parity <world.toml> <layer> [--pack <the layer's pack>] [--against <pack>]; any of them with --dumps <folder>";
     let mut args = args.to_vec();
     let dumps = match args.iter().position(|a| a == "--dumps") {
         Some(i) if i + 1 < args.len() => {
@@ -183,6 +186,42 @@ fn run(args: &[String]) -> Result<bool, String> {
             }
             write_dir(Path::new(out), &files)?;
             println!("{} files written to {out}", files.len());
+            Ok(true)
+        }
+        [cmd, out, rest @ ..] if cmd == "loot-rows" => {
+            let (pools, mixes) = empyrean_world::ace_loot_rows::ace_rows();
+            let mut c = WorldContent {
+                loot_pools: pools,
+                loot_mixes: mixes,
+                ..WorldContent::default()
+            };
+            let (mut source, mut revision) = (None, None);
+            let mut flags = rest.iter();
+            while let Some(flag) = flags.next() {
+                let value = flags.next().ok_or_else(|| usage.to_owned())?;
+                match flag.as_str() {
+                    "--source" => source = Some(value),
+                    "--revision" => revision = Some(value),
+                    "--era" => {
+                        c.era = EraId::parse(value)
+                            .ok_or_else(|| format!("{value:?} is not an era"))?;
+                    }
+                    _ => return Err(usage.into()),
+                }
+            }
+            let mut files = write(&c, default_stamp())?;
+            match (source, revision) {
+                (None, None) => {}
+                (Some(s), Some(r)) => set_source(&mut files, s, r)?,
+                _ => return Err(usage.into()),
+            }
+            write_dir(Path::new(out), &files)?;
+            println!(
+                "{} loot pools and {} kind mixes: {} files written to {out}",
+                c.loot_pools.len(),
+                c.loot_mixes.len(),
+                files.len()
+            );
             Ok(true)
         }
         [cmd, at, out] if cmd == "pack" => {

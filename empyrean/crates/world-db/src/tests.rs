@@ -1312,3 +1312,33 @@ fn a_kinds_sql_tables_name_a_column_for_every_field_its_rows_hold() {
         "treasure_Type"
     );
 }
+
+/// ACE's loot pools and kind mixes as rows (`loot-rows`) are one file a pool and one a mix, and read
+/// back as the same pools and mixes.
+#[test]
+fn aces_loot_pools_and_mixes_written_as_rows_read_back_as_they_were() {
+    let (pools, mixes) = empyrean_world::ace_loot_rows::ace_rows();
+    let c = WorldContent {
+        loot_pools: pools.clone(),
+        loot_mixes: mixes.clone(),
+        ..WorldContent::default()
+    };
+    let files = write(&c, default_stamp()).expect("writes");
+    let rows = |dir: &str| files.keys().filter(|k| k.starts_with(dir)).count();
+    assert_eq!(rows("loot_pool/"), pools.len());
+    assert_eq!(rows("loot_mix/"), mixes.len());
+    assert!(files.contains_key("loot_pool/3-weapon.toml"));
+    let back = crate::files::read(&files).expect("reads");
+    let by_key = |mut v: Vec<(String, String)>| {
+        v.sort();
+        v
+    };
+    let pools_of = |p: &[empyrean_content::loot_pools::LootPool]| {
+        by_key(p.iter().map(|p| (p.item(), format!("{p:?}"))).collect())
+    };
+    let mixes_of = |m: &[empyrean_content::loot_pools::LootMix]| {
+        by_key(m.iter().map(|m| (m.item(), format!("{m:?}"))).collect())
+    };
+    assert!(pools_of(&back.loot_pools) == pools_of(&pools));
+    assert!(mixes_of(&back.loot_mixes) == mixes_of(&mixes));
+}

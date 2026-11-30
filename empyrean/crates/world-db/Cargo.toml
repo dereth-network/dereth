@@ -24,6 +24,8 @@ dereth-primitives.workspace = true
 empyrean-common.workspace = true
 empyrean-content.workspace = true
 empyrean-entity.workspace = true
+# ACE's loot pools and kind mixes, written out as rows (`loot-rows`), are read from the server's own tables and rolls.
+empyrean-world.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

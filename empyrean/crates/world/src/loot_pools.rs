@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
-use empyrean_content::loot_pools::{self, LootPool, PoolEntry};
+use empyrean_content::loot_pools::{self, LootMix, LootPool, PoolEntry};
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
@@ -82,16 +82,37 @@ impl WorldPools {
         if pools.is_empty() && mixes.is_empty() {
             return None;
         }
+        let out = Self::build(&pools, &mixes, |p, e| entry(w, p, e));
+        log::info!(
+            "Loot: the world's own {} loot pools and {} kind mixes stand in for ACE's of their kinds",
+            pools.len(),
+            mixes.len()
+        );
+        Some(Arc::new(out))
+    }
+
+    /// `pools` and `mixes` as a world holding them draws from them, every entry as written: none
+    /// is checked against a world's weenies. For setting rows beside ACE's own tables.
+    #[must_use]
+    pub fn of_rows(pools: &[LootPool], mixes: &[LootMix]) -> Self {
+        Self::build(pools, mixes, |_, e| Some(entry_of(e)))
+    }
+
+    fn build(
+        pools: &[LootPool],
+        mixes: &[LootMix],
+        entry: impl Fn(&LootPool, &PoolEntry) -> Option<Entry>,
+    ) -> Self {
         let mut out = Self::default();
-        for p in &pools {
+        for p in pools {
             let Some(kind) = p.kind() else {
                 continue;
             };
             let tier = i32::try_from(p.tier).unwrap_or(0);
-            let entries = p.entries.iter().filter_map(|e| entry(w, p, e)).collect();
+            let entries = p.entries.iter().filter_map(|e| entry(p, e)).collect();
             out.pools.insert((kind, tier), entries);
         }
-        for m in &mixes {
+        for m in mixes {
             let Some(group) = m.group() else {
                 continue;
             };
@@ -103,12 +124,7 @@ impl WorldPools {
                 .collect();
             out.mixes.insert((group, selection), kinds);
         }
-        log::info!(
-            "Loot: the world's own {} loot pools and {} kind mixes stand in for ACE's of their kinds",
-            pools.len(),
-            mixes.len()
-        );
-        Some(Arc::new(out))
+        out
     }
 
     /// The kind the world's own mix gives an item of `category`, the mix the treasure type names
@@ -182,6 +198,25 @@ impl WorldPools {
 
 /// `e` of the pool `p` as it is drawn; `None`, said in the log, when the world can't make it.
 fn entry(w: &World, p: &LootPool, e: &PoolEntry) -> Option<Entry> {
+    let made = entry_of(e);
+    let why = if w.content.get_cached_weenie(e.class).is_none() {
+        Some("the world has no weenie of it")
+    } else if made.weapon_type.is_melee_weapon()
+        && !has_melee_mutations(w, e.class, made.weapon_type)
+    {
+        Some("its weapon skill and weapon type name no melee weapon mutation")
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        log::warn!("Loot: {} leaves out class {}: {why}", p.item(), e.class);
+        return None;
+    }
+    Some(made)
+}
+
+/// `e` as it is drawn.
+fn entry_of(e: &PoolEntry) -> Entry {
     let weapon_type = e
         .weapon_type
         .as_deref()
@@ -192,22 +227,11 @@ fn entry(w: &World, p: &LootPool, e: &PoolEntry) -> Option<Entry> {
         .as_deref()
         .and_then(loot_pools::armor_type_of)
         .unwrap_or(TreasureArmorType::Undef);
-    let why = if w.content.get_cached_weenie(e.class).is_none() {
-        Some("the world has no weenie of it")
-    } else if weapon_type.is_melee_weapon() && !has_melee_mutations(w, e.class, weapon_type) {
-        Some("its weapon skill and weapon type name no melee weapon mutation")
-    } else {
-        None
-    };
-    if let Some(why) = why {
-        log::warn!("Loot: {} leaves out class {}: {why}", p.item(), e.class);
-        return None;
-    }
-    Some(Entry {
+    Entry {
         wcid: WeenieClassName(e.class.cast_signed()),
         weight: weight(e.weight),
         heritage: e.heritage.as_deref().and_then(loot_pools::heritage_of),
         weapon_type,
         armor_type,
-    })
+    }
 }

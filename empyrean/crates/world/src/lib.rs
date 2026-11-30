@@ -25,6 +25,7 @@
 //! layout: [`entity`], [`factories`], [`managers`], [`network`], [`physics`] and
 //! [`world_objects`].
 
+pub mod ace_loot_rows;
 pub mod dispatch;
 pub mod federation;
 pub mod loot_pools;
