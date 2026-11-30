@@ -666,6 +666,111 @@ fn death_hardiness_gives_its_chance_that_a_death_takes_no_vitae() {
     );
 }
 
+/// An effect that keeps a death's vitae, modeled on the install's: it raises Death Hardiness's
+/// quality (`0x84 << 16 | 16`, as the install's effect names it) by 1 while it runs (`seconds`;
+/// the install's five minutes), and a death ends it.
+const VITAE_HARDINESS: u32 = 0x6F00_1B19;
+
+fn vitae_hardiness(seconds: f32) -> yalain_world::effect_defs::EffectDef {
+    use yalain_world::effect_defs::{Kind, Scale, CLIENT_VISIBLE, REMOVED_ON_DEATH};
+    yalain_world::effect_defs::EffectDef {
+        kind: Kind::Numeric {
+            flags: 0,
+            stats: vec![0x84 << 16 | 16],
+            magnitude: Scale(vec![(0.0, 1.0)]),
+        },
+        duration: Scale(vec![(0.0, seconds)]),
+        internal_flags: REMOVED_ON_DEATH | CLIENT_VISIBLE,
+        eq_class: 4190,
+        ..yalain_testkit::plain_effect(VITAE_HARDINESS)
+    }
+}
+
+/// A level-30 player at 90 vitae, given the effect that keeps vitae (for thirty seconds) `seconds`
+/// before a creature
+/// comes to kill it (none: never given it), killed and resurrected at its lifestone: its vitae
+/// back, whether it held the effect as the creature came, and whether it still held it once back.
+fn vitae_after_a_death(given: Option<f64>) -> (f32, bool, bool) {
+    use yalain_world::death::vitae_q::VITAE;
+    let mut h = Harness::new();
+    let (b, _) = h.player_in_world("one", "Elara");
+    scene_drawn(&mut h, b);
+    let world = *h.server.players.keys().next().expect("in the world");
+    h.server
+        .effect_table
+        .effects
+        .insert(VITAE_HARDINESS, vitae_hardiness(30.0));
+    {
+        let p = h.server.players.get_mut(&world).expect("in");
+        yalain_world::quals::set_int(&mut p.qualities, 302, 30);
+        yalain_world::quals::set_float(&mut p.qualities, VITAE, 90.0);
+    }
+    if let Some(seconds) = given {
+        let caster = h.server.players[&world].character;
+        let cast = yalain_world::effects::Cast {
+            caster,
+            spellcraft: 1.0,
+            ..yalain_world::effects::Cast::default()
+        };
+        let clock = h.clock();
+        assert!(yalain_world::effects::apply(
+            &mut h.server,
+            &mut h.net,
+            world,
+            VITAE_HARDINESS,
+            cast,
+            clock
+        ));
+        wait(&mut h, seconds);
+    }
+    let held_before = h.server.players[&world]
+        .play
+        .effects
+        .iter()
+        .any(|e| e.state == VITAE_HARDINESS);
+    h.add_creatures(1);
+    yalain_world::quals::set_int(
+        &mut h.server.players.get_mut(&world).expect("in").qualities,
+        258,
+        1,
+    );
+    let from = h.bots[b].inbox.len();
+    let _ = run_to_death(&mut h, b, from);
+    wait(&mut h, 11.0);
+    h.bots[b].send(true, queue::WEENIE, &server_call(RESURRECT, &[]));
+    wait(&mut h, 2.0);
+    let p = &h.server.players[&world];
+    assert!(p.dying.is_none(), "back");
+    let held = p.play.effects.iter().any(|e| e.state == VITAE_HARDINESS);
+    let vitae = yalain_world::quals::float(&p.qualities, VITAE).expect("vitae");
+    (vitae, held_before, held)
+}
+
+/// A player that dies while it holds an effect that keeps its vitae comes back with all its
+/// vitae, though the death ended the effect; one that holds none loses its 5.
+/// Behaviour: server.death.an-effect-keeps-vitae
+#[test]
+fn a_player_dying_under_an_effect_that_keeps_vitae_loses_none() {
+    let (vitae, before, after) = vitae_after_a_death(Some(0.0));
+    assert!(before, "held as it died");
+    assert!((vitae - 90.0).abs() < 1e-4, "kept: {vitae}");
+    assert!(!after, "the death ended the effect");
+    let (vitae, _, _) = vitae_after_a_death(None);
+    assert!(
+        (vitae - 85.0).abs() < 1e-4,
+        "without it, five taken: {vitae}"
+    );
+}
+
+/// Once the effect that keeps vitae has run out, a death takes its 5 again.
+/// Behaviour: server.death.an-effect-keeps-vitae
+#[test]
+fn an_effect_that_keeps_vitae_spares_no_death_after_it_runs_out() {
+    let (vitae, before, _) = vitae_after_a_death(Some(31.0));
+    assert!(!before, "run out before the creature came");
+    assert!((vitae - 85.0).abs() < 1e-4, "five taken: {vitae}");
+}
+
 /// As it goes, a resurrected player is set standing at once, never played into it: the mode set
 /// to peace, the resurrection's glow, then the arrival's effect as it goes into portal space.
 /// Behaviour: server.death.resurrection-look
@@ -1114,6 +1219,52 @@ fn a_character_that_logged_off_dead_comes_back_alive_at_its_lifestone() {
     let from = h.bots[b].inbox.len();
     h.enter_world(b, "one", me);
     came_back_alive(&mut h, b, me, from);
+}
+
+/// A character that logs off dead while it holds an effect that keeps vitae comes back by itself
+/// with all its vitae, the effect ended as a resurrection ends it.
+/// Behaviour: server.death.an-effect-keeps-vitae
+#[test]
+fn a_character_that_logged_off_dead_under_an_effect_that_keeps_vitae_comes_back_with_it() {
+    use yalain_world::death::vitae_q::VITAE;
+    let mut h = Harness::new();
+    h.server
+        .effect_table
+        .effects
+        .insert(VITAE_HARDINESS, vitae_hardiness(300.0));
+    let (b, me) = about_to_die(&mut h);
+    let world = *h.server.players.keys().next().expect("in the world");
+    let cast = yalain_world::effects::Cast {
+        caster: me,
+        spellcraft: 1.0,
+        ..yalain_world::effects::Cast::default()
+    };
+    let clock = h.clock();
+    assert!(yalain_world::effects::apply(
+        &mut h.server,
+        &mut h.net,
+        world,
+        VITAE_HARDINESS,
+        cast,
+        clock
+    ));
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, LEVEL, 30);
+        yalain_world::quals::set_float(&mut p.qualities, VITAE, 90.0);
+        p.places
+            .push((yalain_world::places::kind::LIFESTONE, a_lifestone()));
+    }
+    let from = h.bots[b].inbox.len();
+    let _ = run_to_death(&mut h, b, from);
+    wait(&mut h, 11.0);
+    log_off(&mut h, b, me);
+    h.enter_world(b, "one", me);
+    wait(&mut h, 3.0);
+    let p = h.server.players.values().next().expect("back in");
+    assert!(p.dying.is_none(), "back alive");
+    let vitae = yalain_world::quals::float(&p.qualities, VITAE).expect("vitae");
+    assert!((vitae - 90.0).abs() < 1e-4, "kept: {vitae}");
+    assert!(!p.play.effects.iter().any(|e| e.state == VITAE_HARDINESS));
 }
 
 /// A character whose client went away while it was dead comes back as one that logged off dead.

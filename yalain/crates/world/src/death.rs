@@ -1501,13 +1501,34 @@ pub fn expire_corpses<S: Store>(s: &mut Server<S>, net: &mut ServerNet, now: f64
     }
 }
 
-/// What a player's death has come to: who killed it, its pose, its corpse once made.
+/// What a player's death has come to: who killed it, its pose, its corpse once made, and the
+/// chance its effects gave as it died that the death takes no vitae.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dying {
     pub killer: Option<u64>,
     pub pose: f32,
     /// The corpse, once it is made (the client may then ask to be resurrected).
     pub corpse: Option<u64>,
+    /// What the player's effects added, as it died, to the chance that the death takes no vitae
+    /// ([`vitae_kept_by_effects`]): read then, as its resurrection takes off the effects a death
+    /// ends before its vitae is taken.
+    pub vitae_kept: f32,
+}
+
+/// The quality an effect changes to add to its holder's chance that a death takes no vitae: the
+/// quality of Death Hardiness's kind of perk (an effect names a kind of perk as `0x84 << 16 |
+/// kind`).
+pub const VITAE_KEPT: u32 = 0x84 << 16 | crate::skills::perk_kind::DEATH_HARDINESS;
+
+/// What a player's effects add now to its chance that a death takes no vitae: what they add to
+/// [`VITAE_KEPT`] (an effect of 1 spares every death while it runs), none below 0.
+#[must_use]
+pub fn vitae_kept_by_effects<S: Store>(s: &Server<S>, world: ConnId) -> f32 {
+    s.players.get(&world).map_or(0.0, |p| {
+        crate::effects::modifier(&s.effect_table, &p.play.effects, VITAE_KEPT)
+            .0
+            .max(0.0)
+    })
 }
 
 /// The client functions of a player's death.
@@ -1737,6 +1758,7 @@ pub fn player_dies<S: Store>(
     let pose = s.rng.below(6) as f32;
     s.next_context = s.next_context.wrapping_add(1);
     let context = s.next_context;
+    let vitae_kept = vitae_kept_by_effects(s, world);
     let Some(p) = s.players.get_mut(&world) else {
         return;
     };
@@ -1745,6 +1767,7 @@ pub fn player_dies<S: Store>(
         killer,
         pose,
         corpse: None,
+        vitae_kept,
     });
     let id = p.character;
     let who = ServerMessage::VisualObjectCall(ObjectCall {
@@ -2084,9 +2107,11 @@ pub fn back_after_entry<S: Store>(
     world: ConnId,
     clock: Clock,
 ) {
+    // Its effects as it enters stand for those it died with, read before what a death ends goes.
+    let vitae_kept = vitae_kept_by_effects(s, world);
     crate::effects::resurrected(s, net, world);
     crate::effects::protect(s, net, world, clock);
-    returns(s, net, world);
+    returns_sparing(s, net, world, 0.0, vitae_kept);
     stands_at_peace(s, net, world);
     glows(s, net, world);
     returned(s, net, world);
@@ -2118,6 +2143,7 @@ pub fn still_dead_after_entry<S: Store>(
     let pose = s.rng.below(6) as f32;
     s.next_context = s.next_context.wrapping_add(1);
     let context = s.next_context;
+    let vitae_kept = vitae_kept_by_effects(s, world);
     let Some(p) = s.players.get_mut(&world) else {
         return;
     };
@@ -2125,6 +2151,7 @@ pub fn still_dead_after_entry<S: Store>(
         killer: None,
         pose,
         corpse: None,
+        vitae_kept,
     });
     let id = p.character;
     let dead = ServerMessage::UpdateBoolVisual(VisualQuality {
@@ -2213,12 +2240,30 @@ pub(crate) fn returns_keeping<S: Store>(
     world: ConnId,
     kept_focus: f32,
 ) {
+    let vitae_kept = s
+        .players
+        .get(&world)
+        .and_then(|p| p.dying)
+        .map_or(0.0, |d| d.vitae_kept);
+    returns_sparing(s, net, world, kept_focus, vitae_kept);
+}
+
+/// As [`returns_keeping`], its effects as it died having added `vitae_kept` to the chance that the
+/// death takes no vitae.
+fn returns_sparing<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    kept_focus: f32,
+    vitae_kept: f32,
+) {
     let costs = s.vitae_costs.clone();
     let Some(p) = s.players.get(&world) else {
         return;
     };
     let most_focus = crate::focus::back_with(crate::focus::greatest(s, p), kept_focus);
-    // Death Hardiness gives its chance that the death takes no vitae.
+    // Death Hardiness gives its chance that the death takes no vitae, and the effects it died with
+    // add theirs.
     let hardy = {
         let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
         let held = crate::skills::held(&starting, &p.play.skills);
@@ -2229,7 +2274,11 @@ pub(crate) fn returns_keeping<S: Store>(
         )
     };
     #[allow(clippy::cast_possible_truncation)]
-    let spared = hardy.is_some_and(|c| s.rng.chance(c as f32));
+    let chance = match hardy {
+        Some(c) => Some(c as f32 + vitae_kept),
+        None => (vitae_kept > 0.0).then_some(vitae_kept),
+    };
+    let spared = chance.is_some_and(|c| c >= 1.0 || s.rng.chance(c));
     let Some(p) = s.players.get_mut(&world) else {
         return;
     };

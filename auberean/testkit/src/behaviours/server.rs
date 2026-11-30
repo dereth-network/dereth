@@ -5066,6 +5066,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.death.an-effect-keeps-vitae",
+        says: "A player's effects that raise Death Hardiness's quality add to the chance that its \
+               death takes no vitae, as they stood when it died: one of 1 spares the death though \
+               the death ends it; once it has run out, a death takes its 5 again.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-VITAE-HARDINESS"),
+        station: "yalain-testkit::cpu::play::dying::a_player_dying_under_an_effect_that_keeps_vitae_loses_none",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.death.attack-ends-after-the-message",
         says: "A player killed while attacking is told its death first; then a skill's use under \
                way is over and refused as interrupted, and a run of basic attacks fails as \
