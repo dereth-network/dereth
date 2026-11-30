@@ -179,7 +179,48 @@ fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
         let (ids, end) = all(&mut d);
         assert_eq!(ids, came, "{name}");
         assert!(end.is_err(), "{name}: {end:?}");
+        if limits == impatient() {
+            assert_eq!(end, Err(STALLED.to_owned()), "{name} says it stalled");
+        }
     }
+}
+
+/// A source whose every read waits out its timeout and fails with `kind`.
+struct Silent(ErrorKind);
+
+impl Read for Silent {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(self.0, "os error"))
+    }
+}
+
+impl Timed for Silent {
+    fn set_read_timeout(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Behaviour: none (the words a stalled stream ends with, on every system)
+/// A read that waits out its timeout ends the stream as stalled, whichever way the system says
+/// so: would-block (macOS and Linux) or timed out (Windows). The socket's own error is not what
+/// the stream ends with.
+#[test]
+fn a_read_that_waits_out_its_timeout_ends_the_stream_as_stalled_on_every_system() {
+    for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+        let mut buf = [0u8; 4];
+        let e =
+            read_by(&mut Silent(kind), &mut buf, Instant::now() + GUARD).expect_err("nothing came");
+        assert_eq!(e.kind(), ErrorKind::TimedOut, "{kind:?}");
+        assert_eq!(e.to_string(), STALLED, "{kind:?}");
+    }
+    // Any other failure is still told as itself.
+    let e = read_by(
+        &mut Silent(ErrorKind::ConnectionReset),
+        &mut [0u8; 4],
+        Instant::now() + GUARD,
+    )
+    .expect_err("the connection was reset");
+    assert_eq!(e.kind(), ErrorKind::ConnectionReset);
 }
 
 /// Behaviour: net.dat-patch.a-bulk-stream-nobody-answers-fails-so-the-patch-falls-back

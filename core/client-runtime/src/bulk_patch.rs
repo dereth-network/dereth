@@ -428,19 +428,35 @@ mod stream {
         }
     }
 
+    /// What a stream that brought no whole record in time ended with.
+    const STALLED: &str = "the stream stalled";
+
+    /// A source of the stream's bytes that can be told how long one read may wait.
+    trait Timed: Read {
+        fn set_read_timeout(&mut self, wait: Duration) -> std::io::Result<()>;
+    }
+
+    impl Timed for BufReader<TcpStream> {
+        fn set_read_timeout(&mut self, wait: Duration) -> std::io::Result<()> {
+            self.get_ref().set_read_timeout(Some(wait))
+        }
+    }
+
+    /// The stream stalled: its own deadline passed, or a read waited out its timeout, which the
+    /// socket reports as would-block on some systems and as timed out on others.
+    fn stalled() -> Error {
+        Error::new(ErrorKind::TimedOut, STALLED)
+    }
+
     /// Fill `buf` from `r` before `deadline`.
-    fn read_by(
-        r: &mut BufReader<TcpStream>,
-        buf: &mut [u8],
-        deadline: Instant,
-    ) -> std::io::Result<()> {
+    fn read_by(r: &mut impl Timed, buf: &mut [u8], deadline: Instant) -> std::io::Result<()> {
         let mut at = 0;
         while at < buf.len() {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(Error::new(ErrorKind::TimedOut, "the stream stalled"));
+                return Err(stalled());
             }
-            r.get_ref().set_read_timeout(Some(left))?;
+            r.set_read_timeout(left)?;
             match r.read(&mut buf[at..]) {
                 Ok(0) => {
                     return Err(Error::new(
@@ -450,6 +466,9 @@ mod stream {
                 }
                 Ok(n) => at += n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return Err(stalled())
+                }
                 Err(e) => return Err(e),
             }
         }

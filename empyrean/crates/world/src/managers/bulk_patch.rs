@@ -5,10 +5,11 @@
 //! single-use token for a ticket that holds the records it lacks. It connects over TCP from the
 //! session's own address, sends the magic, the version and the token, and reads every record as
 //! a `DddData` body behind its length as a `u32`, until a length of 0. TCP's own flow control is
-//! the only limit on the rate; the records go in whatever order the workers that build them
-//! finish. A ticket no client claims in [`TICKET_SECONDS`], and whatever a client that could not
-//! finish names in `0xF7EE`, goes back to the rate-limited `0xF7E2` queue, so a client that cannot
-//! reach the port is still patched.
+//! the only limit on the rate: a client that stops reading for a while, its own queue full, is
+//! waited for, and one that takes nothing for [`Limits::write`] is dropped. The records go in
+//! whatever order the workers that build them finish. A ticket no client claims in
+//! [`TICKET_SECONDS`], and whatever a client that could not finish names in `0xF7EE`, goes back to
+//! the rate-limited `0xF7E2` queue, so a client that cannot reach the port is still patched.
 //!
 //! The listener holds at most [`Limits::streams`] connections at once, each with its own thread
 //! and [`Limits::workers`] more while it sends; a connection past the cap, or from an address
@@ -50,7 +51,10 @@ pub struct Limits {
     pub workers: usize,
     /// How long a connection may take to send its hello.
     pub hello: Duration,
-    /// How long one write to a client may wait.
+    /// How long a client may take no byte of its stream before it is dropped, as one that has
+    /// stopped reading. A client that pauses for less (its own queue full, or its patch waiting
+    /// for the world's manifest) is waited for, and its stream goes on from the byte it stopped
+    /// at.
     pub write: Duration,
     /// Whether a ticket opens only from its session's own address (off only in tests, whose
     /// sessions have no real address).
@@ -68,7 +72,7 @@ impl Default for Limits {
                 .map_or(2, std::num::NonZero::get)
                 .clamp(1, 4),
             hello: Duration::from_secs(10),
-            write: Duration::from_secs(60),
+            write: Duration::from_secs(300),
             same_address: true,
         }
     }
@@ -320,6 +324,8 @@ impl Service {
 
     fn serve(&self, mut stream: TcpStream, ip: IpAddr) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind};
+        // Each write waits in the socket for the client to make room, so it must block.
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(self.limits.hello))?;
         let mut hello = [0u8; 24];
         stream.read_exact(&mut hello)?;
@@ -335,9 +341,10 @@ impl Service {
         let ticket = self
             .claim(&token, ip)
             .ok_or_else(|| Error::new(ErrorKind::PermissionDenied, "no such ticket"))?;
-        stream.set_write_timeout(Some(self.limits.write))?;
+        stream.wait_at_most(self.limits.write)?;
         let started = Instant::now();
-        let (records, bytes) = self.send(stream, &ticket)?;
+        let out = Patient::new(stream, self.limits.write, Instant::now);
+        let (records, bytes) = self.send(out, &ticket)?;
         let secs = started.elapsed().as_secs_f64();
         #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
         let mib = bytes as f64 / 1_048_576.0;
@@ -349,10 +356,10 @@ impl Service {
         Ok(())
     }
 
-    /// Every record of `ticket` down `stream`, in the ticket's order, built on
+    /// Every record of `ticket` down `out`, in the ticket's order, built on
     /// [`Limits::workers`] threads, then a length of 0. A worker builds a record at most
     /// [`AHEAD`] places past the last one written, so what waits to be written is bounded.
-    fn send(&self, stream: TcpStream, ticket: &Ticket) -> std::io::Result<(usize, u64)> {
+    fn send<W: Write>(&self, out: W, ticket: &Ticket) -> std::io::Result<(usize, u64)> {
         let next = AtomicUsize::new(0);
         // The records written so far, and whether the writer has stopped.
         let written = (Mutex::new((0usize, false)), Condvar::new());
@@ -394,40 +401,135 @@ impl Service {
                 }
                 written.1.notify_all();
             };
-            let mut out = BufWriter::with_capacity(1 << 20, stream);
-            let (mut records, mut bytes) = (0usize, 0u64);
-            let mut waiting: std::collections::BTreeMap<usize, Option<Vec<u8>>> =
-                std::collections::BTreeMap::new();
-            let mut due = 0usize;
-            for (at, frame) in rx {
-                waiting.insert(at, frame);
-                while let Some(frame) = waiting.remove(&due) {
-                    if let Some(frame) = frame {
-                        if let Err(e) = out.write_all(&frame) {
-                            stop();
-                            return Err(e);
-                        }
-                        records += 1;
-                        bytes += frame.len() as u64;
-                    }
-                    due += 1;
-                    if let Ok(mut w) = written.0.lock() {
-                        w.0 = due;
-                    }
-                    written.1.notify_all();
-                }
-            }
-            let end = out
-                .write_all(&0u32.to_le_bytes())
-                .and_then(|()| out.flush());
+            let mut out = BufWriter::with_capacity(1 << 20, out);
+            let sent = write_in_order(&mut out, rx, &written);
             stop();
-            end.map(|()| (records, bytes))
+            if sent.is_err() {
+                // A stream that has failed is not written to again on the way out: what is
+                // still buffered is dropped rather than flushed into another wait.
+                drop(out.into_parts());
+            }
+            sent
         })
     }
 }
 
 /// How far past the last record written a worker may build one.
 const AHEAD: usize = 64;
+
+/// The frames `rx` brings, each tagged with its place in the ticket, written to `out` in the
+/// ticket's order (a frame of `None` is a record that could not be read, and is skipped), then a
+/// length of 0: the records and bytes written. `written` holds how many places are done.
+fn write_in_order<W: Write>(
+    out: &mut W,
+    rx: std::sync::mpsc::Receiver<(usize, Option<Vec<u8>>)>,
+    written: &(Mutex<(usize, bool)>, Condvar),
+) -> std::io::Result<(usize, u64)> {
+    let (mut records, mut bytes) = (0usize, 0u64);
+    let mut waiting: std::collections::BTreeMap<usize, Option<Vec<u8>>> =
+        std::collections::BTreeMap::new();
+    let mut due = 0usize;
+    for (at, frame) in rx {
+        waiting.insert(at, frame);
+        while let Some(frame) = waiting.remove(&due) {
+            if let Some(frame) = frame {
+                out.write_all(&frame)?;
+                records += 1;
+                bytes += frame.len() as u64;
+            }
+            due += 1;
+            if let Ok(mut w) = written.0.lock() {
+                w.0 = due;
+            }
+            written.1.notify_all();
+        }
+    }
+    out.write_all(&0u32.to_le_bytes())?;
+    out.flush()?;
+    Ok((records, bytes))
+}
+
+/// A connection whose writes wait for room in it, as a blocking socket's do.
+trait Room: Write {
+    /// Make a write wait at most `most` for room before it reports would-block.
+    fn wait_at_most(&mut self, most: Duration) -> std::io::Result<()>;
+}
+
+impl Room for TcpStream {
+    fn wait_at_most(&mut self, most: Duration) -> std::io::Result<()> {
+        self.set_write_timeout(Some(most))
+    }
+}
+
+impl<R: Room> Room for &mut R {
+    fn wait_at_most(&mut self, most: Duration) -> std::io::Result<()> {
+        (**self).wait_at_most(most)
+    }
+}
+
+/// A client's connection as the stream writes to it. A write that finds no room in the client's
+/// socket (it reports would-block when its wait for room runs out, or when it wakes early) waits
+/// again for what is left of `stall`, and goes on from the byte the client last took: a write
+/// reports only bytes the client took, so none is lost or sent twice. A write the client takes
+/// nothing of for `stall`, by `now`, fails as timed out; so does one whose socket reports its wait
+/// running out as timed out itself, at the same bound. One cut short by a signal is tried again;
+/// any other error ends it.
+struct Patient<W, C> {
+    inner: W,
+    stall: Duration,
+    now: C,
+    /// Whether the socket's wait was cut to what was left of a write's bound, to be set back.
+    cut: bool,
+}
+
+impl<W: Room, C: FnMut() -> Instant> Patient<W, C> {
+    fn new(inner: W, stall: Duration, now: C) -> Self {
+        Self {
+            inner,
+            stall,
+            now,
+            cut: false,
+        }
+    }
+}
+
+impl<W: Room, C: FnMut() -> Instant> Write for Patient<W, C> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::io::{Error, ErrorKind};
+        if self.cut {
+            self.inner.wait_at_most(self.stall)?;
+            self.cut = false;
+        }
+        let since = (self.now)();
+        loop {
+            match self.inner.write(buf) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    let waited = (self.now)().saturating_duration_since(since);
+                    let left = self.stall.saturating_sub(waited);
+                    if left.is_zero() {
+                        return Err(Error::new(
+                            ErrorKind::TimedOut,
+                            format!("the client took nothing for {} s", self.stall.as_secs()),
+                        ));
+                    }
+                    self.inner.wait_at_most(left)?;
+                    self.cut = true;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        loop {
+            match self.inner.flush() {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                done => return done,
+            }
+        }
+    }
+}
 
 /// `item` of `ticket` behind its length, as the stream sends it, or `None` when it cannot be read.
 /// A compressed record goes as the world's shared copy of it; one the world holds no copy of is
@@ -548,4 +650,277 @@ pub fn take_declined(
         .partition(|(id, db)| named.contains(&(*db, *id)));
     pending.items = kept;
     again
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::io::{Error, ErrorKind, Write};
+    use std::net::Ipv4Addr;
+    use std::rc::Rc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use empyrean_dat::{DatDatabaseType, FakeDats};
+
+    use super::{BulkItem, Limits, Patient, Room, Service, Ticket};
+
+    const FIRST: u32 = 0x0600_0100;
+    const RECORDS: u32 = 24;
+    /// Most records go uncompressed at this size, so the stream is larger than the writer's
+    /// buffer and is written while the workers still build it.
+    const SIZE: usize = 96 * 1024;
+    const STALL: Duration = Duration::from_secs(300);
+    /// [`STALL`] in the one-second waits of [`Socket`].
+    const STALL_WAITS: usize = 300;
+
+    fn service() -> Service {
+        Service {
+            port: 0,
+            limits: Limits {
+                workers: 3,
+                ..Limits::default()
+            },
+            tickets: Mutex::default(),
+            held: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            threads: AtomicUsize::new(0),
+            turned_away: AtomicUsize::new(0),
+            deflated: AtomicUsize::new(0),
+        }
+    }
+
+    fn ticket() -> Ticket {
+        let mut fake = FakeDats::new();
+        for n in 0..RECORDS {
+            let bytes = (0..SIZE)
+                .map(|i| u8::try_from((i * 7 + n as usize * 13) % 251).expect("a byte"))
+                .collect();
+            fake = fake.with_raw(DatDatabaseType::Portal, FIRST + n, bytes);
+        }
+        Ticket {
+            items: (0..RECORDS)
+                .map(|n| BulkItem {
+                    id: FIRST + n,
+                    db: DatDatabaseType::Portal,
+                    compress: n % 4 == 0,
+                })
+                .collect(),
+            dats: fake.build().expect("fake dats"),
+            records: Arc::default(),
+            account: "a client".to_owned(),
+            address: Ipv4Addr::LOCALHOST.into(),
+            made: Instant::now(),
+        }
+    }
+
+    /// The whole stream as a client that never pauses takes it.
+    fn whole(service: &Service, ticket: &Ticket) -> Vec<u8> {
+        let mut out = Vec::new();
+        service.send(&mut out, ticket).expect("the stream");
+        out
+    }
+
+    /// Where each frame of `stream` starts, its closing length of 0 last.
+    fn frame_starts(stream: &[u8]) -> Vec<usize> {
+        let mut starts = vec![0];
+        let mut at = 0;
+        loop {
+            let len = u32::from_le_bytes(stream[at..at + 4].try_into().expect("a length"));
+            if len == 0 {
+                return starts;
+            }
+            at += 4 + len as usize;
+            starts.push(at);
+        }
+    }
+
+    /// A client's socket: a write takes at most `chunk` bytes and never runs past an offset in
+    /// `refusals`; one that starts there fails with that offset's errors first, in turn, as a
+    /// socket with no room reports would-block. Each would-block is a second gone on `clock`,
+    /// the wait the socket made before giving up. From `stops_at` on it takes nothing ever again.
+    struct Socket {
+        took: Vec<u8>,
+        chunk: usize,
+        refusals: BTreeMap<usize, Vec<ErrorKind>>,
+        stops_at: Option<usize>,
+        clock: Rc<Cell<Duration>>,
+        /// Writes refused, would-block or otherwise.
+        refused: usize,
+        /// Each time a write was told how long it may wait for room.
+        waits: Vec<Duration>,
+    }
+
+    impl Room for Socket {
+        fn wait_at_most(&mut self, most: Duration) -> std::io::Result<()> {
+            self.waits.push(most);
+            Ok(())
+        }
+    }
+
+    impl Socket {
+        fn new(clock: &Rc<Cell<Duration>>) -> Self {
+            Self {
+                took: Vec::new(),
+                chunk: 4093,
+                refusals: BTreeMap::new(),
+                stops_at: None,
+                clock: Rc::clone(clock),
+                refused: 0,
+                waits: Vec::new(),
+            }
+        }
+
+        fn refuse(&mut self, kind: ErrorKind) -> std::io::Result<usize> {
+            self.refused += 1;
+            if kind == ErrorKind::WouldBlock {
+                self.clock.set(self.clock.get() + Duration::from_secs(1));
+            }
+            Err(Error::from(kind))
+        }
+    }
+
+    impl Write for Socket {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let at = self.took.len();
+            if self.stops_at.is_some_and(|s| at >= s) {
+                return self.refuse(ErrorKind::WouldBlock);
+            }
+            if let Some(kind) = self.refusals.get_mut(&at).and_then(|k| {
+                let kind = k.first().copied();
+                if kind.is_some() {
+                    k.remove(0);
+                }
+                kind
+            }) {
+                return self.refuse(kind);
+            }
+            let next = self
+                .refusals
+                .range(at + 1..)
+                .find(|(_, k)| !k.is_empty())
+                .map(|(o, _)| *o)
+                .into_iter()
+                .chain(self.stops_at)
+                .min();
+            let n = buf
+                .len()
+                .min(self.chunk)
+                .min(next.map_or(usize::MAX, |o| o - at));
+            self.took.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A clock that moves only when the socket says it waited.
+    fn clock(at: &Rc<Cell<Duration>>) -> impl FnMut() -> Instant {
+        let origin = Instant::now();
+        let at = Rc::clone(at);
+        move || origin + at.get()
+    }
+
+    /// Divergence: V519
+    ///
+    /// A client whose socket has no room, again and again and at awkward places (before the
+    /// first byte, inside a record's length, inside its body, past the writer's buffer, inside
+    /// the closing length), and once for most of the bound in one go, is waited for each time:
+    /// the stream goes on from the byte it stopped at, and the client takes every byte once.
+    #[test]
+    fn a_client_whose_socket_fills_mid_stream_is_waited_for_and_takes_every_byte_once() {
+        let (service, ticket) = (service(), ticket());
+        let want = whole(&service, &ticket);
+        let starts = frame_starts(&want);
+        assert_eq!(starts.len(), RECORDS as usize + 1);
+        let end = *starts.last().expect("the end");
+        assert!(want.len() > 1 << 20, "larger than the writer's buffer");
+
+        let at = Rc::new(Cell::new(Duration::ZERO));
+        let mut socket = Socket::new(&at);
+        let blocked = |n: usize| vec![ErrorKind::WouldBlock; n];
+        let mut mixed = blocked(2);
+        mixed.insert(1, ErrorKind::Interrupted);
+        for (offset, kinds) in [
+            (0, blocked(3)),
+            (2, mixed),
+            (starts[1] + 4 + 1000, blocked(5)),
+            (starts[5] + 3, blocked(2)),
+            ((1 << 20) + 17, blocked(STALL_WAITS - 1)),
+            (starts[RECORDS as usize - 1] + 1, blocked(4)),
+            (end + 2, blocked(3)),
+        ] {
+            socket.refusals.insert(offset, kinds);
+        }
+        let refusals: usize = socket.refusals.values().map(Vec::len).sum();
+
+        let sent = service.send(Patient::new(&mut socket, STALL, clock(&at)), &ticket);
+        assert_eq!(
+            sent.expect("the stream completes"),
+            (RECORDS as usize, u64::try_from(end).expect("a size"))
+        );
+        assert!(socket.took == want, "every byte once, in order");
+        assert_eq!(socket.refused, refusals, "each refusal met once");
+        // The whole bound is set back before the next write after each pause but the last.
+        assert!(
+            socket.waits.iter().all(|w| *w <= STALL),
+            "no wait past the bound"
+        );
+        assert_eq!(socket.waits.iter().filter(|w| **w == STALL).count(), 6);
+        assert_eq!(service.threads(), 0, "its workers have ended");
+    }
+
+    /// Divergence: V519
+    ///
+    /// A client that takes nothing for the whole bound is dropped: the stream fails as timed out
+    /// having sent what the client took, its workers end, and nothing more is written to it on
+    /// the way out.
+    #[test]
+    fn a_client_that_takes_nothing_for_the_whole_bound_is_dropped() {
+        let (service, ticket) = (service(), ticket());
+        let want = whole(&service, &ticket);
+        let stops_at = (3 << 19) + 5;
+
+        let at = Rc::new(Cell::new(Duration::ZERO));
+        let mut socket = Socket::new(&at);
+        socket.stops_at = Some(stops_at);
+        let sent = service.send(Patient::new(&mut socket, STALL, clock(&at)), &ticket);
+        let e = sent.expect_err("dropped");
+        assert_eq!(e.kind(), ErrorKind::TimedOut, "{e}");
+        assert!(socket.took == want[..stops_at], "what it took, as sent");
+        assert_eq!(
+            socket.refused, STALL_WAITS,
+            "one wait a second until the bound, and none after it"
+        );
+        let left = (1..STALL_WAITS)
+            .rev()
+            .map(|s| Duration::from_secs(u64::try_from(s).expect("seconds")));
+        assert!(
+            socket.waits.iter().copied().eq(left),
+            "each wait for what is left of the bound: {:?}",
+            socket.waits
+        );
+        assert_eq!(service.threads(), 0, "its workers have ended");
+    }
+
+    /// Divergence: V519
+    ///
+    /// Any other failure of the client's socket ends the stream at once.
+    #[test]
+    fn any_other_socket_error_ends_the_stream_at_once() {
+        let (service, ticket) = (service(), ticket());
+        let at = Rc::new(Cell::new(Duration::ZERO));
+        let mut socket = Socket::new(&at);
+        socket
+            .refusals
+            .insert(40_000, vec![ErrorKind::BrokenPipe; 5]);
+        let sent = service.send(Patient::new(&mut socket, STALL, clock(&at)), &ticket);
+        assert_eq!(sent.expect_err("ended").kind(), ErrorKind::BrokenPipe);
+        assert_eq!(socket.refused, 1, "not tried again");
+        assert_eq!(service.threads(), 0, "its workers have ended");
+    }
 }
