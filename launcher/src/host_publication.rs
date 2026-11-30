@@ -14,6 +14,7 @@
 use crate::{components, host_config, host_runtime};
 use dereth_launch::choices;
 use dereth_launch::datset::SetKind;
+use dereth_launch::world::Game;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -1332,6 +1333,71 @@ pub fn hosted_yalain(root: &Path, slug: &str) -> Option<PathBuf> {
     }
     let dir = root.join(crate::hosts::AUBEREAN_HOSTS).join(id);
     dir.is_dir().then_some(dir)
+}
+
+/// What this launcher knows of a world it hosts, from the world's own folder, while the world
+/// itself may say nothing (it is stopped, or does not answer the status ping).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hosted {
+    /// How its server is, as its supervisor says ([`host_runtime::status`]).
+    pub phase: String,
+    /// The players on it, as its supervisor last counted them while it runs.
+    pub players: Option<u32>,
+    /// The era its settings give (`[era] profile`); `None` for a Yalain world, which has only the
+    /// end of retail.
+    pub era: Option<String>,
+    /// The rules it plays, as the list of worlds names them: a Yalain world's `[server] ruleset`;
+    /// `PvE` for an Empyrean world, whose settings never turn player killing on (only an admin
+    /// can, in the world).
+    pub ruleset: Option<String>,
+}
+
+/// Each of the player's worlds that is one this launcher hosts, in the launcher's data folder
+/// `root`, by its slug in the list: how it is, and its era and rules, from its folder.
+#[must_use]
+pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
+    let Ok(worlds) = player_worlds(root) else {
+        return BTreeMap::new();
+    };
+    let mut hosted = BTreeMap::new();
+    for (slug, id) in worlds {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            continue;
+        }
+        let dereth = root.join("hosts").join(&id);
+        let (dir, game) = if dereth
+            .join(host_runtime::config_file(Game::Dereth))
+            .is_file()
+        {
+            (dereth, Game::Dereth)
+        } else {
+            (
+                root.join(crate::hosts::AUBEREAN_HOSTS).join(&id),
+                Game::Auberean,
+            )
+        };
+        let Ok(settings) = host_runtime::read_settings(&dir, game) else {
+            continue;
+        };
+        let status = host_runtime::status(&dir);
+        let (era, ruleset) = match game {
+            Game::Dereth => (Some(settings.era), Some("PvE")),
+            Game::Auberean => (None, crate::host_yalain::listed_ruleset(&settings.ruleset)),
+        };
+        hosted.insert(
+            slug,
+            Hosted {
+                players: status
+                    .players
+                    .filter(|_| status.phase == "running")
+                    .and_then(|n| u32::try_from(n).ok()),
+                phase: status.phase,
+                era,
+                ruleset: ruleset.map(str::to_owned),
+            },
+        );
+    }
+    hosted
 }
 
 pub fn play_inputs(root: &Path, slug: &str) -> Result<Option<PlayInputs>, String> {

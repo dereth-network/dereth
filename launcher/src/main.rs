@@ -1990,15 +1990,17 @@ mod tests {
     }
 
     /// The era setting on the page of a world the player added shows the era the world says it
-    /// plays, and cannot change it; only for a world that says none does it show the era the
-    /// player set, or "Not sure" for none.
+    /// plays, or a hosted world's settings give, and cannot change it; only for a world that says
+    /// none does it show the era the player set, or "Not sure" for none.
     #[test]
     fn a_world_added_by_hand_shows_the_era_it_says_in_its_era_setting() {
         let setting = page_function("eraSetting");
         for line in [
             r#"const said = world.era_source === "world";"#,
-            r#"const chosen = said ? world.era || "eor" : world.era_source === "player" ? world.era : null;"#,
+            r#"const hosted = world.era_source === "host";"#,
+            r#"const chosen = said || hosted ? world.era || "eor" : world.era_source === "player" ? world.era : null;"#,
             "const locked = said ? ` disabled",
+            ": hosted ? ` disabled",
             "${locked}>${eraOptions(chosen)}</select>",
         ] {
             assert!(setting.contains(line), "{line}");

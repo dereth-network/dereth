@@ -252,6 +252,9 @@ pub enum Told {
     World,
     /// The player, for a world they added by hand; what the world says of itself wins.
     Player,
+    /// The launcher that hosts the world, from the world's own settings, while the world says
+    /// nothing of itself (it is stopped, or has not answered yet); what the world says wins.
+    Host,
 }
 
 /// How sure a world's shown era is.
@@ -388,6 +391,10 @@ pub struct World {
     /// other world, and for a relayed one before its launch.
     #[serde(skip)]
     pub upstream: Option<Endpoint>,
+    /// For a world this launcher hosts, how its server is, as the launcher that runs it says:
+    /// `running`, `starting`, `stopping`, `stopped` or `failed`. `None` for every other world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_phase: Option<String>,
 }
 
 /// The logon version string every emulator requires today.

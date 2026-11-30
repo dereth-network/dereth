@@ -7,7 +7,7 @@
 //! dat set) runs on its own thread and lands back in the same state, where the page's next snapshot
 //! finds it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,9 +33,9 @@ use dereth_launch::serverlist::{ListCache, ListSource};
 use dereth_launch::state::{Account, Favourite, LauncherState, Loaded, Realm, Recent, WorldPrefs};
 use dereth_launch::status::LiveStatus;
 use dereth_launch::vault::{target, SecretFile, Vault};
-#[cfg(test)]
-use dereth_launch::world::WorldState;
-use dereth_launch::world::{AccountModel, Emulator, Game, StatusMethod, World};
+use dereth_launch::world::{
+    AccountModel, Emulator, EraState, Game, StatusMethod, Told, World, WorldState,
+};
 use serde::{Deserialize, Serialize};
 
 const STATUS_INTERVAL: Duration = Duration::from_secs(60);
@@ -755,6 +755,10 @@ pub struct Backend {
     /// Whether each server answered the server-tracker login, for worlds with no status document.
     probed: HashMap<String, bool>,
     probing: HashSet<String>,
+    /// The worlds this launcher hosts, by their slugs in the list, as their folders say: how each
+    /// is, and its era and rules ([`crate::host_publication::hosted_worlds`]), read again each
+    /// tick.
+    hosted: BTreeMap<String, crate::host_publication::Hosted>,
     /// Whether the page shows the worlds (its home, the list or a world's page): only then are
     /// the worlds that answered asked again how they are.
     worlds_shown: bool,
@@ -930,6 +934,7 @@ impl Backend {
             download_cancel: Arc::new(AtomicBool::new(false)),
             job_cancel: Arc::new(AtomicBool::new(false)),
             place_packages: HashMap::new(),
+            hosted: crate::host_publication::hosted_worlds(&folders.data),
             folders,
             state,
             dereth,
@@ -1043,9 +1048,50 @@ impl Backend {
     /// Every world: the list's, then the servers the player added, each with what it said of
     /// itself, else the hub's word, else whether it answered the server-tracker login.
     fn all_worlds(&self) -> impl Iterator<Item = World> + '_ {
-        self.list.shown(&self.state, now(), |slug| {
-            (self.live.get(slug), self.probed.get(slug).copied())
-        })
+        self.list
+            .shown(&self.state, now(), |slug| {
+                (self.live.get(slug), self.probed.get(slug).copied())
+            })
+            .map(|w| self.as_hosted(w))
+    }
+
+    /// `w`, when it is a world this launcher hosts, as the launcher knows it: up or down as its
+    /// supervisor says, whatever any ping answered; its players, when the world itself gave no
+    /// count; its rules, from its settings; and its era, from its settings while the world says
+    /// none itself.
+    fn as_hosted(&self, mut w: World) -> World {
+        let Some(h) = self.hosted.get(&w.slug) else {
+            return w;
+        };
+        w.state = match h.phase.as_str() {
+            "running" if w.state == WorldState::High => WorldState::High,
+            "running" => WorldState::Online,
+            "starting" => WorldState::Starting,
+            _ => WorldState::Offline,
+        };
+        if w.state == WorldState::Offline {
+            w.players = None;
+        } else if w.players.is_none() {
+            w.players = h.players;
+        }
+        if h.ruleset.is_some() {
+            w.ruleset.clone_from(&h.ruleset);
+            w.rules = w.rules_of().map(str::to_owned);
+        }
+        if w.era_source != Some(Told::World) {
+            if let Some(era) = &h.era {
+                w.era = Some(era.clone());
+                w.era_source = Some(Told::Host);
+                w.era_state = EraState::Known;
+            }
+        }
+        w.host_phase = Some(h.phase.clone());
+        w
+    }
+
+    /// Read again how each world this launcher hosts is, from its folder.
+    pub fn refresh_hosted(&mut self) {
+        self.hosted = crate::host_publication::hosted_worlds(&self.folders.data);
     }
 
     /// Put the hub this launcher reads in `command`'s environment, for the client it starts to
@@ -1455,7 +1501,9 @@ impl Backend {
                 }
             });
         }
-        lock(shared).poll_running();
+        let mut b = lock(shared);
+        b.refresh_hosted();
+        b.poll_running();
     }
 
     /// The page shows the worlds, or no longer does ([`Self::pings_due`]).
@@ -1463,15 +1511,19 @@ impl Backend {
         self.worlds_shown = shown;
     }
 
-    /// The worlds to ask how they are again, with the status ping: those that answered it, each a
-    /// minute after it was last asked, while the page shows the worlds.
+    /// The worlds to ask how they are again, with the status ping: those that answered it, and
+    /// those this launcher hosts while they run, each a minute after it was last asked, while the
+    /// page shows the worlds.
     fn pings_due(&self) -> Vec<String> {
         if !self.worlds_shown {
             return Vec::new();
         }
         self.all_worlds()
             .filter(|w| w.status_method != StatusMethod::EmpyreanHttp)
-            .filter(|w| self.live.contains_key(&w.slug) && !self.probing.contains(&w.slug))
+            .filter(|w| {
+                self.live.contains_key(&w.slug) || w.host_phase.as_deref() == Some("running")
+            })
+            .filter(|w| !self.probing.contains(&w.slug))
             .filter(|w| {
                 self.polled
                     .get(&w.slug)
@@ -2436,6 +2488,7 @@ impl Backend {
         if crate::host_publication::sync_hosted_eras(&self.folders.data, &mut self.state) {
             self.save();
         }
+        self.refresh_hosted();
     }
 
     /// Remove a server the player added, and every password kept for it.
@@ -3981,6 +4034,159 @@ mod tests {
         write(&settings("eor"));
         b.hosted_eras_changed();
         assert_eq!(b.world(&slug).unwrap().era.as_deref(), Some("eor"));
+    }
+
+    /// An Empyrean world the launcher hosts, in the backend's data folder, as Host a world makes
+    /// it, added to the list: its folder and its slug.
+    fn hosted_empyrean(b: &mut Backend, era: &str) -> (PathBuf, String) {
+        let data = b.folders.data.clone();
+        let host = data.join("hosts").join("host-3");
+        std::fs::create_dir_all(&host).unwrap();
+        let definition = crate::host_runtime::Definition {
+            id: "host-3".into(),
+            version: "0.3.9".into(),
+            program: data.join("empyrean-server"),
+            wrapper: data.join("dereth-host"),
+            checkout: false,
+            game: Game::Dereth,
+        };
+        crate::host_runtime::write_json(&host.join("host.json"), &definition).unwrap();
+        let settings = crate::host_config::Settings {
+            name: "Emergence".into(),
+            dats: data.join("dats"),
+            bind: "127.0.0.1".into(),
+            port: 9400,
+            era: era.into(),
+            ..crate::host_config::Settings::default()
+        };
+        std::fs::write(
+            host.join("empyrean.toml"),
+            settings.update_config("").unwrap(),
+        )
+        .unwrap();
+        let slug = b.open_host_world(&host).unwrap();
+        (host, slug)
+    }
+
+    /// The supervisor of a hosted world says `phase`, with `players` on it; while it runs it holds
+    /// the world's lock, which the guard returned keeps.
+    fn supervisor_says(host: &Path, phase: &str, players: Option<u64>) -> Option<std::fs::File> {
+        let guard = matches!(phase, "starting" | "running" | "stopping").then(|| {
+            let guard = std::fs::File::create(host.join("run.lock")).unwrap();
+            guard.lock().unwrap();
+            guard
+        });
+        crate::host_runtime::write_json(
+            &host.join("status.json"),
+            &crate::host_runtime::Status {
+                phase: phase.into(),
+                players,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        guard
+    }
+
+    /// A world the launcher hosts is up or down as its supervisor says, with no answer to the
+    /// status ping: online while it runs, with the players it counts, starting while it starts,
+    /// offline once it stops or fails. Its rules and era are its settings', the era marked as the
+    /// host's, never unknown or assumed.
+    #[test]
+    fn a_hosted_world_shows_its_supervisors_status_and_its_settings_rules_and_era() {
+        let (mut b, _dir) = backend("hosted-status");
+        let (host, slug) = hosted_empyrean(&mut b, "infiltration");
+        let shown = |b: &Backend| {
+            let w = b.world(&slug).unwrap();
+            (w.state, w.players, w.host_phase)
+        };
+
+        // Never started: stopped.
+        b.refresh_hosted();
+        assert_eq!(
+            shown(&b),
+            (WorldState::Offline, None, Some("stopped".into()))
+        );
+        let w = b.world(&slug).unwrap();
+        assert_eq!(
+            (w.ruleset.as_deref(), w.rules.as_deref()),
+            (Some("PvE"), Some("pve")),
+            "an Empyrean world's settings never turn player killing on"
+        );
+        assert_eq!(
+            (w.era.as_deref(), w.era_source, w.era_state),
+            (Some("infiltration"), Some(Told::Host), EraState::Known)
+        );
+
+        let starting = supervisor_says(&host, "starting", None);
+        b.refresh_hosted();
+        assert_eq!(
+            shown(&b),
+            (WorldState::Starting, None, Some("starting".into()))
+        );
+        drop(starting);
+
+        let running = supervisor_says(&host, "running", Some(3));
+        b.refresh_hosted();
+        assert!(!b.live.contains_key(&slug), "no ping answered");
+        assert_eq!(
+            shown(&b),
+            (WorldState::Online, Some(3), Some("running".into()))
+        );
+
+        // Stopped, its last count goes with it.
+        drop(running);
+        supervisor_says(&host, "stopped", Some(3));
+        b.refresh_hosted();
+        assert_eq!(
+            shown(&b),
+            (WorldState::Offline, None, Some("stopped".into()))
+        );
+
+        // A supervisor that ended without stopping it: failed, offline.
+        drop(supervisor_says(&host, "running", Some(3)));
+        b.refresh_hosted();
+        assert_eq!(
+            shown(&b),
+            (WorldState::Offline, None, Some("failed".into()))
+        );
+    }
+
+    /// A hosted world that answers the status ping is still up or down as its supervisor says;
+    /// the answer gives it its players, its version and its era, which is then the world's own.
+    /// While it runs and has not answered, it is asked.
+    #[test]
+    fn a_hosted_worlds_ping_answer_adds_its_players_version_and_era() {
+        let (mut b, _dir) = backend("hosted-ping");
+        let (host, slug) = hosted_empyrean(&mut b, "eor");
+        b.refresh_hosted();
+        assert!(!b.pings_due().contains(&slug), "stopped: not asked");
+
+        let _running = supervisor_says(&host, "running", Some(1));
+        b.refresh_hosted();
+        assert!(b.pings_due().contains(&slug), "running: asked");
+
+        b.live.insert(
+            slug.clone(),
+            LiveStatus {
+                state: WorldState::Starting,
+                players: Some(4),
+                version: Some("0.4.0".into()),
+                era: Some("eor".into()),
+                software: Some("Empyrean".into()),
+                ..LiveStatus::default()
+            },
+        );
+        let w = b.world(&slug).unwrap();
+        assert_eq!(
+            (w.state, w.players, w.emulator_version.as_deref()),
+            (WorldState::Online, Some(4), Some("0.4.0"))
+        );
+        assert_eq!(
+            (w.era.as_deref(), w.era_source),
+            (Some("eor"), Some(Told::World))
+        );
+        assert_eq!(w.ruleset.as_deref(), Some("PvE"));
     }
 
     /// A launch of an Asheron's Call 2 world is kept as any launch is: the account for the world,

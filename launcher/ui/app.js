@@ -188,12 +188,13 @@ function eraFact(w) {
   if (w.era_state === "unknown") return "era unknown";
   return eraText(w);
 }
-// Beside the era, a word or two: "verified" when the world said it, "set by you" when the player
-// set it for a world they added, "assumed" when it is the end of retail for a world that does not
-// say; nothing while it is checking or unknown.
+// Beside the era, a word or two: "verified" when the world said it, "set by host" when it is the
+// setting of a world this launcher hosts, "set by you" when the player set it for a world they
+// added, "assumed" when it is the end of retail for a world that does not say; nothing while it
+// is checking or unknown.
 function eraNote(w) {
   if (w.era_state === "checking" || w.era_state === "unknown") return "";
-  const said = w.era_source === "world" ? "verified" : w.era_source === "player" ? "set by you" : "assumed";
+  const said = w.era_source === "world" ? "verified" : w.era_source === "host" ? "set by host" : w.era_source === "player" ? "set by you" : "assumed";
   return `<span class="era-note">(${said})</span>`;
 }
 // The eras a world the player adds may play, the first "Not sure", which is the end of retail:
@@ -202,12 +203,15 @@ function eraOptions(chosen) {
   return `<option value="" ${chosen ? "" : "selected"}>Not sure</option>`
     + (ui.snap?.eras ?? []).filter((e) => e.offered || e.name === chosen).map((e) => `<option value="${esc(e.name)}" ${chosen === e.name ? "selected" : ""}>${esc(e.label)}</option>`).join("");
 }
-// The era setting of a world the player added: the era the world says it plays, which no setting
-// changes, or else the one the player set, "Not sure" when they set none.
+// The era setting of a world the player added: the era the world says it plays, or the one its
+// settings give for a world this launcher hosts, which no setting here changes; or else the one
+// the player set, "Not sure" when they set none.
 function eraSetting(world) {
   const said = world.era_source === "world";
-  const chosen = said ? world.era || "eor" : world.era_source === "player" ? world.era : null;
-  const locked = said ? ` disabled${tipOf(`${world.name} says it plays ${eraLabel(chosen)}.`)}` : "";
+  const hosted = world.era_source === "host";
+  const chosen = said || hosted ? world.era || "eor" : world.era_source === "player" ? world.era : null;
+  const locked = said ? ` disabled${tipOf(`${world.name} says it plays ${eraLabel(chosen)}.`)}`
+    : hosted ? ` disabled${tipOf(`${world.name} plays ${eraLabel(chosen)}; change it where you host it.`)}` : "";
   return `<select id="world-era" class="field" data-slug="${esc(world.slug)}" style="max-width:260px"${locked}>${eraOptions(chosen)}</select>`;
 }
 // The server software and, when the world says it, its version: "ACE | v1.77.4778".
@@ -1848,13 +1852,19 @@ function eraChanges(w) {
   return [plus.length ? `plus ${plus.join(", ")}` : "", minus.length ? `without ${minus.join(", ")}` : ""].filter(Boolean).join("; ");
 }
 
+// How a world this launcher hosts is, as its server's row on Host a world says it: "Running",
+// "Stopped" and so on.
+function hostedStatus(w) {
+  return PHASES[w.host_phase]?.[1] ?? w.host_phase;
+}
+
 // An open row: what the world says about itself, its era and what it changes, and the way to its page.
 function worldDetail(w) {
   const links = [["Website", w.links.website], ["Discord", w.links.discord], ["Rules", w.links.rules]].filter(([, u]) => u);
   const changes = eraChanges(w);
   const facts = [
     ["EMULATOR", emulatorLabel(w)],
-    ["STATUS", w.development_status ?? "unknown"],
+    ["STATUS", w.host_phase ? hostedStatus(w) : w.development_status ?? "unknown"],
     ["RULES", rulesText(w) || "unknown"],
     ["PLAYERS", playersLabel(w)],
     ...(w.reach?.text ? [["REACHED", w.reach.text]] : []),
