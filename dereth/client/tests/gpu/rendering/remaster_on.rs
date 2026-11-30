@@ -61,8 +61,10 @@ const PASSES_OFF: [(&str, [f64; 4]); 12] = [
     ("dungeon-candles", [0.08, 0.0, 2.91, 14.1]),
 ];
 
-/// [`PASSES_OFF`] where Direct3D 12 rounds them differently, per vertex, mean only.
-const PASSES_OFF_D3D12: [(&str, f64); 3] = [("holtburg", 0.26), ("dusk", 0.07), ("doorway", 0.20)];
+/// [`PASSES_OFF`] where Direct3D 12 rounds them differently, per vertex, mean only: its mean is
+/// two ten-thousandths over Vulkan's at holtburg and a thousandth under at dusk, and each pair
+/// rounds either side of the boundary.
+const PASSES_OFF_D3D12: [(&str, f64); 2] = [("holtburg", 0.26), ("dusk", 0.07)];
 
 /// At every station, against Retail Look on the lit pixels: the remaster with retail's light per
 /// vertex is within half a display level on average with at most 1% of pixels over 8 levels;
