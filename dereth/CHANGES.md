@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- Navigator: map spots and the destination belong to the character that picked them.
 
 ## 0.4.25 (2026-11-29)
 - Character creation shows a world's own map and starting places.

@@ -26,6 +26,7 @@ dereth_testkit::scenarios! {
     scenario_the_navigators_buttons_are_up_only_when_they_can_act => the_navigators_buttons_are_up_only_when_they_can_act ["plugins.samples.the-navigators-buttons-are-up-only-when-they-can-act"],
     scenario_the_navigators_one_list_holds_saved_chat_and_map_places_under_its_filter_and_deletes_them => the_navigators_one_list_holds_saved_chat_and_map_places_under_its_filter_and_deletes_them ["plugins.samples.the-navigators-one-list-holds-saved-chat-and-map-places-under-its-filter-and-deletes-them"],
     scenario_the_navigator_keeps_its_target_map_clicks_and_chat_coordinates_across_a_reload => the_navigator_keeps_its_target_map_clicks_and_chat_coordinates_across_a_reload ["plugins.samples.the-navigator-keeps-its-target-map-clicks-and-chat-coordinates-across-a-reload"],
+    scenario_the_navigators_map_spots_and_destination_are_the_characters_on_its_world_alone => the_navigators_map_spots_and_destination_are_the_characters_on_its_world_alone ["plugins.samples.the-navigator-keeps-its-target-map-clicks-and-chat-coordinates-across-a-reload"],
     scenario_the_navigator_walks_round_a_wall_where_the_client_makes_no_journeys => the_navigator_walks_round_a_wall_where_the_client_makes_no_journeys ["plugins.samples.the-navigator-walks-round-a-wall-where-the-client-makes-no-journeys"],
     scenario_the_navigator_lists_a_place_once_and_puts_its_exact_name_first => the_navigator_lists_a_place_once_and_puts_its_exact_name_first ["plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest"],
     scenario_a_dungeon_found_by_name_is_gone_into_though_another_portal_shares_its_name => a_dungeon_found_by_name_is_gone_into_though_another_portal_shares_its_name ["plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest"],
@@ -696,6 +697,101 @@ fn the_navigator_keeps_its_target_map_clicks_and_chat_coordinates_across_a_reloa
     assert!(
         dump.contains("41.9N 34.1E") && dump.contains("Alice") && dump.contains("42.0N 33.5E"),
         "the chat's coordinates and the map's spot kept:\n{dump}"
+    );
+    note_asserted(
+        "plugins.samples.the-navigator-keeps-its-target-map-clicks-and-chat-coordinates-across-a-reload",
+    );
+}
+
+/// The spots picked on the map and the destination are kept for the character that picked them, on
+/// its world: the same character finds them again, but a character of the same name on another
+/// world, another character on the same world, and one made again under the same name (another
+/// object id) find none of them; nor does anyone find those an earlier version kept for the whole
+/// world.
+fn the_navigators_map_spots_and_destination_are_the_characters_on_its_world_alone() {
+    use super::inventory::SharedStorage;
+    use dereth_client_contract::panels::map::{MapButton, MapClick};
+    use dereth_plugin_host::PluginStorage;
+    let on = |storage: &SharedStorage, run: PluginRun, character: &str| {
+        let mut run = run.with_storage(Box::new(storage.clone()));
+        run.load(read_package(
+            &dereth_testkit::conformance::workspace_root().join("dereth/plugins/navigator"),
+        ));
+        run.scripted_world(character, Vec::new());
+        run.advance(1.0);
+        run
+    };
+    // What a run shows of the spot and the destination: the destination's markers, and the spot
+    // in the list.
+    let shown = |run: &mut PluginRun| {
+        let marked = run.overlays().contains("label=\"42.3N 33.8E\"");
+        run.type_line("/nav");
+        let listed = run.ui_dump().contains("42.0N 33.5E");
+        (marked, listed)
+    };
+    let storage = SharedStorage::default();
+    let mut tester = on(&storage, PluginRun::new(), "Tester");
+    tester.map_click(&MapClick {
+        ns: 42.0,
+        ew: 33.5,
+        button: MapButton::Right,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    });
+    tester.type_line("/nav 42.3N 33.8E");
+    tester.advance(0.5);
+    tester.unload(ID);
+
+    let mut again = on(&storage, PluginRun::new(), "Tester");
+    assert_eq!(
+        shown(&mut again),
+        (true, true),
+        "the same character finds them"
+    );
+    for (who, run, name) in [
+        (
+            "the same name on another world",
+            PluginRun::new().with_world_name("Elsewhere"),
+            "Tester",
+        ),
+        ("another character on the world", PluginRun::new(), "Other"),
+        (
+            "a character made again under the same name",
+            PluginRun::new().with_player_id(0x5000_0002),
+            "Tester",
+        ),
+    ] {
+        let mut run = on(&storage, run, name);
+        assert_eq!(shown(&mut run), (false, false), "{who}");
+    }
+
+    // Kept for the whole world, as an earlier version kept them: left there, never shown.
+    let mut kept = storage.clone();
+    let mine = kept
+        .load(
+            ID,
+            &format!("character:{}::Tester", dereth_testkit::plugins::WORLD_NAME),
+        )
+        .expect("the character's store");
+    let mut nav = Value::from_json(&mine).expect("a store").get("nav").clone();
+    if let Value::Map(m) = &mut nav {
+        assert!(m.remove("id").is_some(), "kept with the character's id");
+    }
+    let legacy = SharedStorage::default();
+    let world = format!("world:{}", dereth_testkit::plugins::WORLD_NAME);
+    legacy
+        .clone()
+        .save(ID, &world, &Value::map().with("nav", nav).to_json());
+    let mut run = on(&legacy, PluginRun::new(), "Tester");
+    assert_eq!(shown(&mut run), (false, false), "the world's old spots");
+    run.unload(ID);
+    assert!(
+        legacy
+            .clone()
+            .load(ID, &world)
+            .is_some_and(|t| t.contains("33.5")),
+        "the world's old spots are left where they were"
     );
     note_asserted(
         "plugins.samples.the-navigator-keeps-its-target-map-clicks-and-chat-coordinates-across-a-reload",

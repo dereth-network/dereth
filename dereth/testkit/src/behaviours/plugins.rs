@@ -1992,7 +1992,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.samples.the-navigator-keeps-its-target-map-clicks-and-chat-coordinates-across-a-reload",
         says: "The Navigator sample keeps its destination, the spots picked on the map and the \
-               coordinates seen in chat for the world, so a reload puts them back.",
+               coordinates seen in chat for the character on its world, so a reload puts them \
+               back, and another character never sees them, whatever its name or world.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-KEPT-STATE"),

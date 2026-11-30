@@ -11,7 +11,8 @@
 --
 -- Every place is one the client learned in this world or the player saved: the plugin brings none
 -- of its own. The destination, the map's spots and the coordinates seen in chat are kept for the
--- world, so they are there again after a reload.
+-- character on its world, so they are there again after a reload, and never for another
+-- character, whatever its name or world.
 --
 -- The commands are shortcuts to the same:
 --
@@ -66,12 +67,20 @@ local function say(text)
 	chat.print("[Nav] " .. text)
 end
 
--- The world's store, or nil before login.
-local function world()
+-- The character's store (this character on this world and account), or nil before login.
+local function character()
 	local ok, s = pcall(function()
-		return store.world
+		return store.character
 	end)
 	return ok and s or nil
+end
+
+-- The character's object id: a character made again under the same name is another character.
+local function me()
+	local ok, id = pcall(function()
+		return game.player.id
+	end)
+	return ok and id or nil
 end
 
 -- The main window, about nine tenths the map window's width and under half its height: the list
@@ -135,17 +144,18 @@ local function sync_buttons()
 end
 
 -- Keep the destination (a place: an object's id means nothing after a reload), the map's spots
--- and the coordinates seen in chat for this world.
+-- and the coordinates seen in chat for this character, with its id. (They were once kept for the
+-- world, `store.world.nav`, whichever character picked them; those are left there, unread.)
 local function remember()
-	local w = world()
-	if w == nil then
+	local w = character()
+	if w == nil or me() == nil then
 		return
 	end
 	local t = nil
 	if target ~= nil and target.object == nil and target.place ~= nil then
 		t = { name = target.name, place = target.place, travel = target.travel }
 	end
-	w.nav = { target = t, clicks = clicks, chat = C.recent }
+	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent }
 end
 
 -- Stop what this plugin set going: a journey, a walk or a route.
@@ -576,17 +586,18 @@ local function journey_target(rest)
 	return nil
 end
 
--- What was kept for this world, read once the world's store is there: the map's spots, the
--- coordinates seen in chat and the destination, its markers put back.
+-- What was kept for this character, read once its store is there: the map's spots, the
+-- coordinates seen in chat and the destination, its markers put back. What another character of
+-- the same name kept (one made again, with another id) is not this one's.
 local restored = false
 local function restore()
-	local w = world()
-	if w == nil then
+	local w = character()
+	if w == nil or me() == nil then
 		return
 	end
 	restored = true
 	local n = w.nav
-	if n == nil then
+	if n == nil or n.id ~= me() then
 		return
 	end
 	clicks = n.clicks or {}

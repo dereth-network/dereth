@@ -933,6 +933,8 @@ pub struct PluginRun {
     moves: Vec<String>,
     /// The scripted character's object id.
     player_id: u32,
+    /// The name of the world the run reports to the host.
+    world_name: String,
     /// Whether the scripted character is a player killer.
     pk: bool,
     /// The codes the scripted server refuses the next attacks with, one attack each.
@@ -1253,6 +1255,7 @@ impl PluginRun {
             pregame_due: VecDeque::new(),
             moves: Vec::new(),
             player_id: SCRIPTED_PLAYER,
+            world_name: WORLD_NAME.to_owned(),
             pk: false,
             attack_refusals: VecDeque::new(),
             repeat_attacks: false,
@@ -1282,6 +1285,13 @@ impl PluginRun {
     #[must_use]
     pub fn with_player_killer(mut self) -> Self {
         self.pk = true;
+        self
+    }
+
+    /// The same run, on the world named `name` rather than [`WORLD_NAME`].
+    #[must_use]
+    pub fn with_world_name(mut self, name: &str) -> Self {
+        self.world_name = name.to_owned();
         self
     }
 
@@ -2350,7 +2360,7 @@ impl PluginRun {
             .with_outcomes(&outcomes)
             .with_locked(&locked)
             .with_messages(&messages)
-            .with_session(Some(WORLD_NAME), None)
+            .with_session(Some(&self.world_name), None)
             .with_pregame(&self.session);
             let stream = StreamPlaces {
                 player: None,

@@ -36,8 +36,10 @@ indoors) and **Save**, which keeps where the character stands under the name.
 A destination is a place or an object: the marker on an object (the selected one, or the nearest of
 a name) follows it as it moves.
 
-The destination, the spots picked on the map and the coordinates seen in chat are kept for the world,
-so a reload of the plugin, or the next session in that world, has them again.
+The destination, the spots picked on the map and the coordinates seen in chat are kept for the
+character on its world, so a reload of the plugin, or that character's next session, has them again;
+another character never sees them, whatever its name or world. The places saved by name are kept for
+the world.
 
 **Places.** The Navigator comes with no places of its own: every place it finds is one the client
 knows of the world, or one the player saved. They are searched together by a part of their name and
