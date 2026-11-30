@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use dereth_primitives::frame::{localtoglobal, V3};
-use dereth_primitives::Vec3;
+use dereth_primitives::{Quat, Vec3};
 use lyceum_foundry::content::{self, SqlDoc};
 use lyceum_foundry::dungeons::Dungeon;
 use lyceum_foundry::edit::Op;
@@ -932,19 +932,22 @@ impl EditorApp {
     }
 }
 
-/// `doc`'s weenie sending who uses it to cell `cell` at `at` (its landblock's meters): its
-/// destination, position 2, set where it has one and added where it has none.
-pub fn set_destination(doc: &mut SqlDoc, cell: u32, at: Vec3) {
+/// `doc`'s weenie sending who uses it to cell `cell` at `at` (its landblock's meters), facing as
+/// `rotation` turns it: its destination, position 2, set where it has one and added where it has
+/// none.
+pub fn set_destination(doc: &mut SqlDoc, cell: u32, at: Vec3, rotation: Quat) {
+    // Adding zero writes no turn as 0 rather than -0.
+    let part = |v: f32| format!("{}", v + 0.0);
     let place = [
         ("position_Type", "2".to_owned()),
         ("obj_Cell_Id", format!("0x{cell:08X}")),
         ("origin_X", format!("{:.3}", at.x)),
         ("origin_Y", format!("{:.3}", at.y)),
         ("origin_Z", format!("{:.3}", at.z)),
-        ("angles_W", "1".to_owned()),
-        ("angles_X", "0".to_owned()),
-        ("angles_Y", "0".to_owned()),
-        ("angles_Z", "0".to_owned()),
+        ("angles_W", part(rotation.w)),
+        ("angles_X", part(rotation.x)),
+        ("angles_Y", part(rotation.y)),
+        ("angles_Z", part(rotation.z)),
     ];
     let table = "weenie_properties_position";
     let row = doc.rows(table).into_iter().find(|r| {
@@ -981,7 +984,7 @@ VALUES ({{wcid:portal-019e}}, 1, 'Portal');
     fn a_portal_is_given_a_destination_in_the_cell_and_has_the_one_however_often_it_is_sent() {
         let at = Vec3::new(40.0, -40.0, 0.5);
         let mut doc = SqlDoc::parse(PORTAL);
-        set_destination(&mut doc, 0x019E_0100, at);
+        set_destination(&mut doc, 0x019E_0100, at, Quat::IDENTITY);
         let rows = doc.rows("weenie_properties_position");
         assert_eq!(rows.len(), 1, "{}", doc.render());
         let cell = |c: &str| doc.cell(rows[0], c).unwrap();
@@ -995,9 +998,48 @@ VALUES ({{wcid:portal-019e}}, 1, 'Portal');
         );
         assert_eq!(cell("object_Id"), "{{wcid:portal-019e}}");
         // Sent somewhere else, it has the one destination still.
-        set_destination(&mut doc, 0x019E_0114, at);
+        set_destination(&mut doc, 0x019E_0114, at, Quat::IDENTITY);
         let rows = doc.rows("weenie_properties_position");
         assert_eq!(rows.len(), 1);
         assert_eq!(doc.cell(rows[0], "obj_Cell_Id").unwrap(), "0x019E0114");
+    }
+
+    #[test]
+    fn a_destination_copied_from_the_camera_faces_the_way_the_camera_looks() {
+        use dereth_primitives::frame::{get_heading, get_vector_heading};
+        use dereth_primitives::Frame;
+        // North, east, south-west and a turn past a whole one, looking down a little.
+        for yaw in [0.0_f32, -1.570_796_4, 2.356_194_5, 7.0] {
+            let camera = FlyCamera::new(Vec3::new(10.0, 20.0, 30.0), yaw, -0.3);
+            let mut doc = SqlDoc::parse(PORTAL);
+            let edit = crate::app::FormEdit::Destination {
+                cell: 0x019E_0100,
+                at: [40.0, -40.0, 0.5],
+                rotation: crate::camera::level_rotation(camera.yaw),
+            };
+            assert!(super::super::form::apply_edit(&mut doc, &edit, None));
+            let row = doc.rows("weenie_properties_position")[0];
+            let part = |c: &str| doc.cell(row, c).unwrap().parse::<f32>().unwrap();
+            let q = Quat::new(
+                part("angles_W"),
+                part("angles_X"),
+                part("angles_Y"),
+                part("angles_Z"),
+            );
+            assert!(q.w >= 0.0 && q.x == 0.0 && q.y == 0.0, "level: {q:?}");
+            // A character placed there faces where the camera looked, on the level.
+            let faces = get_vector_heading(&Frame::new(Vec3::ZERO, q));
+            let f = camera.forward();
+            let level = Vec3::new(f.x, f.y, 0.0).normalize();
+            assert!(
+                (faces.x - level.x).abs() < 1e-4 && (faces.y - level.y).abs() < 1e-4,
+                "yaw {yaw}: faces {faces:?}, the camera {level:?}"
+            );
+            let heading = (-yaw.to_degrees()).rem_euclid(360.0);
+            let off = (get_heading(&Frame::new(Vec3::ZERO, q)) - heading).rem_euclid(360.0);
+            assert!(off.min(360.0 - off) < 1e-2, "yaw {yaw}: {q:?}");
+        }
+        // Looking north, the destination is not turned at all, as before.
+        assert_eq!(crate::camera::level_rotation(0.0), [1.0, 0.0, 0.0, 0.0]);
     }
 }

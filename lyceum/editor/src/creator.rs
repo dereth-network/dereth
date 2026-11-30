@@ -308,6 +308,7 @@ impl EditorApp {
                     edits.push(FormEdit::Destination {
                         cell,
                         at: [at.x, at.y, at.z],
+                        rotation: [1.0, 0.0, 0.0, 0.0],
                     });
                 }
             }

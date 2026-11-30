@@ -12,6 +12,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 - New Dereth worlds are copies of the official one; plain ones no longer export.
+- Fixed a portal destination set from the camera not facing the camera's way.
 
 ## 0.2.10 (2026-11-29)
 - Paint what grows, point by point, on a world with a scenery layer.

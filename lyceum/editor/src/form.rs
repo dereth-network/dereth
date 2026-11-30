@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use dereth_primitives::{DataId, Vec3};
+use dereth_primitives::{DataId, Quat, Vec3};
 use lyceum_foundry::content::{self, PropertyKind, SqlDoc};
 use lyceum_foundry::edit::{Op, Weenie};
 
@@ -77,8 +77,13 @@ pub enum FormEdit {
     QuestGiver { quest: String },
     /// Its weenie type.
     WeenieType(u32),
-    /// Where it sends who uses it: cell `cell` at `at` (that cell's landblock's meters).
-    Destination { cell: u32, at: [f32; 3] },
+    /// Where it sends who uses it: cell `cell` at `at` (that cell's landblock's meters), facing
+    /// as `rotation` (`w, x, y, z`) turns it.
+    Destination {
+        cell: u32,
+        at: [f32; 3],
+        rotation: [f32; 4],
+    },
     /// Nothing changed, for this reason: what was asked cannot be had.
     Refused(String),
     /// Every row of `table` written as `rows`, in order.
@@ -448,8 +453,14 @@ pub fn apply_edit(doc: &mut SqlDoc, edit: &FormEdit, schema: Option<&content::Sc
             .first()
             .copied()
             .is_some_and(|r| doc.set_cell(r, "type", &t.to_string())),
-        FormEdit::Destination { cell, at } => {
-            super::dungeons::set_destination(doc, *cell, Vec3::new(at[0], at[1], at[2]));
+        FormEdit::Destination { cell, at, rotation } => {
+            let [w, x, y, z] = *rotation;
+            super::dungeons::set_destination(
+                doc,
+                *cell,
+                Vec3::new(at[0], at[1], at[2]),
+                Quat::new(w, x, y, z),
+            );
             true
         }
         FormEdit::Refused(_) => false,

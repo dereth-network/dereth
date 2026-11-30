@@ -104,6 +104,19 @@ impl RuntimeCamera for FlyCamera {
     }
 }
 
+/// The rotation (`w, x, y, z`) that faces the way a camera of yaw `yaw` looks, level: a turn about
+/// up only, its heading the camera's, written with `w` not negative.
+#[must_use]
+pub fn level_rotation(yaw: f32) -> [f32; 4] {
+    // The yaw turns counter-clockwise from north; a heading turns clockwise.
+    let mut heading = (-yaw.to_degrees()).rem_euclid(360.0);
+    if heading > 180.0 {
+        heading -= 360.0;
+    }
+    let q = lyceum_foundry::compile::heading_quat(heading);
+    [q.w, q.x, q.y, q.z]
+}
+
 /// A block's south-west corner, in world meters.
 #[must_use]
 pub fn block_meters(block: (i32, i32)) -> (f32, f32) {

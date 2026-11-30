@@ -472,6 +472,7 @@ fn the_playtest_character_walks_down_through_all_three_floors_of_a_dungeon_built
         &lyceum_editor::app::FormEdit::Destination {
             cell: (u32::from(lb) << 16) | u32::from(cell),
             at: [spot.x, spot.y, spot.z],
+            rotation: [1.0, 0.0, 0.0, 0.0],
         },
     )
     .unwrap();

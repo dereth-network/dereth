@@ -313,7 +313,8 @@ impl EditorApp {
         self.session.appearances(w)
     }
 
-    /// The camera's place as portal `w`'s destination: its cell and spot.
+    /// The camera's place as portal `w`'s destination: its cell and spot, facing the way the
+    /// camera looks, level.
     ///
     /// # Errors
     /// The camera is off the world, or the weenie is not the pack's to change.
@@ -342,6 +343,7 @@ impl EditorApp {
             &FormEdit::Destination {
                 cell,
                 at: [x, y, floor],
+                rotation: crate::camera::level_rotation(self.camera.yaw),
             },
         )
     }
@@ -357,6 +359,7 @@ impl EditorApp {
             &FormEdit::Destination {
                 cell,
                 at: [at.x, at.y, at.z],
+                rotation: [1.0, 0.0, 0.0, 0.0],
             },
         )
     }
