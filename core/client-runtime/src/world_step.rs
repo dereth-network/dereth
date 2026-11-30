@@ -221,6 +221,9 @@ pub fn step_physics(
                 ws.camera.fly(input, dt, speed);
                 crate::explore::hold_over_the_world(ws);
             }
+            // A view drawn orthographically is held where the front end that asked for it puts
+            // it, looking straight down when it does, past the flying camera's pitch limit.
+            None if ws.ortho_height.is_some() => {}
             None => ws.camera.update(input, dt),
         }
     }

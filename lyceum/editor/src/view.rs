@@ -3,7 +3,8 @@
 //! The scene draws in a space whose origin is the south-west corner of the block its window is
 //! centered on, with the device's axes (up second); [`View`] takes world meters on both sides, so
 //! a gizmo drawn from it lies where the world is drawn and a pick from it meets what is under the
-//! pointer.
+//! pointer. A view drawn orthographically (from straight above) is one like any other: its pixels'
+//! rays all run the way it looks, side by side.
 
 use dereth_client_contract::camera::ViewParams;
 use dereth_primitives::{Vec3, Viewport};
@@ -19,6 +20,10 @@ pub struct View {
     inverse: Mat4,
     viewport: Viewport,
     block: (i32, i32),
+    /// The meters from the view's top to its bottom when it is drawn orthographically, and its
+    /// field of view otherwise.
+    ortho_height: Option<f32>,
+    fov_y: f32,
 }
 
 impl View {
@@ -32,6 +37,19 @@ impl View {
             inverse: view_proj.inverse(),
             viewport: params.viewport,
             block,
+            ortho_height: params.ortho_height,
+            fov_y: params.fov_y_rad,
+        }
+    }
+
+    /// How far `p` (world meters) seems from `eye`, for what keeps its size on screen: its
+    /// distance, in perspective; drawn orthographically, where nothing grows nearer, the distance
+    /// at which the field of view shows as much of the world as the view does.
+    #[must_use]
+    pub fn apparent_distance(&self, eye: Vec3, p: Vec3) -> f32 {
+        match self.ortho_height {
+            Some(height) => height / (2.0 * dereth_primitives::num::math::tanf(self.fov_y * 0.5)),
+            None => Vec3::new(p.x - eye.x, p.y - eye.y, p.z - eye.z).magnitude(),
         }
     }
 
@@ -138,6 +156,76 @@ mod tests {
         );
         assert!(off.magnitude() < 0.01, "{off:?}");
         assert!(along > 0.0);
+    }
+
+    /// A view from straight down over (100, 50, 120) of block (2, 3), orthographic and `height`
+    /// meters from top to bottom.
+    pub(crate) fn from_above(height: f32) -> View {
+        let mut cam = FreeCamera::new(Vec3::new(100.0, 50.0, 120.0), 0.0, 0.0);
+        cam.pitch = -std::f32::consts::FRAC_PI_2;
+        let params = ViewParams {
+            view: dereth_render::camera::view_from_frame(&cam.frame()),
+            viewport: Viewport {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            ortho_height: Some(height),
+            ..ViewParams::default()
+        };
+        View::new(&params, (2, 3))
+    }
+
+    #[test]
+    fn from_above_a_pixels_ray_falls_straight_onto_the_ground_drawn_there() {
+        let v = from_above(150.0);
+        let o = (2.0 * 192.0, 3.0 * 192.0);
+        for ground in [
+            Vec3::new(o.0 + 130.0, o.1 + 20.0, 8.0),
+            Vec3::new(o.0 + 70.0, o.1 + 90.0, 31.0),
+        ] {
+            let (x, y) = v.project(ground).expect("in view");
+            let r = v.ray(x, y);
+            // Straight down, from over the point, so it meets the ground just there.
+            assert!(r.dir.z < -0.9999, "{:?}", r.dir);
+            let t = (ground.z - r.origin.z) / r.dir.z;
+            let hit = Vec3::new(r.origin.x + r.dir.x * t, r.origin.y + r.dir.y * t, ground.z);
+            assert!(
+                (hit.x - ground.x).abs() < 0.01 && (hit.y - ground.y).abs() < 0.01,
+                "{hit:?} {ground:?}"
+            );
+        }
+        // North is up and east is right; the middle is under the camera, and 150 meters span
+        // the view's height whatever the depth.
+        let (cx, cy) = v.project(Vec3::new(o.0 + 100.0, o.1 + 50.0, 0.0)).unwrap();
+        assert!(
+            (cx - 400.0).abs() < 0.01 && (cy - 300.0).abs() < 0.01,
+            "{cx} {cy}"
+        );
+        let (_, top) = v
+            .project(Vec3::new(o.0 + 100.0, o.1 + 125.0, 60.0))
+            .unwrap();
+        assert!(top.abs() < 0.01, "{top}");
+    }
+
+    #[test]
+    fn handles_keep_their_size_from_above_whatever_the_depth() {
+        let near = from_above(100.0);
+        let eye = Vec3::new(484.0, 626.0, 120.0);
+        let low = near.apparent_distance(eye, Vec3::new(484.0, 626.0, 0.0));
+        assert_eq!(
+            low,
+            near.apparent_distance(eye, Vec3::new(500.0, 600.0, 90.0))
+        );
+        // Twice the world in view, twice as far it seems.
+        let far = from_above(200.0).apparent_distance(eye, Vec3::new(484.0, 626.0, 0.0));
+        assert!((far - 2.0 * low).abs() < 1e-3, "{far} {low}");
+        // In perspective, the plain distance.
+        assert_eq!(
+            view().apparent_distance(eye, Vec3::new(484.0, 626.0, 20.0)),
+            100.0
+        );
     }
 
     #[test]

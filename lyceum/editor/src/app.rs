@@ -47,6 +47,7 @@ use crate::camera::{landblock_of, FlyCamera, Held, RuntimeCamera as _};
 use crate::gizmo::{self, Change, Handle};
 use crate::script::{Camera, Pointer, Step, WeenieChoice};
 use crate::shell::EditorShell;
+use crate::top_down::TopDown;
 use crate::view::View;
 
 #[path = "panels.rs"]
@@ -465,7 +466,6 @@ pub struct Panels {
     /// Whether the move handles point along the selection's own axes, or the world's.
     pub local_axes: bool,
     pub shelf: crate::browser_state::Shelf,
-    pub top_down: bool,
     /// The step the placement fields move by, in meters, and turn by, in degrees; the field
     /// being dragged and its value till it is let go; where each field (X, Y, Z, heading) was
     /// drawn last, with its minus and plus.
@@ -735,7 +735,8 @@ pub struct EditorApp {
     pub tags: Tags,
     pub browser_state: crate::browser_state::BrowserState,
     browser_path: Option<PathBuf>,
-    saved_view: Option<FlyCamera>,
+    /// The view from straight above, while it is shown.
+    pub top_down: Option<TopDown>,
     pub hierarchy_rects: Vec<(Selection, egui::Rect)>,
     /// The top bar's Play (or Stop) button and its menu's arrow, each tool's button and the
     /// settings' button, as last drawn.
@@ -1250,7 +1251,7 @@ impl EditorApp {
             towns,
             browser_state,
             browser_path,
-            saved_view: None,
+            top_down: None,
             hierarchy_rects: Vec::new(),
             play_button: None,
             tool_rects: Vec::new(),
@@ -1343,7 +1344,6 @@ impl EditorApp {
                 show_hints: true,
                 local_axes: true,
                 shelf: crate::browser_state::Shelf::All,
-                top_down: false,
                 step: 0.5,
                 turn_step: 15.0,
                 place_drag: None,
@@ -1476,7 +1476,7 @@ impl EditorApp {
             Mode::Spawn => "spawn",
         };
         crate::place::Left {
-            camera: self.camera,
+            camera: self.top_down.map_or(self.camera, |t| t.back),
             mode: mode.to_owned(),
             dungeon: self.dungeon.map(|d| (d.landblock, d.back)),
             speeds: Some((self.speeds.indoors, self.speeds.outdoors)),
@@ -2147,14 +2147,15 @@ impl EditorApp {
                     #[allow(clippy::cast_possible_truncation)]
                     let p = (x as f32, y as f32);
                     if let Some(from) = self.look {
-                        self.camera.look(p.0 - from.0, p.1 - from.1);
+                        self.look_by(from, p);
                         self.look = Some(p);
                     }
                     self.input.pointer = p;
                 }
                 HostEvent::PointerMotion { dx, dy } => {
+                    let at = self.input.pointer;
                     #[allow(clippy::cast_possible_truncation)]
-                    self.camera.look(dx as f32, dy as f32);
+                    self.look_by(at, (at.0 + dx as f32, at.1 + dy as f32));
                 }
                 HostEvent::MouseInput { button, pressed } => match button {
                     MouseButton::Left => {
@@ -2322,6 +2323,7 @@ impl EditorApp {
                 0x44 if ctrl => actions.push(UiAction::Duplicate),
                 0x1B => actions.push(UiAction::Deselect),
                 0x46 => actions.push(UiAction::ToggleWalk),
+                0x54 if !ctrl => actions.push(UiAction::TopDown),
                 0x47 => actions.push(UiAction::Snap),
                 0x4C if !ctrl => actions.push(UiAction::Axes),
                 0x48 if !ctrl => actions.push(UiAction::MoveTo(MoveTo::Pointer)),
@@ -2342,7 +2344,9 @@ impl EditorApp {
             self.ui_action(a);
         }
         if !over && self.look.is_none() {
-            if self.input.wheel != 0.0 {
+            if self.input.wheel != 0.0 && self.top_down.is_some() {
+                self.zoom_top_down(self.input.wheel);
+            } else if self.input.wheel != 0.0 {
                 let mut c = self.camera;
                 #[allow(clippy::cast_possible_truncation)]
                 c.change_speed(self.input.wheel.signum() as i32);
@@ -2400,7 +2404,10 @@ impl EditorApp {
         if self.walking {
             return;
         }
-        self.fly(dt);
+        match self.top_down {
+            Some(t) => t.slide(&mut self.camera, self.held, dt),
+            None => self.fly(dt),
+        }
         self.camera_to_world();
         if let Some(v) = self.play_view() {
             self.hold_field_of_view(v);
@@ -2410,6 +2417,16 @@ impl EditorApp {
     /// Hand the flying camera to the world: the world draws from it, in the room it is in. It
     /// flies at the speed of where it is, indoors or outdoors.
     fn camera_to_world(&mut self) {
+        // From above, the camera stands over the ground it has moved over; one put somewhere
+        // else (gone to a thing, or into a dungeon) no longer looks down, and the view is left.
+        match self.top_down {
+            Some(_) if !TopDown::holds(&self.camera) => self.top_down = None,
+            Some(t) if self.given_camera != Some(self.camera) => {
+                let ground = self.ground_under(self.camera.position, t.back.position.z);
+                t.stand(&mut self.camera, ground);
+            }
+            _ => {}
+        }
         let cell = self.camera_cell();
         // Indoors, in a dungeon or a room, the camera flies at the speed it flies at indoors.
         let indoors = self.dungeon.is_some() || cell.is_some();
@@ -2426,6 +2443,7 @@ impl EditorApp {
             ws.camera = self.camera.to_free(block);
             // In a room, the world draws it from inside, as from a body's camera there.
             ws.free_camera_cell = cell;
+            ws.ortho_height = self.top_down.map(|t| t.height);
         }
         self.given_camera = Some(self.camera);
     }
@@ -2664,14 +2682,8 @@ impl EditorApp {
                 }
                 Ok(())
             }
-            UiAction::ToggleWalk => {
-                let restored = if self.panels.top_down {
-                    self.toggle_top_down()
-                } else {
-                    Ok(())
-                };
-                restored.and_then(|()| self.set_walking(!self.walking))
-            }
+            UiAction::ToggleWalk => self.set_walking(!self.walking),
+            UiAction::TopDown => self.toggle_top_down(),
             UiAction::Speed(steps) => {
                 let mut c = self.camera;
                 c.change_speed(steps);
@@ -3084,6 +3096,10 @@ impl EditorApp {
             return Ok(());
         }
         if walk {
+            // The body walks from where the camera was before it looked down from above.
+            if self.top_down.is_some() {
+                self.toggle_top_down()?;
+            }
             let Some((lb, x, y)) = self.work_block() else {
                 return Err(self.say("messages.off_world"));
             };
@@ -4563,7 +4579,8 @@ impl EditorApp {
         self.save_browser()
     }
 
-    /// Look down from above the camera, or return to the previous camera.
+    /// Look straight down from above the camera, drawn orthographically ([`crate::top_down`]),
+    /// or go back to the camera it was entered from.
     ///
     /// # Errors
     /// The walking body cannot return control to the flying camera.
@@ -4571,17 +4588,48 @@ impl EditorApp {
         if self.walking {
             self.set_walking(false)?;
         }
-        if let Some(camera) = self.saved_view.take() {
-            self.camera = camera;
-            self.panels.top_down = false;
+        if let Some(t) = self.top_down.take() {
+            self.camera = t.leave();
         } else {
-            self.saved_view = Some(self.camera);
-            self.camera.position.z += 60.0;
-            self.camera.pitch = -crate::camera::PITCH_LIMIT;
-            self.camera.yaw = 0.0;
-            self.panels.top_down = true;
+            let p = self.camera.position;
+            let (t, camera) = TopDown::enter(self.camera, self.ground_under(p, p.z));
+            self.top_down = Some(t);
+            self.camera = camera;
         }
+        self.camera_to_world();
         Ok(())
+    }
+
+    /// The view from above zoomed by the wheel's `notches`, and stood as high as it is now tall.
+    fn zoom_top_down(&mut self, notches: f32) {
+        if let Some(t) = self.top_down.as_mut() {
+            t.zoom(notches);
+            let t = *t;
+            let ground = self.ground_under(self.camera.position, t.back.position.z);
+            t.stand(&mut self.camera, ground);
+            self.camera_to_world();
+        }
+    }
+
+    /// The right button's drag from `from` to `to` (window pixels): from above, it slides the
+    /// world under the pointer; otherwise it turns the camera.
+    fn look_by(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if self.top_down.is_none() {
+            self.camera.look(to.0 - from.0, to.1 - from.1);
+        } else if let Some(view) = self.view() {
+            crate::top_down::pan(&view, &mut self.camera, from, to);
+        }
+    }
+
+    /// The height of the ground under world meters `p` for the view from above to stand over:
+    /// `level` in a dungeon, or off the land.
+    fn ground_under(&self, p: Vec3, level: f32) -> f32 {
+        if self.dungeon.is_some() {
+            return level;
+        }
+        landblock_of(p)
+            .and_then(|(lb, x, y)| self.session.ground(lb, x, y))
+            .unwrap_or(level)
     }
 
     fn save_browser(&self) -> Result<(), String> {
@@ -5584,6 +5632,8 @@ enum UiAction {
     Delete,
     Deselect,
     ToggleWalk,
+    /// The view from straight above shown, or left.
+    TopDown,
     Snap,
     /// The move handles switched between the selection's own axes and the world's.
     Axes,

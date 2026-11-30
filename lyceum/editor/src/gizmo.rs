@@ -3,7 +3,8 @@
 //!
 //! The arrows point along the static's own right (x), forward (y) and up (z), or along east,
 //! north and up when the world's axes are chosen ([`axes`]). The handles keep their size on
-//! screen: an arrow is [`AXIS_SHARE`] of the camera's distance long. A handle within [`GRAB`]
+//! screen: an arrow is [`AXIS_SHARE`] of the camera's distance long (seen from straight above, of
+//! the distance it seems: [`View::apparent_distance`]). A handle within [`GRAB`]
 //! pixels of the pointer is the one a press takes. A drag along an arrow moves the static by how
 //! far the closest point of the arrow's line to the pointer's ray moved; a drag on the ring turns
 //! it by the angle the pointer swept about the static, seen on the level plane through it.
@@ -145,7 +146,7 @@ fn sub(a: Vec3, b: Vec3) -> Vec3 {
 /// `None` when it is behind the camera.
 #[must_use]
 pub fn handles(view: &View, eye: Vec3, origin: Vec3, axes: &[Vec3; 3]) -> Option<Handles> {
-    let length = (sub(origin, eye).magnitude() * AXIS_SHARE).max(0.25);
+    let length = (view.apparent_distance(eye, origin) * AXIS_SHARE).max(0.25);
     let o = view.project(origin)?;
     let arrows = [Handle::X, Handle::Y, Handle::Z]
         .into_iter()

@@ -161,6 +161,10 @@ pub struct WorldState {
     /// drawn from inside, as a body's camera there would draw it. `None` for the client's own
     /// free camera, which draws only from outdoors.
     pub free_camera_cell: Option<(CellId, bool)>,
+    /// The free camera's view drawn orthographically, this many meters of the world from its top
+    /// to its bottom, when the front end that moves the camera asks for it (the world editor's
+    /// view from straight above). `None`, always the client's, draws in perspective.
+    pub ortho_height: Option<f32>,
     /// The rooms of the landblocks round the explore camera, by the block's coordinates, so that
     /// it knows which room it is in ([`crate::explore::keep_rooms`]). Empty outside explore.
     pub rooms: std::collections::BTreeMap<(i32, i32), Vec<dereth_world_data::env_cells::RoomShape>>,

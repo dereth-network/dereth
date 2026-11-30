@@ -86,11 +86,13 @@ pub trait RuntimeCamera {
 impl RuntimeCamera for FlyCamera {
     fn to_free(&self, block: (i32, i32)) -> FreeCamera {
         let (ox, oy) = block_meters(block);
-        FreeCamera::new(
-            Vec3::new(self.position.x - ox, self.position.y - oy, self.position.z),
-            self.yaw,
-            self.pitch,
-        )
+        // The pitch as it is: the flying camera keeps within its own limit, and the view from
+        // straight above looks straight down.
+        FreeCamera {
+            position: Vec3::new(self.position.x - ox, self.position.y - oy, self.position.z),
+            yaw: self.yaw,
+            pitch: self.pitch,
+        }
     }
 
     fn from_free(c: &FreeCamera, block: (i32, i32), speed: usize) -> Self {

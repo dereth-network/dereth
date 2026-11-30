@@ -62,8 +62,14 @@ impl SceneDraw {
             // `D3DRS_FOGENABLE` / `FOGCOLOR` / `FOGSTART` / `FOGEND`, as
             // the landscape time update left them on the device, not `FogParams::default()`
             // -- the default device states' grey 400..2000 with fog *off*.
-            fog: self.fog,
+            // A view drawn orthographically sees everything from the same distance, the eye's
+            // height, so it is drawn without fog.
+            fog: dereth_render::FogParams {
+                enabled: self.fog.enabled && ws.ortho_height.is_none(),
+                ..self.fog
+            },
             zfar,
+            ortho_height: ws.ortho_height,
             ..ViewParams::default()
         }
     }

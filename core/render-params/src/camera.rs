@@ -162,6 +162,10 @@ pub struct ViewParams {
     pub lights: LightBlock,
     /// The 3D viewport rectangle, as the UI computes it for the game view.
     pub viewport: Viewport,
+    /// Drawn orthographically, showing this many meters of the world from the view's top to its
+    /// bottom (its width following [`Self::aspect`]), in place of the field of view. `None`, the
+    /// client's own view, is drawn in perspective.
+    pub ortho_height: Option<f32>,
 }
 
 impl Default for ViewParams {
@@ -186,6 +190,7 @@ impl Default for ViewParams {
                 width: 800,
                 height: 600,
             },
+            ortho_height: None,
         }
     }
 }

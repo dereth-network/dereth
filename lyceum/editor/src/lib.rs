@@ -36,6 +36,7 @@
 //! | [`camera`] | the free camera, its keys, its speeds and the snap to the ground |
 //! | [`docks`] | the docked tabs and their layout, outdoors and in dungeon mode, kept between starts |
 //! | [`view`] | the projection: world to screen, and a pixel's ray |
+//! | [`top_down`] | the view from straight above: its height, its drag and its wheel |
 //! | [`gizmo`] | the move and turn handles: where they are drawn and what a drag on one does |
 //! | [`gui`] | the panels' toolkit: egui, fed the window's events and drawn through the overlay |
 //! | [`live`] | the editor's own server on the loopback: started, and each change pushed to it |
@@ -65,6 +66,7 @@ pub mod programs;
 pub mod script;
 pub mod shell;
 pub mod text;
+pub mod top_down;
 pub mod view;
 pub mod world_home;
 

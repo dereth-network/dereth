@@ -97,8 +97,14 @@ pub fn compute_game_viewport(
 /// the client's FOV range can only be settled side by side against the 2003-era D3DX. The `f64`
 /// intermediate here is the documented approximation: it matches the 53-bit working precision, which
 /// is the part that is known.
+///
+/// A view drawn orthographically ([`ViewParams::ortho_height`]) takes [`orthographic_lh`] in its
+/// place, over the same near and far planes.
 #[must_use]
 pub fn projection(v: &ViewParams) -> Mat4 {
+    if let Some(height) = v.ortho_height {
+        return orthographic_lh(height * v.aspect, height, v.znear, v.zfar);
+    }
     match view_distance_override::get() {
         Some(d) => {
             let (fov, znear) = set_vdst(d);
@@ -179,6 +185,31 @@ pub fn perspective_fov_lh(fov_y: f32, aspect: f32, zn: f32, zf: f32) -> Mat4 {
         0.0,
         -q * zn,
         0.0,
+    ])
+}
+
+/// `D3DXMatrixOrthoLH(w, h, zn, zf)`: a view `w` by `h` meters across, every depth drawn the
+/// same size, `zn` mapped to depth 0 and `zf` to 1, with `w` always 1.
+#[must_use]
+pub fn orthographic_lh(w: f32, h: f32, zn: f32, zf: f32) -> Mat4 {
+    let q = 1.0 / (zf - zn);
+    Mat4::from_cols_array(&[
+        2.0 / w,
+        0.0,
+        0.0,
+        0.0, //
+        0.0,
+        2.0 / h,
+        0.0,
+        0.0, //
+        0.0,
+        0.0,
+        q,
+        0.0, //
+        0.0,
+        0.0,
+        -q * zn,
+        1.0,
     ])
 }
 
@@ -405,6 +436,35 @@ mod tests {
         // ..and the aspect divides x, so x = z lands inside the right edge at 4:3.
         let p = m * glam::Vec4::new(10.0, 0.0, 10.0, 1.0);
         assert!((p.x / p.w - 0.75).abs() < 1e-5, "{}", p.x / p.w);
+    }
+
+    // An orthographic view draws a point at the same place on screen at any depth, and maps the
+    // near and far planes to depths 0 and 1.
+    #[test]
+    fn an_orthographic_projection_draws_every_depth_the_same_size() {
+        let v = ViewParams {
+            ortho_height: Some(200.0),
+            aspect: 1.5,
+            ..ViewParams::default()
+        };
+        let m = projection(&v);
+        for z in [v.znear, 50.0, v.zfar] {
+            let p = m * glam::Vec4::new(150.0, 100.0, z, 1.0);
+            assert!((p.w - 1.0).abs() < 1e-6, "{}", p.w);
+            // Half the width and half the height reach the edges.
+            assert!(
+                (p.x - 1.0).abs() < 1e-5 && (p.y - 1.0).abs() < 1e-5,
+                "{p:?}"
+            );
+        }
+        let depth = |z: f32| (m * glam::Vec4::new(0.0, 0.0, z, 1.0)).z;
+        assert!(depth(v.znear).abs() < 1e-5 && (depth(v.zfar) - 1.0).abs() < 1e-5);
+        // Without a height it is the perspective projection as before.
+        let p = ViewParams::default();
+        assert_eq!(
+            projection(&p),
+            perspective_fov_lh(p.fov_y_rad, p.aspect, p.znear, p.zfar)
+        );
     }
 
     // The observed viewpoint update swaps the view matrix's second and third columns.

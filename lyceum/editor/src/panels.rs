@@ -296,10 +296,17 @@ impl EditorApp {
                     Mode::Terrain => "hints.terrain",
                     Mode::Spawn => "hints.spawn",
                 };
+                let t = self.text.table();
+                // From above, the right drag pans and the wheel zooms: said on its own line.
+                let text = if self.top_down.is_some() {
+                    format!("{}\n{}", t.get("hints.top_down"), t.get(key))
+                } else {
+                    t.get(key).to_owned()
+                };
                 painter.text(
                     rect.left_bottom() + egui::vec2(12.0, -12.0),
                     egui::Align2::LEFT_BOTTOM,
-                    self.text.table().get(key),
+                    text,
                     egui::FontId::proportional(13.0),
                     egui::Color32::WHITE,
                 );
@@ -496,8 +503,8 @@ impl EditorApp {
         tip(r, t.get("top.world_data_tip"));
     }
 
-    /// The settings: the playtest's interface, walking or flying, the key hints, and the panels'
-    /// scale.
+    /// The settings: the playtest's interface, walking or flying, the view from above, the key
+    /// hints, and the panels' scale.
     fn settings_menu(&mut self, ui: &mut egui::Ui, out: &mut Vec<UiAction>) {
         use egui::containers::menu::{MenuButton, SubMenuButton};
         let t = self.text.table();
@@ -523,6 +530,10 @@ impl EditorApp {
             let mut walk = self.walking;
             if ui.checkbox(&mut walk, t.get("top.walk_mode")).changed() {
                 out.push(UiAction::ToggleWalk);
+            }
+            let mut above = self.top_down.is_some();
+            if ui.checkbox(&mut above, t.get("top.top_down")).changed() {
+                out.push(UiAction::TopDown);
             }
             ui.checkbox(&mut self.panels.show_hints, t.get("views.hints"));
             SubMenuButton::from_button(egui::Button::new(t.get("views.ui_scale")).right_text(">"))
