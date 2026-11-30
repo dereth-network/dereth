@@ -261,6 +261,18 @@ impl Portal {
         self.described(id).expect("the template is described")
     }
 
+    /// What a template's class says of the properties the template names nowhere else, as a start
+    /// reads them (none for a template of no class).
+    #[must_use]
+    pub fn class_properties(&self, id: u32) -> Vec<(&'static str, yalain_content::Prop)> {
+        Props::class_of(id, &|e| self.entity(e)).map_or_else(Vec::new, |c| {
+            yalain_world_db::install::class_properties(
+                self.library.get_or_init(|| self.library()),
+                c,
+            )
+        })
+    }
+
     /// A template of the install, described: none when it does not describe. Its worn looks,
     /// where its data names none, are the test world's ([`crate::test_worn_looks`]).
     #[must_use]
@@ -278,12 +290,7 @@ impl Portal {
                 .and_then(|l| l.names.name(p))
                 .map(str::to_string)
         };
-        let class = Props::class_of(id, &|e| self.entity(e)).map_or_else(Vec::new, |c| {
-            yalain_world_db::install::class_properties(
-                self.library.get_or_init(|| self.library()),
-                c,
-            )
-        });
+        let class = self.class_properties(id);
         let props = Props::of(id, &|e| self.entity(e), &name)
             .with_places_of(self.qualities(yalain_content::qualities_id(id)).as_ref())
             .with_worn_of(id, worn)

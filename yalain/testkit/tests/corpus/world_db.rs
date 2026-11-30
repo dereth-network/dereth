@@ -4548,14 +4548,16 @@ fn a_mines_recipe_reads_its_charges_and_its_mine() {
     }
 }
 
-/// A template with the properties the install gives it.
+/// A template with the properties the install gives it, and those its class gives it where it
+/// names them nowhere else, as a start reads them.
 fn as_installed(portal: &yalain_testkit::authored::Portal, item: u32) -> yalain_content::Template {
     use yalain_world_db::compile::Install;
     let install = dat_install();
     let mut t = portal.template(item);
     t.props = yalain_content::Props::of(item, &|id| install.entity(id), &|id| {
         install.property_name(id)
-    });
+    })
+    .with_class(&portal.class_properties(item));
     t
 }
 
