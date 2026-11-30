@@ -18871,6 +18871,14 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Corpus,
     },
     behaviour! {
+        id: "server.quests.pay-as-the-wiki-gives",
+        says: "A quest a player's guide of the time paid otherwise, or that nothing paid, pays on completion what the AC2 wiki gives: its fixed amount whole, or its share of a level up to the wiki's level and figure.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-WDB-QUEST-PAY-WIKI"),
+        station: "yalain-testkit::corpus::world_db::the_quests_the_wiki_pays_pay_its_figure",
+        tier: Tier::Corpus,
+    },
+    behaviour! {
         id: "server.quests.pay-with-no-setup",
         says: "A quest with no setup pays on completion what the recordings show it paid, whole; one not recorded pays what a player's guide of the time gives.",
         since: RETAIL,

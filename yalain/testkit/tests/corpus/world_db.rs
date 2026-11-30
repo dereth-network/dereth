@@ -2406,8 +2406,46 @@ fn the_quests_with_no_setup_pay_what_2017_paid_whole() {
         ("QuestStubby5", 50, 5_007_346),
         ("QuestStubby5", 48, 2_914_975),
         ("QuestStubby1", 50, 1_251_836),
-        ("Quest_KQ3E_ShadeMatron", 60, 142_874_598),
-        ("Quest_KQ3E_ShadeMatron", 70, 142_874_598),
+        ("Quest_KQ3E_ShadeMatron", 60, 95_249_732),
+        ("Quest_KQ3E_ShadeMatron", 70, 95_249_732),
+    ] {
+        assert_eq!(paid(name, level), want, "{name} at {level}");
+    }
+}
+
+/// A quest a player's guide of the time paid otherwise, or that nothing paid, pays what the AC2 wiki
+/// gives: a fixed amount whole at any level, or a share of the level up to the wiki's level, no more
+/// than the wiki's figure where it gives one.
+/// Behaviour: server.quests.pay-as-the-wiki-gives
+#[test]
+fn the_quests_the_wiki_pays_pay_its_figure() {
+    let t = &compiled().tables;
+    let ids = quest_ids();
+    let levels = level_table();
+    let paid = |name: &str, level: i32| {
+        let def = t
+            .quests
+            .quest(ids[name])
+            .unwrap_or_else(|| panic!("{name} has a row"));
+        yalain_world::quests::completion_pay(&levels, def, level)
+    };
+    for (name, level, want) in [
+        // The guide's 80; the wiki's 150.
+        ("QuestArB_TanglefootVermin", 6, 150),
+        ("QuestArB_TanglefootVermin", 40, 150),
+        // The guide's share at 48; the wiki's fixed 9,000,000.
+        ("Quest_KQ2A_CursedBones", 48, 9_000_000),
+        ("Quest_KQ2A_CursedBones", 70, 9_000_000),
+        // The guide's 2.5% to 56; the wiki's 3%.
+        ("Quest_KQ2G_SkeletonLancer", 56, 63_470_832),
+        ("Quest_KQ2G_SkeletonLancer", 70, 63_470_832),
+        // Paid nothing: the wiki's 690,000, and its 1% to 71.
+        ("Quest_KQ1B_GrizzledMonouga", 40, 690_000),
+        ("QuestTrumpSignificator", 71, 205_114_358),
+        // Paid nothing, and Icefire's figure differs: the wiki's.
+        ("QuestFastFood", 20, 13_000),
+        ("QuestFoundryGates", 50, 17_525_712),
+        ("QuestFoundryGates", 60, 44_757_025),
     ] {
         assert_eq!(paid(name, level), want, "{name} at {level}");
     }
