@@ -16,6 +16,9 @@
 //!   patterns (the client's own: `*` stands for any run of letters); a name whose letters, small,
 //!   match one is refused. There are none unless the operator gives them.
 //!
+//! An allegiance's name is held to the same characters and banned words, but keeps its letters as
+//! typed and may be longer ([`crate::allegiance_management`]).
+//!
 //! What players say is never filtered: the 2017 servers passed every saying, tell and channel line
 //! on as it was typed.
 
@@ -71,30 +74,30 @@ impl NameRules {
     pub fn check(&self, typed: &str) -> Result<String, Refusal> {
         let units: Vec<u16> = typed.encode_utf16().collect();
         let (written, _) = format_for_audience(&units);
-        let n = written.len();
-        let letter = |c: Option<&u16>| c.is_some_and(|&c| is_ascii_letter(c));
-        let fits = (MIN_LENGTH..=MAX_LENGTH).contains(&n)
-            && written
-                .iter()
-                .all(|&c| c != 0 && is_name_character(c, ENGLISH))
-            && letter(written.first())
-            && letter(written.last())
-            && !written.windows(2).any(|w| w == [0x20, 0x20]);
-        if !fits {
+        if !(MIN_LENGTH..=MAX_LENGTH).contains(&written.len()) || !holds_a_name(&written) {
             return Err(Refusal::NotAName);
         }
-        if !self.banned.is_empty() {
-            let filter = WordFilter {
-                buckets: 0,
-                audiences: vec![(AUDIENCE, self.banned.clone())],
-            };
-            if let (NAME_BAD, Some(p)) =
-                check_censors(Some(&filter), &written, AUDIENCE, LETTERS_ONLY)
-            {
-                return Err(Refusal::Banned(p));
-            }
+        if let Some(p) = self.banned(&written) {
+            return Err(Refusal::Banned(p));
         }
         Ok(String::from_utf16_lossy(&written))
+    }
+
+    /// The banned pattern a whole name's letters, small, match, as a character's name is checked;
+    /// or none. With no patterns, none.
+    #[must_use]
+    pub fn banned(&self, name: &[u16]) -> Option<String> {
+        if self.banned.is_empty() {
+            return None;
+        }
+        let filter = WordFilter {
+            buckets: 0,
+            audiences: vec![(AUDIENCE, self.banned.clone())],
+        };
+        match check_censors(Some(&filter), name, AUDIENCE, LETTERS_ONLY) {
+            (NAME_BAD, Some(p)) => Some(p),
+            _ => None,
+        }
     }
 
     /// The banned pattern a name of anything else than a character (a fellowship's) holds as one of
@@ -116,6 +119,18 @@ impl NameRules {
             }
         })
     }
+}
+
+/// Whether a name holds only what a character's name may: English letters, spaces, apostrophes and
+/// hyphens, beginning and ending with a letter, never two spaces together. Its length is not asked.
+#[must_use]
+pub fn holds_a_name(name: &[u16]) -> bool {
+    let letter = |c: Option<&u16>| c.is_some_and(|&c| is_ascii_letter(c));
+    name.iter()
+        .all(|&c| c != 0 && is_name_character(c, ENGLISH))
+        && letter(name.first())
+        && letter(name.last())
+        && !name.windows(2).any(|w| w == [0x20, 0x20])
 }
 
 fn is_ascii_letter(c: u16) -> bool {

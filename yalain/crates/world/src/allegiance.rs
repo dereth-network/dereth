@@ -26,7 +26,8 @@
 //! **What the allegiance keeps besides its members**: its message of the day (in every profile and
 //! the tree's export), its appointed officers, its kingdom restriction, the hall it is bound to for
 //! Allegiance Recall (its name in the tree's export), and each member's title. An allegiance whose
-//! monarch swears to another leaves these behind.
+//! monarch swears to another leaves these behind. It keeps its name too, and when it was last
+//! renamed ([`crate::allegiance_management`]), which the tree's export carries.
 //!
 //! **A kingdom restriction** refuses an oath from one of another kingdom than the monarch's (a
 //! neutral one is let in when the restriction allows neutrals): the would-be vassal is told which
@@ -332,6 +333,9 @@ pub struct Allegiances {
     pub nodes: BTreeMap<u64, Node>,
     /// The allegiances' names, by monarch.
     pub names: BTreeMap<u64, String>,
+    /// When each allegiance's name was last changed for a fee (seconds since 1970), by monarch;
+    /// one never renamed has none.
+    pub renamed: BTreeMap<u64, i64>,
     /// Oaths offered and not yet answered: patron, vassal.
     pub offers: Vec<(u64, u64)>,
     /// Chat rooms given out, by monarch.
@@ -602,7 +606,7 @@ impl Allegiances {
     /// The record in the server's encoding.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = vec![3u8];
+        let mut out = vec![4u8];
         let n = u32::try_from(self.nodes.len()).unwrap_or(0);
         out.extend(n.to_le_bytes());
         for (id, x) in &self.nodes {
@@ -669,6 +673,12 @@ impl Allegiances {
             out.extend(u32::try_from(b.len()).unwrap_or(0).to_le_bytes());
             out.extend(b);
         }
+        let n = u32::try_from(self.renamed.len()).unwrap_or(0);
+        out.extend(n.to_le_bytes());
+        for (id, at) in &self.renamed {
+            out.extend(id.to_le_bytes());
+            out.extend(at.to_le_bytes());
+        }
         out
     }
 
@@ -699,9 +709,10 @@ impl Allegiances {
                 Some(f32::from_bits(self.u32()?))
             }
         }
-        // Version 1 kept the members and the names alone; version 2 no bound hall.
+        // Version 1 kept the members and the names alone; version 2 no bound hall; version 3 no
+        // time of the last rename.
         let (&version, rest) = b.split_first()?;
-        if !(1..=3).contains(&version) {
+        if !(1..=4).contains(&version) {
             return None;
         }
         let mut r = In(rest);
@@ -770,6 +781,12 @@ impl Allegiances {
                 let id = r.u64()?;
                 let t = r.text()?;
                 a.titles.insert(id, t);
+            }
+        }
+        if version >= 4 {
+            for _ in 0..r.u32()? {
+                let id = r.u64()?;
+                a.renamed.insert(id, r.u64()?.cast_signed());
             }
         }
         r.0.is_empty().then_some(a)
@@ -1188,7 +1205,7 @@ fn string_of(v: &[Value]) -> Option<String> {
 
 /// The whole allegiance of a monarch, as the tree's export sends it: every member's node (its
 /// vassals in the order they swore, its patron, its data), the tables of the nodes by name and by
-/// id, the chat room, its name, and the officers appointed.
+/// id, the chat room, its name and when it was last renamed, and the officers appointed.
 fn hierarchy<S: Store>(s: &mut Server<S>, monarch: u64) -> Builder {
     let members = s.allegiances.tree(monarch);
     let facts: Vec<(u64, Facts)> = members.iter().map(|m| (*m, facts(s, *m))).collect();
@@ -1271,6 +1288,9 @@ fn hierarchy<S: Store>(s: &mut Server<S>, monarch: u64) -> Builder {
     let officers = b.native(ID_SET, id_set(&all.officers(monarch, false)));
     let motd = motd_text(&mut b, all, monarch);
     let restriction = all.charters.get(&monarch).and_then(|c| c.restriction);
+    // When it was last renamed, in seconds since 1970 as a word (2017: 2 of 2 exports so).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let renamed = all.renamed.get(&monarch).map_or(0, |t| *t as u32);
     b.fill(
         root,
         &[
@@ -1278,7 +1298,7 @@ fn hierarchy<S: Store>(s: &mut Server<S>, monarch: u64) -> Builder {
             Slot::Ref(Some(name)),
             Slot::Ref(Some(recall)),
             Slot::Ref(nodes.get(&monarch).copied()),
-            Slot::Int(0),
+            Slot::Int(renamed),
             Slot::Ref(Some(room_name)),
             Slot::Tagged(4, 1),
             Slot::Int(u32::from(restriction.is_some())),
@@ -1795,6 +1815,7 @@ fn unlink<S: Store>(s: &mut Server<S>, vassal: u64) {
     {
         s.allegiances.nodes.remove(&patron);
         s.allegiances.names.remove(&patron);
+        s.allegiances.renamed.remove(&patron);
         s.allegiances.charters.remove(&patron);
         s.allegiances.titles.remove(&patron);
     }

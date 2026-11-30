@@ -11,6 +11,7 @@ what they see, not how it was done.
 - A pet can now blast what is around it as it is killed, where the world says so.
 - World check, given the game files, now flags quest steps that can never run.
 - Can serve a world database release named in yalain.toml.
+- Monarchs can now rename their allegiance.
 
 ## 0.9.2 (2026-11-30)
 - No changes of its own; built with the latest shared code.

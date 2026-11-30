@@ -176,8 +176,9 @@ fn an_unnamed_allegiances_profile_names_it_by_its_monarch() {
     );
 }
 
-/// The allegiance's record keeps each allegiance's message of the day, officers and restriction
-/// and each member's title; a record written before it kept them still reads, with none.
+/// The allegiance's record keeps each allegiance's name, when it was last renamed, its message of
+/// the day, officers and restriction, and each member's title; a record written before it kept
+/// them still reads, with none.
 /// Behaviour: server.allegiance.charter-kept
 #[test]
 fn the_allegiance_record_keeps_its_charter_and_titles_and_reads_an_older_record() {
@@ -201,9 +202,11 @@ fn the_allegiance_record_keeps_its_charter_and_titles_and_reads_an_older_record(
         },
     );
     a.titles.insert(8, "Keeper".into());
+    a.renamed.insert(7, 1_381_724_950);
     let back = Allegiances::from_bytes(&a.to_bytes()).expect("reads back");
     assert_eq!(back.charters, a.charters);
     assert_eq!(back.titles, a.titles);
+    assert_eq!((&back.names, &back.renamed), (&a.names, &a.renamed));
     assert_eq!(back.nodes, a.nodes);
     assert!(back.is_officer(8) && back.is_officer(7));
     // The older record: a version byte of 1, no members, no names.
@@ -613,25 +616,255 @@ fn a_search_among_a_long_allegiance_comes_out_of_an_allowance() {
     assert!(h.run_until(50_000, |h| found(h, from) >= 1), "back in time");
 }
 
-/// Renaming the allegiance: one in none is told it is in none, a vassal that only the monarch may,
-/// and the monarch that the attempt failed; its name stays as it was.
-/// Behaviour: server.allegiance.rename-refused
+/// Rename the asker's allegiance; the texts it was shown.
+fn rename(h: &mut Harness, b: usize, name: &str) -> Vec<(u32, u32)> {
+    let from = h.bots[b].inbox.len();
+    h.ask(b, manage::RENAME, &[string_arg(name)], 10);
+    h.texts(b, from)
+}
+
+/// The string reference a client was last shown since `from` with this string id.
+fn shown(h: &Harness, b: usize, from: usize, id: u32) -> Option<TextInfo> {
+    h.calls(b, from)
+        .into_iter()
+        .rev()
+        .filter(|(f, _)| *f == yalain_world::session::function::SHOW_TEXT)
+        .find_map(|(_, v)| {
+            v.iter().find_map(|x| match x.root() {
+                Some(Node::TextInfo(t)) if t.string_id == id => Some(t.clone()),
+                _ => None,
+            })
+        })
+}
+
+/// A text's variable that holds a literal, as words.
+fn literal_var(t: &TextInfo, id: u32) -> Option<String> {
+    use auberean_script::native_object::VariableValue;
+    t.variables.iter().find_map(|v| match &v.value {
+        VariableValue::Nested(n) if v.id == id => {
+            n.literal.as_ref().map(|l| String::from_utf16_lossy(l))
+        }
+        _ => None,
+    })
+}
+
+/// A profile's allegiance name, as words.
+fn named(v: &[Value]) -> Option<String> {
+    name_of(v)?.literal.map(|l| String::from_utf16_lossy(&l))
+}
+
+/// The monarch renames its allegiance: it is told the new name (and that no fee was taken), and
+/// every member in the world is sent its profile carrying it. A vassal is told only the monarch
+/// may, one in no allegiance that it is in none, and the name stays.
+/// Behaviour: server.allegiance.renamed
 #[test]
-fn renaming_the_allegiance_is_the_monarchs_and_fails_leaving_its_name() {
+fn the_monarch_renames_its_allegiance_and_every_member_in_the_world_is_sent_the_name() {
     let (mut h, (m, mid), (v, _)) = sworn_pair();
     let (stranger, _) = h.player_in_world("three", "Strangera");
-    let rename = |h: &mut Harness, b: usize| {
-        let from = h.bots[b].inbox.len();
-        h.ask(b, manage::RENAME, &[string_arg("Order of the Lamp")], 10);
-        h.texts(b, from)
-    };
     assert_eq!(
-        rename(&mut h, stranger),
+        rename(&mut h, stranger, "Order of the Lamp"),
         [(REFUSED, text::NOT_IN_ALLEGIANCE.0)]
     );
-    assert_eq!(rename(&mut h, v), [(REFUSED, text::MONARCH_ONLY.0)]);
-    assert_eq!(rename(&mut h, m), [(REFUSED, text::RENAME_FAILED.0)]);
+    assert_eq!(
+        rename(&mut h, v, "Order of the Lamp"),
+        [(REFUSED, text::MONARCH_ONLY.0)]
+    );
     assert!(!h.server.allegiances.names.contains_key(&mid), "unnamed");
+    let (fm, fv) = (h.bots[m].inbox.len(), h.bots[v].inbox.len());
+    h.ask(m, manage::RENAME, &[string_arg("Order of the Lamp")], 10);
+    assert_eq!(h.texts(m, fm), [(NOTICE, text::RENAMED.0)]);
+    let told = shown(&h, m, fm, text::RENAMED.0).expect("told");
+    assert_eq!(
+        literal_var(&told, text::NAME).as_deref(),
+        Some("Order of the Lamp")
+    );
+    assert!(
+        told.variables.contains(&profile::number(text::FEE, 0)),
+        "no fee"
+    );
+    for (b, from) in [(m, fm), (v, fv)] {
+        let sent = profiles(&h, b, from);
+        assert_eq!(sent.len(), 1, "sent its profile again");
+        assert_eq!(named(&sent[0]).as_deref(), Some("Order of the Lamp"));
+    }
+}
+
+/// An allegiance's name is held to what a character's name may hold and to the server's banned
+/// words for names, but keeps its letters as typed and may be longer than a character's: shorter
+/// than forty characters; white space at its ends goes.
+/// Behaviour: server.allegiance.rename-name-rules
+#[test]
+fn an_allegiance_name_is_held_to_a_characters_letters_and_banned_words_and_keeps_its_case() {
+    use yalain_world::allegiance_management::{checked_name, NAME_UNDER};
+    use yalain_world::names::NameRules;
+    let (mut h, (m, mid), _) = sworn_pair();
+    h.server.names = NameRules::from_text("*lamp*");
+    let long = "A".repeat(NAME_UNDER);
+    let from = h.bots[m].inbox.len();
+    h.ask(m, manage::RENAME, &[string_arg(&long)], 10);
+    assert_eq!(h.texts(m, from), [(REFUSED, text::NAME_TOO_LONG.0)]);
+    let told = shown(&h, m, from, text::NAME_TOO_LONG.0).expect("told");
+    assert!(told.variables.contains(&profile::number(text::LENGTH, 40)));
+    for bad in [
+        "Clan 42",
+        "-Clan",
+        "Clan  Two",
+        "X",
+        "",
+        "Order of the Lamp",
+    ] {
+        assert_eq!(
+            rename(&mut h, m, bad),
+            [(REFUSED, text::NAME_NOT_ALLOWED.0)],
+            "{bad:?}"
+        );
+    }
+    assert!(!h.server.allegiances.names.contains_key(&mid), "unnamed");
+    let longest = format!("Per Aspera {}", "a".repeat(NAME_UNDER - 12));
+    assert!(checked_name(&NameRules::default(), &longest).is_ok());
+    assert_eq!(
+        rename(&mut h, m, "  Per Aspera ad Astra "),
+        [(NOTICE, text::RENAMED.0)]
+    );
+    assert_eq!(
+        h.server.allegiances.names.get(&mid).map(String::as_str),
+        Some("Per Aspera ad Astra")
+    );
+}
+
+/// A name another allegiance goes by, in any case, is taken; the monarch's own name may change its
+/// case.
+/// Behaviour: server.allegiance.rename-name-taken
+#[test]
+fn a_name_another_allegiance_has_is_taken_in_any_case() {
+    let (mut h, (m, mid), _) = sworn_pair();
+    let other = h.player_in_world("three", "Otheria");
+    let theirs = h.player_in_world("four", "Theirsa");
+    swear(&mut h, theirs, other);
+    assert_eq!(
+        rename(&mut h, other.0, "Order of the Lamp"),
+        [(NOTICE, text::RENAMED.0)]
+    );
+    assert_eq!(
+        rename(&mut h, m, "ORDER OF THE LAMP"),
+        [(REFUSED, text::NAME_TAKEN.0)]
+    );
+    assert!(!h.server.allegiances.names.contains_key(&mid), "unnamed");
+    assert_eq!(
+        rename(&mut h, other.0, "Order Of The Lamp"),
+        [(NOTICE, text::RENAMED_AGAIN.0)],
+        "its own"
+    );
+}
+
+/// After a rename the monarch may rename again, told it is free, for five minutes; past them it is
+/// told how long until it may (an hour after them), and the wait still runs from the first rename;
+/// once over, it renames as at first.
+/// Behaviour: server.allegiance.rename-waits
+#[test]
+fn a_monarch_renames_again_for_five_minutes_and_then_waits_an_hour() {
+    use yalain_world::allegiance_management::{FREE_SECONDS, WAIT_SECONDS};
+    let (mut h, (m, mid), _) = sworn_pair();
+    let renamed = |h: &Harness| h.server.allegiances.renamed.get(&mid).copied();
+    let before = h.unix;
+    assert_eq!(
+        rename(&mut h, m, "First Light"),
+        [(NOTICE, text::RENAMED.0)]
+    );
+    let at = renamed(&h).expect("renamed");
+    assert!((before..=h.unix).contains(&at), "now");
+    h.server.allegiances.renamed.insert(mid, h.unix - 60);
+    assert_eq!(
+        rename(&mut h, m, "Second Light"),
+        [(NOTICE, text::RENAMED_AGAIN.0)]
+    );
+    assert!(renamed(&h) < Some(h.unix - 59), "still from the first");
+    let last = h.unix - FREE_SECONDS - 1;
+    h.server.allegiances.renamed.insert(mid, last);
+    let before = h.unix;
+    let from = h.bots[m].inbox.len();
+    h.ask(m, manage::RENAME, &[string_arg("Third Light")], 10);
+    assert_eq!(h.texts(m, from), [(REFUSED, text::RENAME_TOO_SOON.0)]);
+    let told = shown(&h, m, from, text::RENAME_TOO_SOON.0).expect("told");
+    let left = literal_var(&told, text::TIME_LEFT).expect("a time left");
+    let possible: Vec<String> = (before..=h.unix)
+        .map(|now| {
+            let s = FREE_SECONDS + WAIT_SECONDS - (now - last);
+            format!("{}:{:02}", s / 60, s % 60)
+        })
+        .collect();
+    assert!(possible.contains(&left), "{left} of {possible:?}");
+    assert_eq!(
+        h.server.allegiances.names.get(&mid).map(String::as_str),
+        Some("Second Light")
+    );
+    h.server
+        .allegiances
+        .renamed
+        .insert(mid, h.unix - FREE_SECONDS - WAIT_SECONDS);
+    let before = h.unix;
+    assert_eq!(
+        rename(&mut h, m, "Third Light"),
+        [(NOTICE, text::RENAMED.0)]
+    );
+    assert!(renamed(&h) >= Some(before), "from now");
+}
+
+/// A new name is kept in the allegiance's record: through a stop and a fresh read, a member who
+/// was away is sent it as it enters, and the tree's export carries when it was renamed.
+/// Behaviour: server.allegiance.rename-kept
+#[test]
+fn a_new_name_is_kept_through_a_restart_and_a_member_away_is_sent_it_as_it_enters() {
+    use auberean_protocol::login::CharacterRef;
+    use auberean_protocol::ClientMessage;
+    let (mut h, (m, mid), (v, vid)) = sworn_pair();
+    let before = h.bots[v].inbox.len();
+    h.bots[v].send(
+        false,
+        queue::LOGON,
+        &ClientMessage::LogOff(CharacterRef { character: vid }),
+    );
+    assert!(h.run_until(2_000, |h| h.bots[v].inbox[before..]
+        .iter()
+        .any(|r| matches!(r.message(), Some(ServerMessage::CharacterList(_))))));
+    assert_eq!(
+        rename(&mut h, m, "Order of the Lamp"),
+        [(NOTICE, text::RENAMED.0)]
+    );
+    let at = h.server.allegiances.renamed[&mid];
+    h.run(20);
+    h.server.allegiances = Allegiances::default();
+    assert!(allegiance::ensure(&mut h.server), "reads");
+    assert_eq!(h.server.allegiances.renamed.get(&mid), Some(&at));
+    let from = h.bots[v].inbox.len();
+    h.enter_world(v, "one", vid);
+    let sent = profiles(&h, v, from);
+    assert_eq!(
+        sent.first().and_then(|p| named(p)).as_deref(),
+        Some("Order of the Lamp")
+    );
+    let from = h.bots[m].inbox.len();
+    h.ask(
+        m,
+        allegiance::function::TREE_EXPORT,
+        &[string_arg("tree.xml")],
+        10,
+    );
+    let export = h
+        .calls(m, from)
+        .into_iter()
+        .find(|(f, _)| *f == allegiance::function::EXPORT)
+        .expect("exported");
+    let root = export.1.iter().find_map(|x| match x {
+        Value::Graph(g) => match g.first() {
+            Some((_, Node::Script { slots, .. })) => Some(slots.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let want = at as u32;
+    assert_eq!(root.expect("the allegiance")[4].1, want, "renamed at");
 }
 
 /// The level of a player in the world.

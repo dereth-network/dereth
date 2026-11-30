@@ -680,9 +680,9 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "server.allegiance.charter-kept",
-        says: "The allegiance's record keeps each allegiance's message of the day, officers and kingdom \
-               restriction and each member's title, and a record written before it kept them still \
-               reads, with none.",
+        says: "The allegiance's record keeps each allegiance's name and when it was last renamed, its \
+               message of the day, officers and kingdom restriction, and each member's title, and a \
+               record written before it kept them still reads, with none.",
         since: TOOLING,
         evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-KEPT"),
         station: "yalain-testkit::cpu::play::allegiance_management::the_allegiance_record_keeps_its_charter_and_titles_and_reads_an_older_record",
@@ -826,6 +826,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.allegiance.recorded-allegiance-names",
+        says: "Every allegiance name the recorded profiles carry is one a rename takes as it stands, \
+               its letters as they are.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-RECORDED-NAMES"),
+        station: "yalain-testkit::corpus::social::every_recorded_allegiance_name_is_one_a_rename_takes_as_it_stands",
+        tier: Tier::Corpus,
+    },
+    behaviour! {
         id: "server.allegiance.recorded-officers-and-names",
         says: "Every recorded profile flags as officers exactly the members in its officer set, the \
                monarch among them, and every recorded export of the tree files each name under \
@@ -845,13 +854,50 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
-        id: "server.allegiance.rename-refused",
-        says: "Renaming the allegiance is refused in the client's own words: one in none is told \
-               so, a member that only the monarch may, and the monarch that the attempt failed; the \
-               name stays as it was.",
+        id: "server.allegiance.rename-kept",
+        says: "A new name is kept in the allegiance's record with when it was renamed: through a stop, \
+               a member who was away is sent it as it enters, and the tree's export carries the time.",
         since: TOOLING,
+        evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-RENAME-KEPT"),
+        station: "yalain-testkit::cpu::play::allegiance_management::a_new_name_is_kept_through_a_restart_and_a_member_away_is_sent_it_as_it_enters",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.allegiance.rename-name-rules",
+        says: "An allegiance's name holds only what a character's name may and none of the server's \
+               banned words for names, keeps its letters as typed, and is shorter than forty \
+               characters; refused, the monarch is told why in the install's words.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-RENAME-NAMES"),
+        station: "yalain-testkit::cpu::play::allegiance_management::an_allegiance_name_is_held_to_a_characters_letters_and_banned_words_and_keeps_its_case",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.allegiance.rename-name-taken",
+        says: "A name another allegiance goes by, in any letter case, is taken; an allegiance may \
+               change the case of its own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-RENAME-TAKEN"),
+        station: "yalain-testkit::cpu::play::allegiance_management::a_name_another_allegiance_has_is_taken_in_any_case",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.allegiance.rename-waits",
+        says: "After a rename the monarch may rename again for five minutes, told it is free; past \
+               them, not for another hour, and it is told how long is left.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ALLEG-RENAME-WAIT"),
+        station: "yalain-testkit::cpu::play::allegiance_management::a_monarch_renames_again_for_five_minutes_and_then_waits_an_hour",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.allegiance.renamed",
+        says: "The monarch alone renames its allegiance: it is told the new name, with no fee taken, \
+               and every member in the world is sent its profile carrying it; a member is told only \
+               the monarch may, one in none that it is in none.",
+        since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-ALLEGIANCE-RENAME"),
-        station: "yalain-testkit::cpu::play::allegiance_management::renaming_the_allegiance_is_the_monarchs_and_fails_leaving_its_name",
+        station: "yalain-testkit::cpu::play::allegiance_management::the_monarch_renames_its_allegiance_and_every_member_in_the_world_is_sent_the_name",
         tier: Tier::Cpu,
     },
     behaviour! {

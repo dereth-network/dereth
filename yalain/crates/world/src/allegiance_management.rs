@@ -25,8 +25,14 @@
 //! a gagged player is refused as when it talks, and one ignoring the sender never hears it.
 //!
 //! **Renaming the allegiance** is the monarch's alone: anyone else in it is told so, and one in none
-//! is told it is in none. This server keeps no fee or wait for it, so the monarch's attempt is told
-//! it failed, in the client's own words.
+//! is told it is in none. The name is held to what a character's name may hold (English letters,
+//! spaces, apostrophes and hyphens, beginning and ending with a letter, never two spaces together)
+//! and to the server's banned words for names ([`crate::names`]), but keeps its letters as typed,
+//! and is shorter than [`NAME_UNDER`] characters. A name another allegiance has, in any case, is
+//! taken. Renamed, the monarch is told the new name, and every member in the world is sent its
+//! profile again, which carries it; one away sees it as it enters, from the allegiance's record.
+//! After a rename, the monarch may rename again for [`FREE_SECONDS`]; past them, not until
+//! [`WAIT_SECONDS`] more have passed, and is told for how long. No fee is taken.
 
 use auberean_script::native_object::{TextInfo, Variable};
 use yalain_net::{ConnId, ServerNet};
@@ -97,6 +103,19 @@ pub const fn carries_words(f: u32) -> bool {
     )
 }
 
+/// One more than the most characters an allegiance's name may have, the number its refusal names
+/// ("The name must be less than %1 characters long.").
+pub const NAME_UNDER: usize = 40;
+
+/// After a rename, how long the monarch may rename again, and then how long it may not, in seconds
+/// ("you may use this command again for free in the next five minutes. After five minutes have
+/// passed you cannot change your allegiance name for another hour.").
+pub const FREE_SECONDS: i64 = 5 * 60;
+pub const WAIT_SECONDS: i64 = 60 * 60;
+
+/// The gold a rename costs: no fee is known, so none is taken, and the monarch is told none.
+pub const FEE: u32 = 0;
+
 /// The most officers a monarch may appoint (Turbine, July 2003: monarchs may appoint up to eight).
 pub const MOST_OFFICERS: u32 = 8;
 
@@ -110,7 +129,12 @@ pub mod text {
     pub const MONARCH_ONLY: (u32, u32) = (0x6977_DECD, TABLE);
     pub const MONARCH_OR_OFFICER: (u32, u32) = (0x396A_6C1E, TABLE);
     pub const NOT_A_MEMBER: (u32, u32) = (0x61B3_6279, TABLE);
-    pub const RENAME_FAILED: (u32, u32) = (0xE45A_2BB3, TABLE);
+    pub const NAME_NOT_ALLOWED: (u32, u32) = (0xE621_86DF, TABLE);
+    pub const NAME_TOO_LONG: (u32, u32) = (0x9EFF_A2FA, TABLE);
+    pub const NAME_TAKEN: (u32, u32) = (0x8A7E_7EA7, TABLE);
+    pub const RENAME_TOO_SOON: (u32, u32) = (0xAB8A_57A0, TABLE);
+    pub const RENAMED: (u32, u32) = (0xA7F6_8350, TABLE);
+    pub const RENAMED_AGAIN: (u32, u32) = (0xCEBD_651A, TABLE);
     pub const MOTD_SET: (u32, u32) = (0x1076_92C8, TABLE);
     pub const MOTD_CLEARED: (u32, u32) = (0x1BD5_1A82, TABLE);
     pub const MOTD: (u32, u32) = (0x6E30_FCDD, TABLE);
@@ -151,6 +175,11 @@ pub mod text {
     pub const NEUTRAL: u32 = 0x2C6D_BBF4;
     pub const FOUND_VAR: u32 = 0x2F96_6C28;
     pub const WORDS: u32 = 0x9B4E_3800;
+    /// Variables of a rename's texts: how many characters a name must be under, the time left
+    /// before the next, and the fee.
+    pub const LENGTH: u32 = 0x9916_7000;
+    pub const TIME_LEFT: u32 = 0x3845_3859;
+    pub const FEE: u32 = 0x5636_7D59;
 }
 
 /// A call this answers, from a player's client on its world connection. A call that looks among
@@ -163,7 +192,7 @@ pub fn call<S: Store>(
     world: ConnId,
     f: u32,
     v: &[Value],
-    now: yalain_net::LocalTime,
+    clock: crate::Clock,
 ) {
     if !allegiance::ensure(s) {
         return;
@@ -174,7 +203,6 @@ pub fn call<S: Store>(
     let reads_members = !matches!(
         f,
         function::SHOW_MOTD
-            | function::RENAME
             | function::RESTRICT
             | function::TO_PATRON
             | function::TO_VASSALS
@@ -185,7 +213,7 @@ pub fn call<S: Store>(
             .allegiances
             .monarch(me)
             .map_or(0, |m| s.allegiances.tree(m).len());
-        if !crate::market::rows_allowed(s, world, members + 1, now) {
+        if !crate::market::rows_allowed(s, world, members + 1, clock.local) {
             return;
         }
     }
@@ -201,7 +229,7 @@ pub fn call<S: Store>(
         }
         function::RESTRICT => restrict(s, net, world, me, v),
         function::SEARCH => search(s, net, world, me, v),
-        function::RENAME => rename(s, net, world, me),
+        function::RENAME => rename(s, net, world, me, v, clock.unix),
         _ => message(s, net, world, me, f, v),
     }
 }
@@ -261,14 +289,90 @@ fn push_profiles<S: Store>(s: &mut Server<S>, net: &mut ServerNet, monarch: u64)
     }
 }
 
-/// A member asks to rename its allegiance: the monarch alone may, and here the monarch is told the
-/// attempt failed.
-fn rename<S: Store>(s: &Server<S>, net: &mut ServerNet, world: ConnId, me: u64) {
-    match s.allegiances.monarch(me) {
-        None => refuse(net, world, text::NOT_IN_ALLEGIANCE),
-        Some(m) if m != me => refuse(net, world, text::MONARCH_ONLY),
-        Some(_) => refuse(net, world, text::RENAME_FAILED),
+/// The name an allegiance takes when typed so (white space trimmed from its ends, its letters as
+/// typed), or the words it is refused with: too long, or holding what a name may not or a banned
+/// word.
+///
+/// # Errors
+/// The refusal's text.
+pub fn checked_name(rules: &crate::names::NameRules, typed: &str) -> Result<String, TextInfo> {
+    let name = typed.trim();
+    let units: Vec<u16> = name.encode_utf16().collect();
+    if units.len() >= NAME_UNDER {
+        let under = number(text::LENGTH, u32::try_from(NAME_UNDER).unwrap_or(u32::MAX));
+        return Err(progress::text_with(text::NAME_TOO_LONG, vec![under]));
     }
+    if units.len() < crate::names::MIN_LENGTH
+        || !crate::names::holds_a_name(&units)
+        || rules.banned(&units).is_some()
+    {
+        return Err(progress::text(text::NAME_NOT_ALLOWED));
+    }
+    Ok(name.to_string())
+}
+
+/// Does another allegiance than the monarch's go by this name, letter case aside?
+fn taken<S: Store>(s: &Server<S>, monarch: u64, name: &str) -> bool {
+    let want = name.to_lowercase();
+    let all = &s.allegiances;
+    all.names
+        .iter()
+        .any(|(id, n)| *id != monarch && all.monarch(*id) == Some(*id) && n.to_lowercase() == want)
+}
+
+/// The seconds before a monarch last renamed at `last` may rename again, at `now`: none within the
+/// free minutes after it, nor once the wait after them is over.
+fn wait_left(last: Option<i64>, now: i64) -> Option<i64> {
+    let since = now - last?;
+    let end = FREE_SECONDS + WAIT_SECONDS;
+    (FREE_SECONDS..end).contains(&since).then_some(end - since)
+}
+
+/// A time left in minutes and seconds, as the client writes one of an hour or less.
+fn minutes_and_seconds(seconds: i64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// A member asks to rename its allegiance: the monarch alone may, with a name an allegiance may
+/// take and no other has, and not while it waits after its last rename. Renamed again within the
+/// free minutes, the wait still runs from the rename before.
+fn rename<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    me: u64,
+    v: &[Value],
+    now: i64,
+) {
+    if !monarch_asking(s, net, world, me) {
+        return;
+    }
+    let last = s.allegiances.renamed.get(&me).copied();
+    if let Some(left) = wait_left(last, now) {
+        let left = progress::nested(text::TIME_LEFT, typed(&minutes_and_seconds(left)));
+        return say(net, world, REFUSED, text::RENAME_TOO_SOON, vec![left]);
+    }
+    let name = match checked_name(&s.names, &words_of(v)) {
+        Ok(name) => name,
+        Err(why) => return show(net, world, REFUSED, why),
+    };
+    if taken(s, me, &name) {
+        return refuse(net, world, text::NAME_TAKEN);
+    }
+    let again = last.is_some_and(|t| now - t < FREE_SECONDS);
+    s.allegiances.names.insert(me, name.clone());
+    if !again {
+        s.allegiances.renamed.insert(me, now);
+    }
+    keep(s);
+    let named = progress::nested(text::NAME, typed(&name));
+    if again {
+        say(net, world, NOTICE, text::RENAMED_AGAIN, vec![named]);
+    } else {
+        let fee = number(text::FEE, FEE);
+        say(net, world, NOTICE, text::RENAMED, vec![named, fee]);
+    }
+    push_profiles(s, net, me);
 }
 
 fn set_motd<S: Store>(s: &mut Server<S>, net: &mut ServerNet, world: ConnId, me: u64, v: &[Value]) {

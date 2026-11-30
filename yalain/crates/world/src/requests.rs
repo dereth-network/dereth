@@ -76,7 +76,7 @@ pub fn call<S: Store>(
             crate::allegiance::export(s, net, world, &values, clock.local);
         }
         f if crate::allegiance_management::handles(f) => {
-            crate::allegiance_management::call(s, net, world, f, &values, clock.local);
+            crate::allegiance_management::call(s, net, world, f, &values, clock);
         }
         crate::fellowship::function::CREATE => {
             crate::fellowship::create(s, net, world, &values, clock);

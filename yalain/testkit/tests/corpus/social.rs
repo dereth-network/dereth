@@ -711,6 +711,52 @@ fn recorded_profiles_flag_their_officers_and_exports_file_names_by_their_hash() 
     assert!(names >= 20 && names_off == 0, "names filed by their hash");
 }
 
+/// Every allegiance name the recorded profiles carry is one a rename takes as it stands: its
+/// letters as they are, not a character's written form.
+/// Behaviour: server.allegiance.recorded-allegiance-names
+#[test]
+fn every_recorded_allegiance_name_is_one_a_rename_takes_as_it_stands() {
+    use yalain_world::allegiance::function;
+    use yalain_world::allegiance_management::checked_name;
+    use yalain_world::names::NameRules;
+    let path = auberean_testkit::data::require_capture_index();
+    let con = open(&path);
+    let mut names = BTreeMap::new();
+    for (_, v) in recorded_calls(&con, &[function::PROFILE]) {
+        for g in v.iter().filter_map(|x| match x {
+            Value::Graph(g) => Some(g),
+            _ => None,
+        }) {
+            let Some((
+                _,
+                Node::Script {
+                    package: 0x1B5,
+                    slots,
+                },
+            )) = g.first()
+            else {
+                continue;
+            };
+            let name = g.iter().find_map(|(i, n)| match n {
+                Node::TextInfo(t) if *i == slots[0].1 => t.literal.clone(),
+                _ => None,
+            });
+            if let Some(n) = name {
+                *names.entry(String::from_utf16_lossy(&n)).or_insert(0) += 1;
+            }
+        }
+    }
+    println!("recorded allegiance names: {names:?}");
+    assert!(names.len() >= 3, "the recorded allegiances");
+    for name in names.keys() {
+        assert_eq!(
+            checked_name(&NameRules::default(), name).as_ref(),
+            Ok(name),
+            "{name}"
+        );
+    }
+}
+
 /// A token for a server message: its type, and what tells messages of a type apart.
 fn token(m: &ServerMessage) -> String {
     match m {
