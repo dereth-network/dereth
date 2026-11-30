@@ -185,18 +185,25 @@ M.SCHOOL_SKILL = {
 	[5] = "Void Magic",
 }
 
+-- The character's skill `name` as the host lists it, or nil. The list is indexed by name once
+-- for each list the host gives: the same list all through one entry, a new one in the next.
+local skills_listed, skills_by_name = nil, {}
+local function skill_named(name)
+	local list = game.player.skills
+	if list ~= skills_listed then
+		skills_listed, skills_by_name = list, {}
+		for _, sk in ipairs(list or {}) do
+			skills_by_name[sk.name] = sk
+		end
+	end
+	return skills_by_name[name]
+end
+
 -- The character's buffed skill in a spell's school, or nil where the host does not say.
 function M.skill(school)
 	local name = M.SCHOOL_SKILL[school or 0]
-	if name == nil then
-		return nil
-	end
-	for _, sk in ipairs(game.player.skills or {}) do
-		if sk.name == name then
-			return sk.current
-		end
-	end
-	return nil
+	local sk = name and skill_named(name)
+	return sk and sk.current or nil
 end
 
 -- Whether the character casts `s` reliably: as VTank reckons it, its buffed skill in the spell's
@@ -367,12 +374,8 @@ end
 
 -- Whether the character has a skill trained (or specialized).
 function M.trained(name)
-	for _, sk in ipairs(game.player.skills or {}) do
-		if sk.name == name then
-			return sk.training ~= "untrained"
-		end
-	end
-	return false
+	local sk = skill_named(name)
+	return sk ~= nil and sk.training ~= "untrained"
 end
 
 -- The damage types "auto" tries, in order: as VTank picks them, nether first for a character with

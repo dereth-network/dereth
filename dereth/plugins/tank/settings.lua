@@ -476,16 +476,22 @@ function S.set(name, value, save)
 	return true
 end
 
--- Every setting name, sorted without case.
+-- Every setting name, sorted without case: sorted once (the settings are fixed), and a new list
+-- each call.
+local sorted_names = nil
 function S.names()
-	local out = {}
-	for k in pairs(S.defaults) do
-		table.insert(out, k)
+	if sorted_names == nil then
+		local lowered = {}
+		sorted_names = {}
+		for k in pairs(S.defaults) do
+			table.insert(sorted_names, k)
+			lowered[k] = string.lower(k)
+		end
+		table.sort(sorted_names, function(a, b)
+			return lowered[a] < lowered[b]
+		end)
 	end
-	table.sort(out, function(a, b)
-		return string.lower(a) < string.lower(b)
-	end)
-	return out
+	return table.clone(sorted_names)
 end
 
 -- A list setting of names ("Strength Self, Armor Self"), each trimmed.

@@ -149,6 +149,11 @@ for _, t in ipairs({ PUBLIC_DIFFICULTY, RETAIL_DIFFICULTY }) do
 		C.DEFAULT_SKILLS[tier] = difficulty + REACH
 	end
 end
+-- The defaults by the tier's name without case.
+local default_skill = {}
+for tier, skill in pairs(C.DEFAULT_SKILLS) do
+	default_skill[string.lower(tier)] = skill
+end
 
 -- How long a combine is waited on before it counts as unanswered, and how long the pack is
 -- watched after its bundles changed for what they made.
@@ -431,18 +436,16 @@ local function own_skills()
 	return out
 end
 
--- The least buffed skill `tier` is made at: the player's own, else the default; nil for none.
-function C.skill_for(tier)
-	local own = own_skills()[string.lower(tier)]
-	if own ~= nil then
-		return own, true
+-- The least buffed skill `tier` is made at: the player's own (from `own`, the player's skills
+-- read already, when given), else the default; nil for none.
+function C.skill_for(tier, own)
+	local key = string.lower(tier)
+	local mine = (own or own_skills())[key]
+	if mine ~= nil then
+		return mine, true
 	end
-	for k, v in pairs(C.DEFAULT_SKILLS) do
-		if string.lower(k) == string.lower(tier) then
-			return v, false
-		end
-	end
-	return nil, false
+	local default = default_skill[key]
+	return default, false
 end
 
 -- `tier`'s skill set by the player, or put back to its default (`skill` nil).
@@ -469,13 +472,13 @@ end
 -- Every tier with its skill and whether the player set it, for the Items page: the defaults,
 -- the healing kit's combines, and any the player named.
 function C.skill_rows()
-	local seen, rows = {}, {}
+	local seen, rows, mine = {}, {}, own_skills()
 	local function add(tier)
 		if seen[string.lower(tier)] then
 			return
 		end
 		seen[string.lower(tier)] = true
-		local skill, own = C.skill_for(tier)
+		local skill, own = C.skill_for(tier, mine)
 		table.insert(rows, { tier = tier, skill = skill, own = own })
 	end
 	for k in pairs(C.DEFAULT_SKILLS) do
@@ -484,7 +487,7 @@ function C.skill_rows()
 	for _, step in ipairs(KIT_STEPS) do
 		add(step.makes)
 	end
-	for k in pairs(own_skills()) do
+	for k in pairs(mine) do
 		add(k)
 	end
 	table.sort(rows, function(a, b)

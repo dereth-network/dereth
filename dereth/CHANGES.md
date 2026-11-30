@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- Tank: changing a setting no longer stops the plugin.
 - Headless: the built-in character enters Infiltration worlds too.
 - Plugins: answer the Yes/No question after their own give or use.
 - Fixed distant ground blending its terrains differently from retail.

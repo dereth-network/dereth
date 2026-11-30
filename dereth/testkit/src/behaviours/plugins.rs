@@ -2920,6 +2920,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-sets-settings-for-a-character-of-many-buffs-within-its-budget",
+        says: "The Tank sample changes settings on its All settings page for a character who knows \
+               many levels of every buff it keeps up, each change rebuilding its window, with a \
+               quarter of each entry's time budget to spare.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-SETTING-BUDGET"),
+        station: "dereth-testkit::cpu::plugins::tank_windows::scenario_the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-side-steps-its-casts-looks-again-after-turning-and-backs-off-to-buff",
         says: "With DoJiggle the Tank side-steps after its casts; with the breakable turn, \
                having turned to a monster off to the side it fights a monster of higher priority \

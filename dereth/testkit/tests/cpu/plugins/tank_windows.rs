@@ -24,6 +24,7 @@ dereth_testkit::scenarios! {
     scenario_the_tanks_settings_page_loads_this_characters_own_profiles_from_a_list => the_tanks_settings_page_loads_this_characters_own_profiles_from_a_list ["plugins.samples.the-tanks-settings-page-loads-this-characters-own-profiles-from-a-list"],
     scenario_the_tanks_settings_page_finds_a_setting_by_part_of_its_name => the_tanks_settings_page_finds_a_setting_by_part_of_its_name ["plugins.samples.the-tanks-settings-page-finds-a-setting-by-part-of-its-name"],
     scenario_the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget => the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget ["plugins.samples.the-tank-loads-a-meta-of-hundreds-of-rules-and-shows-it-within-its-budget"],
+    scenario_the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget => the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget ["plugins.samples.the-tank-sets-settings-for-a-character-of-many-buffs-within-its-budget"],
 }
 
 /// The meta's set-state action, by the number the file stores.
@@ -937,5 +938,174 @@ fn the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget() {
     );
     note_asserted(
         "plugins.samples.the-tank-loads-a-meta-of-hundreds-of-rules-and-shows-it-within-its-budget",
+    );
+}
+
+/// The skills whose buffs the Tank keeps up by default, each trained.
+const BUFFED_SKILLS: [&str; 24] = [
+    "Heavy Weapons",
+    "Light Weapons",
+    "Finesse Weapons",
+    "Two Handed Combat",
+    "Missile Weapons",
+    "Melee Defense",
+    "Missile Defense",
+    "Magic Defense",
+    "War Magic",
+    "Void Magic",
+    "Life Magic",
+    "Creature Enchantment",
+    "Item Enchantment",
+    "Mana Conversion",
+    "Healing",
+    "Arcane Lore",
+    "Run",
+    "Jump",
+    "Shield",
+    "Dual Wield",
+    "Recklessness",
+    "Sneak Attack",
+    "Dirty Fighting",
+    "Summoning",
+];
+
+/// The character's other skills, as a character's list holds them all: untrained.
+const OTHER_SKILLS: [&str; 28] = [
+    "Axe",
+    "Bow",
+    "Crossbow",
+    "Dagger",
+    "Mace",
+    "Spear",
+    "Staff",
+    "Sword",
+    "Thrown Weapon",
+    "Unarmed Combat",
+    "Sling",
+    "Spellcraft",
+    "Awareness",
+    "Alchemy",
+    "Cooking",
+    "Fletching",
+    "Lockpick",
+    "Assess Creature",
+    "Assess Person",
+    "Deception",
+    "Leadership",
+    "Loyalty",
+    "Salvaging",
+    "Armor Tinkering",
+    "Weapon Tinkering",
+    "Magic Item Tinkering",
+    "Item Tinkering",
+    "Gearcraft",
+];
+
+/// Every buff family the Tank keeps up by default for a character with [`BUFFED_SKILLS`].
+const BUFF_FAMILIES: [&str; 41] = [
+    "Strength Self",
+    "Endurance Self",
+    "Coordination Self",
+    "Quickness Self",
+    "Focus Self",
+    "Willpower Self",
+    "Armor Self",
+    "Blade Protection Self",
+    "Piercing Protection Self",
+    "Bludgeoning Protection Self",
+    "Fire Protection Self",
+    "Cold Protection Self",
+    "Acid Protection Self",
+    "Lightning Protection Self",
+    "Regeneration Self",
+    "Rejuvenation Self",
+    "Mana Renewal Self",
+    "Heavy Weapon Mastery Self",
+    "Light Weapon Mastery Self",
+    "Finesse Weapon Mastery Self",
+    "Two Handed Combat Mastery Self",
+    "Missile Weapon Mastery Self",
+    "Invulnerability Self",
+    "Impregnability Self",
+    "Magic Resistance Self",
+    "War Magic Mastery Self",
+    "Void Magic Mastery Self",
+    "Life Magic Mastery Self",
+    "Creature Enchantment Mastery Self",
+    "Item Enchantment Mastery Self",
+    "Mana Conversion Mastery Self",
+    "Healing Mastery Self",
+    "Arcane Enlightenment Self",
+    "Sprint Self",
+    "Jumping Mastery Self",
+    "Shield Mastery Self",
+    "Dual Wield Mastery Self",
+    "Recklessness Mastery Self",
+    "Sneak Attack Mastery Self",
+    "Dirty Fighting Mastery Self",
+    "Summoning Mastery Self",
+];
+
+/// A character who knows eight levels of every buff the Tank keeps up, its skills trained but too
+/// low for any of them, changes settings on the All settings page. Each change rebuilds the
+/// window, which weighs every spell of every buff against the character's skills, and does it
+/// with a quarter of the entry's budget to spare: the run's entries get 3 ms of work where the
+/// Tank's get 4, so a slower machine or a bigger profile does not stop the plugin. It keeps
+/// running, and the Buffs page still says what it would cast.
+#[test]
+fn the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget() {
+    const NUMERALS: [&str; 8] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+    let names: Vec<(u32, String)> = BUFF_FAMILIES
+        .iter()
+        .enumerate()
+        .flat_map(|(f, family)| {
+            NUMERALS.iter().enumerate().map(move |(l, n)| {
+                (
+                    9000 + u32::try_from(f * 10 + l).expect("small"),
+                    format!("{family} {n}"),
+                )
+            })
+        })
+        .collect();
+    let spells: Vec<(u32, &str, u32)> = names.iter().map(|(id, n)| (*id, n.as_str(), 4)).collect();
+    let files = SharedFiles::default();
+    let mut run = tank_in(
+        PluginRun::on_a_work_clock(3.0).with_spells(&spells, true),
+        &files,
+        Vec::new(),
+    );
+    // Skills a spell of difficulty 1 and the excess of 5 do not reach: every level is weighed.
+    for skill in BUFFED_SKILLS {
+        run.set_skill(skill, 5);
+    }
+    for skill in OTHER_SKILLS {
+        run.untrain_skill(skill);
+    }
+    // The Buffs page shown reads the spell book.
+    select(&mut run, "pages", BUFFS_PAGE);
+    run.advance(5.0);
+    for (row, value) in [(1, "0"), (1, "1"), (2, "2"), (2, "3")] {
+        select(&mut run, "all", row);
+        run.set(TANK, "main.all_value", Value::from(value));
+        run.click(TANK, "main.all_set");
+        run.advance(0.5);
+    }
+    assert!(
+        !run.console(TANK).iter().any(|l| l.contains("time budget")),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert_eq!(run.status(TANK), "running");
+    select(&mut run, "pages", BUFFS_PAGE);
+    let buffs = node_line(&run.ui_dump(), "buffs");
+    assert!(
+        buffs.contains("Focus Self")
+            && buffs.contains("none known")
+            && !buffs.contains("Focus Self I\\\""),
+        "{}",
+        buffs.chars().take(600).collect::<String>()
+    );
+    note_asserted(
+        "plugins.samples.the-tank-sets-settings-for-a-character-of-many-buffs-within-its-budget",
     );
 }
