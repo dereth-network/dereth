@@ -2768,6 +2768,26 @@ pub fn take_item<S: Store>(
     true
 }
 
+/// Take every item of a template a player holds out of its pack and out of the world, each whole.
+pub fn destroy_all_held<S: Store>(
+    s: &mut Server<S>,
+    net: &mut ServerNet,
+    world: ConnId,
+    template: u32,
+) {
+    let held: Vec<u64> = s.players.get(&world).map_or_else(Vec::new, |p| {
+        p.play
+            .items
+            .iter()
+            .filter(|h| h.template == template)
+            .map(|h| h.id)
+            .collect()
+    });
+    for item in held {
+        take_item(s, net, world, item, template);
+    }
+}
+
 /// Does a player hold an item of a template?
 #[must_use]
 pub fn holds<S: Store>(s: &Server<S>, world: ConnId, template: u32) -> bool {

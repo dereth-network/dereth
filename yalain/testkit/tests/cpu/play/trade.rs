@@ -1605,3 +1605,155 @@ fn a_contract_bought_hires_its_mercenary_after_the_page_and_the_item() {
         "{sent:?}"
     );
 }
+
+/// A token: an item whose template, on being acquired, moves a quest and destroys the item.
+const TOKEN: u32 = 0x4700_FFE1;
+
+/// The token's template, its acquiring this effect and then its destroying.
+fn token(h: &mut Harness, effect: &str) {
+    let mut props = yalain_content::Props::default();
+    props.set(
+        "Item_AcquireEffect1",
+        yalain_content::Prop::Text(effect.into()),
+    );
+    props.set(
+        "Item_AcquireEffect2",
+        yalain_content::Prop::Text(yalain_world::quests::DESTROY_ON_ACQUIRE.into()),
+    );
+    props.set("Item_IsQuestItem", yalain_content::Prop::Bool(true));
+    h.server
+        .catalog
+        .insert(yalain_testkit::test_template(TOKEN, 0x1067, props));
+    h.server.quest_ids.insert("QuestHunt".into(), QUEST);
+}
+
+/// A shop whose first sale is a token, five to a stack at 50 coin, for players who could be given
+/// its quest, and a player in it with 200 coin: the harness, its client, the player and its world
+/// connection.
+fn token_shop(effect: &str) -> (Harness, usize, u64, yalain_net::ConnId) {
+    use yalain_content::stores::ABLE_TO_BE_GIVEN;
+    let mut h = shop();
+    token(&mut h, effect);
+    h.server.quests = quests();
+    let sale = &mut h.server.stores.sales[0];
+    sale.product = TOKEN;
+    sale.cost = 50.0;
+    sale.stack = 5;
+    sale.gate = SaleGate {
+        quests: vec![(QUEST, ABLE_TO_BE_GIVEN)],
+        ..SaleGate::default()
+    };
+    let (b, me) = in_store(&mut h);
+    for p in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut p.qualities, 3100, 200);
+    }
+    let world = *h
+        .server
+        .players
+        .iter()
+        .find(|(_, p)| p.character == me)
+        .map(|(c, _)| c)
+        .expect("in the world");
+    (h, b, me, world)
+}
+
+/// The tokens a player holds.
+fn tokens(h: &Harness, world: yalain_net::ConnId) -> usize {
+    h.server.players[&world]
+        .play
+        .items
+        .iter()
+        .filter(|i| i.template == TOKEN)
+        .count()
+}
+
+/// Whether the client was made a token and told after that it is gone.
+fn made_and_gone(h: &Harness, b: usize, from: usize) -> bool {
+    let sent = h.world_messages(b, from);
+    let Some((at, id)) = sent.iter().enumerate().find_map(|(i, m)| match m {
+        ServerMessage::CreateObject(o) if o.weenie.entity_did == TOKEN => Some((i, o.id)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    sent[at..]
+        .iter()
+        .any(|m| matches!(m, ServerMessage::ForgetObject(o) if o.0.id == id))
+}
+
+/// A token bought is paid for once, gives its quest and is gone from the pack, its client told;
+/// with its quest under way, its sale is for others, and buying it again is refused and costs
+/// nothing.
+/// Behaviour: server.quests.an-item-acquired-moves-its-quest
+#[test]
+fn a_token_bought_gives_its_quest_and_is_gone_and_is_not_sold_again_while_it_runs() {
+    let (mut h, b, me, world) = token_shop("Eff_BestowQuestHunt");
+    let from = h.bots[b].inbox.len();
+    assert!(!buy_contract(&mut h, b, me, 0), "bought");
+    assert_eq!(coin(&h, world), 150, "paid once");
+    let held = &h.server.players[&world].play.quests;
+    assert_eq!(
+        held.iter()
+            .find(|q| q.quest == QUEST)
+            .map(|q| (q.status, q.phase)),
+        Some((0x1000_0000, 1)),
+        "its quest given"
+    );
+    assert_eq!(tokens(&h, world), 0, "gone from the pack");
+    assert!(made_and_gone(&h, b, from), "its client told");
+    assert!(
+        buy_contract(&mut h, b, me, 0),
+        "its quest under way: refused"
+    );
+    assert_eq!(coin(&h, world), 150, "nothing paid again");
+    assert_eq!(tokens(&h, world), 0);
+}
+
+/// A token whose acquiring does something more than move a quest and destroy itself, which the
+/// world can't do, is refused: nothing paid, nothing made. Tokens go one at a time, their
+/// acquiring done once whatever the quantity: two at once are refused the same.
+/// Behaviour: server.store.a-sale-the-world-cannot-make-is-not-paid-for
+#[test]
+fn a_token_whose_acquiring_the_world_cannot_do_or_two_at_once_are_refused() {
+    let (mut h, b, me, world) = token_shop("Eff_SummonSomeone");
+    assert!(buy_contract(&mut h, b, me, 0), "refused");
+    assert_eq!((coin(&h, world), tokens(&h, world)), (200, 0));
+    let (mut h, b, me, world) = token_shop("Eff_BestowQuestHunt");
+    assert!(buy_contracts(&mut h, b, me, 0, 2), "two at once: refused");
+    assert_eq!((coin(&h, world), tokens(&h, world)), (200, 0));
+    assert!(!buy_contract(&mut h, b, me, 0), "one: bought");
+    assert_eq!(coin(&h, world), 150);
+}
+
+/// A token a quest's step gives moves its quest as it comes into the pack, then is gone from it,
+/// its client told, as one bought is.
+/// Behaviour: server.quests.an-item-acquired-moves-its-quest
+#[test]
+fn a_token_a_step_gives_moves_its_quest_and_is_gone() {
+    let mut h = Harness::new();
+    h.server.content = ContentPack {
+        objects: vec![person(GUARD, GUARD_TEMPLATE, [61.0, 241.0, -44.6])],
+        ..ContentPack::default()
+    };
+    token(&mut h, "Eff_AdvanceQuestHuntPhase2");
+    let mut table = quests();
+    table.steps[0].gives = vec![TOKEN];
+    h.server.quests = table;
+    let (b, me) = h.player_in_world("one", "Elara");
+    let world = *h
+        .server
+        .players
+        .iter()
+        .find(|(_, p)| p.character == me)
+        .map(|(c, _)| c)
+        .expect("in the world");
+    h.bots[b].send(true, queue::WEENIE, &server_call(USE, &[use_of(GUARD, me)]));
+    h.run(10);
+    assert_eq!(
+        updates(&h, b),
+        vec![0x1000_0000, 0x2000_0002],
+        "given, then moved on by the token"
+    );
+    assert_eq!(tokens(&h, world), 0, "gone from the pack");
+    assert!(made_and_gone(&h, b, 0), "its client told");
+}

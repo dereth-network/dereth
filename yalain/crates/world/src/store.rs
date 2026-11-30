@@ -20,7 +20,10 @@
 //! player's pack and its move is answered, the storekeeper closes, the page is sent again, and the
 //! item is made for the client. A vendor's stock never runs out. With no room in the pack, the
 //! storekeeper opens and closes, the purchase is refused for want of room and the page sent again;
-//! nothing is paid.
+//! nothing is paid. Then what acquiring the item does is done, as for any item coming into the
+//! pack ([`crate::quests::took`]): an item whose template gives a quest and destroys itself on
+//! being acquired gives the quest and is gone. A sale whose acquiring does what the world can't is
+//! not sold.
 
 use auberean_protocol::quality::VisualQuality;
 use auberean_protocol::ServerMessage;
@@ -458,14 +461,16 @@ pub fn purchase<S: Store>(
     };
     // What the world can't make isn't sold: nothing is paid for it. Nor what is bought for what its
     // acquiring does, when the world can't do that, or not for this player now: a contract hires one
-    // mercenary, so it goes one at a time.
+    // mercenary, so it goes one at a time, as does an item destroyed as it is acquired, whose
+    // acquiring is done once whatever the quantity.
     let hires = s.pets.is_contract(sale.product);
     let refused = if hires {
         quantity > 1 || !crate::pets::may_hire(s, world, sale.product)
     } else {
-        s.catalog
-            .get(sale.product)
-            .is_none_or(|t| crate::quests::acquiring_does_more_than_quests(&t.props))
+        s.catalog.get(sale.product).is_none_or(|t| {
+            crate::quests::acquiring_does_what_the_world_cannot(&t.props)
+                || (quantity > 1 && crate::quests::destroyed_on_acquiring(&t.props))
+        })
     };
     if refused || s.catalog.get(sale.product).is_none() {
         s.unhandled.note(format!(
@@ -556,6 +561,9 @@ pub fn purchase<S: Store>(
     if !closed.get() {
         close(s, net);
     }
+    // Its acquiring is done as any item's that comes into the pack: the quests it moves, and an
+    // item it destroys gone.
+    crate::quests::took(s, net, world, sale.product, clock);
     if hires {
         crate::pets::hire(s, net, world, sale.product, clock);
     }

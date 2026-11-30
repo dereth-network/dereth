@@ -1346,13 +1346,32 @@ pub fn effect_named(name: &str, quest_id: impl Fn(&str) -> Option<u32>) -> Optio
 /// How many acquiring effects a template may name.
 const ACQUIRE_EFFECTS: u32 = 3;
 
-/// Does a template name an effect on being acquired that isn't a quest's? The world does none of
-/// those.
+/// The effect on being acquired that destroys the item acquired.
+pub const DESTROY_ON_ACQUIRE: &str = "Eff_DestroyOnAcquire";
+
+/// The names of the effects a template has on being acquired, in order.
+fn acquiring(props: &yalain_content::Props) -> impl Iterator<Item = &str> {
+    (1..=ACQUIRE_EFFECTS).filter_map(|n| props.text(&format!("Item_AcquireEffect{n}")))
+}
+
+/// Is an effect on being acquired the one that destroys the item?
+fn destroys(name: &str) -> bool {
+    name.eq_ignore_ascii_case(DESTROY_ON_ACQUIRE)
+}
+
+/// Does a template name an effect on being acquired that the world can't do? The world moves
+/// quests and destroys the item acquired, and does nothing else.
 #[must_use]
-pub fn acquiring_does_more_than_quests(props: &yalain_content::Props) -> bool {
-    (1..=ACQUIRE_EFFECTS)
-        .filter_map(|n| props.text(&format!("Item_AcquireEffect{n}")))
-        .any(|n| effect_named(n, |_| Some(0)).is_none())
+pub fn acquiring_does_what_the_world_cannot(props: &yalain_content::Props) -> bool {
+    acquiring(props).any(|n| effect_named(n, |_| Some(0)).is_none() && !destroys(n))
+}
+
+/// Is an item of a template destroyed as it is acquired, once the rest of its acquiring is done?
+/// Only when the world does all of that rest: an item whose acquiring does more is kept for
+/// whatever does it.
+#[must_use]
+pub fn destroyed_on_acquiring(props: &yalain_content::Props) -> bool {
+    acquiring(props).any(destroys) && !acquiring_does_what_the_world_cannot(props)
 }
 
 /// An item came into a player's hands: the steps its taking triggers run, then the quest effects
@@ -1361,7 +1380,8 @@ pub fn acquiring_does_more_than_quests(props: &yalain_content::Props) -> bool {
 /// then on the taker's fellows the effects whose quests reach them, as a kill's do (2017: an item
 /// picked up, recorded from both sides, moved the fellow's quest in the same moment, the fellow
 /// doing nothing and standing 1.6 m off; 34 levels apart, its quest limiting neither). Nothing is
-/// said of a quest the effect could not move.
+/// said of a quest the effect could not move. Last, an item its template destroys on being
+/// acquired goes from the pack, whole.
 pub fn took<S: Store>(
     s: &mut Server<S>,
     net: &mut ServerNet,
@@ -1373,21 +1393,21 @@ pub fn took<S: Store>(
     crate::popups::took(s, net, world, template);
     let moved = moved_by(s, net, world, Trigger::Take(template), clock);
     let named: Vec<QuestEffect> = s.catalog.get(template).map_or_else(Vec::new, |t| {
-        (1..=ACQUIRE_EFFECTS)
-            .filter_map(|n| t.props.text(&format!("Item_AcquireEffect{n}")))
+        acquiring(&t.props)
             .filter_map(|n| effect_named(n, |q| s.quest_ids.get(q).copied()))
             .collect()
     });
     for e in named.iter().filter(|e| !moved.contains(&e.quest)) {
         moves(s, net, world, *e, false, clock);
     }
-    if named.is_empty() {
-        return;
-    }
     // Every effect reaches the fellows, a quest a step moved too: a step that moved its fellows
     // already left them past the phase a giving, an advance or a completion moves from. An
     // increment would move them twice, so one a step moved stays the taker's.
-    let fellows = crate::fellowship::fellows_in_world(s, world);
+    let fellows = if named.is_empty() {
+        Vec::new()
+    } else {
+        crate::fellowship::fellows_in_world(s, world)
+    };
     for w in fellows {
         for e in &named {
             let twice = e.act == Move::Increment && moved.contains(&e.quest);
@@ -1395,6 +1415,12 @@ pub fn took<S: Store>(
                 moves(s, net, w, *e, false, clock);
             }
         }
+    }
+    if s.catalog
+        .get(template)
+        .is_some_and(|t| destroyed_on_acquiring(&t.props))
+    {
+        crate::inventory::destroy_all_held(s, net, world, template);
     }
 }
 

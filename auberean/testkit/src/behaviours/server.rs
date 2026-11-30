@@ -17295,9 +17295,10 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "server.quests.an-item-acquired-moves-its-quest",
-        says: "An item coming into a player's hands moves the quest its template names on being \
-               acquired, from the phase before and no other, after any step on its taking and in the \
-               place of its move.",
+        says: "An item coming into a player's hands (picked up, taken, given or bought) moves the \
+               quest its template names on being acquired, from the phase before and no other, after \
+               any step on its taking and in the place of its move; an item its template destroys on \
+               being acquired then goes from the pack, its client told.",
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-ACQUIRE-EFFECTS"),
         station: "yalain-testkit::cpu::play::kill_quests::an_item_acquired_moves_the_quest_its_template_names",
@@ -20906,8 +20907,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "server.store.a-sale-the-world-cannot-make-is-not-paid-for",
         says: "A sale whose template the world doesn't hold, or whose acquiring does something \
-               other than move a quest, which the world can't do, is refused, not found: nothing \
-               is paid and nothing made. Our choice.",
+               other than move a quest or destroy the item, which the world can't do, is refused, \
+               not found: nothing is paid and nothing made; an item destroyed on being acquired \
+               goes one at a time. Our choice.",
         since: TOOLING,
         evidence: Evidence::Private("AC2-EVID-SRV-STORE-UNMAKEABLE"),
         station: "yalain-testkit::cpu::play::trade::a_purchase_of_what_the_world_cannot_make_is_refused_and_nothing_is_paid",

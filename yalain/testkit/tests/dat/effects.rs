@@ -1849,17 +1849,178 @@ fn the_templates_whose_taking_increments_a_quest_are_attunable() {
     }
 }
 
-/// The three Contracts on sale are bought for what their acquiring does, which the world can't do;
-/// a template whose acquiring moves a quest is not.
+/// The three Contracts on sale are bought for what their acquiring does, which the world can't do,
+/// and are not destroyed as they are acquired; a template whose acquiring moves a quest is not, and
+/// nor are the ten bounty tokens, whose acquiring gives a quest and then destroys the token.
 /// Behaviour: server.store.a-sale-the-world-cannot-make-is-not-paid-for
 #[test]
 fn the_contracts_are_bought_for_what_their_acquiring_does() {
-    use yalain_world::quests::acquiring_does_more_than_quests as more;
+    use yalain_world::quests::acquiring_does_what_the_world_cannot as more;
+    use yalain_world::quests::destroyed_on_acquiring as destroyed;
     let p = Portal::open();
     for did in [0x4700_18D1, 0x4700_18D2, 0x4700_18D3] {
-        assert!(more(&p.template(did).props), "{did:#x}");
+        let t = p.template(did);
+        assert!(more(&t.props) && !destroyed(&t.props), "{did:#x}");
     }
     assert!(!more(&p.template(0x4700_16C6).props), "a Lost Artifact");
+    for did in 0x4700_18D6..=0x4700_18DF {
+        let t = p.template(did);
+        assert!(!more(&t.props) && destroyed(&t.props), "{did:#x}");
+        assert!(
+            t.props
+                .text("Item_AcquireEffect1")
+                .is_some_and(|e| e.starts_with("Eff_BestowQuestShinokoBounty")),
+            "{did:#x}"
+        );
+    }
+}
+
+/// A world with a keeper for the Shinoko Bounty Office (the install's store template, its first
+/// sale a bounty token) and the token's quest.
+fn bounty_office_world() -> yalain_world_db::Files {
+    let mut files = yalain_world_db::Files::new();
+    files.insert(
+        "world.toml".into(),
+        "format_version = 1\nkey = \"w\"\ngame = \"ac2\"\nera = \"eor\"\npacks = [\"p\"]\n".into(),
+    );
+    files.insert(
+        "p/pack.toml".into(),
+        "format_version = 1\nname = \"p\"\nversion = \"0.1.0\"\ngame = \"ac2\"\nauthors = [\"a\"]\nlicense = \"CC0-1.0\"\ndescription = \"d\"\n".into(),
+    );
+    files.insert(
+        "p/server/stores.toml".into(),
+        "[[keeper]]\ntemplate = 0x470032BA\nprov = { from = \"authored\" }\n\n[[sale]]\nstore = 0x6F0016EF\nordinal = 0\nprov = { from = \"authored\" }\n"
+            .into(),
+    );
+    files.insert(
+        "p/server/quests/8000032D.toml".into(),
+        "[[quest]]\nid = 0x8000032D\nstate = 0x6F000C81\nprov = { from = \"authored\" }\n".into(),
+    );
+    files
+}
+
+/// The install's bounty token, sold by its own store to a world's keeper: bought for its price, it
+/// gives its bounty's quest and is gone from the pack; with the quest under way, its sale is for
+/// others, so buying it again is refused and costs nothing.
+/// Behaviour: server.quests.an-item-acquired-moves-its-quest
+#[test]
+fn the_installs_bounty_token_bought_gives_its_quest_and_is_gone() {
+    use auberean_protocol::queue;
+    use auberean_script::args::Arg;
+    use yalain_testkit::play::server_call;
+    use yalain_testkit::Harness;
+    use yalain_world::graph::{Builder, Slot};
+    const OFFICER: u32 = 0x4700_32BA;
+    const STORE: u32 = 0x6F00_16EF;
+    const TOKEN: u32 = 0x4700_18D6;
+    const QUEST: u32 = 0x8000_032D;
+    const KEEPER: u64 = 0x8130_0000_0000_0101;
+    let p = Portal::open();
+    let t = p.compile(&bounty_office_world());
+    let sale = t.stores.sales_of(STORE)[0].clone();
+    assert_eq!((sale.product, sale.cost), (TOKEN, 50.0));
+    let mut h = Harness::new();
+    h.server.stores = t.stores.clone();
+    h.server.quests = t.quests.clone();
+    h.server.catalog = p.catalog(&t);
+    h.server.quest_ids = p.quest_ids().clone();
+    h.server.content = yalain_content::ContentPack {
+        objects: vec![yalain_content::ContentObject {
+            object: Some(KEEPER),
+            template: OFFICER,
+            description: p.template(OFFICER).description,
+            cell: 0x0299_0109,
+            origin: [61.0, 241.0, -44.6],
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            kind: yalain_content::Kind::Npc,
+            label: String::new(),
+            placed: "authored for a test".into(),
+            destination: None,
+            facts: yalain_content::Facts::default(),
+            walks: None,
+            gate: None,
+        }],
+        ..yalain_content::ContentPack::default()
+    };
+    let (b, me) = h.player_in_world("one", "Elara");
+    let world = *h.server.players.keys().next().expect("in the world");
+    for player in h.server.players.values_mut() {
+        yalain_world::quals::set_int(&mut player.qualities, 3100, 200);
+    }
+    let mut u = Builder::new();
+    u.object(
+        0x245,
+        &[
+            Slot::Ref(None),
+            Slot::Ref(None),
+            Slot::Long(KEEPER),
+            Slot::Ref(None),
+            Slot::Int(0),
+            Slot::Long(me),
+            Slot::Int((-1.0f32).to_bits()),
+            Slot::Long(0),
+            Slot::Int(0),
+            Slot::Long(0),
+            Slot::Int(0),
+            Slot::Ref(None),
+            Slot::Int(0),
+            Slot::Int(316),
+            Slot::Int(0),
+            Slot::Int(0),
+        ],
+    );
+    h.bots[b].send(
+        true,
+        queue::WEENIE,
+        &server_call(0x8216_0016, &[Arg::Object(u.graph())]),
+    );
+    h.run(10);
+    let buy = |h: &mut Harness| {
+        let mut g = Builder::new();
+        g.object(
+            0x1B76,
+            &[
+                Slot::Long(yalain_world::store::stock_id(&sale)),
+                Slot::Ref(None),
+                Slot::Long(me),
+                Slot::Int(1),
+                Slot::Long(KEEPER),
+                Slot::Int(0),
+                Slot::Int(0),
+            ],
+        );
+        h.bots[b].send(
+            true,
+            queue::WEENIE,
+            &server_call(
+                yalain_world::store::function::PURCHASE,
+                &[Arg::Object(g.graph())],
+            ),
+        );
+        h.run(10);
+        let player = &h.server.players[&world];
+        (
+            yalain_world::store::money(&player.qualities),
+            player
+                .play
+                .items
+                .iter()
+                .filter(|i| i.template == TOKEN)
+                .count(),
+            player
+                .play
+                .quests
+                .iter()
+                .find(|q| q.quest == QUEST)
+                .map(|q| q.status),
+        )
+    };
+    assert_eq!(buy(&mut h), (150, 0, Some(0x1000_0000)), "bought");
+    assert_eq!(
+        buy(&mut h),
+        (150, 0, Some(0x1000_0000)),
+        "under way: refused"
+    );
 }
 
 /// Immolation's effects turn an alchemist's basic attacks: its plain ones go, the fiery ones of the

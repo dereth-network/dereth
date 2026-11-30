@@ -569,7 +569,10 @@ outside its range, or two shops to one id, is a problem.
 #### `[[sale]]`
 
 What a store's listing shows that the store template lacks. Who a sale is for, and the stock
-itself, are the store template's in the install.
+itself, are the store template's in the install. What its product does as it is acquired is the
+product template's own: an item whose acquiring moves quests and destroys it (a bounty token)
+moves them as it is bought and never stays in the pack, and is sold one at a time; a product
+whose acquiring does anything else the server can't do isn't sold.
 
 | field | | meaning |
 |---|---|---|

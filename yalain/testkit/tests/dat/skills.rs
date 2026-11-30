@@ -816,7 +816,7 @@ fn the_contracts_and_their_mercenaries_read_from_the_data() {
     let kinds = yalain_testkit::test_pet_kinds();
     for contract in [mercenary::CRAFTER, mercenary::KEEPER, mercenary::MEDIC] {
         let t = portal.template(contract);
-        assert!(yalain_world::quests::acquiring_does_more_than_quests(
+        assert!(yalain_world::quests::acquiring_does_what_the_world_cannot(
             &t.props
         ));
         let pet = portal.template(
