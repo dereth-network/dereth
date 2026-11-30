@@ -39,6 +39,10 @@
 //!
 //! The network is behind [`Releases`] and the download and build behind [`Fetcher`], so how a world
 //! follows its releases is checked without either.
+//!
+//! A Yalain world follows the world database's releases ([`YALAIN`]) with the same record, page,
+//! countdown and Undo, its fetch, trial and swap its own ([`crate::host_yalain_world`]): the
+//! functions here that take a world's folder serve both.
 
 use std::path::{Path, PathBuf};
 
@@ -46,13 +50,17 @@ use dereth_world_release::{self as release, Fetch, Hold, Manifest, Served, Step}
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{host_config, host_runtime, host_updates};
+use crate::{host_config, host_runtime, host_updates, host_yalain_world};
+use dereth_launch::world::Game;
 
 /// A world repository an era plays: the line `empyrean-import fetch --world` names, the
 /// repository its releases are published in, and the layer served (empty: the newest written
 /// layer of each release).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The game whose worlds play it.
+    pub game: Game,
+    /// The era whose worlds play it; empty for a game whose worlds have none.
     pub era: &'static str,
     pub line: &'static str,
     pub repository: &'static str,
@@ -70,9 +78,23 @@ pub struct Line {
 /// Launch, Infiltration and end-of-retail worlds.
 const EMPYREAN_WORLD: &str = "dereth-network/empyrean-world";
 
-/// Every era that plays a world repository, and its line.
-pub const LINES: [Line; 4] = [
+/// The world database every Yalain world plays: `yalain-world`, released as one archive with its
+/// manifest beside it, whose one layer is its base.
+pub const YALAIN: Line = Line {
+    game: Game::Auberean,
+    era: "",
+    line: "yalain-world",
+    repository: "dereth-network/yalain-world",
+    layer: "base",
+    // Its releases name no world of their own, only the repository.
+    name: "World database",
+    moves_in: false,
+};
+
+/// Every era that plays a world repository, and its line; and Yalain's world database.
+pub const LINES: [Line; 5] = [
     Line {
+        game: Game::Dereth,
         era: "newdereth",
         line: "newdereth-emergence",
         repository: "dereth-network/empyrean-world-newdereth",
@@ -81,6 +103,7 @@ pub const LINES: [Line; 4] = [
         moves_in: false,
     },
     Line {
+        game: Game::Dereth,
         era: "launch",
         line: "dereth-launch",
         repository: EMPYREAN_WORLD,
@@ -89,6 +112,7 @@ pub const LINES: [Line; 4] = [
         moves_in: true,
     },
     Line {
+        game: Game::Dereth,
         era: "infiltration",
         line: "dereth-infiltration",
         repository: EMPYREAN_WORLD,
@@ -97,6 +121,7 @@ pub const LINES: [Line; 4] = [
         moves_in: true,
     },
     Line {
+        game: Game::Dereth,
         era: "eor",
         line: "dereth-eor",
         repository: EMPYREAN_WORLD,
@@ -104,12 +129,20 @@ pub const LINES: [Line; 4] = [
         name: "End of Retail",
         moves_in: true,
     },
+    YALAIN,
 ];
 
-/// The line era `era` plays, when it plays one.
+/// The line an Empyrean world of era `era` plays, when it plays one.
 #[must_use]
 pub fn line_of(era: &str) -> Option<&'static Line> {
-    LINES.iter().find(|l| l.era == era)
+    LINES
+        .iter()
+        .find(|l| l.game == Game::Dereth && l.era == era)
+}
+
+/// Whether the world in `dir` is a Yalain world: its settings are `yalain.toml`.
+fn is_yalain(dir: &Path) -> bool {
+    dir.join(crate::host_yalain::CONFIG).is_file()
 }
 
 /// The file in a world's folder that says what it serves of its world repository.
@@ -170,6 +203,12 @@ pub struct Record {
     /// For a world moved onto its line: the world database it played before, which Undo puts
     /// back while no later update has replaced it.
     pub moved_from: Option<Own>,
+    /// For a Yalain world: the release its Yalain tried and refused, and that Yalain's version
+    /// (`v0.46.0 on 0.9.2`). It isn't fetched or tried again until either changes.
+    pub refused: Option<String>,
+    /// For a Yalain world: the release folders its follow fetched into the cache, which are
+    /// removed once no hosted world serves them or can go back to them.
+    pub cached: Vec<PathBuf>,
 }
 
 /// A world's own world database, kept beside the one it moved to: what it was, in words, and what
@@ -190,7 +229,7 @@ pub fn record(dir: &Path) -> Record {
         .unwrap_or_default()
 }
 
-fn save(dir: &Path, record: &Record) -> Result<(), String> {
+pub(crate) fn save(dir: &Path, record: &Record) -> Result<(), String> {
     host_runtime::write_json(&dir.join(RECORD), record)
 }
 
@@ -225,12 +264,14 @@ pub struct View {
 /// plays none.
 #[must_use]
 pub fn view(dir: &Path) -> Option<View> {
-    let text = std::fs::read_to_string(dir.join("empyrean.toml")).ok()?;
-    let line = line_of(&host_config::Settings::from_config(&text).ok()?.era)?;
+    let line = line_in(dir)?;
     let r = record(dir);
     Some(View {
         name: line.name.to_owned(),
-        layer: r.served.as_ref().map(|s| s.layer.clone()),
+        // A world of one layer names none.
+        layer: (line.game == Game::Dereth)
+            .then(|| r.served.as_ref().map(|s| s.layer.clone()))
+            .flatten(),
         release: r.served.as_ref().map(|s| s.release.clone()),
         notes: r.notes,
         offered: r.offer.as_ref().map(|o| o.to.release.clone()),
@@ -254,9 +295,18 @@ pub fn pending_release(dir: &Path) -> Option<String> {
 /// The words the world's countdown gives for its pending world: `New Dereth v0.2.0`.
 #[must_use]
 pub fn pending_words(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("empyrean.toml")).ok()?;
-    let line = line_of(&host_config::Settings::from_config(&text).ok()?.era)?;
+    let line = line_in(dir)?;
     pending_release(dir).map(|r| format!("{} {r}", line.name))
+}
+
+/// The line the world in `dir` plays: Yalain's world database for a Yalain world, else its era's,
+/// when it plays one.
+fn line_in(dir: &Path) -> Option<&'static Line> {
+    if is_yalain(dir) {
+        return Some(&YALAIN);
+    }
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).ok()?;
+    line_of(&host_config::Settings::from_config(&text).ok()?.era)
 }
 
 /// Get world database's output (`empyrean-import fetch --world <line>`), read for what it fetched:
@@ -713,7 +763,7 @@ fn answer(json: &str) -> Result<Answer, String> {
     })
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -747,7 +797,7 @@ pub(crate) fn newest(net: &dyn Releases, repository: &str) -> Result<(Manifest, 
 
 /// The change log entries of release `tag`: `newest_notes` when it is the newest, `newest_tag`,
 /// else its own notes, asked for. Nothing when they can't be read: they are only shown.
-fn notes_of(
+pub(crate) fn notes_of(
     net: &dyn Releases,
     line: &Line,
     tag: &str,
@@ -896,7 +946,7 @@ fn check_held(
         &release::Host {
             served: &served,
             wanted: line.layer,
-            empyrean: &empyrean,
+            server: release::Server::Empyrean(&empyrean),
             hold,
         },
     )?;
@@ -930,39 +980,17 @@ fn check_held(
         step => step,
     };
     r.movable = None;
-    let swap = match step {
-        Step::Current => {
-            if r.notes.is_empty() {
-                r.notes = notes_for(&changed_in(&served));
-            }
-            r.offer = None;
-            r.message = Some(format!("{} {} is the newest.", line.name, manifest.release));
-            return Ok(());
-        }
-        Step::Record(to) => {
-            r.notes = notes_for(&changed_in(&to));
-            r.message = Some(format!(
-                "{} {} is the newest, and changes nothing this world plays.",
-                line.name, manifest.release
-            ));
-            r.served = Some(to);
-            r.offer = None;
-            return Ok(());
-        }
-        Step::Held(hold) => {
-            r.offer = None;
-            r.message = Some(hold.words(line.name));
-            return Ok(());
-        }
-        Step::WaitsForServer { release, needs } => {
-            r.offer = None;
-            r.message = Some(format!(
-                "{} {release} needs Empyrean {needs} or newer. It goes in after Empyrean's update.",
-                line.name
-            ));
-            return Ok(());
-        }
-        Step::Swap(swap) => swap,
+    let server = release::Server::Empyrean(&empyrean).name();
+    let Some(swap) = settle(
+        step,
+        r,
+        line,
+        &served,
+        &manifest.release,
+        server,
+        &notes_for,
+    ) else {
+        return Ok(());
     };
     let tag = swap.to.release.clone();
     if r.pending.as_ref().is_some_and(|p| p.to.release == tag) {
@@ -1045,7 +1073,56 @@ fn check_held(
     Ok(())
 }
 
-fn file_sha256(path: &Path) -> Result<String, String> {
+/// Settle what the newest release, `newest`, asks of a world of `line` serving `served` on its
+/// `server` (`step`), in its record `r`: it serves the newest, the newest is recorded, the world is
+/// held, or it waits for its server's update, and there is nothing more to do (`None`); or the
+/// swap to make. `notes_for` gives a release's change log entries.
+pub(crate) fn settle(
+    step: Step,
+    r: &mut Record,
+    line: &Line,
+    served: &Served,
+    newest: &str,
+    server: &str,
+    notes_for: &dyn Fn(&str) -> String,
+) -> Option<release::Swap> {
+    match step {
+        Step::Current => {
+            if r.notes.is_empty() {
+                r.notes = notes_for(&changed_in(served));
+            }
+            r.offer = None;
+            r.message = Some(format!("{} {newest} is the newest.", line.name));
+            None
+        }
+        Step::Record(to) => {
+            r.notes = notes_for(&changed_in(&to));
+            r.message = Some(format!(
+                "{} {newest} is the newest, and changes nothing this world plays.",
+                line.name
+            ));
+            r.served = Some(to);
+            r.offer = None;
+            None
+        }
+        Step::Held(hold) => {
+            r.offer = None;
+            r.message = Some(hold.words(line.name));
+            None
+        }
+        Step::WaitsForServer { release, needs } => {
+            r.offer = None;
+            r.message = Some(format!(
+                "{} {release} needs {server} {needs} or newer. It goes in after {server}'s update.",
+                line.name
+            ));
+            None
+        }
+        Step::Swap(swap) => Some(swap),
+    }
+}
+
+pub(crate) fn file_sha256(path: &Path) -> Result<String, String> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
@@ -1062,7 +1139,7 @@ fn file_sha256(path: &Path) -> Result<String, String> {
 
 /// The tag of the release the layer `s` serves last changed in, whose notes are its change log
 /// entries.
-fn changed_in(s: &Served) -> String {
+pub(crate) fn changed_in(s: &Served) -> String {
     s.version
         .as_deref()
         .map_or_else(|| s.release.clone(), |v| format!("v{v}"))
@@ -1082,6 +1159,9 @@ fn beside(pack: &Path, suffix: &str) -> PathBuf {
 /// # Errors
 /// A world database that won't move, said in the record too.
 pub fn apply_pending(dir: &Path) -> Result<(), String> {
+    if is_yalain(dir) {
+        return host_yalain_world::apply_pending(dir);
+    }
     apply_pending_with(dir, LAND_BUILDER.get().map(|b| &**b))
 }
 
@@ -1169,6 +1249,9 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
 /// # Errors
 /// No update to undo, or a world database that won't move.
 pub fn rollback(dir: &Path) -> Result<String, String> {
+    if is_yalain(dir) {
+        return host_yalain_world::rollback(dir);
+    }
     let _held = host_updates::hold(dir)?;
     let mut r = record(dir);
     if r.undo.is_none() {
@@ -1409,6 +1492,9 @@ pub fn shard_path(dir: &Path) -> PathBuf {
 /// # Errors
 /// As [`check`].
 pub fn check_now(dir: &Path, take: Option<&str>) -> Result<(), String> {
+    if is_yalain(dir) {
+        return host_yalain_world::check_now(dir, take);
+    }
     let text = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
     if line_of(&host_config::Settings::from_config(&text)?.era).is_none() {
         return Ok(());

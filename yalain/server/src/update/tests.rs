@@ -37,6 +37,7 @@ fn facts(version: &str, store: i64, world_database: &str) -> Facts {
         target: target_triple(None),
         databases: Databases { store },
         world_database: world_database.to_owned(),
+        world_database_sha256: String::new(),
     }
 }
 

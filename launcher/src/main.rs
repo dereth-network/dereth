@@ -28,6 +28,7 @@ mod host_service;
 mod host_updates;
 mod host_world;
 mod host_yalain;
+mod host_yalain_world;
 mod hosts;
 mod join;
 mod local;

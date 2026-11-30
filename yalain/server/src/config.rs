@@ -71,6 +71,12 @@ const KEYS: &[(&str, &str, Takes)] = &[
     ("server", "message_of_the_day", Takes::Value("--motd")),
     ("server", "ruleset", Takes::Value("--ruleset")),
     ("server", "world_database_path", Takes::WorldDatabase),
+    ("server", "world_database", Takes::Value("--world-release")),
+    (
+        "server",
+        "world_database_sha256",
+        Takes::Value("--world-release-sha256"),
+    ),
     ("server", "world_base_path", Takes::Path("--world-base")),
     (
         "server",
@@ -562,6 +568,64 @@ pub fn arguments(text: &str, folder: &Path) -> Result<(Vec<String>, Vec<String>)
         hub(&mut r, f)?;
     }
     Ok((r.args, r.warnings))
+}
+
+/// The last value `args` give `option`.
+fn last_value<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
+    args.windows(2)
+        .rev()
+        .find(|w| w[0] == option)
+        .map(|w| w[1].as_str())
+}
+
+/// `args` without `options` and their values.
+fn without(args: Vec<String>, options: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if options.contains(&a.as_str()) {
+            it.next();
+        } else {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// The file's options (`file`) and the command line's (`given`) as one list, the command line's
+/// world database winning over the file's: `--world-db` leaves out the file's `world_database` and
+/// `world_database_sha256`, and `--world-release` the file's `world_database_path` and its release.
+/// What the file named and is not used, said for the log: one line, naming a release the file
+/// named or a folder it named; nothing when it named neither.
+#[must_use]
+pub fn world_database_wins(file: Vec<String>, given: &[String]) -> (Vec<String>, Option<String>) {
+    let release = ["--world-release", "--world-release-sha256"];
+    let named = |args: &[String]| {
+        last_value(args, "--world-release")
+            .filter(|t| !t.is_empty() && *t != "pinned")
+            .map(str::to_owned)
+    };
+    let (dropped, said) = if let Some(path) = last_value(given, "--world-db") {
+        let said = named(&file).map(|tag| {
+            format!(
+                "Serving the world database at {path} (--world-db); yalain.toml's world_database {} is not used.",
+                yalain_world_db::release::parse_tag(&tag).unwrap_or(tag)
+            )
+        });
+        (without(file, &release), said)
+    } else if let Some(tag) = named(given) {
+        let said = last_value(&file, "--world-db").map(|path| {
+            format!(
+                "Serving the world database release {tag} (--world-release); yalain.toml's world_database_path {path} is not used."
+            )
+        });
+        (without(file, &["--world-db", release[0], release[1]]), said)
+    } else {
+        (file, None)
+    };
+    let mut all = dropped;
+    all.extend(given.iter().cloned());
+    (all, said)
 }
 
 /// The keys of one section (`at`, "" for the file's top), and the sections inside it.
@@ -1198,6 +1262,153 @@ mod tests {
             let e = read(&format!("[server]\nruleset = \"{refused}\"\n")).expect_err(refused);
             assert!(e.starts_with("--ruleset:"), "{e}");
         }
+    }
+
+    /// `[server] world_database` names a release by its tag, with `world_database_sha256`, and the
+    /// server serves it from the cache folder named for it, a world the updater fetches for as it
+    /// does for the pin; left out, empty or `pinned`, the pinned release is served as before. Naming
+    /// a folder as well, or a release with no SHA-256, stops the server at its start.
+    /// Behaviour: server.operator.config-file-sets-every-option
+    #[test]
+    fn the_world_database_key_names_a_release_by_tag_and_the_default_stays_the_pin() {
+        let folder = Path::new("/srv");
+        let sha = "C0".repeat(32);
+        let read = |text: &str| {
+            let (args, warnings) = arguments(text, folder).expect("reads");
+            assert!(warnings.is_empty(), "{warnings:?}");
+            (args.clone(), crate::parse_from(args))
+        };
+        for text in [
+            "",
+            "[server]\nworld_database = \"\"\nworld_database_sha256 = \"\"\n",
+            "[server]\nworld_database = \"pinned\"\n",
+        ] {
+            let o = read(text).1.expect("starts");
+            assert_eq!(
+                (o.world_db.as_str(), &o.world_release),
+                ("pinned", &None),
+                "{text}"
+            );
+            assert!(!o.update.own_world, "{text}");
+        }
+        let (args, o) = read(&format!(
+            "[server]\nworld_database = \"v0.46.0\"\nworld_database_sha256 = \"{sha}\"\n"
+        ));
+        for pair in [
+            ["--world-release", "v0.46.0"],
+            ["--world-release-sha256", &sha],
+        ] {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} in {args:?}");
+        }
+        let o = o.expect("starts");
+        let named = o.world_release.clone().expect("a release");
+        assert_eq!(named.tag, "v0.46.0");
+        assert_eq!(named.sha256, sha.to_ascii_lowercase());
+        assert_eq!(Path::new(&o.world_db), named.folder().unwrap());
+        assert!(o.world_db.ends_with("v0.46.0"), "{}", o.world_db);
+        assert!(!o.update.own_world, "a release is not the host's own world");
+        // A folder of its own is.
+        let mine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testkit/fixtures/world");
+        let text = format!(
+            "[server]\nworld_database_path = {:?}\n",
+            mine.display().to_string()
+        );
+        let o = read(&text).1.expect("starts");
+        assert!(o.update.own_world);
+        for (text, says) in [
+            (
+                format!("[server]\nworld_database_path = \"mine\"\nworld_database = \"v0.46.0\"\nworld_database_sha256 = \"{sha}\"\n"),
+                "give one",
+            ),
+            ("[server]\nworld_database = \"v0.46.0\"\n".to_owned(), "world_database_sha256"),
+            (format!("[server]\nworld_database_sha256 = \"{sha}\"\n"), "goes with"),
+        ] {
+            let e = read(&text).1.err().unwrap_or_else(|| panic!("{text} refused"));
+            assert!(e.contains(says), "{text}: {e}");
+        }
+    }
+
+    /// The command line's world database wins over the file's: `--world-db` takes the place of the
+    /// file's `world_database` and `world_database_sha256` (a bad one among them is not read), and
+    /// `--world-release` of the file's `world_database_path` and release, each said once for the
+    /// log. With nothing on the command line, the file's stand, both of them refused together.
+    /// Behaviour: server.operator.config-file-sets-every-option
+    #[test]
+    fn the_command_lines_world_database_wins_over_the_files_and_the_log_says_so() {
+        use yalain_world_db::release::{PINNED_TAG, PINNED_ZIP_SHA256};
+        let folder = Path::new("/srv");
+        let sha = "C0".repeat(32);
+        let file = |text: &str| arguments(text, folder).expect("reads").0;
+        let release = file(&format!(
+            "[server]\nworld_database = \"0.46.0\"\nworld_database_sha256 = \"{sha}\"\n"
+        ));
+        let cli = strings(&["--world-db", "/home/b/yalain-world"]);
+        let (all, said) = world_database_wins(release.clone(), &cli);
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                "Serving the world database at /home/b/yalain-world (--world-db); yalain.toml's \
+                 world_database v0.46.0 is not used."
+            )
+        );
+        let o = crate::parse_from(all).expect("starts");
+        assert_eq!(o.world_db, "/home/b/yalain-world");
+        assert_eq!(o.world_release, None);
+        // Read from a file, the line is among what the start logs.
+        let d = std::env::temp_dir().join(format!("yalain-config-wins-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join(FILE);
+        std::fs::write(
+            &path,
+            format!("[server]\nworld_database = \"v0.46.0\"\nworld_database_sha256 = \"{sha}\"\n"),
+        )
+        .unwrap();
+        let mut args = strings(&["--config"]);
+        args.push(path.to_string_lossy().into_owned());
+        args.extend(cli.clone());
+        let (o, notes, _) = crate::read_options(args).expect("starts");
+        std::fs::remove_dir_all(&d).ok();
+        assert_eq!(o.world_db, "/home/b/yalain-world");
+        assert!(notes.contains(&said.clone().expect("said")), "{notes:?}");
+        // A tag or SHA-256 in the file that would be refused is not read.
+        let bad = file("[server]\nworld_database = \"latest\"\nworld_database_sha256 = \"x\"\n");
+        let (all, said) = world_database_wins(bad, &cli);
+        assert!(said.is_some_and(|s| s.contains("world_database latest is not used")));
+        assert!(crate::parse_from(all).is_ok());
+        // The other way: the command line's release over the file's folder and release.
+        let mine = file("[server]\nworld_database_path = \"/srv/mine\"\n");
+        let mut both = mine.clone();
+        both.extend(release.clone());
+        let given = strings(&["--world-release", PINNED_TAG]);
+        let (all, said) = world_database_wins(both, &given);
+        assert_eq!(
+            said.as_deref(),
+            Some(&*format!(
+                "Serving the world database release {PINNED_TAG} (--world-release); yalain.toml's \
+                 world_database_path /srv/mine is not used."
+            ))
+        );
+        let o = crate::parse_from(all).expect("starts");
+        assert_eq!(
+            o.world_release.map(|n| (n.tag, n.sha256)),
+            Some((PINNED_TAG.to_owned(), PINNED_ZIP_SHA256.to_owned()))
+        );
+        // Nothing of the world database on the command line, or nothing in the file: nothing said.
+        let other = strings(&["--world-name", "Dawnsong"]);
+        assert_eq!(
+            world_database_wins(release.clone(), &other),
+            ([release.clone(), other.clone()].concat(), None)
+        );
+        assert_eq!(world_database_wins(Vec::new(), &cli), (cli.clone(), None));
+        // Both in the file are still refused.
+        let mut both = mine;
+        both.extend(release);
+        let (all, said) = world_database_wins(both, &other);
+        assert_eq!(said, None);
+        let Err(e) = crate::parse_from(all) else {
+            panic!("refused")
+        };
+        assert!(e.contains("give one"), "{e}");
     }
 
     /// `[server] admin_channel`, Empyrean's key, turns the admin channel on; false or left out it is

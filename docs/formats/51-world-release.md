@@ -4,13 +4,16 @@
 patch per month, listed in its `world.toml`) is released as a set of files: the packs of its
 written layers, their world SQL, the land's recipe when its land is built by a converter,
 `manifest.json` and `SHA256SUMS`. This page is what a host, a
-launcher or a test reads from a release, and how the release's numbers move.
+launcher or a test reads from a release, and how the release's numbers move. A world whose
+release is one archive (Asheron's Call 2's world database) carries the same manifest, with one
+layer (section 7).
 
 **Writer:** `empyrean-import world release` (and `world plan`, which says what the next release
 would be). **Tests:** `empyrean-import`'s `world::tests` (the manifest, the layer digests pinned on
 a small world, the version rule, and fetching a layer's pack from releases).
 **Reader for hosts:** `dereth-world-release` (the manifest, and what the newest release asks of a
-host), which the launcher follows releases with (its `host_world`).
+host), which the launcher follows releases with (its `host_world`), and which Yalain reads a world
+database release's minimum Yalain with.
 
 ## 1. The files
 
@@ -51,7 +54,7 @@ Each layer:
 | `written` | bool | Whether its rows are written: the base, a checkpoint, a patch whose `patch.toml` says `status = "written"`. Only written layers are packed. |
 | `digest` | string | *Added.* The layer's digest (section 3): what it is made of, the same whatever builds it. |
 | `version` | string | *Added.* The version of the release its digest or its pack last changed in. |
-| `pack` | object or null | Where its world is packed: `release` (the tag holding it), `asset` (its file name there), `sha256`, `size` (bytes) and `sql` (its two SQL files' names); *added*, `min_empyrean`, the version of the Empyrean whose import tool made the pack, the oldest a host serves it on. Null when no written layer has its world. |
+| `pack` | object or null | Where its world is packed: `release` (the tag holding it), `asset` (its file name there), `sha256`, `size` (bytes) and `sql` (its two SQL files' names); *added*, `min_empyrean`, the version of the Empyrean whose import tool made the pack, the oldest a host serves it on; *added*, `min_yalain`, for a world released as one archive (section 7), the oldest Yalain that serves it. Each minimum is a string, `<major>.<minor>.<patch>` with an optional pre-release suffix, and either may be absent. Null when no written layer has its world. |
 
 A host compares what it serves with a release as section 5 says. `dataset_id` and a pack's `sha256`
 depend on the builder as well as the rows. Fetching a layer is downloading the one asset its `pack`
@@ -168,9 +171,12 @@ it names that release, and compares the layer it serves with it.
 | another pack (or, with no pack, another `dataset_id`) | downloads the pack (or builds the layer from the release's rows), checks its SHA-256, and swaps it in |
 | another land `digest` | builds its land again, then swaps |
 
-A pack whose `min_empyrean` is newer than the host's Empyrean waits for the server's own update.
-Both versions may carry a pre-release suffix and compare as semantic versions do, so a pack that
-needs `0.4.0-dev` goes on `0.4.0`, and one that needs `0.4.0` waits on `0.4.0-rc.1`. A
+A pack whose minimum for the host's server (`min_empyrean` for an Empyrean host, `min_yalain` for
+a Yalain host; the other game's is passed over) is newer than the server it runs waits for the
+server's own update. Both versions may carry a pre-release suffix and compare as semantic versions
+do, so a pack that needs `0.4.0-dev` goes on `0.4.0`, and one that needs `0.4.0` waits on
+`0.4.0-rc.1`. A minimum that isn't a version is an error; a server whose own version doesn't read
+is taken for one too old. A
 world that plays the host's own edits (a published Lyceum world, or changes made in the world over
 the database it plays), or a world database or land of its own, is never overwritten. A swap keeps
 the world database it replaces, so it can be undone; anything that fails on the way leaves the
@@ -212,5 +218,49 @@ second patch changed:
   "release": "v0.1.1",
   "version": "0.1.1",
   "world": "example-world"
+}
+```
+
+## 7. A world released as one archive
+
+Asheron's Call 2's world database (`yalain-world`) is one flat world, released as one archive,
+`yalain-world-<tag>.zip`, that holds its world file, its lock and every pack's files, with its own
+`manifest.json` inside it (the archive's manifest, which this page does not describe). Beside the
+archive each release publishes the manifest this page describes, as the asset `manifest.json`, so a
+host follows it as it follows any other world:
+
+- `world` is `yalain-world`, `format_version` is the world file's, `builder` is the commit of the
+  program that packaged the archive, and `land` is null.
+- `layers` holds one layer, `base`: `written` is true, `era` is the world file's (`eor`), `digest`
+  is section 3's digest of the base over `world.toml`, `world.lock` and every pack's `*.toml`, and
+  `dataset_id` is the first 32 hex digits of the archive's SHA-256.
+- Its `pack` is the archive: `asset` is `yalain-world-<tag>.zip`, `sha256` and `size` are the
+  archive's, `sql` is absent, and `min_yalain` is the oldest Yalain that checks and compiles its
+  rows. A release from before releases carried this manifest has none, and a host serving it
+  checks no minimum.
+
+The archive's bytes are the same as without the manifest, and a host fetches the archive and holds
+it to `sha256` as it holds a pack. A Yalain told to serve a release by tag (its `world_database`
+and `world_database_sha256`) reads the manifest beside the archive as it fetches it, refuses a
+release whose `min_yalain` is newer than itself (`This world needs Yalain <min_yalain> or newer`),
+and keeps the manifest in its cache beside the release's folder, as `<tag>.manifest.json`, so it
+checks it again at every start.
+
+```json
+{
+  "builder": "b5a5da6…",
+  "format": 2,
+  "format_version": 1,
+  "land": null,
+  "layers": [
+    { "dataset_id": "6a8f60c5…", "digest": "e1…", "era": "eor", "id": "base",
+      "pack": { "asset": "yalain-world-v0.46.0.zip", "min_yalain": "0.9.2",
+                "release": "v0.46.0", "sha256": "6a8f60c5…", "size": 23455540 },
+      "version": "0.46.0", "written": true }
+  ],
+  "previous": "v0.45.0",
+  "release": "v0.46.0",
+  "version": "0.46.0",
+  "world": "yalain-world"
 }
 ```

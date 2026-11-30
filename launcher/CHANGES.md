@@ -9,6 +9,7 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- Hosted Yalain worlds follow world database releases.
 
 ## 0.5.13 (2026-11-30)
 - New Dereth's data set builds from its newest release; Lyceum isn't needed.

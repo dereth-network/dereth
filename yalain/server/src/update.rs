@@ -70,6 +70,10 @@ pub struct Facts {
     pub databases: Databases,
     /// The world database release it serves by default.
     pub world_database: String,
+    /// That release's archive's SHA-256, lowercase hex; empty from a build from before facts named
+    /// it.
+    #[serde(default)]
+    pub world_database_sha256: String,
 }
 
 impl Facts {
@@ -83,6 +87,7 @@ impl Facts {
                 store: yalain_store::SCHEMA_VERSION,
             },
             world_database: yalain_world_db::release::PINNED_TAG.to_owned(),
+            world_database_sha256: yalain_world_db::release::PINNED_ZIP_SHA256.to_owned(),
         }
     }
 
@@ -314,7 +319,8 @@ pub struct Settings {
     pub warning_seconds: u32,
     /// `server.update_source`: empty means the repository the build came from.
     pub source: String,
-    /// The world served does not use the release this build pins ([`crate::world::uses_the_pin`]).
+    /// The world served is a folder of its own, which uses neither the release this build pins
+    /// ([`crate::world::uses_the_pin`]) nor a release named by tag.
     pub own_world: bool,
 }
 

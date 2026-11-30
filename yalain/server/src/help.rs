@@ -66,6 +66,10 @@ yalain --dats <install folder> [options]
                         fetched into the per-user cache as it starts if it is not there; a world
                         that names a base database (`[base]`, as Athenaeum's do) is served
                         over that release in the cache
+  --world-release TAG   serve the world database release TAG (`v0.46.0`) from the per-user
+                        cache instead, fetched as it starts if it is not there, held to
+  --world-release-sha256 HEX  its archive's SHA-256 (the pinned release's when TAG is it); a
+                        release that says it needs a newer Yalain is refused
   --world-base DIR      the base database a --world-db world lies over, in place of the
                         release it names in the cache
   --no-referral         carry the world on the login connection instead of referring the
@@ -160,7 +164,8 @@ yalain --version
 yalain --release-facts
 
   print, as one line of JSON, the version, the target, the database's schema version and the
-  world database release this build serves, for a launcher's updates, and stop
+  world database release this build serves with its archive's SHA-256, for a launcher's updates,
+  and stop
 
 Exit codes: 0 stopped as asked; 1 failed; 3 a port the server listens on is held by another
 program (its log's line ends in [ports-taken]).

@@ -13,7 +13,10 @@
 #                  older, and for the first release the release itself
 #   config         keys it removes or newly requires, each
 #                  { key = "server.some_key", change = "removed" | "required", note = "..." }
-#   notes          anything else an operator should read first
+#   notes          anything else an operator should read first; a release that moves the world
+#                  database it pins says so first: "Needs world database vX.Y.Z or newer: fetch it
+#                  with yalain world fetch before the new program starts." (older entries say
+#                  "Serves world database vX.Y.Z")
 #
 # Every first, minor and major release has an entry. A patch release has none: it declares
 # nothing, and the packaging refuses a patch release that migrates the database. Entries are never

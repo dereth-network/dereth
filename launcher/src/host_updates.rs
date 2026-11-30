@@ -566,13 +566,16 @@ pub(crate) fn skip_failed(dir: &Path) {
 }
 
 /// What undoing a Yalain world's last update puts back: the program and version it ran, its store
-/// as it was, and the world database release its fetch had found.
+/// as it was, the world database release its fetch had found, and the world database release its
+/// configuration named, when the update changed it.
 #[derive(Serialize, Deserialize)]
 struct YalainRollback {
     program: PathBuf,
     version: String,
     backup: PathBuf,
     fetched: Option<String>,
+    #[serde(default)]
+    serving: Option<crate::host_yalain::Serving>,
 }
 
 /// The file a Yalain world keeps what its last update replaced in, for Undo.
@@ -740,8 +743,10 @@ fn swap_server(
 /// when the release says so (`upgrade.world_database_fetch`) or pins another than the world's fetch
 /// found (`upgrade.world_database`), the store backed up; then it takes the old release's place in
 /// the world's server folder, the old one kept aside for Undo, and the world runs it from the same
-/// path as before. Until then nothing the world runs changes, and a
-/// failure on the way puts the fetch's record back. The version installed.
+/// path as before. A world following the world database's releases then serves the newer of the
+/// release it followed and the new pin ([`crate::host_yalain_world::after_server_update`]). Until
+/// then nothing the world runs changes, and a failure on the way puts the fetch's record and the
+/// configuration's release back. The version installed.
 ///
 /// # Errors
 /// No download, or a step that failed, in words for a person.
@@ -775,7 +780,15 @@ pub fn install_yalain(dir: &Path) -> Result<String, String> {
         .to_owned();
     let previous = dir.join(host_runtime::PREVIOUS_SERVER_DIR);
     let fetched_before = std::fs::read_to_string(dir.join(crate::host_yalain::FETCHED)).ok();
+    let config_before =
+        std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap_or_default();
     let record_before = std::fs::read(dir.join(YALAIN_ROLLBACK)).ok();
+    // The release the new program pins, as it says, else as its release says.
+    let new_pin = crate::host_yalain::program_facts(&next.join(name)).or_else(|| {
+        index["upgrade"]["world_database"]
+            .as_str()
+            .map(|t| (t.to_owned(), None))
+    });
     let mut swapped = false;
     // A release says whether it pins another world database than the release before it; a world
     // that skipped that one goes by the release its own fetch found, when its fetch said.
@@ -789,24 +802,45 @@ pub fn install_yalain(dir: &Path) -> Result<String, String> {
             crate::host_yalain::fetch(&next.join(name), dir)?;
         }
         let backup = backup_store(&yalain_store(dir), &definition.version, &version)?;
-        host_runtime::write_json(
-            &dir.join(YALAIN_ROLLBACK),
-            &YalainRollback {
-                program: previous.join(&old_name),
-                version: definition.version.clone(),
-                backup,
-                fetched: fetched_before.clone(),
-            },
-        )?;
+        let rollback = YalainRollback {
+            program: previous.join(&old_name),
+            version: definition.version.clone(),
+            backup,
+            fetched: fetched_before.clone(),
+            serving: None,
+        };
+        host_runtime::write_json(&dir.join(YALAIN_ROLLBACK), &rollback)?;
         definition.program = swap_server(dir, &next, &previous, name)?;
         swapped = true;
         definition.version = version.clone();
-        host_runtime::write_json(&dir.join("host.json"), &definition)
+        host_runtime::write_json(&dir.join("host.json"), &definition)?;
+        if let Some((pin, sha)) = &new_pin {
+            let serving = crate::host_yalain_world::after_server_update(
+                dir,
+                &config_before,
+                pin,
+                sha.as_deref(),
+            )?;
+            if serving.is_some() {
+                host_runtime::write_json(
+                    &dir.join(YALAIN_ROLLBACK),
+                    &YalainRollback {
+                        serving,
+                        ..rollback
+                    },
+                )?;
+            }
+        }
+        Ok(())
     })();
     if let Err(error) = installed {
         if let Some(before) = &fetched_before {
             let _ = std::fs::write(dir.join(crate::host_yalain::FETCHED), before);
         }
+        let _ = crate::host_yalain_world::restore(
+            dir,
+            &crate::host_yalain::Serving::of(&config_before),
+        );
         if swapped {
             let _ = swap_server(dir, &previous, &next, &old_name);
         }
@@ -871,6 +905,9 @@ pub fn rollback_yalain(dir: &Path) -> Result<String, String> {
     if let Some(fetched) = &record.fetched {
         std::fs::write(dir.join(crate::host_yalain::FETCHED), fetched)
             .map_err(|e| e.to_string())?;
+    }
+    if let Some(serving) = &record.serving {
+        crate::host_yalain_world::restore(dir, serving)?;
     }
     let undone = dir.join("server-undone");
     definition.program = swap_server(dir, &from, &undone, name)?;
@@ -1241,6 +1278,55 @@ mod tests {
             .message
             .unwrap()
             .starts_with("The update did not go in:"));
+    }
+
+    /// A Yalain world following the world database's releases serves the newer of the release it
+    /// followed and the one the new Yalain pins once it updates: a followed release older than the
+    /// new pin is dropped for the pin, and Undo names it again; a newer one stays.
+    #[test]
+    fn a_yalain_update_keeps_the_newer_of_the_followed_release_and_its_pin() {
+        let named = |dir: &Path| {
+            crate::host_yalain::Serving::of(
+                &std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap(),
+            )
+            .named()
+            .map(|(tag, _)| tag)
+        };
+        let follow = |dir: &Path, tag: &str| {
+            std::fs::write(
+                dir.join(crate::host_yalain::CONFIG),
+                format!(
+                    "[server]\nworld_database = \"{tag}\"\nworld_database_sha256 = \"{}\"\n",
+                    "ab".repeat(32)
+                ),
+            )
+            .unwrap();
+            save(
+                dir,
+                &View {
+                    pending: true,
+                    ..View::default()
+                },
+            )
+            .unwrap();
+        };
+        // The new release pins v0.21.0, the release its world's fetch found.
+        let temp = yalain_world("0.2.0", false, "v0.21.0");
+        let dir = temp.path();
+        follow(dir, "v0.20.5");
+        apply_pending(dir).unwrap();
+        assert_eq!(host_runtime::read_definition(dir).unwrap().version, "0.2.0");
+        assert_eq!(named(dir), None, "the pin, which is newer");
+        rollback(dir).unwrap();
+        assert_eq!(host_runtime::read_definition(dir).unwrap().version, "0.1.0");
+        assert_eq!(named(dir).as_deref(), Some("v0.20.5"), "put back by Undo");
+
+        let temp = yalain_world("0.2.0", false, "v0.21.0");
+        let dir = temp.path();
+        follow(dir, "v0.22.0");
+        apply_pending(dir).unwrap();
+        assert_eq!(host_runtime::read_definition(dir).unwrap().version, "0.2.0");
+        assert_eq!(named(dir).as_deref(), Some("v0.22.0"), "newer than the pin");
     }
 
     /// A Yalain world updated twice runs from the same path each time, its server folder, so what

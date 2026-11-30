@@ -1037,6 +1037,11 @@ pub fn publish_athenaeum(dir: &Path, world: &Path, yalain: &Path) -> Result<Publ
             return Err("server must be a table.".into());
         }
         doc["server"]["world_database_path"] = value(served.to_string_lossy().as_ref());
+        // A release the world followed by its tag gives way: Yalain takes one or the other.
+        if let Some(server) = doc["server"].as_table_like_mut() {
+            server.remove("world_database");
+            server.remove("world_database_sha256");
+        }
         if let Some(tag) = own_base.as_deref().and_then(Path::file_name) {
             doc["server"]["world_base_path"] = value(format!(
                 "{}/{}",
@@ -2169,6 +2174,34 @@ packs = [\"town\"]
     fn served_path(dir: &Path) -> Option<String> {
         let text = std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap();
         served_database(&text.parse::<DocumentMut>().unwrap())
+    }
+
+    /// A world following the world database's releases by tag serves the Athenaeum world published
+    /// to it in their place: Yalain takes a release by tag or a folder, not both.
+    #[test]
+    fn publishing_to_a_world_that_follows_releases_drops_the_release_it_named() {
+        let (root, dir) = yalain_host();
+        let text = std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap();
+        crate::host_yalain::keep_config(
+            &dir,
+            &text.replace(
+                "[server]\n",
+                &format!(
+                    "[server]\nworld_database = \"v0.46.0\"\nworld_database_sha256 = \"{}\"\n",
+                    "ab".repeat(32)
+                ),
+            ),
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap();
+        assert!(before.contains("world_database = \"v0.46.0\""), "{before}");
+        let world = athenaeum_world(&root.path().join("Athenaeum/frontier"), "frontier", None);
+        let yalain = fake_yalain(&root.path().join("bin"), true);
+        publish_athenaeum(&dir, &world, &yalain).unwrap();
+        let after = std::fs::read_to_string(dir.join(crate::host_yalain::CONFIG)).unwrap();
+        assert!(!after.contains("world_database ="), "{after}");
+        assert!(!after.contains("world_database_sha256"), "{after}");
+        assert!(served_path(&dir).is_some());
     }
 
     /// An Athenaeum world is published to a Yalain world as Lyceum's are to Empyrean's: a

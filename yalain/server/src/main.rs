@@ -3,7 +3,8 @@
 //!
 //! **Depends on** the game (`yalain-world`), its connections (`yalain-net`, with sockets), its
 //! store (`yalain-store`, in SQLite), its content (`yalain-content`), the world database
-//! (`yalain-world-db`: the world it serves, compiled at start, fetched by `yalain world`), and
+//! (`yalain-world-db`: the world it serves, compiled at start, fetched by `yalain world`), a world
+//! release's manifest (`dereth-world-release`) for the oldest Yalain a release needs, and
 //! Asheron's Call 2's core
 //! for the data it reads at start (`auberean-dat`, `auberean-assets`, `auberean-script`,
 //! `auberean-world`, `auberean-physics`), with `dereth-primitives`, and the Dereth Network's
@@ -88,6 +89,10 @@
 //!                         over that release in the cache; its `overlay` folder, which
 //!                         `athenaeum build` makes, is read over --dats, and one made against other
 //!                         files stops the server
+//!   --world-release TAG   serve the world database release TAG (`v0.46.0`) from the per-user
+//!                         cache instead, fetched as it starts if it is not there, held to
+//!   --world-release-sha256 HEX  its archive's SHA-256 (the pinned release's when TAG is it); a
+//!                         release that says it needs a newer Yalain is refused
 //!   --dat-overlay DIR     the world's overlay folder, in place of the world's own `overlay`
 //!   --no-dat-overlay-patching  a client that keeps overlays and lacks the world's is refused, not
 //!                         sent it
@@ -285,7 +290,11 @@ struct Options {
     money: Vec<(String, String, i32)>,
     /// Recipe files of characters to make with their builds (`--make-character`).
     recipes: Vec<PathBuf>,
+    /// The world database served: `pinned`, a folder, or the cache's folder of the release named
+    /// by tag ([`Options::world_release`]).
     world_db: String,
+    /// The world database release named by tag (`--world-release`), held to its archive's SHA-256.
+    world_release: Option<world::Named>,
     dat_overlay: Option<PathBuf>,
     dat_overlay_settings: yalain_world::world_patch::DatOverlaySettings,
     world_base: Option<PathBuf>,
@@ -354,7 +363,8 @@ fn read_options(mut args: Vec<String>) -> Result<(Options, Vec<String>, Option<P
         );
         all = from_file;
     }
-    all.extend(args);
+    let (all, said) = config::world_database_wins(all, &args);
+    notes.extend(said);
     let mut o = parse_from(all)?;
     o.folder = found
         .as_deref()
@@ -431,6 +441,7 @@ fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Options, String>
         money: Vec::new(),
         recipes: Vec::new(),
         world_db: "pinned".into(),
+        world_release: None,
         dat_overlay: None,
         dat_overlay_settings: yalain_world::world_patch::DatOverlaySettings::default(),
         world_base: None,
@@ -453,6 +464,7 @@ fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Options, String>
         update_test_version: None,
     };
     let (mut hub_url, mut hub_slug, mut hub_key_file) = (None, None, None);
+    let (mut release_tag, mut release_sha256) = (None, None);
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
@@ -653,6 +665,8 @@ fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Options, String>
                 ));
             }
             "--world-db" => o.world_db = value()?,
+            "--world-release" => release_tag = Some(value()?),
+            "--world-release-sha256" => release_sha256 = Some(value()?),
             "--dat-overlay" => o.dat_overlay = Some(PathBuf::from(value()?)),
             "--no-dat-overlay-patching" => o.dat_overlay_settings.patching = false,
             "--dat-overlay-records-per-minute" => {
@@ -725,7 +739,21 @@ fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Options, String>
     if !o.login_port.is_multiple_of(2) || !o.world_port.is_multiple_of(2) {
         return Err("the ports are even: each service uses its port and the one above".into());
     }
-    o.update.own_world = !world::uses_the_pin(&o.world_db, o.world_base.as_deref());
+    o.world_release = world::Named::from_options(release_tag, release_sha256)?;
+    if let Some(named) = &o.world_release {
+        if o.world_db != "pinned" {
+            return Err(format!(
+                "--world-db {} and --world-release {} name two world databases: give one (in yalain.toml, world_database_path or world_database)",
+                o.world_db, named.tag
+            ));
+        }
+        o.world_db = named.folder()?.to_string_lossy().into_owned();
+    }
+    o.update.own_world = world::is_own_world(
+        &o.world_db,
+        o.world_base.as_deref(),
+        o.world_release.as_ref(),
+    );
     o.hub = match (hub_url, hub_slug, hub_key_file) {
         (None, None, None) => None,
         (Some(url), Some(slug), Some(key)) => Some(hub::HubSettings::new(&url, &slug, &key)?),
@@ -2535,7 +2563,7 @@ fn main() -> std::process::ExitCode {
         }
         Err(e) => {
             eprintln!("yalain: {e}");
-            eprintln!("usage: yalain --dats <install folder> [--bind IP] [--login-port P] [--world-port P] [--advertise IP] [--data FILE | --memory] [--world-name NAME] [--listed-accounts] [--banned-names FILE] [--add-account NAME:TICKET] [--secret-cost N] [--save-interval S] [--shutdown-interval S] [--watchdog S] [--max-sessions N] [--max-sessions-per-address N] [--unlimited-sessions-from IP] [--download-rate N] [--motd TEXT] [--portal-storm-threshold N] [--portal-storm-fewest-sent N] [--experience-rate X] [--loot-rate X] [--respawn-rate X] [--movement-rate X] [--ruleset R] [--status IP:PORT] [--no-status-ping] [--status-ping-hellos N] [--status-ping-asks N] [--status-ping-replies N] [--config FILE] [--add-character ACCOUNT:NAME:RACE:SEX] [--place ACCOUNT:NAME:CELL:X:Y:Z:HEADING] [--money ACCOUNT:NAME:AMOUNT] [--make-character FILE] [--world-db DIR|pinned] [--world-base DIR] [--dat-overlay DIR] [--no-dat-overlay-patching] [--dat-overlay-records-per-minute N] [--enable-dat-patching] [--no-referral] [--no-echo] [--game-time S] [--hold-clock] [--hub URL --hub-slug SLUG --hub-key-file FILE [--federation] [--global-room ROOM]] [--no-friends] [--seconds S] [--verbose] [--stop-at-console-end] [--admin-channel] [--update off|patch|minor] [--update-check-hours H] [--update-warning-seconds S] [--update-source URL]");
+            eprintln!("usage: yalain --dats <install folder> [--bind IP] [--login-port P] [--world-port P] [--advertise IP] [--data FILE | --memory] [--world-name NAME] [--listed-accounts] [--banned-names FILE] [--add-account NAME:TICKET] [--secret-cost N] [--save-interval S] [--shutdown-interval S] [--watchdog S] [--max-sessions N] [--max-sessions-per-address N] [--unlimited-sessions-from IP] [--download-rate N] [--motd TEXT] [--portal-storm-threshold N] [--portal-storm-fewest-sent N] [--experience-rate X] [--loot-rate X] [--respawn-rate X] [--movement-rate X] [--ruleset R] [--status IP:PORT] [--no-status-ping] [--status-ping-hellos N] [--status-ping-asks N] [--status-ping-replies N] [--config FILE] [--add-character ACCOUNT:NAME:RACE:SEX] [--place ACCOUNT:NAME:CELL:X:Y:Z:HEADING] [--money ACCOUNT:NAME:AMOUNT] [--make-character FILE] [--world-db DIR|pinned] [--world-release TAG --world-release-sha256 HEX] [--world-base DIR] [--dat-overlay DIR] [--no-dat-overlay-patching] [--dat-overlay-records-per-minute N] [--enable-dat-patching] [--no-referral] [--no-echo] [--game-time S] [--hold-clock] [--hub URL --hub-slug SLUG --hub-key-file FILE [--federation] [--global-room ROOM]] [--no-friends] [--seconds S] [--verbose] [--stop-at-console-end] [--admin-channel] [--update off|patch|minor] [--update-check-hours H] [--update-warning-seconds S] [--update-source URL]");
             eprintln!("       yalain world check|release|fetch|compile ...");
             eprintln!(
                 "       yalain update --check|--apply [--config FILE] [--policy off|patch|minor]"
@@ -2551,6 +2579,16 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     };
 
+    // The world database first: a release this server lacks is fetched, and one it can't serve
+    // refused, before anything is read.
+    if let Err(e) = world::fetch_for_start(
+        &o.world_db,
+        o.world_base.as_deref(),
+        o.world_release.as_ref(),
+    ) {
+        eprintln!("yalain: the world database: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
     let loaded = world::overlay_of(&o.world_db, o.dat_overlay.as_deref())
         .and_then(|overlay| {
             if let Some(w) = &overlay {
@@ -2585,8 +2623,8 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    let compiled = match world::fetch_for_start(&o.world_db, o.world_base.as_deref())
-        .and_then(|()| compile_world(&portal, &o.world_db, o.world_base.as_deref()))
+    let compiled = match compile_world(&portal, &o.world_db, o.world_base.as_deref())
+        .map_err(|why| world::refusal(o.world_release.as_ref(), &o.world_db, why))
     {
         Ok((d, t)) => {
             for w in &t.warnings {
@@ -2776,12 +2814,22 @@ mod version_tests {
     use crate::update::Facts;
 
     #[test]
-    fn release_facts_name_the_version_the_database_schema_and_the_world_database() {
+    fn release_facts_name_the_version_the_database_schema_and_the_world_database_with_its_hash() {
         let v: serde_json::Value =
             serde_json::from_str(&Facts::this_build().to_json()).expect("one line of JSON");
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(v["databases"]["store"], yalain_store::SCHEMA_VERSION);
         assert_eq!(v["world_database"], yalain_world_db::release::PINNED_TAG);
+        assert_eq!(
+            v["world_database_sha256"],
+            yalain_world_db::release::PINNED_ZIP_SHA256
+        );
+        // A build from before facts named the hash reads, with none.
+        let old: Facts = serde_json::from_str(
+            r#"{"version":"0.9.2","target":"x","databases":{"store":2},"world_database":"v0.44.0"}"#,
+        )
+        .expect("reads");
+        assert_eq!(old.world_database_sha256, "");
         assert!(v["target"].as_str().is_some_and(|t| !t.is_empty()));
     }
 }

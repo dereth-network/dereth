@@ -550,7 +550,10 @@
       const id = handlers.create_host({ settings });
       const h = hostBy(id);
       const c = components.find((x) => x.product === "yalain");
-      Object.assign(h, { game: "auberean", version: c.installed?.version ?? "0.1.0", checkout: !!c.checkout, plays: { database: "era", pack: "", published: null, base: { era: "eor", version: "v0.21.0" } } });
+      Object.assign(h, { game: "auberean", version: c.installed?.version ?? "0.1.0", checkout: !!c.checkout, plays: { database: "era", pack: "", published: null, base: { era: "eor", version: "v0.21.0" } },
+        // It follows the world database's releases, and a newer one is out.
+        world_release: { name: "World database", layer: null, release: "v0.21.0", notes: "", offered: "v0.22.0", offered_notes: "- The Deru Tree opens.", pending: null, undo: null,
+          movable: null, movable_notes: "", moved_from: null, message: "World database v0.22.0 is out.", checked: null } });
       return id;
     },
     save_yalain_host: ({ id, settings }) => {

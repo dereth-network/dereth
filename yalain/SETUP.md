@@ -112,6 +112,26 @@ yalain world fetch --from yalain-world-<tag>.zip
   changed. A release fetched with `--dir` is not looked for there: serve it as a folder (`--world-db <folder>/<tag>`).
 - **`--world-db <folder>`:** the database in that folder, as it is. This is how to serve an
   unreleased checkout of the database's repository, or a release you unpacked yourself.
+- **A release by its tag:** `yalain.toml`'s `[server] world_database = "v0.46.0"`, with
+  `world_database_sha256` set to its archive's SHA-256 (the `.sha256` file published beside it;
+  the pinned release needs none), serves that release from the cache instead of the pinned one
+  (`--world-release <tag>` and `--world-release-sha256 <hex>` on the command line). If it is not
+  there, the server fetches it as it starts and holds it to that SHA-256; a folder under its name
+  that is not that release is fetched again. Give this or `world_database_path` in the file, not
+  both. On the command line, `--world-db <folder>` wins over the file's `world_database` (to try
+  a checkout without editing the file), and the start's log says so: `Serving the world database
+  at <folder> (--world-db); yalain.toml's world_database <tag> is not used.` The same goes for
+  `--world-release` over the file's `world_database_path`. Server
+  updates fetch each new build's pinned release as before, and the world stays on the release
+  you named. A release the database's automatic releases made publishes a `manifest.json` beside
+  its archive, naming the oldest Yalain that serves it. The server reads it as it fetches,
+  keeps it in the cache as `<tag>.manifest.json`, and checks it at every start: on an older
+  Yalain it stops with `This world needs Yalain <version> or newer`. A release with no manifest
+  is not checked. A release whose rows this Yalain doesn't read stops it with `The world database
+  <tag> has rows this Yalain (<version>) doesn't know: this world needs a newer Yalain.` A world
+  the Dereth launcher hosts has these two keys set for it: it follows the database's releases,
+  each tried on the world's own Yalain first, unless its **Update by itself** is off (the
+  [launcher's README](../launcher/README.md), "Following the world database").
 - **A world made in [Athenaeum](../athenaeum/README.md)** names a base database (its `[base]`) and
   holds only its own changes. Give its folder to `--world-db`, and the server lays it over the
   release its `[base]` names (or the pinned one, if it names none), from the cache. `--world-base
@@ -391,6 +411,8 @@ shard_db_path = "yalain.sqlite"
 | `[server] message_of_the_day` | `--motd` | Yalain only |
 | `[server] ruleset` | `--ruleset` | Yalain only; `standard` (the default), `kingdom-vs-kingdom` or `free-for-all` |
 | `[server] world_database_path` | `--world-db` | Yalain only; empty or `pinned`: the pinned release |
+| `[server] world_database` | `--world-release` | Yalain only; a release's tag, served from the cache (section 2.2); empty or `pinned`: the pinned release |
+| `[server] world_database_sha256` | `--world-release-sha256` | Yalain only; that release's archive's SHA-256 |
 | `[server] world_base_path` | `--world-base` | Yalain only |
 | `[server] shutdown_interval` | `--shutdown-interval` | seconds |
 | `[server] player_save_interval` | `--save-interval` | Yalain only; seconds |
@@ -525,7 +547,7 @@ hosting the world reads it before updating, and so does the server's own updater
 --release-facts` prints what a program is:
 
 ```
-{"version":"0.1.0","target":"x86_64-unknown-linux-gnu","databases":{"store":2},"world_database":"v0.23.0"}
+{"version":"0.1.0","target":"x86_64-unknown-linux-gnu","databases":{"store":2},"world_database":"v0.23.0","world_database_sha256":"9f2c…"}
 ```
 
 A patch release never changes the database's layout or the configuration.
@@ -1311,6 +1333,8 @@ On an open world (section 5), the first login with a new name makes the account.
 | `yalain: --dats names the install to read the data from` | Give `--dats <install folder>`. |
 | `yalain: reading the character data: no portal data file in <folder>` | `--dats` names a folder without `portal.dat`. Name the install's folder, the one holding the `.dat` files. |
 | `yalain: the world database: could not download <tag>, which this world needs: ...` | The release is not in the cache and the server could not fetch it: the rest of the line says why. Run `yalain world fetch` as the user the server runs as when it can reach it, or give `--world-db <folder>`. |
+| `yalain: the world database: This world needs Yalain <version> or newer: ...` | The release named by `world_database` says it needs a newer Yalain. Update the server, or name an older release. |
+| `yalain: the world database: The world database <tag> has rows this Yalain (<version>) doesn't know: ...` | The release named by `world_database` was made for a newer Yalain. Update the server, or name an older release. |
 | `yalain: the world database: ... problems in <folder>` | The database does not check or merge. Run `yalain world check <folder>` for the list. |
 | `yalain: --config <file>: the configuration file does not exist` | `--config` names a missing file. |
 | `yalain: yalain.toml: ...` | The configuration file is not TOML, or a key's value is not one its setting takes (section 3.6). |

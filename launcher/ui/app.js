@@ -974,21 +974,24 @@ function updatesBlock(h) {
       ${offered ? `<button class="btn mini-btn" data-srv-approve="${h.id}" data-version="${esc(u.version)}" ${h.busy ? "disabled" : ""}>Update to ${esc(u.version)}</button>` : ""}
       ${u.pending ? `<button class="btn mini-btn" data-srv-cancel-update="${h.id}" ${h.busy ? "disabled" : ""}>Cancel update</button>` : ""}
       ${u.rollback ? `<button class="btn mini-btn" data-srv-rollback="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo last update</button>` : ""}</div>
-    <label class="check small" title="While it runs, the world checks for a patch of ${server}, counts down for its players, and restarts into it. Other updates still wait for you."><input type="checkbox" data-srv-automatic="${h.id}" ${h.automatic_updates ? "checked" : ""}> Update by itself</label>
+    <label class="check small" title="While it runs, the world checks for a patch of ${server} and for new world releases, counts down for its players, and restarts into it. Other updates still wait for you."><input type="checkbox" data-srv-automatic="${h.id}" ${h.automatic_updates ? "checked" : ""}> Update by itself</label>
     ${said}
     ${offered ? `<details class="notes" id="srv-notes-${h.id}" open><summary>What's new in ${esc(u.version)}</summary><pre>${linkify(u.notes ?? "")}</pre></details>
       <p class="muted small">${h.game === "auberean" ? "Its accounts and characters are backed up first, and Undo last update puts them and the previous Yalain back." : "The databases are backed up first. If the new version does not start, everything is put back."}</p>` : ""}`;
 }
 
-// The world's own releases, for a world whose era plays a world repository: the layer and release
-// it serves with that release's change log, and a newer one found or downloaded. A world that
-// updates by itself takes them as it takes its server's updates. A world on another world database
-// (ACE's) is offered the move to its era's world, which the host takes; Undo puts the old one back.
+// The world's own releases, for a world whose era plays a world repository and for a Yalain
+// world's world database: the layer (a world of one layer names none) and release it serves with
+// that release's change log, and a newer one found or downloaded. A world that updates by itself
+// takes them as it takes its server's updates. A world on another world database (ACE's) is offered
+// the move to its era's world, which the host takes; Undo puts the old one back.
 function worldBlock(h) {
   const w = h.world_release;
   if (!w) return "";
   const running = isRunning(h);
-  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}, ${esc(w.layer ?? "")}` : worldBase(h);
+  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}${w.layer ? `, ${esc(w.layer)}` : ""}` : worldBase(h);
+  // A Yalain world's names itself ("World database v0.46.0").
+  const label = h.game === "auberean" && w.release ? "" : "World: ";
   if (w.movable && !w.release) {
     return `<div class="share-row"><span>World: ${worldBase(h)}</span>
         <button class="btn mini-btn" data-world-move="${h.id}" ${h.busy || running ? "disabled" : ""} title="${running ? "Stop the world first." : ""}">Move to ${esc(w.name)} ${esc(w.movable)}</button></div>
@@ -998,7 +1001,7 @@ function worldBlock(h) {
   const found = w.offered ? stateMark("starting", `${esc(w.name)} ${esc(w.offered)} is out`)
     : w.pending ? stateMark("starting", `${esc(w.name)} ${esc(w.pending)} goes in at the next start`) : "";
   const said = w.message && !w.offered && !w.pending ? `<p class="small muted">${esc(w.message)}</p>` : "";
-  return `<div class="share-row"><span>World: ${serving}</span>${found}
+  return `<div class="share-row"><span>${label}${serving}</span>${found}
       ${w.offered ? `<button class="btn mini-btn" data-world-take="${h.id}" data-release="${esc(w.offered)}" ${h.busy ? "disabled" : ""}>Update to ${esc(w.offered)}</button>` : ""}
       ${w.pending ? `<button class="btn mini-btn" data-world-cancel="${h.id}" ${h.busy ? "disabled" : ""}>Cancel world update</button>` : ""}
       ${w.undo ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo world update</button>` : ""}
@@ -1039,16 +1042,16 @@ function deleteRow(h, running) {
   return `<div class="share-row"><button class="btn mini-btn" data-confirm-delete="${h.id}" ${running || h.busy || h.service ? "disabled" : ""} title="${esc(why)}">Delete World</button></div>`;
 }
 
-// The world base a world plays, in words: ACE's world for its era and the release it was made
-// from (a Yalain world's, `Yalain` and the release of its world database), its own world database,
-// or nothing yet.
+// The world base a world plays, in words: the world release it follows, else ACE's world for its
+// era and the release it was made from (a Yalain world's, `Yalain` and the release of its world
+// database), its own world database, or nothing yet.
 function worldBase(h) {
   const plays = h.plays ?? {};
   if (plays.database === "own") return `The world's own: <code>${esc(plays.pack)}</code>`;
   if (plays.database === "era" && !h.prepared) return "Not downloaded yet";
-  if (h.game === "auberean") return `Yalain${plays.base?.version ? ` ${esc(plays.base.version)}` : ""}`;
   const w = h.world_release;
   if (plays.database === "era" && w?.release) return `${esc(w.name)} ${esc(w.release)}`;
+  if (h.game === "auberean") return `Yalain${plays.base?.version ? ` ${esc(plays.base.version)}` : ""}`;
   return esc(baseName(h.settings.era, plays.base));
 }
 

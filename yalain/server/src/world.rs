@@ -19,7 +19,9 @@
 //!   downloads a release (by default the one this build pins), checks its SHA-256 and unpacks
 //!   it into the per-user cache (or --dir), one folder per tag; the address is a URL, a
 //!   file:// URL, a file or a folder holding the archive, with {tag} for the tag (default: the
-//!   YALAIN_WORLD_URL variable, else the database's release downloads)
+//!   YALAIN_WORLD_URL variable, else the database's release downloads); a release other than the
+//!   pin whose manifest, published beside its archive, says it needs a newer Yalain is refused,
+//!   and the manifest is kept beside its folder
 //!
 //! yalain world compile --dats <install> [--world-db <folder> | pinned] [--world-base <folder>]
 //!                      [--overlay <folder>] --out <folder>
@@ -42,6 +44,7 @@ use std::time::Duration;
 
 use crate::data;
 use auberean_dat::overlay::{WorldOverlay, WORLD_FOLDER};
+use dereth_world_release::{Manifest, Pack, Server, MANIFEST};
 use yalain_content::effect_rules::EffectRules;
 use yalain_world_db::compile::{compile, Tables};
 use yalain_world_db::install::DatInstall;
@@ -124,6 +127,134 @@ pub fn database_dir(arg: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// This build's version, which a release's minimum Yalain is held to.
+const YALAIN: &str = env!("CARGO_PKG_VERSION");
+
+/// A world database release named by tag (`[server] world_database`), held to its archive's
+/// SHA-256 (`world_database_sha256`). It is fetched into the per-user cache as the pin is, and it
+/// is not a world of the host's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub tag: String,
+    /// Lowercase hex.
+    pub sha256: String,
+}
+
+impl Named {
+    /// The release `--world-release` and `--world-release-sha256` name; none for no tag, or
+    /// `pinned`. The pin's SHA-256 is known; any other release's must be given.
+    ///
+    /// # Errors
+    /// A tag that is no release's, a SHA-256 that isn't one, a release with none, or a SHA-256
+    /// with no release.
+    pub fn from_options(
+        tag: Option<String>,
+        sha256: Option<String>,
+    ) -> Result<Option<Self>, String> {
+        let Some(given) = tag.filter(|t| !t.is_empty() && t != "pinned") else {
+            return match sha256 {
+                Some(_) => Err("--world-release-sha256 (world_database_sha256) goes with --world-release (world_database), the release it is the SHA-256 of".into()),
+                None => Ok(None),
+            };
+        };
+        let tag = release::parse_tag(&given).ok_or_else(|| {
+            format!("--world-release wants a release such as v0.46.0, got {given:?}")
+        })?;
+        let sha256 = match sha256 {
+            Some(s) => {
+                let s = s.trim().to_ascii_lowercase();
+                if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(format!(
+                        "--world-release-sha256 wants the archive's SHA-256, 64 hex digits, got {s:?}"
+                    ));
+                }
+                s
+            }
+            None => known_sha256(&tag).ok_or_else(|| {
+                format!("--world-release {tag} needs --world-release-sha256 (world_database_sha256), its archive's SHA-256")
+            })?,
+        };
+        Ok(Some(Self { tag, sha256 }))
+    }
+
+    /// Its folder in the per-user cache, fetched or not.
+    ///
+    /// # Errors
+    /// No cache folder.
+    pub fn folder(&self) -> Result<PathBuf, String> {
+        Ok(cache_dir()?.join(&self.tag))
+    }
+}
+
+/// The name a release's manifest is kept under in the cache, beside the release's folder.
+fn manifest_name(tag: &str) -> String {
+    format!("{tag}.{MANIFEST}")
+}
+
+/// Where release `tag`'s manifest is read from: beside its archive.
+fn manifest_source(template: &str, tag: &str) -> String {
+    let archive = source(template, tag);
+    match archive.rfind(['/', '\\']) {
+        Some(i) => format!("{}{MANIFEST}", &archive[..=i]),
+        None => MANIFEST.to_owned(),
+    }
+}
+
+/// The pack a release's manifest (`text`) names for the archive with SHA-256 `sha`; none when it
+/// doesn't read or names another archive.
+fn archive_pack(text: &str, sha: &str) -> Option<Pack> {
+    Manifest::parse(text)
+        .ok()?
+        .layers
+        .into_iter()
+        .filter_map(|l| l.pack)
+        .find(|p| p.sha256.eq_ignore_ascii_case(sha))
+}
+
+/// Refuses release `tag`, the archive with SHA-256 `sha`, when its manifest (`text`) says it needs
+/// a newer Yalain than this one. A release with no manifest, or one that names another archive,
+/// is not checked.
+fn serves(tag: &str, text: Option<&str>, sha: &str) -> Result<(), String> {
+    let Some(pack) = text.and_then(|t| archive_pack(t, sha)) else {
+        return Ok(());
+    };
+    match Server::Yalain(YALAIN).too_old_for(&pack) {
+        Ok(None) => Ok(()),
+        Ok(Some(needs)) => Err(format!(
+            "This world needs Yalain {needs} or newer: the world database {tag} says so, and this is Yalain {YALAIN}."
+        )),
+        Err(why) => Err(format!("the world database {tag}'s manifest: {why}")),
+    }
+}
+
+/// The plain refusal of a release whose rows this build doesn't read: it was checked when it was
+/// released, so it needs a newer Yalain.
+fn unknown_rows(tag: &str, problems: &[Problem]) -> String {
+    format!(
+        "The world database {tag} has rows this Yalain ({YALAIN}) doesn't know: this world needs a newer Yalain. ({} problems, the first: {})",
+        problems.len(),
+        report(&problems[..1]).trim()
+    )
+}
+
+/// What a server says when the world database it was to serve doesn't compile (`why`): for a
+/// release named by tag whose rows this build doesn't read, that it needs a newer Yalain; anything
+/// else as it is.
+#[must_use]
+pub fn refusal(named: Option<&Named>, world_db: &str, why: String) -> String {
+    let Some(named) = named else {
+        return why;
+    };
+    let problems = load(Path::new(world_db))
+        .map(|files| check::check(&files))
+        .unwrap_or_default();
+    if problems.is_empty() {
+        why
+    } else {
+        unknown_rows(&named.tag, &problems)
+    }
+}
+
 /// The overlay of the world a `--world-db` argument names: the folder `given` (`--dat-overlay`), else
 /// `<folder>/overlay`, made for it by `athenaeum build`. A release of the database has none of its
 /// own, and neither has a world that changes no record.
@@ -195,6 +326,14 @@ pub fn uses_the_pin(world_db: &str, world_base: Option<&Path>) -> bool {
         return true;
     };
     db.world.base.is_some_and(|b| b.version.is_none())
+}
+
+/// Is a world served from these arguments a world of the host's own, whose world database the
+/// updater fetches nothing for? A folder that does not use the pin is; a release named by tag
+/// (`named`) is fetched as the pin is, and is not, though its folder holds no base.
+#[must_use]
+pub fn is_own_world(world_db: &str, world_base: Option<&Path>, named: Option<&Named>) -> bool {
+    named.is_none() && !uses_the_pin(world_db, world_base)
 }
 
 /// The world database a server serves, as `/status` names it: its key and era from its world file,
@@ -856,10 +995,39 @@ fn holds_release(dest: &Path, sha: Option<&str>) -> bool {
         })
 }
 
+/// Why a fetch cached nothing.
+enum NotFetched {
+    /// It could not be done: the source, the hash, the archive.
+    Failed(String),
+    /// It was done, and the release is not one this build serves.
+    Refused(String),
+}
+
+impl From<String> for NotFetched {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
 /// Put the release `tag` in `dir`, one folder per tag, unless it is there: read from `template`,
 /// checked against `sha` (or the pin's, or the `.sha256` beside the archive), checked as a
 /// database, and moved into place whole. Nothing already in `dir` changes when any of it fails.
 fn fetch_release(tag: &str, sha: Option<String>, template: &str, dir: &Path) -> Result<(), String> {
+    fetch_or_refuse(tag, sha, template, dir).map_err(|e| match e {
+        NotFetched::Failed(why) | NotFetched::Refused(why) => why,
+    })
+}
+
+/// [`fetch_release`], telling a release this build doesn't serve from a fetch that failed. A
+/// release other than the pin is refused before its archive is read when the manifest beside it
+/// names a newer Yalain, and plainly when its rows don't read here; the manifest is kept beside
+/// its folder, for a later start to check again.
+fn fetch_or_refuse(
+    tag: &str,
+    sha: Option<String>,
+    template: &str,
+    dir: &Path,
+) -> Result<(), NotFetched> {
     let dest = dir.join(tag);
     let known = sha.or_else(|| known_sha256(tag));
     if holds_release(&dest, known.as_deref()) {
@@ -880,30 +1048,49 @@ fn fetch_release(tag: &str, sha: Option<String>, template: &str, dir: &Path) -> 
                 .to_ascii_lowercase()
         }
     };
+    // The pin is the release this build is tested on: its manifest is not read.
+    let manifest = (tag != PINNED_TAG)
+        .then(|| read_source(&manifest_source(template, tag)).ok())
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .filter(|text| archive_pack(text, &expected).is_some());
+    serves(tag, manifest.as_deref(), &expected)
+        .map_err(|why| NotFetched::Refused(format!("{why} Nothing was cached.")))?;
     println!("fetching {src}");
     let zip = read_source(&src)?;
     let actual = release::sha256_hex(&zip);
     if actual != expected {
-        return Err(format!(
+        return Err(NotFetched::Failed(format!(
             "{} does not match: expected SHA-256 {expected}, got {actual}. Nothing was cached.",
             release::zip_name(tag)
-        ));
+        )));
     }
     println!("SHA-256 {actual} matches");
     let files = unpack(&zip)?;
     let problems = check::check(&files);
     if !problems.is_empty() {
-        return Err(format!(
+        if tag != PINNED_TAG {
+            return Err(NotFetched::Refused(format!(
+                "{} Nothing was cached.",
+                unknown_rows(tag, &problems)
+            )));
+        }
+        return Err(NotFetched::Failed(format!(
             "{}\nthe release does not check; nothing was cached",
             report(&problems)
-        ));
+        )));
     }
     if let Some(bad) = files.keys().find(|k| !safe(k)) {
-        return Err(format!(
+        return Err(NotFetched::Failed(format!(
             "the archive's entry {bad} leaves its folder; nothing was cached"
-        ));
+        )));
     }
-    place(&files, tag, known.as_deref(), dir)
+    place(&files, tag, known.as_deref(), dir)?;
+    if let Some(text) = manifest {
+        let kept = dir.join(manifest_name(tag));
+        std::fs::write(&kept, text).map_err(|e| format!("{}: {e}", kept.display()))?;
+    }
+    Ok(())
 }
 
 /// Move a release's files into `dir` whole. Worlds starting together may fetch the same release:
@@ -966,15 +1153,32 @@ fn release_it_reads(world_db: &str, world_base: Option<&Path>) -> Option<String>
 
 /// Before a world starts: fetch the release it reads from the cache, when that is not there, as
 /// after a rebuild that moved this build's pin, or when a folder under this build's pin is not that
-/// release. A world on a folder or a version of its own stays on it.
+/// release. A world on a folder or a version of its own stays on it. A world on a release named by
+/// tag (`named`) fetches that one, held to its SHA-256, and is refused when it needs a newer Yalain.
 ///
 /// # Errors
-/// The release could not be fetched, in words for the operator.
-pub fn fetch_for_start(world_db: &str, world_base: Option<&Path>) -> Result<(), String> {
+/// The release could not be fetched, or this build doesn't serve it, in words for the operator.
+pub fn fetch_for_start(
+    world_db: &str,
+    world_base: Option<&Path>,
+    named: Option<&Named>,
+) -> Result<(), String> {
+    if let Some(named) = named {
+        return start_on(named, &usual_source(), &cache_dir()?);
+    }
     let Some(tag) = release_it_reads(world_db, world_base) else {
         return Ok(());
     };
     fetch_missing(&tag, known_sha256(&tag), &usual_source(), &cache_dir()?)
+}
+
+/// Before a world starts on the release `named`: fetch it into `dir` unless it is there, held to
+/// its SHA-256, and refuse it when its manifest, kept beside it, says it needs a newer Yalain. A
+/// release whose manifest isn't kept is not checked.
+fn start_on(named: &Named, template: &str, dir: &Path) -> Result<(), String> {
+    fetch_missing(&named.tag, Some(named.sha256.clone()), template, dir)?;
+    let kept = std::fs::read_to_string(dir.join(manifest_name(&named.tag))).ok();
+    serves(&named.tag, kept.as_deref(), &named.sha256)
 }
 
 /// Fetch the release `tag` into `dir` for a world about to start, unless it is there, held to `sha`
@@ -992,7 +1196,11 @@ fn fetch_missing(tag: &str, sha: Option<String>, template: &str, dir: &Path) -> 
     } else {
         println!("This world needs the world database {tag}: downloading it.");
     }
-    fetch_release(tag, sha, template, dir).map_err(|why| {
+    fetch_or_refuse(tag, sha, template, dir).map_err(|e| {
+        let why = match e {
+            NotFetched::Refused(why) => return why,
+            NotFetched::Failed(why) => why,
+        };
         let version = if tag == PINNED_TAG {
             String::new()
         } else {
@@ -1698,6 +1906,232 @@ mod tests {
         );
         assert!(!cache.join("v0.9.0").exists());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// The SHA-256 of release `tag`'s archive in the source folder `source`, from the file beside it.
+    fn sidecar(source: &str, tag: &str) -> String {
+        let side = std::fs::read_to_string(
+            Path::new(source).join(format!("{}.sha256", release::zip_name(tag))),
+        )
+        .unwrap();
+        side.split_whitespace().next().unwrap().to_string()
+    }
+
+    /// A release's manifest, as published beside its archive: one layer whose pack is the archive
+    /// with SHA-256 `sha`, needing Yalain `min`.
+    fn manifest_for(tag: &str, sha: &str, min: &str) -> String {
+        serde_json::json!({
+            "format": 2, "world": "yalain-world", "release": tag, "land": null,
+            "layers": [{ "id": "base", "dataset_id": &sha[..32], "era": "eor", "written": true,
+                         "pack": { "release": tag, "asset": release::zip_name(tag), "sha256": sha,
+                                   "size": 1, "min_yalain": min } }],
+        })
+        .to_string()
+    }
+
+    fn named(tag: &str, sha: &str) -> Named {
+        Named::from_options(Some(tag.into()), Some(sha.into()))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A world named onto a release by tag starts on it from the cache: fetched from the source
+    /// when the cache lacks it, then read from no source at all, and held to the SHA-256 it was
+    /// named with: an archive that isn't that one is refused, and the cache stays as it was.
+    #[test]
+    fn a_world_on_a_release_named_by_tag_is_served_from_the_cache_and_held_to_its_hash() {
+        let d = scratch("named");
+        let source = source_holding(&d, "v0.3.0");
+        let sha = sidecar(&source, "v0.3.0");
+        let cache = d.join("cache");
+        start_on(&named("v0.3.0", &sha), &source, &cache).unwrap();
+        assert_eq!(
+            load(&cache.join("v0.3.0")).unwrap()["world.toml"],
+            load(&d.join("world")).unwrap()["world.toml"],
+        );
+        // In the cache, no source is read.
+        let gone = d.join("gone").to_string_lossy().to_string();
+        let after = tree(&cache);
+        start_on(&named("v0.3.0", &sha), &gone, &cache).unwrap();
+        assert_eq!(tree(&cache), after);
+        // Its folder, holding a world of no base, is still not the host's own world.
+        let folder = cache.join("v0.3.0").to_string_lossy().to_string();
+        assert!(!is_own_world(&folder, None, Some(&named("v0.3.0", &sha))));
+        assert!(is_own_world(&folder, None, None));
+        // Named with another SHA-256, the cached folder is not it, and the source's archive isn't
+        // either: refused, and nothing changes.
+        let other = "0".repeat(64);
+        let e = start_on(&named("v0.3.0", &other), &source, &cache).unwrap_err();
+        assert!(e.contains("does not match") && e.contains(&other), "{e}");
+        assert_eq!(tree(&cache), after);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A release whose manifest, beside its archive, names a newer Yalain is refused in plain words
+    /// before its archive is read, and nothing is cached. One this Yalain serves is fetched, and
+    /// its manifest kept beside it, so a start on it later checks it again with no source to read.
+    /// A manifest of another archive, or none, is not checked.
+    #[test]
+    fn a_release_that_needs_a_newer_yalain_is_refused_and_its_minimum_checked_at_every_start() {
+        assert_eq!(
+            manifest_source(release::DEFAULT_SOURCE, "v0.46.0"),
+            "https://github.com/dereth-network/yalain-world/releases/download/v0.46.0/manifest.json"
+        );
+        let d = scratch("named-min");
+        let source = source_holding(&d, "v0.3.0");
+        let sha = sidecar(&source, "v0.3.0");
+        let at = |name: &str| Path::new(&source).join(name);
+        let cache = d.join("cache");
+        let zip = at(&release::zip_name("v0.3.0"));
+        let aside = d.join("zip-aside");
+        // Too new, with the archive gone from the source: refused by the manifest alone.
+        std::fs::write(at(MANIFEST), manifest_for("v0.3.0", &sha, "999.0.0")).unwrap();
+        std::fs::rename(&zip, &aside).unwrap();
+        let e = start_on(&named("v0.3.0", &sha), &source, &cache).unwrap_err();
+        assert!(
+            e.starts_with("This world needs Yalain 999.0.0 or newer")
+                && e.contains(YALAIN)
+                && e.contains("Nothing was cached"),
+            "{e}"
+        );
+        assert!(!e.contains("could not download"), "{e}");
+        std::fs::rename(&aside, &zip).unwrap();
+        assert!(!cache.join("v0.3.0").exists());
+        // `yalain world fetch` refuses it too.
+        let dir = d.join("by-hand").to_string_lossy().to_string();
+        let args = [
+            "fetch",
+            "--version",
+            "v0.3.0",
+            "--from",
+            &source,
+            "--dir",
+            &dir,
+        ];
+        let e = main(&strings(&args)).unwrap_err();
+        assert!(
+            e.contains("This world needs Yalain 999.0.0 or newer"),
+            "{e}"
+        );
+        // This Yalain: fetched, its manifest kept beside it.
+        std::fs::write(at(MANIFEST), manifest_for("v0.3.0", &sha, YALAIN)).unwrap();
+        start_on(&named("v0.3.0", &sha), &source, &cache).unwrap();
+        assert!(cache.join("v0.3.0").join("world.toml").is_file());
+        let kept = cache.join(manifest_name("v0.3.0"));
+        assert_eq!(
+            std::fs::read_to_string(&kept).unwrap(),
+            manifest_for("v0.3.0", &sha, YALAIN)
+        );
+        // A newer Yalain's manifest kept in a cache this one shares: refused at the start, with
+        // no source to read.
+        std::fs::write(&kept, manifest_for("v0.3.0", &sha, "999.0.0")).unwrap();
+        let gone = d.join("gone").to_string_lossy().to_string();
+        let e = start_on(&named("v0.3.0", &sha), &gone, &cache).unwrap_err();
+        assert!(
+            e.starts_with("This world needs Yalain 999.0.0 or newer"),
+            "{e}"
+        );
+        // A manifest of another archive says nothing of this one, and isn't kept.
+        let fresh = d.join("fresh");
+        let another = "1".repeat(64);
+        std::fs::write(at(MANIFEST), manifest_for("v0.3.0", &another, "999.0.0")).unwrap();
+        start_on(&named("v0.3.0", &sha), &source, &fresh).unwrap();
+        assert!(!fresh.join(manifest_name("v0.3.0")).exists());
+        // No manifest at all: not checked.
+        std::fs::remove_file(at(MANIFEST)).unwrap();
+        std::fs::remove_dir_all(&fresh).unwrap();
+        start_on(&named("v0.3.0", &sha), &source, &fresh).unwrap();
+        assert!(fresh.join("v0.3.0").join("world.toml").is_file());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A release with rows this build doesn't know (one packaged for a later Yalain) is refused in
+    /// one plain sentence that says it needs a newer Yalain, and nothing is cached; at the start's
+    /// compile, the same. Any other failure to compile is said as it is.
+    #[test]
+    fn a_release_whose_rows_this_yalain_does_not_know_is_refused_plainly() {
+        let d = scratch("named-later");
+        let world = d.join("world");
+        fixture_world(&world);
+        let loot = world.join("town/server/loot.toml");
+        let later = std::fs::read_to_string(&loot).unwrap()
+            + "\n[[lantern]]\nkey = \"hall\"\nprov = { from = \"authored\" }\n";
+        std::fs::write(&loot, later).unwrap();
+        let (w, o) = (world.to_string_lossy(), d.join("source"));
+        let args = [
+            "release",
+            &w,
+            "--tag",
+            "v0.3.0",
+            "--out",
+            &o.to_string_lossy(),
+            "--package-only",
+        ];
+        main(&strings(&args)).unwrap();
+        let source = o.to_string_lossy().to_string();
+        let sha = sidecar(&source, "v0.3.0");
+        let cache = d.join("cache");
+        let e = start_on(&named("v0.3.0", &sha), &source, &cache).unwrap_err();
+        assert!(
+            e.starts_with("The world database v0.3.0 has rows this Yalain")
+                && e.contains("this world needs a newer Yalain")
+                && e.contains("lantern")
+                && e.contains("Nothing was cached"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("could not download") && e.lines().count() == 1,
+            "{e}"
+        );
+        assert!(!cache.join("v0.3.0").exists());
+        // At the start's compile: a named release that doesn't read here says so plainly.
+        let folder = world.to_string_lossy().to_string();
+        let n = named("v0.3.0", &sha);
+        let e = refusal(Some(&n), &folder, "17 problems".into());
+        assert!(e.contains("this world needs a newer Yalain"), "{e}");
+        // A folder, or a release that reads, keeps its own words.
+        assert_eq!(refusal(None, &folder, "17 problems".into()), "17 problems");
+        let good = d.join("good");
+        fixture_world(&good);
+        assert_eq!(
+            refusal(Some(&n), &good.to_string_lossy(), "no install".into()),
+            "no install"
+        );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A release is named by its tag and its archive's SHA-256; the pin's is known, and nothing
+    /// named, or `pinned`, is the pin as before.
+    #[test]
+    fn a_release_is_named_by_its_tag_and_its_hash() {
+        let sha = "AB".repeat(32);
+        assert_eq!(
+            Named::from_options(Some("0.46.0".into()), Some(sha.clone())),
+            Ok(Some(Named {
+                tag: "v0.46.0".into(),
+                sha256: sha.to_ascii_lowercase(),
+            }))
+        );
+        assert_eq!(Named::from_options(None, None), Ok(None));
+        assert_eq!(Named::from_options(Some("pinned".into()), None), Ok(None));
+        assert_eq!(Named::from_options(Some(String::new()), None), Ok(None));
+        assert_eq!(
+            Named::from_options(Some(PINNED_TAG.into()), None),
+            Ok(Some(Named {
+                tag: PINNED_TAG.into(),
+                sha256: PINNED_ZIP_SHA256.into(),
+            }))
+        );
+        for (tag, sha, says) in [
+            (Some("v0.46.0"), None, "needs --world-release-sha256"),
+            (None, Some(sha.as_str()), "goes with --world-release"),
+            (Some("../v0.46.0"), Some(sha.as_str()), "wants a release"),
+            (Some("v0.46.0"), Some("abc"), "64 hex digits"),
+            (Some("v0.46.0"), Some(&"g".repeat(64)), "64 hex digits"),
+        ] {
+            let e = Named::from_options(tag.map(Into::into), sha.map(Into::into)).unwrap_err();
+            assert!(e.contains(says), "{tag:?} {sha:?}: {e}");
+        }
     }
 
     /// `/status` names the world database a server serves from its world file: a release's folder

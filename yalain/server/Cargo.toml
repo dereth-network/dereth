@@ -30,6 +30,8 @@ yalain-net = { workspace = true, features = ["udp", "websocket"] }
 yalain-world.workspace = true
 yalain-store = { workspace = true, features = ["sqlite"] }
 yalain-world-db = { workspace = true, features = ["fs"] }
+# A world database release's manifest, published beside its archive: the oldest Yalain it needs.
+dereth-world-release.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # `--hub`: the heartbeat the world posts to a Dereth Network hub, the network's own, as JSON.

@@ -519,6 +519,19 @@ Windows the service's account cannot read your user cache, so a Yalain world set
 keeps its world database in its own folder (`world-database/<tag>`, which `[server]
 world_database_path`, or for a published Athenaeum world `world_base_path`, names) from then on.
 
+**Following the world database.** A Yalain world follows the world database's releases
+(`yalain-world`), as an Empyrean world follows its era's world. The launcher checks every hour
+while it is open, and a world running in the background checks too. A newer release is fetched
+into your user cache and tried first: the world's Yalain checks it and compiles it against the
+world's data set. It goes in at the next stop or start by being named in `yalain.toml` (`[server]
+world_database` and `world_database_sha256`), and the world base then reads `World database
+v0.46.0`. A world set to **Update by itself** (the default) counts down and restarts into it; with
+that off, the release waits under **Advanced** for **Update to <tag>**. **Undo world update** goes
+back to the release before. A release that needs a newer Yalain waits for Yalain's update. A world
+that plays a published Athenaeum world or a world database of its own is left as it is. After
+Yalain updates, a world serves the newer of the release it followed and the one the new Yalain
+pins. Releases no hosted world serves or can go back to are removed from the cache.
+
 Publishing copies the saved world's own files (`world.toml`, `world.lock` and its packs; not
 `.playtest`, `build` or `characters`) into the next snapshot, `published/snapshot-<n>/world`,
 fetches the world database release the world names in its `[base]` (if it names one), compiles the

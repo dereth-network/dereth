@@ -52,8 +52,9 @@ pub struct View {
     pub update: crate::host_updates::View,
     /// It updates by itself while it runs ([`crate::host_updates::automatic`]).
     pub automatic_updates: bool,
-    /// For a world whose era plays a world repository: the layer and release it serves, their
-    /// change log entries, and a newer release found or downloaded.
+    /// For a world whose era plays a world repository, and a Yalain world's world database: the
+    /// layer and release it serves, their change log entries, and a newer release found or
+    /// downloaded.
     pub world_release: Option<crate::host_world::View>,
     pub publication: Option<crate::host_publication::Publication>,
     /// Its folder, where its configuration, databases and log are.
@@ -344,10 +345,7 @@ pub fn views(shared: &Shared) -> Vec<View> {
             service: crate::host_service::installed(&dir),
             update: crate::host_updates::view(&dir),
             automatic_updates: crate::host_updates::automatic(&dir),
-            world_release: match definition.game {
-                Game::Dereth => crate::host_world::view(&dir),
-                Game::Auberean => None,
-            },
+            world_release: crate::host_world::view(&dir),
             publication,
             unpublished_changes,
             source_gone,
@@ -1300,11 +1298,9 @@ fn check_update(shared: &Shared, id: &str) -> Result<(), String> {
     }
     let dir = begin(shared, id, "Checking for updates...")?;
     let result = crate::host_updates::check(&dir);
-    // The world's own releases too, for a world whose era plays a world repository.
-    let world = match host_runtime::read_definition(&dir).map(|d| d.game) {
-        Ok(Game::Dereth) => crate::host_world::check_now(&dir, None),
-        _ => Ok(()),
-    };
+    // The world's own releases too: a world whose era plays a world repository, and a Yalain
+    // world's world database.
+    let world = crate::host_world::check_now(&dir, None);
     finish(shared, id, Ok(()), "");
     result.and(world)
 }

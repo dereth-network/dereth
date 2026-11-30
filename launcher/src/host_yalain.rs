@@ -549,7 +549,15 @@ pub fn plays(text: &str, dir: &Path, program: Option<&Path>) -> crate::host_conf
 /// it cannot say.
 #[must_use]
 pub fn program_pin(program: &Path) -> Option<String> {
-    type Said = HashMap<PathBuf, (Option<(SystemTime, u64)>, Option<String>)>;
+    program_facts(program).map(|(tag, _)| tag)
+}
+
+/// The release of the world database Yalain `program` pins and its archive's SHA-256, as its
+/// release facts say ([`program_pin`]); the SHA-256 is `None` from a Yalain whose facts don't name
+/// it, which can't serve a release named by tag.
+#[must_use]
+pub fn program_facts(program: &Path) -> Option<(String, Option<String>)> {
+    type Said = HashMap<PathBuf, (Option<(SystemTime, u64)>, Option<(String, Option<String>)>)>;
     static SAID: OnceLock<Mutex<Said>> = OnceLock::new();
     let written = std::fs::metadata(program)
         .and_then(|m| Ok((m.modified()?, m.len())))
@@ -577,11 +585,17 @@ pub fn program_pin(program: &Path) -> Option<String> {
     pin
 }
 
-/// The world database release in what `yalain --release-facts` prints, one line of JSON.
-fn pin_from(said: &str) -> Option<String> {
+/// The world database release in what `yalain --release-facts` prints, one line of JSON, and its
+/// archive's SHA-256 when the facts name it.
+fn pin_from(said: &str) -> Option<(String, Option<String>)> {
     let facts: serde_json::Value = serde_json::from_str(said.trim()).ok()?;
     let tag = facts.get("world_database")?.as_str()?;
-    release_tag(tag).then(|| tag.to_owned())
+    let sha = facts
+        .get("world_database_sha256")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase);
+    release_tag(tag).then(|| (tag.to_owned(), sha))
 }
 
 /// The release of the world database the world in `dir`'s Yalain pins, as its fetch found it,
@@ -611,6 +625,154 @@ pub fn fetched_release(out: &str) -> Option<String> {
     let last = out.lines().rev().find(|l| !l.trim().is_empty())?.trim();
     let tag = last.rsplit(['/', '\\']).next()?;
     release_tag(tag).then(|| tag.to_owned())
+}
+
+/// The folder a fetch's output names as the release's in the cache: its last line, `v0.21.0 is
+/// already cached: <folder>` or `cached 412 files in <folder>`.
+#[must_use]
+pub fn fetched_folder(out: &str) -> Option<PathBuf> {
+    let last = out.lines().rev().find(|l| !l.trim().is_empty())?.trim();
+    let folder = match last.split_once(" is already cached: ") {
+        Some((_, folder)) => folder,
+        None => last.strip_prefix("cached ")?.split_once(" files in ")?.1,
+    };
+    let folder = PathBuf::from(folder);
+    folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(release_tag)
+        .then_some(folder)
+}
+
+/// Fetch the world database release `tag`, held to its archive's SHA-256 `sha256`, with Yalain
+/// `program` for the world in `dir`: into the player's cache, or `into`. Its folder.
+///
+/// # Errors
+/// What Yalain said when it could not, or refused it.
+pub fn fetch_named(
+    program: &Path,
+    dir: &Path,
+    tag: &str,
+    sha256: &str,
+    into: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let mut command = crate::components::command(program);
+    command
+        .args(ac2::WORLD_FETCH_ARGS)
+        .args(["--version", tag, "--sha256", sha256]);
+    if let Some(into) = into {
+        command.arg("--dir").arg(into);
+    }
+    let out = command
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run Yalain: {e}"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        return Err(said
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Yalain did not say why.")
+            .trim()
+            .trim_start_matches("yalain: ")
+            .to_owned());
+    }
+    fetched_folder(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| "Yalain did not say where it put the release.".to_owned())
+}
+
+/// Which world database release a configuration names, in its three keys: `[server]
+/// world_database` and `world_database_sha256` (a release by tag, from the cache), and
+/// `world_database_path` (a folder). Each `None` when the configuration leaves it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Serving {
+    pub world_database: Option<String>,
+    pub world_database_sha256: Option<String>,
+    pub world_database_path: Option<String>,
+}
+
+impl Serving {
+    /// The keys the configuration `text` holds.
+    #[must_use]
+    pub fn of(text: &str) -> Self {
+        let doc = text.parse::<DocumentMut>().unwrap_or_default();
+        let key = |k: &str| {
+            doc.get("server")
+                .and_then(|s| s.get(k))
+                .and_then(toml_edit::Item::as_str)
+                .map(str::to_owned)
+        };
+        Self {
+            world_database: key("world_database"),
+            world_database_sha256: key("world_database_sha256"),
+            world_database_path: key("world_database_path"),
+        }
+    }
+
+    /// The release named by tag, and its archive's SHA-256: `None` when the configuration serves
+    /// the pin (no tag, an empty one, or `pinned`).
+    #[must_use]
+    pub fn named(&self) -> Option<(String, String)> {
+        let tag = self
+            .world_database
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| release_tag(t))?;
+        let sha = self.world_database_sha256.as_deref()?.trim();
+        Some((tag.to_owned(), sha.to_ascii_lowercase()))
+    }
+
+    /// The release in the world's own folder it serves ([`OWN_DATABASE`]), by its tag.
+    #[must_use]
+    pub fn own(&self) -> Option<String> {
+        let path = self.world_database_path.as_deref()?.replace('\\', "/");
+        let tag = path.strip_prefix(&format!("{OWN_DATABASE}/"))?;
+        release_tag(tag).then(|| tag.to_owned())
+    }
+
+    /// The release served, by its tag: the one named, else the one in the world's own folder.
+    #[must_use]
+    pub fn tag(&self) -> Option<String> {
+        self.named().map(|(t, _)| t).or_else(|| self.own())
+    }
+}
+
+/// Keep `serving` in the world in `dir`'s configuration: each key it holds written, each it leaves
+/// out removed.
+///
+/// # Errors
+/// A configuration that does not read or cannot be written.
+pub fn keep_serving(dir: &Path, serving: &Serving) -> Result<(), String> {
+    let text = config_text(dir);
+    let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    if doc.get("server").is_none() {
+        doc["server"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    let server = doc["server"]
+        .as_table_like_mut()
+        .ok_or("server must be a table.")?;
+    for (key, value) in [
+        ("world_database", &serving.world_database),
+        ("world_database_sha256", &serving.world_database_sha256),
+        ("world_database_path", &serving.world_database_path),
+    ] {
+        match value {
+            Some(v) => {
+                server.insert(key, toml_edit::value(v.as_str()));
+            }
+            None => {
+                server.remove(key);
+            }
+        }
+    }
+    let next = doc.to_string();
+    if next == text {
+        return Ok(());
+    }
+    keep_config(dir, &next)
 }
 
 /// The address a player on this computer logs in at, for a world listening on `bind`.
@@ -700,6 +862,13 @@ mod tests {
         let gone = dir.path().join("gone").join("yalain");
         assert_eq!(base(&gone).as_deref(), Some("v0.23.0"));
         assert_eq!(pin_from(r#"{"world_database":"pinned"}"#), None);
+        let sha = "ab".repeat(32);
+        assert_eq!(
+            pin_from(&format!(
+                r#"{{"world_database":"v0.45.0","world_database_sha256":"{sha}"}}"#
+            )),
+            Some(("v0.45.0".to_owned(), Some(sha)))
+        );
         assert_eq!(pin_from("yalain 0.1.2"), None);
     }
 

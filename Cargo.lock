@@ -7569,6 +7569,7 @@ dependencies = [
  "dereth-server-updater",
  "dereth-server-websocket",
  "dereth-transport",
+ "dereth-world-release",
  "embed-resource",
  "getrandom 0.4.3",
  "rusqlite",

@@ -41,6 +41,19 @@ ruleset = "standard"
 # fills.
 world_database_path = ""
 
+# default: "" (--world-release; Yalain only)
+# A release of the world database to serve instead, by its tag ("v0.46.0"): fetched into the
+# cache as the server starts if it is not there, and held to world_database_sha256. Empty, or
+# "pinned", means the release this build pins. A release that says it needs a newer Yalain is
+# refused. Give this or world_database_path, not both; --world-db on the command line wins over
+# it, and the log says so.
+world_database = ""
+
+# default: "" (--world-release-sha256; Yalain only)
+# The SHA-256 of that release's archive, as its .sha256 file gives it. Needed for any release but
+# the pinned one.
+world_database_sha256 = ""
+
 # default: "" (--world-base; Yalain only)
 # The base database an Athenaeum world lies over. Empty means the pinned release in the cache.
 world_base_path = ""

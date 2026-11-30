@@ -47,8 +47,46 @@ fn host<'a>(served: &'a Served, empyrean: &'a str, hold: Option<Hold>) -> Host<'
     Host {
         served,
         wanted: "",
-        empyrean,
+        server: Server::Empyrean(empyrean),
         hold,
+    }
+}
+
+/// A Yalain world database release's manifest: one layer, `base`, whose pack is the release's
+/// archive with SHA-256 `sha`, needing `min` Yalain.
+fn archive_manifest(release: &str, sha: &str, min: Option<&str>) -> Manifest {
+    let mut pack = serde_json::json!({
+        "release": release, "asset": format!("yalain-world-{release}.zip"), "sha256": sha,
+        "size": 23_455_540,
+    });
+    if let Some(min) = min {
+        pack["min_yalain"] = min.into();
+    }
+    let text = serde_json::json!({
+        "format": 2,
+        "world": "yalain-world",
+        "release": release,
+        "version": release.trim_start_matches('v'),
+        "previous": null,
+        "format_version": 1,
+        "builder": null,
+        "land": null,
+        "layers": [
+            { "id": "base", "dataset_id": &sha[..sha.len().min(32)], "era": "eor", "written": true,
+              "digest": format!("digest-{sha}"), "version": release.trim_start_matches('v'),
+              "pack": pack },
+        ],
+    })
+    .to_string();
+    Manifest::parse(&text).expect("a manifest")
+}
+
+fn yalain<'a>(served: &'a Served, version: &'a str) -> Host<'a> {
+    Host {
+        served,
+        wanted: "",
+        server: Server::Yalain(version),
+        hold: None,
     }
 }
 
@@ -346,4 +384,96 @@ fn versions_read_with_or_without_their_v() {
     assert_eq!(version("1.2"), None);
     assert_eq!(version("1.2.3.4"), None);
     assert_eq!(version("1.x.3"), None);
+}
+
+#[test]
+fn a_world_released_as_one_archive_reads_its_minimum_yalain_with_or_without_it() {
+    let m = archive_manifest("v0.46.0", "AB12", Some("0.10.0"));
+    let layer = m.layer("").unwrap();
+    assert_eq!(layer.id, "base");
+    let pack = layer.pack.as_ref().unwrap();
+    assert_eq!(pack.asset, "yalain-world-v0.46.0.zip");
+    assert_eq!(pack.sha256, "ab12");
+    assert_eq!(pack.min_yalain.as_deref(), Some("0.10.0"));
+    assert_eq!(pack.min_empyrean, None);
+    assert_eq!(Server::Yalain("0.9.2").least(pack), Some("0.10.0"));
+    assert_eq!(Server::Empyrean("0.9.2").least(pack), None);
+    // Before releases named one, and in an Empyrean world's manifest, there is none.
+    let m = archive_manifest("v0.45.0", "cd34", None);
+    assert_eq!(m.layers[0].pack.as_ref().unwrap().min_yalain, None);
+    let empyrean = manifest(
+        "v0.2.0",
+        "2026-12-emergence",
+        "d1",
+        Some("aa"),
+        Some("0.3.20"),
+        None,
+    );
+    let pack = empyrean.layer("").unwrap().pack.as_ref().unwrap();
+    assert_eq!(pack.min_yalain, None);
+    assert_eq!(Server::Yalain("0.1.0").least(pack), None);
+    assert_eq!(Server::Empyrean("0.1.0").least(pack), Some("0.3.20"));
+}
+
+#[test]
+fn an_archive_that_needs_a_newer_yalain_waits_for_the_servers_update() {
+    let was = archive_manifest("v0.45.0", "aa", None);
+    let served = serving(&was);
+    let now = archive_manifest("v0.46.0", "bb", Some("0.10.0"));
+    assert_eq!(
+        step(&now, &yalain(&served, "0.9.2")),
+        Ok(Step::WaitsForServer {
+            release: "v0.46.0".into(),
+            needs: "0.10.0".into()
+        })
+    );
+    for version in ["0.10.0", "0.10.1", "1.0.0"] {
+        let Ok(Step::Swap(swap)) = step(&now, &yalain(&served, version)) else {
+            panic!("swapped on {version}");
+        };
+        assert!(matches!(&swap.fetch, Some(Fetch::Pack(p)) if p.sha256 == "bb"));
+        assert_eq!(swap.to.release, "v0.46.0");
+    }
+    // A Yalain whose version doesn't read is taken for one too old.
+    assert!(matches!(
+        step(&now, &yalain(&served, "")),
+        Ok(Step::WaitsForServer { .. })
+    ));
+    // Only the host's own server's minimum counts.
+    assert!(matches!(
+        step(&now, &host(&served, "0.1.0", None)),
+        Ok(Step::Swap(_))
+    ));
+    let mut empyrean_only = now.clone();
+    let pack = empyrean_only.layers[0].pack.as_mut().unwrap();
+    pack.min_yalain = None;
+    pack.min_empyrean = Some("9.0.0".into());
+    assert!(matches!(
+        step(&empyrean_only, &yalain(&served, "0.9.2")),
+        Ok(Step::Swap(_))
+    ));
+    // A minimum that isn't a version is refused, naming the server.
+    let bad = archive_manifest("v0.46.0", "bb", Some("0.10"));
+    let e = step(&bad, &yalain(&served, "0.9.2")).unwrap_err();
+    assert!(e.contains("minimum Yalain"), "{e}");
+}
+
+#[test]
+fn a_server_is_named_by_its_game_and_says_what_it_is_too_old_for() {
+    let m = archive_manifest("v0.46.0", "bb", Some("0.10.0-rc.1"));
+    let pack = m.layers[0].pack.as_ref().unwrap();
+    assert_eq!(Server::Yalain("0.9.2").name(), "Yalain");
+    assert_eq!(Server::Empyrean("0.9.2").name(), "Empyrean");
+    assert_eq!(Server::Yalain("0.9.2").version(), "0.9.2");
+    assert_eq!(
+        Server::Yalain("0.9.2").too_old_for(pack),
+        Ok(Some("0.10.0-rc.1"))
+    );
+    assert_eq!(
+        Server::Yalain("0.10.0-dev").too_old_for(pack),
+        Ok(Some("0.10.0-rc.1"))
+    );
+    assert_eq!(Server::Yalain("0.10.0-rc.1").too_old_for(pack), Ok(None));
+    assert_eq!(Server::Yalain("0.10.0").too_old_for(pack), Ok(None));
+    assert_eq!(Server::Empyrean("0.1.0").too_old_for(pack), Ok(None));
 }

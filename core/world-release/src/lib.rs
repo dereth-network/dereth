@@ -21,8 +21,12 @@
 //!   is never overwritten ([`Hold`]); and a pack that needs a newer server waits for the server's
 //!   update.
 //!
+//! The host's server is named by its game ([`Server`]): a pack names the oldest Empyrean that
+//! serves it, the oldest Yalain, or neither, and only the host's own server's minimum counts.
+//!
 //! **Depends on** serde alone. **Used by** the launcher, which follows releases for the worlds it
-//! hosts, and `empyrean-import`'s tests, which read the manifests it writes as a host does.
+//! hosts; `empyrean-import`'s tests, which read the manifests it writes as a host does; and Yalain,
+//! which reads the minimum of a world database release it is asked to serve.
 //!
 //! **Must never** read a file, touch the network or keep a clock: the manifest arrives as text, and
 //! what a host serves as a value. It builds for `wasm32-unknown-unknown`.
@@ -49,6 +53,8 @@ pub struct Pack {
     pub size: u64,
     /// The oldest Empyrean that serves it, when the release says.
     pub min_empyrean: Option<String>,
+    /// The oldest Yalain that serves it, when the release says.
+    pub min_yalain: Option<String>,
 }
 
 /// One layer of a release.
@@ -130,6 +136,7 @@ impl Manifest {
                     sha256: s(p, "sha256")?.to_ascii_lowercase(),
                     size: p["size"].as_u64().ok_or("no size")?,
                     min_empyrean: opt(p, "min_empyrean"),
+                    min_yalain: opt(p, "min_yalain"),
                 }),
             };
             layers.push(Layer {
@@ -217,7 +224,7 @@ pub fn version(v: &str) -> Option<(u64, u64, u64)> {
     it.next().is_none().then_some(out)
 }
 
-/// An Empyrean version, `<major>.<minor>.<patch>` with an optional pre-release suffix (`-rc.1`,
+/// A server's version, `<major>.<minor>.<patch>` with an optional pre-release suffix (`-rc.1`,
 /// `-dev`), ordered as semantic versioning orders them: a pre-release sorts before its release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerVersion {
@@ -349,6 +356,64 @@ impl Hold {
     }
 }
 
+/// The server a host runs, by its game, at its version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Server<'a> {
+    /// Empyrean, Asheron's Call's server.
+    Empyrean(&'a str),
+    /// Yalain, Asheron's Call 2's server.
+    Yalain(&'a str),
+}
+
+impl<'a> Server<'a> {
+    /// The server's name, for the host.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Empyrean(_) => "Empyrean",
+            Self::Yalain(_) => "Yalain",
+        }
+    }
+
+    /// The version it runs.
+    #[must_use]
+    pub fn version(self) -> &'a str {
+        match self {
+            Self::Empyrean(v) | Self::Yalain(v) => v,
+        }
+    }
+
+    /// The oldest of this server that `pack` says serves it, when it says.
+    #[must_use]
+    pub fn least(self, pack: &Pack) -> Option<&str> {
+        match self {
+            Self::Empyrean(_) => pack.min_empyrean.as_deref(),
+            Self::Yalain(_) => pack.min_yalain.as_deref(),
+        }
+    }
+
+    /// The version `pack` needs when this server is older than it: `None` when this server serves
+    /// it. A server whose own version doesn't read is taken for one too old.
+    ///
+    /// # Errors
+    /// The pack's minimum for this server isn't a version.
+    pub fn too_old_for(self, pack: &Pack) -> Result<Option<&str>, String> {
+        let Some(needs) = self.least(pack) else {
+            return Ok(None);
+        };
+        let wanted = ServerVersion::parse(needs).ok_or_else(|| {
+            format!(
+                "{} names the minimum {} {needs:?}",
+                pack.release,
+                self.name()
+            )
+        })?;
+        Ok(ServerVersion::parse(self.version())
+            .is_none_or(|has| has < wanted)
+            .then_some(needs))
+    }
+}
+
 /// The host, as [`step`] needs it.
 #[derive(Debug, Clone, Copy)]
 pub struct Host<'a> {
@@ -356,8 +421,8 @@ pub struct Host<'a> {
     pub served: &'a Served,
     /// The layer it serves: one named, or empty for the newest written layer.
     pub wanted: &'a str,
-    /// The version of the Empyrean it runs.
-    pub empyrean: &'a str,
+    /// The server it runs.
+    pub server: Server<'a>,
     /// Why its world doesn't follow releases, when it doesn't.
     pub hold: Option<Hold>,
 }
@@ -395,11 +460,11 @@ pub enum Step {
     Swap(Swap),
     /// Its world doesn't follow releases, and is never overwritten.
     Held(Hold),
-    /// The new pack needs a newer Empyrean: it waits for the server's update.
+    /// The new pack needs a newer version of the host's server: it waits for the server's update.
     WaitsForServer {
         /// The release with the new world.
         release: String,
-        /// The oldest Empyrean that serves it.
+        /// The oldest version of the host's server that serves it.
         needs: String,
     },
 }
@@ -439,12 +504,8 @@ pub fn step(newest: &Manifest, host: &Host<'_>) -> Result<Step, String> {
         });
     }
     if world {
-        if let Some(needs) = layer.pack.as_ref().and_then(|p| p.min_empyrean.as_deref()) {
-            let wanted = ServerVersion::parse(needs).ok_or_else(|| {
-                format!("{} names the minimum Empyrean {needs:?}", newest.release)
-            })?;
-            // A server whose version doesn't read is taken for one too old.
-            if ServerVersion::parse(host.empyrean).is_none_or(|has| has < wanted) {
+        if let Some(pack) = &layer.pack {
+            if let Some(needs) = host.server.too_old_for(pack)? {
                 return Ok(Step::WaitsForServer {
                     release: newest.release.clone(),
                     needs: needs.to_owned(),
