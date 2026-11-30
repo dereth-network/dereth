@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - New characters are spread over a starting town's spots, as in retail.
+- Fixed dungeons a world brings back from AC1 not appearing on a hosted world.
 - Fetching a world now takes Dereth's own world releases by default.
 
 ## 0.4.0 (2026-11-30)

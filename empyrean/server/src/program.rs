@@ -362,7 +362,8 @@ pub fn main(options: &Options) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // Not ACE (V570): a world with its own starting areas serves a creation table that lists them,
-    // laid over its data overlay in a folder of the host's own.
+    // laid over its data overlay in a folder of the host's own, and with it the AC1 dungeons the
+    // world places things in that its land took off.
     let overlay = config.dat_overlay.path.trim();
     let dats = if overlay.is_empty()
         || dat_directory::world_set(&config, &paths) != dereth_dat::ContainerEra::Modern
@@ -384,12 +385,20 @@ pub fn main(options: &Options) -> ExitCode {
         );
         match laid {
             Ok(None) => dats,
-            Ok(Some(dir)) => match open_dats(&config, &paths, Some(&dir)) {
+            Ok(Some((dir, dungeons))) => match open_dats(&config, &paths, Some(&dir)) {
                 Ok(d) => {
                     log::info!(
-                        "The world's creation table, listing its starting areas, is served from {}",
+                        "The world's own layer over its data overlay is served from {}",
                         dir.display()
                     );
+                    if !dungeons.is_empty() {
+                        let named: Vec<String> =
+                            dungeons.iter().map(|b| format!("{b:04X}")).collect();
+                        log::info!(
+                            "The AC1 dungeons the world places things in are served again: {}",
+                            named.join(", ")
+                        );
+                    }
                     d
                 }
                 Err(e) => {
@@ -401,7 +410,9 @@ pub fn main(options: &Options) -> ExitCode {
                 }
             },
             Err(e) => {
-                log::error!("The world's creation table: {e}. Empyrean will now abort startup.");
+                log::error!(
+                    "The world's own layer over its data overlay: {e}. Empyrean will now abort startup."
+                );
                 return ExitCode::FAILURE;
             }
         }

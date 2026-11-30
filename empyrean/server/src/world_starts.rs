@@ -1,4 +1,5 @@
-//! Not ACE (V570): the creation table a world with its own starting areas serves its clients.
+//! Not ACE (V570): the creation table a world with its own starting areas serves its clients, and
+//! the AC1 dungeons a world places things in that its land took off.
 //!
 //! A world with its own starting areas (its points of interest `Start: <area>`) lists them in the
 //! creation table its clients see, one starter area each at its point, so the area a player picks
@@ -10,8 +11,21 @@
 //! the overlay's next iteration, which the server then reads and patches into its clients: a
 //! client that holds the overlay is sent the table alone. A world whose overlay already holds the
 //! table it would make serves the overlay as it is.
+//!
+//! A converted land takes AC1's dungeons off with the rest of AC1's cells, and a world built over
+//! it brings back the ones it uses (its `add-dungeon` edits), which only a world builder's publish
+//! writes into an overlay. So the server lays them itself, in the same folder ([`dungeon_records`]):
+//! every AC1 dungeon block in which the world places something, whose cells the land no longer
+//! holds and the base files do, the block's cells and its landblock information as the base files
+//! have them. A client that holds the land is sent those cells with the table, and nothing else.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use dereth_assets::world::LandblockInfo;
+use dereth_assets::Decode as _;
+use dereth_dat::overlay::OverlayDir;
 
 use dereth_assets::tables::CharGen;
 use dereth_dat::locate::ModernDat;
@@ -93,26 +107,265 @@ pub fn lay(
     .map_err(|e| e.to_string())
 }
 
+/// The cells the world's placements stand in, by landblock.
+#[must_use]
+pub fn placed_cells(content: &dyn WorldDatabase) -> BTreeMap<u16, BTreeSet<u32>> {
+    let mut out: BTreeMap<u16, BTreeSet<u32>> = BTreeMap::new();
+    for landblock in 0..=u16::MAX {
+        for i in content.get_cached_instances_by_landblock(landblock).iter() {
+            out.entry(landblock).or_default().insert(i.obj_cell_id);
+        }
+    }
+    out
+}
+
+/// The records that bring back each AC1 dungeon block in which a placement of `placed` stands in a
+/// cell that the cell file as served (`served`, the land over the base files) doesn't hold and the
+/// base cell file (`base`) does: the block's landblock information and every cell it counts, as the
+/// base has them. Answers the records, and the blocks they bring back.
+#[must_use]
+pub fn dungeon_records(
+    placed: &BTreeMap<u16, BTreeSet<u32>>,
+    served: &DatFile,
+    base: &DatFile,
+) -> (Vec<Laid>, Vec<u16>) {
+    let mut laid = Vec::new();
+    let mut blocks = Vec::new();
+    for (&landblock, cells) in placed {
+        let gone = cells.iter().any(|&c| {
+            let low = c & 0xFFFF;
+            (0x0100..0xFFFE).contains(&low)
+                && served.read(DataId(c)).is_err()
+                && base.read(DataId(c)).is_ok()
+        });
+        if !gone {
+            continue;
+        }
+        let info_id = DataId((u32::from(landblock) << 16) | 0xFFFE);
+        let Ok(info_bytes) = base.read(info_id) else {
+            continue;
+        };
+        let Ok(info) = LandblockInfo::decode_payload(info_id, &info_bytes) else {
+            continue;
+        };
+        laid.push(Laid {
+            target: ModernDat::Cell,
+            id: info_id,
+            payload: info_bytes.to_vec(),
+        });
+        for k in 0..info.num_cells {
+            let id = DataId((u32::from(landblock) << 16) | (0x0100 + k));
+            if let Ok(bytes) = base.read(id) {
+                laid.push(Laid {
+                    target: ModernDat::Cell,
+                    id,
+                    payload: bytes.to_vec(),
+                });
+            }
+        }
+        blocks.push(landblock);
+    }
+    (laid, blocks)
+}
+
 /// Where the server is to read its world's data overlay from, given the world it serves: the
-/// overlay `overlay` with the world's creation table laid over it in `served`, when the world has
-/// its own starting areas and its overlay's table, `table`, is another; `None` to read `overlay`
-/// as it is.
+/// overlay `overlay` with what the world serves over it laid in `served`, when there is any (its
+/// creation table, when the world has its own starting areas and the overlay's table, `table`, is
+/// another; the AC1 dungeons its placements stand in that the land took off, [`dungeon_records`]);
+/// `None` to read `overlay` as it is. Answers the folder and the dungeon blocks brought back.
 ///
 /// # Errors
-/// As [`lay`].
+/// As [`lay`], and an overlay that won't open.
 pub fn served_overlay(
     table: Option<&CharGen>,
     content: &dyn WorldDatabase,
     bases: impl FnOnce() -> Result<Vec<(ModernDat, DatFile)>, String>,
     overlay: &Path,
     served: &Path,
-) -> Result<Option<PathBuf>, String> {
-    let Some(table) = table else {
+) -> Result<Option<(PathBuf, Vec<u16>)>, String> {
+    let bases = bases()?;
+    let mut laid = Vec::new();
+    if let Some(payload) = table.and_then(|t| served_table(t, &world_points(content))) {
+        laid.push(Laid {
+            target: ModernDat::Portal,
+            id: CREATION_TABLE,
+            payload,
+        });
+    }
+    let mut blocks = Vec::new();
+    if let Some((_, base)) = bases.iter().find(|(t, _)| *t == ModernDat::Cell) {
+        let land = OverlayDir::new(overlay)
+            .and_then(|d| d.layer_over(ModernDat::Cell, base, None))
+            .map_err(|e| format!("{}: {e}", overlay.display()))?;
+        let served_cell = land.map_or_else(|| base.base(), |l| base.layered(Arc::new(l)));
+        let (records, brought) = dungeon_records(&placed_cells(content), &served_cell, base);
+        laid.extend(records);
+        blocks = brought;
+    }
+    if laid.is_empty() {
         return Ok(None);
-    };
-    let Some(payload) = served_table(table, &world_points(content)) else {
-        return Ok(None);
-    };
-    lay(&bases()?, overlay, payload, served)?;
-    Ok(Some(served.to_path_buf()))
+    }
+    lay_over_folder(&bases, overlay, &laid, served).map_err(|e| e.to_string())?;
+    Ok(Some((served.to_path_buf(), blocks)))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (Not ACE, V570: the world's own layer the server lays over its land)
+    use super::*;
+    use dereth_dat::container::{CELL_DATFILE, LOCAL_DATFILE, PORTAL_DATFILE};
+    use dereth_dat::overlay::OverlayWriter;
+    use dereth_dat::write::DatWriter;
+    use dereth_dat::ITERATION_LIST;
+
+    const WORLD: &str = "a world over a land";
+    const DUNGEON: u16 = 0x018F;
+
+    fn info(landblock: u16, cells: u32) -> Vec<u8> {
+        LandblockInfo {
+            id: DataId((u32::from(landblock) << 16) | 0xFFFE),
+            num_cells: cells,
+            objects: Vec::new(),
+            pack_mask: 0,
+            buildings: Vec::new(),
+            restrictions: None,
+        }
+        .encode()
+    }
+
+    fn cell(n: u32) -> DataId {
+        DataId((u32::from(DUNGEON) << 16) | (0x0100 + n))
+    }
+
+    /// Base files holding an AC1 dungeon of three rooms under 0x018F, and a land laid over them
+    /// that takes its rooms off and holds a room of its own elsewhere.
+    fn land(dir: &Path) -> (Vec<(ModernDat, DatFile)>, PathBuf) {
+        let base = dir.join("base");
+        std::fs::create_dir_all(&base).unwrap();
+        let make =
+            |name: &str, block: u32, set: u32, subset: u32, records: &[(DataId, Vec<u8>)]| {
+                let mut w =
+                    DatWriter::create(&base.join(name), block, set, subset, 0x400 + block * 64)
+                        .unwrap();
+                let all: Vec<u32> = (1..=10).collect();
+                w.save(
+                    ITERATION_LIST,
+                    &dereth_dat::iteration::encode(&all),
+                    1,
+                    0,
+                    1,
+                )
+                .unwrap();
+                for (id, bytes) in records {
+                    w.save(*id, bytes, 1, 5, 1).unwrap();
+                }
+            };
+        make(ModernDat::Portal.file_name(), 0x400, PORTAL_DATFILE, 0, &[]);
+        make(
+            ModernDat::Cell.file_name(),
+            0x100,
+            CELL_DATFILE,
+            1,
+            &[
+                (DataId(0x018F_FFFE), info(DUNGEON, 3)),
+                (cell(0), b"room zero".to_vec()),
+                (cell(1), b"room one".to_vec()),
+                (cell(2), b"room two".to_vec()),
+                (DataId(0xA9B4_0100), b"a room the land keeps".to_vec()),
+            ],
+        );
+        make(ModernDat::Local.file_name(), 0x400, LOCAL_DATFILE, 1, &[]);
+        let bases: Vec<(ModernDat, DatFile)> = [ModernDat::Portal, ModernDat::Cell]
+            .into_iter()
+            .map(|t| (t, DatFile::open(&base.join(t.file_name())).unwrap()))
+            .collect();
+        let overlay = dir.join("land");
+        let od = OverlayDir::new(&overlay).unwrap();
+        let cell_base = &bases[1].1;
+        let rev = dereth_dat::decompose::revision_over(cell_base);
+        let mut w = OverlayWriter::open_or_create(
+            &od.container(ModernDat::Cell),
+            cell_base,
+            ModernDat::Cell.file_name(),
+            WORLD,
+            0,
+        )
+        .unwrap();
+        for n in 0..3 {
+            w.tombstone(cell(n), 0, rev).unwrap();
+        }
+        w.put(DataId(0x018F_FFFE), &info(DUNGEON, 0), 1, rev, 0)
+            .unwrap();
+        w.add_iteration(rev, 0).unwrap();
+        w.flush(0).unwrap();
+        (bases, overlay)
+    }
+
+    fn served_over(bases: &[(ModernDat, DatFile)], overlay: &Path) -> DatFile {
+        let base = &bases[1].1;
+        let l = OverlayDir::new(overlay)
+            .unwrap()
+            .layer_over(ModernDat::Cell, base, None)
+            .unwrap()
+            .unwrap();
+        base.layered(Arc::new(l))
+    }
+
+    /// A placement in a room of an AC1 dungeon the land took off brings the whole dungeon back, as
+    /// the base files have it, and served over the land the rooms read again: in the next revision
+    /// alone, so a client holding the land is sent those records and nothing else.
+    #[test]
+    fn a_dungeon_the_world_places_things_in_comes_back_from_the_base_files() {
+        let dir = dereth_dat::testing::ScratchDir::new("served-dungeon").unwrap();
+        let (bases, overlay) = land(dir.path());
+        let served = served_over(&bases, &overlay);
+        assert!(served.read(cell(1)).is_err(), "the land took it off");
+        let placed = BTreeMap::from([(DUNGEON, BTreeSet::from([cell(1).raw()]))]);
+        let (laid, blocks) = dungeon_records(&placed, &served, &bases[1].1);
+        assert_eq!(blocks, [DUNGEON]);
+        let ids: Vec<u32> = laid.iter().map(|l| l.id.raw()).collect();
+        assert_eq!(
+            ids,
+            [0x018F_FFFE, cell(0).raw(), cell(1).raw(), cell(2).raw()]
+        );
+        let out = dir.path().join("served");
+        lay_over_folder(&bases, &overlay, &laid, &out).unwrap();
+        let after = served_over(&bases, &out);
+        assert_eq!(after.read(cell(2)).unwrap(), b"room two");
+        let read = LandblockInfo::decode_payload(
+            DataId(0x018F_FFFE),
+            &after.read(DataId(0x018F_FFFE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read.num_cells, 3);
+        // What a client holding the land is sent: the records of the revisions the land lacks.
+        let land_revs: BTreeSet<u32> = served_over(&bases, &overlay)
+            .layer()
+            .unwrap()
+            .iterations()
+            .iter()
+            .copied()
+            .collect();
+        let layer = after.layer().unwrap();
+        let sent: BTreeSet<u32> = layer
+            .records()
+            .filter(|(_, e)| !land_revs.contains(&e.iteration))
+            .map(|(id, _)| id.raw())
+            .collect();
+        assert_eq!(sent, ids.into_iter().collect());
+    }
+
+    /// Placements outdoors, or in rooms the land holds, bring nothing back.
+    #[test]
+    fn placements_the_land_holds_bring_no_dungeon_back() {
+        let dir = dereth_dat::testing::ScratchDir::new("served-no-dungeon").unwrap();
+        let (bases, overlay) = land(dir.path());
+        let served = served_over(&bases, &overlay);
+        let placed = BTreeMap::from([
+            (DUNGEON, BTreeSet::from([0x018F_0001])),
+            (0xA9B4, BTreeSet::from([0xA9B4_0100, 0xA9B4_0012])),
+        ]);
+        let (laid, blocks) = dungeon_records(&placed, &served, &bases[1].1);
+        assert!(laid.is_empty() && blocks.is_empty());
+    }
 }
