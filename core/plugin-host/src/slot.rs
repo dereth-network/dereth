@@ -55,6 +55,10 @@ pub struct Window {
     /// bound to a key or put on a slot). Only the host's own toasts open otherwise: a plugin's
     /// window opens only when the player asks.
     pub by_player: bool,
+    /// The player rolled it up to its title bar with its minimize button (a window declared
+    /// `minimize = true`); kept when the plugin declares the window again, and remembered for the
+    /// character with the window's place and size.
+    pub minimized: bool,
 }
 
 /// One store scope's values.

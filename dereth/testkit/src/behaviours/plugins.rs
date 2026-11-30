@@ -3932,6 +3932,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back",
+        says: "A window its plugin declares with a minimize button rolls up to its title bar at \
+               the player's press on it and is shown whole again at the next; it stays rolled up \
+               when declared again, the host remembers it for the character, and the plugin hears \
+               each.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-MINIMIZE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_window_with_a_minimize_button_rolls_up_and_back",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.ui.a-windows-grip-is-part-of-its-frame",
         says: "A plugin window's grip is part of its frame, in the frame's bottom right corner \
                inside its border (the interface's own mark, or none where the frame's corner is \

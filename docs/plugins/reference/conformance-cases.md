@@ -7,7 +7,7 @@ Every case of the conformance suite, by profile: what it proves (its `expect.tom
 | profile | cases |
 |---|---|
 | [Core](#core) | 26 |
-| [UI](#ui) | 20 |
+| [UI](#ui) | 21 |
 | [Overlay](#overlay) | 9 |
 | [Nav](#nav) | 20 |
 | [Pregame](#pregame) | 3 |
@@ -69,6 +69,7 @@ Every case of the conformance suite, by profile: what it proves (its `expect.tom
 | [`layout-stretch`](../conformance/ui/layout-stretch/) | Across a column every node is as wide as the column but a picture, which keeps its own size; in a row a list is as tall as the row and a button stands in its middle; a row's justify end puts the room its nodes leave before them, and a column's align center keeps its nodes at their natural width in its middle. | the host's frames alone |
 | [`layout-tabs-scroll`](../conformance/ui/layout-tabs-scroll/) | A window with tabs shorter than its page keeps its row of tabs where it is and scrolls the page alone: the body does not scroll, and the page's nodes are laid out at their least height, as wide as the page less the scrollbar's room. | the host's frames alone |
 | [`layout-width-floor`](../conformance/ui/layout-width-floor/) | A node's own width bounds win over its least width: a list no wider than its max_width (in cells) is that wide though a list is otherwise at least 8 cells wide, and one whose min_width is under 8 cells narrows to it. | the host's frames alone |
+| [`minimize`](../conformance/ui/minimize/) | A window declared with a minimize button rolls up to its title bar at the player's press and is shown whole again at the next, stays rolled up when the plugin declares it again, and the plugin hears ui.minimized and ui.restored. | the host's frames alone |
 | [`resize`](../conformance/ui/resize/) | A window declared resizable takes the size the player gives it, within the bounds it declared (cells wide, lines high), keeps it when the plugin declares the window again, and the plugin hears ui.resized. | the host's frames alone |
 
 ## Overlay

@@ -168,6 +168,89 @@ fn a_window_declared_not_resizable_keeps_its_size() {
     assert!(h.layer.ui.sizes().is_empty());
 }
 
+/// `arranged(None)` declared with a minimize button, rolled up or not.
+fn minimizable(minimized: bool) -> WindowView {
+    let plain = arranged(None);
+    let mut tree = (*plain.tree).clone();
+    tree.props.insert("minimize".into(), true.into());
+    WindowView {
+        tree: std::sync::Arc::new(tree),
+        minimized,
+        revision: if minimized { 2 } else { 1 },
+        ..plain
+    }
+}
+
+/// A window declared with a minimize button has one beside its close box: a press on it asks for
+/// the window to be rolled up, and the window rolled up is its frame's title bar alone, where it
+/// was and as wide, its nodes not drawn and its edges taking no hold; a press on it again asks for
+/// the window whole. A window that declares none has no such button.
+/// Behaviour: plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back
+#[test]
+fn a_window_with_a_minimize_button_rolls_up_to_its_title_bar_and_back() {
+    let asks = |out: &[Input]| -> Vec<bool> {
+        out.iter()
+            .filter_map(|i| match i {
+                Input::Minimize { minimized, .. } => Some(*minimized),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut h = Harness::new();
+    h.layer.ui.place_hint("test.kit", "main", 300.0, 100.0);
+    let whole = [minimizable(false)];
+    h.frame(&whole);
+    h.frame(&whole);
+    let a = h.rect("main");
+    let controls = |h: &Harness, w: Rect| -> usize {
+        crate::kit_tests::controls(h)
+            .iter()
+            .filter(|r| **r != w)
+            .count()
+    };
+    assert!(controls(&h, a) > 0, "its nodes");
+    // The art-less palette's close box stands a title bar's height in from the right edge; the
+    // minimize button is beside it, as big and two units apart.
+    let bar = dereth_ui_kit::widgets::TITLE_BAR;
+    let button = (
+        a.right() - (bar + 2.0) - 2.0 - (bar - 4.0) / 2.0,
+        a.y + bar / 2.0,
+    );
+    assert_eq!(asks(&h.click(&whole, button.0, button.1)), [true]);
+
+    let rolled = [minimizable(true)];
+    h.frame(&rolled);
+    h.frame(&rolled);
+    let b = h.rect("main");
+    assert_eq!((b.x, b.y, b.w), (a.x, a.y, a.w), "where it was, as wide");
+    assert_eq!(
+        b.h,
+        h.art().palette().header,
+        "its title bar alone, no room under it"
+    );
+    assert_eq!(controls(&h, b), 0, "no nodes drawn");
+    let out = drag(
+        &mut h,
+        &rolled,
+        (b.right() - 2.0, b.bottom() - 2.0),
+        (b.right() + 100.0, b.bottom() + 100.0),
+    );
+    assert!(!out.iter().any(|i| matches!(i, Input::Resize { .. })));
+    // Its corner is on its title bar now, which moves the window and sizes nothing.
+    let c = h.rect("main");
+    assert_eq!((c.w, c.h), (b.w, b.h), "not sized while rolled up");
+    let moved = (button.0 - a.x + c.x, button.1 - a.y + c.y);
+    assert_eq!(asks(&h.click(&rolled, moved.0, moved.1)), [false]);
+
+    let mut plain = Harness::new();
+    plain.layer.ui.place_hint("test.kit", "main", 300.0, 100.0);
+    let views = [arranged(None)];
+    plain.frame(&views);
+    plain.frame(&views);
+    assert_eq!(plain.rect("main"), a);
+    assert!(asks(&plain.click(&views, button.0, button.1)).is_empty());
+}
+
 /// The grip is part of the frame: a window the player may size is as tall as the same window
 /// they may not (the grip takes no room from its body), and a press in the frame's bottom right
 /// corner takes hold of both its right and bottom edges.

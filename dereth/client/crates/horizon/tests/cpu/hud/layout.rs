@@ -319,6 +319,7 @@ fn plugin_hud(window: &str) -> dereth_horizon::ui::plugins::PluginFrame {
             images: Vec::new(),
             size: None,
             by_player: true,
+            minimized: false,
         }],
         ..Default::default()
     }

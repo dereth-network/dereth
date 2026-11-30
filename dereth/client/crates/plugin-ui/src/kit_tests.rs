@@ -42,6 +42,7 @@ pub(crate) fn view(tree: UiNode, revision: u64) -> WindowView {
         images: Vec::new(),
         size: None,
         by_player: true,
+        minimized: false,
     }
 }
 

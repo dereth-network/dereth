@@ -78,6 +78,7 @@ fn plugin(open: bool) -> PluginFrame {
             images: Vec::new(),
             size: None,
             by_player: true,
+            minimized: false,
         }],
         bar: vec![BarItem {
             plugin: "test.looter".into(),
@@ -214,6 +215,77 @@ fn the_pad_moves_through_a_plugin_window_turns_its_tabs_and_cancels_it() {
         h.ui.windows.is_open(WindowId::Plugin(0)),
         "the window stays until the plugin closes it"
     );
+}
+
+/// A plugin's window declared with a minimize button has one in its frame beside the close box: a
+/// press on it asks the host to roll the window up, and rolled up the window is its frame's title
+/// bar alone, where it was and as wide, its controls not drawn and no room under the bar, in
+/// Horizon's own art as in none; a press again asks for it whole.
+#[test]
+fn a_plugin_window_with_a_minimize_button_rolls_up_to_its_title_bar_in_its_frame() {
+    let state = in_world();
+    let mut h = Harness::new(Default::default());
+    let with_button = |minimized: bool| {
+        let mut frame = plugin(true);
+        let view = &mut frame.views[0];
+        let mut tree = tree();
+        tree.props.insert("minimize".into(), true.into());
+        view.tree = Arc::new(tree);
+        view.minimized = minimized;
+        view.revision = if minimized { 2 } else { 1 };
+        frame
+    };
+    let rect = |h: &Harness| {
+        h.ui.windows
+            .rects(1.0)
+            .into_iter()
+            .find(|(w, _)| *w == WindowId::Plugin(0))
+            .map(|(_, r)| r)
+            .expect("in the window order")
+    };
+    // The controls noted in the window, the window itself (noted when it holds none) aside.
+    let targets = |h: &Harness, window: Rect| {
+        let layer = plugin_layer(h);
+        h.input
+            .nav
+            .last
+            .targets
+            .iter()
+            .filter(|t| t.layer == layer && t.rect != window)
+            .count()
+    };
+    h.ui.windows.plugins.frame = with_button(false);
+    h.frame(&state);
+    h.frame(&state);
+    let a = rect(&h);
+    assert!(targets(&h, a) > 0, "its controls");
+    // The art-less frame's close box stands a title bar's height in from the right edge; the
+    // minimize button is beside it, as big and two units apart.
+    let bar = dereth_horizon::ui::kit::TITLE_BAR;
+    let button = Rect::new(a.right() - 2.0 * bar - 2.0, a.y + 2.0, bar - 4.0, bar - 4.0);
+    let minimize = |minimized| Input::Minimize {
+        plugin: "test.looter".into(),
+        window: "main".into(),
+        minimized,
+    };
+    assert_eq!(press_at(&mut h, &state, button), vec![minimize(true)]);
+
+    h.ui.windows.plugins.frame = with_button(true);
+    h.frame(&state);
+    h.frame(&state);
+    let b = rect(&h);
+    assert_eq!((b.x, b.y, b.w), (a.x, a.y, a.w), "where it was, as wide");
+    assert_eq!(b.h, bar, "its title bar alone: {b:?}");
+    assert_eq!(targets(&h, b), 0, "no controls drawn");
+    assert_eq!(press_at(&mut h, &state, button), vec![minimize(false)]);
+
+    // Horizon's own frame holds the whole title bar in its top edge: rolled up, the window is
+    // that edge alone.
+    let mut own = Harness::with_built_in_art();
+    own.ui.windows.plugins.frame = with_button(true);
+    own.frame(&state);
+    own.frame(&state);
+    assert_eq!(rect(&own).h, bar, "its own title bar alone");
 }
 
 /// The pad's menu has an entry for a plugin with a window, and choosing it opens or closes that
@@ -379,6 +451,7 @@ fn huds_everywhere() -> PluginFrame {
                 images: Vec::new(),
                 size: None,
                 by_player: true,
+                minimized: false,
             })
             .collect(),
         ..PluginFrame::default()

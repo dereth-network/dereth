@@ -111,6 +111,7 @@ fn beside_the_hosts_question_a_plugins_window_and_marks_are_still_drawn() {
             images: Vec::new(),
             size: None,
             by_player: true,
+            minimized: false,
         }],
         ..Default::default()
     };

@@ -389,6 +389,10 @@ pub struct WindowState {
     pub opened_at: f64,
     /// A window closed by its own buttons (a notice), with no close button on its frame.
     pub no_close: bool,
+    /// A window with a minimize pip on its frame, beside its close button.
+    pub minimize: bool,
+    /// The window is rolled up to its title bar: its minimize pip shows it whole again.
+    pub minimized: bool,
 }
 
 /// What a window's frame reports.
@@ -399,6 +403,8 @@ pub struct WindowOut {
     /// The whole window.
     pub rect: Rect,
     pub closed: bool,
+    /// Its minimize pip was pressed: the window is to be rolled up, or, rolled up, shown whole.
+    pub minimize: bool,
 }
 
 /// The size of the window whose body is `body` (both in layout units): the frame's insets round
@@ -407,6 +413,74 @@ pub struct WindowOut {
 pub fn window_size_for(p: &Painter<'_>, body: (f32, f32)) -> (f32, f32) {
     let inset = window_body_inset(p);
     (body.0 + inset[0] + inset[2], body.1 + inset[1] + inset[3])
+}
+
+/// The height of a window rolled up to its title bar, in layout units ([`WindowState::minimized`]):
+/// the skin's own frame's top edge alone where that edge holds the whole title bar, else the bar
+/// with the frame's bottom edge right under it; for a plain window, its title bar.
+#[must_use]
+pub fn window_rolled_height(p: &Painter<'_>) -> f32 {
+    rolled_frame(p).0
+}
+
+/// A window rolled up to its title bar ([`window_rolled_height`]): its height in layout units, and
+/// whether it is the skin's own frame's top edge alone.
+fn rolled_frame(p: &Painter<'_>) -> (f32, bool) {
+    let f = frame_scale(p);
+    let foot = p
+        .art
+        .piece_value("window.band")
+        .filter(|v| v.len() == 2 && p.art.has_piece("window.tl"))
+        .map(|v| v[1] * f);
+    let edge = |name: &str| p.piece(name).map_or(0.0, |s| s.h * f);
+    match foot {
+        Some(foot) if edge("window.tl") >= foot => (edge("window.tl"), true),
+        Some(foot) => (foot + edge("window.bl"), false),
+        None => (p.art.palette().header, false),
+    }
+}
+
+/// The own frame's top edge alone over `r`: its corners at their own size and its edge repeated
+/// between them, a window rolled up to the title bar the edge holds. Whether the pieces were there.
+fn own_title_bar(p: &mut Painter<'_>, r: Rect) -> bool {
+    let scale = p.scale;
+    p.scale *= frame_scale(p);
+    let drawn = own_title_bar_at(p, r);
+    p.scale = scale;
+    drawn
+}
+
+fn own_title_bar_at(p: &mut Painter<'_>, r: Rect) -> bool {
+    let (Some(tl), Some(top), Some(tr)) = (
+        p.piece("window.tl"),
+        p.piece("window.top"),
+        p.piece("window.tr"),
+    ) else {
+        return false;
+    };
+    let k = p.scale;
+    // As the whole frame's top: the left corner takes up to half the width, the right what it
+    // leaves, each keeping the part of it at the frame's own corner.
+    let lw = (tl.w * k).min((r.w / 2.0).floor());
+    let rw = (tr.w * k).min(r.w - lw);
+    let tall = |s: &Sprite| (s.h * k).min(r.h);
+    p.tiled(
+        &top,
+        Rect::new(r.x + lw, r.y, r.w - lw - rw, tall(&top)),
+        k,
+        WHITE,
+    );
+    p.sprite(
+        &tl.sub(0.0, 0.0, lw / k, tall(&tl) / k),
+        Rect::new(r.x, r.y, lw, tall(&tl)),
+        WHITE,
+    );
+    p.sprite(
+        &tr.sub(tr.w - rw / k, 0.0, rw / k, tall(&tr) / k),
+        Rect::new(r.right() - rw, r.y, rw, tall(&tr)),
+        WHITE,
+    );
+    true
 }
 
 /// How far a window's body keeps from its edges (left, top, right, bottom), in layout units: the
@@ -429,8 +503,9 @@ pub fn window_body_inset(p: &Painter<'_>) -> [f32; 4] {
     }
 }
 
-/// Draw a window's frame: the background, the title in the heading font, the hairline and the
-/// close button; drag it by its title bar. `size` is in layout units.
+/// Draw a window's frame: the background, the title in the heading font, the hairline, the close
+/// button and, where the state asks for one, the minimize pip beside it; drag it by its title bar.
+/// `size` is in layout units.
 pub fn window(
     p: &mut Painter<'_>,
     ctx: &mut Ctx<'_>,
@@ -554,7 +629,14 @@ pub fn window(
         rect.w * grow,
         rect.h * grow,
     );
-    let own = own && own_panel(p, shown, 1.0, true);
+    // Rolled up, a frame whose top edge holds the whole title bar is that edge alone.
+    let bar_alone = state.minimize && state.minimized && rolled_frame(p).1;
+    let own = own
+        && if bar_alone {
+            own_title_bar(p, shown)
+        } else {
+            own_panel(p, shown, 1.0, true)
+        };
     if !own {
         panel(p, shown, 1.0);
     }
@@ -562,6 +644,12 @@ pub fn window(
         .art
         .piece_value("window.title")
         .filter(|v| v.len() == 2 && own && p.art.has_piece("window.title.mid"));
+    // The title's style: the skin's own, but on the own title bar with no plate.
+    let heading = if title_plate.is_none() && own && band.is_some() {
+        title_style(ctx.colours)
+    } else {
+        TextStyle::new(Family::Heading, pal.title_points, pal.title).edge(pal.edge)
+    };
     if let (Some(v), Some((b0, b1))) = (&title_plate, band) {
         // A title plate along the band, from the frame's left edge to the close box, the title
         // centred on it in the skin's own title style.
@@ -572,14 +660,12 @@ pub fn window(
             b1 - b0,
         );
         p.halves("window.title", plate, WHITE);
-        let heading = TextStyle::new(Family::Heading, pal.title_points, pal.title).edge(pal.edge);
         let room = plate.w - 8.0 * k;
         let shown_title = p.fit(&heading, title, room);
         p.text_in(&heading, plate, Align::Centre, &shown_title);
     } else if let (true, Some((b0, b1))) = (own, band) {
         // The own title bar carries its ornament at its ends: the title is centred on the bar's
         // band, between them.
-        let heading = title_style(ctx.colours);
         p.text_in(
             &heading,
             Rect::new(x, y + b0, w, b1 - b0),
@@ -599,7 +685,6 @@ pub fn window(
                 pal.title_strip,
             );
         }
-        let heading = TextStyle::new(Family::Heading, pal.title_points, pal.title).edge(pal.edge);
         if pal.title_centred {
             p.text_in(
                 &heading,
@@ -652,6 +737,15 @@ pub fn window(
             closed = true;
         }
     }
+    let minimize_at = minimize_rect(close, button, k);
+    let mut minimize = false;
+    if state.minimize {
+        let over = ctx.over_quiet(&minimize_at);
+        let color = if over { pal.pip_lit } else { pal.pip };
+        let size = heading.points * p.scale;
+        minimize_pip(p, minimize_at, size, color, state.minimized);
+        minimize = over && ctx.input.clicked(&minimize_at);
+    }
     // The pad's cancel closes the window it has the focus in, as its close button does.
     if !state.no_close
         && ctx
@@ -668,8 +762,9 @@ pub fn window(
     // bar, but for the close button, shows the pointer of something moved by dragging it.
     let (mx, my) = ctx.input.mouse;
     if ctx.input.hover(&rect) {
-        ctx.input.pointer_over = (header.contains(mx, my) && !close.contains(mx, my))
-            .then_some(crate::input::PointerOver::Move);
+        let on_button = close.contains(mx, my) || (state.minimize && minimize_at.contains(mx, my));
+        ctx.input.pointer_over =
+            (header.contains(mx, my) && !on_button).then_some(crate::input::PointerOver::Move);
     }
     if state.grab.is_some() {
         ctx.input.pointer_over = Some(crate::input::PointerOver::Move);
@@ -698,10 +793,69 @@ pub fn window(
             x + inset[0] * k,
             y + inset[1] * k,
             w - (inset[0] + inset[2]) * k,
-            h - (inset[1] + inset[3]) * k,
+            (h - (inset[1] + inset[3]) * k).max(0.0),
         ),
         rect,
         closed,
+        minimize,
+    }
+}
+
+/// Where a window's minimize pip takes a press: left of its close button (`close`, where the close
+/// button takes a press; `button`, the button drawn there), as big as the close button and a
+/// little apart from it.
+fn minimize_rect(close: Rect, button: Rect, k: f32) -> Rect {
+    Rect::new(close.x - button.w - 2.0 * k, button.y, button.w, button.h)
+}
+
+/// Draw a window's minimize pip in the middle of `r`, bare on the title bar beside a title `size`
+/// pixels high: a solid triangle in `color` with no edge, as the mark on a close box has none,
+/// pointing down while the window is whole and right while it is `rolled_up`, as a list's
+/// disclosure triangle does, and shaped as a font draws `▼` and `▶` ([`pip_size`]).
+fn minimize_pip(p: &mut Painter<'_>, r: Rect, size: f32, color: Argb, rolled_up: bool) {
+    let (long, short) = pip_size(size);
+    let (w, h) = if rolled_up {
+        (short, long)
+    } else {
+        (long, short)
+    };
+    let at = (
+        crate::draw::whole(r.x + (r.w - w) / 2.0),
+        crate::draw::whole(r.y + (r.h - h) / 2.0),
+    );
+    pip(p, at, (long, short), rolled_up, color);
+}
+
+/// How deep a font's `▼` and `▶` are for how long they are: their ink across the point against
+/// along the base (Segoe UI Symbol and Cambria draw both 0.89, a little deeper than equilateral).
+const PIP_DEPTH: f32 = 0.89;
+
+/// A pip's long side, along its base, and its short side, base to point, in whole pixels, beside a
+/// title `size` pixels high (its points at the painter's scale): the long side a little over half
+/// the title's size and odd, so the point falls on a whole pixel, never under five; the short side
+/// [`PIP_DEPTH`] of it.
+fn pip_size(size: f32) -> (f32, f32) {
+    let long = (((size * 0.55 - 1.0) / 2.0).round() * 2.0 + 1.0).max(5.0);
+    (long, (long * PIP_DEPTH).round())
+}
+
+/// A solid triangle `long` pixels along its base and `short` from its base to its point, with its
+/// top left at `at`, drawn a pixel line at a time: pointing down, its base along its top, or
+/// `right`, its base down its left side. Each line is as long as the triangle is wide where it
+/// starts, to the nearest odd pixel, so it stays centered on the point and the sides step evenly.
+fn pip(p: &mut Painter<'_>, at: (f32, f32), (long, short): (f32, f32), right: bool, color: Argb) {
+    let mut i = 0.0;
+    while i < short {
+        let wide = long * (1.0 - i / short);
+        let line = (((wide - 1.0) / 2.0).round() * 2.0 + 1.0).max(1.0);
+        let inset = (long - line) / 2.0;
+        let line = if right {
+            Rect::new(at.0 + i, at.1 + inset, 1.0, line)
+        } else {
+            Rect::new(at.0 + inset, at.1 + i, line, 1.0)
+        };
+        p.fill(line, color);
+        i += 1.0;
     }
 }
 
@@ -2536,5 +2690,244 @@ mod tests {
                 (Some(3), Rect::new(10.0, 20.0, 192.0, 192.0), at),
             ]
         );
+    }
+
+    /// A frame with no art of a window 300 by 200 at (100, 100) with a minimize pip, `rolled_up`
+    /// or not, the pointer at `mouse`: where its pip takes a press, and the flat quads it drew
+    /// there, with their colors.
+    fn pip_frame(rolled_up: bool, mouse: (f32, f32)) -> (Rect, Vec<(Rect, Argb)>) {
+        let art = Art::empty();
+        let colours = crate::colours::Colours::default();
+        let mut list = DrawList::default();
+        let mut p = Painter {
+            list: &mut list,
+            art: &art,
+            scale: 1.0,
+            screen: (800.0, 600.0),
+            fade: 1.0,
+        };
+        let mut input = InputFrame {
+            mouse,
+            ..InputFrame::default()
+        };
+        let mut ctx = Ctx {
+            time: 1.0,
+            dt: 1.0 / 60.0,
+            input: &mut input,
+            colours: &colours,
+            hot: false,
+        };
+        let mut state = WindowState {
+            open: true,
+            minimize: true,
+            minimized: rolled_up,
+            ..WindowState::default()
+        };
+        window(
+            &mut p,
+            &mut ctx,
+            &mut state,
+            "Plugin",
+            (300.0, 200.0),
+            (100.0, 100.0),
+        );
+        // The art-less frame's close box stands a title bar's height in from its right edge; the
+        // pip takes a press beside it, over as much and two units apart.
+        let side = TITLE_BAR - 4.0;
+        let slot = Rect::new(400.0 - (TITLE_BAR + 2.0) - 2.0 - side, 102.0, side, side);
+        // What is drawn there, the window's ground under it aside: a pixel round it for the edge.
+        let near = slot.inset(-1.0);
+        let drawn = list
+            .quads
+            .iter()
+            .filter(|q| {
+                q.tex.is_none()
+                    && q.dst.x >= near.x
+                    && q.dst.y >= near.y
+                    && q.dst.right() <= near.right()
+                    && q.dst.bottom() <= near.bottom()
+            })
+            .map(|q| (q.dst, q.colour))
+            .collect();
+        (slot, drawn)
+    }
+
+    /// Behaviour: none (this client's own window frame)
+    #[test]
+    fn a_windows_minimize_pip_is_a_bare_triangle_pointing_down_while_whole_and_right_rolled_up() {
+        let pal = crate::palette::Palette::default();
+        let away = (10.0, 10.0);
+        for rolled_up in [false, true] {
+            let (slot, drawn) = pip_frame(rolled_up, away);
+            // No face, rule, glow or edge: nothing is drawn across the place it takes a press
+            // but the triangle's own lines, each a pixel across, in the pip's color.
+            assert!(!drawn.is_empty(), "the pip is drawn");
+            assert!(
+                drawn
+                    .iter()
+                    .all(|(r, c)| r.w.min(r.h) == 1.0 && *c == pal.pip),
+                "a pixel line at a time, in the pip's color: {drawn:?}"
+            );
+            let pip: Vec<Rect> = drawn.iter().map(|(r, _)| *r).collect();
+            // Down: rows from its base along the top to its point. Right: columns from its base
+            // down the left side to its point.
+            let (along, across): (Vec<f32>, Vec<f32>) = pip
+                .iter()
+                .map(|r| if rolled_up { (r.h, r.y) } else { (r.w, r.x) })
+                .unzip();
+            let long = along[0];
+            #[allow(clippy::cast_precision_loss)]
+            let short = along.len() as f32;
+            assert!(short >= 3.0, "{pip:?}");
+            // Odd and centered on the point, each line as long as the one before or a pixel
+            // shorter at both ends, coming to a single pixel.
+            assert!(along.iter().all(|l| l % 2.0 == 1.0), "{along:?}");
+            assert!(
+                along.windows(2).all(|w| w[0] == w[1] || w[0] - w[1] == 2.0),
+                "{along:?}"
+            );
+            assert_eq!(along.last(), Some(&1.0), "it comes to a point");
+            for (l, at) in along.iter().zip(&across) {
+                assert_eq!(at - across[0], (long - l) / 2.0, "{pip:?}");
+            }
+            for pair in pip.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let step = if rolled_up { b.x - a.x } else { b.y - a.y };
+                assert_eq!(step, 1.0, "a line a pixel on from the last: {pip:?}");
+            }
+            // Shaped as a font draws the glyph, not a long narrow wedge: about as deep from base
+            // to point as it is long.
+            let depth = short / long;
+            assert!(
+                (0.8..=0.95).contains(&depth),
+                "{short} deep and {long} long"
+            );
+            // In the middle of where it takes a press, to the pixel.
+            let (x0, y0, w, h) = if rolled_up {
+                (pip[0].x, across[0], short, long)
+            } else {
+                (across[0], pip[0].y, long, short)
+            };
+            assert!((x0 + w / 2.0 - slot.x - slot.w / 2.0).abs() <= 0.5);
+            assert!((y0 + h / 2.0 - slot.y - slot.h / 2.0).abs() <= 0.5);
+            // Under the pointer it is lit, still bare: the same lines in the lit color.
+            let center = (slot.x + slot.w / 2.0, slot.y + slot.h / 2.0);
+            let (_, lit) = pip_frame(rolled_up, center);
+            assert_ne!(pal.pip_lit, pal.pip);
+            assert_eq!(
+                lit,
+                drawn
+                    .iter()
+                    .map(|(r, _)| (*r, pal.pip_lit))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// Art of a window's own frame, each piece a picture of its own, so it can be told apart once
+    /// drawn: corners and edges 4 pixels deep, but the top's `top` deep; its title band from 3 down
+    /// to `band_foot`.
+    fn frame_art(top: u32, band_foot: f32) -> Art {
+        let mut given = crate::art::GivenPieces::default();
+        for (name, w, h) in [
+            ("tl", 8, top),
+            ("top", 8, top),
+            ("tr", 8, top),
+            ("left", 4, 8),
+            ("right", 4, 8),
+            ("bl", 8, 4),
+            ("bottom", 8, 4),
+            ("br", 8, 4),
+        ] {
+            given.pieces.insert(
+                format!("window.{name}"),
+                std::sync::Arc::new(crate::art::Image::solid(w, h, [90, 60, 30, 255])),
+            );
+        }
+        given
+            .values
+            .insert("window.band".to_owned(), vec![3.0, band_foot]);
+        Art::plain(None, crate::palette::Palette::retail_plain()).with_pieces(given)
+    }
+
+    /// A window of `art` rolled up, 200 across at (100, 100): its height, and each picture drawn,
+    /// where in the art it is taken from and how far down the screen it reaches.
+    fn rolled_window(art: &Art) -> (f32, Vec<(Rect, f32)>) {
+        let colours = crate::colours::Colours::default();
+        let mut list = DrawList::default();
+        let mut p = Painter {
+            list: &mut list,
+            art,
+            scale: 1.0,
+            screen: (800.0, 600.0),
+            fade: 1.0,
+        };
+        let mut input = InputFrame::default();
+        let mut ctx = Ctx {
+            time: 1.0,
+            dt: 1.0 / 60.0,
+            input: &mut input,
+            colours: &colours,
+            hot: false,
+        };
+        let mut state = WindowState {
+            open: true,
+            minimize: true,
+            minimized: true,
+            ..WindowState::default()
+        };
+        let high = window_rolled_height(&p);
+        window(
+            &mut p,
+            &mut ctx,
+            &mut state,
+            "Plugin",
+            (200.0, high),
+            (100.0, 100.0),
+        );
+        let drawn = list
+            .quads
+            .iter()
+            .filter(|q| q.tex.is_some())
+            .map(|q| (q.src, q.dst.bottom()))
+            .collect();
+        (high, drawn)
+    }
+
+    /// Behaviour: none (this client's own window frame)
+    #[test]
+    fn a_rolled_up_window_is_its_title_bar_with_no_room_under_it() {
+        let taken_from = |art: &Art, name: &str, src: &Rect| {
+            art.piece(name, 1.0)
+                .is_some_and(|s| s.src.contains(src.x, src.y))
+        };
+        // A frame whose top edge is thin: its bottom edge right under the title band.
+        let art = frame_art(4, 30.0);
+        let (high, drawn) = rolled_window(&art);
+        assert_eq!(high, 34.0, "the band's foot and the bottom edge");
+        assert!(
+            drawn
+                .iter()
+                .any(|(src, foot)| taken_from(&art, "window.bottom", src) && *foot == 134.0),
+            "the bottom edge closes the window: {drawn:?}"
+        );
+        // A frame whose top edge holds the whole title bar: that edge alone, none of the rest.
+        let art = frame_art(30, 26.0);
+        let (high, drawn) = rolled_window(&art);
+        assert_eq!(high, 30.0, "the top edge's own depth");
+        assert!(!drawn.is_empty());
+        for (src, foot) in &drawn {
+            assert!(
+                ["window.tl", "window.top", "window.tr"]
+                    .iter()
+                    .any(|n| taken_from(&art, n, src)),
+                "only the top edge: {src:?}"
+            );
+            assert!(*foot <= 130.0, "nothing under it: {foot}");
+        }
+        // A plain window: its title bar.
+        let plain = Art::empty();
+        let (high, _) = rolled_window(&plain);
+        assert_eq!(high, plain.palette().header);
     }
 }

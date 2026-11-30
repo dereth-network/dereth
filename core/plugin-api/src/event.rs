@@ -114,6 +114,8 @@ pub const EVENTS: &[(&str, &str)] = &[
     ("ui.closed", "window"),
     ("ui.opened", "window"),
     ("ui.resized", "window, width, height"),
+    ("ui.minimized", "window"),
+    ("ui.restored", "window"),
     (
         "ui.canvas",
         "window, id, x, y (the pointer, in the canvas's own pixels), wheel (notches, up \

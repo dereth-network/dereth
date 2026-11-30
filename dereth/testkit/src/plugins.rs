@@ -2966,8 +2966,9 @@ impl PluginRun {
         self.sent.iter().map(intent_text).collect()
     }
 
-    /// Every window of every plugin, as the host keeps it: `window <plugin> <id> open=<bool>` and
-    /// then the tree.
+    /// Every window of every plugin, as the host keeps it: `window <plugin> <id> open=<bool>`, the
+    /// size the player gave it (`size=<w>x<h>`) and `minimized=true` when the player rolled it up,
+    /// and then the tree.
     #[must_use]
     pub fn ui_dump(&self) -> String {
         let mut out = String::new();
@@ -2975,6 +2976,9 @@ impl PluginRun {
             out.push_str(&format!("window {p} {w} open={}", win.open));
             if let Some((sw, sh)) = win.size {
                 out.push_str(&format!(" size={sw}x{sh}"));
+            }
+            if win.minimized {
+                out.push_str(" minimized=true");
             }
             out.push('\n');
             out.push_str(&win.tree.dump());
@@ -3033,6 +3037,24 @@ impl PluginRun {
             dereth_plugin_host::UiInput::Resize { width, height },
         ) {
             panic!("the resize went nowhere: {e}");
+        }
+        self.frame();
+    }
+
+    /// The player presses the minimize button of `plugin`'s `window`: it rolls up to its title
+    /// bar, or, rolled up, is shown whole again; and a frame runs.
+    pub fn minimize(&mut self, plugin: &str, window: &str) {
+        let rolled_up = self
+            .host
+            .window(plugin, window)
+            .is_some_and(|w| w.minimized);
+        let input = if rolled_up {
+            dereth_plugin_host::UiInput::Restore
+        } else {
+            dereth_plugin_host::UiInput::Minimize
+        };
+        if let Err(e) = self.host.ui_input(plugin, window, input) {
+            panic!("the minimize went nowhere: {e}");
         }
         self.frame();
     }

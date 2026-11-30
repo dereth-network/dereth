@@ -257,6 +257,11 @@ pub enum UiInput {
         column: Option<i64>,
     },
     Close,
+    /// The window's minimize button pressed: a window declared `minimize = true` rolls up to its
+    /// title bar.
+    Minimize,
+    /// The minimize button of a window rolled up pressed again: it is shown whole.
+    Restore,
     /// A resizable window given a new size, in character cells and lines.
     Resize {
         width: i64,
@@ -1191,6 +1196,7 @@ impl PluginHost {
             revision,
             size: None,
             by_player: true,
+            minimized: false,
         });
     }
 
@@ -1500,6 +1506,32 @@ impl PluginHost {
                 win.open = false;
                 win.revision += 1;
                 Event::new("ui.closed", base)
+            }
+            asked @ (UiInput::Minimize | UiInput::Restore) => {
+                if win.tree.props.get("minimize").and_then(Value::as_bool) != Some(true) {
+                    return Err(format!("window {window:?} has no minimize button"));
+                }
+                let minimized = matches!(asked, UiInput::Minimize);
+                if win.minimized == minimized {
+                    return Ok(());
+                }
+                win.minimized = minimized;
+                win.revision += 1;
+                let key = format!("minimized/{plugin}/{window}");
+                if minimized {
+                    self.shared.layout.insert(key, Value::Bool(true));
+                } else {
+                    self.shared.layout.remove(&key);
+                }
+                self.shared.layout_dirty = true;
+                Event::new(
+                    if minimized {
+                        "ui.minimized"
+                    } else {
+                        "ui.restored"
+                    },
+                    base,
+                )
             }
             UiInput::Resize { width, height } => {
                 if win.tree.props.get("resizable").and_then(Value::as_bool) != Some(true) {
@@ -2570,6 +2602,7 @@ impl PluginHost {
             revision,
             size: None,
             by_player: false,
+            minimized: false,
         });
     }
 

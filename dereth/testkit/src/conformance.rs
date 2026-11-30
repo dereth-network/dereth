@@ -140,6 +140,8 @@ pub enum Action {
     Bar(String),
     /// The player resizes a window to cells and lines.
     Resize(String, i64, i64),
+    /// The player presses a window's minimize button: it rolls up, or, rolled up, is shown whole.
+    Minimize(String),
     /// The player turns the wheel over a canvas, or drags across it: `window.node`, and the
     /// pointer, the wheel and the drag in its own pixels.
     Canvas(String, [f64; 5]),
@@ -452,6 +454,8 @@ pub fn read_case(dir: &Path) -> Case {
                     at.to_owned(),
                     [n("x"), n("y"), n("wheel"), n("dx"), n("dy")],
                 )
+            } else if let Some(w) = s.get("minimize").as_str() {
+                Action::Minimize(w.to_owned())
             } else if let Some(w) = s.get("resize").as_str() {
                 Action::Resize(
                     w.to_owned(),
@@ -891,6 +895,7 @@ pub fn run(case: &Case) -> Outcome {
             Action::Unload(id) => run.unload(id),
             Action::Bar(id) => run.bar_click(id),
             Action::Resize(w, width, height) => run.resize(&id, w, *width, *height),
+            Action::Minimize(w) => run.minimize(&id, w),
             Action::Canvas(at, v) => run.canvas(&id, at, *v),
             Action::MoveObject(object, ns, ew) => run.move_object(*object, *ns, *ew),
             Action::Hotkey(node) => run.press_hotkey(&id, node),

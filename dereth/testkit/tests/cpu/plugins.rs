@@ -101,6 +101,7 @@ dereth_testkit::scenarios! {
     scenario_the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises => the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises ["plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises"],
     scenario_the_plugin_bar_shows_each_plugin_and_toggles_its_main_window => the_plugin_bar_shows_each_plugin_and_toggles_its_main_window ["plugins.ui.the-plugin-bar-shows-each-plugin-and-toggles-its-main-window"],
     scenario_a_resizable_window_takes_the_players_size_within_its_bounds => a_resizable_window_takes_the_players_size_within_its_bounds ["plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds"],
+    scenario_a_window_with_a_minimize_button_rolls_up_and_back => a_window_with_a_minimize_button_rolls_up_and_back ["plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back"],
     scenario_a_node_stretches_across_its_container_unless_it_keeps_its_own_size => a_node_stretches_across_its_container_unless_it_keeps_its_own_size ["plugins.ui.a-node-stretches-across-its-container-unless-it-keeps-its-own-size"],
     scenario_a_nodes_own_width_bounds_win_over_its_least_width => a_nodes_own_width_bounds_win_over_its_least_width ["plugins.ui.a-nodes-own-width-bounds-win-over-its-least-width"],
     scenario_a_button_or_toggle_shows_a_game_icon_and_a_toggle_its_state => a_button_or_toggle_shows_a_game_icon_and_a_toggle_its_state ["plugins.ui.a-button-or-toggle-shows-a-game-icon-and-a-toggle-its-state"],
@@ -722,6 +723,11 @@ fn the_plugin_bar_shows_each_plugin_and_toggles_its_main_window() {
 fn a_resizable_window_takes_the_players_size_within_its_bounds() {
     assert_case("ui", "resize");
     note_asserted("plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds");
+}
+
+fn a_window_with_a_minimize_button_rolls_up_and_back() {
+    assert_case("ui", "minimize");
+    note_asserted("plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back");
 }
 
 fn a_node_stretches_across_its_container_unless_it_keeps_its_own_size() {

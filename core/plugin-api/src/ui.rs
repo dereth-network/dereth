@@ -245,6 +245,7 @@ impl NodeKind {
                 W,
                 ("height", PropType::Int),
                 ("resizable", PropType::Bool),
+                ("minimize", PropType::Bool),
                 ("min_width", PropType::Int),
                 ("min_height", PropType::Int),
                 ("max_width", PropType::Int),
@@ -365,7 +366,7 @@ impl NodeKind {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Window => "A window: the root of a declared tree, with a frame, a title and a close box.",
+            Self::Window => "A window: the root of a declared tree, with a frame, a title, a close box and, declared `minimize`, a minimize button.",
             Self::Hud => "A small always-on-screen window with no frame, title or close box, placed by an anchor.",
             Self::Row => "Its children side by side.",
             Self::Column => "Its children one above the other.",

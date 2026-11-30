@@ -65,7 +65,8 @@ pub struct Shared {
     /// opens now is the player's.
     pub answering: bool,
     /// The interface's remembered places and sizes for the character in the world (the plugin
-    /// bar's place, each window's size and place), by key; `layout_dirty` when it is to be saved.
+    /// bar's place, each window's size and place, and whether it is rolled up), by key;
+    /// `layout_dirty` when it is to be saved.
     pub layout: BTreeMap<String, Value>,
     pub layout_dirty: bool,
     /// Local lines to print, in order.
@@ -2172,6 +2173,19 @@ impl HostCalls for Call<'_, '_> {
                 });
                 let size = size
                     .filter(|_| tree.props.get("resizable").and_then(Value::as_bool) == Some(true));
+                // Rolled up by the player it stays so, this session or a remembered one, while
+                // the window offers its minimize button.
+                let minimized = self.slot.windows.get(&id).map_or_else(
+                    || {
+                        self.shared
+                            .layout
+                            .get(&format!("minimized/{}/{id}", self.slot.manifest.id))
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                    },
+                    |w| w.minimized,
+                ) && tree.props.get("minimize").and_then(Value::as_bool)
+                    == Some(true);
                 // A window opens only when the player asks. Declared again, it stays open or
                 // closed as it was (open while answering the player); declared anew, it is closed
                 // unless the plugin is answering the player, or the player had it open when the
@@ -2193,6 +2207,7 @@ impl HostCalls for Call<'_, '_> {
                         revision,
                         size,
                         by_player,
+                        minimized,
                     },
                 );
                 Ok(Value::Nil)

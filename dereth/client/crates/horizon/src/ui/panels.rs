@@ -587,13 +587,15 @@ impl Windows {
             .collect()
     }
 
-    /// The plugins' own window `n`'s nodes, in its body; a close of its frame is the plugin's to
-    /// carry out.
+    /// The plugins' own window `n`'s nodes, in its body, unless it is rolled up to its title bar; a
+    /// close of its frame is the plugin's to carry out.
     fn plugin_window(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, n: u32, body: Rect) {
         let Some(view) = self.plugins.view(n).cloned() else {
             return;
         };
-        self.plugins.ui.body(p, &mut ctx.kit, &view, body);
+        if !dereth_plugin_ui::window::rolled_up(&view) {
+            self.plugins.ui.body(p, &mut ctx.kit, &view, body);
+        }
     }
 
     /// A press on a window brings it to the top, before anything sees the press, so the press
@@ -875,10 +877,13 @@ impl Windows {
                 s.pos = pinned;
                 s.grab = None;
             }
-            // A plugin's window takes the size the player gives it by its edges and corners.
+            // A plugin's window takes the size the player gives it by its edges and corners, and
+            // has a minimize button where it asks for one.
             let size = match id {
                 WindowId::Plugin(n) => match self.plugins.view(n).cloned() {
                     Some(view) => {
+                        s.minimize = dereth_plugin_ui::window::minimizable(&view);
+                        s.minimized = view.minimized;
                         let at = (pos.0 * k, pos.1 * k);
                         let size = self.plugins.ui.resize(p, &mut ctx.kit, &view, &mut s, at);
                         self.plugin_sizes.insert(n, size);
@@ -902,6 +907,17 @@ impl Windows {
                     }
                 }
                 _ => ctx.input.nav.rename(id.title()),
+            }
+            // A plugin's window is rolled up and shown whole by its host, which tells its plugin.
+            if let (WindowId::Plugin(n), true) = (id, win.minimize) {
+                if let Some(v) = self.plugins.view(n) {
+                    let input = dereth_plugin_ui::Input::Minimize {
+                        plugin: v.plugin.clone(),
+                        window: v.window.clone(),
+                        minimized: !v.minimized,
+                    };
+                    self.plugins.push_input(input);
+                }
             }
             // A plugin's window is closed by its plugin: the player's close is the plugin's to
             // hear, and the window stays until the plugin closes it.

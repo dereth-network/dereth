@@ -113,6 +113,9 @@ pub struct WindowView {
     /// gestures): it may take the pad's focus as it opens. One a plugin opened of its own accord
     /// never does.
     pub by_player: bool,
+    /// The player rolled it up to its title bar with its minimize button ([`window::minimizable`]):
+    /// only its frame's title bar is drawn.
+    pub minimized: bool,
 }
 
 /// One plugin on the bar.
@@ -168,6 +171,13 @@ pub enum Input {
         plugin: String,
         window: String,
     },
+    /// A window's minimize button pressed: `minimized`, whether the window is now to be rolled up
+    /// to its title bar, or else shown whole again.
+    Minimize {
+        plugin: String,
+        window: String,
+        minimized: bool,
+    },
     /// A number stepped or a choice moved on, to `value`.
     Set {
         plugin: String,
@@ -218,6 +228,7 @@ impl Input {
             | Self::Toggle { plugin, window, .. }
             | Self::Select { plugin, window, .. }
             | Self::Close { plugin, window }
+            | Self::Minimize { plugin, window, .. }
             | Self::Set { plugin, window, .. }
             | Self::Resize { plugin, window, .. }
             | Self::Canvas { plugin, window, .. } => Some((plugin, window)),

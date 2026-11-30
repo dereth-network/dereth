@@ -36,6 +36,9 @@ pub struct Palette {
     /// none, only the pad's cancel or the window's own buttons close it), and its side.
     pub close_box: bool,
     pub close_side: f32,
+    /// A window's minimize pip beside its close box, and the pip under the pointer.
+    pub pip: Argb,
+    pub pip_lit: Argb,
 
     /// A plain button's face, its rule (none when clear) and the glow over it under the pointer.
     pub button: Argb,
@@ -114,6 +117,10 @@ impl Default for Palette {
             title_centred: true,
             close_box: false,
             close_side: 24.0,
+            // The gold of the cross on the own art's close box, at rest and under the pointer
+            // (the middle of its strokes' colors in each of the box's pictures).
+            pip: 0xFFB2_8244,
+            pip_lit: 0xFFE0_A246,
             button: 0xFF30_3030,
             button_border: 0,
             button_glow: 0x20FF_C060,
@@ -153,6 +160,38 @@ impl Default for Palette {
     }
 }
 
+/// Half way from `a` to `b`, channel by channel.
+const fn halfway(a: Argb, b: Argb) -> Argb {
+    let mut out = 0;
+    let mut shift = 0;
+    while shift < 32 {
+        out |= ((((a >> shift) & 0xFF) + ((b >> shift) & 0xFF)) / 2) << shift;
+        shift += 8;
+    }
+    out
+}
+
+/// `c` made as bright as it goes and keeping its hue: its brightest channel full, the others in
+/// the same proportion to it; its alpha as it was.
+const fn brightest(c: Argb) -> Argb {
+    let (r, g, b) = ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+    let top = if r > g {
+        if r > b {
+            r
+        } else {
+            b
+        }
+    } else if g > b {
+        g
+    } else {
+        b
+    };
+    if top == 0 {
+        return c;
+    }
+    (c & 0xFF00_0000) | (r * 255 / top) << 16 | (g * 255 / top) << 8 | (b * 255 / top)
+}
+
 impl Palette {
     /// The game's own windows' colours, for a skin with no pieces drawn in the game's font: a
     /// near-black ground in a fine gold rule, a dark title strip, parchment text with no edge,
@@ -184,6 +223,10 @@ impl Palette {
             title_centred: false,
             close_box: true,
             close_side: 16.0,
+            // A little more gold than the text, half way to the gold; under the pointer the same
+            // at its brightest.
+            pip: halfway(TEXT, GOLD),
+            pip_lit: brightest(halfway(TEXT, GOLD)),
             button: BUTTON,
             button_border: BORDER,
             button_glow: 0x30D8_B860,
@@ -220,5 +263,43 @@ impl Palette {
             scroll_track: 0xFF20_1A12,
             scroll_thumb: BORDER,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Red less blue: how gold a color is.
+    fn gold(c: Argb) -> i64 {
+        i64::from((c >> 16) & 0xFF) - i64::from(c & 0xFF)
+    }
+
+    /// How bright a color looks: its channels weighed as the eye weighs them, out of 255.
+    fn bright(c: Argb) -> f32 {
+        let [r, g, b] = [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Behaviour: none (this client's own window frame)
+    #[test]
+    fn a_pip_is_gold_and_brighter_under_the_pointer() {
+        // The game's plain windows: a little more gold than the title, half way to the gold, and
+        // under the pointer the same at its brightest.
+        let retail = Palette::retail_plain();
+        assert_eq!(retail.pip, 0xFFE0_C884);
+        assert!(gold(retail.title) < gold(retail.pip) && gold(retail.pip) < gold(retail.label_lit));
+        assert_eq!(retail.pip_lit, 0xFFFF_E396);
+        // The own look: the gold of its close box's cross, brighter under the pointer.
+        let own = Palette::default();
+        assert!(gold(own.pip) > 0x40, "{:08X}", own.pip);
+        for p in [retail, own] {
+            assert!(bright(p.pip_lit) > bright(p.pip) + 20.0, "{p:?}");
+            assert_eq!(p.pip >> 24, 0xFF);
+            assert_eq!(p.pip_lit >> 24, 0xFF);
+        }
+        assert_eq!(halfway(0xFF00_FF20, 0xFFFF_0060), 0xFF7F_7F40);
+        assert_eq!(brightest(0x8040_2010), 0x80FF_7F3F);
+        assert_eq!(brightest(0xFF00_0000), 0xFF00_0000);
     }
 }

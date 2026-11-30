@@ -1,0 +1,18 @@
+says = "A window declared with a minimize button rolls up to its title bar at the player's press and is shown whole again at the next, stays rolled up when the plugin declares it again, and the plugin hears ui.minimized and ui.restored."
+[[step]]
+after = 1
+minimize = "main"
+[[step]]
+after = 2
+minimize = "main"
+[[step]]
+after = 3
+minimize = "main"
+[expect]
+status = "running"
+console = ["minimized\tmain", "restored\tmain", "minimized\tmain"]
+ui = """
+window conformance.minimize main open=true minimized=true
+window #main minimize=true title="Minimize"
+  label text="hello"
+"""

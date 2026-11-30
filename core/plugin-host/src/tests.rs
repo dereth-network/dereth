@@ -692,6 +692,57 @@ fn a_window_click_is_delivered_at_the_next_frame_and_a_toggle_keeps_its_new_valu
     assert_eq!(h.console("test.ui"), ["auto is\ttrue"]);
 }
 
+/// A window declared `minimize = true` rolls up at its minimize button and is shown whole again at
+/// the next press; its plugin hears `ui.minimized` and `ui.restored` at the next frame, the state
+/// survives the plugin declaring the window again, and the host remembers it for the character. A
+/// window that offers no button refuses the press.
+#[test]
+fn a_window_with_a_minimize_button_rolls_up_and_back_and_its_plugin_hears_each() {
+    let mut h = Harness::new(vec![package(
+        "test.ui",
+        r#"
+        local function declare()
+            ui.window{ id = "main", title = "Test", minimize = true, ui.label{ text = "hi" } }
+        end
+        declare()
+        ui.window{ id = "plain", title = "Plain", ui.label{ text = "hi" } }
+        on("ui.minimized", function(e) print("minimized", e.window); declare() end)
+        on("ui.restored", function(e) print("restored", e.window) end)
+        "#,
+        "",
+    )]);
+    h.frame();
+    let minimized = |h: &Harness| h.host.window("test.ui", "main").map(|w| w.minimized);
+    let remembered = |h: &Harness| h.host.layout("minimized/test.ui/main").cloned();
+    assert_eq!(minimized(&h), Some(false));
+    h.host
+        .ui_input("test.ui", "main", UiInput::Minimize)
+        .expect("minimize");
+    assert_eq!(minimized(&h), Some(true), "rolled up at once");
+    assert_eq!(remembered(&h), Some(Value::Bool(true)));
+    // Pressed again while rolled up, it asks for nothing new.
+    h.host
+        .ui_input("test.ui", "main", UiInput::Minimize)
+        .expect("minimize again");
+    assert!(h.console("test.ui").is_empty(), "not before the next frame");
+    h.frame();
+    assert_eq!(h.console("test.ui"), ["minimized\tmain"]);
+    assert_eq!(minimized(&h), Some(true), "declared again, still rolled up");
+    h.host
+        .ui_input("test.ui", "main", UiInput::Restore)
+        .expect("restore");
+    h.frame();
+    assert_eq!(h.console("test.ui"), ["minimized\tmain", "restored\tmain"]);
+    assert_eq!(minimized(&h), Some(false));
+    assert_eq!(remembered(&h), None);
+    assert!(
+        h.host
+            .ui_input("test.ui", "plain", UiInput::Minimize)
+            .is_err(),
+        "a window with no minimize button"
+    );
+}
+
 /// The wheel over a canvas that takes the pointer, and a drag across it, reach its plugin at the
 /// next frame as `ui.canvas`, in the canvas's own pixels; a canvas that does not take the pointer
 /// is told nothing.

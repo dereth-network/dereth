@@ -261,6 +261,19 @@ pub(super) fn deliver(host: &mut PluginHost, input: dereth_plugin_ui::Input) {
             },
         ),
         Input::Close { plugin, window } => (plugin, window, UiInput::Close),
+        Input::Minimize {
+            plugin,
+            window,
+            minimized,
+        } => (
+            plugin,
+            window,
+            if minimized {
+                UiInput::Minimize
+            } else {
+                UiInput::Restore
+            },
+        ),
         Input::Canvas {
             plugin,
             window,
@@ -433,7 +446,7 @@ impl ViewCache {
                 let key = (plugin.clone(), window.clone());
                 let was_made = was.get(&key).copied();
                 // A new tree waits while the last was made too lately; a window opened, closed,
-                // or sized is shown at once.
+                // sized, rolled up or shown whole again is shown at once.
                 let old = kept
                     .iter()
                     .position(|v| v.plugin == plugin && v.window == window)
@@ -442,6 +455,7 @@ impl ViewCache {
                         v.open == w.open
                             && v.size == w.size
                             && v.by_player == w.by_player
+                            && v.minimized == w.minimized
                             && (v.revision == w.revision
                                 || was_made.is_some_and(|t| now - t < 1.0 / SHOWN_A_SECOND))
                     });
@@ -475,6 +489,7 @@ impl ViewCache {
                     revision: w.revision,
                     size: w.size,
                     by_player: w.by_player,
+                    minimized: w.minimized,
                     plugin,
                     window,
                 })

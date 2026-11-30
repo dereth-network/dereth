@@ -559,6 +559,8 @@ pub fn classic_palette() -> Palette {
     p.label_disabled = CLASSIC_GREY;
     p.tooltip_text = CLASSIC_INK;
     p.title = CLASSIC_INK;
+    // As its title, and as silver as the mark on its close box.
+    p.pip = CLASSIC_INK;
     p.tab_on = CLASSIC_INK;
     p.tab_off = 0xFF96_9696;
     p.field = 0xFF00_0000;

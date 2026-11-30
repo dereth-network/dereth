@@ -67,6 +67,20 @@ pub enum HudMode {
     Placed { unlocked: bool },
 }
 
+/// Whether window `view` offers a minimize button beside its close button: a window declared
+/// `minimize = true`.
+#[must_use]
+pub fn minimizable(view: &WindowView) -> bool {
+    view.tree.kind == NodeKind::Window
+        && view.tree.props.get("minimize").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether window `view` is drawn rolled up to its title bar: its frame alone, with no body.
+#[must_use]
+pub fn rolled_up(view: &WindowView) -> bool {
+    view.minimized && minimizable(view)
+}
+
 /// How window `view` takes the player's size.
 #[must_use]
 pub fn sizing(view: &WindowView) -> Sizing {
@@ -677,8 +691,20 @@ impl PluginUi {
     }
 
     /// The size of window `view`, frame and all, in layout units: its body ([`Self::body_size`]),
-    /// or for a window declared neither way the size the player gave it, within its bounds.
+    /// or for a window declared neither way the size the player gave it, within its bounds. A
+    /// window rolled up keeps its width and is as high as its frame's title bar
+    /// ([`kit::window_rolled_height`]).
     pub fn outer_size(&mut self, p: &Painter<'_>, ctx: &Ctx<'_>, view: &WindowView) -> (f32, f32) {
+        let size = self.whole_size(p, ctx, view);
+        if rolled_up(view) {
+            (size.0, kit::window_rolled_height(p))
+        } else {
+            size
+        }
+    }
+
+    /// The size of window `view` shown whole, frame and all ([`Self::outer_size`]).
+    fn whole_size(&mut self, p: &Painter<'_>, ctx: &Ctx<'_>, view: &WindowView) -> (f32, f32) {
         let body = self.body_size(p, ctx, view);
         let sizing = sizing(view);
         let key = (view.plugin.clone(), view.window.clone());
@@ -707,8 +733,8 @@ impl PluginUi {
     /// of it, and while the player holds it the window takes the size the pointer gives it,
     /// within its bounds and the screen, the edges not held staying where they were; its nodes
     /// are laid out again at each size. Let go, a window its plugin declares resizable tells its
-    /// plugin the size in cells and lines. A window declared `resizable = false` is not resized.
-    /// The size to draw the window at, in layout units.
+    /// plugin the size in cells and lines. A window declared `resizable = false` is not resized,
+    /// nor is one rolled up. The size to draw the window at, in layout units.
     pub fn resize(
         &mut self,
         p: &Painter<'_>,
@@ -719,7 +745,7 @@ impl PluginUi {
     ) -> (f32, f32) {
         let size = self.outer_size(p, ctx, view);
         let sizing = sizing(view);
-        if sizing == Sizing::Fixed {
+        if sizing == Sizing::Fixed || rolled_up(view) {
             return size;
         }
         let k = p.scale;
@@ -835,6 +861,8 @@ impl PluginUi {
             }
         }
         let mut frame = win.frame;
+        frame.minimize = minimizable(view);
+        frame.minimized = view.minimized;
         let size = self.resize(p, ctx, view, &mut frame, (40.0, 60.0));
         let out = kit::window(
             p,
@@ -852,10 +880,20 @@ impl PluginUi {
             w.frame = frame;
             w.rect = out.rect;
         }
-        if sizing(view) != Sizing::Fixed {
-            grip(p, out.rect);
+        // Rolled up, its frame's title bar alone: no body and no grip.
+        if !rolled_up(view) {
+            if sizing(view) != Sizing::Fixed {
+                grip(p, out.rect);
+            }
+            self.body(p, ctx, view, out.body);
         }
-        self.body(p, ctx, view, out.body);
+        if out.minimize {
+            self.inputs.push(Input::Minimize {
+                plugin: view.plugin.clone(),
+                window: view.window.clone(),
+                minimized: !view.minimized,
+            });
+        }
         if out.closed {
             self.inputs.push(Input::Close {
                 plugin: view.plugin.clone(),
@@ -2074,15 +2112,18 @@ fn grip_rect(rect: Rect, k: f32) -> Rect {
 }
 
 /// The room a window's title needs across its body: the title in the heading's face, a cell
-/// either side of it and two more, and the close box (layout units).
+/// either side of it and two more, and the close box; and for a window with a minimize button, as
+/// much again either side for it, so a title centred on the bar stays clear of it (layout units).
 fn title_room(p: &Painter<'_>, metrics: &Metrics, tree: &UiNode) -> f32 {
     let k = p.scale.max(0.01);
-    let title = TextStyle::new(
-        Family::Heading,
-        p.art.palette().title_points,
-        p.art.palette().title,
-    );
-    p.measure(&title, tree.text("title")) / k + 4.0 * metrics.cell + p.art.palette().close_side
+    let pal = p.art.palette();
+    let title = TextStyle::new(Family::Heading, pal.title_points, pal.title);
+    let minimize = if tree.props.get("minimize").and_then(Value::as_bool) == Some(true) {
+        2.0 * (pal.close_side + 2.0)
+    } else {
+        0.0
+    };
+    p.measure(&title, tree.text("title")) / k + 4.0 * metrics.cell + pal.close_side + minimize
 }
 
 /// The least and the most body the player may give window `view`, in layout units: never

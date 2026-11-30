@@ -68,7 +68,7 @@ it was.
 
 | kind | properties | holds nodes |
 |---|---|---|
-| `window` | `title`, `width`, `height`, `resizable` (boolean), `min_width`, `min_height`, `max_width`, `max_height`, `gap`, `align`, `justify` | yes |
+| `window` | `title`, `width`, `height`, `resizable` (boolean), `minimize` (boolean), `min_width`, `min_height`, `max_width`, `max_height`, `gap`, `align`, `justify` | yes |
 | `hud` | `anchor`, `width`, `gap`, `align`, `justify` | yes |
 | `row`, `column` | `gap`, `align`, `justify` | yes |
 | `group` | `title`, `gap`, `align`, `justify` | yes |
@@ -335,6 +335,21 @@ The host remembers each window's size for the character, with where the window w
 the window there again. A window is kept on the screen as it opens and whenever the screen or the
 interface's scale changes, so at least its title bar can always be reached.
 
+## Minimizing a window
+
+A window declared `minimize = true` has a minimize button in its title bar, beside its close box: a
+bare solid triangle in the interface's own color for it, as gold as the mark on its close box or as
+its title, with no frame or edge, pointing down while the window is whole and right while it is
+rolled up, and lit under the pointer. A press on it rolls the window up to its title bar: the frame
+keeps its place and width, closes right under the bar, and its nodes are not shown. A press on it
+again shows the window whole, at the size it had. While rolled up a window cannot be sized.
+
+The plugin hears `ui.minimized` as the window rolls up and `ui.restored` as it is shown whole; a
+plugin with a compact form of its own can declare it then. Declared again, a window stays rolled up
+or whole as it was. The host remembers the state for the character, with the window's place and
+size, so the window opens rolled up again. A window that does not declare `minimize` has no such
+button.
+
 ## Opening a window
 
 A window opens only when the player asks. Every window and HUD starts closed: one a plugin declares
@@ -378,6 +393,8 @@ it last said.
 | `ui.closed` `{ window }` | the player closed the window, from its close box or the plugin bar |
 | `ui.opened` `{ window }` | the player opened the window from the plugin bar |
 | `ui.resized` `{ window, width, height }` | the player resized a resizable window (cells and lines) |
+| `ui.minimized` `{ window }` | the player rolled the window up to its title bar with its minimize button |
+| `ui.restored` `{ window }` | the player showed a rolled up window whole again with its minimize button |
 | `ui.canvas` `{ window, id, x, y, wheel, dx, dy }` | the wheel turned over a canvas that takes the pointer (`wheel` notches, up positive), or the pointer dragged across it (`dx`, `dy` this move); `x`, `y` where the pointer is; all in the canvas's own pixels |
 
 A click is a player gesture (see [permissions.md](permissions.md)).

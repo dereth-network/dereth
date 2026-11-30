@@ -77,6 +77,8 @@ say = "/xp reset"          # typed in the chat bar
                            # the server asks a question of that type (7 Yes/No, 6 an
                            # augmentation's use) with that context and text
 # hotkey = "go"            # the player presses the plugin's hotkey node "go"
+# minimize = "main"        # the player presses window "main"'s minimize button: it rolls up, or,
+                           # rolled up, is shown whole again
 # map_click = { ns = 42.3, ew = 33.8, button = "right", shift = true }
                            # the player presses the game's map there (left, no modifier, by default)
 # select = 0x80000051      # the object is selected, as a click on it in the world selects it
@@ -95,6 +97,8 @@ printed = ["..."]          # the local chat lines the plugins and the host print
 hidden = ["..."]           # the incoming lines hidden, in order
 sent = ["..."]             # the messages the plugins' actions sent, in order (below)
 ui = """..."""             # every window, as ui.md's text form, after `window <plugin> <id> open=<bool>`
+                           # (then `size=<w>x<h>` for a size the player gave it, `minimized=true`
+                           # for a window rolled up)
 ```
 
 A case prints what it observed with `print`, so its expectations are the plugin's own words.
