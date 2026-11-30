@@ -159,7 +159,7 @@ pub const LAND_FORMAT: u32 = 1;
 /// installs and recipe, look included, so a land's number ([`dereth_pack::land::land_number`])
 /// names its content exactly on every machine. The pinned conversion of the retail-data tier
 /// fails on a changed output whose revision did not rise.
-pub const LAND_REVISION: u32 = 1;
+pub const LAND_REVISION: u32 = 2;
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -3900,7 +3900,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// lets a land's number name it: pinned on Windows (x86_64), and the same pin must hold on
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
-        1,
+        2,
         "c3ba7e25cbc1e2e47f17c13a8e5f67b9f1343a8de0020d8f7d024677ce39587e",
     );
 
