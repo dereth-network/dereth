@@ -537,26 +537,52 @@ pub fn do_player_enter_world(
             .and_then(crate::world_objects::world_object::WorldObject::sanctuary)
             .unwrap_or_else(ultimate_fallback_position);
 
-        log::error!(
-            "WorldManager.DoPlayerEnterWorld: failed to spawn {}, relocating to {}",
-            crate::dispatch::name::name(w, player_guid).unwrap_or_default(),
-            fix_loc.to_loc_string()
-        );
-
-        if let Some(o) = w.objects.get_mut(player_guid) {
-            o.set_location(Some(Position::from_position(&fix_loc)));
-        }
-        crate::managers::landblock_manager::add_object(w, player_guid, true);
-
-        let mut action_chain = crate::entity::actions::action_chain::ActionChain::new();
-        action_chain.add_delay_seconds(w, 5.0);
-        action_chain.add_action(Actor::Object(player_guid), move |w: &mut World| {
-            // `if (session != null && session.Player != null) session.Player.Teleport(fixLoc);`
-            if let Some(player) = w.sessions.get(session).and_then(|s| s.player) {
-                crate::world_objects::player_location::teleport(w, player, &fix_loc, false);
+        // DIVERGE (V592): ACE adds the player once more at its lifestone and teleports it there
+        // 5 s later whether or not that placed it. A new character's lifestone is its start, so
+        // where no body can stand at the start the second try fails as well and leaves the player
+        // with no body; it goes on down the places a character is sent until one takes it.
+        let failed = w.objects.get(player_guid).and_then(|o| o.location());
+        let name = crate::dispatch::name::name(w, player_guid).unwrap_or_default();
+        let mut placed = None;
+        for (i, at) in relocations(w, player_guid, fix_loc, failed.as_ref())
+            .into_iter()
+            .enumerate()
+        {
+            if i == 0 {
+                log::error!(
+                    "WorldManager.DoPlayerEnterWorld: failed to spawn {name}, relocating to {}",
+                    at.to_loc_string()
+                );
+            } else {
+                log::error!(
+                    "WorldManager.DoPlayerEnterWorld: {name} could not be placed there either, relocating to {}",
+                    at.to_loc_string()
+                );
             }
-        });
-        action_chain.enqueue_chain(w);
+            if let Some(o) = w.objects.get_mut(player_guid) {
+                o.set_location(Some(Position::from_position(&at)));
+            }
+            if crate::managers::landblock_manager::add_object(w, player_guid, true) {
+                placed = Some(at);
+                break;
+            }
+        }
+
+        if let Some(fix_loc) = placed {
+            let mut action_chain = crate::entity::actions::action_chain::ActionChain::new();
+            action_chain.add_delay_seconds(w, 5.0);
+            action_chain.add_action(Actor::Object(player_guid), move |w: &mut World| {
+                // `if (session != null && session.Player != null) session.Player.Teleport(fixLoc);`
+                if let Some(player) = w.sessions.get(session).and_then(|s| s.player) {
+                    crate::world_objects::player_location::teleport(w, player, &fix_loc, false);
+                }
+            });
+            action_chain.enqueue_chain(w);
+        } else {
+            log::error!(
+                "WorldManager.DoPlayerEnterWorld: failed to spawn {name}, and no place takes its body: it is in the world without one"
+            );
+        }
     }
 
     // These warnings are set by DDD_InterrogationResponse
@@ -668,6 +694,53 @@ pub fn do_player_enter_world(
             .expect("ACE: session is null (NullReferenceException)");
         game_event_popup_string(data, text)
     }
+}
+
+/// Not ACE (V592): where `player`, whose body its saved place did not take, is sent, in order:
+/// ACE's choice (`fix_loc`: its lifestone, else ACE's fallback); the place it was made to start;
+/// in a world that starts characters at its own starting areas (V570), their spots, those of the
+/// area `failed` is a spot of first, then the others nearest `failed` first; and ACE's fallback.
+/// Each place once, and never `failed` itself.
+fn relocations(
+    w: &World,
+    player: ObjectGuid,
+    fix_loc: Position,
+    failed: Option<&Position>,
+) -> Vec<Position> {
+    // The same place: the same cell, within a millimeter.
+    let same = |a: &Position, b: &Position| a.cell() == b.cell() && a.squared_distance_to(b) < 1e-6;
+    let mut order = vec![fix_loc];
+    order.extend(w.objects.get(player).and_then(|o| o.instantiation()));
+    if matches!(
+        w.era.start_positions,
+        empyrean_common::era::StartPositions::FromWorld
+    ) {
+        let spots = crate::factories::player_factory::world_start_spots(w);
+        let area = failed.and_then(|f| {
+            spots
+                .iter()
+                .find(|(_, at)| same(at, f))
+                .map(|(area, _)| area.clone())
+        });
+        let (own, mut others): (Vec<_>, Vec<_>) = spots
+            .into_iter()
+            .partition(|(a, _)| area.as_ref() == Some(a));
+        if let Some(f) = failed {
+            others.sort_by(|(_, a), (_, b)| {
+                a.squared_distance_to(f)
+                    .total_cmp(&b.squared_distance_to(f))
+            });
+        }
+        order.extend(own.into_iter().chain(others).map(|(_, at)| at));
+    }
+    order.push(ultimate_fallback_position());
+    let mut out: Vec<Position> = Vec::new();
+    for at in order {
+        if !failed.is_some_and(|f| same(&at, f)) && !out.iter().any(|o| same(o, &at)) {
+            out.push(at);
+        }
+    }
+    out
 }
 
 /// `new Position(0xA9B40019, 84, 7.1f, 94, 0, 0, -0.0784591f, 0.996917f)`: DoPlayerEnterWorld's

@@ -33,9 +33,11 @@ pub fn check_monsters(w: &mut World, this: ObjectGuid) {
         return;
     }
 
-    let h = o
-        .phys
-        .expect("ACE: PhysicsObj is null (NullReferenceException)");
+    // DIVERGE (V592): a player with no body (one that no place took as it entered the world)
+    // wakes no monsters, where ACE's `PhysicsObj.ObjMaint` is a `NullReferenceException`.
+    let Some(h) = o.phys else {
+        return;
+    };
     let visible_objs =
         crate::physics::object_maint::get_visible_objects_values_of_type_creature(w, h);
 

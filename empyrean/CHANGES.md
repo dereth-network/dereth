@@ -22,6 +22,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - A change to a world pack's records, land edits or art now makes a new world release.
 - Fixed land downloads stopping partway when a player's game is busy.
 - Very large worlds now send their data manifest to Dereth in parts.
+- Fixed new characters getting stuck in portal space when their start spot was blocked.
 
 ## 0.4.0 (2026-11-30)
 - Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.

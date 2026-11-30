@@ -972,20 +972,7 @@ const ACE_START_AREAS: [&str; 5] = ["Holtburg", "Shoushi", "Yaraq", "Sanamar", "
 /// destination of one of its points' weenies, chosen evenly when it has several. `None` when the
 /// world has no starting area with one.
 fn world_start(w: &World, starter_area_name: &str) -> Option<Position> {
-    w.content.cache_all_points_of_interest();
-    // By name, so an area's spots are in a fixed order.
-    let starts: Vec<(String, Position)> = w
-        .content
-        .get_points_of_interest_cache()
-        .into_iter()
-        .filter_map(|(_, poi)| {
-            let poi = poi?;
-            let area = dereth_assets::tables::world_start_area(&poi.name)?.to_lowercase();
-            let weenie = w.content.get_cached_weenie(poi.weenie_class_id)?;
-            let at = weenie.get_position(PositionType::Destination)?;
-            Some((area, Position::from_position(&at)))
-        })
-        .collect();
+    let starts = world_start_spots(w);
     let wanted = starter_area_name.to_lowercase();
     let area = starts
         .iter()
@@ -999,6 +986,26 @@ fn world_start(w: &World, starter_area_name: &str) -> Option<Position> {
         .map(|(_, p)| p)
         .collect();
     Some(*spots[spot_of(spots.len())])
+}
+
+/// Not ACE (V570): every spot of the world's own starting areas, its points of interest
+/// `Start: <name>` and `Start: <name> #<n>` ([`dereth_assets::tables::world_start_area`]), each
+/// the destination of its point's weenie, with its area's name in lowercase. By the points' names,
+/// so an area's spots are in a fixed order. Empty for a world with no starting area of its own.
+#[must_use]
+pub fn world_start_spots(w: &World) -> Vec<(String, Position)> {
+    w.content.cache_all_points_of_interest();
+    w.content
+        .get_points_of_interest_cache()
+        .into_iter()
+        .filter_map(|(_, poi)| {
+            let poi = poi?;
+            let area = dereth_assets::tables::world_start_area(&poi.name)?.to_lowercase();
+            let weenie = w.content.get_cached_weenie(poi.weenie_class_id)?;
+            let at = weenie.get_position(PositionType::Destination)?;
+            Some((area, Position::from_position(&at)))
+        })
+        .collect()
 }
 
 /// Not ACE (V587): which of an area's `n` spots a new character starts at, chosen evenly as

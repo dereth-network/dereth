@@ -359,8 +359,21 @@ fn item(
 fn seeded_server(
     location: Option<empyrean_entity::models::PropertiesPosition>,
     sanctuary: Option<empyrean_entity::models::PropertiesPosition>,
+    possessions: Vec<empyrean_entity::Biota>,
+    total_logins: i32,
+) -> (TestServer, ClientId, SessionId) {
+    seeded_server_in(location, sanctuary, None, possessions, total_logins, |_| {})
+}
+
+/// As [`seeded_server`], the character also made to start at `instantiation`, and `adjust` run on
+/// the world once its content is in place (another content, another era).
+fn seeded_server_in(
+    location: Option<empyrean_entity::models::PropertiesPosition>,
+    sanctuary: Option<empyrean_entity::models::PropertiesPosition>,
+    instantiation: Option<empyrean_entity::models::PropertiesPosition>,
     mut possessions: Vec<empyrean_entity::Biota>,
     total_logins: i32,
+    adjust: impl FnOnce(&mut empyrean_world::World),
 ) -> (TestServer, ClientId, SessionId) {
     let setup = move |w: &mut empyrean_world::World| {
         let account_id = w
@@ -393,6 +406,9 @@ fn seeded_server(
         if let Some(s) = sanctuary {
             biota.set_property_position(empyrean_entity::enums::PositionType::Sanctuary, s);
         }
+        if let Some(i) = instantiation {
+            biota.set_property_position(empyrean_entity::enums::PositionType::Instantiation, i);
+        }
         let character = empyrean_store::models::shard::Character {
             id: PLAYER,
             account_id,
@@ -408,6 +424,7 @@ fn seeded_server(
     };
     let mut ts = TestServer::with_setup(dats(), setup);
     ts.world.content = Arc::new(content());
+    adjust(&mut ts.world);
     ts.world.world_manager.world_status = WorldStatusState::Open;
     guid_manager::initialize(&mut ts.world, &mut EmptyShard);
     land::use_flat_land_with_setup(
@@ -579,6 +596,121 @@ fn a_saved_position_no_body_can_occupy_is_moved_to_the_lifestone() {
             .iter()
             .any(|m| m.opcode == 0xF751),
         "PlayerTeleport sent"
+    );
+}
+
+/// Where the player's body was placed (its cell, x and y), whether it has left portal space, and how
+/// many handlers have failed so far.
+fn placed(ts: &TestServer) -> (Option<(u32, f32, f32)>, bool, u64) {
+    let p = ts
+        .world
+        .objects
+        .get(ObjectGuid::new(PLAYER))
+        .expect("in the world");
+    let at = p
+        .phys
+        .and_then(|h| phys_ext::cur_cell(&ts.world, h))
+        .and(p.location())
+        .map(|l| (l.cell(), l.position_x, l.position_y));
+    (
+        at,
+        !p.wo.world_object.teleporting,
+        ts.world.sessions.inbound.handler_exceptions,
+    )
+}
+
+/// The game action that ends a login or a teleport: the client is in the world.
+fn complete_login(ts: &mut TestServer, id: ClientId) {
+    ts.send_game_action(
+        id,
+        &dereth_protocol::login::CharacterLoginCompleteNotification,
+    );
+    ts.advance(0.5);
+}
+
+/// A new character's lifestone is its start (`PlayerFactory` sets it there), so where no body
+/// can stand at the start, ACE's relocation to the lifestone fails as well and leaves the
+/// character with no body, hidden in portal space, its login completion a
+/// `NullReferenceException`. It goes on to the next place a character is sent instead (here
+/// ACE's own fallback in Holtburg, the character having no other start), stands there and
+/// completes its login; the delayed teleport takes it to the same place.
+/// Divergence: V592
+#[test]
+fn a_new_character_whose_start_takes_no_body_stands_at_the_next_place_and_logs_in() {
+    let nowhere = pos(0x5368_0001, 10.0, 10.0, 0.0);
+    let (mut ts, id, _) = seeded_server_in(
+        Some(nowhere.clone()),
+        Some(nowhere.clone()),
+        Some(nowhere),
+        Vec::new(),
+        0,
+        |_| {},
+    );
+    enter_seeded(&mut ts, id);
+    complete_login(&mut ts, id);
+    assert_eq!(
+        placed(&ts),
+        (Some((0xA9B4_0019, 84.0, 7.1)), true, 0),
+        "at ACE's fallback, out of portal space, no handler failed"
+    );
+    ts.advance(5.0);
+    complete_login(&mut ts, id);
+    assert_eq!(
+        placed(&ts),
+        (Some((0xA9B4_0019, 84.0, 7.1)), true, 0),
+        "the delayed teleport lands at the same place"
+    );
+}
+
+/// In a world whose characters start at its own points (`Start: <area>`), a new character whose
+/// start spot takes no body stands at another spot of the same starting area, even where another
+/// area's spot is nearer, rather than at ACE's fallback.
+/// Divergence: V592
+#[test]
+fn a_new_character_whose_start_spot_takes_no_body_stands_at_another_spot_of_its_area() {
+    use empyrean_content::models::world::PointsOfInterest;
+    let nowhere = pos(0x5368_0001, 10.0, 10.0, 94.005);
+    let starts = [
+        ("Start: Riverside", 2_300_001, 0x5368_0001, 10.0, 10.0),
+        ("Start: Riverside #2", 2_300_002, 0xAAB5_000A, 30.0, 40.0),
+        ("Start: Hillcrest", 2_300_003, 0xA8B3_000A, 30.0, 40.0),
+    ];
+    let world = move |w: &mut empyrean_world::World| {
+        let mut c = content();
+        for (name, class, cell, x, y) in starts {
+            c = c
+                .point_of_interest(PointsOfInterest {
+                    id: class,
+                    name: name.into(),
+                    weenie_class_id: class,
+                    ..PointsOfInterest::default()
+                })
+                .weenie(
+                    Weenie::new(class, "start", WeenieType::Portal).with_position(
+                        empyrean_entity::enums::PositionType::Destination,
+                        cell,
+                        [x, y, 94.005],
+                        [1.0, 0.0, 0.0, 0.0],
+                    ),
+                );
+        }
+        w.content = Arc::new(c);
+        w.era = empyrean_common::era::EraId::NewDereth.rules();
+    };
+    let (mut ts, id, _) = seeded_server_in(
+        Some(nowhere.clone()),
+        Some(nowhere.clone()),
+        Some(nowhere),
+        Vec::new(),
+        0,
+        world,
+    );
+    enter_seeded(&mut ts, id);
+    complete_login(&mut ts, id);
+    assert_eq!(
+        placed(&ts),
+        (Some((0xAAB5_000A, 30.0, 40.0)), true, 0),
+        "at Riverside's other spot"
     );
 }
 

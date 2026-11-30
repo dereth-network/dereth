@@ -3604,6 +3604,22 @@ mod player_awareness {
         assert!(!monster_awareness::is_awake(&h.w, MONSTER));
     }
 
+    /// A player with no body, which no place took as it entered the world, wakes no monster when
+    /// its login completes, rather than failing on the missing body.
+    /// Divergence: V592
+    #[test]
+    fn check_monsters_by_a_player_with_no_body_wakes_nothing() {
+        let mut h = H::new();
+        lm::get_landblock(&mut h.w, lb_id(), false, false);
+        h.monster(100.0, 100.0);
+        h.run(1.0);
+        h.player(100.0, 110.0);
+        h.run(1.0);
+        h.w.objects.get_mut(PLAYER).unwrap().phys = None;
+        player_monster::check_monsters(&mut h.w, PLAYER);
+        assert!(!monster_awareness::is_awake(&h.w, MONSTER));
+    }
+
     /// `Player.OnAttackMonster`: a monster that is not awake wakes and targets the attacker; one with
     /// `Tolerance.NoAttack` (`PlayerCombatPet_RetaliateExclude`) stays put. A null monster is ignored.
     #[test]
