@@ -818,9 +818,8 @@ impl<'a> Run<'a> {
     }
 
     /// `enter <name>` over a server connection: once the character list is up, enter the world as
-    /// `name`, creating the character first (an Aluvian soldier in Holtburg, or on a Launch world the
-    /// character-creation table's first template) when the account has
-    /// none of that name; then frames until the character stands in the world.
+    /// `name`, creating the character first ([`character_for`]) when the account has none of that
+    /// name; then frames until the character stands in the world.
     fn enter(&mut self, name: &str, role: crate::script::Role) -> Result<(), RunError> {
         use dereth_client_sdk::contract::pregame::CharGenAction;
         // A log-off this script asked for has run its course: the world is entered again.
@@ -852,13 +851,7 @@ impl<'a> Run<'a> {
         let mut created = false;
         if find(self).is_none() {
             let before = self.app.host_state.chargen_response_notices;
-            let store = &self.app.store;
-            let mut character = new_character(self.opts.era, || creation_tables(store), name, role);
-            if self.opts.era != Some(dereth_client_sdk::primitives::EraId::Launch) {
-                if let Some((cg, skills)) = skill_tables(store) {
-                    with_free_skills(&mut character, &cg, &skills);
-                }
-            }
+            let character = character_for(&self.app.store, self.opts.era, name, role);
             self.app
                 .run_chargen_actions(vec![CharGenAction::SendCharGenResult(Box::new(character))]);
             let answered = |run: &mut Self| run.app.host_state.chargen_response_notices != before;
@@ -1606,13 +1599,12 @@ pub fn step_lines() -> Vec<String> {
 
 /// A new character for `enter <name> mage`: the soldier's look and start, with War Magic,
 /// Creature Enchantment, Life Magic and Mana Conversion trained and Focus and Self high.
-fn caster(name: &str) -> dereth_client_sdk::contract::pregame::CharGenResultData {
-    let mut c = soldier(name);
-    let mut skills = vec![0; 55];
-    for skill in [34usize, 31, 33, 16] {
-        skills[skill] = 2;
-    }
-    c.skill_advancement_classes = skills;
+fn caster(
+    name: &str,
+    offers: &dyn Fn(u32) -> bool,
+) -> dereth_client_sdk::contract::pregame::CharGenResultData {
+    let mut c = soldier(name, offers);
+    c.skill_advancement_classes = trained(&CASTER_SKILLS, offers);
     c.strength = 10;
     c.endurance = 60;
     c.coordination = 50;
@@ -1628,13 +1620,36 @@ type CreationTables = (
     Option<dereth_client_sdk::assets::tables::SkillTable>,
 );
 
+/// The character `enter` creates as `name` on a world of `era` drawn from `store`: on a Launch
+/// world the character-creation table's template ([`new_character`]); on any other, the soldier
+/// (for a mage, the caster) with the skills the world's skill table offers, and those its
+/// heritage gets for nothing trained, as the world's creation requires.
+#[must_use]
+pub fn character_for(
+    store: &dereth_client_sdk::dat::RetailDatStore,
+    era: Option<dereth_client_sdk::primitives::EraId>,
+    name: &str,
+    role: crate::script::Role,
+) -> dereth_client_sdk::contract::pregame::CharGenResultData {
+    let tables = skill_tables(store);
+    let offers = |skill| offered(tables.as_ref(), skill);
+    let mut character = new_character(era, || creation_tables(store), &offers, name, role);
+    if era != Some(dereth_client_sdk::primitives::EraId::Launch) {
+        if let Some((cg, skills)) = &tables {
+            with_free_skills(&mut character, cg, skills);
+        }
+    }
+    character
+}
+
 /// The character `enter` creates on a world of `era`. A world whose characters take a template
 /// whole (no credits to spend) is sent the character-creation table's template, read from `table`
 /// only then; any other world, or one whose table has no usable template, the soldier (for a
-/// mage, the caster).
+/// mage, the caster), each skill one the world `offers`.
 fn new_character(
     era: Option<dereth_client_sdk::primitives::EraId>,
     table: impl FnOnce() -> Option<CreationTables>,
+    offers: &dyn Fn(u32) -> bool,
     name: &str,
     role: crate::script::Role,
 ) -> dereth_client_sdk::contract::pregame::CharGenResultData {
@@ -1644,11 +1659,30 @@ fn new_character(
         .and_then(|(cg, skills)| templated(&cg, skills.as_ref(), name, role))
         .unwrap_or_else(|| {
             if role == crate::script::Role::Mage {
-                caster(name)
+                caster(name, offers)
             } else {
-                soldier(name)
+                soldier(name, offers)
             }
         })
+}
+
+/// Whether the world whose character-creation and skill tables are `tables` offers skill `skill`
+/// to a new Aluvian: its skill table has it, at costs its creation takes. Without the tables,
+/// every skill.
+fn offered(
+    tables: Option<&(
+        dereth_client_sdk::assets::tables::CharGen,
+        dereth_client_sdk::assets::tables::SkillTable,
+    )>,
+    skill: u32,
+) -> bool {
+    use dereth_client_sdk::rules::chargen::{default_skill_class, SkillAdvancementClass};
+    tables.is_none_or(|(cg, skills)| {
+        !matches!(
+            default_skill_class(cg, skills, 1, skill),
+            SkillAdvancementClass::Inactive
+        )
+    })
 }
 
 /// The character-creation and skill tables: the 1999 ones when the world's own files are the
@@ -1742,7 +1776,7 @@ fn templated(
         })
     })?;
     let color = *heritage.sexes.get(&1)?.clothing_colors.first()?;
-    let mut c = soldier(name);
+    let mut c = soldier(name, &|_| true);
     let mut skills: Vec<i32> = (0..55u32)
         .map(
             |id| match skill_table.map(|t| default_skill_class(cg, t, 1, id)) {
@@ -1779,13 +1813,37 @@ fn templated(
     Some(c)
 }
 
-/// A new character for `enter`: an Aluvian male soldier (template 6) with Heavy Weapons, Melee
-/// Defense, Healing, Jump and Run trained, starting in Holtburg.
-fn soldier(name: &str) -> dereth_client_sdk::contract::pregame::CharGenResultData {
+/// The skills the soldier trains, each the first of its choices the world offers: a weapon (Heavy
+/// Weapons, a skill since the weapon skills were merged in 2012; on an older world Sword, else
+/// Unarmed Combat), Melee Defense, Healing, Jump and Run.
+const SOLDIER_SKILLS: [&[u32]; 5] = [&[44, 11, 13], &[6], &[21], &[22], &[24]];
+
+/// The skills the caster trains: War Magic, Creature Enchantment, Life Magic and Mana Conversion.
+const CASTER_SKILLS: [&[u32]; 4] = [&[34], &[31], &[33], &[16]];
+
+/// Each of `choices` trained as the first of its skills the world `offers`; one the world offers
+/// none of is left out.
+fn trained(choices: &[&[u32]], offers: &dyn Fn(u32) -> bool) -> Vec<i32> {
     let mut skills = vec![0; 55];
-    for skill in [44usize, 6, 21, 22, 24] {
-        skills[skill] = 2;
+    for choice in choices {
+        let first = choice.iter().copied().find(|&skill| offers(skill));
+        if let Some(class) = first
+            .and_then(|skill| usize::try_from(skill).ok())
+            .and_then(|skill| skills.get_mut(skill))
+        {
+            *class = 2;
+        }
     }
+    skills
+}
+
+/// A new character for `enter`: an Aluvian male soldier (template 6) with a weapon, Melee
+/// Defense, Healing, Jump and Run trained ([`SOLDIER_SKILLS`]), starting in Holtburg.
+fn soldier(
+    name: &str,
+    offers: &dyn Fn(u32) -> bool,
+) -> dereth_client_sdk::contract::pregame::CharGenResultData {
+    let skills = trained(&SOLDIER_SKILLS, offers);
     dereth_client_sdk::contract::pregame::CharGenResultData {
         heritage_group: 1,
         gender: 1,
@@ -1829,7 +1887,7 @@ fn soldier(name: &str) -> dereth_client_sdk::contract::pregame::CharGenResultDat
 #[cfg(test)]
 mod tests {
     use super::{
-        caster, ended_why, frame_wait, hold_is_paced, may_enter, new_character,
+        caster, ended_why, frame_wait, hold_is_paced, may_enter, new_character, offered,
         settings_preferences, soldier, with_free_skills, Settler, HEADLESS_STEP,
     };
     use crate::script::Role;
@@ -1988,7 +2046,7 @@ mod tests {
             skills: BTreeMap::from([(14, row(0)), (22, row(4)), (34, row(0))]),
             order: Vec::new(),
         };
-        let mut c = caster("Pell");
+        let mut c = caster("Pell", &|_| true);
         assert_eq!(c.skill_advancement_classes[14], 0);
         with_free_skills(&mut c, &creation_table(), &skills);
         assert_eq!(
@@ -2010,6 +2068,7 @@ mod tests {
         let fighter = new_character(
             Some(EraId::Launch),
             || Some((creation_table(), None)),
+            &|_| true,
             "Pell",
             Role::Any,
         );
@@ -2050,6 +2109,7 @@ mod tests {
         let mage = new_character(
             Some(EraId::Launch),
             || Some((creation_table(), None)),
+            &|_| true,
             "Pell",
             Role::Mage,
         );
@@ -2098,6 +2158,7 @@ mod tests {
         let fighter = new_character(
             Some(EraId::Launch),
             || Some((creation_table(), Some(skill_table()))),
+            &|_| true,
             "Pell",
             Role::Any,
         );
@@ -2119,6 +2180,7 @@ mod tests {
         let archer = new_character(
             Some(EraId::Launch),
             || Some((creation_table(), None)),
+            &|_| true,
             "Pell",
             Role::Archer,
         );
@@ -2135,8 +2197,8 @@ mod tests {
                 Some((creation_table(), None))
             };
             assert_eq!(
-                new_character(era, table, "Pell", Role::Any),
-                soldier("Pell"),
+                new_character(era, table, &|_| true, "Pell", Role::Any),
+                soldier("Pell", &|_| true),
                 "{era:?}"
             );
             assert!(
@@ -2144,18 +2206,69 @@ mod tests {
                 "{era:?}: the table is read only for a Launch world"
             );
             assert_eq!(
-                new_character(era, || Some((creation_table(), None)), "Pell", Role::Mage),
-                caster("Pell")
+                new_character(
+                    era,
+                    || Some((creation_table(), None)),
+                    &|_| true,
+                    "Pell",
+                    Role::Mage
+                ),
+                caster("Pell", &|_| true)
             );
         }
         assert_eq!(
-            new_character(Some(EraId::Launch), || None, "Pell", Role::Any),
-            soldier("Pell")
+            new_character(Some(EraId::Launch), || None, &|_| true, "Pell", Role::Any),
+            soldier("Pell", &|_| true)
         );
         assert_eq!(
-            new_character(Some(EraId::Launch), || None, "Pell", Role::Mage),
-            caster("Pell")
+            new_character(Some(EraId::Launch), || None, &|_| true, "Pell", Role::Mage),
+            caster("Pell", &|_| true)
         );
+    }
+
+    /// The soldier's weapon is Heavy Weapons where the world offers it, else Sword, else Unarmed
+    /// Combat, and a skill the world lacks is left out: a world refuses a character that trains
+    /// a skill it doesn't have.
+    #[test]
+    fn the_built_in_characters_train_only_skills_the_world_offers() {
+        let trains = |c: dereth_client_sdk::contract::pregame::CharGenResultData| -> Vec<usize> {
+            (0..c.skill_advancement_classes.len())
+                .filter(|&s| c.skill_advancement_classes[s] != 0)
+                .collect()
+        };
+        assert_eq!(trains(soldier("Pell", &|_| true)), [6, 21, 22, 24, 44]);
+        assert_eq!(
+            trains(soldier("Pell", &|s| s != 44)),
+            [6, 11, 21, 22, 24],
+            "a world from before the weapon skills were merged"
+        );
+        assert_eq!(
+            trains(soldier("Pell", &|s| s != 44 && s != 11)),
+            [6, 13, 21, 22, 24]
+        );
+        assert_eq!(trains(soldier("Pell", &|s| s != 21)), [6, 22, 24, 44]);
+        assert_eq!(trains(caster("Pell", &|_| true)), [16, 31, 33, 34]);
+        assert_eq!(trains(caster("Pell", &|s| s != 16)), [31, 33, 34]);
+        let older = |s| s != 44;
+        assert_eq!(
+            new_character(
+                Some(EraId::Infiltration),
+                || None,
+                &older,
+                "Pell",
+                Role::Any
+            ),
+            soldier("Pell", &older)
+        );
+    }
+
+    #[test]
+    fn a_world_offers_the_skills_its_skill_table_has() {
+        let tables = Some((creation_table(), skill_table()));
+        assert!(offered(tables.as_ref(), 6));
+        assert!(offered(tables.as_ref(), 24), "a free skill too");
+        assert!(!offered(tables.as_ref(), 44), "one the table lacks");
+        assert!(offered(None, 44), "without the tables, every skill");
     }
 
     #[test]
