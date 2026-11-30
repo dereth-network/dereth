@@ -20,6 +20,7 @@
 //! refused.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use dereth_primitives::DataId;
@@ -344,12 +345,34 @@ pub struct Laid {
     pub payload: Vec<u8>,
 }
 
+/// The file in a folder [`lay_over_folder`] wrote naming the overlay it was laid over: each of its
+/// containers' layout ([`overlay::fingerprint`]), a line each.
+pub const LAID_OVER: &str = ".laid-over";
+
+/// What [`LAID_OVER`] says of the overlay folder `over`: each container's name and layout.
+fn laid_over_text(over: &OverlayDir) -> Result<String, ReviseError> {
+    let mut text = String::new();
+    for t in ModernDat::ALL.into_iter().filter(|t| over.holds(*t)) {
+        let file = over.open(t)?;
+        text.push_str(overlay::container_name(t));
+        text.push(' ');
+        for b in overlay::fingerprint(&file) {
+            let _ = write!(text, "{b:02x}");
+        }
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 /// The overlay folder `over` with `records` laid over it, written into `out` as the revision after
-/// the one served from `out` before (when `out` holds this world's overlay over these files), else
-/// after `over` itself: what `over` holds keeps its iterations, and a record that reads otherwise
-/// than it did, or is new, goes into the next revision, so a client that holds `over`, or the last
-/// layer served from `out`, is sent that alone. The folder's other files are copied beside the
-/// overlay. Each of `bases` is a base file with the file it is.
+/// the one served from `out` before (when `out` holds this world's overlay laid over this very
+/// `over`, as its [`LAID_OVER`] says), else after `over` itself: what `over` holds keeps its
+/// iterations, and a record that reads otherwise than it did, or is new, goes into the next
+/// revision, so a client that holds `over`, or the last layer served from `out`, is sent that
+/// alone. An `over` built again since (a land rebuilt under the same number) is numbered after
+/// itself, never after the layer laid over the land before it, so a client holding the land as it
+/// is now is sent the laid records alone. The folder's other files are copied beside the overlay.
+/// Each of `bases` is a base file with the file it is.
 ///
 /// # Errors
 /// A folder that is no overlay, a record of a file `bases` doesn't hold, the writer's and
@@ -436,16 +459,20 @@ pub fn lay_over_folder(
                 &key,
             )
         };
+        let laid_over = laid_over_text(&OverlayDir::new(over)?)?;
         let served = out.is_dir()
             && OverlayDir::new(out)
                 .ok()
                 .and_then(|d| d.world_key())
-                .is_some_and(|k| k == key);
+                .is_some_and(|k| k == key)
+            && std::fs::read_to_string(out.join(LAID_OVER)).is_ok_and(|t| t == laid_over);
         let revised = match served.then(|| revise(out)) {
             Some(Ok(r)) => r,
             _ => revise(over)?,
         };
         copy_files(over, &next, false)?;
+        let marker = next.join(LAID_OVER);
+        std::fs::write(&marker, &laid_over).map_err(|e| io(&marker, &e))?;
         if out.exists() {
             std::fs::remove_dir_all(out).map_err(|e| io(out, &e))?;
         }

@@ -165,6 +165,36 @@ fn patch(client: &OverlayDir, served: &OverlayDir, bases: &[(ModernDat, DatFile)
     sent
 }
 
+/// How many records and deletions `served` would send `client`: those of every revision the
+/// client doesn't hold.
+fn records_to_send(
+    client: &OverlayDir,
+    served: &OverlayDir,
+    bases: &[(ModernDat, DatFile)],
+) -> usize {
+    let mut n = 0;
+    for (t, base) in bases {
+        let Some(server) = served.layer_over(*t, base, Some(WORLD)).unwrap() else {
+            continue;
+        };
+        let have: BTreeSet<u32> = read_through(client, *t, base)
+            .iteration_list()
+            .unwrap()
+            .into_iter()
+            .collect();
+        n += server
+            .records()
+            .filter(|(_, e)| !have.contains(&e.iteration))
+            .count();
+        n += server
+            .tombstones()
+            .iter()
+            .filter(|x| !have.contains(&x.iteration))
+            .count();
+    }
+    n
+}
+
 /// The client's files read exactly as the world's: every record either side has, and as many
 /// records. The iteration lists are each overlay's own.
 fn assert_reads_as(client: &OverlayDir, world: &OverlayDir, bases: &[(ModernDat, DatFile)]) {
@@ -518,5 +548,53 @@ fn a_record_laid_over_an_overlay_is_its_next_revision_alone() {
         "changed, one revision more"
     );
     assert_reads_as(&client, &dir, &bases);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The land a record was laid over built again under the same numbers, other records in it (a
+/// newer converter's land of the same number): a client holding the land as built now is sent the
+/// laid record alone, not the records the land changed since it was last laid over.
+#[test]
+fn a_record_laid_over_a_land_built_again_is_its_next_revision_alone() {
+    const TABLE: DataId = DataId(0x0E00_0002);
+    let root = scratch("laid-again");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let land = root.join("land");
+    let served = root.join("served");
+    let lay = || {
+        revise::lay_over_folder(
+            &bases,
+            &land,
+            &[revise::Laid {
+                target: ModernDat::Portal,
+                id: TABLE,
+                payload: b"the world's table".to_vec(),
+            }],
+            &served,
+        )
+        .unwrap()
+    };
+    build(&land, &bases, &first());
+    lay();
+    // Built again, as the same land number: the same revision, other records.
+    build(&land, &bases, &second());
+    lay();
+    let client = build(&root.join("client"), &bases, &second());
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(
+        records_to_send(&client, &dir, &bases),
+        1,
+        "the laid record alone"
+    );
+    patch(&client, &dir, &bases);
+    assert_reads_as(&client, &dir, &bases);
+    // Laid again over the same land: still the one record, and a client that took it is sent
+    // nothing.
+    lay();
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(records_to_send(&client, &dir, &bases), 0);
+    let fresh = build(&root.join("fresh"), &bases, &second());
+    assert_eq!(records_to_send(&fresh, &dir, &bases), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
