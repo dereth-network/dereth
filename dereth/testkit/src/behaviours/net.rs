@@ -532,6 +532,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "net.dat-patch.a-world-sized-manifest-arrives-and-the-patch-ends",
+        says: "A world's overlay manifest as long as a whole converted world's, past eight \
+               megabytes, still reaches the client: the streamed patch waiting on it is applied \
+               and ends, the patch screen gives way to character select, and a client told to \
+               enter the world goes on to ask to.",
+        since: THIS_CLIENT,
+        divergence: "CD-bulk-patch",
+        evidence: Evidence::Private("AC-EVID-BULK-PATCH-WORLD-MANIFEST"),
+        station: "dereth-client::dat::login::world_sized_patch::a_world_sized_patch_ends_and_the_client_goes_on_to_character_select_and_into_the_world",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.an-offer-not-asked-for-or-unusable-is-declined-whole",
         says: "A patch stream offered when the client did not ask (--no-bulk-patch, the browser), or \
                naming no port it can reach, is declined whole at once; a second offer while one is \

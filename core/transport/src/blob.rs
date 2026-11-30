@@ -182,12 +182,6 @@ pub enum BlobState {
     Received,
 }
 
-/// The largest message this crate reassembles. A fragment that declares a message longer than
-/// this is dropped, so a message's reassembly buffer is never larger than this. The fragment count
-/// is a `u16` from the wire, so the declared length can be as much as count × 448; this bounds what
-/// one message's reassembly can ever reach.
-pub const MAX_REASSEMBLY_BYTES: usize = 8 * 1024 * 1024;
-
 /// `NetBlob`.
 #[derive(Debug, Clone)]
 pub struct NetBlob {
@@ -324,10 +318,6 @@ impl NetBlob {
             } else {
                 num_frags * MAX_FRAG_DATA
             };
-            // The bound the original lacks. See MAX_REASSEMBLY_BYTES.
-            if buf_size > MAX_REASSEMBLY_BYTES {
-                return false;
-            }
             self.buf_size = buf_size;
             self.c_max_fragments = u32::from(h.num_frags);
             self.queue_id = h.queue_id;
@@ -623,17 +613,18 @@ mod tests {
         assert!(b.is_complete());
     }
 
-    /// A declared message longer than the cap is refused outright, and a half-received message
-    /// holds only the bytes that have arrived -- never the whole span up to the furthest
-    /// fragment's offset, wherever in the message that fragment sits.
+    /// A half-received message holds only the bytes that have arrived -- never the whole span up
+    /// to the furthest fragment's offset, wherever in the message that fragment sits -- so one
+    /// datagram declaring the longest message the wire can name reserves nothing past its own
+    /// payload.
     #[test]
     fn a_half_received_message_holds_only_what_has_arrived() {
         let id = NetBlobId(1);
         let mut b = NetBlob::for_recv(1);
-        // 0xFFFF * 448 = 29,360,127 bytes declared -- above MAX_REASSEMBLY_BYTES, refused.
-        assert!(!b.receive_add_fragment(&frag(id, 0xFFFF, 0, vec![0; 448])));
-        assert_eq!(b.c_max_fragments, 0);
-        assert_eq!(b.received_bytes, 0);
+        // 0xFFFF * 448 bytes declared, the most a fragment count can say: taken, and it holds 448.
+        assert!(b.receive_add_fragment(&frag(id, 0xFFFF, 0, vec![0; 448])));
+        assert_eq!(b.buf_size, 0xFFFF * 448);
+        assert_eq!(b.received_bytes, 448);
 
         // One fragment of a long message holds one fragment's bytes.
         let mut b = NetBlob::for_recv(1);

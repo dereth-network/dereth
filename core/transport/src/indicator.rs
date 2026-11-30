@@ -32,9 +32,10 @@ pub const MAX_WAITING_BLOBS: usize = 1024;
 
 /// The most bytes of half-received messages one connection holds at once. A fragment that would
 /// grow the held bytes past this is dropped, unless it is the fragment that finishes its message,
-/// so a message under way still completes. Set well above the largest message recorded in either
-/// game, with room for several in flight.
-pub const MAX_WAITING_BYTES: usize = 32 * 1024 * 1024;
+/// so a message under way still completes. Set above twice the longest message the wire can
+/// declare (65,535 fragments of 448 bytes), so one that long still leaves room for others in
+/// flight beside it.
+pub const MAX_WAITING_BYTES: usize = 64 * 1024 * 1024;
 
 /// Per ephemeral stream, the newest blob id seen and when.
 ///
@@ -589,5 +590,50 @@ mod tests {
         let done = ind.check_in_packet(&[frag(keep, 2, 1, vec![6; 8])], 1, t);
         assert_eq!(done.len(), 1, "a message under way finishes");
         assert_eq!(done[0].payload.len(), 448 + 8);
+    }
+
+    /// A message as long as the wire can declare (65,535 fragments of 448 bytes) reassembles whole,
+    /// byte for byte, while another longer than eight megabytes -- the size a whole world's overlay
+    /// manifest reaches -- arrives fragment by fragment among the last of its own, both held half
+    /// received at once, and completes beside it.
+    #[test]
+    fn a_message_as_long_as_the_wire_can_declare_is_reassembled_beside_others() {
+        let mut ind = Indicator::new();
+        let t = LocalTime(0.0);
+        let long = NetBlobId(0x0300_0000_0000_0001);
+        let other = NetBlobId(0x0300_0000_0000_0002);
+        let (long_count, other_count) = (u16::MAX, 18_725u16);
+        assert!(usize::from(other_count) * 448 > 8 * 1024 * 1024);
+        let byte = |i: u16| u8::try_from(i % 251).expect("below 251");
+        let mut done = Vec::new();
+        for i in 0..long_count {
+            let mut packet = vec![frag(long, long_count, i, vec![byte(i); 448])];
+            if let Some(k) = i.checked_sub(long_count - other_count) {
+                packet.push(frag(
+                    other,
+                    other_count,
+                    k,
+                    vec![byte(k).wrapping_add(1); 448],
+                ));
+            }
+            done.extend(ind.check_in_packet(&packet, 1, t));
+        }
+        assert_eq!(done.len(), 2, "both messages complete");
+        for (id, count, add) in [(other, other_count, 1u8), (long, long_count, 0)] {
+            let blob = done
+                .iter()
+                .find(|b| b.id == id)
+                .expect("the message completed");
+            assert_eq!(blob.payload.len(), usize::from(count) * 448);
+            assert!(
+                blob.payload
+                    .chunks(448)
+                    .zip(0..count)
+                    .all(|(c, i)| c.iter().all(|&b| b == byte(i).wrapping_add(add))),
+                "every fragment's bytes are where its index puts them"
+            );
+        }
+        assert_eq!(ind.half_received_bytes(), 0);
+        assert_eq!(ind.waiting_blob_count(), 0);
     }
 }

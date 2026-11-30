@@ -394,14 +394,17 @@ complete a blob early, with a hole. In practice the transport's own duplicate su
 ([02-reliability-and-flow.md](02-reliability-and-flow.md) §2) prevents it, and ACE de-duplicates on
 its side. **This project de-duplicates and bounds the allocation**, because the declared count is
 attacker-controlled: 65,535 fragments times 448 bytes is a 29 MB allocation from one datagram. This
-project refuses a blob whose declared size exceeds 8 MiB and grows the buffer only as fragments land.
-That is a deliberate deviation and it is recorded as one.
+project grows the buffer only as fragments land, so a blob of any length the wire can declare is
+reassembled (a world's overlay manifest runs past 8 MiB), and it bounds what one connection holds of
+half-received blobs at 64 MiB: a fragment that would grow that past the bound is dropped, unless it
+finishes its blob. That is a deliberate deviation and it is recorded as one.
 
 > Pinned by `core/transport/src/blob.rs :: buffer_sizing_over_allocates_then_corrects`,
 > `:: mismatched_fragments_are_dropped_without_counting`,
 > `:: duplicate_fragment_indices_are_de_duplicated`, `:: a_half_received_message_holds_only_what_has_arrived`,
 > `:: zero_fragment_blob_is_refused`,
-> `:: fragmentize_produces_ceil_size_over_448_fragments_in_order`.
+> `:: fragmentize_produces_ceil_size_over_448_fragments_in_order`, and
+> `core/transport/src/indicator.rs :: a_message_as_long_as_the_wire_can_declare_is_reassembled_beside_others`.
 
 ## 5. Checksum and cipher
 
