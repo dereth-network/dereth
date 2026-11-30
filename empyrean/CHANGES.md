@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed dungeons a world brings back from AC1 not appearing on a hosted world.
 - Fetching a world now takes Dereth's own world releases by default.
 - Worlds can define their own loot pools, spells and mutations, starting from ACE's as rows.
+- New Dereth now uses the end-of-retail weapon skills, such as Heavy and Light Weapons.
 
 ## 0.4.0 (2026-11-30)
 - Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.

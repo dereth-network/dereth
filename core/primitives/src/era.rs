@@ -504,11 +504,9 @@ impl EraFeatures {
         ..Self::ALL
     };
 
-    /// New Dereth: the end of retail's systems, with the old weapon skills (Axe, Sword, Bow, ...)
-    /// rather than their 2012 consolidation, and its own peoples: of the later heritages only
-    /// Viamontian and Empyrean.
+    /// New Dereth: the end of retail's systems, its consolidated weapon skills among them, with
+    /// its own peoples: of the later heritages only Viamontian and Empyrean.
     pub const NEW_DERETH: Self = Self {
-        consolidated_weapon_skills: false,
         heritage_umbraen: false,
         heritage_gear_knight: false,
         heritage_tumerok: false,

@@ -1906,7 +1906,7 @@
           "chess": true,
           "cloaks": true,
           "component_burn_skill_discount": true,
-          "consolidated_weapon_skills": false,
+          "consolidated_weapon_skills": true,
           "contracts": true,
           "corpse_command": true,
           "corpse_location_notices": true,

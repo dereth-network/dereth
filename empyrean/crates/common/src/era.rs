@@ -644,7 +644,6 @@ pub static NEW_DERETH: EraRules = EraRules {
     creation_skills: None,
     // DIVERGE: V573 New Dereth's peoples: Aluvian, Gharu'ndim, Sho, Viamontian and Empyrean.
     heritages: Some(&NEW_DERETH_HERITAGES),
-    // DIVERGE: V571 the old weapon skills, not their consolidation.
     features: EraFeatures::NEW_DERETH,
     // DIVERGE: V569 the world is made for its land: a land that places its own things keeps the
     // world's placements.
@@ -986,10 +985,10 @@ mod tests {
         }
     }
 
-    /// Divergence: V568, V569, V570, V571, V572, V573
+    /// Divergence: V568, V569, V570, V572, V573
     /// New Dereth plays the end of retail's rules, with a pack code and a calendar of its own,
-    /// whose world names its launch; its starts, loot, weapon skills, heritages and placements
-    /// are its own.
+    /// whose world names its launch; its starts, loot, heritages and placements are its own, and
+    /// its weapon skills are the end of retail's consolidated ones.
     #[test]
     fn new_dereth_starts_from_the_end_of_retails_rules_with_its_own_calendar() {
         assert_eq!(EraId::parse("NewDereth"), Some(EraId::NewDereth));
@@ -1015,8 +1014,18 @@ mod tests {
         assert_eq!(rules.start_positions, StartPositions::FromWorld);
         assert_eq!(rules.loot, LootTables::PackOnly);
         assert!(rules.placements_on_own_land);
-        assert!(!rules.features.consolidated_weapon_skills);
+        assert!(rules.features.consolidated_weapon_skills);
         assert_eq!(rules.features, EraId::NewDereth.features());
+        // Its systems are the end of retail's; only the later heritages differ.
+        for name in EraFeatures::NAMES {
+            if !name.starts_with("heritage_") {
+                assert_eq!(
+                    rules.features.get(name),
+                    EraFeatures::END_OF_RETAIL.get(name),
+                    "{name}"
+                );
+            }
+        }
         assert_eq!(
             rules.calendar,
             Calendar::FromLaunch {
