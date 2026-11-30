@@ -3,8 +3,8 @@
 //! composite object (`Setup`), an animation (each frame's part frames and hooks), a particle
 //! emitter and the script that starts it (its timed hooks), an environment
 //! with its cell shapes, the character-creation table with the world's own starter areas, the
-//! region with its sky, the skill, experience and spell tables, and a creature's motion table and
-//! combat maneuvers.
+//! region with its sky, the skill, experience, spell and contract tables, and a creature's motion
+//! table and combat maneuvers.
 //!
 //! Each `encode` is the exact inverse of its type's decoder: decoding a record and encoding the
 //! value gives back the record's bytes, for every record of the kind the retail files hold. The
@@ -37,8 +37,8 @@ use crate::region::{
     GameTime, LandDefs, LandSurf, Region, RegionMisc, SkyInfo, LAND_HEIGHT_TABLE_LEN,
 };
 use crate::tables::{
-    spell_component_key, CharGen, CombatManeuverTable, EnumMapper, GearItem, ObjDesc, SexCg,
-    SkillFormula, SkillTable, SpellBase, SpellTable, XpTable,
+    spell_component_key, CharGen, CombatManeuverTable, ContractTable, EnumMapper, GearItem,
+    ObjDesc, SexCg, SkillFormula, SkillTable, SpellBase, SpellTable, XpTable,
 };
 use crate::world::{
     BuildInfo, BuildingPortal, CellLandblock, CellPortal, EnvCell, LandblockInfo, ObjectEntry,
@@ -1978,6 +1978,47 @@ impl SpellTable {
     }
 }
 
+impl ContractTable {
+    /// The `0x0E00001D` record: the id, the contract count and bucket count, then each contract by
+    /// its id, as the retail table stores them: its version and id, its eleven strings (name,
+    /// description, progress text, the two people, the six quest flags), then the people's places
+    /// and the quest's.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out(Vec::with_capacity(128 * 1024));
+        o.id(self.id);
+        o.count_then_buckets(self.contracts.len(), self.buckets);
+        for (&key, c) in &self.contracts {
+            o.u32(key);
+            o.u32(c.version);
+            o.u32(c.contract_id);
+            for s in &c.strings {
+                o.packobj_string(s);
+            }
+            o.position(&c.location_npc_start);
+            o.position(&c.location_npc_end);
+            o.position(&c.location_quest_area);
+        }
+        o.0
+    }
+
+    /// The record in the layout of the files of `era`.
+    ///
+    /// # Errors
+    /// Launch's files, which no encoder writes yet, and the files before Throne of Destiny, which
+    /// have no contract table.
+    pub fn encode_for(&self, era: EraId) -> Result<Vec<u8>, AssetError> {
+        match era {
+            EraId::Launch => Err(launch_unsupported()),
+            EraId::Infiltration => Err(AssetError::Unsupported {
+                what: "a contract table in the older files",
+                value: self.id.raw(),
+            }),
+            EraId::Eor | EraId::NewDereth => Ok(self.encode()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2599,5 +2640,47 @@ mod tests {
             }),
         };
         assert!(r.encode().is_err());
+    }
+    /// A contract table of a world's own reads back as written: each contract's strings, its id
+    /// and its three places.
+    #[test]
+    fn a_world_s_own_contract_table_reads_back() {
+        use crate::tables::Contract;
+        use dereth_primitives::{CellId, Position};
+        let at = |cell: u32, x: f32| Position::new(CellId(cell), frame(x));
+        let contract = |id: u32, name: &str| Contract {
+            version: 0,
+            contract_id: id,
+            strings: [
+                name.into(),
+                "Kill ten beetles in the fields.".into(),
+                "%d of 10 killed".into(),
+                "Orrin Dask".into(),
+                "".into(),
+                "".into(),
+                "kill_beetle".into(),
+                "".into(),
+                "kill_beetle".into(),
+                "".into(),
+                "beetle_wait".into(),
+            ],
+            location_npc_start: at(0x7697_0030, 12.0),
+            location_npc_end: Position::new(CellId(0), Frame::default()),
+            location_quest_area: at(0x7797_0001, 3.5),
+        };
+        let t = ContractTable {
+            id: DataId(0x0E00_001D),
+            buckets: 4096,
+            contracts: std::collections::BTreeMap::from([
+                (2811, contract(2811, "Beetles of Kehan")),
+                (7, contract(7, "Caf\u{e9} Rats")),
+            ]),
+        };
+        let bytes = t.encode();
+        assert_eq!(bytes.len() % 4, 0);
+        let back = ContractTable::decode_payload(DataId(0x0E00_001D), &bytes).unwrap();
+        assert_eq!(back, t);
+        assert_eq!(t.encode_for(EraId::NewDereth).unwrap(), bytes);
+        assert!(t.encode_for(EraId::Infiltration).is_err());
     }
 }

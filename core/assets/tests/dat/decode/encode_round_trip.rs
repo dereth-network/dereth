@@ -309,6 +309,35 @@ fn the_spell_table_encodes_back_to_its_own_bytes() {
     });
 }
 
+/// The contract table encodes back to its own bytes.
+#[test]
+fn the_contract_table_encodes_back_to_its_own_bytes() {
+    portal_record_round_trips(0x0E00_001D, |id, b| {
+        dereth_assets::tables::ContractTable::decode_payload(id, b)
+            .unwrap()
+            .encode()
+    });
+}
+
+/// A contract a world adds reads back beside retail's, which keep their ids and text.
+#[test]
+fn a_contract_table_with_a_contract_added_reads_back_with_it() {
+    use dereth_assets::tables::ContractTable;
+    let s = store();
+    let id = DataId(0x0E00_001D);
+    let mut t = ContractTable::decode_payload(id, &s.read_portal(id).unwrap()).unwrap();
+    let retail = t.contracts.clone();
+    let next = retail.keys().max().unwrap() + 1;
+    let mut added = retail.values().next().unwrap().clone();
+    added.contract_id = next;
+    added.strings[0] = "A Test Contract".into();
+    t.contracts.insert(next, added.clone());
+    let back = ContractTable::decode_payload(id, &t.encode()).unwrap();
+    assert_eq!(back.contracts.len(), retail.len() + 1);
+    assert!(retail.iter().all(|(k, c)| back.contracts.get(k) == Some(c)));
+    assert_eq!(back.contracts.get(&next), Some(&added));
+}
+
 /// The creature types' names, and every other name mapper the portal file holds, encode back to
 /// their own bytes: the bucket-size index and the stored order kept.
 #[test]

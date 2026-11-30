@@ -14,6 +14,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 - Fixed removing a weenie you brought into a world leaving its spawns behind.
 - The world's map picture now follows your land edits.
 - Worlds can no longer make models the client can't load.
+- Packs can add contracts, so a world's quests show in the Journal.
 
 ## 0.3.0 (2026-11-30)
 - Light and building warnings skip what the world's land already has; lights warn once per landblock.

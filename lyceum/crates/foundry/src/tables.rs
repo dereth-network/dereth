@@ -1,5 +1,5 @@
 //! The game's own tables a world changes field by field: the skill table, the experience table, the
-//! spell table, character creation and the creature types' names. The client reads them, so a world that changes them changes
+//! spell table, character creation, the creature types' names and the contracts. The client reads them, so a world that changes them changes
 //! them in its overlay, where the client and the server both read them.
 //!
 //! A pack's `records/*.toml` may hold rows for them beside its new records. Each row sets only the
@@ -67,12 +67,28 @@
 //! id = 103                     # a type by its number; a number the files lack is a new type
 //! name = "Fire Elemental"      # the name a player reads (the files write its spaces as `_`)
 //! # or creature-type = "Olthoi" for a type by its name; remove = true takes a type out
+//!
+//! [[contract]]                 # a quest the Journal's Contracts tab follows
+//! id = 2811                    # a contract by its number; a number the files lack is a new contract
+//! name = "Beetles of Kehan"
+//! description = "Orrin Dask pays for ten beetles killed in the fields."
+//! progress = "%d of 10 beetles killed"  # the status past the first step, with its count
+//! npc_start = "Orrin Dask"     # who gives it, and who it is handed back to (npc_end)
+//! npc_start_at = { cell = 0x76970030, at = [84.0, 141.0, "ground"] }
+//! started = "kill_beetle"      # the quest flags it follows: stamped, started, finished,
+//! counter = "kill_beetle"      # counter (its count is the step), timer and repeat
+//! repeat = "beetle_hunt_wait"
+//! # also: npc_end, npc_end_at, area_at (where the quest is); remove = true takes a contract out
 //! ```
 //!
 //! Skills are named as the data files name them, spaces and case aside, after the pack's own skill
 //! rows (so a heritage can offer a skill a row adds). Heritages, starter areas and creature types
 //! are named likewise. A creature's type is a number its weenie holds (`CreatureType`); the names
 //! are what the client shows for it.
+//!
+//! A contract is what the Journal shows of a quest: the server reads its flags from the player's
+//! quests and sends the contract's stage, and the client shows the contract's text for it. An NPC
+//! hands a contract out with an emote (`AddContract`, its number in `stat`).
 //!
 //! **Conflicts:** each field of each row is one thing packs can both set (`skill 6 trained-cost`,
 //! `level 20 xp`, `starter-area arwic at`, `heritage-template aluvian axeman strength`), settled as
@@ -84,8 +100,8 @@
 use std::collections::BTreeMap;
 
 use dereth_assets::tables::{
-    CharGen, CharGenTemplate, EnumMapper, SkillBase, SkillFormula, SkillTable, SpellTable,
-    StarterArea, XpTable,
+    CharGen, CharGenTemplate, Contract, ContractTable, EnumMapper, SkillBase, SkillFormula,
+    SkillTable, SpellTable, StarterArea, XpTable,
 };
 use dereth_assets::Decode;
 use dereth_pack::provenance::Provenance;
@@ -97,7 +113,14 @@ use crate::error::{Error, Loc};
 use crate::source::{Located, Pack};
 
 /// The tables the rows change, by id.
-pub const ALL: [u32; 5] = [CHARGEN, SKILLS, SPELLS, EXPERIENCE, CREATURE_TYPES];
+pub const ALL: [u32; 6] = [
+    CHARGEN,
+    SKILLS,
+    SPELLS,
+    EXPERIENCE,
+    CREATURE_TYPES,
+    CONTRACTS,
+];
 
 /// The character-creation table.
 pub const CHARGEN: u32 = 0x0E00_0002;
@@ -109,6 +132,8 @@ pub const SPELLS: u32 = 0x0E00_000E;
 pub const EXPERIENCE: u32 = 0x0E00_0018;
 /// The creature types' names.
 pub const CREATURE_TYPES: u32 = 0x2200_000E;
+/// The contracts.
+pub const CONTRACTS: u32 = 0x0E00_001D;
 
 /// A row of one of the tables.
 #[derive(Clone, Debug)]
@@ -122,6 +147,7 @@ pub enum TableRow {
     HeritageSkill(HeritageSkillRow),
     HeritageTemplate(HeritageTemplateRow),
     CreatureType(CreatureTypeRow),
+    Contract(ContractRow),
 }
 
 impl TableRow {
@@ -138,6 +164,7 @@ impl TableRow {
             Self::HeritageSkill(r) => r.prov.as_ref(),
             Self::HeritageTemplate(r) => r.prov.as_ref(),
             Self::CreatureType(r) => r.prov.as_ref(),
+            Self::Contract(r) => r.prov.as_ref(),
         }
     }
 }
@@ -322,6 +349,31 @@ pub struct CreatureTypeRow {
     pub prov: Option<Provenance>,
 }
 
+/// `[[contract]]`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractRow {
+    pub id: u32,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub progress: Option<String>,
+    pub npc_start: Option<String>,
+    pub npc_end: Option<String>,
+    pub stamped: Option<String>,
+    pub started: Option<String>,
+    pub finished: Option<String>,
+    pub counter: Option<String>,
+    pub timer: Option<String>,
+    pub repeat: Option<String>,
+    pub npc_start_at: Option<AreaPlaceRow>,
+    pub npc_end_at: Option<AreaPlaceRow>,
+    pub area_at: Option<AreaPlaceRow>,
+    #[serde(default)]
+    pub remove: bool,
+    #[serde(default)]
+    pub prov: Option<Provenance>,
+}
+
 /// The tables as the world below the packs holds them, and the ground under an outdoor place.
 pub(crate) trait Below {
     /// A portal-file record and its version.
@@ -413,6 +465,7 @@ pub(crate) fn compile(
     experience(packs, overrides, era, below, settled, &mut out)?;
     spells(packs, overrides, era, below, settled, &mut out)?;
     creature_types(packs, overrides, era, below, settled, &mut out)?;
+    contracts(packs, overrides, era, below, settled, &mut out)?;
     chargen(
         packs,
         overrides,
@@ -1116,6 +1169,166 @@ fn creature_types(
         bytes,
         version,
         summary: format!("creature types: {changed} field(s) set"),
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// contracts
+// ---------------------------------------------------------------------------------------------
+
+/// The strings of a contract, by the row's names, in the order the record keeps them.
+const CONTRACT_STRINGS: [&str; 11] = [
+    "name",
+    "description",
+    "progress",
+    "npc-start",
+    "npc-end",
+    "stamped",
+    "started",
+    "finished",
+    "counter",
+    "timer",
+    "repeat",
+];
+
+impl ContractRow {
+    /// The row's string for each of [`CONTRACT_STRINGS`].
+    fn strings(&self) -> [Option<&String>; 11] {
+        [
+            self.name.as_ref(),
+            self.description.as_ref(),
+            self.progress.as_ref(),
+            self.npc_start.as_ref(),
+            self.npc_end.as_ref(),
+            self.stamped.as_ref(),
+            self.started.as_ref(),
+            self.finished.as_ref(),
+            self.counter.as_ref(),
+            self.timer.as_ref(),
+            self.repeat.as_ref(),
+        ]
+    }
+
+    /// The row's place for each of the contract's three: who starts it, who ends it, and where.
+    fn places(&self) -> [(&'static str, Option<&AreaPlaceRow>); 3] {
+        [
+            ("npc-start-at", self.npc_start_at.as_ref()),
+            ("npc-end-at", self.npc_end_at.as_ref()),
+            ("area-at", self.area_at.as_ref()),
+        ]
+    }
+}
+
+/// A contract a world adds: empty strings, and no places.
+fn new_contract(id: u32) -> Contract {
+    let nowhere = Position::new(CellId(0), Frame::default());
+    Contract {
+        version: 0,
+        contract_id: id,
+        strings: Default::default(),
+        location_npc_start: nowhere,
+        location_npc_end: nowhere,
+        location_quest_area: nowhere,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn contracts(
+    packs: &[Pack],
+    overrides: &[Override],
+    era: EraId,
+    below: &dyn Below,
+    settled: &mut Settled,
+    out: &mut Vec<Written>,
+) -> Result<(), Error> {
+    let rows = rows_of(packs, |r| match r {
+        TableRow::Contract(s) => Some(s),
+        _ => None,
+    });
+    let Some(first) = rows.first().map(|(_, at, _)| *at) else {
+        return Ok(());
+    };
+    let (mut t, version): (ContractTable, u16) =
+        read(below, era, CONTRACTS, "contract table", first)?;
+    let mut sets = Vec::new();
+    for (pack, at, r) in &rows {
+        if r.id == 0 {
+            return Err(Error::source(at, "a contract's number is 1 or more"));
+        }
+        let known = t.contracts.contains_key(&r.id);
+        if !known && r.remove {
+            return Err(Error::source(
+                at,
+                format!("the files have no contract {} to take out", r.id),
+            ));
+        }
+        if !known && !r.remove && r.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
+            return Err(Error::source(
+                at,
+                format!("contract {} is new: it needs a name", r.id),
+            ));
+        }
+        let mut set = |field: &str, value: String| {
+            sets.push(Set {
+                item: format!("contract {} {field}", r.id),
+                at,
+                pack,
+                value,
+                row: *r,
+            });
+        };
+        for (field, v) in CONTRACT_STRINGS.iter().zip(r.strings()) {
+            if let Some(v) = v {
+                set(field, format!("{v:?}"));
+            }
+        }
+        for (field, p) in r.places() {
+            if let Some(p) = p {
+                set(field, format!("{:?} {:?} {}", p.cell, p.at, p.heading));
+            }
+        }
+        if r.remove {
+            set("remove", "true".into());
+        }
+    }
+    let won = winners(overrides, sets, settled);
+    let changed = won.len();
+    let gone: Vec<u32> = won
+        .iter()
+        .filter(|(item, _, _)| item.ends_with(" remove"))
+        .map(|(_, r, _)| r.id)
+        .collect();
+    for (item, r, at) in won {
+        if gone.contains(&r.id) {
+            continue;
+        }
+        let c = t
+            .contracts
+            .entry(r.id)
+            .or_insert_with(|| new_contract(r.id));
+        let field = item.rsplit(' ').next().unwrap_or_default();
+        if let Some(i) = CONTRACT_STRINGS.iter().position(|f| *f == field) {
+            c.strings[i].clone_from(r.strings()[i].expect("set"));
+            continue;
+        }
+        let Some((_, Some(p))) = r.places().into_iter().find(|(f, _)| *f == field) else {
+            continue;
+        };
+        let place = places(std::slice::from_ref(p), below, at)?.remove(0);
+        match field {
+            "npc-start-at" => c.location_npc_start = place,
+            "npc-end-at" => c.location_npc_end = place,
+            _ => c.location_quest_area = place,
+        }
+    }
+    t.contracts.retain(|k, _| !gone.contains(k));
+    let bytes = written(first, CONTRACTS, "contract table", t.encode_for(era))?;
+    out.push(Written {
+        id: CONTRACTS,
+        bytes,
+        version,
+        summary: format!("contracts: {changed} field(s) set"),
     });
     Ok(())
 }

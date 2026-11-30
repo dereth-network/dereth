@@ -366,14 +366,16 @@ mod tables {
     //! Behaviour: none (tooling: a world's changes to the game's own tables compiled into its overlay, over the retail files)
 
     use super::sample;
-    use dereth_assets::tables::{CharGen, EnumMapper, SkillTable, SpellTable, XpTable};
+    use dereth_assets::tables::{
+        CharGen, ContractTable, EnumMapper, SkillTable, SpellTable, XpTable,
+    };
     use dereth_assets::world::CellLandblock;
     use dereth_assets::{Decode, Region};
     use dereth_dat::ModernDat;
     use dereth_primitives::DataId;
     use lyceum_foundry::compile::{self, Compiled};
     use lyceum_foundry::dats::DatSet;
-    use lyceum_foundry::tables::{CHARGEN, CREATURE_TYPES, EXPERIENCE, SKILLS, SPELLS};
+    use lyceum_foundry::tables::{CHARGEN, CONTRACTS, CREATURE_TYPES, EXPERIENCE, SKILLS, SPELLS};
     use lyceum_foundry::world::World;
 
     /// The sample world with `rows` as the sample pack's `records/rules.toml`, and `rival` (when given)
@@ -612,6 +614,81 @@ mod tables {
         assert_eq!((md.trained_cost, md.specialized_cost), (4, 9));
         let cg: CharGen = table(&settled, CHARGEN).unwrap();
         assert_eq!(cg.heritage_groups[&1].skill_credits, 60);
+    }
+
+    /// A contract a pack adds is compiled beside the files' own, with its text, its quest flags and
+    /// its giver standing on the ground; a contract the pack changes keeps every field its row
+    /// leaves alone, and one it takes out is gone.
+    #[test]
+    fn a_contract_a_pack_adds_compiles_beside_the_files_own() {
+        let rows = r#"
+        [[contract]]
+        id = 3001
+        name = "Rats of Holtburg"
+        description = "Kill ten rats in the fields."
+        progress = "%d of 10 rats killed"
+        npc_start = "Aldo Fenn"
+        npc_start_at = { cell = 0xA9B40025, at = [100.0, 100.0, "ground"] }
+        started = "holtburg_rats"
+        counter = "holtburg_rats"
+        repeat = "holtburg_rats_wait"
+
+        [[contract]]
+        id = 1
+        name = "Bitter Winter Renamed"
+
+        [[contract]]
+        id = 2
+        remove = true
+        "#;
+        let c = compiled("tables-contracts", rows, None, "").unwrap();
+        let was: ContractTable = retail(CONTRACTS);
+        let t: ContractTable = table(&c, CONTRACTS).expect("the contract table");
+        assert_eq!(t.contracts.len(), was.contracts.len());
+        let rats = &t.contracts[&3001];
+        assert_eq!(rats.contract_id, 3001);
+        assert_eq!(rats.strings[0], "Rats of Holtburg");
+        assert_eq!(rats.strings[2], "%d of 10 rats killed");
+        assert_eq!(rats.strings[3], "Aldo Fenn");
+        assert_eq!(rats.strings[6], "holtburg_rats");
+        assert_eq!(rats.strings[8], "holtburg_rats");
+        assert_eq!(rats.strings[10], "holtburg_rats_wait");
+        assert!(
+            rats.strings[7].is_empty(),
+            "a flag the row leaves out is empty"
+        );
+        assert_eq!(rats.location_npc_start.cell.0, 0xA9B4_0025);
+        assert_eq!(rats.location_npc_start.frame.origin.x, 100.0);
+        assert!(
+            rats.location_npc_start.frame.origin.z > 0.0,
+            "the giver stands on the ground"
+        );
+        assert_eq!(
+            rats.location_npc_end.cell.0, 0,
+            "no place given is no place"
+        );
+        let renamed = &t.contracts[&1];
+        assert_eq!(renamed.strings[0], "Bitter Winter Renamed");
+        assert_eq!(renamed.strings[1..], was.contracts[&1].strings[1..]);
+        assert_eq!(
+            renamed.location_npc_start,
+            was.contracts[&1].location_npc_start
+        );
+        assert!(!t.contracts.contains_key(&2));
+        for (k, c) in &t.contracts {
+            if ![1, 3001].contains(k) {
+                assert_eq!(c, &was.contracts[k], "contract {k}");
+            }
+        }
+
+        let e = compiled(
+            "tables-contract-unnamed",
+            "[[contract]]\nid = 3002\nstarted = \"x\"\n",
+            None,
+            "",
+        )
+        .expect_err("a new contract with no name");
+        assert!(e.contains("contract 3002 is new: it needs a name"), "{e}");
     }
 
     /// Rows the tables can't take are refused at the row: a skill the table doesn't have, a level the

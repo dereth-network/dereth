@@ -141,8 +141,8 @@ The install is then needed only for the kits' lights.
 
 ### The game's tables
 
-A pack can change the skill table, the experience table, the spell table and character creation,
-which the game reads as well as the server. Each row in `records/` sets only the fields it names;
+A pack can change the skill table, the experience table, the spell table, character creation and
+the contracts, which the game reads as well as the server. Each row in `records/` sets only the fields it names;
 the rest stay as the player's own files have them (or the world's imports, when it has some).
 
 ```toml
@@ -193,7 +193,21 @@ name = "Axeman"
 strength = 100               # and endurance, coordination, quickness, focus, self
 trained = ["Axe", "Melee Defense"]
 specialized = ["Axe"]
+
+[[contract]]                 # a quest the Journal's Contracts tab shows
+id = 2811                    # a number the files lack is a new contract; it needs a name
+name = "Beetles of Kehan"
+description = "Orrin Dask pays for ten beetles killed in the fields."
+progress = "%d of 10 beetles killed"   # the status once the counter has a count
+npc_start = "Orrin Dask"     # and npc_end, who it is handed back to
+npc_start_at = { cell = 0x76970030, at = [84.0, 141.0, "ground"] }   # and npc_end_at, area_at
+started = "kill_beetle"      # the quest flags it follows: stamped, started, finished,
+counter = "kill_beetle"      # counter, timer and repeat
+repeat = "beetle_hunt_wait"
 ```
+
+A contract shows in a character's Journal once an NPC gives it with an `AddContract` emote (its
+number in `stat`); the server works out its stage from the player's quest flags.
 
 The other fields each row can set are listed in the Foundry's `tables` module. A build refuses a row
 the table can't take: a skill or spell the table doesn't have, a level with no experience, a curve
@@ -445,6 +459,7 @@ them with its checks and refuses an edit that would make a new one.
 | `death-treasure 37`, `wielded-treasure 37` | a loot table, every row of it |
 | `skill 6 trained-cost`, `level 20 xp`, `spell 6 name` | one field of one of the game's tables |
 | `starter-area arwic at`, `heritage aluvian skill-credits` | one field of character creation |
+| `contract 2811 name` | one field of a contract |
 
 A world says which pack wins:
 

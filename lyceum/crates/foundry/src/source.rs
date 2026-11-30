@@ -697,6 +697,8 @@ struct RecordsFile {
     heritage_template: Vec<Spanned<crate::tables::HeritageTemplateRow>>,
     #[serde(default, rename = "creature-type")]
     creature_type: Vec<Spanned<crate::tables::CreatureTypeRow>>,
+    #[serde(default)]
+    contract: Vec<Spanned<crate::tables::ContractRow>>,
 }
 
 #[derive(Deserialize)]
@@ -1116,7 +1118,7 @@ fn target(at: &Loc, pack: &str, name: Option<&str>, replace: Option<i64>) -> Res
 }
 
 /// The kinds of row of the game's tables a records file may hold ([`crate::tables`]).
-pub const TABLE_KINDS: [&str; 9] = [
+pub const TABLE_KINDS: [&str; 10] = [
     "skill",
     "experience",
     "level",
@@ -1126,6 +1128,7 @@ pub const TABLE_KINDS: [&str; 9] = [
     "heritage-skill",
     "heritage-template",
     "creature-type",
+    "contract",
 ];
 
 /// The tables' rows of a records file, in the file's order, each with where it starts.
@@ -1148,6 +1151,7 @@ fn table_rows_of(file: &RecordsFile) -> Vec<(usize, crate::tables::TableRow)> {
     table!(heritage_skill, HeritageSkill);
     table!(heritage_template, HeritageTemplate);
     table!(creature_type, CreatureType);
+    table!(contract, Contract);
     table_rows.sort_by_key(|(start, _)| *start);
     table_rows
 }
