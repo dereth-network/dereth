@@ -1,0 +1,8 @@
+id = "conformance.confirm"
+name = "Conformance: confirm"
+version = "0.1.0"
+api = "0.7"
+
+[permissions]
+"auto.trade" = "Gives on its own."
+"auto.nav" = "Uses on its own."

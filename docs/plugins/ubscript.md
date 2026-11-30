@@ -262,6 +262,6 @@ methods a client implements for UtilityBelt's scripts):
 | `TradeAccept`, `TradeAdd`, `TradeDecline`, `TradeEnd`, `TradeReset` | the `trade.*` actions |
 | `VendorAddToBuyList`, `VendorAddToSellList`, `VendorBuyAll`, `VendorSellAll`, `VendorClearBuyList`, `VendorClearSellList` | `vendor.buy` and `vendor.sell` of the lists |
 | `SendTellByObjectId` | partly: a tell by name, so to a player only |
-| `AcceptNextConfirmationRequest` | refused: the plugin interface does not answer the game's confirmations |
+| `AcceptNextConfirmationRequest` | refused: a plugin answers only the questions that follow its own give, use or combine (`game.confirm`, `craft.confirm`), never whatever the game asks next |
 
 So 41 are answered, 4 partly and 4 refused.

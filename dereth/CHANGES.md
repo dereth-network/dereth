@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Headless: the built-in character enters Infiltration worlds too.
+- Plugins: answer the Yes/No question after their own give or use.
 
 ## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.

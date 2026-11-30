@@ -76,6 +76,7 @@ are not changes.
 | `inventory.item_moved` | `id`, `container`, `previous` |
 | `items.appraised` | `id`: an appraisal arrived, whoever asked for it |
 | `craft.confirm` | `question`, `item`, `target`, `chance`, `text`: the server asks whether to go on with a combine this plugin sent (`act.use_on`), as it does when the character's craft dialog option is on; `chance` is the one the server gives, 0 to 1 (nil when its text gives none). Only the plugin whose combine it is hears it, and answers it with `act.confirm`; one left unanswered for 10 seconds is answered No. A question about the player's own combine is the player's, and no plugin hears it |
+| `game.confirm` | `question`, `type` (`yes_no`, or `augmentation` for using an augmentation), `after` (`give` or `use`), `object` (what the plugin gave to, or what it used), `text`: the server asks Yes or No after a give or a use this plugin sent (`items.give`, `act.use`, `act.use_on`), with nothing else given or used since. Only that plugin hears it, and answers it with `act.confirm`; one left unanswered for 10 seconds is answered No. A question after the player's own give or use is the player's, and no plugin hears it |
 | `commerce.vendor_opened` | `id` (the vendor) |
 | `commerce.vendor_closed` | `id` |
 | `commerce.trade_opened` | `partner` |

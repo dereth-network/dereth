@@ -158,6 +158,7 @@ impl World {
             self.refuse(out, quiet, e);
             return Err(e);
         }
+        self.plugin_questions.last_act = Some((crate::questions::Act::Give, target));
         req.send(Request::GiveObjectRequest(InventoryGiveObjectRequest {
             target,
             item,
@@ -365,6 +366,7 @@ impl World {
 
     /// Send inventory-use event `0x0036`.
     pub fn attempt_use(&mut self, req: &mut dyn RequestSink, object: ObjectId) {
+        self.plugin_questions.last_act = Some((crate::questions::Act::Use, object));
         req.send(Request::UseEvent(InventoryUseEvent { object }));
     }
 
@@ -387,6 +389,7 @@ impl World {
         target: ObjectId,
     ) {
         self.crafting.last_use = Some((object, target));
+        self.plugin_questions.last_act = Some((crate::questions::Act::Use, object));
         req.send(Request::UseWithTargetEvent(InventoryUseWithTargetEvent {
             object,
             target,

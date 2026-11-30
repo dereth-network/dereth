@@ -236,14 +236,36 @@ feedback,channel: 0x1A, text},
                     self.stats.ui_requests_handled += 1;
                     continue;
                 }
+                UiRequest::PluginGives(target) => {
+                    game.plugin_questions.plugin_act =
+                        Some((dereth_client_model::questions::Act::Give, target, now.0));
+                    self.stats.ui_requests_handled += 1;
+                    continue;
+                }
+                UiRequest::PluginUses(item) => {
+                    game.plugin_questions.plugin_act =
+                        Some((dereth_client_model::questions::Act::Use, item, now.0));
+                    self.stats.ui_requests_handled += 1;
+                    continue;
+                }
+                UiRequest::AnswerQuestion { context, yes } => {
+                    if let Some(q) = game.plugin_questions.take_question(context) {
+                        self.confirm_server_confirmation(q.confirmation_type, context, yes);
+                    }
+                    self.stats.ui_requests_handled += 1;
+                    continue;
+                }
                 UiRequest::UseOn {
                     item,
                     target,
                     equipped,
                 } => {
                     use dereth_client_model::inventory::use_object::UseOutcome;
-                    // A craft question about this combine is the plugin's to answer.
+                    // A craft question about this combine is the plugin's to answer, and so is a
+                    // Yes/No question that follows it.
                     game.crafting.plugin_use = Some((item, target, now.0));
+                    game.plugin_questions.plugin_act =
+                        Some((dereth_client_model::questions::Act::Use, item, now.0));
                     let split = game.split;
                     let outcome =
                         game.use_object_on(&mut req, &mut out, item, target, equipped, split, now);

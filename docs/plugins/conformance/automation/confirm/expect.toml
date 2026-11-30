@@ -1,0 +1,31 @@
+says = "The server's Yes/No question after the plugin's own give, and its question before an augmentation the plugin used, come to that plugin as game.confirm with what it gave to or used; act.confirm answers each once, and a second answer finds no question."
+[scenario]
+world = "scripted"
+seconds = 4
+[[object]]
+id = 0x80000081
+name = "Nalicana"
+type = "creature"
+place = { ns = 42.2, ew = 33.8001 }
+[[object]]
+id = 0x80000082
+name = "Gauntlet Token"
+type = "misc"
+container = "player"
+[[object]]
+id = 0x80000083
+name = "Clutch of the Miser"
+type = "misc"
+container = "player"
+useability = 0x00000008
+[[step]]
+after = 1.0
+ask = { type = 7, question = 0x93, text = "Give the token?" }
+[[step]]
+after = 2.0
+ask = { type = 6, question = 0x94, text = "Use the gem?" }
+[host]
+policy = { trade = "allow", nav = "allow" }
+[expect]
+status = "running"
+console = ["asked	yes_no	give	true	Give the token?", "confirmed	true	nil", "again	false	no_such_question", "asked	augmentation	use	true	Use the gem?", "confirmed	true	nil", "again	false	no_such_question"]

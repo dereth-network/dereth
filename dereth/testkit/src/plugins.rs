@@ -1590,9 +1590,15 @@ impl PluginRun {
     /// The server asks the character to confirm a craft (`0x0274` of type 5), as it does before a
     /// combine with a chance of failing when the character's craft dialog option is on.
     pub fn ask_craft(&mut self, context: u32, text: &str) {
+        self.ask(5, context, text);
+    }
+
+    /// The server asks the character a question of `confirmation_type` (6 an augmentation's use,
+    /// 7 a plain Yes/No): its context and text.
+    pub fn ask(&mut self, confirmation_type: i32, context: u32, text: &str) {
         self.server_says(&[ui_event(
             &dereth_protocol::comms::CharacterConfirmationRequest {
-                confirmation_type: 5,
+                confirmation_type,
                 context_id: context,
                 text: text.into(),
             },

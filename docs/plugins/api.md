@@ -161,6 +161,13 @@ with a chance of failing; for a combine a plugin sent, the question comes to tha
 `craft.confirm`, with the chance, and `act.confirm(question, yes)` answers it. Nothing is shown to
 the player for it, and a question left 10 seconds is answered No.
 
+**Questions after a give or a use.** Some gives and uses bring a Yes/No question from the server:
+handing a token to a quest giver, using an augmentation gem. When the question follows the
+plugin's own `items.give`, `act.use` or `act.use_on`, and the client has given or used nothing else
+since, it comes to that plugin as `game.confirm` and `act.confirm(question, yes)` answers it, as a
+craft question is answered. Nothing is shown to the player for it, and one left 10 seconds is
+answered No. Every other question is the player's.
+
 Combat (`combat.set_mode`, `combat.attack`, `combat.stop`), metas, VTank meta files, expressions,
 and the heal and debuff helpers are in [automation.md](automation.md).
 Movements of the character (`nav.move_to`, `nav.move_along`, `nav.follow`, `nav.face`, `nav.autorun`, `nav.stop`)

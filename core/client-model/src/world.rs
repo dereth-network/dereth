@@ -112,6 +112,8 @@ pub struct World {
     /// What the server tells of crafting beyond the retail messages, and the craft questions
     /// plugins answer.
     pub crafting: crate::crafting::Crafting,
+    /// The Yes/No questions that follow a plugin's own give or use, which the plugin answers.
+    pub plugin_questions: crate::questions::PluginQuestions,
     /// The component tracker and the busy count — see [`crate::magic`].
     pub magic: crate::magic::MagicState,
     /// The current allegiance hierarchy — see [`crate::allegiance`].
@@ -312,6 +314,7 @@ impl World {
             scroll: crate::scroll::Scroll::default(),
             appraisal: crate::appraisal::AppraisalCache::default(),
             crafting: crate::crafting::Crafting::default(),
+            plugin_questions: crate::questions::PluginQuestions::default(),
             magic: crate::magic::MagicState::default(),
             allegiance: crate::allegiance::AllegianceHierarchy::default(),
             allegiance_aborts: 0,

@@ -807,6 +807,26 @@ pub fn apply_events_at_boundary(
                         continue;
                     }
                 }
+                // **Types 6 and 7**, using an augmentation and a plain Yes/No, that follow a give
+                // or a use the interface for plugins sent: the plugin's to answer, so nothing is
+                // shown.
+                if matches!(m.confirmation_type, 6 | 7) {
+                    let now = inter.craft_clock;
+                    if let Some((after, object)) = game.plugin_questions.plugins_act(now) {
+                        game.plugin_questions.questions.push(
+                            dereth_client_model::questions::ActQuestion {
+                                context: m.context_id,
+                                confirmation_type: m.confirmation_type,
+                                text: m.text,
+                                after,
+                                object,
+                                asked_at: now,
+                            },
+                        );
+                        inter.stats.confirmations_raised += 1;
+                        continue;
+                    }
+                }
                 inter.stats.confirmations_raised += 1;
                 inter.pending_server_confirmations.push((
                     m.confirmation_type,
@@ -824,6 +844,9 @@ pub fn apply_events_at_boundary(
                 let Ok(m) = dereth_protocol::comms::CharacterConfirmationDone::read(&mut r) else {
                     continue;
                 };
+                // A question a plugin was told is no one's once the server takes it back.
+                game.plugin_questions
+                    .withdrawn(m.confirmation_type, m.context_id);
                 inter
                     .pending_confirmation_aborts
                     .push((m.confirmation_type, m.context_id));

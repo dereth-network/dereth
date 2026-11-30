@@ -2108,19 +2108,41 @@ impl PluginHost {
             }
         }
         settled.extend(self.net_answers());
-        // A craft question about a plugin's own combine, to that plugin alone.
+        // A question about a plugin's own combine, give or use, to that plugin alone.
         for (plugin, q) in self.shared.actions.new_questions(frame) {
-            if let Some(i) = self.index(&plugin) {
-                let mut data = Value::map()
-                    .with("question", q.context)
-                    .with("item", q.item.0)
-                    .with("target", q.target.0)
-                    .with("text", q.text.as_str());
-                if let Some(c) = q.chance {
-                    data = data.with("chance", f64::from(c));
+            let Some(i) = self.index(&plugin) else {
+                continue;
+            };
+            let event = match q {
+                actions::Question::Craft(q) => {
+                    let mut data = Value::map()
+                        .with("question", q.context)
+                        .with("item", q.item.0)
+                        .with("target", q.target.0)
+                        .with("text", q.text.as_str());
+                    if let Some(c) = q.chance {
+                        data = data.with("chance", f64::from(c));
+                    }
+                    Event::new("craft.confirm", data)
                 }
-                events.push((Target::One(i), Event::new("craft.confirm", data)));
-            }
+                actions::Question::AfterAct(q) => Event::new(
+                    "game.confirm",
+                    Value::map()
+                        .with("question", q.context)
+                        .with(
+                            "type",
+                            if q.confirmation_type == 6 {
+                                "augmentation"
+                            } else {
+                                "yes_no"
+                            },
+                        )
+                        .with("after", q.after.name())
+                        .with("object", q.object.0)
+                        .with("text", q.text.as_str()),
+                ),
+            };
+            events.push((Target::One(i), event));
         }
         for s in settled {
             let Some(i) = self.index(&s.plugin) else {

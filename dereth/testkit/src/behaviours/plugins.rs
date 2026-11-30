@@ -47,6 +47,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-question-after-a-plugins-own-give-or-use-is-its-alone-to-answer",
+        says: "The server's Yes/No question, or its question before an augmentation is used, that \
+               follows a give or a use a plugin sent, with nothing else given or used since, goes to \
+               that plugin alone as game.confirm, and act.confirm answers it; no other plugin may \
+               answer it, one unanswered for ten seconds is answered No, and a question after the \
+               player's own give or use is left to the player.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ACT-CONFIRM"),
+        station: "dereth-testkit::cpu::plugins::questions::scenario_a_question_after_a_plugins_own_give_or_use_is_its_alone_to_answer",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-refusal-of-something-the-character-said-settles-no-action",
         says: "A plugin action's promise settles on the answer to that action, never on whichever \
                message comes next: a refusal of something the character said (a tell to someone not \
@@ -188,6 +201,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-PK"),
         station: "dereth-testkit::cpu::plugins::scenario_a_player_killers_automation_stops_where_the_world_says",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.automation.a-plugin-answers-the-question-after-its-own-give-or-use",
+        says: "The server's Yes/No question after the plugin's own give, and its question before \
+               an augmentation the plugin used, come to that plugin with what it gave to or used, \
+               and act.confirm answers each once.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CONFIRM-CONFORMANCE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_answers_the_question_after_its_own_give_or_use",
         tier: Tier::Cpu,
     },
     behaviour! {

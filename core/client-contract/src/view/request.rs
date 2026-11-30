@@ -87,6 +87,18 @@ pub enum UiRequest {
         context: u32,
         yes: bool,
     },
+    /// The interface for plugins is giving an item to `0`: a Yes/No question that follows the
+    /// give is the plugin's to answer. Sent just before the give itself.
+    PluginGives(ObjectId),
+    /// The interface for plugins is using `0`: a Yes/No question that follows the use is the
+    /// plugin's to answer. Sent just before the use itself.
+    PluginUses(ObjectId),
+    /// Answer the Yes/No question `context` that followed a give or a use the interface for
+    /// plugins sent.
+    AnswerQuestion {
+        context: u32,
+        yes: bool,
+    },
     /// Close the external container after use, then unregister its range handler.
     CloseExternalContainer(ObjectId),
     /// Hiding the slumlord panel retires every range registration

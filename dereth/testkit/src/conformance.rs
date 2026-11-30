@@ -179,6 +179,9 @@ pub enum Action {
     ),
     /// The server asks the character to confirm a craft: its question's number and text.
     AskCraft(u32, String),
+    /// The server asks the character a question: its type (6 an augmentation's use, 7 a plain
+    /// Yes/No), its number and its text.
+    Ask(i32, u32, String),
 }
 
 /// One timed step.
@@ -423,6 +426,19 @@ pub fn read_case(dir: &Path) -> Case {
                     .and_then(|i| u32::try_from(i).ok())
                     .unwrap_or(1);
                 Action::AskCraft(q, text.to_owned())
+            } else if let Some(text) = s.get("ask").get("text").as_str() {
+                let a = s.get("ask");
+                Action::Ask(
+                    a.get("type")
+                        .as_i64()
+                        .and_then(|t| i32::try_from(t).ok())
+                        .unwrap_or(7),
+                    a.get("question")
+                        .as_i64()
+                        .and_then(|i| u32::try_from(i).ok())
+                        .unwrap_or(1),
+                    text.to_owned(),
+                )
             } else if let Some(id) = s.get("move_object").get("id").as_i64() {
                 let m = s.get("move_object");
                 Action::MoveObject(
@@ -905,6 +921,7 @@ pub fn run(case: &Case) -> Outcome {
                 run.answer_recipes(request, *status, matches.clone());
             }
             Action::AskCraft(question, text) => run.ask_craft(*question, text),
+            Action::Ask(kind, question, text) => run.ask(*kind, *question, text),
         }
     }
     let wait = total - run.since_entry();

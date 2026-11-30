@@ -92,6 +92,12 @@ pub const EVENTS: &[(&str, &str)] = &[
         "question (answered with act.confirm), item, target (the plugin's own combine), chance (0 \
          to 1, as the server gives it; nil when it gives none), text",
     ),
+    (
+        "game.confirm",
+        "question (answered with act.confirm), type (yes_no, or augmentation for an augmentation's \
+         use), after (give or use: the plugin's own act it follows), object (what it gave to, or \
+         what it used), text",
+    ),
     ("commerce.vendor_opened", "id"),
     ("commerce.vendor_closed", "id"),
     ("commerce.trade_opened", "partner"),

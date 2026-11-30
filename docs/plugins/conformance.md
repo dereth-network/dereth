@@ -73,6 +73,9 @@ say = "/xp reset"          # typed in the chat bar
 # teleport = [42.5, 33.5]  # the character spends a second in portal space, then stands there
 # die = true               # the character dies (its count of deaths rises)
 # move_object = { id = 0x80000021, ns = 42.3, ew = 33.8 }   # a scripted object walks there
+# ask = { type = 7, question = 0x92, text = "Give it?" }
+                           # the server asks a question of that type (7 Yes/No, 6 an
+                           # augmentation's use) with that context and text
 # hotkey = "go"            # the player presses the plugin's hotkey node "go"
 # map_click = { ns = 42.3, ew = 33.8, button = "right", shift = true }
                            # the player presses the game's map there (left, no modifier, by default)
