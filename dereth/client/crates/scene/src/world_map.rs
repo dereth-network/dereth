@@ -99,6 +99,12 @@ pub const fn sea_colour() -> [u8; 3] {
     SEA
 }
 
+/// The grid lines' colour, drawn a pixel wide over land and sea alike.
+#[must_use]
+pub const fn grid_colour() -> [u8; 3] {
+    GRID_COLOUR
+}
+
 /// The world's landcell vertices as the landblocks give them: the height, the terrain and whether
 /// a road passes.
 #[derive(Clone)]

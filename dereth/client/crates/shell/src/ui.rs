@@ -2646,13 +2646,43 @@ pub(crate) fn load_chargen_tables(
 }
 
 /// How far a pixel of a world's own map picture may be from the open sea's color, each way, and
-/// still be sea: the grid lines over the sea, blended into a pixel, move it no further.
+/// still be sea.
 const SEA_TOLERANCE: u8 = 12;
+
+/// How far a pixel may be, each way, from a blend of the open sea's color and the grid lines'
+/// color and still be that blend: the rounding of a mean of a few pixels.
+const GRID_BLEND_TOLERANCE: f64 = 4.0;
+
+/// Whether `rgb` is the open sea: near its color, or a blend of it with a grid line's. A picture
+/// made several times larger than the map pages show it has fewer of the world map's pixels in
+/// each of its own, so a grid line darkens the sea pixels it crosses by more than
+/// [`SEA_TOLERANCE`]; a crossing of two by more again.
+fn is_open_sea(rgb: [u8; 3]) -> bool {
+    let sea = dereth_scene::world_map::sea_colour();
+    if rgb
+        .iter()
+        .zip(sea)
+        .all(|(c, s)| c.abs_diff(s) <= SEA_TOLERANCE)
+    {
+        return true;
+    }
+    let grid = dereth_scene::world_map::grid_colour();
+    let along: [f64; 3] = std::array::from_fn(|i| f64::from(grid[i]) - f64::from(sea[i]));
+    let off: [f64; 3] = std::array::from_fn(|i| f64::from(rgb[i]) - f64::from(sea[i]));
+    let t = off.iter().zip(&along).map(|(a, b)| a * b).sum::<f64>()
+        / along.iter().map(|a| a * a).sum::<f64>();
+    (0.0..=1.0).contains(&t)
+        && off
+            .iter()
+            .zip(&along)
+            .all(|(o, a)| (o - t * a).abs() <= GRID_BLEND_TOLERANCE)
+}
 
 /// The part of the world's own map picture in `store` that holds its land, for the creation
 /// screen's town page: the square Horizon's map frames about its land, read off the picture itself,
-/// each pixel of the map pages' marker box that is not the open sea being land. `None` for the
-/// whole picture, and for a picture not in the 24-bit color a converted world's is made in.
+/// each pixel of the map pages' marker box that is not the open sea ([`is_open_sea`]) being land.
+/// `None` for the whole picture, and for a picture not in the 24-bit color a converted world's is
+/// made in.
 fn own_map_crop(
     store: &dereth_dat::RetailDatStore,
 ) -> Option<dereth_ui_screens::screens::chargen::town_page::LandCrop> {
@@ -2700,17 +2730,11 @@ fn land_crop(
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
-    let sea = dereth_scene::world_map::sea_colour();
     let mut land: Option<[usize; 4]> = None;
     for y in y0..y1 {
         for x in x0..x1 {
             let p = &bgr[(y * w + x) * 3..][..3];
-            let rgb = [p[2], p[1], p[0]];
-            if rgb
-                .iter()
-                .zip(sea)
-                .all(|(c, s)| c.abs_diff(s) <= SEA_TOLERANCE)
-            {
+            if is_open_sea([p[2], p[1], p[0]]) {
                 continue;
             }
             land = Some(land.map_or([x, y, x, y], |[w0, n0, e0, s0]| {

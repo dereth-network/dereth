@@ -764,13 +764,14 @@ fn a_world_with_its_own_map_picture_has_it_on_the_town_page_and_its_starts_where
 }
 
 /// A world's own map picture is cropped to the square Horizon's map frames about its land: every
-/// pixel of the marker box not the open sea's color is land, a grid line over the sea is not, and
-/// land filling the box, or none, is the whole picture.
+/// pixel of the marker box not the open sea's color is land, a grid line over the sea is not (also
+/// in a picture made several times larger, where a line and a crossing of two darken the sea
+/// further), land the sea's blue-gray is, and land filling the box, or none, is the whole picture.
 ///
 /// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
 #[test]
 fn a_worlds_own_map_picture_is_cropped_to_the_square_about_its_land() {
-    use dereth_scene::world_map::{land_frame, sea_colour, Square};
+    use dereth_scene::world_map::{grid_colour, land_frame, sea_colour, Square};
     // The picture made twice its shipped size, three bytes a pixel, blue first.
     let (w, h) = (257 * 2, 267 * 2);
     let paint = |bgr: &mut Vec<u8>, x: usize, y: usize, [r, g, b]: [u8; 3]| {
@@ -779,14 +780,39 @@ fn a_worlds_own_map_picture_is_cropped_to_the_square_about_its_land() {
     let sea = sea_colour();
     let mut bgr = [sea[2], sea[1], sea[0]].repeat(w * h);
     assert_eq!(land_crop(&bgr, (w, h)), None, "all sea");
-    // A grid line across the sea, a little darker; a mark outside the marker box; and land.
-    for x in 0..w {
-        paint(&mut bgr, x, 300, sea.map(|c| c - 8));
+    // Grid lines across the sea, as a picture four times its shipped size has them: a sixth of
+    // each of its pixels on a line is the line's, and a third where two cross.
+    let (grid, sea_of) = (grid_colour(), |c: usize| f64::from(sea[c]));
+    let blend = |t: f64| -> [u8; 3] {
+        std::array::from_fn(|c| {
+            let v = (sea_of(c) + t * (f64::from(grid[c]) - sea_of(c))).round();
+            u8::try_from(dereth_primitives::num::to_i32_f64(v)).unwrap_or(0)
+        })
+    };
+    for k in 0..w.max(h) {
+        if k < w {
+            paint(&mut bgr, k, 300, blend(1.0 / 6.0));
+        }
+        if k < h {
+            paint(&mut bgr, 400, k, blend(1.0 / 6.0));
+        }
     }
+    paint(&mut bgr, 400, 300, blend(1.0 / 3.0));
+    // A mark outside the marker box; and land, its eastern edge as blue-gray as a barren land is.
     paint(&mut bgr, 2, 2, [0, 0, 0]);
     for y in 100..200 {
         for x in 200..300 {
-            paint(&mut bgr, x, y, [68, 79, 39]);
+            let barren = x == 299;
+            paint(
+                &mut bgr,
+                x,
+                y,
+                if barren {
+                    [112, 133, 137]
+                } else {
+                    [68, 79, 39]
+                },
+            );
         }
     }
     // The marker box at twice its size: 12..496 across and 16..518 down.
