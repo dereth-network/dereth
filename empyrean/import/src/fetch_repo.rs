@@ -1,8 +1,10 @@
-//! `empyrean-import fetch --world <line>` for a world kept in a repository of its own: one layer's
-//! pack, from the release the line follows.
+//! `empyrean-import fetch` for a world kept in a repository of its own: one layer's pack, from the
+//! release the line follows. A plain fetch takes Dereth's own end of retail (`dereth-eor`), and
+//! `--era` the era's own line (`dereth-launch`, `dereth-infiltration`, `dereth-eor`,
+//! `newdereth-emergence`); ACE's world databases are fetched by naming them ([`crate::fetch`]).
 //!
 //! ```text
-//! empyrean-import fetch --world <line> [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>]]
+//! empyrean-import fetch [--world <line> | --era <era>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>]]
 //! ```
 //!
 //! A line (`empyrean_common::world_release::WORLD_REPOS`) is a repository, a release pinned by its
@@ -53,11 +55,30 @@ pub struct RepoOptions {
     pub out: Option<PathBuf>,
 }
 
-/// Whether `args` (after `fetch`) name a world repository's line with `--world`.
+/// Whether `args` (after `fetch`) ask for a world repository's line: one named with `--world`, or
+/// none named at all, as a plain fetch or one by `--era` asks. Only a `--world` naming one of ACE's
+/// world databases ([`world_release::WORLDS`]) takes ACE's.
 #[must_use]
 pub fn names_a_repo(args: &[String]) -> bool {
-    args.windows(2)
-        .any(|w| w[0] == "--world" && WorldRepo::by_id(&w[1]).is_some())
+    match args.iter().position(|a| a == "--world") {
+        Some(k) => args
+            .get(k + 1)
+            .is_some_and(|w| WorldRepo::by_id(w).is_some()),
+        None => true,
+    }
+}
+
+/// The world repository's line era `era` plays from unless its operator names another: Dereth's
+/// own worlds for Launch, Infiltration and the end of retail, New Dereth's for New Dereth.
+#[must_use]
+pub const fn line_for_era(era: dereth_primitives::EraId) -> &'static WorldRepo {
+    use dereth_primitives::EraId;
+    match era {
+        EraId::Launch => &world_release::DERETH_LAUNCH,
+        EraId::Infiltration => &world_release::DERETH_INFILTRATION,
+        EraId::Eor => &world_release::DERETH_EOR,
+        EraId::NewDereth => &world_release::NEW_DERETH_EMERGENCE,
+    }
 }
 
 /// Reads the options for a world repository's line (the arguments after `fetch`).
@@ -66,6 +87,7 @@ pub fn names_a_repo(args: &[String]) -> bool {
 /// An argument the line doesn't take, or a value that doesn't read.
 pub fn parse_args(args: &[String]) -> Result<RepoOptions, String> {
     let mut line = None;
+    let mut era = None;
     let mut layer = None;
     let mut version = Version::Pinned;
     let mut dir = None;
@@ -96,17 +118,32 @@ pub fn parse_args(args: &[String]) -> Result<RepoOptions, String> {
                         .ok_or_else(|| format!("{v:?} is not a world repository's line"))?,
                 );
             }
+            "--era" => {
+                let v = value()?;
+                era = Some(dereth_primitives::EraId::parse(&v).ok_or_else(|| {
+                    format!("--era wants launch, infiltration, eor or newdereth, got {v:?}")
+                })?);
+            }
             "--layer" => layer = Some(value()?),
             "--dir" => dir = Some(PathBuf::from(value()?)),
             "--pack" => pack = true,
             "--out" => out = Some(PathBuf::from(value()?)),
-            "--era" | "--report" => {
-                return Err(format!("{a} does not apply to a world repository's line"));
+            "--report" => {
+                return Err(
+                    "--report does not apply to a world repository's line: it goes with ACE's world databases (--world patches, 16py)"
+                        .into(),
+                );
             }
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    let line = line.ok_or("--world names no world repository's line")?;
+    // A plain fetch takes the end of retail's.
+    let line = match (line, era) {
+        (Some(_), Some(_)) => return Err("give one of --era and --world".into()),
+        (Some(line), None) => line,
+        (None, Some(era)) => line_for_era(era),
+        (None, None) => &world_release::DERETH_EOR,
+    };
     if !pack && out.is_some() {
         return Err("--out goes with --pack".into());
     }
@@ -578,7 +615,38 @@ mod tests {
         let o = parse_args(&args(&["--world", "newdereth-emergence"])).expect("reads");
         assert_eq!(o.layer, "");
         assert!(!names_a_repo(&args(&["--world", "patches"])));
-        assert!(!names_a_repo(&args(&["--layer", "dereth-eor"])));
+        assert!(!names_a_repo(&args(&["--world", "16py", "--pack"])));
+    }
+
+    /// A plain fetch, and one by era, take Dereth's own world releases: the end of retail's line
+    /// unless an era names another. ACE's world databases are still fetched when `--world` names
+    /// them.
+    #[test]
+    fn a_plain_fetch_and_one_by_era_take_dereths_own_world_releases() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for plain in [&[][..], &["--pack"], &["--layer", "base"]] {
+            assert!(names_a_repo(&args(plain)), "{plain:?}");
+        }
+        let o = parse_args(&args(&["--pack"])).expect("reads");
+        assert_eq!(o.line.id, "dereth-eor");
+        assert_eq!(o.layer, "2014-05-may-patch");
+        for (era, id) in [
+            ("launch", "dereth-launch"),
+            ("infiltration", "dereth-infiltration"),
+            ("eor", "dereth-eor"),
+            ("newdereth", "newdereth-emergence"),
+        ] {
+            let a = args(&["--era", era]);
+            assert!(names_a_repo(&a), "{era}");
+            assert_eq!(parse_args(&a).expect("reads").line.id, id, "{era}");
+        }
+        assert!(parse_args(&args(&["--era", "tod"])).is_err());
+        assert!(parse_args(&args(&["--report", "r.json", "--pack"]))
+            .expect_err("refused")
+            .contains("--world patches"));
+        for ace in ["patches", "16py", "ac1999"] {
+            assert!(!names_a_repo(&args(&["--world", ace])), "{ace}");
+        }
     }
 
     /// The manifest asset of a release from GitHub's answer, with the digest it publishes.

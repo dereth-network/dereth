@@ -1664,12 +1664,15 @@ fn world_arguments(era: &str, source: Source, lines: bool) -> Result<Vec<String>
         ("launch", Source::Release) if lines => world("dereth-launch"),
         ("infiltration", Source::Release) if lines => world("dereth-infiltration"),
         ("eor", Source::Release) if lines => world("dereth-eor"),
-        ("eor", _) => Ok(Vec::new()),
+        // Each by its name, which every Empyrean that plays the era reads: a plain fetch, or one
+        // by era, takes empyrean-world's layer on an Empyrean that has them.
+        ("eor", _) => world("patches"),
         ("infiltration", _) => world("16py"),
         (era, Source::Ace) => Err(format!(
             "ACE has no world database for {}.",
             dereth_launch::eras::label(Some(era))
         )),
+        ("launch", _) => world("ac1999"),
         (era, _) => Ok(vec!["--era".to_owned(), era.to_owned()]),
     }
 }
@@ -1700,9 +1703,9 @@ mod tests {
 
     /// Launch, Infiltration and the end of retail get `empyrean-world`'s layer on an Empyrean that
     /// fetches them; on an older one, the world database each played before. ACE's stays the
-    /// operator's choice for Infiltration and the end of retail, and Launch has none. An
-    /// Infiltration world on an older Empyrean asks by the world's name, which every Empyrean's
-    /// import tool reads; `--era` is only for an era no older tool could play.
+    /// operator's choice for Infiltration and the end of retail, and Launch has none. ACE's and the
+    /// worlds played before are asked for by name, which every Empyrean that plays the era reads:
+    /// a plain fetch, or one by era, takes empyrean-world's layer on an Empyrean that has them.
     #[test]
     fn launch_infiltration_and_the_end_of_retail_get_empyrean_worlds_layers() {
         let args = |era, source, lines| world_arguments(era, source, lines).unwrap();
@@ -1719,18 +1722,21 @@ mod tests {
             ["--world", "dereth-eor"]
         );
         // ACE's, the operator's choice.
-        assert!(args("eor", Source::Ace, true).is_empty());
+        assert_eq!(args("eor", Source::Ace, true), ["--world", "patches"]);
         assert_eq!(args("infiltration", Source::Ace, true), ["--world", "16py"]);
         assert!(world_arguments("launch", Source::Ace, true)
             .unwrap_err()
             .contains("Launch"));
         // An older Empyrean.
-        assert!(args("eor", Source::Release, false).is_empty());
+        assert_eq!(args("eor", Source::Release, false), ["--world", "patches"]);
         assert_eq!(
             args("infiltration", Source::Release, false),
             ["--world", "16py"]
         );
-        assert_eq!(args("launch", Source::Release, false), ["--era", "launch"]);
+        assert_eq!(
+            args("launch", Source::Release, false),
+            ["--world", "ac1999"]
+        );
         for lines in [true, false] {
             assert_eq!(
                 args("newdereth", Source::Release, lines),
@@ -1799,7 +1805,7 @@ mod tests {
         );
         let said = get("launch", Source::Release, false).unwrap();
         assert!(said.contains("offers the move"), "{said}");
-        assert_eq!(*ran.borrow(), ["--world dereth-launch", "--era launch"]);
+        assert_eq!(*ran.borrow(), ["--world dereth-launch", "--world ac1999"]);
         let both = get_database(
             "eor",
             Source::Release,

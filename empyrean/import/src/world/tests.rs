@@ -2204,6 +2204,7 @@ fn a_folder_of_releases_is_read_as_githubs_and_the_tests_find_a_layers_pack_in_i
     use crate::fetch::Version;
     use crate::fetch_repo::{fetch, Folder, Get as _, RepoOptions};
     use empyrean_common::test_paths::world_repo_pack_in;
+    use sha2::Digest as _;
     let dir = Scratch::new("fetch-folder");
     let path = world(
         &dir.0,
@@ -2287,20 +2288,27 @@ int = { Value = 5 }
         world_repo_pack_in(written, Some(root.clone()), None).expect("found"),
         root.join("v0.2.0/1999-12-sudden-season.pack")
     );
-    let pinned = line("v0.1.0", "", "base");
+    // A pin names its release's manifest by its SHA-256.
+    let v1 = super::release::hex(&sha2::Sha256::digest(
+        std::fs::read(root.join("v0.1.0/manifest.json")).expect("released"),
+    ));
+    let pinned = line("v0.1.0", &v1, "base");
     assert_eq!(
         world_repo_pack_in(pinned, Some(root.clone()), None).expect("found"),
         root.join("v0.1.0/base.pack")
     );
     // At v0.1.0 the patch was unwritten, so no release packed its world.
     assert!(world_repo_pack_in(
-        line("v0.1.0", "", "1999-12-sudden-season"),
+        line("v0.1.0", &v1, "1999-12-sudden-season"),
         Some(root.clone()),
         None
     )
     .expect_err("refused")
     .contains("no pack"));
-    let from_cache = line("v0.2.0", "", "base");
+    let v2 = super::release::hex(&sha2::Sha256::digest(
+        std::fs::read(root.join("v0.2.0/manifest.json")).expect("released"),
+    ));
+    let from_cache = line("v0.2.0", &v2, "base");
     assert_eq!(
         world_repo_pack_in(from_cache, None, Some(cache.clone())).expect("found"),
         base

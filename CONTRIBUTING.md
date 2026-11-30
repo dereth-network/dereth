@@ -75,10 +75,12 @@ tests read (no program does):
 - `EMPYREAN_TEST_WORLD_PACK`: a `world.pack` built with `empyrean-import` (see
   [empyrean/SETUP.md](empyrean/SETUP.md); default: `world.pack` at the top of the checkout). It must
   be built from the pinned release's dump: the tests refuse any other, naming the command that
-  rebuilds it (`cargo run -p empyrean-import -- fetch --pack --out world.pack`). An Infiltration pack
+  rebuilds it (`cargo run -p empyrean-import -- fetch --world patches --pack --out world.pack`). An Infiltration pack
   is held to its own pinned dump the same way.
 - `EMPYREAN_WORLD_SQL`: ACE's world-database dump, for the importer's real-dump tests (default: the
-  pinned release in the per-user cache that `cargo run -p empyrean-import -- fetch` downloads it into).
+  pinned release in the per-user cache that `cargo run -p empyrean-import -- fetch --world patches`
+  downloads it into). `empyrean-world`'s pinned release, which the Dereth worlds' tests read, is
+  fetched with `fetch --world dereth-launch` (and `dereth-infiltration`, `dereth-eor`).
 
 The tests of the older eras read four more, also with no default unless noted:
 

@@ -74,7 +74,10 @@ pub fn rebuild_command(pack: &Path, cached_sql: Option<&Path>) -> String {
             sql.display(),
             pack.display()
         ),
-        None => format!("empyrean-import fetch --pack --out \"{}\"", pack.display()),
+        None => format!(
+            "empyrean-import fetch --world patches --pack --out \"{}\"",
+            pack.display()
+        ),
     }
 }
 
@@ -90,7 +93,7 @@ pub fn unusable_pack_message(path: &Path, status: &WorldPackStatus) -> Option<St
             path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         )),
         WorldPackStatus::Missing | WorldPackStatus::Invalid(_) => Some(format!(
-            "No usable world database at {}. Build one with `empyrean-import fetch --pack` (it downloads ACE's world database and writes world.pack in the current folder; SETUP.md section 2), then put world.pack beside empyrean.toml or beside the server executable, or point server.world_pack_path in empyrean.toml at it. Empyrean will now abort startup.",
+            "No usable world database at {}. Build one with `empyrean-import fetch --pack` (it downloads Dereth's own end-of-retail world, `--era` another era's, and writes world.pack in the current folder; SETUP.md section 2), then put world.pack beside empyrean.toml or beside the server executable, or point server.world_pack_path in empyrean.toml at it. Empyrean will now abort startup.",
             path.display()
         )),
     }

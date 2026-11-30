@@ -266,7 +266,10 @@ fn a_pack_from_another_release_is_refused_with_the_command_that_rebuilds_it() {
     );
     assert_eq!(
         world_pack::rebuild_command(pack, None),
-        format!("empyrean-import fetch --pack --out \"{}\"", pack.display())
+        format!(
+            "empyrean-import fetch --world patches --pack --out \"{}\"",
+            pack.display()
+        )
     );
     // A missing or damaged pack keeps the build-one message.
     let missing = world_pack::unusable_pack_message(pack, &WorldPackStatus::Missing).unwrap();
@@ -583,8 +586,8 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
 /// eras; the two checkpoints' packs carry their keys and the Launch world's none. A shard saved on
 /// the dump a checkpoint re-keys, with a house under a guid the keys move, is refused by that
 /// world; one whose houses the keys keep starts, numbered by the world's keys from then on. Read
-/// from the release the tests pin, or a folder of releases (`DERETH_WORLD_RELEASES`); with neither
-/// (no release published yet, none named), there is nothing to read and it says so.
+/// from the release the tests pin (fetched with `empyrean-import fetch --world dereth-launch`), or
+/// a folder of releases (`DERETH_WORLD_RELEASES`); with neither it fails, saying how to fetch it.
 #[test]
 fn empyrean_worlds_released_layers_load_in_their_eras_and_check_a_shard_by_their_keys() {
     use empyrean_common::era::EraId;
@@ -592,15 +595,10 @@ fn empyrean_worlds_released_layers_load_in_their_eras_and_check_a_shard_by_their
     if !cfg!(feature = "real-content") {
         return;
     }
-    if !world_release::DERETH_LAUNCH.has_pin()
-        && world_release::DERETH_LAUNCH.release_folder().is_none()
-    {
-        eprintln!(
-            "empyrean-world has no release this build pins, and {} names no folder of releases: nothing to read",
-            world_release::RELEASES_VAR
-        );
-        return;
-    }
+    assert!(
+        world_release::DERETH_LAUNCH.has_pin(),
+        "this build pins an empyrean-world release"
+    );
     let open = |line: &WorldRepo| {
         let path =
             empyrean_common::test_paths::world_repo_pack(line).unwrap_or_else(|e| panic!("{e}"));

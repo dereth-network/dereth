@@ -120,7 +120,7 @@ pub fn world_pack() -> PathBuf {
         &path,
         &world_release::PATCHES,
         "EMPYREAN_TEST_WORLD_PACK",
-        "",
+        " --world patches",
     );
     path
 }
@@ -256,19 +256,23 @@ pub fn world_repo_pack_in(
             })?
         };
         let dir = folder.join(&tag);
-        (
-            dir.clone(),
-            read_manifest(&dir.join(world_release::MANIFEST))?,
-        )
+        let path = dir.join(world_release::MANIFEST);
+        let m = read_manifest(&path)?;
+        if line.has_pin() {
+            check_pin(line, &path)?;
+        }
+        (dir.clone(), m)
     } else if line.has_pin() {
         let cache = cache.ok_or("no per-user cache folder")?;
         let path = cache.join(line.manifest_name(line.pinned_tag));
-        let m = read_manifest(&path).map_err(|e| {
+        let fetch = |e: String| {
             format!(
                 "{e} (`cargo run --profile test-release -p empyrean-import -- fetch --world {}` keeps it there)",
                 line.id
             )
-        })?;
+        };
+        let m = read_manifest(&path).map_err(fetch)?;
+        check_pin(line, &path).map_err(fetch)?;
         (cache, m)
     } else {
         return Err(format!(
@@ -323,6 +327,27 @@ fn newest_release(folder: &Path) -> Option<String> {
                 .map(|n| n.parse::<u64>().unwrap_or(0))
                 .collect::<Vec<_>>()
         })
+}
+
+/// The manifest at `path` is the one `line` pins: its SHA-256 the pinned one.
+fn check_pin(line: &world_release::WorldRepo, path: &Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let found: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if found == line.pinned_manifest_sha256 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not {} {}'s manifest this build pins: its SHA-256 is {found}, not {}",
+            path.display(),
+            line.key(),
+            line.pinned_tag,
+            line.pinned_manifest_sha256
+        ))
+    }
 }
 
 fn read_manifest(path: &Path) -> Result<serde_json::Value, String> {
@@ -417,5 +442,60 @@ mod tests {
         let dir = scratch("absent");
         refuse_stale(&dir.join("world.pack"), &world_release::PATCHES, "VAR", "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pinned world line's manifest is read only when it is the release the build pins: the
+    /// cached copy fetch keeps, or a folder of releases', each checked by its SHA-256; another
+    /// manifest under that name is refused, and none at all says how to fetch it.
+    #[test]
+    fn a_pinned_world_lines_manifest_must_be_the_pinned_one() {
+        use sha2::{Digest, Sha256};
+        let manifest = br#"{"format":2,"world":"empyrean-world","release":"v0.1.0","layers":[{"id":"base","dataset_id":"ab","era":"launch","written":true,"pack":{"release":"v0.1.0","asset":"base.pack","sha256":"00","size":1}}]}"#;
+        let sha: String = Sha256::digest(manifest)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let line = world_release::WorldRepo {
+            pinned_tag: "v0.1.0",
+            pinned_manifest_sha256: Box::leak(sha.into_boxed_str()),
+            ..world_release::DERETH_LAUNCH
+        };
+        // The fetch cache.
+        let cache = scratch("pinned-manifest-cache");
+        let missing = world_repo_pack_in(&line, None, Some(cache.clone())).unwrap_err();
+        assert!(missing.contains("fetch --world dereth-launch"), "{missing}");
+        std::fs::write(cache.join(line.manifest_name("v0.1.0")), manifest).unwrap();
+        std::fs::write(cache.join(line.pack_name("ab")), b"a pack").unwrap();
+        assert_eq!(
+            world_repo_pack_in(&line, None, Some(cache.clone())),
+            Ok(cache.join(line.pack_name("ab")))
+        );
+        std::fs::write(cache.join(line.manifest_name("v0.1.0")), b"{\"layers\":[]}").unwrap();
+        let other = world_repo_pack_in(&line, None, Some(cache.clone())).unwrap_err();
+        assert!(
+            other.contains("is not empyrean-world v0.1.0's manifest"),
+            "{other}"
+        );
+        // A folder of releases.
+        let folder = scratch("pinned-manifest-folder");
+        std::fs::create_dir_all(folder.join("v0.1.0")).unwrap();
+        std::fs::write(
+            folder.join("v0.1.0").join(world_release::MANIFEST),
+            manifest,
+        )
+        .unwrap();
+        std::fs::write(folder.join("v0.1.0").join("base.pack"), b"a pack").unwrap();
+        assert_eq!(
+            world_repo_pack_in(&line, Some(folder.clone()), None),
+            Ok(folder.join("v0.1.0").join("base.pack"))
+        );
+        std::fs::write(
+            folder.join("v0.1.0").join(world_release::MANIFEST),
+            b"{\"layers\":[]}",
+        )
+        .unwrap();
+        assert!(world_repo_pack_in(&line, Some(folder.clone()), None).is_err());
+        let _ = std::fs::remove_dir_all(&cache);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

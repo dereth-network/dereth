@@ -15,7 +15,7 @@
 //! to set it (no environment variable is read), so a build is reproducible.
 //!
 //! ```text
-//! empyrean-import fetch [--era <era> | --world <world>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]
+//! empyrean-import fetch [--era <era> | --world <world>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]
 //! empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...
 //!             [--now <YYYY-MM-DD HH:MM:SS>] [--era <era>] [--allow-skipped] [--allow-unknown-tables]
 //!             [--allow-unknown-columns] --out <world.pack> [--report <report.json>]
@@ -131,8 +131,8 @@ use empyrean_content::PackContent;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: empyrean-import fetch [--era launch|infiltration|eor | --world patches|16py|ac1999] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]\n\
-         \x20                  (downloads ACE-World {pin} by default into {cache})\n\
+        "usage: empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world dereth-launch|dereth-infiltration|dereth-eor|newdereth-emergence|patches|16py|ac1999] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]\n\
+         \x20                  (Dereth's own end-of-retail world by default; ACE-World {pin} with --world patches; into {cache})\n\
          \x20      empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...\n\
          \x20                  [--now <YYYY-MM-DD HH:MM:SS>] [--era eor|infiltration|launch] [--allow-skipped] [--allow-unknown-tables]\n\
          \x20                  [--allow-unknown-columns] --out <world.pack> [--report <report.json>]\n\

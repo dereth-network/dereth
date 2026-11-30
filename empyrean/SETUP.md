@@ -26,7 +26,7 @@ Contents:
 | --- | --- |
 | The retail dat files: `client_portal.dat`, `client_cell_1.dat`, `client_highres.dat`, `client_local_English.dat` | Your own Asheron's Call client install. The project ships none, and never will. |
 | `empyrean-server` and `empyrean-import` (`.exe` on Windows) | A release package, or built from source (below). |
-| ACE-World's world database | The SQL release of ACE-World-16PY-Patches, which `empyrean-import fetch` downloads for you (section 2). |
+| The world database | Dereth's own world releases ([empyrean-world](https://github.com/dereth-network/empyrean-world)), which `empyrean-import fetch` downloads for you (section 2). ACE-World's SQL release stays a choice for the end of retail. |
 
 A release package holds the two binaries, this guide, `README.md`, `DIVERGENCES.md`, `ACE-BUGS.md`,
 `empyrean.toml.example`, `LICENSE`, `NOTICE.txt` (which names the exact source commit the release
@@ -55,14 +55,28 @@ xattr -d com.apple.quarantine empyrean-server empyrean-import
 
 ## 2. Build the world database
 
-The server reads its world (every creature, item, spawn, quest and recipe) from `world.pack`,
-which you build from ACE-World's SQL release. The project does not distribute packs: you download
-the release and build your own. ACE-World's data is licensed AGPL-3.0 by its authors.
+The server reads its world (every creature, item, spawn, quest and recipe) from `world.pack`.
 
 ### 2.1 The one command
 
 ```
 empyrean-import fetch --pack
+```
+
+This downloads the end of retail's world from Dereth's own world releases
+(https://github.com/dereth-network/empyrean-world, the release this server build was tested
+against), checks it against the SHA-256 its manifest gives, and writes `world.pack` in the current
+folder. `--era launch` or `--era infiltration` takes that era's world instead, from the same
+releases. The release and its pack are kept in the cache folder below.
+
+### 2.1.1 ACE-World's world database
+
+ACE-World's SQL release stays a choice for the end of retail (`--world patches`), and the February
+2005 world for Infiltration (`--world 16py`). The project does not distribute ACE's packs: you
+download the release and build your own. ACE-World's data is licensed AGPL-3.0 by its authors.
+
+```
+empyrean-import fetch --world patches --pack
 ```
 
 This downloads the ACE-World release this server build was tested against from

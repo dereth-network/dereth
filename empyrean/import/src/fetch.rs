@@ -1,17 +1,19 @@
-//! `empyrean-import fetch`: downloads ACE-World's SQL release from GitHub, verifies it, unzips it
-//! and keeps the dump in the per-user cache the tests also look in.
+//! `empyrean-import fetch --world patches|16py|ac1999`: downloads one of ACE's world databases (or
+//! ac1999's) from GitHub, verifies it, unzips it and keeps the dump in the per-user cache the tests
+//! also look in. A plain fetch, or one by `--era`, takes Dereth's own world releases instead
+//! ([`crate::fetch_repo`]).
 //!
 //! ```text
 //! empyrean-import fetch [--era <era> | --world <world>] [--version <n> | --latest] [--dir <folder>]
 //!             [--pack [--out <world.pack>] [--report <report.json>]]
 //! ```
 //!
-//! - `--era` names the era to play, `launch`, `infiltration` or `eor`, and fetches that era's world.
-//! - `--world` names a world database instead (`empyrean_common::world_release::WORLDS`): `patches`, the
-//!   end-of-retail world and the default, `16py`, the February 2005 world, or `ac1999`, the world
-//!   as it launched in 1999. Each has its own repository. A world kept as patch layers in a
-//!   repository of its own (`dereth-launch`, `dereth-infiltration`, `dereth-eor`,
-//!   `newdereth-emergence`) is fetched a layer at a time ([`crate::fetch_repo`]).
+//! - `--world` names one of these world databases (`empyrean_common::world_release::WORLDS`):
+//!   `patches`, ACE's end-of-retail world, `16py`, the February 2005 world, or `ac1999`, the world
+//!   as it launched in 1999. Each has its own repository. With no `--world`, or one naming a world
+//!   kept as patch layers in a repository of its own (`dereth-launch`, `dereth-infiltration`,
+//!   `dereth-eor`, `newdereth-emergence`), the world is fetched a layer at a time
+//!   ([`crate::fetch_repo`]): Dereth's own, the end of retail's unless `--era` names another.
 //! - `ac1999`'s releases carry a built pack, not a dump, and it has no pin: with no version it
 //!   fetches the newest published release. `--pack` copies that pack to `--out`; `--report` does
 //!   not apply, since the release's zip holds the report it was built with.

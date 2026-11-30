@@ -51,7 +51,7 @@ The server reads no environment variables. Everything is set in `empyrean.toml`.
 ## empyrean-import
 
 ```
-empyrean-import fetch [--era launch|infiltration|eor | --world patches|16py|ac1999] [--version <n> | --latest] [--dir <folder>]
+empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world <world>] [--layer <id>] [--version <n> | --latest] [--dir <folder>]
                       [--pack [--out <world.pack>] [--report <report.json>]]
 empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...
                 [--now <YYYY-MM-DD HH:MM:SS>] [--era eor|infiltration]

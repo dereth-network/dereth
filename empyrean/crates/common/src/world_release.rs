@@ -153,14 +153,12 @@ pub struct WorldRepo {
 pub const MANIFEST: &str = "manifest.json";
 
 /// Dereth from launch, at Launch: its base. Its release pin is the one `empyrean-world` release
-/// every Dereth line follows and the tests read (the lines below take it from here); empty until
-/// that world's first release is published, while the tests read a folder of releases instead
-/// ([`RELEASES_VAR`]).
+/// every Dereth line follows and the tests read (the lines below take it from here).
 pub const DERETH_LAUNCH: WorldRepo = WorldRepo {
     id: "dereth-launch",
     repository: "dereth-network/empyrean-world",
-    pinned_tag: "",
-    pinned_manifest_sha256: "",
+    pinned_tag: "v0.1.0",
+    pinned_manifest_sha256: "aaad92927619167841c1b6a7a048f29d84734fd845bd75f97adf5315dcf832ff",
     layer: "base",
 };
 
