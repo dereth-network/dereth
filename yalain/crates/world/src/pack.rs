@@ -471,15 +471,10 @@ pub(crate) fn paid_for<S: Store>(
     n: u32,
 ) -> u32 {
     let plain = worth(s, template, own_value, n);
-    let perk = s.players.get(&world).and_then(|p| {
-        let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-        let held = crate::skills::held(&starting, &p.play.skills);
-        crate::skills::perk_value(
-            &s.skill_table,
-            &held,
-            crate::skills::perk_kind::TRANSMUTATION,
-        )
-    });
+    let perk = s
+        .players
+        .get(&world)
+        .and_then(|p| crate::skills::player_perk(s, p, crate::skills::perk_kind::TRANSMUTATION));
     let Some(perk) = perk.filter(|v| *v > 1.0) else {
         return plain;
     };

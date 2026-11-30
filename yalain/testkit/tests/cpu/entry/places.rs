@@ -1424,7 +1424,13 @@ fn a_gate_on_a_quest_had_lets_failed_completed_and_under_way_through() {
         }]
     };
     let at = |held: &[yalain_world::state::QuestState]| {
-        quest_refusal(held, QUEST, yalain_content::QuestGate::HAD, 0.0, 0)
+        quest_refusal(
+            &yalain_content::QuestTable::default(),
+            held,
+            QUEST,
+            yalain_content::QuestGate::HAD,
+            0,
+        )
     };
     assert_eq!(at(&[]), Some(10_019));
     assert_eq!(at(&had(status::UNDERWAY)), None);

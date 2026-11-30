@@ -835,26 +835,23 @@ fn mounted<S: Store>(s: &Server<S>, p: &crate::world::Player) -> bool {
 /// Why a quest is not where an item needs it, if it is not: needed under way (at a phase, when
 /// the status names one) or completed, the player never had it (10019) or has it otherwise
 /// (10020); needed had in any way, the player never had it (10019) or cancelled it (10020); needed
-/// able to be given, the player has it under way or completed and not yet to be taken again (10020).
+/// able to be given, the player may not be given it now (10020), as a quest's giving judges it
+/// ([`crate::quests::free_to_be_given`]: under way, done once, or its wait after its completion,
+/// failure or cancelling not over).
 #[must_use]
 pub fn quest_refusal(
+    quests: &yalain_content::QuestTable,
     held: &[crate::state::QuestState],
     quest: u32,
     needed: u32,
-    retry: f64,
     now_unix: i64,
 ) -> Option<u32> {
     use crate::quests::status;
     let had = held.iter().find(|q| q.quest == quest);
     let raw = needed & 0xF000_0000;
     if raw == CAN_BE_BESTOWED {
-        let again = had.is_none_or(|q| {
-            #[allow(clippy::cast_precision_loss)]
-            let waited = (now_unix - q.updated) as f64;
-            q.status != status::UNDERWAY
-                && (q.status != status::COMPLETED || (retry > 0.0 && waited >= retry))
-        });
-        return (!again).then_some(refusal::WRONG_QUEST_STATUS);
+        let free = crate::quests::free_to_be_given(quests, held, quest, now_unix);
+        return (!free).then_some(refusal::WRONG_QUEST_STATUS);
     }
     let Some(q) = had else {
         return Some(refusal::LACKING_QUEST);
@@ -897,7 +894,7 @@ pub fn needs_quest<S: Store>(
 ) -> Option<u32> {
     let def = s.quests.quest(quest)?;
     let held = &s.players.get(&world)?.play.quests;
-    let why = quest_refusal(held, def.id, needed, def.retry, clock.unix)?;
+    let why = quest_refusal(&s.quests, held, def.id, needed, clock.unix)?;
     Some(if def.hidden {
         refusal::MYSTERIOUS_USE
     } else {
@@ -923,7 +920,7 @@ pub fn take_gate<S: Store>(
     let needed = props
         .word("Usage_RequiredQuestStatus_ForTaking")
         .unwrap_or(crate::quests::status::UNDERWAY);
-    let why = quest_refusal(held, def.id, needed, def.retry, clock.unix)?;
+    let why = quest_refusal(&s.quests, held, def.id, needed, clock.unix)?;
     Some(if def.hidden {
         refusal::MYSTERIOUS_TAKE
     } else if why == refusal::LACKING_QUEST {

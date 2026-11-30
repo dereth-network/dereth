@@ -318,7 +318,7 @@ fn may_have<S: Store>(s: &Server<S>, world: ConnId, sale: &Sale, now_unix: i64) 
         p.race,
         crate::examine::level_of(&p.qualities),
         &|q| held.iter().find(|h| h.quest == q).map(|h| h.status),
-        &|q| crate::quests::free_to_be_given(s, held, q, now_unix),
+        &|q| crate::quests::free_to_be_given(&s.quests, held, q, now_unix),
     )
 }
 

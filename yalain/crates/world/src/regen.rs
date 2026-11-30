@@ -183,10 +183,8 @@ fn blood<S: Store>(s: &Server<S>, p: &crate::world::Player, which: u32, night: b
     } else {
         perk_kind::DIURNAL
     };
-    let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-    let skills = crate::skills::held(&starting, &p.play.skills);
     #[allow(clippy::cast_possible_truncation)]
-    crate::skills::perk_value(&s.skill_table, &skills, kind).map_or(0.0, |v| v as f32)
+    crate::skills::player_perk(s, p, kind).map_or(0.0, |v| v as f32)
 }
 
 /// One of a player's regeneration rates as its effects make it: the quality (or the rate a player

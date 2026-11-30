@@ -348,13 +348,11 @@ fn in_front(at: &StoredPosition) -> StoredPosition {
     p
 }
 
-/// What a player holds of a kind of perk.
+/// What a player has of a kind of perk, its effects' changes with it.
 fn perk<S: Store>(s: &Server<S>, world: ConnId, kind: u32) -> Option<f64> {
-    s.players.get(&world).and_then(|p| {
-        let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-        let held = crate::skills::held(&starting, &p.play.skills);
-        crate::skills::perk_value(&s.skill_table, &held, kind)
-    })
+    s.players
+        .get(&world)
+        .and_then(|p| crate::skills::player_perk(s, p, kind))
 }
 
 /// The units a player's mining perks add to each use of a summoned node of a craft skill: the

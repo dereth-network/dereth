@@ -758,6 +758,54 @@ pub fn chained_float(
     v
 }
 
+/// What a holder's effects make of a perk's quality ([`crate::skills::perk_quality`]) from what its
+/// skills give (`held`): from that, or from 0 without it, each change of the chain in turn as
+/// [`chained_float`] makes them, with a perk's own precision. One whose effects change the quality
+/// has the perk though it holds no skill of it; none when it holds none and nothing in the chain
+/// changes it.
+#[must_use]
+pub fn chained_perk(
+    table: &crate::effect_defs::EffectTable,
+    records: &[EffectState],
+    stat: u32,
+    held: Option<f64>,
+) -> Option<f64> {
+    use crate::effect_defs::numeric;
+    let chain = chain(table, records, stat);
+    if chain.is_empty() {
+        return held;
+    }
+    let mut v = held.unwrap_or(0.0);
+    for (d, spellcraft) in chain {
+        for (s, flags, m) in d.numeric_changes(spellcraft) {
+            if s != stat {
+                continue;
+            }
+            let m = f64::from(m);
+            v = if flags & numeric::ADD != 0 {
+                v + m
+            } else if flags & numeric::MULTIPLY != 0 {
+                v * m
+            } else if flags & numeric::OVERRIDE != 0 {
+                m
+            } else {
+                v
+            };
+            let least = if flags & numeric::NON_ZERO != 0 {
+                0.001
+            } else {
+                0.0
+            };
+            if flags & numeric::POSITIVE_ONLY != 0 && v <= 0.0 {
+                v = least;
+            } else if flags & numeric::NEGATIVE_ONLY != 0 && v >= 0.0 {
+                v = -least;
+            }
+        }
+    }
+    Some(v)
+}
+
 /// What a holder's effects make of a whole-number quality from `value`, as [`chained_float`] does
 /// with whole numbers: a magnitude added is cut to a whole number first, a product is cut to one
 /// after, and a value kept from nothing is one.
@@ -837,7 +885,7 @@ fn added_by_skills<S: Store>(s: &Server<S>, p: &crate::world::Player, max_qualit
     };
     let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
     let skills = crate::skills::held(&starting, &p.play.skills);
-    let perk = crate::skills::perk_value(&s.skill_table, &skills, kind)
+    let perk = crate::skills::perk_with_effects(s, p, &skills, kind)
         .map_or(0, dereth_primitives::num::to_i32_f64);
     attribute(s, p, &skills, category) + perk
 }

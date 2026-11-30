@@ -1,6 +1,6 @@
 //! Heroes' combat perks: a perk's skill records its kind and the value at its rank (the install's
 //! perk records, three to six ranks each), and the player holds the highest rank it has of a kind
-//! ([`crate::skills::perk_value`]). What each kind does (Turbine, May 2005, with each perk's
+//! ([`crate::skills::perk_value`]), with what its effects make of it ([`crate::skills::player_perk`]). What each kind does (Turbine, May 2005, with each perk's
 //! first-rank amount; the later ranks as their records hold):
 //!
 //! - **Night Stalker, Day Stalker:** accuracy by night, by day (+15, 30, 50);
@@ -71,11 +71,9 @@ pub mod category {
     pub const ARCANE: u32 = 4;
 }
 
-/// What a player holds of a kind of perk.
+/// What a player has of a kind of perk, its effects' changes with it.
 fn perk<S: Store>(s: &Server<S>, p: &Player, kind: u32) -> Option<f64> {
-    let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-    let skills = crate::skills::held(&starting, &p.play.skills);
-    crate::skills::perk_value(&s.skill_table, &skills, kind)
+    crate::skills::player_perk(s, p, kind)
 }
 
 /// The category of a creature, by its template (none for a player or a template that names none).

@@ -462,8 +462,46 @@ pub mod perk_kind {
     ];
 }
 
+/// The type of the qualities effects change to change a perk: an effect names a kind of perk as
+/// `PERK_QUALITY << 16 | kind`.
+pub const PERK_QUALITY: u32 = 0x84;
+
+/// The quality effects change to change a kind of perk.
+#[must_use]
+pub const fn perk_quality(kind: u32) -> u32 {
+    PERK_QUALITY << 16 | kind
+}
+
+/// What a player has of a kind of perk: what its skills give ([`perk_value`]) as its effects change
+/// it ([`crate::effects::chained_perk`]). An effect that raises a perk adds to the rank held, and
+/// gives it, from nothing, to a player that holds no rank; none when it holds none and no effect
+/// changes it.
+#[must_use]
+pub fn player_perk<S: Store>(s: &Server<S>, p: &crate::world::Player, kind: u32) -> Option<f64> {
+    let starting = s.start.skills.get(&p.race).map_or(&[][..], Vec::as_slice);
+    let skills = held(starting, &p.play.skills);
+    perk_with_effects(s, p, &skills, kind)
+}
+
+/// [`player_perk`] for a player whose skills held are already gathered.
+#[must_use]
+pub fn perk_with_effects<S: Store>(
+    s: &Server<S>,
+    p: &crate::world::Player,
+    skills: &[Held],
+    kind: u32,
+) -> Option<f64> {
+    crate::effects::chained_perk(
+        &s.effect_table,
+        &p.play.effects,
+        perk_quality(kind),
+        perk_value(&s.skill_table, skills, kind),
+    )
+}
+
 /// The places the bags' perk a character holds adds to its last bag: of its ranks held, the
-/// highest's.
+/// highest's. Its skills alone: the pack's places follow its skills as they change, never an
+/// effect's start or end.
 #[must_use]
 pub fn bag_places(table: &SkillTable, skills: &[Held]) -> u32 {
     perk_value(table, skills, perk_kind::BAGS).map_or(0, |v| {
@@ -1389,9 +1427,7 @@ pub fn with_fast_learner<S: Store>(s: &Server<S>, world: ConnId, xp: u64) -> u64
     let Some(p) = s.players.get(&world) else {
         return xp;
     };
-    let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-    let skills = held(&starting, &p.play.skills);
-    match perk_value(&s.skill_table, &skills, perk_kind::FAST_LEARNER) {
+    match player_perk(s, p, perk_kind::FAST_LEARNER) {
         #[allow(
             clippy::cast_precision_loss,
             clippy::cast_possible_truncation,

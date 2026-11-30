@@ -152,3 +152,18 @@ fn a_swimmer_with_no_vigor_left_drowns_when_its_health_runs_out() {
         quals::int(&h.server.players[&world].qualities, quality::HEALTH)
     );
 }
+
+/// An effect that raises Swimming Mastery takes its share off what swimming costs a player without
+/// the perk while it runs, and nothing once it has run out.
+/// Behaviour: server.perks.raised-by-effects
+#[test]
+fn an_effect_raising_swimming_mastery_takes_its_share_off_until_it_runs_out() {
+    let (mut h, world) = in_the_water(1.6, GREATEST, GREATEST, false);
+    let cut = |h: &Harness| yalain_world::swimming::swims(&h.server, &h.server.players[&world]);
+    assert_eq!(cut(&h), Some(0.0), "swims, nothing off");
+    yalain_testkit::raise_perk(&mut h, world, 0x6F00_7C03, 17, 0.3, 5.0);
+    let off = cut(&h).expect("swims");
+    assert!((off - 0.3).abs() < 1e-6, "the effect's share: {off}");
+    h.run_to(yalain_net::LocalTime(h.now.0 + 6.0));
+    assert_eq!(cut(&h), Some(0.0), "run out");
+}

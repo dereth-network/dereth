@@ -159,12 +159,8 @@ fn deadly_precision_adds_to_a_players_chance_of_a_critical() {
     assert!((chance(&h) - 0.015).abs() < 1e-9);
 }
 
-/// Fortitude makes a heal of a player's health more by its share (0.24 at its top rank: a heal of
-/// 100 heals 124).
-/// Behaviour: server.perks.criticals-heals-notice
-#[test]
-fn fortitude_makes_the_heals_a_player_receives_more() {
-    let (mut h, _, _, world, _) = beside_a_beetle();
+/// What a heal of 100 health heals a player at 100 of 1,000.
+fn healed(h: &mut Harness, world: ConnId) -> i32 {
     h.server.effect_table.effects.insert(
         HEAL,
         EffectDef {
@@ -175,27 +171,57 @@ fn fortitude_makes_the_heals_a_player_receives_more() {
             ..yalain_testkit::plain_effect(HEAL)
         },
     );
-    let healed = |h: &mut Harness| -> i32 {
-        let p = h.server.players.get_mut(&world).expect("in the world");
-        quals::set_int(&mut p.qualities, quality::HEALTH_MAX, 1000);
-        quals::set_int(&mut p.qualities, quality::HEALTH, 100);
-        let clock = h.clock();
-        effects::apply_on(
-            &mut h.server,
-            &mut h.net,
-            On::Player(world),
-            HEAL,
-            Cast {
-                spellcraft: 10.0,
-                ..Cast::default()
-            },
-            clock,
-        );
-        quals::int(&h.server.players[&world].qualities, quality::HEALTH).expect("health") - 100
-    };
-    assert_eq!(healed(&mut h), 100);
+    let p = h.server.players.get_mut(&world).expect("in the world");
+    quals::set_int(&mut p.qualities, quality::HEALTH_MAX, 1000);
+    quals::set_int(&mut p.qualities, quality::HEALTH, 100);
+    let clock = h.clock();
+    effects::apply_on(
+        &mut h.server,
+        &mut h.net,
+        On::Player(world),
+        HEAL,
+        Cast {
+            spellcraft: 10.0,
+            ..Cast::default()
+        },
+        clock,
+    );
+    quals::int(&h.server.players[&world].qualities, quality::HEALTH).expect("health") - 100
+}
+
+/// Fortitude makes a heal of a player's health more by its share (0.24 at its top rank: a heal of
+/// 100 heals 124).
+/// Behaviour: server.perks.criticals-heals-notice
+#[test]
+fn fortitude_makes_the_heals_a_player_receives_more() {
+    let (mut h, _, _, world, _) = beside_a_beetle();
+    assert_eq!(healed(&mut h, world), 100);
     holds_perk(&mut h, world, 24, 0.24);
-    assert_eq!(healed(&mut h), 124);
+    assert_eq!(healed(&mut h, world), 124);
+}
+
+/// An effect that raises Fortitude (the install's Orulaan's Fortitude: 0.12) makes the heals of a
+/// player without the perk more by its share while it runs, adds its share to a rank held, and
+/// stops once it has run out.
+/// Behaviour: server.perks.raised-by-effects
+#[test]
+fn an_effect_raising_fortitude_makes_heals_more_until_it_runs_out() {
+    const FORTITUDE_RAISED: u32 = 0x6F00_7B02;
+    let (mut h, _, _, world, _) = beside_a_beetle();
+    yalain_testkit::raise_perk(&mut h, world, FORTITUDE_RAISED, 24, 0.12, 30.0);
+    assert_eq!(healed(&mut h, world), 112, "no rank held");
+    holds_perk(&mut h, world, 24, 0.24);
+    assert_eq!(healed(&mut h, world), 136, "with the rank held");
+    h.run_to(yalain_net::LocalTime(h.now.0 + 31.0));
+    assert!(
+        !h.server.players[&world]
+            .play
+            .effects
+            .iter()
+            .any(|e| e.state == FORTITUDE_RAISED),
+        "run out"
+    );
+    assert_eq!(healed(&mut h, world), 124, "the rank alone");
 }
 
 /// Imposing Facade makes the damage a player does count for more as the creature it hurts

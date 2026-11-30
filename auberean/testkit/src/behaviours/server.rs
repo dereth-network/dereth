@@ -9686,6 +9686,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.items.needs-its-quest-able-to-be-given",
+        says: "An item that needs its quest able to be given is used as the quest would be given: \
+               never had, or its wait after a completion, failure or cancelling over; refused while \
+               it is under way, while that wait runs, and once done for a quest done once.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-ITEM-QUEST-FREE"),
+        station: "yalain-testkit::cpu::play::items::an_item_that_needs_its_quest_able_to_be_given_waits_as_a_giving_does",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.items.not-while-moving",
         says: "An item that may not be used moving (a Crystalline Tyrant Egg) is refused while its user \
                moves, and does nothing.",
@@ -13618,6 +13628,16 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-PERK-PROSPECTOR"),
         station: "yalain-testkit::cpu::play::mining::prospector_adds_its_points_to_the_chance_of_a_rich_find",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.perks.raised-by-effects",
+        says: "An effect that changes a perk's quality changes the perk wherever it is read, for as \
+               long as it runs: an effect that adds adds its magnitude, in the perk's own measure, to \
+               the rank held, and gives one who holds no rank its magnitude alone.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-PERKS-RAISED-BY-EFFECTS"),
+        station: "yalain-testkit::cpu::play::perk_effects::an_effect_raising_a_perk_adds_to_the_rank_held_and_gives_it_to_one_without",
         tier: Tier::Cpu,
     },
     behaviour! {

@@ -35,10 +35,8 @@ pub fn swims<S: Store>(s: &Server<S>, p: &crate::world::Player) -> Option<f32> {
 
 /// The share of what swimming costs that a player's Swimming Mastery takes off.
 fn mastery<S: Store>(s: &Server<S>, p: &crate::world::Player) -> f32 {
-    let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-    let skills = crate::skills::held(&starting, &p.play.skills);
     #[allow(clippy::cast_possible_truncation)]
-    crate::skills::perk_value(&s.skill_table, &skills, crate::skills::perk_kind::SWIMMING)
+    crate::skills::player_perk(s, p, crate::skills::perk_kind::SWIMMING)
         .map_or(0.0, |v| (v as f32).clamp(0.0, 1.0))
 }
 

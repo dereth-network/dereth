@@ -623,6 +623,29 @@ fn a_material_miners_perk_adds_its_units_to_a_node_of_its_material() {
     assert!(got == units || got == 2 * units, "Iron Miner's 3: {got}");
 }
 
+/// An effect that raises a material miner's perk (the install's Carenzi Friends: up to 10 units)
+/// adds its units to each use of a node of that material, though the player holds no rank of it,
+/// while it runs; once it has run out the use gives the node's own again.
+/// Behaviour: server.perks.raised-by-effects
+#[test]
+fn an_effect_raising_a_material_miners_perk_adds_its_units_until_it_runs_out() {
+    let mut h = world();
+    let (b, me, world) = in_world(&mut h, "Elara");
+    yalain_testkit::raise_perk(&mut h, world, 0x6F00_7C01, 43, 10.0, 60.0);
+    let (got, own) = mined_once(&mut h, b, me, world);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let units = |more: f32| (own + more).round() as u32;
+    assert!(
+        got == units(10.0) || got == 2 * units(10.0),
+        "the effect's 10: {got}"
+    );
+    h.run_to(yalain_net::LocalTime(h.now.0 + 61.0));
+    let (got, own) = mined_once(&mut h, b, me, world);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let units = own.round() as u32;
+    assert!(got == units || got == 2 * units, "run out: {got}");
+}
+
 /// Prospector adds its points to the chance a use is a rich find, twice the units: at a made-up
 /// 100 points every use is.
 /// Behaviour: server.perks.prospector

@@ -335,9 +335,8 @@ fn quest_keeps_out<S: Store>(s: &Server<S>, world: ConnId, template: u32, now_un
     let phase = status & 0xFFFF;
     let held = s.players.get(&world).map(|p| p.play.quests.as_slice());
     if status & 0xF000_0000 == crate::item_use::CAN_BE_BESTOWED {
-        let retry = s.quests.quest(quest).map_or(0.0, |d| d.retry);
         return held.is_none_or(|q| {
-            crate::item_use::quest_refusal(q, quest, status, retry, now_unix).is_some()
+            crate::item_use::quest_refusal(&s.quests, q, quest, status, now_unix).is_some()
         });
     }
     // A status naming no phase asks only that the quest be under way.
@@ -590,8 +589,8 @@ fn fill<S: Store>(
         .filter(|t| match t.requires {
             None => paid,
             Some(g) => {
-                let retry = s.quests.quest(g.quest).map_or(0.0, |d| d.retry);
-                crate::item_use::quest_refusal(held, g.quest, g.status, retry, clock.unix).is_none()
+                crate::item_use::quest_refusal(&s.quests, held, g.quest, g.status, clock.unix)
+                    .is_none()
             }
         })
         .map(|t| (t.item, t.chance))

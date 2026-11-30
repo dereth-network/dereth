@@ -666,16 +666,16 @@ fn death_hardiness_gives_its_chance_that_a_death_takes_no_vitae() {
     );
 }
 
-/// An effect that keeps a death's vitae, modeled on the install's: it raises Death Hardiness's
-/// quality (`0x84 << 16 | 16`, as the install's effect names it) by 1 while it runs (`seconds`;
-/// the install's five minutes), and a death ends it.
+/// An effect that keeps a death's vitae, modeled on the install's: it adds 1 to Death Hardiness's
+/// quality (`0x84 << 16 | 16`, as the install's effect names it) while it runs (`seconds`; the
+/// install's five minutes), and a death ends it.
 const VITAE_HARDINESS: u32 = 0x6F00_1B19;
 
 fn vitae_hardiness(seconds: f32) -> yalain_world::effect_defs::EffectDef {
-    use yalain_world::effect_defs::{Kind, Scale, CLIENT_VISIBLE, REMOVED_ON_DEATH};
+    use yalain_world::effect_defs::{numeric, Kind, Scale, CLIENT_VISIBLE, REMOVED_ON_DEATH};
     yalain_world::effect_defs::EffectDef {
         kind: Kind::Numeric {
-            flags: 0,
+            flags: numeric::ADD,
             stats: vec![0x84 << 16 | 16],
             magnitude: Scale(vec![(0.0, 1.0)]),
         },

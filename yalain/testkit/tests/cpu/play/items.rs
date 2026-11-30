@@ -894,6 +894,62 @@ fn an_item_that_needs_a_quest_under_way_is_refused_without_it() {
     assert_eq!(records_from(&h, world, token).len(), 1);
 }
 
+/// An item that needs its quest able to be given goes through as a quest's giving would: for one
+/// who never had it, and one whose failure's wait is over; refused (10020) while that wait runs,
+/// and for one who has done a quest done once, whatever the time since.
+/// Behaviour: server.items.needs-its-quest-able-to-be-given
+#[test]
+fn an_item_that_needs_its_quest_able_to_be_given_waits_as_a_giving_does() {
+    let mut h = world();
+    h.server.quests.quests[0].retry = 60.0;
+    let mut token = Props::default();
+    token
+        .set("Item_UsageAction", Prop::Word(0x1F))
+        .set("Usage_RequiredQuest", Prop::Word(TOKEN_QUEST))
+        .set(
+            "Usage_RequiredQuestStatus",
+            Prop::Word(item_use::CAN_BE_BESTOWED),
+        );
+    template(&mut h, TOKEN, token);
+    let (b, me, world) = in_world(&mut h);
+    let token = give(&mut h, world, TOKEN, 1);
+    let set = |h: &mut Harness, st: u32, ago: i64| {
+        let updated = h.clock().unix - ago;
+        h.server
+            .players
+            .get_mut(&world)
+            .expect("in the world")
+            .play
+            .quests = vec![QuestState {
+            quest: TOKEN_QUEST,
+            status: st,
+            phase: 0,
+            started: 0,
+            updated,
+        }];
+    };
+    let used = |h: &mut Harness| {
+        let from = send_use(h, b, me, token, 0.2);
+        answers(h, b, from)[0].status
+    };
+    assert_eq!(used(&mut h), 0, "never had");
+    set(&mut h, status::FAILED, 10);
+    assert_eq!(
+        used(&mut h),
+        refusal::WRONG_QUEST_STATUS,
+        "failed, its wait not over"
+    );
+    set(&mut h, status::FAILED, 61);
+    assert_eq!(used(&mut h), 0, "failed, its wait over");
+    h.server.quests.quests[0].once = true;
+    set(&mut h, status::COMPLETED, 100_000);
+    assert_eq!(
+        used(&mut h),
+        refusal::WRONG_QUEST_STATUS,
+        "done, and done once"
+    );
+}
+
 /// An item that needs a hidden quest is refused as mysterious (10043), never as lacking the quest
 /// or as at the wrong status; with the quest where it needs it, the item is used.
 /// Behaviour: server.items.hidden-quest-refused-as-mysterious

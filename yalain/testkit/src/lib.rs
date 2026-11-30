@@ -1498,6 +1498,58 @@ pub fn plain_effect(state: u32) -> yalain_world::effect_defs::EffectDef {
     }
 }
 
+/// An effect that adds `magnitude` to a kind of perk's quality while it runs (`seconds`), as the
+/// install's perk-raising effects do: that one change, added, in a class of its own.
+#[must_use]
+pub fn perk_effect(
+    state: u32,
+    kind: u32,
+    magnitude: f32,
+    seconds: f32,
+) -> yalain_world::effect_defs::EffectDef {
+    use yalain_world::effect_defs::{numeric, Kind, Scale, CLIENT_VISIBLE};
+    yalain_world::effect_defs::EffectDef {
+        kind: Kind::Numeric {
+            flags: numeric::ADD,
+            stats: vec![yalain_world::skills::perk_quality(kind)],
+            magnitude: Scale(vec![(0.0, magnitude)]),
+        },
+        duration: Scale(vec![(0.0, seconds)]),
+        internal_flags: CLIENT_VISIBLE,
+        eq_class: 4176,
+        ..plain_effect(state)
+    }
+}
+
+/// Put a [`perk_effect`] on a player, of its own casting.
+///
+/// # Panics
+/// The player is not in the world, or the effect does nothing.
+pub fn raise_perk(
+    h: &mut Harness,
+    world: yalain_net::ConnId,
+    state: u32,
+    kind: u32,
+    magnitude: f32,
+    seconds: f32,
+) {
+    h.server
+        .effect_table
+        .effects
+        .insert(state, perk_effect(state, kind, magnitude, seconds));
+    let caster = h.server.players[&world].character;
+    let cast = yalain_world::effects::Cast {
+        caster,
+        spellcraft: 1.0,
+        ..yalain_world::effects::Cast::default()
+    };
+    let clock = h.clock();
+    assert!(
+        yalain_world::effects::apply(&mut h.server, &mut h.net, world, state, cast, clock),
+        "the effect goes on"
+    );
+}
+
 /// An effect that attunes the item it is on to whoever holds it while it runs.
 #[must_use]
 pub fn attuning_effect(state: u32) -> yalain_world::effect_defs::EffectDef {

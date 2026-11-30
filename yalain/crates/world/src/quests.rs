@@ -752,7 +752,7 @@ fn requires_hold<S: Store>(
     st.requires.iter().all(|(q, need)| match need {
         Need::Phase(n) => phase_of(held, *q) == *n,
         Need::Done => done(held, *q),
-        Need::Free => free_to_be_given(s, held, *q, now_unix),
+        Need::Free => free_to_be_given(&s.quests, held, *q, now_unix),
         Need::Failed => failed_during(held, *q, Some(st.quest)),
         Need::NeverDone => !ever_done(&p.play, *q),
     })
@@ -761,14 +761,14 @@ fn requires_hold<S: Store>(
 /// Is a quest free to be given a player who holds these quests: not under way, and never had or its
 /// wait to be given it again over (a quest the server holds no definition of is never had).
 #[must_use]
-pub fn free_to_be_given<S: Store>(
-    s: &Server<S>,
+pub fn free_to_be_given(
+    quests: &QuestTable,
     held: &[QuestState],
     quest: u32,
     now_unix: i64,
 ) -> bool {
     phase_of(held, quest) == 0
-        && s.quests
+        && quests
             .quest(quest)
             .is_none_or(|d| given_again(d, held, now_unix))
 }
@@ -864,8 +864,7 @@ fn setup_allows(
 ) -> bool {
     !(def.hero_only && !crate::focus::is_hero(&p.qualities))
         && def.required.is_none_or(|(quest, needed)| {
-            let retry = table.quest(quest).map_or(0.0, |q| q.retry);
-            crate::item_use::quest_refusal(&p.play.quests, quest, needed, retry, now_unix).is_none()
+            crate::item_use::quest_refusal(table, &p.play.quests, quest, needed, now_unix).is_none()
         })
 }
 

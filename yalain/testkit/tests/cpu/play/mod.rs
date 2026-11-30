@@ -95,6 +95,7 @@ mod paper_doll;
 mod patrols;
 mod people_routes;
 mod people_turn;
+mod perk_effects;
 mod pet_kinds;
 mod pet_skills;
 mod pets;

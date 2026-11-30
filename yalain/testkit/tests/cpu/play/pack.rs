@@ -1458,6 +1458,31 @@ fn an_item_sold_to_the_money_bag_pays_its_sellers_transmutation_perk() {
     );
 }
 
+/// An effect that raises the transmutation perk adds to the rank held while it runs: 25 at 1.09 and
+/// 0.2 more is 32; once it has run out, 27 again.
+/// Behaviour: server.perks.raised-by-effects
+#[test]
+fn an_effect_raising_the_transmutation_perk_adds_to_the_rank_held_until_it_runs_out() {
+    let (mut h, b, me, world) = player();
+    perk(&mut h, 9002, 1.09, 3);
+    holds(&mut h, world, 9002);
+    yalain_testkit::raise_perk(
+        &mut h,
+        world,
+        0x6F00_7C02,
+        yalain_world::skills::perk_kind::TRANSMUTATION,
+        0.2,
+        30.0,
+    );
+    inventory::give(&mut h.server, &mut h.net, world, VALUED, 1);
+    h.run(2);
+    assert_eq!(bag_pays(&mut h, b, me, world, 1), 32, "raised");
+    h.run_to(yalain_net::LocalTime(h.now.0 + 31.0));
+    inventory::give(&mut h.server, &mut h.net, world, VALUED, 1);
+    h.run(2);
+    assert_eq!(bag_pays(&mut h, b, me, world, 1), 27, "run out");
+}
+
 /// Coins dragged to the money bag count one each whatever perk their owner holds: what comes out of the
 /// bag goes back in for no more.
 /// Behaviour: server.inventory.money-bag-pays-a-perk

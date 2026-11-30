@@ -438,13 +438,7 @@ pub fn kill_pays<S: Store>(s: &Server<S>, world: ConnId, xp: u64) -> u64 {
         crate::effects::KILL_EXPERIENCE,
         1.0,
     );
-    let starting = s.start.skills.get(&p.race).cloned().unwrap_or_default();
-    let skills = crate::skills::held(&starting, &p.play.skills);
-    let perk = crate::skills::perk_value(
-        &s.skill_table,
-        &skills,
-        crate::skills::perk_kind::FAST_LEARNER,
-    );
+    let perk = crate::skills::player_perk(s, p, crate::skills::perk_kind::FAST_LEARNER);
     if (own - 1.0).abs() < f32::EPSILON && perk.is_none() {
         return xp;
     }
@@ -1103,16 +1097,15 @@ fn death_treasures<S: Store>(
                 }
             }
             Some(g) => {
-                let retry = s.quests.quest(g.quest).map_or(0.0, |d| d.retry);
                 let holders = claimants(s, killer)
                     .into_iter()
                     .filter(|w| {
                         s.players.get(w).is_some_and(|p| {
                             crate::item_use::quest_refusal(
+                                &s.quests,
                                 &p.play.quests,
                                 g.quest,
                                 g.status,
-                                retry,
                                 clock.unix,
                             )
                             .is_none()
@@ -1515,19 +1508,20 @@ pub struct Dying {
     pub vitae_kept: f32,
 }
 
-/// The quality an effect changes to add to its holder's chance that a death takes no vitae: the
-/// quality of Death Hardiness's kind of perk (an effect names a kind of perk as `0x84 << 16 |
-/// kind`).
-pub const VITAE_KEPT: u32 = 0x84 << 16 | crate::skills::perk_kind::DEATH_HARDINESS;
-
-/// What a player's effects add now to its chance that a death takes no vitae: what they add to
-/// [`VITAE_KEPT`] (an effect of 1 spares every death while it runs), none below 0.
+/// What a player's effects add now to its chance that a death takes no vitae: what they make of
+/// its Death Hardiness ([`crate::skills::player_perk`]) above the rank it holds (an effect of 1
+/// spares every death while it runs), none below 0.
 #[must_use]
 pub fn vitae_kept_by_effects<S: Store>(s: &Server<S>, world: ConnId) -> f32 {
     s.players.get(&world).map_or(0.0, |p| {
-        crate::effects::modifier(&s.effect_table, &p.play.effects, VITAE_KEPT)
-            .0
-            .max(0.0)
+        let kind = crate::skills::perk_kind::DEATH_HARDINESS;
+        let starting = s.start.skills.get(&p.race).map_or(&[][..], Vec::as_slice);
+        let skills = crate::skills::held(starting, &p.play.skills);
+        let held = crate::skills::perk_value(&s.skill_table, &skills, kind);
+        let with = crate::skills::perk_with_effects(s, p, &skills, kind);
+        #[allow(clippy::cast_possible_truncation)]
+        let added = (with.unwrap_or(0.0) - held.unwrap_or(0.0)).max(0.0) as f32;
+        added
     })
 }
 
