@@ -1308,6 +1308,11 @@ fn a_change_belongs_to_the_products_built_from_its_package_and_each_takes_its_re
         plan::next_version("0.4.0-rc.2", Bump::Minor).as_deref(),
         Ok("0.4.0")
     );
+    // A tree set ahead to the next minor release ships it, not a patch past it.
+    assert_eq!(
+        plan::next_version("0.5.0-dev", Bump::Patch).as_deref(),
+        Ok("0.5.0")
+    );
     assert_eq!(
         plan::hub_schema("x\npub const SCHEMA_VERSION: i64 = 10;\n"),
         Some(10)

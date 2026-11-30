@@ -34,3 +34,8 @@ notes = "No database migration and no world pack rebuild. New optional sections:
 version = "0.3.0"
 upgrades_from = "0.1.2"
 notes = "No database migration and no world pack rebuild. New optional section: [federation] (the Dereth Network, off by default; with enabled = true it needs the world's slug from the hub and its registry key in key_file, and an invalid setting stops start-up). The network's records are kept in store_path (network.json beside the configuration)."
+
+[[release]]
+version = "0.4.0"
+upgrades_from = "0.1.2"
+notes = "No database migration and no world pack rebuild. A server set to server.update = \"patch\" does not take it by itself: set \"minor\" or install it by hand. A world the launcher hosts waits for you to approve it."
