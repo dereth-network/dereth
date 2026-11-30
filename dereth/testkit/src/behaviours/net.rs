@@ -543,6 +543,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-manifests-deletions-are-written-once-whichever-comes-first",
+        says: "The deletions a world's overlay manifest names are written once whether it comes \
+               before the patch's start, after it, in parts on either side of it, or after the \
+               patch's end; the client's end of a patch waits for the rest of a manifest sent in \
+               parts, and one that comes after the end has the files read again.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-MANIFEST-LATE-DELETIONS"),
+        station: "dereth-client-runtime::lib::ddd::tests::a_manifests_deletions_are_written_once_whichever_comes_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "net.dat-patch.a-record-the-manifest-does-not-name-is-refused",
         says: "With the world's overlay manifest in hand, a downloaded record whose bytes are not \
                the ones the manifest names is refused and not written, and the one it names is.",

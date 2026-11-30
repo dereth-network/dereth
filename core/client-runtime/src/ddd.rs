@@ -280,6 +280,11 @@ struct Revision {
     /// It is set only when a purge fails -- which in a normal run is every one of them, because
     /// `DatWriter::open` refuses the retail client directory outright.
     blocked: bool,
+    /// The ids the revision's own purges named, which the manifest's deletions do not write again.
+    purged: Vec<u32>,
+    /// Set once the manifest's deletions of this revision are written: at `0xF7E7` when the
+    /// manifest came first, else when it comes.
+    deletions_taken: bool,
 }
 
 /// What the whole exchange did, for the log line and for the caller's invalidation decision.
@@ -444,6 +449,11 @@ pub struct DddPatcher {
     manifest_seen: bool,
     /// The parts of a manifest sent in parts that have arrived, by index, until all of them have.
     manifest_parts: BTreeMap<u32, DddOverlayManifest>,
+    /// Nothing is pending, and the `0xF7EA` waits for the rest of a manifest sent in parts.
+    end_held: bool,
+    /// The files a manifest that came after the patch's end wrote deletions to, for the caller to
+    /// read again.
+    late_changed: BTreeSet<DatTarget>,
     /// The world whose iteration lists the last answer to the server's question carried, when it
     /// named one.
     answered: Option<String>,
@@ -588,6 +598,8 @@ impl DddPatcher {
             unchecked: Vec::new(),
             manifest_seen: false,
             manifest_parts: BTreeMap::new(),
+            end_held: false,
+            late_changed: BTreeSet::new(),
             answered: None,
             switched: false,
             asked_again: false,
@@ -728,7 +740,21 @@ impl DddPatcher {
     /// the manifest they make is taken then. A part that names an index past its count, or a
     /// count past [`MOST_MANIFEST_PARTS`], is noted and dropped; one of another count than the
     /// parts held starts a manifest of its own.
-    pub fn on_manifest_part(&mut self, m: &DddOverlayManifest) {
+    ///
+    /// The patch's `0xF7EA` waits while a manifest's parts are partly in; the caller sends it when
+    /// the answer says so.
+    pub fn on_manifest_part(&mut self, m: &DddOverlayManifest) -> DddAction {
+        self.take_manifest_part(m);
+        let mut action = DddAction::default();
+        if self.end_held && self.manifest_parts.is_empty() {
+            self.end_held = false;
+            self.phase = DddPhase::EndSent;
+            action.send_end = true;
+        }
+        action
+    }
+
+    fn take_manifest_part(&mut self, m: &DddOverlayManifest) {
         let Some(part) = m.part else {
             self.manifest_parts.clear();
             self.on_manifest(m);
@@ -834,6 +860,26 @@ impl DddPatcher {
                     .iter()
                     .all(|p| self.created.iter().any(|c| target.dir.container(*c) == *p));
             if found != m.world_key && ours {
+                // A manifest that comes after the patch's end finds them closed: they are opened
+                // again to take it.
+                let date = entry_date(crate::platform::clock::system_unix_time());
+                for c in &self.created {
+                    if self.writers.contains_key(c) {
+                        continue;
+                    }
+                    let Some((base, name)) = target.bases.get(c) else {
+                        continue;
+                    };
+                    match target.dir.writer(*c, base, name, &target.world_key, date) {
+                        Ok(w) => {
+                            self.writers.insert(*c, w);
+                        }
+                        Err(e) => tracing::warn!(
+                            "DDD {} could not take the world's name: {e}",
+                            target.dir.container(*c).display()
+                        ),
+                    }
+                }
                 for w in self.writers.values_mut() {
                     w.set_world_key(&m.world_key);
                 }
@@ -915,6 +961,9 @@ impl DddPatcher {
                 .map(Vec::len)
                 .sum::<usize>()
         ));
+        // A manifest overtaken by its `0xF7E7` writes the deletions it names of the patch's
+        // revisions now.
+        self.take_late_deletions();
     }
 
     /// For a run keeping a folder for each world at its server: the world `m` names (the server's
@@ -1125,9 +1174,12 @@ impl DddPatcher {
     pub fn on_interrogation(&mut self) {
         self.phase = DddPhase::InterrogationReceved;
         self.asked_again = false;
-        // Each exchange's manifest is its own.
+        // Each exchange's manifest is its own, and so are its revisions.
         self.manifest_seen = false;
         self.manifest_parts.clear();
+        self.manifest_tombstones.clear();
+        self.end_held = false;
+        self.revisions.clear();
     }
 
     /// Answer whether this `QualifiedDataID` needs a `0xF7E3` sent
@@ -1202,28 +1254,7 @@ impl DddPatcher {
             // The begin-request worker performs the revision's purges *before*
             // the revision can finish; its completion handler then updates the
             // iteration bookkeeping.
-            let mut blocked = !self.purge(target, rev.iteration, &rev.ids_to_purge);
-            // The deletions only the manifest can say (a single interior cell), in the revision
-            // that made them.
-            if let Some(mut more) = self.manifest_tombstones.remove(&(target, rev.iteration)) {
-                // Those the revision's purges already wrote are not written twice.
-                let mask = if target == DatTarget::Cell {
-                    LANDBLOCK_MASK
-                } else {
-                    0
-                };
-                more.retain(|(id, m)| {
-                    *m != mask
-                        || !rev.ids_to_purge.iter().any(|p| {
-                            if mask == 0 {
-                                p == id
-                            } else {
-                                p & mask == id & mask
-                            }
-                        })
-                });
-                blocked |= !self.tombstone_all(target, rev.iteration, &more);
-            }
+            let blocked = !self.purge(target, rev.iteration, &rev.ids_to_purge);
             let index = self.revisions.len();
             self.revisions.push(Revision {
                 target,
@@ -1231,7 +1262,12 @@ impl DddPatcher {
                 outstanding: rev.ids_to_download.len(),
                 recorded: false,
                 blocked,
+                purged: rev.ids_to_purge.clone(),
+                deletions_taken: false,
             });
+            // The deletions only the manifest can say (a single interior cell), in the revision
+            // that made them, when the manifest has come.
+            self.take_manifest_deletions(index);
             for id in &rev.ids_to_download {
                 self.pending.insert((target, *id), index);
             }
@@ -1260,7 +1296,7 @@ impl DddPatcher {
         (
             expected,
             DddAction {
-                send_end: self.pending.is_empty(),
+                send_end: self.pending.is_empty() && self.end_now(),
             },
         )
     }
@@ -1304,7 +1340,11 @@ impl DddPatcher {
                     self.early_bytes += *bytes as u64;
                 }
                 let key = (*target, id.raw());
-                if self.retire(key) && self.pending.is_empty() && self.phase == DddPhase::Patching {
+                if self.retire(key)
+                    && self.pending.is_empty()
+                    && self.phase == DddPhase::Patching
+                    && self.end_now()
+                {
                     self.phase = DddPhase::EndSent;
                     action.send_end = true;
                 }
@@ -1312,14 +1352,22 @@ impl DddPatcher {
             DataOutcome::RefusedOlderIteration { id, target } => {
                 self.stale += 1;
                 let key = (*target, id.raw());
-                if self.retire(key) && self.pending.is_empty() && self.phase == DddPhase::Patching {
+                if self.retire(key)
+                    && self.pending.is_empty()
+                    && self.phase == DddPhase::Patching
+                    && self.end_now()
+                {
                     self.phase = DddPhase::EndSent;
                     action.send_end = true;
                 }
             }
             DataOutcome::IterationListKept { target } => {
                 let key = (*target, dereth_dat::ITERATION_LIST.raw());
-                if self.retire(key) && self.pending.is_empty() && self.phase == DddPhase::Patching {
+                if self.retire(key)
+                    && self.pending.is_empty()
+                    && self.phase == DddPhase::Patching
+                    && self.end_now()
+                {
                     self.phase = DddPhase::EndSent;
                     action.send_end = true;
                 }
@@ -1383,7 +1431,9 @@ impl DddPatcher {
             changed: self.changed.iter().copied().collect(),
             still_pending: self.pending.len(),
         };
-        self.revisions.clear();
+        // A manifest that has not come yet still writes its deletions of these revisions, until
+        // the server asks again.
+        self.revisions.retain(|r| !r.deletions_taken);
         self.pending.clear();
         self.early.clear();
         self.early_bytes = 0;
@@ -1393,8 +1443,16 @@ impl DddPatcher {
         self.writers.clear();
         self.expected.clear();
         self.manifest_tombstones.clear();
+        self.end_held = false;
         self.phase = DddPhase::RunTime;
         summary
+    }
+
+    /// The files a manifest that came after the patch's end wrote deletions to since this was
+    /// last asked, for the caller to read again as it does at the patch's end.
+    #[must_use]
+    pub fn take_late_changes(&mut self) -> Vec<DatTarget> {
+        std::mem::take(&mut self.late_changed).into_iter().collect()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1513,6 +1571,96 @@ impl DddPatcher {
         }
     }
 
+    /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while a manifest sent in
+    /// parts is partly in, since the deletions it names are part of the patch. It goes when the
+    /// last part does ([`Self::on_manifest_part`]).
+    fn end_now(&mut self) -> bool {
+        if self.manifest_parts.is_empty() {
+            true
+        } else {
+            self.end_held = true;
+            false
+        }
+    }
+
+    /// Write the deletions the manifest names in the revision at `index` that the revision's own
+    /// purges did not, once, if the manifest has come. Those it could not write keep the
+    /// revision's iteration from being recorded, as its purges' do.
+    fn take_manifest_deletions(&mut self, index: usize) {
+        if !self.manifest_seen {
+            return;
+        }
+        let Some(rev) = self.revisions.get_mut(index) else {
+            return;
+        };
+        if rev.deletions_taken {
+            return;
+        }
+        rev.deletions_taken = true;
+        let (target, iteration) = (rev.target, rev.iteration);
+        let Some(mut more) = self.manifest_tombstones.remove(&(target, iteration)) else {
+            return;
+        };
+        // Those the revision's purges already wrote are not written twice.
+        let mask = if target == DatTarget::Cell {
+            LANDBLOCK_MASK
+        } else {
+            0
+        };
+        let purged = &rev.purged;
+        more.retain(|(id, m)| {
+            *m != mask
+                || !purged.iter().any(|p| {
+                    if mask == 0 {
+                        p == id
+                    } else {
+                        p & mask == id & mask
+                    }
+                })
+        });
+        if self.tombstone_all(target, iteration, &more) {
+            if self.phase == DddPhase::RunTime && !more.is_empty() {
+                self.late_changed.insert(target);
+            }
+        } else if let Some(rev) = self.revisions.get_mut(index) {
+            rev.blocked = true;
+            if rev.recorded {
+                self.note(format!(
+                    "iteration {iteration} of {} was recorded before the manifest named its \
+                     deletions, and they were not all written",
+                    self.name_of(target)
+                ));
+            }
+        }
+    }
+
+    /// The manifest's deletions of the revisions whose `0xF7E7` came before it, written now: while
+    /// the patch's records come in, or after its end, when the files are closed again for the
+    /// caller to read.
+    fn take_late_deletions(&mut self) {
+        if self.overlay_refused.is_some() {
+            return;
+        }
+        let ended = self.phase == DddPhase::RunTime && !self.revisions.is_empty();
+        for index in 0..self.revisions.len() {
+            self.take_manifest_deletions(index);
+        }
+        if ended {
+            self.revisions.clear();
+            let date = entry_date(crate::platform::clock::system_unix_time());
+            let mut failed = Vec::new();
+            for w in self.writers.values_mut() {
+                if let Err(e) = w.flush(date) {
+                    failed.push(format!("{}: {e}", w.path().display()));
+                }
+            }
+            for line in failed {
+                self.note(format!("the overlay could not be written: {line}"));
+            }
+            self.writers.clear();
+        }
+    }
+
     /// The cache worker's `IDsToPurge` loop.
     ///
     /// For each id: a type of 1 (the cell dat) deletes by mask `(id, 0xFFFF0000)` through the
@@ -1617,10 +1765,21 @@ impl DddPatcher {
             if !self.target.as_ref().is_some_and(|d| d.dir.holds(t)) {
                 continue;
             }
+            // The deletions of a revision this patch has begun were written by its own purges.
+            let this_patch: BTreeSet<u32> = self
+                .revisions
+                .iter()
+                .filter(|r| r.target == t)
+                .map(|r| r.iteration)
+                .collect();
             let (stale, old_deletions): (Vec<DataId>, Vec<(u32, u32)>) = match self.writer(t) {
                 Ok(w) => (
                     w.record_ids().collect(),
-                    w.tombstones().iter().map(|x| (x.id, x.mask)).collect(),
+                    w.tombstones()
+                        .iter()
+                        .filter(|x| !this_patch.contains(&x.iteration))
+                        .map(|x| (x.id, x.mask))
+                        .collect(),
                 ),
                 Err(_) => continue,
             };
@@ -2148,9 +2307,13 @@ mod tests {
         );
     }
 
-    /// A language file in `dir` holding the iteration list and two records, written in the order
-    /// given and stamped `date`.
-    fn language_file(dir: &std::path::Path, ids: [u32; 2], date: u32) -> DatFile {
+    /// A language file in `dir` holding the iteration list and the records `ids`, written in the
+    /// order given and stamped `date`.
+    fn language_file(
+        dir: &std::path::Path,
+        ids: impl IntoIterator<Item = u32>,
+        date: u32,
+    ) -> DatFile {
         std::fs::create_dir_all(dir).expect("folder");
         let path = DatTarget::Local.in_dir(dir);
         {
@@ -2787,6 +2950,164 @@ mod tests {
                 "{tag}: the same deletions"
             );
             assert_eq!(p.exact, from_whole.exact, "{tag}");
+        }
+        drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.a-manifests-deletions-are-written-once-whichever-comes-first
+    /// The deletions a manifest names are written once whether it comes before the patch's
+    /// `0xF7E7`, after it, in parts on either side of it, twice, or after the patch's end: the
+    /// records they name read no more, one the revision's own purge deleted is not deleted again,
+    /// and the revision is recorded. The `0xF7EA` of a patch with nothing to download waits for
+    /// the rest of a manifest sent in parts; a manifest after the end names the file to read
+    /// again.
+    #[test]
+    fn a_manifests_deletions_are_written_once_whichever_comes_first() {
+        use dereth_protocol::admin::{
+            ManifestPart, OverlayFileManifest, OverlayTombstone, PatchRevision,
+        };
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-late-deletions").expect("scratch directory");
+        let dir = scratch.path().to_path_buf();
+        // Two records only the manifest deletes, one the revision purges as well, one that stays.
+        let (only, also, purged, kept) = (0x2100_0001, 0x2100_0002, 0x2100_0003, 0x2100_0004);
+        let base = language_file(&dir.join("base"), [only, also, purged, kept], 1);
+        let file = |revisions: Vec<u32>, gone: &[u32]| OverlayFileManifest {
+            dat_file_type: 1,
+            dat_file_id: 3,
+            base_name: "client_local_English.dat".into(),
+            base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+            base_records: None,
+            base_iterations: 1,
+            exact_iterations: false,
+            revisions,
+            records: Vec::new(),
+            tombstones: gone
+                .iter()
+                .map(|id| OverlayTombstone {
+                    id: *id,
+                    mask: 0,
+                    iteration: 2,
+                })
+                .collect(),
+        };
+        let manifest = |files, part| DddOverlayManifest {
+            world_key: "a world".into(),
+            total_bytes: 0,
+            files,
+            part,
+        };
+        let whole = manifest(vec![file(vec![2], &[only, also, purged])], None);
+        let of = |index| Some(ManifestPart { index, count: 2 });
+        let parts = [
+            manifest(vec![file(vec![2], &[only])], of(0)),
+            manifest(vec![file(Vec::new(), &[also, purged])], of(1)),
+        ];
+        // Nothing to download: the revision only deletes.
+        let begin = DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 2,
+                ids_to_download: Vec::new(),
+                ids_to_purge: vec![purged],
+            }],
+        };
+        let written = |p: &DddPatcher| -> usize {
+            p.notices()
+                .iter()
+                .filter_map(|n| n.strip_prefix("0xF7E7 iteration 2: "))
+                .filter_map(|n| n.split(' ').next()?.parse::<usize>().ok())
+                .sum()
+        };
+        for tag in ["before", "after", "in-parts", "twice", "after-the-end"] {
+            let overlay = OverlayDir::new(&dir.join(tag)).expect("an overlay folder");
+            let mut p = DddPatcher::new(Some(OverlayTarget::with_bases(
+                overlay.clone(),
+                [(DatTarget::Local, base.clone())],
+                "a world",
+            )));
+            p.on_interrogation();
+            let mut late = Vec::new();
+            match tag {
+                "before" => {
+                    p.on_manifest_part(&whole);
+                    assert!(p.on_begin(&begin).1.send_end, "{tag}");
+                }
+                "after" => {
+                    assert!(p.on_begin(&begin).1.send_end, "{tag}");
+                    assert!(!p.on_manifest_part(&whole).send_end, "{tag}: sent already");
+                }
+                "in-parts" => {
+                    p.on_manifest_part(&parts[1]);
+                    assert!(
+                        !p.on_begin(&begin).1.send_end,
+                        "{tag}: the 0xF7EA waits for the manifest's last part"
+                    );
+                    assert!(p.on_manifest_part(&parts[0]).send_end, "{tag}: then goes");
+                }
+                "twice" => {
+                    assert!(p.on_begin(&begin).1.send_end, "{tag}");
+                    p.on_manifest_part(&whole);
+                    p.on_manifest_part(&whole);
+                }
+                _ => {
+                    assert!(p.on_begin(&begin).1.send_end, "{tag}");
+                    p.on_end();
+                    p.on_manifest_part(&whole);
+                    late = p.take_late_changes();
+                }
+            }
+            if tag != "after-the-end" {
+                p.on_end();
+            }
+            assert_eq!(p.refused(), None, "{tag}");
+            assert_eq!(
+                written(&p),
+                3,
+                "{tag}: the purge and the manifest's two others, each once: {:?}",
+                p.notices()
+            );
+            let ended_late = if tag == "after-the-end" {
+                vec![DatTarget::Local]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(late, ended_late, "{tag}: the file to read again");
+            drop(p);
+            let layered = base.layered(std::sync::Arc::new(
+                overlay
+                    .layer_over(DatTarget::Local, &base, Some("a world"))
+                    .expect("the layer opens")
+                    .expect("a layer"),
+            ));
+            for id in [only, also, purged] {
+                assert_eq!(
+                    layered.read(DataId(id)).ok(),
+                    None,
+                    "{tag}: {id:#010X} is deleted"
+                );
+            }
+            assert_eq!(
+                layered.read(DataId(kept)).expect("the kept record"),
+                kept.to_le_bytes(),
+                "{tag}"
+            );
+            let mut w = overlay
+                .writer(
+                    DatTarget::Local,
+                    &base,
+                    "client_local_English.dat",
+                    "a world",
+                    1,
+                )
+                .expect("the overlay");
+            assert_eq!(w.tombstones().len(), 3, "{tag}: {:?}", w.tombstones());
+            assert!(
+                w.iterations().expect("its revisions").contains(&2),
+                "{tag}: the revision is recorded"
+            );
         }
         drop(scratch);
     }

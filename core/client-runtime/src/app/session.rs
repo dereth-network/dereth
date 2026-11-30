@@ -839,8 +839,24 @@ impl<S: Shell> App<S> {
                         // in a folder of its own at its server, which names itself as another
                         // than the one the files read through, is read through its own folder
                         // from now on, before the server asks again.
+                        // A manifest overtaken by its `0xF7E7` writes its deletions when it comes:
+                        // the patch's `0xF7EA` waits for the rest of one sent in parts, and one
+                        // that comes after the patch's end has the files read again.
                         dereth_client_net::client_session::DddEvent::OverlayManifest(m) => {
-                            self.ddd.on_manifest_part(m);
+                            if self.ddd.on_manifest_part(m).send_end {
+                                link.net.session.send_ddd_end();
+                            }
+                            let late = self.ddd.take_late_changes();
+                            if !late.is_empty() {
+                                let summary = self
+                                    .ddd_invalidation
+                                    .get_or_insert_with(crate::ddd::DddSummary::default);
+                                for t in late {
+                                    if !summary.changed.contains(&t) {
+                                        summary.changed.push(t);
+                                    }
+                                }
+                            }
                             if self.ddd.take_switched() {
                                 let base = self
                                     .base_store

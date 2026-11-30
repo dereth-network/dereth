@@ -2,6 +2,8 @@
 //! never offers one sees nothing but the flag, whichever server it is; an offer the client did not
 //! ask for, or cannot open, or that arrives malformed, is declined or dropped; a stream that
 //! breaks is declined with exactly what is still pending, and the patch completes the old way.
+//! A manifest overtaken by the start of the patch still deletes what it names, whichever way the
+//! records come.
 //!
 //! The test speaks for the server: its messages go through the client's own queue-5 dispatcher,
 //! and what the client sends is read back off its session.
@@ -793,4 +795,85 @@ fn a_streamed_patch_is_applied_a_frames_share_at_a_time() {
         "three a frame, the last frame what is left"
     );
     assert_eq!(app.ddd().pending(), 0, "every record is applied");
+}
+
+/// Behaviour: net.dat-patch.a-manifests-deletions-are-written-once-whichever-comes-first
+/// A patch that only deletes, whose manifest is overtaken by its `0xF7E7`: sent in parts on either
+/// side of it, the client's `0xF7EA` waits for the last part, and the records it names read no
+/// more once the patch ends; sent whole after the patch's end, the records go when it comes, and
+/// the files are read again.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_manifest_that_comes_after_the_start_of_the_patch_still_deletes_what_it_names() {
+    use dereth_protocol::admin::{ManifestPart, OverlayTombstone};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("late-manifest-deletions").expect("scratch");
+    let (mut manifest, begin, _) = world(&store, 0);
+    let iteration = begin.revisions[0].iteration;
+    let gone: Vec<DataId> = store
+        .portal()
+        .iter_ids()
+        .filter(|id| id.raw() >> 24 == 0x06)
+        .take(2)
+        .collect();
+    let tombstone = |id: DataId| OverlayTombstone {
+        id: id.raw(),
+        mask: 0,
+        iteration,
+    };
+    manifest.files[0].revisions = vec![iteration];
+    manifest.files[0].tombstones = gone.iter().copied().map(tombstone).collect();
+    let mut parts = [manifest.clone(), manifest.clone()];
+    parts[0].files[0].tombstones.truncate(1);
+    parts[1].files[0].revisions.clear();
+    parts[1].files[0].tombstones.remove(0);
+    for (index, p) in (0..).zip(&mut parts) {
+        p.part = Some(ManifestPart { index, count: 2 });
+    }
+    let ends = |sent: &[Vec<u8>]| {
+        sent.iter()
+            .filter(|b| opcode(b) == DddEndDdd::OPCODE.0)
+            .count()
+    };
+    let readable = |app: &App<NullShell>| -> Vec<bool> {
+        gone.iter()
+            .map(|id| app.store.read_portal(*id).is_ok())
+            .collect()
+    };
+
+    for late in [false, true] {
+        let tag = if late { "after-the-end" } else { "in-parts" };
+        let settings = scratch.path().join(format!("{tag}-settings"));
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join(tag), false);
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        sent(&mut app);
+        assert_eq!(readable(&app), [true, true], "{tag}: the base holds both");
+        if late {
+            frame(&mut app, &mut state, &[blob(&begin)]);
+            assert_eq!(ends(&sent(&mut app)), 1, "{tag}: nothing to download");
+            frame(&mut app, &mut state, &[blob(&DddEndDdd)]);
+            assert!(app.host_state().patch_finished, "{tag}");
+            assert_eq!(readable(&app), [true, true], "{tag}: before the manifest");
+            frame(&mut app, &mut state, &[blob(&manifest)]);
+        } else {
+            frame(&mut app, &mut state, &[blob(&parts[1]), blob(&begin)]);
+            assert_eq!(ends(&sent(&mut app)), 0, "{tag}: the 0xF7EA waits");
+            frame(&mut app, &mut state, &[blob(&parts[0])]);
+            assert_eq!(ends(&sent(&mut app)), 1, "{tag}: the last part sends it");
+            frame(&mut app, &mut state, &[blob(&DddEndDdd)]);
+            assert!(app.host_state().patch_finished, "{tag}");
+        }
+        assert_eq!(
+            app.world_refused(),
+            None,
+            "{tag}: {:?}",
+            app.ddd().notices()
+        );
+        assert_eq!(readable(&app), [false, false], "{tag}: both are deleted");
+    }
 }

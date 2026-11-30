@@ -485,6 +485,15 @@ pub fn game_messages_overlay_manifest(
     parts.iter().map(game_message_overlay_manifest).collect()
 }
 
+/// Not ACE (V591): whether every one of the `0xF7EC`s `messages` goes: none is longer than one
+/// message can be, which is refused when it is sent (V590).
+#[must_use]
+pub fn manifest_goes(messages: &[GameMessage]) -> bool {
+    messages
+        .iter()
+        .all(|m| m.data.len() <= empyrean_net::message_fragment::MAX_MESSAGE_BYTES)
+}
+
 /// Not ACE (V591): the world's manifest `m` cut into parts of at most about `most` bytes of
 /// records and deletions each, in order: every part names the world and its byte count; a file
 /// whose records run on past a part is named again in the next with the rest, its revisions only

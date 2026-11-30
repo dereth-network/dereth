@@ -552,19 +552,20 @@ pub fn ddd_interrogation_response_with(
                 &mut missing_iterations,
             ));
         }
+        // Whether the manifest goes: one too long for one message, to a client that joins no
+        // parts, is refused (V590).
+        let mut manifest_goes = true;
         let patch_status_message = if overlay_world {
             // DIVERGE (V437, V438): the manifest ahead of the patch, the world's cell records in
             // it, and the overlay's deletions purged.
             if overlay_patching {
                 // DIVERGE (V591): in parts to a client that joins them.
-                enqueue_send_many(
-                    w,
-                    session,
-                    dat_overlay::game_messages_overlay_manifest(
-                        dat_overlay::manifest(&dats, &client_bases),
-                        in_parts,
-                    ),
+                let manifest = dat_overlay::game_messages_overlay_manifest(
+                    dat_overlay::manifest(&dats, &client_bases),
+                    in_parts,
                 );
+                manifest_goes = dat_overlay::manifest_goes(&manifest);
+                enqueue_send_many(w, session, manifest);
                 if let Some(cells) = missing_iterations.get(&DatDatabaseType::Cell) {
                     let sizes = w.ddd_manager.dat_file_sizes.get(&DatDatabaseType::Cell);
                     for files in cells.values() {
@@ -625,6 +626,16 @@ pub fn ddd_interrogation_response_with(
             && extension.as_ref().is_some_and(|r| {
                 r.flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK != 0
             });
+        // DIVERGE (V591): a stream's records wait for the manifest, so a client whose manifest
+        // cannot go is sent its records as `0xF7E2`s, which do not.
+        if bulk && !manifest_goes {
+            log::warn!(
+                "[DDD] client {} is not offered its patch as a stream: its manifest is too long \
+                 for one message and the client takes none in parts, so its records go as 0xF7E2s",
+                account(w, session)
+            );
+        }
+        let bulk = bulk && manifest_goes;
         let mut bulk_items = Vec::new();
 
         // DIVERGE (V437): a client that keeps overlays takes the world's cell records in the

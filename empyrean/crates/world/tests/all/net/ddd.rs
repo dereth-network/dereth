@@ -1069,3 +1069,53 @@ fn a_long_overlay_manifest_goes_in_parts_only_to_a_client_that_joins_them() {
     assert_eq!(small[7].files[0].records.len(), 1);
     assert_eq!(small[7].files[0].tombstones.len(), 2);
 }
+
+/// Divergence: V591
+/// A manifest too long for one message cannot go to a client that joins no parts, which is
+/// therefore offered no stream; in parts it goes, as does one that fits in a message to either.
+#[test]
+fn a_manifest_too_long_for_one_message_goes_only_in_parts() {
+    use dereth_protocol::admin::{DddOverlayManifest, OverlayFileManifest, OverlayRecord};
+    use empyrean_net::message_fragment::MAX_MESSAGE_BYTES;
+    use empyrean_world::managers::dat_overlay::{game_messages_overlay_manifest, manifest_goes};
+
+    let manifest = |records: u32| DddOverlayManifest {
+        world_key: "a long world".into(),
+        total_bytes: 0,
+        files: vec![OverlayFileManifest {
+            dat_file_type: 1,
+            dat_file_id: 2,
+            base_name: "client_cell_1.dat".into(),
+            base_fingerprint: [7; 32],
+            base_records: None,
+            base_iterations: 4,
+            exact_iterations: false,
+            revisions: vec![5],
+            records: (0..records)
+                .map(|id| OverlayRecord {
+                    id,
+                    iteration: 5,
+                    size: 1,
+                    sha256: [1; 32],
+                })
+                .collect(),
+            tombstones: Vec::new(),
+        }],
+        part: None,
+    };
+    // 44 bytes a record: just past the longest message.
+    let past = u32::try_from(MAX_MESSAGE_BYTES / 44 + 1).unwrap();
+    let whole = game_messages_overlay_manifest(manifest(past), false);
+    assert_eq!(whole.len(), 1);
+    assert!(whole[0].data.len() > MAX_MESSAGE_BYTES);
+    assert!(!manifest_goes(&whole), "whole, it cannot go");
+    let parts = game_messages_overlay_manifest(manifest(past), true);
+    assert!(parts.len() > 1);
+    assert!(manifest_goes(&parts), "in parts, every one goes");
+    for in_parts in [false, true] {
+        assert!(
+            manifest_goes(&game_messages_overlay_manifest(manifest(1000), in_parts)),
+            "a short one goes either way"
+        );
+    }
+}
