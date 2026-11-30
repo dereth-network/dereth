@@ -587,12 +587,15 @@ pub enum FidelityFeature {
     /// How many rings of blocks round the player's stand their scenery, buildings and objects
     /// while the remaster draws, 1 to 4; 0 until the player chooses one.
     RemasterScenery,
+    /// How large the remaster's water draws the mirror it reflects: 1 full, 2 a quarter of it; 0
+    /// until the player chooses one.
+    RemasterReflections,
 }
 
 #[cfg(feature = "fidelity")]
 impl FidelityFeature {
     /// Every option, in the order the names list them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Remaster,
         Self::RemasterShadows,
         Self::RemasterSky,
@@ -621,6 +624,7 @@ impl FidelityFeature {
         Self::RemasterFlowers,
         Self::RemasterSway,
         Self::RemasterScenery,
+        Self::RemasterReflections,
     ];
 
     /// The option's preference name.
@@ -655,16 +659,17 @@ impl FidelityFeature {
             Self::RemasterFlowers => fidelity::REMASTER_FLOWERS,
             Self::RemasterSway => fidelity::REMASTER_SWAY,
             Self::RemasterScenery => fidelity::REMASTER_SCENERY,
+            Self::RemasterReflections => fidelity::REMASTER_REFLECTIONS,
         }
     }
 
-    /// The highest value the option takes: 100 for the share of the pixels, 2 for God Rays' high,
-    /// 4 for the farthest scenery, 1 for a box.
+    /// The highest value the option takes: 100 for the share of the pixels, 2 for God Rays' high
+    /// and for a quarter of the water's mirror, 4 for the farthest scenery, 1 for a box.
     #[must_use]
     pub const fn max(self) -> u32 {
         match self {
             Self::RemasterScale => 100,
-            Self::RemasterGodRays => 2,
+            Self::RemasterGodRays | Self::RemasterReflections => 2,
             Self::RemasterScenery => 4,
             _ => 1,
         }
@@ -727,6 +732,16 @@ impl FidelityPreferences {
                     .get(feature.name())
                     .and_then(|v| {
                         dereth_client_contract::options::remaster::scenery_value(feature.name(), v)
+                    })
+                    .and_then(|v| u32::try_from(v).ok()),
+                // A size, as the page writes it: "Quarter".
+                FidelityFeature::RemasterReflections => prefs
+                    .get(feature.name())
+                    .and_then(|v| {
+                        dereth_client_contract::options::remaster::reflections_value(
+                            feature.name(),
+                            v,
+                        )
                     })
                     .and_then(|v| u32::try_from(v).ok()),
                 // A box the page ticked; a number the file holds otherwise (from an older
@@ -963,6 +978,16 @@ mod tests {
             "[UI]\nInterface=Horizon\n[Fidelity]\nRemaster=True\nRemasterScenery=Far\n",
         ));
         assert_eq!(far.value(FidelityFeature::RemasterScenery), 3);
+        let full = FidelityPreferences::from_preferences(&Preferences::parse(
+            "[UI]\nInterface=Horizon\n[Fidelity]\nRemaster=True\nRemasterReflections=Full\n",
+        ));
+        assert_eq!(full.value(FidelityFeature::RemasterReflections), 1);
+        assert!(q.set_named(fidelity::REMASTER_REFLECTIONS, &PrefValue::Int(7)));
+        assert_eq!(
+            q.value(FidelityFeature::RemasterReflections),
+            2,
+            "a quarter is the least"
+        );
         assert!(q.set_named(fidelity::REMASTER_SCENERY, &PrefValue::Int(9)));
         assert_eq!(
             q.value(FidelityFeature::RemasterScenery),

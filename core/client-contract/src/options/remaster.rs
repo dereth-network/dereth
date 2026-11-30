@@ -474,8 +474,76 @@ pub fn scenery_rows(name: &str) -> Option<Vec<super::store::Choice>> {
     )
 }
 
+/// The water reflections' caption.
+pub const REFLECTIONS_CAPTION: &str = "Water reflections";
+
+/// The water reflections' tooltip.
+pub const REFLECTIONS_NOTE: &str = "How sharp the water's reflections are.";
+
+/// The water reflections' sizes, by their value less one: the whole of the mirror the water
+/// reflects, or a quarter of it.
+pub const REFLECTIONS_CHOICES: [&str; 2] = ["Full", "Quarter"];
+
+/// The water reflections until the player chooses another: a quarter.
+pub const REFLECTIONS_DEFAULT: u32 = 2;
+
+/// The value a word stands for: a size by its name, or its number. `None` for another name or
+/// another word.
+#[must_use]
+pub fn reflections_value(name: &str, raw: &str) -> Option<i32> {
+    if !name.eq_ignore_ascii_case(names::REMASTER_REFLECTIONS) {
+        return None;
+    }
+    let raw = raw.trim();
+    let at = REFLECTIONS_CHOICES
+        .iter()
+        .position(|c| c.eq_ignore_ascii_case(raw))
+        .map(|i| i + 1)
+        .or_else(|| {
+            raw.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=REFLECTIONS_CHOICES.len()).contains(n))
+        })?;
+    i32::try_from(at).ok()
+}
+
+/// The word for a size of the water reflections; `None` for any other name.
+#[must_use]
+pub fn reflections_words(name: &str, v: &crate::PrefValue) -> Option<String> {
+    if !name.eq_ignore_ascii_case(names::REMASTER_REFLECTIONS) {
+        return None;
+    }
+    match v {
+        crate::PrefValue::Int(i) => usize::try_from(*i)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| REFLECTIONS_CHOICES.get(i))
+            .map(|w| (*w).to_owned()),
+        _ => None,
+    }
+}
+
+/// The water reflections' sizes a page offers; `None` for any other name.
+#[must_use]
+pub fn reflections_rows(name: &str) -> Option<Vec<super::store::Choice>> {
+    if !name.eq_ignore_ascii_case(names::REMASTER_REFLECTIONS) {
+        return None;
+    }
+    Some(
+        REFLECTIONS_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(i, label)| super::store::Choice {
+                label: (*label).to_owned(),
+                value: i32::try_from(i + 1).unwrap_or(1),
+            })
+            .collect(),
+    )
+}
+
 /// Register the box with the value store, off, its own boxes as they are at first, and the
-/// render scale, God Rays and the scenery distance at their defaults. The store's
+/// render scale, God Rays, the scenery distance and the water reflections at their defaults. The
+/// store's
 /// load then reads the profile's `[Fidelity]` section into them, and the page reads and writes
 /// them.
 pub fn register() -> usize {
@@ -501,11 +569,17 @@ pub fn register() -> usize {
         crate::PrefValue::Int(i32::try_from(SCENERY_DEFAULT).unwrap_or(1)),
         super::store::DataType::UInt,
     ));
+    let reflections = usize::from(super::store::register_preference(
+        names::REMASTER_REFLECTIONS,
+        crate::PrefValue::Int(i32::try_from(REFLECTIONS_DEFAULT).unwrap_or(2)),
+        super::store::DataType::UInt,
+    ));
     off(super::names::fidelity::REMASTER)
         + FEATURES.iter().map(|f| off(f.name)).sum::<usize>()
         + scale
         + god_rays
         + scenery
+        + reflections
 }
 
 #[cfg(test)]
@@ -647,5 +721,55 @@ mod tests {
         );
         assert_eq!(SCENERY_DEFAULT, 1);
         assert!(scenery_rows(names::REMASTER).is_none());
+    }
+
+    /// The water reflections read their sizes by name or number and write them by name, are a
+    /// quarter at first, and answer for no other option.
+    ///
+    /// Behaviour: remaster.options.water-reflections-are-full-or-a-quarter-and-a-quarter-at-first
+    #[test]
+    fn the_water_reflections_are_full_or_a_quarter_and_a_quarter_at_first() {
+        let name = names::REMASTER_REFLECTIONS;
+        assert_eq!(reflections_value(name, " full "), Some(1));
+        assert_eq!(reflections_value(name, "Quarter"), Some(2));
+        assert_eq!(reflections_value(name, "2"), Some(2));
+        assert_eq!(reflections_value(name, "0"), None);
+        assert_eq!(reflections_value(name, "3"), None);
+        assert_eq!(reflections_value(name, "half"), None);
+        assert_eq!(reflections_value(names::REMASTER_SCENERY, "1"), None);
+        for (value, word) in [(1, "Full"), (2, "Quarter")] {
+            let words = reflections_words(name, &crate::PrefValue::Int(value));
+            assert_eq!(words.as_deref(), Some(word));
+            assert_eq!(
+                reflections_value(name, word),
+                Some(value),
+                "{word} round trip"
+            );
+        }
+        assert_eq!(reflections_words(name, &crate::PrefValue::Int(0)), None);
+        assert_eq!(reflections_words(name, &crate::PrefValue::Int(3)), None);
+        let rows = reflections_rows(name).expect("its sizes");
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.label.as_str(), r.value))
+                .collect::<Vec<_>>(),
+            [("Full", 1), ("Quarter", 2)]
+        );
+        assert_eq!(
+            reflections_words(
+                name,
+                &crate::PrefValue::Int(i32::try_from(REFLECTIONS_DEFAULT).unwrap_or(0))
+            )
+            .as_deref(),
+            Some("Quarter")
+        );
+        assert_eq!(REFLECTIONS_CAPTION, "Water reflections");
+        assert!(reflections_rows(names::REMASTER).is_none());
+        // Registered at a quarter.
+        register();
+        assert_eq!(
+            super::super::store::inq_value(name),
+            Some(crate::PrefValue::Int(2))
+        );
     }
 }

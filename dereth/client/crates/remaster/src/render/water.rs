@@ -58,8 +58,9 @@ pub struct WaterSettings {
     /// on screen otherwise.
     pub traced: bool,
     /// Where it is not traced, whether the scene is drawn mirrored in the water nearest the eye
-    /// for the water to reflect, where its surface lies at that water's level.
+    /// for the water to reflect, where its surface lies at that water's level; and how large.
     pub planar: bool,
+    pub mirror: super::planar::MirrorSize,
 }
 
 impl Default for WaterSettings {
@@ -73,6 +74,7 @@ impl Default for WaterSettings {
             absorption: 1.0,
             traced: false,
             planar: false,
+            mirror: super::planar::MirrorSize::Full,
         }
     }
 }

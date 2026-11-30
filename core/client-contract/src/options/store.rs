@@ -432,6 +432,12 @@ const CUSTOM_ENUMS: &[CustomEnum] = &[
         choices: super::remaster::scenery_rows,
     },
     CustomEnum {
+        recognizes: |name| name.eq_ignore_ascii_case(super::names::fidelity::REMASTER_REFLECTIONS),
+        parse: super::remaster::reflections_value,
+        format: super::remaster::reflections_words,
+        choices: super::remaster::reflections_rows,
+    },
+    CustomEnum {
         recognizes: |name| name.eq_ignore_ascii_case(super::status_bars::STATUS_BAR_COLORS),
         parse: super::status_bars::parse_value,
         format: super::status_bars::convert_to_string,
@@ -1240,7 +1246,7 @@ mod tests {
         #[cfg(not(feature = "fidelity"))]
         assert_eq!(len(), 51);
         #[cfg(feature = "fidelity")]
-        assert_eq!(len(), 51 + 4 + super::super::remaster::FEATURES.len());
+        assert_eq!(len(), 51 + 5 + super::super::remaster::FEATURES.len());
         // The registration defaults are in force before any file is read.
         assert_eq!(
             inq_value("Input.MouseLookSensitivity"),

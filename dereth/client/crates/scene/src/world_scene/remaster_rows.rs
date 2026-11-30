@@ -8,7 +8,8 @@ use dereth_render::device::Gpu;
 use dereth_terrain::land::drawn::CliffShelves;
 
 use super::remaster_effects::{
-    RemasterAo, RemasterPost, RemasterUpscale, RemasterUpscaleMode, RemasterWater,
+    RemasterAo, RemasterMirrorSize, RemasterPost, RemasterUpscale, RemasterUpscaleMode,
+    RemasterWater,
 };
 use super::remaster_lamps::RemasterLamps;
 use super::remaster_pack::RemasterPacks;
@@ -52,6 +53,8 @@ pub struct RemasterRows {
     pub scale: u32,
     /// How strongly the sunlit air shows shafts of light: 0 none, 1 low, 2 high.
     pub god_rays: u32,
+    /// How large the water's mirror is drawn: 1 full, a quarter of it otherwise.
+    pub reflections: u32,
     /// Steep rock faces drawn far off as shelves.
     pub cliff_shelves: bool,
     /// What of the art pack is drawn.
@@ -87,6 +90,7 @@ impl RemasterRows {
             sway: f.remaster_feature(F::RemasterSway),
             scale: f.value(F::RemasterScale),
             god_rays: f.value(F::RemasterGodRays),
+            reflections: f.value(F::RemasterReflections),
             cliff_shelves: f.remaster_feature(F::RemasterCliffShelves),
             packs: if f.remaster_feature(F::RemasterArtPack) {
                 RemasterPacks::all()
@@ -121,6 +125,17 @@ impl RemasterRows {
         #[allow(clippy::cast_precision_loss)] // a share of at most a hundred
         let scale = share as f32 / 100.0;
         scale
+    }
+
+    /// How large the water's mirror is drawn: full where the player chose it, a quarter of it
+    /// until they do and when they choose that.
+    #[must_use]
+    pub fn mirror(self) -> RemasterMirrorSize {
+        if self.reflections == 1 {
+            RemasterMirrorSize::Full
+        } else {
+            RemasterMirrorSize::Quarter
+        }
     }
 
     /// Where the rock bands on unwalkable ground are drawn: far off only while the box is ticked,
@@ -202,12 +217,14 @@ impl SceneDraw {
         }
         // The reflections are traced where anything else is.
         let traced = |r: &RemasterRows| r.traced_shadows || r.traced_occlusion;
-        if (now.water, now.puddles, traced(&now)) != (was.water, was.puddles, traced(&was)) {
+        let water = |r: &RemasterRows| (r.water, r.puddles, traced(r), r.mirror());
+        if water(&now) != water(&was) {
             let s = RemasterWater {
                 on: now.water,
                 puddles: now.puddles,
                 traced: traced(&now),
                 planar: true,
+                mirror: now.mirror(),
                 ..RemasterWater::default()
             };
             self.set_remaster_water(s, gpu);
@@ -322,6 +339,25 @@ mod tests {
             RemasterRows::default().shelves(),
             CliffShelves::default(),
             "the ground starts as the rows ask at first"
+        );
+    }
+
+    /// The water's mirror is a quarter of its full size until the player chooses Full.
+    ///
+    /// Behaviour: remaster.options.water-reflections-reach-the-water
+    #[test]
+    fn the_water_reflections_are_a_quarter_until_the_player_chooses_full() {
+        let rows = |spec: &str| {
+            RemasterRows::of(&FidelityPreferences::parse_switch(spec).expect("parses")).mirror()
+        };
+        assert_eq!(rows("Remaster=1"), RemasterMirrorSize::Quarter);
+        assert_eq!(
+            rows("Remaster=1,RemasterReflections=2"),
+            RemasterMirrorSize::Quarter
+        );
+        assert_eq!(
+            rows("Remaster=1,RemasterReflections=1"),
+            RemasterMirrorSize::Full
         );
     }
 

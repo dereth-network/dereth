@@ -588,7 +588,10 @@ impl Renderer {
                 self.planar.prepare(
                     &mut self.gfx,
                     &frame,
-                    (targets.width, targets.height),
+                    (
+                        (targets.width, targets.height),
+                        self.water.settings().mirror,
+                    ),
                     format,
                     &rows,
                     sky,
@@ -596,7 +599,10 @@ impl Renderer {
                     atmosphere.as_ref().map(|_| self.atmosphere.rows()),
                 )?
             }
-            _ => None,
+            _ => {
+                self.planar.skip();
+                None
+            }
         };
         // The blocks' parts chosen and listed on the device, after the processor's own items,
         // with the processor's edges and blended surfaces to sort among theirs.

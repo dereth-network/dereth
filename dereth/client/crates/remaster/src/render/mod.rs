@@ -1439,6 +1439,12 @@ impl Renderer {
         self.targets
     }
 
+    /// The size the last frame drew the water's mirror at; `None` where it drew none.
+    #[must_use]
+    pub fn mirror_size(&self) -> Option<(u32, u32)> {
+        self.planar.last_size()
+    }
+
     /// Take only so much of the scene's changes a frame, the rest on later frames in the order
     /// they came: about `budget` placements, rooms and parts (see [`INTAKE_A_FRAME`]), and at
     /// least one change. `None` takes every change ready on the frame it comes. What is drawn once

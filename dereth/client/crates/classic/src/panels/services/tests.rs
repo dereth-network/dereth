@@ -960,6 +960,7 @@ fn the_client_page_ends_with_the_remasters_boxes_and_apply_writes_its_box() {
         remaster::SCALE_CAPTION,
         remaster::GOD_RAYS_CAPTION,
         remaster::SCENERY_CAPTION,
+        remaster::REFLECTIONS_CAPTION,
     ] {
         assert!(has(&words, caption), "{caption} is not on the page");
     }

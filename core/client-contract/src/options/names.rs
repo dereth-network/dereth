@@ -186,6 +186,9 @@ pub mod fidelity {
     /// `Fidelity.RemasterScenery`: how many rings of blocks round the player's stand their trees,
     /// buildings and objects while the remaster draws, 1 to 4.
     pub const REMASTER_SCENERY: &str = "Fidelity.RemasterScenery";
+    /// `Fidelity.RemasterReflections`: how large the remaster's water draws the mirror it
+    /// reflects, 1 full, 2 a quarter of it.
+    pub const REMASTER_REFLECTIONS: &str = "Fidelity.RemasterReflections";
     /// `Fidelity.ArtPack`: the art pack the remaster draws, the path of its folder or of the
     /// file it was packed into, read at start-up. `--art-pack` on the command line and `DERETH_ART_PACK` in the environment win
     /// over it. No box sets it.
@@ -221,10 +224,16 @@ pub mod fidelity {
         REMASTER_FLOWERS,
         REMASTER_SWAY,
         REMASTER_SCENERY,
+        REMASTER_REFLECTIONS,
     ];
 
     /// The names among [`NAMES`] that are menus, each a number, rather than boxes.
-    pub const MENUS: &[&str] = &[REMASTER_SCALE, REMASTER_GOD_RAYS, REMASTER_SCENERY];
+    pub const MENUS: &[&str] = &[
+        REMASTER_SCALE,
+        REMASTER_GOD_RAYS,
+        REMASTER_SCENERY,
+        REMASTER_REFLECTIONS,
+    ];
 
     /// Whether `name` is one of the [`MENUS`].
     #[must_use]

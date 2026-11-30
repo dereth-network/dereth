@@ -253,6 +253,26 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "remaster.options.water-reflections-are-full-or-a-quarter-and-a-quarter-at-first",
+        says: "The remaster's Water reflections option offers Full and Quarter, reads and writes them by \
+               name, and is a quarter until the player chooses Full.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-REFLECTIONS-OPTION"),
+        station: "dereth-client-contract::lib::options::remaster::tests::the_water_reflections_are_full_or_a_quarter_and_a_quarter_at_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "remaster.options.water-reflections-reach-the-water",
+        says: "The Water reflections option the player chose sets how large the water's mirror is \
+               drawn: a quarter of it until they choose Full.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-REFLECTIONS-ROWS"),
+        station: "dereth-scene::lib::world_scene::imp::remaster_rows::tests::the_water_reflections_are_a_quarter_until_the_player_chooses_full",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "remaster.startup.the-vulkan-device-is-always-ready-for-the-remaster",
         says: "The renderer the client starts on is the one named or the default whatever the remaster's \
                boxes hold, and the Vulkan device of a build with the remaster is always asked \
@@ -303,6 +323,37 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "remaster.water.a-patch-of-water-is-in-view-until-it-lies-behind-a-side",
+        says: "A patch of water counts as in view while any of it stands inside every side of the view, \
+               and as out of it once it lies wholly behind one side, however near.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-MIRROR-IN-VIEW-BOX"),
+        station: "dereth-remaster::lib::render::planar::tests::a_box_is_in_view_until_it_lies_wholly_behind_a_side",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "remaster.water.a-quarter-mirror-is-half-the-full-one-each-way",
+        says: "The water's mirror is drawn at half the frame's size each way at Full, and at half that \
+               again at Quarter.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-MIRROR-QUARTER-SIZE"),
+        station: "dereth-remaster::lib::render::planar::tests::a_quarter_mirror_is_half_of_the_full_one_each_way",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "remaster.water.quarter-reflections-draw-a-quarter-of-the-mirror",
+        says: "Water reflections at Quarter, as they are at first, draw the water's mirror at a quarter \
+               of the frame's size each way, Full at half of it, and the water reflects the same \
+               scene either way, a little softer at Quarter.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-MIRROR-QUARTER"),
+        station: "dereth-client::gpu::rendering::remaster_reflections::water_reflections_draw_the_mirror_at_full_or_a_quarter_of_it",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "remaster.water.remaster-ripples-and-retails-color",
         says: "The remaster's water ripples from one repeating picture of wind ripples laid over \
                itself, calming with distance; over a lowered bed its own color is retail's water \
@@ -311,6 +362,16 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-037",
         evidence: Evidence::Private("AC-EVID-REMASTER-WATER"),
         station: "dereth-client::gpu::rendering::remaster_water::the_water_ripples_near_lies_calm_far_and_takes_retails_color_over_its_bed",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "remaster.water.the-mirror-is-drawn-only-while-water-is-in-view",
+        says: "The remaster draws the water's mirror only while water near the camera stands in the \
+               view: looking up from a lake's bank, the lake below the view, it draws none.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-REMASTER-MIRROR-IN-VIEW"),
+        station: "dereth-client::gpu::rendering::remaster_reflections::the_water_is_mirrored_only_while_water_stands_in_the_view",
         tier: Tier::Gpu,
     },
 ];

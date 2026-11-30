@@ -68,7 +68,7 @@ fn in_the_list(p: &page::PlayerOptionPage) -> Vec<(usize, &'static str)> {
 }
 
 /// The remaster's rows the page builds, in the sheet's order: its box, its own boxes (the art
-/// pack's only with `art_pack`) and its three menus.
+/// pack's only with `art_pack`) and its four menus.
 fn the_remasters_rows(art_pack: bool) -> Vec<&'static str> {
     std::iter::once(names::REMASTER)
         .chain(
@@ -82,6 +82,7 @@ fn the_remasters_rows(art_pack: bool) -> Vec<&'static str> {
             names::REMASTER_SCALE,
             names::REMASTER_GOD_RAYS,
             names::REMASTER_SCENERY,
+            names::REMASTER_REFLECTIONS,
         ])
         .collect()
 }

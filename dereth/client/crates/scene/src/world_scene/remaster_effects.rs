@@ -23,7 +23,8 @@ pub use dereth_remaster::render::upscale::{
 };
 /// The remaster's skinned bodies drawn, by their meshes' ids.
 pub type RemasterSkinBodies = std::collections::BTreeMap<u32, std::sync::Arc<RemasterSkinBody>>;
-/// How the remaster draws the water and the puddles.
+/// How the remaster draws the water and the puddles, and how large its mirror is drawn.
+pub use dereth_remaster::render::planar::MirrorSize as RemasterMirrorSize;
 pub use dereth_remaster::render::water::WaterSettings as RemasterWater;
 
 impl SceneDraw {
@@ -49,6 +50,13 @@ impl SceneDraw {
     #[must_use]
     pub fn remaster_water(&self) -> RemasterWater {
         self.remaster_view.borrow().water
+    }
+
+    /// The size the remaster's last frame drew the water's mirror at; `None` where it drew none,
+    /// or while the remaster is off.
+    #[must_use]
+    pub fn remaster_mirror_size(&self, gpu: &mut Gpu) -> Option<(u32, u32)> {
+        remaster(gpu)?.renderer().mirror_size()
     }
 
     /// How the remaster finds its ambient occlusion, from its next frame on, and from when it is

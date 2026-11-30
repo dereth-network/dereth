@@ -1,9 +1,10 @@
 //! The water's reflection drawn as a picture of its own, where the reflections are not traced: the
-//! scene seen mirrored in the level of the water nearest the eye, at half the frame's size and cut
-//! off at that level, its ground and meshes drawn into a G-buffer of its own, its sky drawn and the
-//! two resolved as the frame's own are, by retail's light alone (no shadows, occlusion or lamps).
-//! The water reads it where its surface lies at that level, so what it reflects there is what
-//! stands over the water, whether the camera sees it or not.
+//! scene seen mirrored in the level of the nearest water the frame shows, at half the frame's size
+//! each way or a quarter ([`MirrorSize`]) and cut off at that level, its ground and meshes drawn
+//! into a G-buffer of its own, its sky drawn and the two resolved as the frame's own are, by
+//! retail's light alone (no shadows, occlusion or lamps). The water reads it where its surface
+//! lies at that level, so what it reflects there is what stands over the water, whether the camera
+//! sees it or not. With no water near in view, none is drawn.
 //!
 //! The mirrored view is turned left for right as well, so its triangles keep the turn the frame's
 //! pipelines cull by; the water reads it turned back.
@@ -18,6 +19,31 @@ use crate::scene::{Camera, FrameDelta};
 const WATER_WITHIN: f32 = 300.0;
 /// The water's terrain types.
 const WATER_TYPES: std::ops::RangeInclusive<u16> = 16..=20;
+/// How far above and below its corners a water cell's surface is taken to reach, meters: its
+/// ripples, and the bed lowered under it.
+const WATER_SLACK: f32 = 2.0;
+
+/// How large the mirrored view is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MirrorSize {
+    /// Half the frame's size each way.
+    #[default]
+    Full,
+    /// A quarter of that: a quarter of the frame's size each way.
+    Quarter,
+}
+
+impl MirrorSize {
+    /// The mirror's size for a frame of `size`.
+    #[must_use]
+    pub fn of(self, size: (u32, u32)) -> (u32, u32) {
+        let by = match self {
+            Self::Full => 2,
+            Self::Quarter => 4,
+        };
+        ((size.0 / by).max(1), (size.1 / by).max(1))
+    }
+}
 
 /// The mirrored view's picture and its constants.
 #[derive(Debug, Default)]
@@ -26,6 +52,8 @@ pub struct PlanarReflection {
     frame: Option<PerFrame>,
     sky: Option<PerFrame>,
     atmosphere: Option<PerFrame>,
+    /// The size the last frame drew it at; `None` where it drew none.
+    last: Option<(u32, u32)>,
 }
 
 /// One frame's mirrored view.
@@ -42,8 +70,9 @@ pub struct PlanarPlan {
     pub view_projection: Mat4,
 }
 
-/// The level of the water nearest `frame`'s eye, within [`WATER_WITHIN`]: retail's height at
-/// the nearest landscape vertex of a water type. `None` with no drawn ground or no water near.
+/// The level of the nearest water `frame`'s view shows, within [`WATER_WITHIN`] of its eye:
+/// retail's height at the nearest landscape vertex of a water type, of the cells of water that
+/// stand in the view. `None` with no drawn ground, or no water near and in view.
 #[must_use]
 pub fn water_level(frame: &FrameDelta) -> Option<f32> {
     let drawn = frame.drawn.as_ref()?;
@@ -53,30 +82,72 @@ pub fn water_level(frame: &FrameDelta) -> Option<f32> {
         return None;
     }
     let eye = frame.camera.eye;
-    let (ex, ey) = (eye.x + drawn.global.x, eye.y + drawn.global.y);
+    let (gx0, gy0) = (drawn.global.x, drawn.global.y);
+    let (ex, ey) = (eye.x + gx0, eye.y + gy0);
     let cell = world.grid.vertex_spacing();
     let reach = dereth_primitives::num::floor_to_i32(WATER_WITHIN / cell) + 1;
     let (cx, cy) = (
         dereth_primitives::num::floor_to_i32(ex / cell),
         dereth_primitives::num::floor_to_i32(ey / cell),
     );
+    // The view's sides and near plane: past the far plane the water is still drawn, by the
+    // ground drawn far off.
+    let planes = super::shadow::frustum(frame.camera.projection * frame.camera.view);
+    let at = |gx: i32, gy: i32| {
+        #[allow(clippy::cast_sign_loss)] // clamped to the world below
+        let k = (gy * side + gx) as usize;
+        (
+            WATER_TYPES.contains(&((world.words[k] >> 2) & 0x1F)),
+            world.heights[k],
+        )
+    };
     let mut best: Option<(f32, f32)> = None;
-    for gy in (cy - reach).max(0)..=(cy + reach).min(side - 1) {
-        for gx in (cx - reach).max(0)..=(cx + reach).min(side - 1) {
-            #[allow(clippy::cast_sign_loss)] // clamped to the world above
-            let k = (gy * side + gx) as usize;
-            if !WATER_TYPES.contains(&((world.words[k] >> 2) & 0x1F)) {
+    for gy in (cy - reach).max(0)..(cy + reach).min(side - 1) {
+        for gx in (cx - reach).max(0)..(cx + reach).min(side - 1) {
+            let corners = [(gx, gy), (gx + 1, gy), (gx, gy + 1), (gx + 1, gy + 1)];
+            let found = corners.map(|(x, y)| at(x, y));
+            if !found.iter().any(|c| c.0) {
                 continue;
             }
+            let (low, high) = found
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), c| {
+                    (l.min(c.1), h.max(c.1))
+                });
             #[allow(clippy::cast_precision_loss)] // vertex indices
             let (x, y) = (gx as f32 * cell, gy as f32 * cell);
-            let d = ((x - ex) * (x - ex) + (y - ey) * (y - ey)).sqrt();
-            if d <= WATER_WITHIN && best.is_none_or(|b| d < b.0) {
-                best = Some((d, world.heights[k]));
+            let lo = Vec3::new(x - gx0, y - gy0, low - WATER_SLACK);
+            let hi = Vec3::new(x + cell - gx0, y + cell - gy0, high + WATER_SLACK);
+            if !in_view(&planes[..5], lo, hi) {
+                continue;
+            }
+            for ((vx, vy), (water, height)) in corners.into_iter().zip(found) {
+                if !water {
+                    continue;
+                }
+                #[allow(clippy::cast_precision_loss)] // vertex indices
+                let (x, y) = (vx as f32 * cell, vy as f32 * cell);
+                let d = ((x - ex) * (x - ex) + (y - ey) * (y - ey)).sqrt();
+                if d <= WATER_WITHIN && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, height));
+                }
             }
         }
     }
     best.map(|b| b.1)
+}
+
+/// Whether any of the box from `lo` to `hi` stands on the inner side of every one of `planes`
+/// (each facing in, as [`super::shadow::frustum`] makes them).
+fn in_view(planes: &[Vec4], lo: Vec3, hi: Vec3) -> bool {
+    planes.iter().all(|p| {
+        let toward = Vec3::new(
+            if p.x >= 0.0 { hi.x } else { lo.x },
+            if p.y >= 0.0 { hi.y } else { lo.y },
+            if p.z >= 0.0 { hi.z } else { lo.z },
+        );
+        p.truncate().dot(toward) + p.w >= 0.0
+    })
 }
 
 /// The view of `camera` mirrored in the level `level`, turned left for right, and its
@@ -131,9 +202,10 @@ fn put_mat(rows: &mut [u8], at: usize, m: Mat4) {
 }
 
 impl PlanarReflection {
-    /// The mirrored view for the frame `frame` drawn at `size` into colors of `format`, from the
-    /// frame's constants `frame_rows`, its sky's `sky_rows` (seen through `sky_projection`) and
-    /// its atmosphere's `atmosphere_rows`; `None` with no water near the eye.
+    /// The mirrored view for the frame `frame` drawn at `size`, as large as `mirror` says, into
+    /// colors of `format`, from the frame's constants `frame_rows`, its sky's `sky_rows` (seen
+    /// through `sky_projection`) and its atmosphere's `atmosphere_rows`; `None` with no water
+    /// near and in view.
     ///
     /// # Errors
     /// What the device refuses.
@@ -142,18 +214,20 @@ impl PlanarReflection {
         &mut self,
         gfx: &mut Device,
         frame: &FrameDelta,
-        size: (u32, u32),
+        (size, mirror): ((u32, u32), MirrorSize),
         format: Format,
         frame_rows: &[u8],
         sky_rows: &[u8],
         sky_projection: Mat4,
         atmosphere_rows: Option<&[u8]>,
     ) -> Result<Option<PlanarPlan>, dereth_gfx::Error> {
+        self.last = None;
         let Some(level) = water_level(frame) else {
             return Ok(None);
         };
-        let (w, h) = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+        let (w, h) = mirror.of(size);
         let targets = self.targets_for(gfx, w, h, format)?;
+        self.last = Some((w, h));
         let camera = &frame.camera;
         let (view, projection, sky, eye) = mirrored(camera, level, sky_projection);
         let view_projection = projection * view;
@@ -219,6 +293,17 @@ impl PlanarReflection {
             level,
             view_projection,
         }))
+    }
+
+    /// The size the last frame drew the mirrored view at; `None` where it drew none.
+    #[must_use]
+    pub fn last_size(&self) -> Option<(u32, u32)> {
+        self.last
+    }
+
+    /// Forget the last frame's view: a frame that does not ask for one draws none.
+    pub(crate) fn skip(&mut self) {
+        self.last = None;
     }
 
     /// The targets at `width` by `height`, colors in `format`, made again when either changes.
@@ -333,5 +418,50 @@ mod tests {
         assert!((0.0..=1.0).contains(&over.z), "{over}");
         let under = ndc(vp, Vec3::new(3.0, 40.0, level - 2.0));
         assert!(!(0.0..=1.0).contains(&under.z), "{under}");
+    }
+
+    /// Full draws the mirror at half the frame's size each way, and a quarter at half that.
+    ///
+    /// Behaviour: remaster.water.a-quarter-mirror-is-half-the-full-one-each-way
+    #[test]
+    fn a_quarter_mirror_is_half_of_the_full_one_each_way() {
+        assert_eq!(MirrorSize::default(), MirrorSize::Full);
+        assert_eq!(MirrorSize::Full.of((2560, 1440)), (1280, 720));
+        assert_eq!(MirrorSize::Quarter.of((2560, 1440)), (640, 360));
+        assert_eq!(MirrorSize::Quarter.of((3, 3)), (1, 1));
+    }
+
+    /// A box is in view while any of it stands inside every side of the view, and out of it once
+    /// it lies wholly behind one, however near.
+    ///
+    /// Behaviour: remaster.water.a-patch-of-water-is-in-view-until-it-lies-behind-a-side
+    #[test]
+    fn a_box_is_in_view_until_it_lies_wholly_behind_a_side() {
+        let c = camera();
+        let planes = super::super::shadow::frustum(c.projection * c.view);
+        // Ahead of the eye, under it: in view.
+        assert!(in_view(
+            &planes[..5],
+            Vec3::new(-5.0, 30.0, 0.0),
+            Vec3::new(5.0, 40.0, 2.0)
+        ));
+        // Behind the eye.
+        assert!(!in_view(
+            &planes[..5],
+            Vec3::new(-5.0, -40.0, 0.0),
+            Vec3::new(5.0, -30.0, 2.0)
+        ));
+        // Far off to the side.
+        assert!(!in_view(
+            &planes[..5],
+            Vec3::new(200.0, 30.0, 0.0),
+            Vec3::new(210.0, 40.0, 2.0)
+        ));
+        // A cell the eye stands over is in view even when the view looks past its corners.
+        assert!(in_view(
+            &planes[..5],
+            Vec3::new(-12.0, -12.0, 9.0),
+            Vec3::new(12.0, 12.0, 13.0)
+        ));
     }
 }

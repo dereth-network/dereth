@@ -180,6 +180,10 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             0
         } else if let Some(n) = dereth_client_contract::options::remaster::god_rays_value(name, v) {
             n
+        } else if let Some(n) =
+            dereth_client_contract::options::remaster::reflections_value(name, v)
+        {
+            n
         } else {
             v.trim_end_matches('%').trim().parse::<i32>().ok()?
         };

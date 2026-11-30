@@ -1593,6 +1593,11 @@ fn set_at_reads_the_remasters_boxes_as_the_preferences_file_spells_them() {
             fidelity::REMASTER_GOD_RAYS,
             PrefValue::Int(2),
         ),
+        (
+            "Fidelity.RemasterReflections=Full",
+            fidelity::REMASTER_REFLECTIONS,
+            PrefValue::Int(1),
+        ),
     ] {
         assert_eq!(
             scripted_preference(raw),

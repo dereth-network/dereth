@@ -1194,9 +1194,9 @@ const CLIENT: [Heading; 6] = {
     ]
 };
 
-/// The remaster's box, off by default, its own boxes, and its three menus.
+/// The remaster's box, off by default, its own boxes, and its four menus.
 #[cfg(feature = "fidelity")]
-const REMASTER_ROWS: [Row; 28] = [
+const REMASTER_ROWS: [Row; 29] = [
     noted(
         super::remaster::NOTE,
         pref(
@@ -1251,6 +1251,14 @@ const REMASTER_ROWS: [Row; 28] = [
             super::remaster::SCENERY_CAPTION,
             Value::Menu(super::names::fidelity::REMASTER_SCENERY),
             Int(super::remaster::SCENERY_DEFAULT as i32),
+        ),
+    ),
+    noted(
+        super::remaster::REFLECTIONS_NOTE,
+        pref(
+            super::remaster::REFLECTIONS_CAPTION,
+            Value::Menu(super::names::fidelity::REMASTER_REFLECTIONS),
+            Int(super::remaster::REFLECTIONS_DEFAULT as i32),
         ),
     ),
 ];
@@ -1644,8 +1652,9 @@ mod tests {
                 .iter()
                 .filter(|f| !remaster::drawn_nothing_here(f.name))
                 .collect();
-            // The box, its own boxes, the render scale, God Rays and the scenery distance.
-            assert_eq!(rows.len(), 4 + boxes.len(), "{face:?}");
+            // The box, its own boxes, the render scale, God Rays, the scenery distance and the
+            // water reflections.
+            assert_eq!(rows.len(), 5 + boxes.len(), "{face:?}");
             assert_eq!(
                 rows[0].value,
                 Value::Check(crate::options::names::fidelity::REMASTER)
@@ -1663,16 +1672,20 @@ mod tests {
                 );
             }
             assert_eq!(
-                rows[rows.len() - 3].value,
+                rows[rows.len() - 4].value,
                 Value::Menu(crate::options::names::fidelity::REMASTER_SCALE)
             );
             assert_eq!(
-                rows[rows.len() - 2].value,
+                rows[rows.len() - 3].value,
                 Value::Menu(crate::options::names::fidelity::REMASTER_GOD_RAYS)
             );
             assert_eq!(
-                rows[rows.len() - 1].value,
+                rows[rows.len() - 2].value,
                 Value::Menu(crate::options::names::fidelity::REMASTER_SCENERY)
+            );
+            assert_eq!(
+                rows[rows.len() - 1].value,
+                Value::Menu(crate::options::names::fidelity::REMASTER_REFLECTIONS)
             );
             // Every row of it is on every interface's page.
             assert!(rows.iter().all(|r| r.shown == Shown::Both), "{face:?}");
