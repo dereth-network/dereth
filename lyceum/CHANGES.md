@@ -11,6 +11,8 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.3.0 (2026-11-30)
 - Light and building warnings skip what the world's land already has; lights warn once per landblock.
 - New Dereth worlds are copies of the official one; plain ones no longer export.
 - Fixed a portal destination set from the camera not facing the camera's way.
