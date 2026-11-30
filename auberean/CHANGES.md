@@ -7,6 +7,9 @@ not how it was done.
 
 ## Unreleased
 
+## 0.1.16 (2026-11-30)
+- No changes of its own; built with the latest shared code.
+
 ## 0.1.15 (2026-11-29)
 - Horizon's fonts and the remaster use less memory.
 
