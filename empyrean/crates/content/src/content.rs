@@ -323,6 +323,10 @@ world_database_api! {
     fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool>;
     /// Not ACE: the world's own kind mixes, by group and number ([`crate::loot_pools`]).
     fn get_loot_mixes(&self) -> Vec<crate::loot_pools::LootMix>;
+    /// Not ACE: the world's own spell selections, by code ([`crate::loot_pools`]).
+    fn get_loot_spells(&self) -> Vec<crate::loot_pools::LootSpells>;
+    /// Not ACE: the world's own cantrips, by kind of item ([`crate::loot_pools`]).
+    fn get_loot_cantrips(&self) -> Vec<crate::loot_pools::LootCantrips>;
     fn get_death_loot_profile(&self, data_id: u32) -> Option<DeathLootProfile>;
     fn cache_all_treasures_death(&self);
     fn get_death_treasure_cache_count(&self) -> i32;
@@ -399,6 +403,10 @@ adders! {
     loot_pool: crate::loot_pools::LootPool => loot_pools;
     /// Not ACE: a world's own kind mix ([`crate::loot_pools::LootMix`]).
     loot_mix: crate::loot_pools::LootMix => loot_mixes;
+    /// Not ACE: a world's own spell selection ([`crate::loot_pools::LootSpells`]).
+    loot_spells: crate::loot_pools::LootSpells => loot_spells;
+    /// Not ACE: a world's own cantrips for a kind of item ([`crate::loot_pools::LootCantrips`]).
+    loot_cantrips: crate::loot_pools::LootCantrips => loot_cantrips;
 }
 
 impl MemContent {

@@ -26,6 +26,11 @@ pub struct TreasureRoll {
     /// Not ACE: a weapon rolled from an earlier era's tables names the kind its mutation scripts
     /// are written for (`sword_ms`, `bow_short`, ...); `None` for ACE's.
     pub era_script: Option<&'static str>,
+
+    /// Not ACE: the spell selection code a world's own pool entry gives its item
+    /// ([`empyrean_content::loot_pools::PoolEntry::spell_code`]); `None` for the code ACE works
+    /// out from the item.
+    pub spell_code: Option<i32>,
 }
 
 impl TreasureRoll {

@@ -106,21 +106,25 @@ enum Part {
     LootPolicy,
     LootPool,
     LootMix,
+    LootSpells,
+    LootCantrips,
     Rules,
     Version,
 }
 
 /// Every kind of row, in the order their files' paths sort.
-const PARTS: [Part; 23] = [
+const PARTS: [Part; 25] = [
     Part::CookBook,
     Part::Encounter,
     Part::Event,
     Part::GroupedTreasure,
     Part::HousePortal,
     Part::Placement,
+    Part::LootCantrips,
     Part::LootMix,
     Part::LootPolicy,
     Part::LootPool,
+    Part::LootSpells,
     Part::Poi,
     Part::Quest,
     Part::Recipe,
@@ -334,6 +338,24 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
                 );
             }
         }
+        Part::LootSpells => {
+            for s in &content.loot_spells {
+                o.add(
+                    format!("loot_spells/{}.toml", s.code),
+                    "loot_spells",
+                    kinds::serde_row(s)?,
+                );
+            }
+        }
+        Part::LootCantrips => {
+            for k in &content.loot_cantrips {
+                o.add(
+                    format!("loot_cantrips/{}.toml", k.kind.trim().to_lowercase()),
+                    "loot_cantrips",
+                    kinds::serde_row(k)?,
+                );
+            }
+        }
         Part::Rules => {
             if let Some(r) = &content.rules {
                 o.add("rules.toml".into(), "rules", kinds::rules_row(r)?);
@@ -372,6 +394,8 @@ fn release(content: &mut WorldContent, part: Part) {
         Part::LootPolicy => content.loot_policies = Vec::new(),
         Part::LootPool => content.loot_pools = Vec::new(),
         Part::LootMix => content.loot_mixes = Vec::new(),
+        Part::LootSpells => content.loot_spells = Vec::new(),
+        Part::LootCantrips => content.loot_cantrips = Vec::new(),
         Part::Rules => content.rules = None,
         Part::Version => content.versions = Vec::new(),
     }
@@ -502,6 +526,8 @@ pub fn read(files: &BTreeMap<String, String>) -> R<WorldContent> {
         "loot_policy",
         "loot_pool",
         "loot_mix",
+        "loot_spells",
+        "loot_cantrips",
         "rules",
         "version",
         "name_table",

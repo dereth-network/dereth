@@ -108,4 +108,10 @@ tables! {
     /// A world's own kind mixes ([`crate::loot_pools::LootMix`]), keyed by group and number
     /// ([`crate::loot_pools::LootMix::key`]); declared only by a world that has them.
     LOOT_MIX = 26, "loot_mix";
+    /// A world's own spell selections ([`crate::loot_pools::LootSpells`]), keyed by code;
+    /// declared only by a world that has them.
+    LOOT_SPELLS = 27, "loot_spells";
+    /// A world's own cantrips ([`crate::loot_pools::LootCantrips`]), keyed by kind of item;
+    /// declared only by a world that has them.
+    LOOT_CANTRIPS = 28, "loot_cantrips";
 }

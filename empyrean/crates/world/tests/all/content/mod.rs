@@ -5,6 +5,7 @@ pub(crate) mod emotes;
 pub(crate) mod housing;
 pub(crate) mod loot;
 mod loot_pools;
+mod loot_spells;
 pub(crate) mod object_use;
 pub(crate) mod quests;
 mod source_loot;

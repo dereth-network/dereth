@@ -4,7 +4,7 @@
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::world_rules::WorldRules;
 use empyrean_content::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use empyrean_content::loot_pools::{LootMix, LootPool};
+use empyrean_content::loot_pools::{LootCantrips, LootMix, LootPool, LootSpells};
 use empyrean_content::models::world::{
     CookBook, Encounter, Event, HousePortal, LandblockInstance, LandblockInstanceLink,
     PointsOfInterest, Quest, Recipe, RecipeMod, RecipeModsBool, RecipeModsDID, RecipeModsFloat,
@@ -1479,6 +1479,24 @@ pub fn loot_mix_of(t: &Table) -> R<LootMix> {
         serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
     m.validate()?;
     Ok(m)
+}
+
+/// Not ACE: a world's own spell selection read back from its row (its code and its families, each
+/// a `[[loot_spells.entry]]` of eight levels), and checked.
+pub fn loot_spells_of(t: &Table) -> R<LootSpells> {
+    let s: LootSpells =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    s.validate()?;
+    Ok(s)
+}
+
+/// Not ACE: a world's own cantrips for a kind of item read back from their row (the kind and its
+/// families, each a `[[loot_cantrips.entry]]` of four levels), and checked.
+pub fn loot_cantrips_of(t: &Table) -> R<LootCantrips> {
+    let c: LootCantrips =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    c.validate()?;
+    Ok(c)
 }
 
 /// A name table's row checked: a heritage the world knows, and at least one slot, each with at

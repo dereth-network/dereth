@@ -272,6 +272,22 @@ impl Pack {
                 )));
             }
         }
+        for (key, s) in result.all::<crate::loot_pools::LootSpells>(TableId::LOOT_SPELLS)? {
+            if key != s.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    s.item()
+                )));
+            }
+        }
+        for (key, c) in result.all::<crate::loot_pools::LootCantrips>(TableId::LOOT_CANTRIPS)? {
+            if key != c.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    c.item()
+                )));
+            }
+        }
         if policy {
             if result.count(TableId::LOOT_POLICY) != 1
                 || result

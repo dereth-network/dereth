@@ -54,6 +54,7 @@ fn thing(class: u32, weenie_type: WeenieType, name: &str) -> Weenie {
 
 fn entry(class: u32, weight: u32) -> PoolEntry {
     PoolEntry {
+        spell_code: None,
         class,
         weight,
         heritage: None,
@@ -197,6 +198,7 @@ fn a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out() {
     const NO_SKILL: u32 = 1_000_011;
     const NOWHERE: u32 = 1_000_012;
     let weapon = |class: u32, weapon_type: &str, weight: u32| PoolEntry {
+        spell_code: None,
         weapon_type: Some(weapon_type.into()),
         ..entry(class, weight)
     };
@@ -241,6 +243,7 @@ fn an_entry_for_a_heritage_drops_only_for_that_heritage() {
     const SHO: u32 = 1_000_021;
     const ANY: u32 = 1_000_022;
     let of = |class: u32, heritage: Option<&str>| PoolEntry {
+        spell_code: None,
         heritage: heritage.map(str::to_owned),
         ..entry(class, 1)
     };

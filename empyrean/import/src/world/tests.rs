@@ -2981,6 +2981,7 @@ fn a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_clas
         .empyrean
         .contains("empyrean_loot"));
     let class = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
+        spell_code: None,
         class,
         weight,
         heritage: heritage.map(str::to_owned),
@@ -3700,4 +3701,49 @@ fn a_format_2_worlds_land_digest_is_its_format_and_recipe() {
     assert_eq!(land(&path).digest, first.digest, "provenance moves nothing");
     std::fs::write(dir.0.join("land/vaults.txt"), "two vaults\n").expect("vaults");
     assert_ne!(land(&path).digest, first.digest, "a recipe file moves it");
+}
+
+/// A world's own spell selections and cantrips are carried in its pack and through its SQL, which
+/// builds the same pack back; a world without them has neither table nor SQL for them.
+#[test]
+fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
+    use empyrean_content::loot_pools::{LootCantrips, LootSpells, SpellFamily};
+    use empyrean_content::pack::TableId;
+    let mut c = sample();
+    empyrean_world_db::number(&mut c);
+    let plain = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+    assert_eq!(
+        (
+            plain.count(TableId::LOOT_SPELLS),
+            plain.count(TableId::LOOT_CANTRIPS)
+        ),
+        (0, 0)
+    );
+    assert!(!crate::world_sql::write(&c)
+        .expect("the SQL")
+        .empyrean
+        .contains("empyrean_loot_spells"));
+    let family = |first: u32, n: u32| SpellFamily {
+        levels: (first..first + n).collect(),
+        weight: 3,
+    };
+    c.loot_spells = vec![LootSpells {
+        code: 6,
+        entries: vec![family(100, 8), family(300, 8)],
+    }];
+    c.loot_cantrips = vec![LootCantrips {
+        kind: "Jewelry".into(),
+        entries: vec![family(200, 4)],
+    }];
+    let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+    let spells: Vec<LootSpells> = original
+        .all(TableId::LOOT_SPELLS)
+        .expect("reads")
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect();
+    assert_eq!(spells, c.loot_spells);
+    assert_eq!(original.count(TableId::LOOT_CANTRIPS), 1);
+    let found = differences(&original, &pack_from_sql(&c)).expect("compared");
+    assert!(found.is_empty(), "{found:?}");
 }

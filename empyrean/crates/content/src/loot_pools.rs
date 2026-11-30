@@ -37,6 +37,29 @@
 //! kind = "Jewelry"
 //! ```
 //!
+//! A world may also hold the spells its loot is enchanted with:
+//!
+//! - a [`LootSpells`] replaces ACE's spell selection of the same code, the spell families an item
+//!   whose spell selection code it is draws its enchantments from, each family's spell at each of
+//!   its eight levels;
+//! - a [`LootCantrips`] replaces ACE's cantrips for one kind of item (armor and clothing, melee
+//!   weapons, missile weapons, casters, jewelry), each family's cantrip at its four levels;
+//! - a pool's entry may name the spell selection code its items take (`spell_code`), in place of
+//!   the code ACE works out from the item.
+//!
+//! ```toml
+//! [[loot_spells]]
+//! code = 6
+//! [[loot_spells.entry]]
+//! levels = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007]
+//! weight = 2
+//!
+//! [[loot_cantrips]]
+//! kind = "Melee"
+//! [[loot_cantrips.entry]]
+//! levels = [2000, 2001, 2002, 2003]
+//! ```
+//!
 //! A weight left out is 1. An entry with a heritage is drawn only when the item's heritage, rolled
 //! from the treasure type's heritage chances as ACE rolls it for its own heritage tables, is that
 //! one; an entry without one is drawn whatever the heritage; and when no entry fits the heritage
@@ -190,6 +213,148 @@ pub struct PoolEntry {
     /// has one, and no other entry does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub armor_type: Option<String>,
+    /// The spell selection code its items take, in place of the one ACE works out from the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell_code: Option<u32>,
+}
+
+/// The most spell selection code a world's spells are for: ACE's go to 20.
+pub const MAX_SPELL_CODE: u32 = 1000;
+/// The most families a spell selection or a kind's cantrips hold.
+pub const MAX_FAMILIES: usize = 1024;
+
+/// A world's own spell selection: the spell families an item whose spell selection code it is
+/// draws its enchantments from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootSpells {
+    /// The spell selection code, as an item takes it.
+    pub code: u32,
+    #[serde(rename = "entry")]
+    pub entries: Vec<SpellFamily>,
+}
+
+/// One family of a spell selection or of a kind's cantrips: its spell at each of its levels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpellFamily {
+    /// The spell at each level, the lowest first: eight for a spell selection, four (minor, major,
+    /// epic, legendary) for cantrips.
+    pub levels: Vec<u32>,
+    /// How likely it is beside the other families.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub weight: u32,
+}
+
+/// The kinds of item a world's cantrips are for, as ACE rolls a cantrip for each.
+pub const CANTRIP_KINDS: &[&str] = &["Armor", "Melee", "Missile", "Caster", "Jewelry"];
+
+/// A world's own cantrips for one kind of item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootCantrips {
+    /// The kind of item, one of [`CANTRIP_KINDS`]: `Armor` is armor, clothing and jewelry with an
+    /// armor level.
+    pub kind: String,
+    #[serde(rename = "entry")]
+    pub entries: Vec<SpellFamily>,
+}
+
+/// The families' checks: 1 to [`MAX_FAMILIES`], each with `levels` spells, none of them 0, a
+/// weight, and no family's lowest spell twice.
+fn families(me: &str, entries: &[SpellFamily], levels: usize) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > MAX_FAMILIES {
+        return Err(format!(
+            "{me}: 1 to {MAX_FAMILIES} families, not {}",
+            entries.len()
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, e) in entries.iter().enumerate() {
+        let at = format!("{me} entry[{i}]");
+        if e.levels.len() != levels {
+            return Err(format!(
+                "{at}: names {} levels, and a family here has {levels}",
+                e.levels.len()
+            ));
+        }
+        if e.levels.contains(&0) {
+            return Err(format!("{at}: a level names no spell"));
+        }
+        weight(&at, e.weight)?;
+        if !seen.insert(e.levels[0]) {
+            return Err(format!("{at}: spell {} begins two families", e.levels[0]));
+        }
+    }
+    Ok(())
+}
+
+impl LootSpells {
+    /// The item it sets, as a world's rows name it (`loot-spells 6`).
+    #[must_use]
+    pub fn item(&self) -> String {
+        format!("loot-spells {}", self.code)
+    }
+
+    /// Its key in a pack: its code.
+    #[must_use]
+    pub fn key(&self) -> u64 {
+        u64::from(self.code)
+    }
+
+    /// Whether the selection is one a world may hold: a code from 1 to [`MAX_SPELL_CODE`], and
+    /// families of eight spells.
+    ///
+    /// # Errors
+    /// The first thing wrong with it, as a sentence.
+    pub fn validate(&self) -> Result<(), String> {
+        let me = self.item();
+        if !(1..=MAX_SPELL_CODE).contains(&self.code) {
+            return Err(format!(
+                "{me}: a spell selection code is 1 to {MAX_SPELL_CODE}"
+            ));
+        }
+        families(&me, &self.entries, 8)
+    }
+}
+
+impl LootCantrips {
+    /// The kind's index in [`CANTRIP_KINDS`]; `None` when its name names none.
+    #[must_use]
+    pub fn kind_index(&self) -> Option<usize> {
+        CANTRIP_KINDS
+            .iter()
+            .position(|k| k.eq_ignore_ascii_case(self.kind.trim()))
+    }
+
+    /// The item it sets, as a world's rows name it (`loot-cantrips melee`).
+    #[must_use]
+    pub fn item(&self) -> String {
+        format!("loot-cantrips {}", self.kind.trim().to_lowercase())
+    }
+
+    /// Its key in a pack: its kind's place in [`CANTRIP_KINDS`], from 1.
+    #[must_use]
+    pub fn key(&self) -> u64 {
+        self.kind_index().map_or(0, |i| i as u64 + 1)
+    }
+
+    /// Whether the cantrips are ones a world may hold: a kind of [`CANTRIP_KINDS`], and families
+    /// of four cantrips.
+    ///
+    /// # Errors
+    /// The first thing wrong with them, as a sentence.
+    pub fn validate(&self) -> Result<(), String> {
+        let me = self.item();
+        if self.kind_index().is_none() {
+            return Err(format!(
+                "{me}: {:?} is no kind cantrips are for; one is {}",
+                self.kind,
+                CANTRIP_KINDS.join(", ")
+            ));
+        }
+        families(&me, &self.entries, 4)
+    }
 }
 
 /// A world's own mix: the kinds a group of a treasure type draws from, when the type names it.
@@ -302,6 +467,13 @@ impl LootPool {
                 (None, true) => return Err(format!("{at}: armor names its armor_type")),
                 (Some(_), false) => return Err(format!("{at}: only armor names an armor_type")),
                 _ => {}
+            }
+            if e.spell_code
+                .is_some_and(|c| !(1..=MAX_SPELL_CODE).contains(&c))
+            {
+                return Err(format!(
+                    "{at}: a spell selection code is 1 to {MAX_SPELL_CODE}"
+                ));
             }
             let heritage = e.heritage.as_deref().and_then(heritage_of);
             if !seen.insert((e.class, heritage)) {
@@ -420,6 +592,8 @@ macro_rules! json_record {
 }
 json_record!(LootPool, "empyrean_loot_pool");
 json_record!(LootMix, "empyrean_loot_mix");
+json_record!(LootSpells, "empyrean_loot_spells");
+json_record!(LootCantrips, "empyrean_loot_cantrips");
 
 #[cfg(test)]
 mod tests {
@@ -428,6 +602,7 @@ mod tests {
 
     fn sword(class: u32) -> PoolEntry {
         PoolEntry {
+            spell_code: None,
             class,
             weight: 1,
             heritage: None,
@@ -469,6 +644,7 @@ mod tests {
             kind: "Armor".into(),
             tier: 1,
             entries: vec![PoolEntry {
+                spell_code: None,
                 armor_type: Some("Chainmail".into()),
                 ..none
             }],
@@ -492,12 +668,14 @@ mod tests {
         .validate()
         .is_err());
         assert!(weapons(vec![PoolEntry {
+            spell_code: None,
             weight: 0,
             ..sword(7)
         }])
         .validate()
         .is_err());
         assert!(weapons(vec![PoolEntry {
+            spell_code: None,
             heritage: Some("Lugian".into()),
             ..sword(7)
         }])
@@ -505,6 +683,7 @@ mod tests {
         .is_err());
         assert!(weapons(vec![sword(7), sword(7)]).validate().is_err());
         let sho = PoolEntry {
+            spell_code: None,
             heritage: Some("Sho".into()),
             ..sword(7)
         };
@@ -561,5 +740,39 @@ mod tests {
             serde_json::to_string(&p).expect("writes"),
             r#"{"kind":"Weapon","tier":3,"entry":[{"class":7,"weapon_type":"Sword"}]}"#
         );
+    }
+
+    fn fam(first: u32, n: u32) -> SpellFamily {
+        SpellFamily {
+            levels: (first..first + n).collect(),
+            weight: 1,
+        }
+    }
+
+    /// A spell selection's families each name eight spells and a cantrip kind's four, none of them
+    /// 0 and no family begun twice; a code and a kind are ones an item can have.
+    #[test]
+    fn spell_and_cantrip_families_have_their_levels_and_a_known_code_or_kind() {
+        let spells = |code, entries| LootSpells { code, entries };
+        assert_eq!(spells(6, vec![fam(100, 8)]).validate(), Ok(()));
+        assert!(spells(6, vec![fam(100, 7)]).validate().is_err());
+        assert!(spells(0, vec![fam(100, 8)]).validate().is_err());
+        assert!(spells(6, vec![fam(100, 8), fam(100, 8)])
+            .validate()
+            .is_err());
+        let mut zero = fam(100, 8);
+        zero.levels[3] = 0;
+        assert!(spells(6, vec![zero]).validate().is_err());
+        let cantrips = |kind: &str, entries| LootCantrips {
+            kind: kind.into(),
+            entries,
+        };
+        assert_eq!(cantrips("melee", vec![fam(200, 4)]).validate(), Ok(()));
+        assert_eq!(cantrips("melee", vec![fam(200, 4)]).key(), 2);
+        assert!(cantrips("Melee", vec![fam(200, 8)]).validate().is_err());
+        assert!(cantrips("Shield", vec![fam(200, 4)]).validate().is_err());
+        let mut entry = sword(7);
+        entry.spell_code = Some(0);
+        assert!(weapons(vec![entry]).validate().is_err());
     }
 }

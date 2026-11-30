@@ -127,6 +127,20 @@ pub fn dangling(c: &WorldContent) -> Vec<String> {
             class(format!("{} entry[{i}]", p.item()), e.class);
         }
     }
+    let families = c
+        .loot_spells
+        .iter()
+        .map(|s| (s.item(), &s.entries))
+        .chain(c.loot_cantrips.iter().map(|k| (k.item(), &k.entries)));
+    for (me, entries) in families {
+        for (i, e) in entries.iter().enumerate() {
+            for id in &e.levels {
+                if !spells.contains(id) {
+                    out.push(format!("{me} entry[{i}]: spell {id} is in no spell"));
+                }
+            }
+        }
+    }
     for w in &c.weenies {
         let me = format!("weenie {}", w.class_id);
         for s in &w.weenie_properties_spell_book {

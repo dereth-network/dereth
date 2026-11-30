@@ -37,6 +37,10 @@ pub struct LootTablesState {
     /// it has neither.
     pub(crate) world_pools:
         std::sync::OnceLock<Option<std::sync::Arc<crate::loot_pools::WorldPools>>>,
+    /// Not ACE: this world's own spell selections and cantrips, read on its first enchanted drop;
+    /// `None` when it has neither.
+    pub(crate) world_spells:
+        std::sync::OnceLock<Option<std::sync::Arc<crate::loot_pools::WorldSpells>>>,
 }
 
 /// C#'s `list[i]` for an `int` index; .NET throws `ArgumentOutOfRangeException` when `i` is out

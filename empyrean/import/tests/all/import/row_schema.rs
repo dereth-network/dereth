@@ -163,6 +163,7 @@ fn fixture_world() -> empyrean_content::WorldContent {
         kind: "Weapon".into(),
         tier: 1,
         entries: vec![empyrean_content::loot_pools::PoolEntry {
+            spell_code: Some(6),
             class: c.weenies[0].class_id,
             weight: 2,
             heritage: Some("Aluvian".into()),
@@ -178,6 +179,23 @@ fn fixture_world() -> empyrean_content::WorldContent {
             weight: 3,
         }],
     });
+    // And its own spell selection and cantrips.
+    c.loot_spells
+        .push(empyrean_content::loot_pools::LootSpells {
+            code: 6,
+            entries: vec![empyrean_content::loot_pools::SpellFamily {
+                levels: (100..108).collect(),
+                weight: 2,
+            }],
+        });
+    c.loot_cantrips
+        .push(empyrean_content::loot_pools::LootCantrips {
+            kind: "Melee".into(),
+            entries: vec![empyrean_content::loot_pools::SpellFamily {
+                levels: (200..204).collect(),
+                weight: 1,
+            }],
+        });
     c
 }
 

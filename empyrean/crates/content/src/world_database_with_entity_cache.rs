@@ -524,6 +524,14 @@ impl WorldDatabaseWithEntityCache {
     pub fn get_loot_mixes(&self) -> Vec<crate::loot_pools::LootMix> {
         self.base.get_loot_mixes()
     }
+    /// Not ACE: the world's own spell selections, by code; none for a world without them.
+    pub fn get_loot_spells(&self) -> Vec<crate::loot_pools::LootSpells> {
+        self.base.get_loot_spells()
+    }
+    /// Not ACE: the world's own cantrips, by kind of item; none for a world without them.
+    pub fn get_loot_cantrips(&self) -> Vec<crate::loot_pools::LootCantrips> {
+        self.base.get_loot_cantrips()
+    }
     /// Not ACE: the world's own rules, when its pack carries them.
     pub fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>> {
         self.base.get_world_rules().map(Arc::new)

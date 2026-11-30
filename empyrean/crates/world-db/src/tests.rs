@@ -1048,6 +1048,7 @@ fn a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_
     use crate::layers::{fold_layers, Layers, PatchLayer};
     use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
     let entry = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
+        spell_code: None,
         class,
         weight,
         heritage: heritage.map(str::to_owned),
@@ -1129,6 +1130,7 @@ weapon_type = \"Axe\"
     assert_eq!(
         got.loot_pools[0].entries,
         [PoolEntry {
+            spell_code: None,
             weapon_type: Some("Axe".into()),
             ..entry(509, 1, None)
         }]
@@ -1341,4 +1343,55 @@ fn aces_loot_pools_and_mixes_written_as_rows_read_back_as_they_were() {
     };
     assert!(pools_of(&back.loot_pools) == pools_of(&pools));
     assert!(mixes_of(&back.loot_mixes) == mixes_of(&mixes));
+}
+
+/// A world's own spell selections and cantrips are a file each, by code and by kind of item, and
+/// read back as they were; world check refuses a family naming a spell the world doesn't have.
+#[test]
+fn a_worlds_spell_selections_and_cantrips_are_files_and_name_spells_the_world_has() {
+    use empyrean_content::loot_pools::{LootCantrips, LootSpells, SpellFamily};
+    use empyrean_content::models::world::Spell;
+    let family = |first: u32, n: u32| SpellFamily {
+        levels: (first..first + n).collect(),
+        weight: 2,
+    };
+    let mut c = WorldContent {
+        loot_spells: vec![LootSpells {
+            code: 6,
+            entries: vec![family(100, 8)],
+        }],
+        loot_cantrips: vec![LootCantrips {
+            kind: "Melee".into(),
+            entries: vec![family(200, 4)],
+        }],
+        ..WorldContent::default()
+    };
+    c.spells = (100..108)
+        .chain(200..204)
+        .map(|id| Spell {
+            id,
+            ..Spell::default()
+        })
+        .collect();
+    let files = write(&c, default_stamp()).expect("writes");
+    assert!(
+        files.contains_key("loot_spells/6.toml"),
+        "{:?}",
+        files.keys()
+    );
+    assert!(files.contains_key("loot_cantrips/melee.toml"));
+    let back = crate::files::read(&files).expect("reads");
+    assert_eq!(back.loot_spells, c.loot_spells);
+    assert_eq!(back.loot_cantrips, c.loot_cantrips);
+    assert!(
+        crate::refs::dangling(&c).is_empty(),
+        "{:?}",
+        crate::refs::dangling(&c)
+    );
+    c.spells.retain(|s| s.id != 202);
+    let gone = crate::refs::dangling(&c);
+    assert_eq!(
+        gone,
+        ["loot-cantrips melee entry[0]: spell 202 is in no spell"]
+    );
 }

@@ -585,6 +585,33 @@ pub fn rows() -> Value {
                 "heritage": { "name": "TreasureHeritageGroup" },
                 "weapon_type": { "name": "TreasureWeaponType" },
                 "armor_type": { "name": "TreasureArmorType" },
+                "spell_code": "int",
+            } } },
+        }),
+    );
+    kinds.insert(
+        "loot_spells".into(),
+        json!({
+            "file": "loot_spells/{code}.toml",
+            "item": "loot-spells {code}",
+            "key": ["code"],
+            "fields": { "code": "int" },
+            "lists": { "entry": { "fields": {
+                "levels": { "list": "int", "len": 8 },
+                "weight": "int",
+            } } },
+        }),
+    );
+    kinds.insert(
+        "loot_cantrips".into(),
+        json!({
+            "file": "loot_cantrips/{kind:lower}.toml",
+            "item": "loot-cantrips {kind:lower}",
+            "key": ["kind"],
+            "fields": { "kind": "text" },
+            "lists": { "entry": { "fields": {
+                "levels": { "list": "int", "len": 4 },
+                "weight": "int",
             } } },
         }),
     );

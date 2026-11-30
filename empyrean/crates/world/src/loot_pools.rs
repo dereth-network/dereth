@@ -6,6 +6,12 @@
 //! mixes and pools the world doesn't hold, and how the drawn item is made
 //! (`loot_generation_factory::roll_wcid_with`).
 //!
+//! A world's own spell selections and cantrips ([`WorldSpells`]) stand in for ACE's the same way:
+//! an item whose spell selection code the world holds a selection for draws its enchantments from
+//! it, an item of a kind the world holds cantrips for draws its cantrips from them, and a family's
+//! spell at a level is the world's family's. A pool's entry may give its items their spell
+//! selection code.
+//!
 //! A world's pools are read once, on its first drop. An entry the world can't make is left out,
 //! and said so in the log: a class the world has no weenie for, or a melee weapon whose weapon
 //! skill and type name none of the mutations ACE makes melee weapons with.
@@ -14,8 +20,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
-use empyrean_content::loot_pools::{self, LootMix, LootPool, PoolEntry};
+use empyrean_content::loot_pools::{
+    self, LootCantrips, LootMix, LootPool, LootSpells, PoolEntry, SpellFamily,
+};
 use empyrean_content::models::world::TreasureDeath;
+use empyrean_entity::enums::SpellId;
 use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
     TreasureWeaponType, WeenieClassName,
@@ -34,6 +43,7 @@ struct Entry {
     heritage: Option<TreasureHeritageGroup>,
     weapon_type: TreasureWeaponType,
     armor_type: TreasureArmorType,
+    spell_code: Option<i32>,
 }
 
 /// A world's own pools, by kind and tier, and mixes, by group and number.
@@ -173,6 +183,7 @@ impl WorldPools {
         roll.wcid = e.wcid;
         roll.weapon_type = e.weapon_type;
         roll.armor_type = e.armor_type;
+        roll.spell_code = e.spell_code;
         if kind == TreasureItemType::Caster {
             roll.weapon_type = TreasureWeaponType::Caster;
         }
@@ -233,5 +244,106 @@ fn entry_of(e: &PoolEntry) -> Entry {
         heritage: e.heritage.as_deref().and_then(loot_pools::heritage_of),
         weapon_type,
         armor_type,
+        spell_code: e.spell_code.and_then(|c| i32::try_from(c).ok()),
+    }
+}
+
+/// One family of a world's own spells or cantrips as it is drawn: its spell at each level, and
+/// its weight.
+type Family = (Vec<SpellId>, i32);
+
+/// A world's own spell selections, by code, and cantrips, by kind of item
+/// ([`loot_pools::CANTRIP_KINDS`]); and every family's spells by each of them, for its levels.
+#[derive(Debug, Default)]
+pub struct WorldSpells {
+    selections: HashMap<i32, Vec<Family>>,
+    cantrips: HashMap<usize, Vec<Family>>,
+    levels: HashMap<SpellId, Vec<SpellId>>,
+}
+
+/// The kinds of item a world's cantrips are for, by their place in [`loot_pools::CANTRIP_KINDS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CantripKind {
+    /// Armor, clothing, and jewelry with an armor level.
+    Armor,
+    Melee,
+    Missile,
+    Caster,
+    Jewelry,
+}
+
+impl WorldSpells {
+    /// The world's own spell selections and cantrips, read on first use; `None` for a world with
+    /// neither, whose enchantments are ACE's throughout.
+    #[must_use]
+    pub fn of(w: &World) -> Option<Arc<Self>> {
+        w.loot_tables
+            .world_spells
+            .get_or_init(|| {
+                let spells = w.content.get_loot_spells();
+                let cantrips = w.content.get_loot_cantrips();
+                if spells.is_empty() && cantrips.is_empty() {
+                    return None;
+                }
+                log::info!(
+                    "Loot: the world's own {} spell selections and cantrips for {} kinds of item \
+                     stand in for ACE's",
+                    spells.len(),
+                    cantrips.len()
+                );
+                Some(Arc::new(Self::of_rows(&spells, &cantrips)))
+            })
+            .clone()
+    }
+
+    /// `spells` and `cantrips` as a world holding them draws from them.
+    #[must_use]
+    pub fn of_rows(spells: &[LootSpells], cantrips: &[LootCantrips]) -> Self {
+        let mut out = Self::default();
+        let mut family = |f: &SpellFamily| -> Family {
+            let levels: Vec<SpellId> = f.levels.iter().map(|&id| SpellId(id)).collect();
+            for &spell in &levels {
+                out.levels.insert(spell, levels.clone());
+            }
+            (levels, weight(f.weight))
+        };
+        let mut selections = HashMap::new();
+        for s in spells {
+            if let Ok(code) = i32::try_from(s.code) {
+                selections.insert(code, s.entries.iter().map(&mut family).collect());
+            }
+        }
+        let mut by_kind = HashMap::new();
+        for c in cantrips {
+            if let Some(kind) = c.kind_index() {
+                by_kind.insert(kind, c.entries.iter().map(&mut family).collect());
+            }
+        }
+        out.selections = selections;
+        out.cantrips = by_kind;
+        out
+    }
+
+    /// A family's first spell from the world's selection `code`; `None` when the world has no
+    /// such selection.
+    #[must_use]
+    pub fn roll_spell(&self, code: i32) -> Option<SpellId> {
+        let families = self.selections.get(&code)?;
+        Some(draw(families, |f| f.1).map_or(SpellId::Undef, |f| f.0[0]))
+    }
+
+    /// A family's first cantrip from the world's cantrips for `kind`; `None` when the world has
+    /// none for it.
+    #[must_use]
+    pub fn roll_cantrip(&self, kind: CantripKind) -> Option<SpellId> {
+        let families = self.cantrips.get(&(kind as usize))?;
+        Some(draw(families, |f| f.1).map_or(SpellId::Undef, |f| f.0[0]))
+    }
+
+    /// The spells of the world's family `spell` is a level of, each level's, the lowest first;
+    /// `None` when it is in no family of the world's.
+    #[must_use]
+    pub fn levels(&self, spell: SpellId) -> Option<&[SpellId]> {
+        self.levels.get(&spell).map(Vec::as_slice)
     }
 }

@@ -25,6 +25,7 @@ use crate::factories::loot_generation_factory::tables_logic::spells::{
     armor_spells, melee_spells, missile_spells, wand_spells,
 };
 use crate::factories::loot_generation_factory::wo_name;
+use crate::loot_pools::{CantripKind, WorldSpells};
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -87,7 +88,7 @@ fn roll_spells(
     if let Some(cantrips) = cantrips {
         spells.extend_from_slice(&cantrips);
 
-        roll.item_difficulty += roll_cantrip_difficulty(&cantrips);
+        roll.item_difficulty += roll_cantrip_difficulty(w, &cantrips);
     }
 
     spells
@@ -139,12 +140,27 @@ pub(crate) fn roll_spell_level(w: &World, tier: i32) -> i32 {
 /// Not ACE: a creature or life spell for spell selection code `code`, from the era's groups
 /// (V416).
 #[must_use]
-pub(crate) fn roll_spell_selection(w: &World, code: i32) -> SpellId {
+pub fn roll_spell_selection(w: &World, code: i32) -> SpellId {
+    // DIVERGE: V588 a world's own spell selection of the code stands in for ACE's.
+    if let Some(spell) = WorldSpells::of(w).and_then(|s| s.roll_spell(code)) {
+        return spell;
+    }
     if w.era.loot_rules == LootRules::Infiltration {
         era_magic::roll_spell_selection(code)
     } else {
         spell_selection_table::roll(code)
     }
+}
+
+/// Not ACE: the spells of the family `spell` is a level of, each level's: a world's own family's
+/// where it holds one (V588), else ACE's level progression's.
+#[must_use]
+pub fn spell_levels(w: &World, spell: SpellId) -> Option<Vec<SpellId>> {
+    if let Some(levels) = WorldSpells::of(w).and_then(|s| s.levels(spell).map(<[SpellId]>::to_vec))
+    {
+        return Some(levels);
+    }
+    spell_level_progression::get_spell_levels(spell).map(<[SpellId]>::to_vec)
 }
 
 /// Each spell's level-1 id to a rolled level.
@@ -163,8 +179,8 @@ fn roll_spell_levels(
     for &spell in spells {
         let spell_level = roll_spell_level(w, profile.tier);
 
-        let spell_levels = spell_level_progression::get_spell_levels(spell)
-            .expect("NullReferenceException: no spell level progression");
+        let spell_levels =
+            spell_levels(w, spell).expect("NullReferenceException: no spell level progression");
 
         if spell_levels.len() != 8 {
             log::error!(
@@ -197,7 +213,11 @@ fn roll_enchantments(
     }*/
 
     // test method: determine spell selection code dynamically
-    let spell_selection_code = get_spell_selection_code_dynamic(wo, roll);
+    // DIVERGE: V588 an item from a world's own pool entry that names a spell selection code takes
+    // that code.
+    let spell_selection_code = roll
+        .spell_code
+        .unwrap_or_else(|| get_spell_selection_code_dynamic(wo, roll));
 
     if spell_selection_code == 0 {
         return None;
@@ -386,8 +406,8 @@ fn roll_cantrips(
     for &cantrip in &cantrips {
         let cantrip_level = cantrip_chance::roll_cantrip_level(w, profile);
 
-        let cantrip_levels = spell_level_progression::get_spell_levels(cantrip)
-            .expect("NullReferenceException: no cantrip level progression");
+        let cantrip_levels =
+            spell_levels(w, cantrip).expect("NullReferenceException: no cantrip level progression");
 
         // DIVERGE: the Infiltration era's cantrips are minor and major only (ClassicACE's
         // `RollCantrips` outside its end-of-retail ruleset; V416).
@@ -457,14 +477,16 @@ fn roll_cantrip(
     if w.era.loot_rules == LootRules::Infiltration {
         return roll_era_cantrip(wo, profile, roll);
     }
+    // DIVERGE: V588 a world's own cantrips for the item's kind stand in for ACE's table of it.
+    let own = |kind| WorldSpells::of(w).and_then(|s| s.roll_cantrip(kind));
     if roll.has_armor_level(wo) || roll.is_clothing() {
         // armor / clothing cantrip
         // this table also applies to crowns (treasureitemtype.jewelry w/ al)
-        return armor_cantrips::roll();
+        return own(CantripKind::Armor).unwrap_or_else(armor_cantrips::roll);
     }
     if roll.is_melee_weapon() {
         // melee cantrip
-        let mut melee_cantrip = melee_cantrips::roll();
+        let mut melee_cantrip = own(CantripKind::Melee).unwrap_or_else(melee_cantrips::roll);
 
         // adjust for weapon skill
         if melee_cantrip == SpellId::CANTRIPLIGHTWEAPONSAPTITUDE1 {
@@ -474,10 +496,10 @@ fn roll_cantrip(
         melee_cantrip
     } else if roll.is_missile_weapon() {
         // missile cantrip
-        missile_cantrips::roll()
+        own(CantripKind::Missile).unwrap_or_else(missile_cantrips::roll)
     } else if roll.is_caster() {
         // caster cantrip
-        let mut caster_cantrip = wand_cantrips::roll();
+        let mut caster_cantrip = own(CantripKind::Caster).unwrap_or_else(wand_cantrips::roll);
 
         if caster_cantrip == SpellId::CANTRIPWARMAGICAPTITUDE1 {
             caster_cantrip = adjust_for_damage_type(wo, caster_cantrip);
@@ -486,7 +508,7 @@ fn roll_cantrip(
         caster_cantrip
     } else if roll.is_jewelry() {
         // jewelry cantrip
-        jewelry_cantrips::roll()
+        own(CantripKind::Jewelry).unwrap_or_else(jewelry_cantrips::roll)
     } else {
         log::error!(
             "RollCantrip({}, {}, {}) - unknown item type",
@@ -528,11 +550,11 @@ fn roll_era_cantrip(wo: &WorldObject, profile: &TreasureDeath, roll: &TreasureRo
 
 /// A minor cantrip adds `rng(5, 10)`, a higher one `rng(10, 20)`.
 // ACE: LootGenerationFactory.RollCantripDifficulty
-fn roll_cantrip_difficulty(cantrip_ids: &[SpellId]) -> f32 {
+fn roll_cantrip_difficulty(w: &World, cantrip_ids: &[SpellId]) -> f32 {
     let mut item_difficulty = 0.0f32;
 
     for &cantrip_id in cantrip_ids {
-        let cantrip_levels = spell_level_progression::get_spell_levels(cantrip_id);
+        let cantrip_levels = spell_levels(w, cantrip_id);
 
         let Some(cantrip_levels) = cantrip_levels.filter(|l| l.len() == 4) else {
             log::error!("RollCantripDifficulty({cantrip_id}) - unknown cantrip");

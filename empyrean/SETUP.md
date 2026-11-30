@@ -988,9 +988,38 @@ kind = "Jewelry"
 - **A mix** is a group (`Item`, `MagicItem` or `MundaneItem`) and the number a treasure type names
   for it in that group's column, with its kinds and their weights.
 - What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
-  made from their spells, so they have no pool; spells, cantrips and mutations stay ACE's.
+  made from their spells, so they have no pool; mutations stay ACE's.
 
-`empyrean-import world check` refuses a pool naming a class the world has no weenie of. A melee
+`empyrean-world-db loot-rows <empty folder>` writes ACE's own pools and mixes as these rows, for a
+world to start from and edit.
+
+A world's loot may also be enchanted with spells of its own:
+
+```toml
+# loot_spells/6.toml: the enchantments of an item whose spell selection code is 6
+[[loot_spells]]
+code = 6
+[[loot_spells.entry]]
+levels = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007]
+weight = 2
+
+# loot_cantrips/melee.toml: the cantrips a melee weapon draws
+[[loot_cantrips]]
+kind = "Melee"
+[[loot_cantrips.entry]]
+levels = [2000, 2001, 2002, 2003]
+```
+
+- **A spell selection** replaces ACE's for its code: each family is a spell at each of its eight
+  levels, and the level an item gets is rolled as ACE rolls one.
+- **Cantrips** replace ACE's for one kind of item (`Armor`, which is armor, clothing and jewelry
+  with an armor level; `Melee`, `Missile`, `Caster` or `Jewelry`): each family is a cantrip at its
+  four levels.
+- A pool's entry may give `spell_code = <n>`: what drops from it takes that spell selection code in
+  place of the one ACE works out from the item.
+
+`empyrean-import world check` refuses a pool naming a class the world has no weenie of, and a spell
+family naming a spell the world doesn't have. A melee
 weapon whose weapon skill and type name none of ACE's melee mutations is left out of its pool when
 the server starts dropping loot, and the log says so.
 

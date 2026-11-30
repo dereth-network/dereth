@@ -546,6 +546,14 @@ impl WorldDatabaseBase {
     pub fn get_loot_mixes(&self) -> Vec<crate::loot_pools::LootMix> {
         self.all(TableId::LOOT_MIX)
     }
+    /// Not ACE: the world's own spell selections, by code; none for a world without them.
+    pub fn get_loot_spells(&self) -> Vec<crate::loot_pools::LootSpells> {
+        self.all(TableId::LOOT_SPELLS)
+    }
+    /// Not ACE: the world's own cantrips, by kind of item; none for a world without them.
+    pub fn get_loot_cantrips(&self) -> Vec<crate::loot_pools::LootCantrips> {
+        self.all(TableId::LOOT_CANTRIPS)
+    }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {
         self.get(TableId::LOOT_POLICY, 1)

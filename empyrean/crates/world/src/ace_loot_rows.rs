@@ -129,6 +129,7 @@ impl Chances {
             .0
             .into_iter()
             .map(|(d, p)| PoolEntry {
+                spell_code: None,
                 class: d.class,
                 weight: scaled(p, most),
                 heritage: d.heritage.map(|h| {
