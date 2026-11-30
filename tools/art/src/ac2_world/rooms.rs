@@ -898,6 +898,119 @@ pub fn add(info: &mut LandblockInfo, b: &Building) -> Vec<(DataId, Vec<u8>)> {
     add_cells(info, &b.rooms)
 }
 
+/// How far behind a room's wall a static's origin may stand and still be in the room, meters: the
+/// cell tree's own tolerance.
+const IN_ROOM: f32 = 0.0002;
+
+/// Whether the point `local` (in a room's own frame) is inside the room by its cell tree: on the
+/// front of every plane of the tree's chain of front children, from its first node.
+fn in_cell_tree(tree: &dereth_assets::BspTree, local: Vec3) -> bool {
+    let mut at = (!tree.nodes.is_empty()).then_some(0usize);
+    let mut seen = 0;
+    while let Some(k) = at {
+        let Some(n) = tree.nodes.get(k) else {
+            break;
+        };
+        if let Some(p) = &n.plane {
+            if p.normal.dot(local) + p.d < -IN_ROOM {
+                return false;
+            }
+        }
+        seen += 1;
+        if seen > tree.nodes.len() {
+            break;
+        }
+        at = n.pos_child.and_then(|c| usize::try_from(c).ok());
+    }
+    true
+}
+
+/// Whether model `id` (a model or a setup) draws anything, read from `records` or else `portal`.
+fn model_draws(id: DataId, records: &Records, portal: &dereth_dat::DatFile) -> bool {
+    let read = |id: DataId| {
+        records
+            .0
+            .get(&id)
+            .cloned()
+            .or_else(|| portal.read(id).ok().map(|b| b.to_vec()))
+    };
+    let gfx = |g: DataId| {
+        read(g)
+            .and_then(|b| GfxObj::decode_payload(g, &b).ok())
+            .is_some_and(|o| !o.polygons.is_empty())
+    };
+    if id.raw() >> 24 == 0x02 {
+        read(id)
+            .and_then(|b| dereth_assets::Setup::decode_payload(id, &b).ok())
+            .is_some_and(|s| s.parts.iter().any(|p| gfx(*p)))
+    } else {
+        gfx(id)
+    }
+}
+
+/// Each static of `objects` (its block's, in its block's frame) that draws and whose origin one of
+/// `b`'s rooms holds by the room's own cell tree, taken into that room's statics: AC2 draws its
+/// props standing in a room with the room, and AC1 draws a block's statics only from outside, so a
+/// prop left among them is gone once a player is in the room. Its frame stays as it was, a room's
+/// statics standing in their block's frame as the block's do. The rooms' environments and the
+/// models are read from `records`, else from `portal`. Answers how many were taken.
+pub fn take_props_inside(
+    objects: &mut Vec<ObjectEntry>,
+    b: &mut Building,
+    records: &Records,
+    portal: &dereth_dat::DatFile,
+) -> usize {
+    let tree_of = |room: &EnvCell| {
+        let env = if room.environment.raw() >> 24 == 0 {
+            DataId(0x0D00_0000 | room.environment.raw())
+        } else {
+            room.environment
+        };
+        records
+            .0
+            .get(&env)
+            .and_then(|bytes| dereth_assets::Environment::decode_payload(env, bytes).ok())
+            .and_then(|e| e.cells.into_iter().nth(usize::from(room.cell_struct)))
+            .map(|c| c.cell_bsp)
+    };
+    take_inside(objects, b, &tree_of, &|id| model_draws(id, records, portal))
+}
+
+/// [`take_props_inside`], each room's cell tree from `tree_of` and whether a model draws from
+/// `draws`.
+fn take_inside(
+    objects: &mut Vec<ObjectEntry>,
+    b: &mut Building,
+    tree_of: &dyn Fn(&EnvCell) -> Option<dereth_assets::BspTree>,
+    draws: &dyn Fn(DataId) -> bool,
+) -> usize {
+    let trees: Vec<Option<dereth_assets::BspTree>> = b.rooms.iter().map(tree_of).collect();
+    let mut taken = 0;
+    let mut kept = Vec::with_capacity(objects.len());
+    for o in objects.drain(..) {
+        let holder = b.rooms.iter().zip(&trees).position(|(room, tree)| {
+            tree.as_ref().is_some_and(|t| {
+                let local = turn(
+                    back(room.frame.rotation),
+                    o.frame.origin.sub(room.frame.origin),
+                );
+                in_cell_tree(t, local)
+            })
+        });
+        match holder {
+            Some(k) if draws(o.id) => {
+                let room = &mut b.rooms[k];
+                room.static_objects.push(o);
+                room.flags |= super::vaults::WITH_STATICS;
+                taken += 1;
+            }
+            _ => kept.push(o),
+        }
+    }
+    *objects = kept;
+    taken
+}
+
 /// `cells` (numbered from 0 among themselves) added to the block's cells after those it has:
 /// their ids, links and lists renumbered, each with its record.
 pub fn add_cells(info: &mut LandblockInfo, cells: &[EnvCell]) -> Vec<(DataId, Vec<u8>)> {
@@ -1179,6 +1292,104 @@ mod tests {
         entry.portals[0].stab_list = vec![0x0100, 0x0101];
         info.buildings.push(entry);
         b
+    }
+
+    /// A room 10 m on a side, its cell tree the chain of its six walls' planes, standing at
+    /// `(50, 50, 0)` turned a quarter round.
+    fn boxed_room() -> (Building, dereth_assets::BspTree) {
+        let plane = |n: [f32; 3], d: f32| dereth_primitives::shape::Plane {
+            normal: Vec3::new(n[0], n[1], n[2]),
+            d,
+        };
+        let walls = [
+            plane([1.0, 0.0, 0.0], 0.0),
+            plane([-1.0, 0.0, 0.0], 10.0),
+            plane([0.0, 1.0, 0.0], 0.0),
+            plane([0.0, -1.0, 0.0], 10.0),
+            plane([0.0, 0.0, 1.0], 0.0),
+            plane([0.0, 0.0, -1.0], 10.0),
+        ];
+        let nodes = walls
+            .iter()
+            .enumerate()
+            .map(|(k, p)| dereth_assets::BspNode {
+                tag: 0,
+                plane: Some(*p),
+                pos_child: (k + 1 < walls.len()).then(|| u32::try_from(k + 1).unwrap()),
+                neg_child: None,
+                sphere: None,
+                leaf_index: None,
+                solid: None,
+                in_polys: Vec::new(),
+                in_portals: Vec::new(),
+            })
+            .collect();
+        let room = EnvCell {
+            id: DataId(0),
+            flags: 0,
+            cell_id_repeat: 0,
+            surfaces: Vec::new(),
+            environment: DataId(0x0D00_0001),
+            cell_struct: 0,
+            frame: Frame::new(
+                Vec3::new(50.0, 50.0, 0.0),
+                Quat {
+                    w: std::f32::consts::FRAC_1_SQRT_2,
+                    x: 0.0,
+                    y: 0.0,
+                    z: std::f32::consts::FRAC_1_SQRT_2,
+                },
+            ),
+            portals: Vec::new(),
+            visible_cells: Vec::new(),
+            static_objects: Vec::new(),
+            restriction_obj: None,
+        };
+        let b = Building {
+            ac2: (0, 0, 0),
+            block: (0, 0),
+            info: BuildInfo {
+                id: DataId(0x0100_0003),
+                frame: Frame::new(Vec3::ZERO, Quat::IDENTITY),
+                num_leaves: 0,
+                portals: Vec::new(),
+            },
+            rooms: vec![room],
+            doorway: None,
+            to_land: Vec::new(),
+        };
+        (b, dereth_assets::BspTree { nodes })
+    }
+
+    /// A drawn prop whose origin the room's cell tree holds goes into the room's statics, frame
+    /// and all, and the room says it has statics; a prop outside it, and one inside that draws
+    /// nothing (a shell's collision), stay the block's.
+    #[test]
+    fn a_drawn_prop_standing_in_a_room_goes_into_the_rooms_statics() {
+        let (mut b, tree) = boxed_room();
+        let at = |x: f32, y: f32, id: u32| ObjectEntry {
+            id: DataId(id),
+            frame: Frame::new(Vec3::new(x, y, 2.0), Quat::IDENTITY),
+        };
+        // The room, turned a quarter round from (50, 50), spans x 40..50 and y 50..60.
+        let inside = at(45.0, 55.0, 0x0100_0001);
+        let outside = at(55.0, 55.0, 0x0100_0001);
+        let collision = at(46.0, 56.0, 0x0100_0002);
+        let mut objects = vec![outside, inside, collision];
+        let tree_of = |_: &EnvCell| Some(tree.clone());
+        let draws = |id: DataId| id != DataId(0x0100_0002);
+        assert_eq!(take_inside(&mut objects, &mut b, &tree_of, &draws), 1);
+        assert_eq!(objects, vec![outside, collision]);
+        assert_eq!(b.rooms[0].static_objects, vec![inside]);
+        assert_eq!(
+            b.rooms[0].flags & super::super::vaults::WITH_STATICS,
+            super::super::vaults::WITH_STATICS
+        );
+        // A room whose tree can't be read takes nothing.
+        let (mut b, _) = boxed_room();
+        let mut objects = vec![at(45.0, 55.0, 0x0100_0001)];
+        assert_eq!(take_inside(&mut objects, &mut b, &|_| None, &draws), 0);
+        assert_eq!(objects.len(), 1);
     }
 
     fn info() -> LandblockInfo {

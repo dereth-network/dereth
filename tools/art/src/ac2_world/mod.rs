@@ -1898,6 +1898,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     // Each block written and how many cells it has, for the placements' cells.
     let mut written_cells: std::collections::BTreeMap<(usize, usize), u32> =
         std::collections::BTreeMap::new();
+    // AC2's props standing in buildings' rooms, taken into the rooms.
+    let mut props_in_rooms = 0usize;
     for bx in 0..255usize {
         for by in 0..255usize {
             #[allow(clippy::cast_possible_truncation)]
@@ -2018,9 +2020,22 @@ pub fn build(args: &Args) -> Result<u32, String> {
             // what is left of AC1's (its dungeon cells, where it has them).
             if write_info {
                 let mut info = ac1_cleared.map_or_else(|| cleared::empty(lid), |c| c.info);
-                info.objects.extend(placed.into_iter().flatten().cloned());
+                // AC2's props standing in a building's rooms go with the rooms.
+                let mut objects: Vec<dereth_assets::world::ObjectEntry> =
+                    placed.into_iter().flatten().cloned().collect();
+                let with_rooms: Vec<rooms::Building> = with_rooms
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .map(|mut b| {
+                        props_in_rooms +=
+                            rooms::take_props_inside(&mut objects, &mut b, &art_records, &portal);
+                        b
+                    })
+                    .collect();
+                info.objects.extend(objects);
                 let mut added = Vec::new();
-                for b in with_rooms.into_iter().flatten() {
+                for b in &with_rooms {
                     added.push((info.buildings.len(), b));
                     for (rid, bytes) in rooms::add(&mut info, b) {
                         versions.push(1);
@@ -2076,6 +2091,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
             }
         }
     }
+    eprintln!("props standing in buildings' rooms: {props_in_rooms} taken into the rooms");
     let stand_ins_line = format!(
         "doorways' other land cells: {} stand-ins, {} cells another building holds",
         stand_ins.added, stand_ins.held
