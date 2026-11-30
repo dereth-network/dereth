@@ -347,12 +347,16 @@ pub fn get_road_code(key: MergeKey) -> RoadChoice {
 /// idx = (int)floor(((uint32)h * 2^-32) * count)
 /// if (float)(uint)idx >= (float)count: idx = 0
 /// ```
+///
+/// The key is retail's 32 bits, in 32-bit arithmetic: the terrain variants this client keeps above
+/// them choose pictures, not alpha maps, so a variant's cell blends as its plain type's does.
 #[must_use]
 pub fn alpha_map_index(key: MergeKey, count: usize) -> usize {
     if count == 0 {
         return 0;
     }
-    let h = key.0.wrapping_mul(0x523A_A99E).wrapping_sub(0x51C9_E74A);
+    let retail = u32::try_from(key.0 & 0xFFFF_FFFF).unwrap_or(0);
+    let h = retail.wrapping_mul(0x523A_A99E).wrapping_sub(0x51C9_E74A);
     #[allow(clippy::cast_precision_loss)] // exactly what the client's float path does
     let f = (h as f32) * 2.328_306_4e-10 * (count as f32);
     let idx = dereth_primitives::num::floor_to_i32(f);
@@ -2147,5 +2151,24 @@ mod tests {
                 of: 3
             }
         );
+    }
+
+    /// A surface key picks its alpha map by the client's 32-bit hash of retail's 32-bit key: two
+    /// keys of Holtburg's far ground pick the retail tables' third and fourth corner maps, as the
+    /// client's arithmetic gives; the terrain variants this client keeps above those 32 bits never
+    /// move the pick.
+    #[test]
+    fn a_keys_alpha_map_is_the_clients_32_bit_pick_and_variants_never_move_it() {
+        assert_eq!(alpha_map_index(MergeKey(268_469_294), 4), 2);
+        assert_eq!(alpha_map_index(MergeKey(268_469_345), 4), 3);
+        assert_eq!(alpha_map_index(MergeKey(268_469_294), 3), 1);
+        assert_eq!(alpha_map_index(MergeKey(268_469_345), 3), 2);
+        for key in [268_469_294u64, 268_469_345, 1_073_849_449] {
+            for n in [1, 3, 4] {
+                let plain = alpha_map_index(MergeKey(key), n);
+                let varied = alpha_map_index(MergeKey(key).with_variants([1, 7, 15, 3]), n);
+                assert_eq!(plain, varied, "key {key}, {n} maps");
+            }
+        }
     }
 }

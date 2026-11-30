@@ -359,6 +359,86 @@ fn every_producible_alpha_mask_resolves_in_the_retail_tables() {
     assert!(needed_scan > 0, "FindRoadAlpha must scan, not index");
 }
 
+/// The client's pick of an alpha map for a surface key, written out as its 32-bit arithmetic:
+/// `(uint32)(key * 0x523AA99E - 0x51C9E74A)`, scaled to `count` in single precision, and any
+/// index past the end read as the first.
+fn clients_alpha_pick(key: u32, count: usize) -> usize {
+    let h = key.wrapping_mul(0x523A_A99E).wrapping_sub(0x51C9_E74A);
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let i = ((h as f32) * 2.328_306_4e-10 * (count as f32)).floor() as usize;
+    if i >= count {
+        0
+    } else {
+        i
+    }
+}
+
+/// The far ground's blends are retail's: every reduced-detail cell within twelve blocks of
+/// Holtburg, at each reduced detail, blends each terrain overlay through the alpha map the client's
+/// 32-bit pick gives its key, and the far ground uses every one of the four corner maps.
+#[test]
+fn the_far_grounds_terrain_blends_use_the_alpha_maps_the_clients_pick_gives() {
+    let s = store();
+    let r = region(&s);
+    let t = height_table(&r);
+    let tm = r
+        .land_surf
+        .tex_merge
+        .as_ref()
+        .expect("a terrain texture-merge record");
+    let mut corners_used = BTreeSet::new();
+    let mut checked = 0;
+    for bx in 0xA9 - 12..=0xA9 + 12 {
+        for by in 0xB4 - 12..=0xB4 + 12 {
+            // LINT-OK: block bytes within 0..=0xFE.
+            let id = DataId(((bx as u32) << 24) | ((by as u32) << 16) | 0xFFFF);
+            let lb = landblock(&s, id);
+            for lod in [2, 4, 8] {
+                let m = generate_landblock_with_table(
+                    &lb,
+                    &r,
+                    &t,
+                    bx,
+                    by,
+                    lod,
+                    Direction::InViewerBlock,
+                );
+                for &(key, _) in &m.cell_keys {
+                    let retail = u32::try_from(key.0 & 0xFFFF_FFFF).expect("retail's 32 bits");
+                    let codes = get_terrain(key).code;
+                    let plan = dereth_terrain::land::merge::merge_plan(tm, key, 0);
+                    for (k, overlay) in plan.overlays.iter().enumerate().take(3) {
+                        let code = codes[k];
+                        if code == 0 {
+                            break;
+                        }
+                        let maps = if matches!(code, 1 | 2 | 4 | 8) {
+                            &tm.corner_terrain_maps
+                        } else {
+                            &tm.side_terrain_maps
+                        };
+                        let want = maps[clients_alpha_pick(retail, maps.len())].tex_gid;
+                        assert_eq!(
+                            overlay.alpha, want,
+                            "{id} at detail {lod}: key {retail:#x}, overlay {k}"
+                        );
+                        if maps.len() == 4 {
+                            corners_used.insert(want);
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked} overlays checked");
+    assert_eq!(corners_used.len(), 4, "{corners_used:?}");
+}
+
 /// Merge keys for every retail cell are four rotations of one pattern.
 #[test]
 fn merge_keys_for_every_retail_cell_are_four_rotations_of_one_pattern() {
