@@ -114,7 +114,6 @@ mod joined;
 mod kinds;
 mod layer;
 mod ledges;
-mod map;
 mod names;
 mod passage;
 mod pinned;
@@ -143,6 +142,7 @@ use dereth_assets::{CellLandblock, Decode, DenseLand, LandblockInfo, Region, Ren
 use dereth_dat::overlay::{container_name, OverlayDir, OverlayWriter};
 use dereth_dat::{DatFile, ModernDat};
 use dereth_primitives::{DataId, Vec3};
+use dereth_scene::world_map::picture;
 use sha2::{Digest, Sha256};
 
 /// The world key the overlay is written for, for a world that names its land by its exact files
@@ -170,8 +170,6 @@ const CHARGEN_ID: u32 = 0x0E00_0002;
 const TOMBSTONES_ID: u32 = 0xFFFF_0002;
 /// A deletion's mask covering a block's every record, its cells among them.
 const BLOCK_FAMILY: u32 = 0xFFFF_0000;
-/// The map picture's pixel format: three bytes a pixel, blue, green, red.
-const PFID_R8G8B8: u32 = 20;
 /// Vertex steps a 24 m cell.
 const STEPS: usize = 3;
 /// The greatest rounding error the fitted height table may make, in meters.
@@ -3277,32 +3275,18 @@ fn beside_of(out: &Path) -> PathBuf {
 }
 
 /// The map window's picture over AC1's files with the overlay in `out` laid on: the retail
-/// picture's frame with the converted land in its marker box, twice as many times as large as the
-/// map pages enlarge the land ([`map::enlargement`]). The record, its pixels as RGB, and its size.
+/// picture's frame with the converted land in its marker box, drawn as a world builder's publish
+/// draws it again over the land as its world edits it ([`picture::draw`]). The record, its pixels
+/// as RGB, and its size.
 fn map_picture(
     ac1: &Path,
     out: &Path,
     portal: &DatFile,
     world_key: &str,
 ) -> Result<MapPicture, String> {
-    let id = DataId(MAP_ID);
     let bytes = portal
-        .read(id)
+        .read(DataId(MAP_ID))
         .map_err(|e| format!("AC1 map picture: {e}"))?;
-    let rs =
-        RenderSurface::decode_payload(id, &bytes).map_err(|e| format!("AC1 map picture: {e:?}"))?;
-    if rs.format != PFID_R8G8B8 {
-        return Err(format!(
-            "AC1's map picture is in pixel format {}, not 20",
-            rs.format
-        ));
-    }
-    let (w, h) = (rs.width as usize, rs.height as usize);
-    let px = rs.payload(&bytes).ok_or("AC1's map picture is short")?;
-    if px.len() != w * h * 3 {
-        return Err("AC1's map picture is not its size".into());
-    }
-    let rgb: Vec<u8> = px.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
     let store = dereth_dat::RetailDatStore::open_dir(ac1)
         .map_err(|e| format!("{e:?}"))?
         .with_overlay(
@@ -3310,33 +3294,9 @@ fn map_picture(
             Some(world_key),
         )
         .map_err(|e| format!("{e:?}"))?;
-    let built =
-        dereth_scene::world_map::MapBuild::start(std::sync::Arc::new(store), true).wait()?;
-    let ov = built.overview.ok_or("the map drew no overview")?;
-    let side = ov.width as usize;
-    // The map pages stretch the part of the world the land takes over the whole box: the picture
-    // is drawn twice as many times as large, so they show it at its own size on an interface
-    // drawn up to twice as large.
-    #[allow(clippy::cast_precision_loss)] // LINT-OK: 6123.
-    let k = map::enlargement(built.map.frame().side, dereth_scene::world_map::SIDE as f64);
-    let frame = map::enlarge(&rgb, (w, h), k);
-    let (w, h) = (w * k, h * k);
-    let pic = map::compose(
-        &frame,
-        (w, h),
-        map::SHIPPED.scaled(k),
-        &ov.bgra,
-        side,
-        dereth_scene::world_map::VERTS,
-    );
-    let bgr: Vec<u8> = pic.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
-    let rs = RenderSurface {
-        width: u32::try_from(w).map_err(|e| e.to_string())?,
-        height: u32::try_from(h).map_err(|e| e.to_string())?,
-        ..rs
-    };
-    let record = rs.encode(&bgr);
-    Ok((record, pic, (w, h)))
+    let grid = dereth_scene::world_map::MapGrid::read(&store)?;
+    let drawn = picture::draw(&bytes, grid).map_err(|e| format!("AC1 map picture: {e}"))?;
+    Ok((drawn.record, drawn.rgb, drawn.size))
 }
 
 /// An RGB picture as a PNG.

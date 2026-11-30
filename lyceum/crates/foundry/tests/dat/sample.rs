@@ -1,4 +1,4 @@
-//! Behaviour: none (tooling: the sample world built, baked and exported over the retail files, and its changes to the game's own tables compiled into its overlay)
+//! Behaviour: none (tooling: the sample world built, baked and exported over the retail files, its changes to the game's own tables compiled into its overlay, and a world's map picture drawn again from its land when it is published)
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -751,5 +751,268 @@ mod tables {
             &format!("[[creature-type]]\nid = {first}\ncreature-type = \"x\"\n"),
             "and not both",
         );
+    }
+}
+
+mod map_picture {
+    //! A world over a land that brings its own map picture, published over the retail files: the
+    //! picture served is drawn again from the world's land, to the byte the land's where the world
+    //! leaves the land as it is, and with a new island where it raises one out of the sea.
+
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    use dereth_assets::world::CellLandblock;
+    use dereth_assets::{Decode as _, RenderSurface};
+    use dereth_dat::overlay::{container_name, land_world, OverlayDir, OverlayWriter};
+    use dereth_dat::ModernDat;
+    use dereth_primitives::{DataId, EraId};
+    use dereth_scene::world_map::picture::{self, SHIPPED};
+    use dereth_scene::world_map::MapGrid;
+    use lyceum_foundry::dats::DatSet;
+    use lyceum_foundry::export::Importer;
+    use lyceum_foundry::publish::{publish, Publish, MAP_PICTURE};
+
+    /// The server's import tool, as a test has it: it writes a world pack where it is told.
+    struct Tool;
+
+    impl Importer for Tool {
+        fn run(&self, args: &[OsString]) -> Result<String, String> {
+            let out = args
+                .iter()
+                .position(|a| a == "--out")
+                .and_then(|i| args.get(i + 1))
+                .ok_or("no --out")?;
+            std::fs::write(out, b"a world pack").map_err(|e| e.to_string())?;
+            Ok("built".into())
+        }
+    }
+
+    /// The world's name, and its land's.
+    const KEY: &str = "test-repo";
+    const LAND: u32 = 1001;
+
+    /// A world repository of source format 2 in `dir`, its one pack `base/emergence`, over a land of
+    /// format 1.
+    fn repo(dir: &Path) -> PathBuf {
+        let write = |rel: &str, text: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        write(
+            "repo/base/emergence/pack.toml",
+            "name = \"emergence\"\nversion = \"1\"\n",
+        );
+        write(
+        "repo/world.toml",
+        &format!(
+            "format_version = 2\ngame = \"ac1\"\nkey = \"{KEY}\"\nera = \"newdereth\"\npacks = [\"base/emergence\"]\nlineage = []\n[base]\nmonth = \"2026-12\"\n[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n"
+        ),
+    )
+    }
+
+    /// A land of format 1 in `dir` over the retail files that leaves their land as it is and brings
+    /// the map picture drawn from it as the land converter draws it, over the files with the land laid
+    /// on. The picture's record.
+    fn land(base: &DatSet, dir: &Path) -> Vec<u8> {
+        let portal = base.file(ModernDat::Portal).unwrap();
+        let over = dereth_dat::decompose::revision_over(portal);
+        let world = land_world(KEY, LAND);
+        let recipe = dereth_pack::land::recipe_digest(&[], &|_| Ok(Vec::new())).unwrap();
+        let built = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: 1,
+            recipe: dereth_dat::generations::hex(&recipe),
+            recipe_generation: 1,
+            land: LAND,
+            world: world.clone(),
+            content: "00".into(),
+        };
+        std::fs::create_dir_all(dir).unwrap();
+        let writer = || {
+            OverlayWriter::open_or_create(
+                &dir.join(container_name(ModernDat::Portal)),
+                portal,
+                ModernDat::Portal.file_name(),
+                &world,
+                0,
+            )
+            .unwrap()
+        };
+        let mut w = writer();
+        w.put(
+            DataId(dereth_pack::land::LAND_RECORD),
+            &built.record(),
+            1,
+            over,
+            0,
+        )
+        .unwrap();
+        w.add_iteration(over, 0).unwrap();
+        w.flush(0).unwrap();
+        drop(w);
+        let store = dereth_dat::RetailDatStore::open_dir(&base.dir)
+            .unwrap()
+            .with_overlay(&OverlayDir::new(dir).unwrap(), Some(&world))
+            .unwrap();
+        let game = portal.read(DataId(MAP_PICTURE)).unwrap();
+        let drawn = picture::draw(&game, MapGrid::read(&store).unwrap()).unwrap();
+        let mut w = writer();
+        let version = portal
+            .base_entry(DataId(MAP_PICTURE))
+            .map_or(1, |e| u16::try_from(e.bits >> 16).unwrap_or(1).max(1));
+        w.put(DataId(MAP_PICTURE), &drawn.record, version, over, 0)
+            .unwrap();
+        w.flush(0).unwrap();
+        drawn.record
+    }
+
+    /// The south-west landblock of three by three of the open sea, with three more of the sea all
+    /// about them, the northernmost there is in the retail land; and the region's grassland.
+    fn open_sea(base: &DatSet) -> ((u16, u16), u16) {
+        let region: dereth_assets::Region = base
+            .decode(
+                DataId(0x1300_0000),
+                &base.portal.read(DataId(0x1300_0000)).unwrap(),
+            )
+            .unwrap();
+        let water: Vec<bool> = region
+            .terrain_types
+            .iter()
+            .map(|t| t.terrain_name.to_ascii_lowercase().contains("water"))
+            .collect();
+        let grass = region
+            .terrain_types
+            .iter()
+            .position(|t| t.terrain_name == "Grassland")
+            .and_then(|i| u16::try_from(i).ok())
+            .expect("the region's grassland");
+        let wet = |bx: u16, by: u16| {
+            let id = (u32::from((bx << 8) | by) << 16) | 0xFFFF;
+            base.cell
+                .read(DataId(id))
+                .ok()
+                .and_then(|b| base.decode::<CellLandblock>(DataId(id), &b).ok())
+                .is_none_or(|l| {
+                    (0..9).all(|x| {
+                        (0..9).all(|y| {
+                            water
+                                .get(usize::from(l.terrain_type(x, y)))
+                                .copied()
+                                .unwrap_or(true)
+                        })
+                    })
+                })
+        };
+        let mut wet_at = vec![false; 255 * 255];
+        for bx in 0..255u16 {
+            for by in 0..255u16 {
+                wet_at[usize::from(bx) * 255 + usize::from(by)] = wet(bx, by);
+            }
+        }
+        let at = |bx: u16, by: u16| wet_at[usize::from(bx) * 255 + usize::from(by)];
+        for by in (8..=0xF0u16).rev() {
+            for bx in 8..=0xF0u16 {
+                if (bx - 3..bx + 6).all(|x| (by - 3..by + 6).all(|y| at(x, y))) {
+                    return ((bx, by), grass);
+                }
+            }
+        }
+        panic!("no open sea in the retail land");
+    }
+
+    /// A map picture's pixels, three bytes each, blue first, and its width and height.
+    fn pixels(record: &[u8]) -> (Vec<u8>, (usize, usize)) {
+        let rs = RenderSurface::decode_payload(DataId(MAP_PICTURE), record).unwrap();
+        (
+            rs.payload(record).unwrap().to_vec(),
+            (rs.width as usize, rs.height as usize),
+        )
+    }
+
+    /// Over the retail land, a world that leaves it as it is serves the land's map picture to the
+    /// byte; one that raises an island of grassland out of the open sea serves a picture showing the
+    /// island where a marker on it lands, the rest of the picture's frame as it was.
+    #[test]
+    fn a_worlds_map_picture_over_the_retail_land_shows_the_island_it_raises() {
+        let dir = dereth_dat::testing::ScratchDir::new("map-picture").unwrap();
+        let dats = dereth_dat::testing::dat_dir();
+        let base = DatSet::for_world(&dats, EraId::Eor).unwrap();
+        let world = repo(dir.path());
+        let on = dir.path().join("land/overlay");
+        let land_picture = land(&base, &on);
+        let out = dir.path().join("served");
+        let operator = Publish {
+            layer: None,
+            land: Some(&on),
+            number: false,
+            importer: &Tool,
+        };
+        let served = || {
+            let set = DatSet::open(&dats)
+                .unwrap()
+                .with_overlay(&out.join("overlay"), None)
+                .unwrap();
+            set.file(ModernDat::Portal)
+                .unwrap()
+                .read(DataId(MAP_PICTURE))
+                .unwrap()
+        };
+
+        publish(&world, &dats, &out, &operator).unwrap();
+        assert!(served() == land_picture, "the land's own picture");
+
+        // An island three landblocks across raised out of the open sea, a hill in its middle.
+        let ((sx, sy), grass) = open_sea(&base);
+        for bx in sx..sx + 3 {
+            for by in sy..sy + 3 {
+                let mut text = format!(
+                    "[[vertex]]\nat = [0, 0]\nto = [8, 8]\nterrain = {grass}\nheight = 40\n"
+                );
+                if (bx, by) == (sx + 1, sy + 1) {
+                    text.push_str("\n[[vertex]]\nat = [2, 2]\nto = [6, 6]\nheight = 60\n");
+                }
+                let p = dir.path().join(format!(
+                    "repo/base/emergence/edits/landblocks/{:04X}.toml",
+                    (bx << 8) | by
+                ));
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+        }
+        publish(&world, &dats, &out, &operator).unwrap();
+        let (before, size) = pixels(&land_picture);
+        let (after, edited) = pixels(&served());
+        assert_eq!(edited, size, "the land's own enlargement");
+        let bx = SHIPPED.scaled(size.0 / 257);
+        // The box pixel a marker on the hill's middle lands on.
+        let hill_cell = (f64::from(sx + 1) * 8.0 + 4.0, f64::from(sy + 1) * 8.0 + 4.0);
+        let hill = (bx.y0..=bx.y1)
+            .flat_map(|py| (bx.x0..=bx.x1).map(move |px| (px, py)))
+            .find(|&(px, py)| {
+                let ((e0, e1), (n0, n1)) = bx.cells_of(px, py);
+                (e0..e1).contains(&hill_cell.0) && (n0..n1).contains(&hill_cell.1)
+            })
+            .expect("the hill is in the box");
+        // Grassland is far greener than it is blue; the sea bluer than green.
+        let green = |p: &[u8]| u16::from(p[0]) + 20 < u16::from(p[1]);
+        let at = |(x, y): (usize, usize)| (y * size.0 + x) * 3;
+        assert!(
+            !green(&before[at(hill)..][..3]),
+            "sea in the land's picture"
+        );
+        assert!(green(&after[at(hill)..][..3]), "land in the world's");
+        let mut changed = 0;
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let same = before[at((x, y))..][..3] == after[at((x, y))..][..3];
+                assert!(same || bx.holds(x, y), "the frame at ({x}, {y})");
+                changed += usize::from(!same);
+            }
+        }
+        // The island and the shore about it, a few dozen pixels, and nothing else.
+        assert!((1..400).contains(&changed), "{changed} pixels changed");
     }
 }

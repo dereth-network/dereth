@@ -31,6 +31,9 @@ dereth-terrain.workspace = true
 dereth-scenery.workspace = true
 # The world's grid of vertices, which the brushes, the map and the terrain edits work in.
 dereth-landscape.workspace = true
+# The map pages' picture a converted land brings, drawn again on publish from the world's land as
+# the land converter draws it (no device: the scene builds without a backend).
+dereth-scene.workspace = true
 # A model's collision walked into by the client's own movement.
 dereth-physics.workspace = true
 dereth-world-data.workspace = true

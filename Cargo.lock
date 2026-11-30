@@ -4242,6 +4242,7 @@ dependencies = [
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
+ "dereth-scene",
  "dereth-scenery",
  "dereth-terrain",
  "dereth-world-data",

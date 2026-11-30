@@ -813,3 +813,253 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
     publish(&world, &f.dats(), &out, &operator).unwrap();
     assert_eq!(served_areas(&out), ["Cragstone"], "the land's table");
 }
+
+/// The map pages' picture.
+const MAP_PICTURE: u32 = lyceum_foundry::publish::MAP_PICTURE;
+
+/// The game's own map picture as the player's files hold it: 24-bit color at its shipped size, a
+/// parchment brown.
+fn game_map() -> Vec<u8> {
+    dereth_assets::RenderSurface {
+        id: dereth_primitives::DataId(MAP_PICTURE),
+        data_category: 6,
+        width: 257,
+        height: 267,
+        format: 20,
+        image_size: 0,
+        data_offset: 0,
+        default_palette_id: None,
+    }
+    .encode(&[120, 170, 200].repeat(257 * 267))
+}
+
+/// A region of two terrains, the deep sea's (0) and the grassland's (1), each height-table step two
+/// meters.
+fn sea_and_grass() -> Vec<u8> {
+    use dereth_assets::region::{GameTime, LandDefs, LandSurf, TerrainType, TexMerge};
+    #[allow(clippy::cast_precision_loss)] // a table index
+    let table: Vec<f32> = (0..256).map(|i| i as f32 * 2.0).collect();
+    let terrain = |name: &str| TerrainType {
+        terrain_name: name.into(),
+        terrain_color: 0,
+        scene_types: Vec::new(),
+    };
+    dereth_assets::Region {
+        id: dereth_primitives::DataId(0x1300_0000),
+        region_number: 1,
+        version: 0,
+        region_name: String::new(),
+        land_defs: LandDefs {
+            num_block_length: 255,
+            num_block_width: 255,
+            square_length: 24.0,
+            lblock_length: 8,
+            vertex_per_cell: 1,
+            max_obj_height: 200.0,
+            sky_height: 1000.0,
+            road_width: 5.0,
+            land_height_table: table,
+        },
+        game_time: GameTime {
+            zero_time_of_year: 0.0,
+            zero_year: 0,
+            day_length: 1.0,
+            days_per_year: 1,
+            year_spec: String::new(),
+            times_of_day: Vec::new(),
+            days_of_the_week: Vec::new(),
+            seasons: Vec::new(),
+        },
+        parts_mask: 0,
+        sky_info: None,
+        sound_info: None,
+        scene_info: None,
+        terrain_types: vec![terrain("WaterDeepSea"), terrain("Grassland")],
+        land_surf: LandSurf {
+            surf_type: 0,
+            tex_merge: Some(TexMerge {
+                base_tex_size: 512,
+                corner_terrain_maps: Vec::new(),
+                side_terrain_maps: Vec::new(),
+                road_maps: Vec::new(),
+                terrain_desc: Vec::new(),
+            }),
+            pal_shift: None,
+        },
+        region_misc: None,
+    }
+    .encode()
+    .unwrap()
+}
+
+/// [`land`] of format 1 with its land record, its region [`sea_and_grass`], and the sea north of the
+/// player's four grassland landblocks (landblocks 1 and 2 east, 3 to 8 north); with the map picture
+/// drawn from it as the land converter draws it, over the player's files with the land laid on.
+/// The picture's record.
+fn land_with_map(f: &Fixture, dir: &Path) -> Vec<u8> {
+    use dereth_dat::overlay::{container_name, land_world, OverlayWriter};
+    use dereth_primitives::DataId;
+    use dereth_scene::world_map::{picture, MapGrid};
+    land(f, dir, 1, true);
+    let base =
+        lyceum_foundry::dats::DatSet::for_world(&f.dats(), dereth_primitives::EraId::Eor).unwrap();
+    let world = land_world("test-repo", 1001);
+    let put = |t: ModernDat, records: &[(u32, Vec<u8>)], first: bool| {
+        let file = base.file(t).unwrap();
+        let over = dereth_dat::decompose::revision_over(file);
+        let mut w = OverlayWriter::open_or_create(
+            &dir.join(container_name(t)),
+            file,
+            t.file_name(),
+            &world,
+            0,
+        )
+        .unwrap();
+        for (id, bytes) in records {
+            w.put(DataId(*id), bytes, 1, over, 0).unwrap();
+        }
+        if first {
+            w.add_iteration(over, 0).unwrap();
+        }
+        w.flush(0).unwrap();
+    };
+    put(ModernDat::Portal, &[(0x1300_0000, sea_and_grass())], false);
+    let sea: Vec<(u32, Vec<u8>)> = [1u32, 2]
+        .into_iter()
+        .flat_map(|bx| (3..=8u32).map(move |by| (((bx << 8) | by) << 16) | 0xFFFF))
+        .map(|id| {
+            let land = dereth_assets::world::CellLandblock {
+                id: DataId(id),
+                lbi_exists: 0,
+                terrain: [0; 81],
+                height: [0; 81],
+                dense: None,
+            };
+            (id, land.encode())
+        })
+        .collect();
+    put(ModernDat::Cell, &sea, true);
+    let store = dereth_dat::RetailDatStore::open_with(
+        base.portal.clone(),
+        base.cell.clone(),
+        base.portal.clone(),
+        None,
+    )
+    .with_overlay(&OverlayDir::new(dir).unwrap(), Some(&world))
+    .unwrap();
+    let drawn = picture::draw(&game_map(), MapGrid::read(&store).unwrap()).unwrap();
+    put(
+        ModernDat::Portal,
+        &[(MAP_PICTURE, drawn.record.clone())],
+        false,
+    );
+    drawn.record
+}
+
+/// A map picture's pixels, three bytes each, blue first, and its width and height.
+fn map_pixels(record: &[u8]) -> (Vec<u8>, (usize, usize)) {
+    use dereth_assets::Decode as _;
+    let rs = dereth_assets::RenderSurface::decode_payload(
+        dereth_primitives::DataId(MAP_PICTURE),
+        record,
+    )
+    .unwrap();
+    (
+        rs.payload(record).unwrap().to_vec(),
+        (rs.width as usize, rs.height as usize),
+    )
+}
+
+/// **The map picture follows the world's land**: a world over a land that brings its own map
+/// picture serves it drawn again from the world's land. One that leaves the land as it is serves
+/// the land's picture to the byte, in the land's iteration, so a client holding the land is sent
+/// nothing for it; one that raises an island out of the sea serves a picture showing it where a
+/// marker on it lands, and the rest of the picture as it was. A pack's own map picture is served
+/// as the pack made it.
+#[test]
+fn a_published_worlds_map_picture_follows_its_edits_to_the_land() {
+    use dereth_scene::world_map::picture::SHIPPED;
+    let f = Fixture::with_portal("publish-map", &[(MAP_PICTURE, game_map())]);
+    let world = repo(&f, PICTURE);
+    let text = std::fs::read_to_string(&world)
+        .unwrap()
+        .replace("format_version = 1", "format_version = 2")
+        .replace(
+            "[land]\nledger = \"land/generations.tsv\"\n",
+            "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n",
+        );
+    std::fs::write(&world, text).unwrap();
+    let on = f.path().join("land/overlay");
+    let land_picture = land_with_map(&f, &on);
+    let tool = Tool::default();
+    let operator = Publish {
+        layer: None,
+        land: Some(&on),
+        number: false,
+        importer: &tool,
+    };
+    let out = f.path().join("served");
+    let served =
+        || crate::common::read_through(&f.dats(), &out, ModernDat::Portal, MAP_PICTURE).unwrap();
+
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(served(), land_picture, "the land's own picture");
+    assert_eq!(
+        portal_record_iterations(&out)[&MAP_PICTURE],
+        iterations(&f, &out)[0],
+        "in the land's iteration"
+    );
+
+    // An island of grassland raised out of the sea in landblock 0x0107, a hill in its middle.
+    f.write(
+        "repo/base/emergence/edits/landblocks/0107.toml",
+        "[[vertex]]\nat = [1, 1]\nto = [7, 7]\nterrain = 1\nheight = 30\n\n[[vertex]]\nat = [3, 3]\nto = [5, 5]\nheight = 40\n",
+    );
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    let (before, size) = map_pixels(&land_picture);
+    let (after, edited) = map_pixels(&served());
+    assert_eq!(edited, size, "the land's own enlargement");
+    let bx = SHIPPED.scaled(size.0 / 257);
+    // The box pixel a marker on the hill's middle lands on: global land cell (12, 60).
+    let shows = |px: usize, py: usize| {
+        let ((e0, e1), (n0, n1)) = bx.cells_of(px, py);
+        (e0..e1).contains(&12.0) && (n0..n1).contains(&60.0)
+    };
+    let hill = (bx.y0..=bx.y1)
+        .flat_map(|py| (bx.x0..=bx.x1).map(move |px| (px, py)))
+        .find(|&(px, py)| shows(px, py))
+        .expect("the hill is in the box");
+    // Grassland is far greener than it is blue; the sea bluer than green.
+    let grass = |p: &[u8]| u16::from(p[0]) + 20 < u16::from(p[1]);
+    let at = |(x, y): (usize, usize)| (y * size.0 + x) * 3;
+    assert!(
+        !grass(&before[at(hill)..][..3]),
+        "sea in the land's picture"
+    );
+    assert!(grass(&after[at(hill)..][..3]), "land in the world's");
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            if !bx.holds(x, y) {
+                assert_eq!(
+                    before[at((x, y))..][..3],
+                    after[at((x, y))..][..3],
+                    "the frame at ({x}, {y})"
+                );
+            }
+        }
+    }
+
+    let art = f.path().join("repo/base/emergence/art/map.png");
+    std::fs::create_dir_all(art.parent().unwrap()).unwrap();
+    std::fs::write(&art, crate::common::png(4, 4, &[9; 64])).unwrap();
+    f.write(
+        "repo/base/emergence/records/map.toml",
+        "[[render-surface]]\nreplace = 0x0600127D\npicture = \"art/map.png\"\nformat = \"r8g8b8\"\n",
+    );
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    assert_eq!(
+        map_pixels(&served()),
+        (vec![9; 48], (4, 4)),
+        "the pack's own"
+    );
+}

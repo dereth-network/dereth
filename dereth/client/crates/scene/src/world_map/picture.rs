@@ -1,6 +1,8 @@
-//! The in-game map window's picture: the retail picture's parchment frame kept, the converted
-//! land laid into its marker box so that a map note or the player's marker lands on the land it
-//! names.
+//! The map pages' picture of a world whose land is its own: the game's own picture's parchment
+//! frame kept, the world's land laid into its marker box so that a map note or the player's marker
+//! lands on the land it names. The map window and the creation screen's town page show it; the
+//! land converter draws it for the land it builds, and a world builder's publish draws it again
+//! from the world's land as edited, so every map of the world agrees.
 //!
 //! The window places a marker at map coordinates `(ew, ns)` (tenths of a coordinate unit biased by
 //! 1024: `b = c * 10 + 1024`) at `x0 + trunc(b_ew * w / 2048)` across and
@@ -8,6 +10,10 @@
 //! land cell `l` (24 m cells from the world's south-west corner) is shown at coordinate
 //! `(l - 1024) / 10 + 0.5`, so `b = l + 5`; a point a fraction into its cell sits on average at
 //! `b = cells + 4.5`.
+
+use dereth_assets::{Decode as _, RenderSurface};
+
+use super::{MapGrid, OVERVIEW, SIDE, VERTS};
 
 /// The map picture's marker box in its own pixels, inclusive: what the window's note binding
 /// says.
@@ -29,6 +35,9 @@ pub const SHIPPED: MarkerBox = MarkerBox {
 
 /// Where a cell's biased map value sits relative to the cell's own continuous coordinate.
 const BIAS_FROM_CELLS: f64 = 4.5;
+
+/// The picture's pixel format: three bytes a pixel, blue, green, red.
+const PFID_R8G8B8: u32 = 20;
 
 impl MarkerBox {
     fn w(&self) -> f64 {
@@ -56,7 +65,6 @@ impl MarkerBox {
     }
 
     /// Whether picture pixel `(px, py)` is in the box.
-    #[cfg(test)]
     #[must_use]
     pub fn holds(&self, px: usize, py: usize) -> bool {
         (self.x0..=self.x1).contains(&px) && (self.y0..=self.y1).contains(&py)
@@ -198,144 +206,74 @@ pub fn compose(
     out
 }
 
-#[cfg(test)]
-mod tests {
-    //! Behaviour: none (tooling: the AC2 world's map picture)
-    use super::*;
+/// A map picture drawn: its record, its pixels as red, green and blue a row at a time from the
+/// top, and its width and height.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Drawn {
+    pub record: Vec<u8>,
+    pub rgb: Vec<u8>,
+    pub size: (usize, usize),
+}
 
-    /// The window's own placement of a marker of no size at map coordinates `(ew, ns)`.
-    fn place(bx: MarkerBox, ew: f64, ns: f64) -> (i64, i64) {
-        let biased = |c: f64| c * 10.0 + 1024.0;
-        #[allow(clippy::cast_possible_truncation)]
-        let x = bx.x0 as i64 + (biased(ew) * bx.w() / 2048.0) as i64;
-        #[allow(clippy::cast_possible_truncation)]
-        let y = bx.y0 as i64 + ((2047.0 - biased(ns)) * bx.h() / 2048.0) as i64;
-        (x, y)
-    }
-
-    /// The map coordinates a player in global land cell `(lx, ly)` is shown at.
-    fn coords(lx: i64, ly: i64) -> (f64, f64) {
-        (
-            (lx - 1024) as f64 * 0.1 + 0.5,
-            (ly - 1024) as f64 * 0.1 + 0.5,
-        )
-    }
-
-    #[test]
-    fn a_player_marker_lands_on_the_box_pixel_that_shows_its_cell() {
-        let bx = SHIPPED;
-        for lx in (0..2040).step_by(7) {
-            for ly in (0..2040).step_by(11) {
-                let (ew, ns) = coords(lx, ly);
-                let (x, y) = place(bx, ew, ns);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let (x, y) = (x as usize, y as usize);
-                if !bx.holds(x, y) {
-                    continue;
-                }
-                let ((e0, e1), (n0, n1)) = bx.cells_of(x, y);
-                // The cell's middle lies in the span the pixel shows, give or take the half
-                // cell a marker can stand from its cell's middle.
-                let (cx, cy) = (lx as f64 + 0.5, ly as f64 + 0.5);
-                assert!(e0 - 0.5 <= cx && cx <= e1 + 0.5, "east {lx}: {e0}..{e1}");
-                assert!(n0 - 0.5 <= cy && cy <= n1 + 0.5, "north {ly}: {n0}..{n1}");
-            }
-        }
-    }
-
-    /// Land taking a fifth of the world's width is shown by the pages stretched five times, and
-    /// AC2's land about 1.4 times; the picture is made twice as large again as that, for an
-    /// interface drawn twice as large: AC2's four times. Land filling the world is made twice its
-    /// size; no more than the most however small the land.
-    #[test]
-    fn the_picture_is_made_twice_as_large_as_the_pages_stretch_the_land() {
-        assert_eq!(enlargement(4374.0, 6123.0), 4, "AC2's land");
-        assert_eq!(enlargement(3100.0, 6123.0), 4, "1.98 times, rounded up");
-        assert_eq!(enlargement(3000.0, 6123.0), 6, "2.04 times, rounded up");
-        assert_eq!(enlargement(6123.0, 6123.0), 2);
-        assert_eq!(enlargement(1224.6, 6123.0), MOST_ENLARGED);
-        assert_eq!(enlargement(10.0, 6123.0), MOST_ENLARGED);
-        assert_eq!(enlargement(0.0, 6123.0), 2);
-    }
-
-    /// An enlarged picture's box is the same part of it: each of the box's pixels the block of
-    /// pixels it became, so the land under each is the same.
-    #[test]
-    fn an_enlarged_box_covers_the_pixels_its_pixels_became() {
-        let bx = SHIPPED.scaled(5);
-        assert_eq!((bx.x0, bx.x1, bx.y0, bx.y1), (30, 1239, 40, 1294));
-        let (a, b) = (SHIPPED.cells_of(100, 100), bx.cells_of(500, 500));
-        assert!((a.0 .0 - b.0 .0).abs() < 1e-9 && (a.1 .1 - b.1 .1).abs() < 1e-9);
-        assert_eq!(SHIPPED.scaled(1), SHIPPED);
-    }
-
-    /// Enlarging keeps a plain picture plain and its size times the enlargement, and blends
-    /// across an edge rather than stepping.
-    #[test]
-    fn an_enlarged_picture_is_k_times_the_size_and_blended() {
-        let (w, h) = (4, 2);
-        // The left half black, the right half white.
-        let rgb: Vec<u8> = (0..w * h)
-            .flat_map(|i| [if i % w < 2 { 0 } else { 255 }; 3])
-            .collect();
-        let big = enlarge(&rgb, (w, h), 4);
-        assert_eq!(big.len(), w * 4 * h * 4 * 3);
-        let at = |x: usize, y: usize| big[(y * w * 4 + x) * 3];
-        assert_eq!(at(0, 0), 0);
-        assert_eq!(at(15, 7), 255);
-        let edge: Vec<u8> = (4..12).map(|x| at(x, 3)).collect();
-        assert!(edge.windows(2).all(|p| p[0] <= p[1]), "{edge:?}");
-        assert!(edge.iter().any(|&v| v > 0 && v < 255), "blended: {edge:?}");
-    }
-
-    #[test]
-    fn the_box_runs_west_to_east_and_north_to_south() {
-        let bx = SHIPPED;
-        let ((w0, _), (_, n_top)) = bx.cells_of(bx.x0, bx.y0);
-        let ((_, e1), (s0, _)) = bx.cells_of(bx.x1, bx.y1);
-        assert!(w0 < 0.0 && e1 > 2040.0, "{w0} {e1}");
-        assert!(n_top > 2040.0 && s0 < 0.0, "{n_top} {s0}");
-        // Spans tile the box with no gap.
-        assert_eq!(
-            bx.cells_of(bx.x0, bx.y0).0 .1,
-            bx.cells_of(bx.x0 + 1, bx.y0).0 .0
-        );
-        assert_eq!(
-            bx.cells_of(bx.x0, bx.y0).1 .0,
-            bx.cells_of(bx.x0, bx.y0 + 1).1 .1
-        );
-    }
-
-    #[test]
-    fn the_overview_shows_the_south_west_corner_at_its_bottom_left() {
-        let (x, y) = overview_at(0.0, 0.0, 2041, 2048);
-        assert!(x.abs() < 1.0 && (y - 2047.0).abs() < 1.0, "{x} {y}");
-        let (x, y) = overview_at(2040.0, 2040.0, 2041, 2048);
-        assert!((x - 2047.0).abs() < 1.0 && y.abs() < 1.0, "{x} {y}");
-    }
-
-    #[test]
-    fn only_the_box_is_redrawn_and_it_shows_the_land_under_it() {
-        // A 2048-pixel overview, the world's east half red, west half blue.
-        let side = 2048;
-        let mut ov = vec![0u8; side * side * 4];
-        for y in 0..side {
-            for x in 0..side {
-                let k = (y * side + x) * 4;
-                if x >= side / 2 {
-                    ov[k + 2] = 255;
-                } else {
-                    ov[k] = 255;
-                }
-            }
-        }
-        let (w, h) = (257, 267);
-        let retail = vec![7u8; w * h * 3];
-        let out = compose(&retail, (w, h), SHIPPED, &ov, side, 2041);
-        let at = |x: usize, y: usize| &out[(y * w + x) * 3..(y * w + x) * 3 + 3];
-        assert_eq!(at(0, 0), [7, 7, 7]);
-        assert_eq!(at(250, 100), [7, 7, 7]);
-        assert_eq!(at(10, 100), [0, 0, 255]);
-        assert_eq!(at(240, 100), [255, 0, 0]);
+impl std::fmt::Debug for Drawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Drawn({}x{})", self.size.0, self.size.1)
     }
 }
+
+/// The map pages' picture of `grid`'s land, framed by the game's own picture `game` (its record,
+/// 24-bit color): the game's picture made as many times as large as [`enlargement`] says for the
+/// part of the world the land takes, with the land laid into its marker box.
+///
+/// # Errors
+/// The game's picture doesn't read, isn't 24-bit color or is short; the grid holds no landblock.
+pub fn draw(game: &[u8], grid: MapGrid) -> Result<Drawn, String> {
+    let id = dereth_client_runtime::assets::MAP_PICTURE;
+    let rs = RenderSurface::decode_payload(id, game)
+        .map_err(|e| format!("the game's map picture: {e:?}"))?;
+    if rs.format != PFID_R8G8B8 {
+        return Err(format!(
+            "the game's map picture is in pixel format {}, not {PFID_R8G8B8}",
+            rs.format
+        ));
+    }
+    let (w, h) = (rs.width as usize, rs.height as usize);
+    let px = rs.payload(game).ok_or("the game's map picture is short")?;
+    if px.len() != w * h * 3 {
+        return Err("the game's map picture is not its size".into());
+    }
+    let grid = grid.finish_read()?;
+    let rgb: Vec<u8> = px.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let map = grid.prepare();
+    let overview = map.overview();
+    // The map pages stretch the part of the world the land takes over the whole box: the picture
+    // is drawn twice as many times as large, so they show it at its own size on an interface
+    // drawn up to twice as large.
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: 6123.
+    let k = enlargement(map.frame().side, SIDE as f64);
+    let frame = enlarge(&rgb, (w, h), k);
+    let (w, h) = (w * k, h * k);
+    let rgb = compose(
+        &frame,
+        (w, h),
+        SHIPPED.scaled(k),
+        &overview.bgra,
+        OVERVIEW,
+        VERTS,
+    );
+    let bgr: Vec<u8> = rgb.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let rs = RenderSurface {
+        width: u32::try_from(w).map_err(|e| e.to_string())?,
+        height: u32::try_from(h).map_err(|e| e.to_string())?,
+        ..rs
+    };
+    Ok(Drawn {
+        record: rs.encode(&bgr),
+        rgb,
+        size: (w, h),
+    })
+}
+
+#[cfg(test)]
+#[path = "picture_tests.rs"]
+mod tests;

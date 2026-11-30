@@ -839,3 +839,77 @@ fn a_worlds_own_map_picture_is_cropped_to_the_square_about_its_land() {
     }
     assert_eq!(land_crop(&bgr, (w, h)), None, "all land");
 }
+
+/// A world's own map picture drawn again with new land on it, an island far to the north of the
+/// rest, is cropped to take the island in: the crop is read off the picture, so it follows the land
+/// the picture shows.
+///
+/// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
+#[test]
+fn a_worlds_map_picture_drawn_with_new_land_is_cropped_to_take_it_in() {
+    use dereth_assets::world::CellLandblock;
+    use dereth_scene::world_map::{picture, MapGrid, SIDE};
+    let (w, h) = (257u32, 267u32);
+    let game = dereth_assets::RenderSurface {
+        id: dereth_client_runtime::assets::MAP_PICTURE,
+        data_category: 6,
+        width: w,
+        height: h,
+        format: 20,
+        image_size: 0,
+        data_offset: 0,
+        default_palette_id: None,
+    }
+    .encode(&[120, 170, 200].repeat((w * h) as usize));
+    // Sea, with grassland gently rising and falling over the landblocks `blocks`, east and north.
+    let world = |blocks: &[(std::ops::Range<usize>, std::ops::Range<usize>)]| {
+        let mut heights = [0.0; 256];
+        for (i, h) in heights.iter_mut().enumerate() {
+            *h = f32::from(u8::try_from(i).unwrap_or(0)) * 2.0;
+        }
+        let mut grid = MapGrid::new(vec!["WaterDeepSea".into(), "Grassland".into()], heights);
+        let wave = |v: usize| (v % 32).abs_diff(16);
+        for (east, north) in blocks {
+            for bx in east.clone() {
+                for by in north.clone() {
+                    let mut land = CellLandblock {
+                        id: DataId(0xFFFF),
+                        lbi_exists: 0,
+                        terrain: [1 << 2; 81],
+                        height: [0; 81],
+                        dense: None,
+                    };
+                    for (i, h) in land.height.iter_mut().enumerate() {
+                        let (x, y) = (bx * 8 + i / 9, by * 8 + i % 9);
+                        *h = u8::try_from(20 + (wave(x) + wave(y)) / 4).unwrap_or(0);
+                    }
+                    grid.add_landblock((bx, by), &land);
+                }
+            }
+        }
+        grid
+    };
+    let crop = |grid: MapGrid| {
+        let drawn = picture::draw(&game, grid).expect("drawn");
+        let bgr: Vec<u8> = drawn
+            .rgb
+            .chunks(3)
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        land_crop(&bgr, drawn.size).expect("cropped to the land")
+    };
+    let home = (60..140, 40..120);
+    let before = crop(world(std::slice::from_ref(&home)));
+    let after = crop(world(&[home, (100..130, 200..230)]));
+    // The island's northern edge, as a share of the whole picture from its top: its last vertex
+    // north, 230 landblocks up, three pixels a vertex, the picture's rows from the north.
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: pixels of the picture.
+    let island_north = 3.0 * (2040.0 - 230.0 * 8.0) / SIDE as f64;
+    assert!(before.north > island_north, "{before:?}");
+    assert!(after.north <= island_north, "{after:?}");
+    assert!(after.side > before.side, "{before:?} {after:?}");
+    assert!(
+        after.north + after.side <= 1.0 && after.side < 1.0,
+        "{after:?}"
+    );
+}

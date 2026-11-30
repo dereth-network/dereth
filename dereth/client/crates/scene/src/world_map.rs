@@ -13,7 +13,8 @@
 //! the preparing and the overview off the frame: on a thread of its own, or where there are no
 //! threads a slice of each frame. It reads the landblocks' buildings too, for the places the map
 //! names ([`places`]). The drawing both games' maps share (the light, the shrink, the build off
-//! the frame) is [`dereth_map_picture`]'s.
+//! the frame) is [`dereth_map_picture`]'s. The map pages' picture of a world whose land is its own
+//! is drawn from the same land ([`picture`]).
 
 use std::sync::Arc;
 
@@ -24,6 +25,7 @@ use dereth_map_picture::build::OffFrame;
 pub use dereth_map_picture::Pixels;
 use dereth_map_picture::{mix, smoothstep, spans, Rows};
 
+pub mod picture;
 pub mod places;
 pub use dereth_client_contract::panels::map::MapFrame;
 pub use places::{Building, Place, PlaceKind};

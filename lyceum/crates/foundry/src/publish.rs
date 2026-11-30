@@ -4,9 +4,11 @@
 //! 1. **The land,** checked against the repository's pins (`[land]`): the converter's overlay,
 //!    built by the operator from their own installs ([`crate::repo_world::check_land`]).
 //! 2. **The served overlay:** the world at the layer, its records over the land, compiled into one
-//!    overlay (`overlay/`) with the land's world files beside it. It is numbered from the
-//!    repository's ledger (`[land] ledger`, `land/generations.tsv`), one numbering for everything
-//!    the world has ever served ([`dereth_dat::generations`]): a digest of what it serves
+//!    overlay (`overlay/`) with the land's world files beside it. The map picture a land brings is
+//!    drawn again from the world's land, so the map shows what the world made of the land
+//!    ([`dereth_scene::world_map::picture`]). It is numbered from the repository's ledger
+//!    (`[land] ledger`, `land/generations.tsv`), one numbering for everything the world has ever
+//!    served ([`dereth_dat::generations`]): a digest of what it serves
 //!    ([`served_digest`]) is its generation. Content the ledger lacks is refused: its author
 //!    publishes it once with `number` and commits the ledger's new line, so every operator numbers
 //!    it alike. An operator never numbers a generation. Published again into the same folder, it
@@ -318,6 +320,8 @@ pub fn publish(
         s.base(),
         &crate::repo_world::world_starts(&repo),
     );
+    // The land's map picture, drawn again from the world's land as it edits it.
+    stage_map_picture(&mut records, c, s.base())?;
     // What land it is served over, in the served portal overlay as in the land's own: a land
     // built before its land record said it in a file beside its containers, which is not served.
     if let Some(l) = &land {
@@ -558,4 +562,68 @@ fn stage_creation_table(
             version,
         },
     );
+}
+
+/// The map pages' picture.
+pub const MAP_PICTURE: u32 = 0x0600_127D;
+
+/// Stage over `records` the map pages' picture of the world `c` compiled over `base`, when the land
+/// it is built over brings its own: drawn again from the world's land, its edits and all, as the
+/// land converter drew the land's ([`dereth_scene::world_map::picture::draw`]), in the frame of the
+/// player's own files' picture. It takes the land's picture's place and version, so a world that
+/// leaves the land as it is serves the land's picture, to the byte. A world over the game's own land
+/// keeps the game's picture, and one whose packs bring a picture of their own keeps theirs.
+///
+/// # Errors
+/// The player's files' picture, or the world's region, doesn't read; or the world holds no land.
+fn stage_map_picture(
+    records: &mut crate::compile::Records,
+    c: &crate::compile::Compiled,
+    base: &crate::dats::DatSet,
+) -> Result<(), Error> {
+    use dereth_assets::world::CellLandblock;
+    use dereth_assets::Region;
+    use dereth_primitives::DataId;
+    use dereth_scene::world_map::{picture, MapGrid};
+    let picture_in = |r: &crate::compile::Records| {
+        r.get(&ModernDat::Portal)
+            .and_then(|r| r.get(&MAP_PICTURE))
+            .cloned()
+    };
+    let Some(land) = picture_in(&c.imported) else {
+        return Ok(());
+    };
+    if picture_in(records).is_none_or(|held| held.bytes != land.bytes) {
+        return Ok(());
+    }
+    let refused = |why: String| Error::Refused(format!("the world's map picture: {why}"));
+    let game = base
+        .portal
+        .read(DataId(MAP_PICTURE))
+        .map_err(|e| refused(format!("the player's files hold none: {e}")))?;
+    let region = crate::compile::REGION;
+    let region: Region = crate::compile::read_compiled(c, base, ModernDat::Portal, region.raw())
+        .and_then(|b| base.decode(region, &b).ok())
+        .ok_or_else(|| refused("the world's region doesn't read".into()))?;
+    let mut grid = MapGrid::of_region(&region);
+    for bx in 0..=0xFEu16 {
+        for by in 0..=0xFEu16 {
+            let id = (u32::from((bx << 8) | by) << 16) | 0xFFFF;
+            let Some(land) = crate::compile::read_compiled(c, base, ModernDat::Cell, id)
+                .and_then(|b| base.decode::<CellLandblock>(DataId(id), &b).ok())
+            else {
+                continue;
+            };
+            grid.add_landblock((usize::from(bx), usize::from(by)), &land);
+        }
+    }
+    let drawn = picture::draw(&game, grid).map_err(refused)?;
+    records.entry(ModernDat::Portal).or_default().insert(
+        MAP_PICTURE,
+        crate::compile::Staged {
+            bytes: drawn.record.into(),
+            version: land.version,
+        },
+    );
+    Ok(())
 }
