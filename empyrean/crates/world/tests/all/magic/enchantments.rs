@@ -2035,3 +2035,29 @@ fn an_era_weapon_enchantment_cast_on_oneself_goes_to_the_wielded_weapon() {
         );
     }
 }
+
+// ------------------------------------------------------------------ the console's buffs
+
+/// A player's own sentinel buff casts nothing, but the console's buffs for a playtest character
+/// reach it whatever its access level, cast by itself.
+/// Divergence: V453
+#[test]
+fn the_consoles_buffs_reach_a_player_whose_own_sentinel_buff_casts_nothing() {
+    use empyrean_entity::enums::SpellId;
+    use empyrean_world::world_objects::player_spells;
+    let strength = SpellId::StrengthSelf3.0;
+    let str_ = u32::from(PropertyAttribute::Strength.0);
+    let mut w = world_with(
+        &[d(strength, 1, 100, 1800.0, true, ADD_ATTR, str_, 20.0)],
+        Vec::new(),
+        BTreeMap::new(),
+    );
+    start_capture();
+    player_spells::create_sentinel_buff_players(&mut w, PLAYER, &[PLAYER], true, 3);
+    assert!(layers(&w, PLAYER).is_empty(), "a player's session");
+    player_spells::sentinel_buff_players(&mut w, PLAYER, &[PLAYER], true, 3);
+    assert_eq!(
+        layers(&w, PLAYER),
+        [(i32::try_from(strength).unwrap(), 1, PLAYER.full())]
+    );
+}

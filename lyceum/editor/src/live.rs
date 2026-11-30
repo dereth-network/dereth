@@ -139,6 +139,9 @@ pub struct Live {
 #[derive(Debug, Clone, Default)]
 pub struct ReadyAsk {
     stage: ReadyStage,
+    /// Whether the character plays as an administrator: its account's access level is set to
+    /// it before it logs in.
+    admin: bool,
     /// Where the log stood when the question was asked, while its answer is awaited.
     asked: Option<usize>,
     /// When to ask again, after a "not yet".
@@ -152,6 +155,54 @@ enum ReadyStage {
     Empty,
     /// The account is free to log in.
     Account,
+    /// The account has the character's access level.
+    Access,
+}
+
+impl ReadyAsk {
+    /// The question for a playtest of a character that plays as an administrator (`admin`) or
+    /// an ordinary player.
+    #[must_use]
+    pub fn new(admin: bool) -> Self {
+        Self {
+            admin,
+            ..Self::default()
+        }
+    }
+}
+
+/// The playtest account's name, which is its password too.
+const ACCOUNT: &str = "builder";
+
+/// The console lines that give the playtest account an administrator's access level (`admin`)
+/// or a player's, made first if it is new. A character takes its account's level each time it
+/// logs in: an administrator's body, which monsters leave alone, or a player's.
+#[must_use]
+pub fn account_commands(admin: bool) -> [String; 2] {
+    let level = if admin { "Admin" } else { "Player" };
+    [
+        format!("accountcreate {ACCOUNT} {ACCOUNT} {level}"),
+        format!("set-accountaccess {ACCOUNT} {level}"),
+    ]
+}
+
+/// The console lines that put the playtest character `name`, once it is in the world, at
+/// `place` (a cell and the cell meters; none where it was left) and give it buffs of spells up to
+/// `buff`. The console does both, so the character needs no access level of its own.
+#[must_use]
+pub fn arrival_commands(
+    name: &str,
+    place: Option<(u32, [f32; 3])>,
+    buff: Option<u32>,
+) -> Vec<String> {
+    let place = place.map(|(cell, at)| {
+        format!(
+            "playtest-character teleloc \"+{name}\" 0x{cell:08X} {:.3} {:.3} {:.3} 1 0 0 0",
+            at[0], at[1], at[2]
+        )
+    });
+    let buff = buff.map(|level| format!("playtest-character buff \"+{name}\" {level}"));
+    place.into_iter().chain(buff).collect()
 }
 
 #[derive(Debug, Clone)]
@@ -195,8 +246,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// The server's configuration: its world named `Editor`, listening on the loopback at `port`,
 /// over `dats` with the overlay in `overlay` laid over them (never patched into clients: the
 /// editor's client reads the same folder), its world database `pack` (made from `sql`) with the
-/// content imports kept in its folder `dir`, accounts made at their first login as
-/// administrators, everything else the defaults.
+/// content imports kept in its folder `dir`, each character given its account's access level as
+/// it logs in, everything else the defaults.
 #[must_use]
 pub fn config_text(
     (dats, era, launched_at): (&Path, dereth_primitives::EraId, Option<&str>),
@@ -239,7 +290,7 @@ pub fn config_text(
          \n\
          [server.accounts]\n\
          allow_auto_account_creation = true\n\
-         default_access_level = 5\n\
+         override_character_permissions = true\n\
          \n\
          [database]\n\
          shard_db_path = \"{dir}/shard.db\"\n\
@@ -1089,7 +1140,10 @@ impl Live {
         let start = std::time::Instant::now();
         while start.elapsed() < PATIENCE {
             let mark = self.log_len();
-            if self.command("playtest-character account builder").is_err() {
+            if self
+                .command(&format!("playtest-character account {ACCOUNT}"))
+                .is_err()
+            {
                 return false;
             }
             let Some(line) = self.wait_for("Playtest account:", mark) else {
@@ -1104,8 +1158,9 @@ impl Live {
     }
 
     /// One look at whether a playtest can log in now: the world holds none of its players (a
-    /// character that logged off is in it until its logout ends) and the account is free. Asks the
-    /// server again a quarter second after each "not yet", so the frame loop never waits on it.
+    /// character that logged off is in it until its logout ends), the account is free, and it has
+    /// the character's access level. Asks the server again a quarter second after each "not
+    /// yet", so the frame loop never waits on it.
     ///
     /// # Errors
     /// The server's console is closed, or the server ended.
@@ -1113,13 +1168,17 @@ impl Live {
         if !self.running() {
             return Err("the editor's world stopped".into());
         }
-        let (question, needle, yes) = match ask.stage {
-            ReadyStage::Empty => ("pop", "Current world population:", ": 0"),
+        let account = format!("playtest-character account {ACCOUNT}");
+        let access = account_commands(ask.admin);
+        let updated = format!("Account {ACCOUNT} updated with access rights");
+        let (questions, needle, yes): (&[String], &str, &str) = match ask.stage {
+            ReadyStage::Empty => (&["pop".to_owned()], "Current world population:", ": 0"),
             ReadyStage::Account => (
-                "playtest-character account builder",
+                std::slice::from_ref(&account),
                 "Playtest account:",
                 ": ready",
             ),
+            ReadyStage::Access => (&access, &updated, "."),
         };
         if let Some(mark) = ask.asked {
             let Some(line) = self.log_from(mark).into_iter().find(|l| l.contains(needle)) else {
@@ -1130,10 +1189,11 @@ impl Live {
                 ask.again = Some(std::time::Instant::now() + Duration::from_millis(250));
                 return Ok(false);
             }
-            if ask.stage == ReadyStage::Account {
-                return Ok(true);
-            }
-            ask.stage = ReadyStage::Account;
+            ask.stage = match ask.stage {
+                ReadyStage::Empty => ReadyStage::Account,
+                ReadyStage::Account => ReadyStage::Access,
+                ReadyStage::Access => return Ok(true),
+            };
             return self.poll_ready(ask);
         }
         if ask.again.is_some_and(|t| std::time::Instant::now() < t) {
@@ -1141,7 +1201,9 @@ impl Live {
         }
         ask.again = None;
         ask.asked = Some(self.log_len());
-        self.command(question)?;
+        for question in questions {
+            self.command(question)?;
+        }
         Ok(false)
     }
 
@@ -1371,19 +1433,20 @@ impl Live {
         })
     }
 
-    /// The Dereth client's command line that plays this world: the account `builder` (made at
-    /// its first login), its character `Builder` made the first time and taken in after, put at
-    /// `cell` and the cell meters `at` once in the world and left there (the client logs off a
-    /// day later); the data files `dats` with the server's overlay laid over them.
+    /// The Dereth client's command line that plays this world: the playtest account, its
+    /// character `Builder` made the first time and taken in after, and left in the world (the
+    /// client logs off a day later); the data files `dats` with the server's overlay laid over
+    /// them. Where it is put once there, and its buffs, are the console's
+    /// ([`arrival_commands`]).
     #[must_use]
-    pub fn play_args(&self, dats: &Path, cell: u32, at: [f32; 3]) -> Vec<String> {
+    pub fn play_args(&self, dats: &Path) -> Vec<String> {
         let mut v: Vec<String> = [
             "-h",
             &format!("127.0.0.1:{}", self.port),
             "-a",
-            "builder",
+            ACCOUNT,
             "-v",
-            "builder",
+            ACCOUNT,
             "--enter-world",
             "--linger",
             "86400",
@@ -1406,11 +1469,6 @@ impl Live {
         }
         v.push("--overlay-dat-dir".into());
         v.push(self.overlay.display().to_string());
-        v.push("--say".into());
-        v.push(format!(
-            "@teleloc 0x{cell:08X} [{:.3} {:.3} {:.3}] 1 0 0 0",
-            at[0], at[1], at[2]
-        ));
         v
     }
 
@@ -1618,7 +1676,14 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
         ] {
             assert!(t.contains(line), "{line}\n{t}");
         }
-        assert!(t.parse::<toml::Table>().is_ok(), "TOML: {t}");
+        let table = t.parse::<toml::Table>().expect("TOML");
+        // Each character logs in at its account's access level, which no new account is given.
+        let accounts = &table["server"]["accounts"];
+        assert_eq!(
+            accounts["override_character_permissions"].as_bool(),
+            Some(true)
+        );
+        assert!(accounts.get("default_access_level").is_none(), "{t}");
         assert!(!t.contains("[era]"), "the end of retail's is the default");
         // A world built on Infiltration's files plays that era over them.
         let t = config_text(
@@ -1644,6 +1709,48 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
             Some("D:/live/sql/empyrean.sql")
         );
         assert!(t.contains("dat_files_directory = \"C:/feb2005\""), "{t}");
+    }
+
+    #[test]
+    fn the_playtest_account_is_a_players_unless_the_character_is_an_admin() {
+        assert_eq!(
+            account_commands(false),
+            [
+                "accountcreate builder builder Player",
+                "set-accountaccess builder Player"
+            ]
+        );
+        assert_eq!(
+            account_commands(true),
+            [
+                "accountcreate builder builder Admin",
+                "set-accountaccess builder Admin"
+            ]
+        );
+        // The ask before a playtest logs in sets the level last, once the account is free.
+        assert!(!ReadyAsk::default().admin);
+        assert!(ReadyAsk::new(true).admin);
+    }
+
+    #[test]
+    fn the_console_puts_the_character_where_it_starts_and_buffs_it_once_it_is_in_the_world() {
+        assert_eq!(
+            arrival_commands(
+                "Test Mage",
+                Some((0xA9B4_0021, [12.5, 3.25, 94.0])),
+                Some(6)
+            ),
+            [
+                "playtest-character teleloc \"+Test Mage\" 0xA9B40021 12.500 3.250 94.000 1 0 0 0",
+                "playtest-character buff \"+Test Mage\" 6"
+            ]
+        );
+        // Where it was left, unbuffed: nothing.
+        assert!(arrival_commands("Builder", None, None).is_empty());
+        assert_eq!(
+            arrival_commands("Builder", None, Some(8)),
+            ["playtest-character buff \"+Builder\" 8"]
+        );
     }
 
     #[test]

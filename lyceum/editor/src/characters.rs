@@ -219,6 +219,9 @@ pub struct Recipe {
     /// Its summoning mastery; none when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summoning_mastery: Option<Mastery>,
+    /// Played as an administrator, which monsters leave alone; otherwise an ordinary player.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub admin: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip test takes a reference
@@ -258,6 +261,7 @@ impl Default for Recipe {
             quests: BTreeMap::new(),
             quest_credits: false,
             summoning_mastery: None,
+            admin: false,
         }
     }
 }
@@ -386,13 +390,15 @@ impl Recipe {
     }
 
     /// What identifies this recipe's character: a hash of the recipe as written, but for how it
-    /// plays (where it starts, and its buffs), which never needs the character made again.
+    /// plays (where it starts, its buffs, and whether it is an administrator), which never needs
+    /// the character made again.
     #[must_use]
     pub fn hash(&self) -> String {
         let made = Self {
             buffed: true,
             buff_level: None,
             start: Start::Camera,
+            admin: false,
             ..self.clone()
         };
         let text = made.text().unwrap_or_default();
@@ -1373,6 +1379,26 @@ mod tests {
     }
 
     #[test]
+    fn a_recipe_is_an_ordinary_player_unless_it_says_admin_and_the_flag_round_trips() {
+        let r = Recipe::default();
+        assert!(!r.admin, "an ordinary player by default");
+        assert!(
+            !r.text().unwrap().contains("admin"),
+            "nothing written for it"
+        );
+        let admin = Recipe {
+            admin: true,
+            ..Recipe::default()
+        };
+        let text = admin.text().unwrap();
+        assert!(text.contains("admin = true"), "{text}");
+        assert_eq!(toml::from_str::<Recipe>(&text).unwrap(), admin);
+        // A recipe written before the flag reads as an ordinary player's.
+        let old = toml::from_str::<Recipe>("version = 2\nlevel = 1\narchetype = \"x\"\n").unwrap();
+        assert!(!old.admin);
+    }
+
+    #[test]
     fn each_heritage_shows_the_name_players_read_and_a_recipe_keeps_the_tables() {
         // The end of retail's creation table, by id.
         let table = [
@@ -1513,6 +1539,7 @@ mod tests {
             buffed: false,
             buff_level: Some(4),
             start: Start::Left,
+            admin: true,
             ..r.clone()
         };
         assert_eq!(plays.hash(), r.hash());

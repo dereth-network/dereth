@@ -712,7 +712,7 @@ impl EditorApp {
             extra: extra.to_vec(),
             cell,
             at,
-            ask: crate::live::ReadyAsk::default(),
+            ask: crate::live::ReadyAsk::new(self.characters.recipe.admin),
         });
         self.panels.message = self.say("play.waiting");
         if wait {
@@ -757,33 +757,28 @@ impl EditorApp {
     /// Start the client of a playtest whose world is ready for it.
     fn start_waiting_play(&mut self, waiting: &WaitingPlay) -> Result<(), String> {
         let dats = self.core.cfg.dat_dir.clone();
-        let buff = self.buff_line();
+        // Where it was left: no teleport.
+        let place = (waiting.cell != 0).then_some((waiting.cell, waiting.at));
+        let arrival =
+            crate::live::arrival_commands(&self.characters.name, place, self.buff_level());
         let live = self
             .live
             .as_mut()
             .ok_or("the editor's world is not running")?;
-        let mut args = live.play_args(&dats, waiting.cell, waiting.at);
+        let mut args = live.play_args(&dats);
         if let Some(at) = args.iter().position(|s| s == "-u" || s == "-r") {
             args[at] = "-r".into();
             args[at + 1] = self.characters.name.clone();
         }
-        // Where it was left: no teleport.
-        if waiting.cell == 0 {
-            if let Some(at) = args.iter().position(|s| s.starts_with("@teleloc ")) {
-                args.drain(at - 1..=at);
-            }
-        }
         args.extend(waiting.extra.iter().cloned());
-        if let Some(buff) = buff {
-            args.extend(["--say".to_owned(), buff]);
-        }
         live.made_character = true;
         // The client's own settings, beside the world: never the player's.
         let settings = self.live_args.playtest.join("client");
         write_play_options(&settings, self.play_options)?;
         self.start_embedded(&args, &settings)?;
         if let Some(play) = self.playing.as_mut() {
-            play.destination = (waiting.cell != 0).then_some((waiting.cell, waiting.at));
+            play.destination = place;
+            play.arrival = arrival;
         }
         Ok(())
     }

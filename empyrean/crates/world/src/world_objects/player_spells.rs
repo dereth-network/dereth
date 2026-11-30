@@ -385,7 +385,18 @@ pub fn create_sentinel_buff_players(
     {
         return;
     }
+    sentinel_buff_players(w, this, players, self_, max_level);
+}
 
+/// Not ACE: the buffs of [`create_sentinel_buff_players`] cast by `this`, whatever its access
+/// level, for the server console to give a playtest character.
+pub fn sentinel_buff_players(
+    w: &mut World,
+    this: ObjectGuid,
+    players: &[ObjectGuid],
+    self_: bool,
+    max_level: u64,
+) {
     let self_or_other = if self_ { "Self" } else { "Other" };
 
     // ensure level 8s are installed

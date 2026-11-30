@@ -377,6 +377,156 @@ fn an_unused_account_is_ready_to_connect_again() {
 }
 
 /// Against the retail data files' own tables: the builds the console applies.
+/// What the console says to `words`.
+fn console_says(ts: &mut empyrean_testkit::TestServer, words: &[&str]) -> Vec<String> {
+    empyrean_command::command_manager::start_console_capture();
+    empyrean_command::empyrean::playtest_character::handle(
+        &mut ts.world,
+        None,
+        &words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>(),
+    );
+    empyrean_command::command_manager::take_console_output()
+}
+
+/// A character in the world named `name`, on a session of a player's access level, standing on
+/// flat land in landblock A9B4.
+fn in_world(ts: &mut empyrean_testkit::TestServer, name: &str) -> empyrean_entity::ObjectGuid {
+    use empyrean_entity::enums::{AccessLevel, PropertyString, WeenieType};
+    use empyrean_world::entity::i_player::IPlayer;
+    use empyrean_world::managers::player_manager::OrdinalIgnoreCase;
+    use empyrean_world::world_objects::world_object::CtorEnv;
+    const SESSION: empyrean_net::SessionId = empyrean_net::SessionId {
+        client_id: 1,
+        generation: 1,
+    };
+    let mut biota = Biota {
+        id: 0x5000_0007,
+        weenie_class_id: 1,
+        weenie_type: WeenieType::Creature,
+        ..Default::default()
+    };
+    biota.set_property(PropertyString::Name, name.to_owned());
+    biota.set_property(
+        empyrean_entity::enums::PropertyDataId::CombatTable,
+        0x3000_0000,
+    );
+    biota.set_property(
+        empyrean_entity::enums::PropertyDataId::Setup,
+        empyrean_testkit::land::TEST_SETUP,
+    );
+    let character = empyrean_store::models::shard::Character {
+        id: biota.id,
+        account_id: 1,
+        name: name.to_owned(),
+        ..Default::default()
+    };
+    let w = &mut ts.world;
+    empyrean_testkit::land::use_flat_land_with_test_setup(w, &[0xA9B4], 10);
+    let mut p = CtorEnv::with_world(w, |env| {
+        empyrean_world::world_objects::player::player_from_biota_with_character(
+            env,
+            empyrean_world::dispatch::Class::Player,
+            biota,
+            Vec::new(),
+            Vec::new(),
+            character,
+            Some(SESSION),
+        )
+    });
+    p.set_location(Some(empyrean_entity::Position::from_components(
+        0xA9B4_0021,
+        12.0,
+        3.0,
+        94.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        false,
+    )));
+    let guid = p.guid;
+    w.objects.insert(p).expect("a fresh guid");
+    let mut session = empyrean_world::sessions::SessionData::default();
+    session.set_player(Some(guid));
+    session.set_account(1, "builder".to_owned(), AccessLevel::Player);
+    w.sessions.insert(SESSION, session);
+    w.player_manager
+        .player_names
+        .insert(OrdinalIgnoreCase(name.to_owned()), IPlayer::Online(guid));
+    assert!(empyrean_world::managers::landblock_manager::add_object(
+        w, guid, false
+    ));
+    guid
+}
+
+#[test]
+fn the_console_moves_and_buffs_only_a_character_in_the_world_whatever_its_access_level() {
+    let _table = super::command_manager::initialized_table();
+    let mut ts = empyrean_testkit::TestServer::new();
+    let teleloc = [
+        "teleloc",
+        "+Mover",
+        "0xA9B40022",
+        "30",
+        "40",
+        "95.5",
+        "1",
+        "0",
+        "0",
+        "0",
+    ];
+    assert_eq!(
+        console_says(&mut ts, &teleloc),
+        ["Playtest character not moved: the character is not in the world"]
+    );
+    assert_eq!(
+        console_says(&mut ts, &["buff", "+Mover", "6"]),
+        ["Playtest character not buffed: the character is not in the world"]
+    );
+    // Nor one logged out.
+    ts.world.player_manager.player_names.insert(
+        empyrean_world::managers::player_manager::OrdinalIgnoreCase("Resting".to_owned()),
+        empyrean_world::entity::i_player::IPlayer::Offline(empyrean_entity::ObjectGuid::new(
+            0x5000_0008,
+        )),
+    );
+    assert_eq!(
+        console_says(
+            &mut ts,
+            &["teleloc", "+Resting", "0xA9B40022", "30", "40", "95"]
+        ),
+        ["Playtest character not moved: the character is not in the world"]
+    );
+    // In the world on a player's session: the console moves it all the same.
+    let guid = in_world(&mut ts, "Mover");
+    assert_eq!(
+        console_says(&mut ts, &teleloc),
+        ["Playtest character moved."]
+    );
+    assert!(
+        ts.world
+            .objects
+            .get(guid)
+            .unwrap()
+            .wo
+            .world_object
+            .teleporting,
+        "on its way there"
+    );
+    assert_eq!(
+        console_says(&mut ts, &["teleloc", "+Mover", "0xA9B40022", "x", "40", "95"]),
+        ["Playtest character not moved: use a cell and x y z, then the heading's qw qx qy qz if wanted"]
+    );
+    assert_eq!(
+        console_says(&mut ts, &["buff", "+Mover", "six"]),
+        ["Playtest character not buffed: the level is not a number"]
+    );
+    assert_eq!(
+        console_says(&mut ts, &["buff", "+Mover", "6"]),
+        ["Playtest character buffed."]
+    );
+}
+
 #[cfg(feature = "real-content")]
 mod real {
     use super::scratch;

@@ -1,5 +1,5 @@
 //! The Characters tab and Play As: a recipe made into the playtest character by the editor's own
-//! server, then played at the camera, buffed.
+//! server, then played at the camera, buffed, as an ordinary player or an administrator.
 //!
 //! The tab's top row chooses the recipe and acts on its character: Play As, Reset, Delete and
 //! Export. Under it are the recipe's heritage, gender, level, archetype and where it starts, then
@@ -428,6 +428,8 @@ impl EditorApp {
                             c.recipe.buff_level = Some(level);
                         }
                     }
+                    ui.checkbox(&mut c.recipe.admin, t.get("characters.admin"))
+                        .on_hover_text(t.get("characters.admin_about"));
                 });
                 ui.end_row();
             });
@@ -712,8 +714,11 @@ impl EditorApp {
                 return Ok(false);
             }
             if work.step == Step::Create {
-                // The playtest account, an administrator's, as its first login would make it.
-                live.command("accountcreate builder builder Admin")?;
+                // The playtest account, at the recipe's access level, so the character is made
+                // the body an administrator or a player is given.
+                for line in crate::live::account_commands(self.characters.recipe.admin) {
+                    live.command(&line)?;
+                }
                 work.mark = Some(live.log_from(0).len());
                 live.command(&format!(
                     "playtest-character create builder \"+{}\" {} {}",
@@ -895,12 +900,11 @@ impl EditorApp {
         self.panels.message.clone_from(&self.characters.message);
     }
 
-    /// The `@buff` line the playtest's character says after it arrives, when its recipe is
-    /// buffed.
-    pub(super) fn buff_line(&self) -> Option<String> {
+    /// The level of the buffs the playtest's character is given after it arrives, when its
+    /// recipe is buffed.
+    pub(super) fn buff_level(&self) -> Option<u32> {
         let r = &self.characters.recipe;
-        r.buffed
-            .then(|| format!("@buff {} {}", self.characters.name, r.spell_level()))
+        r.buffed.then(|| r.spell_level())
     }
 
     /// Wait until the character is made, as a script does.

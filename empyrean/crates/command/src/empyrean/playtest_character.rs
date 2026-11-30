@@ -18,7 +18,9 @@
 //! gender its recipe names. A recipe can be previewed: its gear rolled and its items made as an
 //! apply makes them, and what it would make said, with no character made or changed (the same
 //! recipe rolls the same gear). A character can be exported to a character file, which another
-//! world can import (`character_file`).
+//! world can import (`character_file`). A character in the world can be put somewhere (`teleloc`)
+//! and buffed (`buff`) by the console, so a playtest character that is an ordinary player is
+//! driven as an administrator's is.
 
 pub mod create;
 pub mod extras;
@@ -60,8 +62,8 @@ pub fn command_handlers() -> Vec<CommandHandlerInfo> {
     let (handler, handler_name) = crate::handler!(handle);
     vec![CommandHandlerInfo { handler, handler_name, attribute: CommandHandlerAttribute::with_description(
         "playtest-character", AccessLevel::Admin, CommandHandlerFlag::ConsoleInvoke,
-        "Make a playtest character from a recipe, keeping a character backup first unless told not to.",
-        "account <account> | create <account> <character> <recipe.json> <result.json> | apply <character> <recipe.json> <backup.sqlite or -> <result.json> [replace] | preview <recipe.json> <result.json> | restore <character> <backup.sqlite> <before-restore.sqlite> | export <character> <file.empyrean-character> [<note.json>]",
+        "Make a playtest character from a recipe, keeping a character backup first unless told not to; move or buff one in the world.",
+        "account <account> | teleloc <character> <cell> <x> <y> <z> [<qw> <qx> <qy> <qz>] | buff <character> <level> | create <account> <character> <recipe.json> <result.json> | apply <character> <recipe.json> <backup.sqlite or -> <result.json> [replace] | preview <recipe.json> <result.json> | restore <character> <backup.sqlite> <before-restore.sqlite> | export <character> <file.empyrean-character> [<note.json>]",
     ) }]
 }
 
@@ -923,6 +925,73 @@ fn backup_arg(arg: &str) -> Option<&Path> {
     (arg != "-").then(|| Path::new(arg))
 }
 
+/// The character `name`, if it is in the world.
+fn online(w: &World, name: &str) -> Result<ObjectGuid, String> {
+    match player_manager::find_by_name(w, name).0 {
+        Some(IPlayer::Online(guid)) => Ok(guid),
+        _ => Err("the character is not in the world".into()),
+    }
+}
+
+/// Put the character `name`, in the world, at `at`: a cell and where in it, as `teleloc` takes
+/// them. The console does it, so the character needs no access level of its own.
+///
+/// # Errors
+/// A character not in the world, or a place that does not read.
+pub fn teleloc(w: &mut World, name: &str, at: &[String]) -> Result<(), String> {
+    let guid = online(w, name)?;
+    let position = crate::handlers::admin_commands::teleloc_position(at)
+        .ok()
+        .flatten()
+        .ok_or("use a cell and x y z, then the heading's qw qx qy qz if wanted")?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        empyrean_world::world_objects::player_location::teleport(w, guid, &position, false);
+    }))
+    .map_err(|_| "the teleport failed".to_owned())
+}
+
+/// Give the character `name`, in the world, the buffs a sentinel's `buff` gives itself, of
+/// spells up to `level`. The console does it, so the character needs no access level of its own.
+///
+/// # Errors
+/// A character not in the world, or a level that is not a number.
+pub fn buff(w: &mut World, name: &str, level: &str) -> Result<(), String> {
+    let guid = online(w, name)?;
+    let level: u64 = level
+        .parse()
+        .map_err(|_| "the level is not a number".to_owned())?;
+    empyrean_world::world_objects::player_spells::sentinel_buff_players(
+        w,
+        guid,
+        &[guid],
+        true,
+        level,
+    );
+    Ok(())
+}
+
+/// A move or a buff of a character in the world, done: what the console says, or the word for
+/// what was not done and why. `None` for any other operation (a wrong count of words too, which
+/// the usage answers).
+fn in_world(
+    w: &mut World,
+    parameters: &[String],
+) -> Option<Result<&'static str, (&'static str, String)>> {
+    match parameters {
+        [op, name, at @ ..] if op == "teleloc" => Some(
+            teleloc(w, name, at)
+                .map(|()| "Playtest character moved.")
+                .map_err(|e| ("moved", e)),
+        ),
+        [op, name, level] if op == "buff" => Some(
+            buff(w, name, level)
+                .map(|()| "Playtest character buffed.")
+                .map_err(|e| ("buffed", e)),
+        ),
+        _ => None,
+    }
+}
+
 /// Handle only the local console; network callers cannot name host files.
 pub fn handle(w: &mut World, session: Option<SessionId>, parameters: &[String]) {
     if session.is_some() {
@@ -949,6 +1018,18 @@ pub fn handle(w: &mut World, session: Option<SessionId>, parameters: &[String]) 
             );
             return;
         }
+    }
+    if let Some(said) = in_world(w, parameters) {
+        match said {
+            Ok(done) => write_output_info(w, None, done, ChatMessageType::Broadcast),
+            Err((op, e)) => write_output_error(
+                w,
+                None,
+                &format!("Playtest character not {op}: {e}"),
+                ChatMessageType::Broadcast,
+            ),
+        }
+        return;
     }
     let path = Path::new;
     if let [op, input, result] = parameters {
@@ -1025,7 +1106,7 @@ pub fn handle(w: &mut World, session: Option<SessionId>, parameters: &[String]) 
         [op, name, input, recovery] if op == "restore" => {
             restore(w, name, path(input), path(recovery))
         }
-        _ => Err("use playtest-character create <account> <character> <recipe.json> <result.json>, apply <character> <recipe.json> <new-backup.sqlite or -> <result.json> [replace], preview <recipe.json> <result.json>, restore <character> <backup.sqlite> <new-backup.sqlite>, or export <character> <file.empyrean-character> [<note.json>]".into()),
+        _ => Err("use playtest-character teleloc <character> <cell> <x> <y> <z>, buff <character> <level>, create <account> <character> <recipe.json> <result.json>, apply <character> <recipe.json> <new-backup.sqlite or -> <result.json> [replace], preview <recipe.json> <result.json>, restore <character> <backup.sqlite> <new-backup.sqlite>, or export <character> <file.empyrean-character> [<note.json>]".into()),
     };
     // An apply told to keep no backup kept none.
     let kept = !matches!(parameters, [op, _, _, b, ..] if op == "apply" && b == "-");

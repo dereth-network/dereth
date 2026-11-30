@@ -643,6 +643,55 @@ fn do_login_auto_creates_at_the_configured_access_level_or_as_the_first_admin() 
     assert!(w.auth.lock().get_account_by_name("nobody").is_none());
 }
 
+/// A character takes its account's access level as it enters the world: an administrator's body
+/// on a player's account enters as an ordinary player that monsters can attack, and a player's
+/// body on an administrator's account enters as an administrator.
+/// ACE: Source/ACE.Server/Managers/WorldManager.cs::DoPlayerEnterWorld
+#[test]
+fn a_character_enters_at_its_accounts_access_level_an_admins_body_on_a_players_account_attackable()
+{
+    use empyrean_entity::enums::PropertyBool;
+    for (level, body, want) in [
+        (AccessLevel::Player, WeenieType::Admin, WeenieType::Creature),
+        (AccessLevel::Admin, WeenieType::Creature, WeenieType::Admin),
+    ] {
+        let (mut w, _, _) = seeded();
+        {
+            let b = &mut w
+                .player_manager
+                .offline_players
+                .get_mut(&ALPHA)
+                .expect("offline")
+                .biota;
+            b.weenie_type = body;
+            b.set_property(PropertyBool::Attackable, body != WeenieType::Admin);
+        }
+        w.sessions.insert(
+            S,
+            SessionData {
+                access_level: level,
+                ..Default::default()
+            },
+        );
+        let character = w
+            .shard
+            .base_database()
+            .get_character_stub_by_guid(ALPHA)
+            .expect("stub");
+        wm::player_enter_world(&mut w, S, character);
+        wm::run_shard_callbacks(&mut w);
+        empyrean_world::entity::actions::action_queue::run_actions(
+            &mut w,
+            empyrean_world::entity::actions::i_actor::Actor::World,
+        );
+        let p = w.objects.get(ObjectGuid::new(ALPHA)).expect("in the world");
+        assert_eq!(p.biota.weenie_type, want, "{level:?}");
+        if level == AccessLevel::Player {
+            assert!(p.attackable(), "an ordinary player can be attacked");
+        }
+    }
+}
+
 #[test]
 fn player_enter_world_loads_the_possessions_then_enqueues_do_player_enter_world() {
     let (mut w, _, _) = seeded();

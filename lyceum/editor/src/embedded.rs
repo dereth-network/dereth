@@ -226,6 +226,9 @@ pub(super) struct Embedded {
     pub name: String,
     interface: super::PlayInterface,
     pub destination: Option<(u32, [f32; 3])>,
+    /// What the server's console is told once the character is in the world: where to put it
+    /// and its buffs.
+    pub arrival: Vec<String>,
     /// In the world (its view and interface shown), and at the editor's camera (entered).
     in_world: bool,
     entered: bool,
@@ -352,6 +355,7 @@ impl EditorApp {
             name: self.characters.name.clone(),
             interface,
             destination: None,
+            arrival: Vec::new(),
             in_world: false,
             entered: false,
             revision: self.live.as_ref().map_or(0, |l| l.revision),
@@ -831,6 +835,15 @@ impl EditorApp {
             // In the world, the game's view and interface are shown as the player chose them.
             play.in_world = true;
             select_interface(play.interface);
+            // Put where it starts and buffed by the console, whatever the character's own
+            // access level.
+            if let Some(live) = self.live.as_mut() {
+                for line in play.arrival.drain(..) {
+                    if let Err(e) = live.command(&line) {
+                        self.panels.message = e;
+                    }
+                }
+            }
         }
         let at_destination = play.destination.is_none_or(|(cell, at)| {
             play.game
