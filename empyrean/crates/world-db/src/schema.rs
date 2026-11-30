@@ -603,6 +603,15 @@ pub fn rows() -> Value {
         }),
     );
     kinds.insert(
+        "loot_mutation".into(),
+        json!({
+            "file": "loot_mutation/{script:lower}.toml",
+            "item": "loot-mutation {script:lower}",
+            "key": ["script"],
+            "fields": { "script": "text", "text": "text" },
+        }),
+    );
+    kinds.insert(
         "loot_cantrips".into(),
         json!({
             "file": "loot_cantrips/{kind:lower}.toml",

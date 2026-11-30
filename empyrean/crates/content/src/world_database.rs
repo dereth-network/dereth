@@ -554,6 +554,10 @@ impl WorldDatabaseBase {
     pub fn get_loot_cantrips(&self) -> Vec<crate::loot_pools::LootCantrips> {
         self.all(TableId::LOOT_CANTRIPS)
     }
+    /// Not ACE: the world's own mutation scripts, by name; none for a world without them.
+    pub fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation> {
+        self.all(TableId::LOOT_MUTATION)
+    }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {
         self.get(TableId::LOOT_POLICY, 1)

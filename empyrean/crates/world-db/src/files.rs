@@ -108,12 +108,13 @@ enum Part {
     LootMix,
     LootSpells,
     LootCantrips,
+    LootMutation,
     Rules,
     Version,
 }
 
 /// Every kind of row, in the order their files' paths sort.
-const PARTS: [Part; 25] = [
+const PARTS: [Part; 26] = [
     Part::CookBook,
     Part::Encounter,
     Part::Event,
@@ -122,6 +123,7 @@ const PARTS: [Part; 25] = [
     Part::Placement,
     Part::LootCantrips,
     Part::LootMix,
+    Part::LootMutation,
     Part::LootPolicy,
     Part::LootPool,
     Part::LootSpells,
@@ -347,6 +349,15 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
                 );
             }
         }
+        Part::LootMutation => {
+            for m in &content.loot_mutations {
+                o.add(
+                    format!("loot_mutation/{}.toml", m.name()),
+                    "loot_mutation",
+                    kinds::serde_row(m)?,
+                );
+            }
+        }
         Part::LootCantrips => {
             for k in &content.loot_cantrips {
                 o.add(
@@ -396,6 +407,7 @@ fn release(content: &mut WorldContent, part: Part) {
         Part::LootMix => content.loot_mixes = Vec::new(),
         Part::LootSpells => content.loot_spells = Vec::new(),
         Part::LootCantrips => content.loot_cantrips = Vec::new(),
+        Part::LootMutation => content.loot_mutations = Vec::new(),
         Part::Rules => content.rules = None,
         Part::Version => content.versions = Vec::new(),
     }
@@ -528,6 +540,7 @@ pub fn read(files: &BTreeMap<String, String>) -> R<WorldContent> {
         "loot_mix",
         "loot_spells",
         "loot_cantrips",
+        "loot_mutation",
         "rules",
         "version",
         "name_table",

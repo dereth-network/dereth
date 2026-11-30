@@ -19,7 +19,7 @@ use empyrean_common::era::EraId;
 
 use crate::error::ImportError;
 use crate::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use crate::loot_pools::{LootCantrips, LootMix, LootPool, LootSpells};
+use crate::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
 use crate::models::world::*;
 use crate::pack::{BuildStats, PackWriter, TableId};
 use crate::records::WeenieIndex;
@@ -63,6 +63,8 @@ pub struct WorldContent {
     pub loot_spells: Vec<LootSpells>,
     /// Not ACE: the world's own cantrips, each replacing ACE's for its kind of item.
     pub loot_cantrips: Vec<LootCantrips>,
+    /// Not ACE: the world's own mutation scripts, each replacing ACE's of its name.
+    pub loot_mutations: Vec<LootMutation>,
     /// The world's own rules, over its era's ([`empyrean_common::world_rules`]).
     pub rules: Option<empyrean_common::world_rules::WorldRules>,
     /// The era the content is for, recorded in the pack's header (not a world table).
@@ -158,6 +160,13 @@ impl WorldContent {
                 return Err(ImportError::Refused(vec![format!("{}: twice", s.item())]));
             }
         }
+        let mut mutation_keys = std::collections::BTreeSet::new();
+        for m in &self.loot_mutations {
+            m.validate().map_err(|e| ImportError::Refused(vec![e]))?;
+            if !mutation_keys.insert(m.key()) {
+                return Err(ImportError::Refused(vec![format!("{}: twice", m.item())]));
+            }
+        }
         let mut cantrip_keys = std::collections::BTreeSet::new();
         for c in &self.loot_cantrips {
             c.validate().map_err(|e| ImportError::Refused(vec![e]))?;
@@ -185,6 +194,7 @@ impl WorldContent {
                 || (t == TableId::LOOT_MIX && self.loot_mixes.is_empty())
                 || (t == TableId::LOOT_SPELLS && self.loot_spells.is_empty())
                 || (t == TableId::LOOT_CANTRIPS && self.loot_cantrips.is_empty())
+                || (t == TableId::LOOT_MUTATION && self.loot_mutations.is_empty())
             {
                 continue;
             }
@@ -266,6 +276,9 @@ impl WorldContent {
         }
         for c in &self.loot_cantrips {
             w.add(TableId::LOOT_CANTRIPS, c.key(), c)?;
+        }
+        for m in &self.loot_mutations {
+            w.add(TableId::LOOT_MUTATION, m.key(), m)?;
         }
         if let Some(k) = keys {
             k.check().map_err(|e| ImportError::Refused(vec![e]))?;
@@ -379,6 +392,7 @@ pub fn import_for<R: Read>(dump: R, era: EraId) -> Result<(Vec<u8>, Imported), I
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"
                     | "empyrean_loot_cantrips"
+                    | "empyrean_loot_mutation"
             ) && !rows.declared.iter().any(|d| d == t)
         })
         .collect();
@@ -478,6 +492,7 @@ pub fn build_from_for<R: Read>(
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"
                     | "empyrean_loot_cantrips"
+                    | "empyrean_loot_mutation"
             ) && !rows.declared.iter().any(|d| d == t)
         })
         .collect();

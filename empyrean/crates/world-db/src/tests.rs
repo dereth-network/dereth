@@ -1395,3 +1395,86 @@ fn a_worlds_spell_selections_and_cantrips_are_files_and_name_spells_the_world_ha
         ["loot-cantrips melee entry[0]: spell 202 is in no spell"]
     );
 }
+
+/// World check refuses a world's own mutation script that doesn't compile, saying the line, and a
+/// melee weapon of its own pools whose weapon skill and type name a script neither the world nor
+/// ACE has; the world's own scripts of those names make it whole.
+#[test]
+fn world_check_refuses_a_broken_script_and_a_melee_weapon_with_no_script() {
+    use empyrean_content::loot_pools::{LootMutation, LootPool, PoolEntry};
+    use empyrean_world::factories::loot_generation_factory_melee::melee_scripts;
+    let good = "Caster Mutation #1:\n\nTier chances: 1, 0, 0, 0, 0, 0, 0, 0\n\n    - Chance: 100%:\n        ManaConversionMod = 0.5\n";
+    let mut c = WorldContent {
+        loot_mutations: vec![LootMutation {
+            script: "Casters.caster.txt".into(),
+            text: good.replace("0.5", "banana"),
+        }],
+        ..WorldContent::default()
+    };
+    let found = crate::refs::loot_scripts(&c);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("loot-mutation casters.caster.txt: "),
+        "{found:?}"
+    );
+    assert!(found[0].contains("banana"), "{found:?}");
+    assert!(
+        crate::refs::dangling(&c).contains(&found[0]),
+        "world check says it"
+    );
+    c.loot_mutations[0].text = good.into();
+    assert!(crate::refs::loot_scripts(&c).is_empty());
+    // A sword whose weenie names no weapon skill: its scripts are for none, which ACE hasn't.
+    c.weenies = vec![Weenie {
+        class_id: 7,
+        ..Weenie::default()
+    }];
+    c.loot_pools = vec![LootPool {
+        kind: "Weapon".into(),
+        tier: 1,
+        entries: vec![PoolEntry {
+            class: 7,
+            weight: 1,
+            heritage: None,
+            weapon_type: Some("Sword".into()),
+            armor_type: None,
+            spell_code: None,
+        }],
+    }];
+    // Its damage script is by skill, which it hasn't; its offense and defense script is by type.
+    let found = crate::refs::loot_scripts(&c);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("loot-pool 1 weapon entry[0]: class 7 is made with "));
+    let sword = empyrean_content::loot_pools::weapon_type_of("Sword").expect("a weapon type");
+    let names = melee_scripts(7, 0, false, sword);
+    c.loot_mutations.extend(names.iter().map(|n| LootMutation {
+        script: n.clone(),
+        text: good.into(),
+    }));
+    assert!(
+        crate::refs::loot_scripts(&c).is_empty(),
+        "{:?}",
+        crate::refs::loot_scripts(&c)
+    );
+}
+
+/// A world's own mutation script is a file by its name, and reads back as it was.
+#[test]
+fn a_worlds_own_mutation_script_is_a_file_by_its_name() {
+    use empyrean_content::loot_pools::LootMutation;
+    let c = WorldContent {
+        loot_mutations: vec![LootMutation {
+            script: "Casters.caster.txt".into(),
+            text: "Caster Mutation #1:\nTier chances: 1\n".into(),
+        }],
+        ..WorldContent::default()
+    };
+    let files = write(&c, default_stamp()).expect("writes");
+    assert!(
+        files.contains_key("loot_mutation/casters.caster.txt.toml"),
+        "{:?}",
+        files.keys()
+    );
+    let back = crate::files::read(&files).expect("reads");
+    assert_eq!(back.loot_mutations, c.loot_mutations);
+}

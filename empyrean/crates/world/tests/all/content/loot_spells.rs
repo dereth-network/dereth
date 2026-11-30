@@ -2,8 +2,9 @@
 //! A world's own spell selections and cantrips stand in for ACE's where it has them: an item's
 //! enchantments for a selection code the world holds are its families', each as likely as its
 //! weight; a family's spell at each level is the world's; the world's cantrips for a kind of item
-//! are drawn by weight; a pool entry's spell code goes with what drops from it. A code the world
-//! leaves out is ACE's, draw for draw.
+//! are drawn by weight; a pool entry's spell code goes with what drops from it; a mutation script
+//! of the world's is read in place of ACE's of its name. A code the world leaves out is ACE's,
+//! draw for draw.
 //! Fixture: small worlds of synthetic spell families, with no land.
 
 use std::collections::BTreeMap;
@@ -182,4 +183,108 @@ fn a_pool_entrys_spell_code_goes_with_what_drops_from_it() {
     .roll(&p, TreasureItemType::Gem)
     .expect("a roll");
     assert_eq!(roll.spell_code, None);
+}
+
+/// How often each spell came out of `roll` over 4000 seeds from `first_seed`.
+fn shares(first_seed: u64, mut roll: impl FnMut() -> SpellId) -> BTreeMap<u32, f64> {
+    let mut n: BTreeMap<u32, u32> = BTreeMap::new();
+    for seed in first_seed..first_seed + 4000 {
+        ThreadSafeRandom::seed(seed);
+        *n.entry(roll().0).or_insert(0) += 1;
+    }
+    n.into_iter()
+        .map(|(k, c)| (k, f64::from(c) / 4000.0))
+        .collect()
+}
+
+/// Whether two samples look like one distribution: every spell either side gives at least 2% of
+/// the time is within four standard errors of the other's share.
+fn alike(ace: &BTreeMap<u32, f64>, rows: &BTreeMap<u32, f64>) -> Result<(), String> {
+    for k in ace.keys().chain(rows.keys()) {
+        let a = ace.get(k).copied().unwrap_or(0.0);
+        let r = rows.get(k).copied().unwrap_or(0.0);
+        let p = f64::midpoint(a, r);
+        let se = (2.0 * p * (1.0 - p) / 4000.0).sqrt();
+        if p >= 0.02 && (a - r).abs() > 4.0 * se {
+            return Err(format!("spell {k}: ACE {a:.4}, rows {r:.4}"));
+        }
+    }
+    Ok(())
+}
+
+/// ACE's spell selections and cantrips written out as rows draw what ACE's tables draw: every spell
+/// ACE's selection of a code gives begins a family of the rows, and each comes about as often; the
+/// same for each kind of item's cantrips.
+#[test]
+fn aces_spell_selections_and_cantrips_as_rows_draw_what_aces_tables_draw() {
+    use empyrean_tables::logic::cantrips::{
+        armor_cantrips, jewelry_cantrips, melee_cantrips, missile_cantrips, wand_cantrips,
+    };
+    use empyrean_world::ace_loot_rows::ace_spell_rows;
+    let (spells, cantrips) = ace_spell_rows();
+    assert_eq!(spells.len(), 20);
+    assert_eq!(cantrips.len(), 5);
+    let content = spells
+        .iter()
+        .cloned()
+        .fold(MemContent::new(), MemContent::loot_spells);
+    let content = cantrips
+        .iter()
+        .cloned()
+        .fold(content, MemContent::loot_cantrips);
+    let own = world(content);
+    let ace = world(MemContent::new());
+    for code in [1, 2, 6, 8, 12, 17, 19] {
+        let a = shares(0, || roll_spell_selection(&ace, code));
+        let r = shares(1_000_000, || roll_spell_selection(&own, code));
+        let firsts: Vec<u32> = spells[usize::try_from(code - 1).unwrap()]
+            .entries
+            .iter()
+            .map(|f| f.levels[0])
+            .collect();
+        for spell in a.keys() {
+            assert!(
+                firsts.contains(spell),
+                "code {code}: ACE gave {spell}, which no family begins"
+            );
+        }
+        if let Err(why) = alike(&a, &r) {
+            panic!("code {code}: {why}");
+        }
+    }
+    let rows = WorldSpells::of(&own).expect("the rows");
+    let tables: [(CantripKind, fn() -> SpellId); 5] = [
+        (CantripKind::Armor, armor_cantrips::roll),
+        (CantripKind::Melee, melee_cantrips::roll),
+        (CantripKind::Missile, missile_cantrips::roll),
+        (CantripKind::Caster, wand_cantrips::roll),
+        (CantripKind::Jewelry, jewelry_cantrips::roll),
+    ];
+    for (kind, ace_roll) in tables {
+        let a = shares(0, ace_roll);
+        let r = shares(1_000_000, || {
+            rows.roll_cantrip(kind).expect("the kind's cantrips")
+        });
+        if let Err(why) = alike(&a, &r) {
+            panic!("{kind:?} cantrips: {why}");
+        }
+    }
+}
+
+/// A world's own mutation script of a name is what loot is made with in place of ACE's of that
+/// name; a world without one reads ACE's.
+#[test]
+fn a_worlds_own_mutation_script_stands_in_for_aces_of_its_name() {
+    use empyrean_content::loot_pools::LootMutation;
+    use empyrean_world::entity::mutations::mutation_cache::get_mutation;
+    let one = "Caster Mutation #1:\n\nTier chances: 1, 0, 0, 0, 0, 0, 0, 0\n\n    - Chance: 100%:\n        ManaConversionMod = 0.5\n";
+    let own = world(MemContent::new().loot_mutation(LootMutation {
+        script: "Casters.caster.txt".into(),
+        text: one.into(),
+    }));
+    let ace = world(MemContent::new());
+    let mine = get_mutation(&own, "Casters.caster.txt").expect("the world's script");
+    let aces = get_mutation(&ace, "Casters.caster.txt").expect("ACE's script");
+    assert_eq!(mine.mutations.len(), 1);
+    assert!(aces.mutations.len() > 1, "{}", aces.mutations.len());
 }

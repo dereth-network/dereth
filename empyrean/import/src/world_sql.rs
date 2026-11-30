@@ -2,7 +2,7 @@
 //! pin, an emote action's motion unsigned as ACE's world database releases have it) and every row of ACE's tables as ACE's own SQL writers write it; and `empyrean.sql`, what
 //! stock ACE has no table for, applied after it: the recipes with current-vital preconditions (with
 //! their cook books and the preconditions), the source loot tables, the world's own loot pools,
-//! kind mixes, spell selections and cantrips, and its rules.
+//! kind mixes, spell selections, cantrips and mutation scripts, and its rules.
 //!
 //! ACE's writers write ids in hexadecimal, as ACE's content files are, so the importer reads both as
 //! content over an empty database: `empyrean-import --sql <an empty file> --patches world.sql
@@ -367,6 +367,17 @@ pub fn write(c: &WorldContent) -> Result<WorldSql, String> {
             e.push_str(&format!(
                 "INSERT INTO `empyrean_loot_cantrips` (`id`,`profile`) VALUES ({},{});\n",
                 k.key(),
+                text(&json)
+            ));
+        }
+    }
+    if !c.loot_mutations.is_empty() {
+        e.push_str("-- The world's own mutation scripts. Requires Empyrean.\nCREATE TABLE `empyrean_loot_mutation` (`id` bigint unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n");
+        for m in &c.loot_mutations {
+            let json = serde_json::to_string(m).map_err(|e| e.to_string())?;
+            e.push_str(&format!(
+                "INSERT INTO `empyrean_loot_mutation` (`id`,`profile`) VALUES ({},{});\n",
+                m.key(),
                 text(&json)
             ));
         }

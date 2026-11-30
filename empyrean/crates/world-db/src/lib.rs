@@ -30,6 +30,7 @@
 //! | `treasure_death/`, `grouped_treasure/`, `treasure_wielded/` | treasure type | a wielded type's entries in their order (`[[treasure_wielded.entry]]`) |
 //! | `treasure_*.toml`, `loot_policy.toml`, `version.toml` | the table | |
 //! | `rules.toml` | the world's own rules (`empyrean_common::world_rules`), skills and heritages by name | |
+//! | `loot_mutation/` | the script's name (`casters.caster.txt.toml`) | a world's own mutation script (`empyrean_content::loot_pools`): `[[loot_mutation]]` its name as loot asks for it and its text |
 //! | `loot_spells/`, `loot_cantrips/` | code (`6.toml`), kind of item (`melee.toml`) | a world's own spell selections and cantrips (`empyrean_content::loot_pools`): `[[loot_spells]]` its code and families (`[[loot_spells.entry]]` levels, eight spells, weight); `[[loot_cantrips]]` its kind and families (four cantrips each) |
 //! | `loot_pool/`, `loot_mix/` | tier and kind (`3-weapon.toml`), number and group (`2601-magicitem.toml`) | a world's own loot pools and kind mixes (`empyrean_content::loot_pools`): `[[loot_pool]]` its kind, tier and classes (`[[loot_pool.entry]]` class, weight, heritage, weapon or armor type); `[[loot_mix]]` its group, number and kinds (`[[loot_mix.entry]]` kind, weight) |
 //!

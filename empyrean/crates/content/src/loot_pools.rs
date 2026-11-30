@@ -60,6 +60,9 @@
 //! levels = [2000, 2001, 2002, 2003]
 //! ```
 //!
+//! And the mutation scripts its loot is made with: a [`LootMutation`] replaces ACE's script of the
+//! same name.
+//!
 //! A weight left out is 1. An entry with a heritage is drawn only when the item's heritage, rolled
 //! from the treasure type's heritage chances as ACE rolls it for its own heritage tables, is that
 //! one; an entry without one is drawn whatever the heritage; and when no entry fits the heritage
@@ -244,6 +247,62 @@ pub struct SpellFamily {
     /// How likely it is beside the other families.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub weight: u32,
+}
+
+/// A world's own mutation script: one of the scripts loot is made with (a weapon's damage, an
+/// armor's level, a caster's mana, ...), by ACE's name for it (`Casters.caster.txt`), and its text
+/// in ACE's script language. Loot reads a world's script of a name before ACE's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootMutation {
+    /// The script's name, as loot asks for it.
+    pub script: String,
+    /// The script.
+    pub text: String,
+}
+
+impl LootMutation {
+    /// The item it sets, as a world's rows name it (`loot-mutation casters.caster.txt`).
+    #[must_use]
+    pub fn item(&self) -> String {
+        format!("loot-mutation {}", self.name())
+    }
+
+    /// Its name as it is looked up: trimmed, in lower case.
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.script.trim().to_lowercase()
+    }
+
+    /// Its key in a pack: its name's 64-bit FNV-1a hash.
+    #[must_use]
+    pub fn key(&self) -> u64 {
+        self.name().bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// Whether the script is one a world may hold: a name of a `.txt` script with no folder, and
+    /// some text, within a record's size.
+    ///
+    /// # Errors
+    /// The first thing wrong with it, as a sentence.
+    pub fn validate(&self) -> Result<(), String> {
+        let me = self.item();
+        let name = self.name();
+        if !name.ends_with(".txt") || name.len() <= 4 || name.contains(['/', '\\']) {
+            return Err(format!(
+                "{me}: a script is named as loot asks for it, like Casters.caster.txt"
+            ));
+        }
+        if self.text.trim().is_empty() || self.text.len() > MAX_RECORD_BYTES / 2 {
+            return Err(format!(
+                "{me}: a script holds some text, at most {} bytes",
+                MAX_RECORD_BYTES / 2
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The kinds of item a world's cantrips are for, as ACE rolls a cantrip for each.
@@ -594,6 +653,7 @@ json_record!(LootPool, "empyrean_loot_pool");
 json_record!(LootMix, "empyrean_loot_mix");
 json_record!(LootSpells, "empyrean_loot_spells");
 json_record!(LootCantrips, "empyrean_loot_cantrips");
+json_record!(LootMutation, "empyrean_loot_mutation");
 
 #[cfg(test)]
 mod tests {
@@ -774,5 +834,23 @@ mod tests {
         let mut entry = sword(7);
         entry.spell_code = Some(0);
         assert!(weapons(vec![entry]).validate().is_err());
+    }
+
+    /// A mutation script is named as loot asks for one, a `.txt` with no folder, by any case, and
+    /// holds some text; its key is its name's, whatever its case.
+    #[test]
+    fn a_mutation_script_has_a_scripts_name_and_some_text() {
+        let m = |script: &str, text: &str| LootMutation {
+            script: script.into(),
+            text: text.into(),
+        };
+        assert_eq!(m("Casters.caster.txt", "Mutation #1").validate(), Ok(()));
+        assert!(m("Casters/caster.txt", "Mutation #1").validate().is_err());
+        assert!(m("Casters.caster", "Mutation #1").validate().is_err());
+        assert!(m("Casters.caster.txt", "  ").validate().is_err());
+        assert_eq!(
+            m("Casters.caster.txt", "a").key(),
+            m(" casters.CASTER.txt", "b").key()
+        );
     }
 }

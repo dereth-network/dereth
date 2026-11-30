@@ -988,10 +988,10 @@ kind = "Jewelry"
 - **A mix** is a group (`Item`, `MagicItem` or `MundaneItem`) and the number a treasure type names
   for it in that group's column, with its kinds and their weights.
 - What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
-  made from their spells, so they have no pool; mutations stay ACE's.
+  made from their spells, so they have no pool.
 
-`empyrean-world-db loot-rows <empty folder>` writes ACE's own pools and mixes as these rows, for a
-world to start from and edit.
+`empyrean-world-db loot-rows <empty folder>` writes ACE's own pools, mixes, spell selections and
+cantrips as these rows, for a world to start from and edit.
 
 A world's loot may also be enchanted with spells of its own:
 
@@ -1018,8 +1018,25 @@ levels = [2000, 2001, 2002, 2003]
 - A pool's entry may give `spell_code = <n>`: what drops from it takes that spell selection code in
   place of the one ACE works out from the item.
 
-`empyrean-import world check` refuses a pool naming a class the world has no weenie of, and a spell
-family naming a spell the world doesn't have. A melee
+Loot is made with mutation scripts (a weapon's damage, an armor's level, a caster's mana, ...), in
+ACE's script language. A world may hold its own, by the name loot asks for, read in place of ACE's
+of that name:
+
+```toml
+# loot_mutation/casters.caster.txt.toml
+[[loot_mutation]]
+script = "Casters.caster.txt"
+text = """
+Caster Mutation #1:
+Tier chances: 1, 0, 0, 0, 0, 0, 0, 0
+    - Chance: 100%:
+        ManaConversionMod = 0.02
+"""
+```
+
+`empyrean-import world check` refuses a pool naming a class the world has no weenie of, a spell
+family naming a spell the world doesn't have, a mutation script with a line it can't read, and a
+melee weapon in a pool whose weapon skill and type name a script neither the world nor ACE has. A melee
 weapon whose weapon skill and type name none of ACE's melee mutations is left out of its pool when
 the server starts dropping loot, and the log says so.
 

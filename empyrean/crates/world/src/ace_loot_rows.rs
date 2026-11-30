@@ -2,6 +2,10 @@
 //! ([`empyrean_content::loot_pools`]), so a world can start from pools and mixes it holds and edit
 //! them, rather than from the server's tables.
 //!
+//! Each spell selection is ACE's for its code, and each kind of item's cantrips ACE's for it: every
+//! family the roll can reach, weighted by its chance, with its spell at each level as ACE's level
+//! progression has it.
+//!
 //! Each pool is what ACE's roll of its kind gives at its tier: every class the roll can reach,
 //! weighted by its chance, with the weapon or armor type the roll gives it, and, where ACE rolls a
 //! heritage first (bows, the heritage armors, clothing), one entry per heritage.
@@ -21,13 +25,22 @@
 
 use std::collections::BTreeMap;
 
-use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry, MAX_TIER, MAX_WEIGHT};
+use empyrean_content::loot_pools::{
+    LootCantrips, LootMix, LootPool, LootSpells, MixEntry, PoolEntry, SpellFamily, MAX_TIER,
+    MAX_WEIGHT,
+};
+use empyrean_entity::enums::SpellId;
 use empyrean_tables::entity::ChanceTable;
 use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
     TreasureWeaponType, WeenieClassName,
 };
+use empyrean_tables::logic::tables::spell_level_progression;
 use empyrean_tables::logic::wcids::pet_device_wcids::PET_DEVICES;
+use empyrean_tables::tables::cantrips::{
+    armor_cantrips, jewelry_cantrips, melee_cantrips, missile_cantrips, wand_cantrips,
+};
+use empyrean_tables::tables::spell_selection_table::SPELL_SELECTION_GROUP;
 use empyrean_tables::tables::wcids::armor_wcids as armor;
 use empyrean_tables::tables::wcids::weapons;
 use empyrean_tables::tables::{
@@ -583,4 +596,58 @@ pub fn ace_rows() -> (Vec<LootPool>, Vec<LootMix>) {
     .flat_map(|(g, n)| (1..=u32::try_from(n).unwrap_or(0)).filter_map(move |s| ace_mix(g, s)))
     .collect();
     (pools, mixes)
+}
+
+/// The families `table` rolls, each weighted by its chance (the likeliest [`MAX_WEIGHT`]), with its
+/// `levels` spells as ACE's level progression has them; a spell with no progression of that many
+/// is left out.
+fn families(table: &ChanceTable<SpellId>, levels: usize) -> Vec<SpellFamily> {
+    let mut by_first: BTreeMap<u32, f64> = BTreeMap::new();
+    for (spell, p) in chances(table) {
+        if spell != SpellId::Undef && p > 0.0 {
+            *by_first.entry(spell.0).or_insert(0.0) += p;
+        }
+    }
+    let most = by_first.values().copied().fold(0.0, f64::max);
+    by_first
+        .into_iter()
+        .filter_map(|(first, p)| {
+            let all = spell_level_progression::get_spell_levels(SpellId(first))?;
+            (all.len() == levels).then(|| SpellFamily {
+                levels: all.iter().map(|s| s.0).collect(),
+                weight: scaled(p, most),
+            })
+        })
+        .collect()
+}
+
+/// Every spell selection and every kind of item's cantrips of ACE's end-of-retail loot, as a
+/// world's own rows.
+#[must_use]
+pub fn ace_spell_rows() -> (Vec<LootSpells>, Vec<LootCantrips>) {
+    let spells = SPELL_SELECTION_GROUP
+        .iter()
+        .zip(1u32..)
+        .filter_map(|(table, code)| {
+            let entries = families(table, 8);
+            (!entries.is_empty()).then_some(LootSpells { code, entries })
+        })
+        .collect();
+    let cantrips = [
+        ("Armor", &armor_cantrips::ARMOR_CANTRIPS),
+        ("Melee", &melee_cantrips::MELEE_CANTRIPS),
+        ("Missile", &missile_cantrips::MISSILE_CANTRIPS),
+        ("Caster", &wand_cantrips::CASTER_CANTRIPS),
+        ("Jewelry", &jewelry_cantrips::JEWELRY_CANTRIPS),
+    ]
+    .into_iter()
+    .filter_map(|(kind, table)| {
+        let entries = families(table, 4);
+        (!entries.is_empty()).then(|| LootCantrips {
+            kind: kind.to_owned(),
+            entries,
+        })
+    })
+    .collect();
+    (spells, cantrips)
 }

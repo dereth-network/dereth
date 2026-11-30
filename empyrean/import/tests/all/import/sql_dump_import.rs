@@ -29,6 +29,7 @@ fn every_world_table_is_declared_and_has_rows() {
         "empyrean_loot_mix",
         "empyrean_loot_spells",
         "empyrean_loot_cantrips",
+        "empyrean_loot_mutation",
     ];
     assert_eq!(
         WORLD_TABLES

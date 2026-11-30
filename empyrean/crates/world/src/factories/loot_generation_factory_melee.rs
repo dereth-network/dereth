@@ -212,15 +212,31 @@ pub(crate) fn has_melee_mutations(w: &World, wcid: u32, weapon_type: TreasureWea
                 .and_then(|p| p.get(&PropertyInt::WeaponSkill).copied())
         })
         .unwrap_or(0);
+    let pack_only = w.era.loot == empyrean_common::era::LootTables::PackOnly;
+    melee_scripts(wcid, skill, pack_only, weapon_type)
+        .iter()
+        .all(|script| mutation_cache::get_mutation(w, script).is_some())
+}
+
+/// Not ACE: the two mutation scripts a melee weapon of class `wcid`, made as a `weapon_type`, is
+/// made with (its damage, and its offense and defense): by its weapon skill, `skill` (its weenie's
+/// `WeaponSkill`), or when that is none and `pack_only` (the era's `LootTables::PackOnly` rule),
+/// the skill of the loot table that names it.
+#[must_use]
+pub fn melee_scripts(
+    wcid: u32,
+    skill: i32,
+    pack_only: bool,
+    weapon_type: TreasureWeaponType,
+) -> [String; 2] {
     let mut weapon_skill = to_melee_weapon_skill(Skill(skill));
-    if weapon_skill == MeleeWeaponSkill::Undef
-        && w.era.loot == empyrean_common::era::LootTables::PackOnly
-    {
+    if weapon_skill == MeleeWeaponSkill::Undef && pack_only {
         weapon_skill = melee_table_skill(WeenieClassName(wcid.cast_signed()));
     }
-    mutation_cache::get_mutation(w, &get_damage_script(weapon_skill, weapon_type)).is_some()
-        && mutation_cache::get_mutation(w, &get_offense_defense_script(weapon_skill, weapon_type))
-            .is_some()
+    [
+        get_damage_script(weapon_skill, weapon_type),
+        get_offense_defense_script(weapon_skill, weapon_type),
+    ]
 }
 
 // ACE: LootGenerationFactory.GetOffenseDefenseScript

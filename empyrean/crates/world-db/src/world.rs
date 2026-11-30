@@ -83,7 +83,8 @@ impl Dialect for Ac1World {
          grouped-treasure <type>, wielded-treasure <type>, gem-count <gem> <tier> <count>, \
          material-base <code> <tier> <material>, material-color <material> <color> <palette>, \
          material-group <group> <tier>, loot-policy, loot-pool <tier> <kind>, \
-         loot-mix <number> <group>, loot-spells <code>, loot-cantrips <kind>, version, or \
+         loot-mix <number> <group>, loot-spells <code>, loot-cantrips <kind>, loot-mutation <name>, \
+         version, or \
          landblock <XXYY>";
     const NAMES_LINEAGE: bool = true;
     type Kind = Kind;

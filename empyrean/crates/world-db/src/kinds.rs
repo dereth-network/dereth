@@ -4,7 +4,7 @@
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::world_rules::WorldRules;
 use empyrean_content::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use empyrean_content::loot_pools::{LootCantrips, LootMix, LootPool, LootSpells};
+use empyrean_content::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
 use empyrean_content::models::world::{
     CookBook, Encounter, Event, HousePortal, LandblockInstance, LandblockInstanceLink,
     PointsOfInterest, Quest, Recipe, RecipeMod, RecipeModsBool, RecipeModsDID, RecipeModsFloat,
@@ -1488,6 +1488,15 @@ pub fn loot_spells_of(t: &Table) -> R<LootSpells> {
         serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
     s.validate()?;
     Ok(s)
+}
+
+/// Not ACE: a world's own mutation script read back from its row (its name and its text), and
+/// checked; its text is parsed by world check ([`crate::loot`]).
+pub fn loot_mutation_of(t: &Table) -> R<LootMutation> {
+    let m: LootMutation =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    m.validate()?;
+    Ok(m)
 }
 
 /// Not ACE: a world's own cantrips for a kind of item read back from their row (the kind and its

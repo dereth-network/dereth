@@ -18,7 +18,7 @@
 //! `--revision` say where they came from. `--only` writes just the items a list names and
 //! everything they reach, a library of the pack's rows ([`empyrean_world_db::library`]); `--era`
 //! names the era the rows are for in place of the pack's. `loot-rows` writes ACE's end-of-retail
-//! loot pools and kind mixes as a world's own rows (`empyrean_world::ace_loot_rows`), for a world
+//! loot pools, kind mixes, spell selections and cantrips as a world's own rows (`empyrean_world::ace_loot_rows`), for a world
 //! to hold and edit in place of ACE's tables. `pack` folds a world's layers (or reads one folder of
 //! rows) and builds its pack, numbered by rule. `check` builds that pack and lists every record of
 //! the given pack it doesn't hold field for field, ids aside; it fails on any.
@@ -190,9 +190,12 @@ fn run(args: &[String]) -> Result<bool, String> {
         }
         [cmd, out, rest @ ..] if cmd == "loot-rows" => {
             let (pools, mixes) = empyrean_world::ace_loot_rows::ace_rows();
+            let (spells, cantrips) = empyrean_world::ace_loot_rows::ace_spell_rows();
             let mut c = WorldContent {
                 loot_pools: pools,
                 loot_mixes: mixes,
+                loot_spells: spells,
+                loot_cantrips: cantrips,
                 ..WorldContent::default()
             };
             let (mut source, mut revision) = (None, None);
@@ -217,9 +220,11 @@ fn run(args: &[String]) -> Result<bool, String> {
             }
             write_dir(Path::new(out), &files)?;
             println!(
-                "{} loot pools and {} kind mixes: {} files written to {out}",
+                "{} loot pools, {} kind mixes, {} spell selections and cantrips for {} kinds: {} files written to {out}",
                 c.loot_pools.len(),
                 c.loot_mixes.len(),
+                c.loot_spells.len(),
+                c.loot_cantrips.len(),
                 files.len()
             );
             Ok(true)

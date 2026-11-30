@@ -114,4 +114,7 @@ tables! {
     /// A world's own cantrips ([`crate::loot_pools::LootCantrips`]), keyed by kind of item;
     /// declared only by a world that has them.
     LOOT_CANTRIPS = 28, "loot_cantrips";
+    /// A world's own mutation scripts ([`crate::loot_pools::LootMutation`]), keyed by name;
+    /// declared only by a world that has them.
+    LOOT_MUTATION = 29, "loot_mutation";
 }

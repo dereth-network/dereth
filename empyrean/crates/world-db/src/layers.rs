@@ -16,6 +16,7 @@
 //! | the gem and material tables | `gem-count <gem> <tier> <count>`, `material-base <code> <tier> <material>`, `material-color <material> <color> <palette>`, `material-group <group> <tier>` (its materials in their order, one list) |
 //! | `[[loot_policy]]`, `[[version]]` | `loot-policy`, `version` |
 //! | `[[rules]]`, the world's own rules (`empyrean_common::world_rules`) | `rules` |
+//! | `[[loot_mutation]]`, a world's own mutation script (`empyrean_content::loot_pools`) | `loot-mutation <name>` (`loot-mutation casters.caster.txt`); its text one field |
 //! | `[[loot_spells]]`, `[[loot_cantrips]]`, a world's own spell selections and cantrips (`empyrean_content::loot_pools`) | `loot-spells <code>` (`loot-spells 6`), `loot-cantrips <kind>` (`loot-cantrips melee`); its families one list |
 //! | `[[loot_pool]]`, `[[loot_mix]]`, a world's own loot pools and kind mixes (`empyrean_content::loot_pools`) | `loot-pool <tier> <kind>` (`loot-pool 3 weapon`), `loot-mix <number> <group>` (`loot-mix 2601 magicitem`), the name in lower case; its entries one list |
 //!
@@ -143,6 +144,10 @@ pub fn item_form(text: &str) -> Option<String> {
             [n] => Some(format!("{head} {}", word_num(n)?)),
             _ => None,
         },
+        "loot-mutation" => match words.as_slice() {
+            [name] => Some(format!("{head} {}", name.to_lowercase())),
+            _ => None,
+        },
         "loot-cantrips" => match words.as_slice() {
             [kind] => Some(format!("{head} {}", kind.to_lowercase())),
             _ => None,
@@ -258,6 +263,7 @@ impl RowKinds for Ac1Rows {
             )),
             "loot_spells" => Item::new(format!("loot-spells {}", n("code")?)),
             "loot_cantrips" => Item::new(format!("loot-cantrips {}", text_of(t, "kind")?)),
+            "loot_mutation" => Item::new(format!("loot-mutation {}", text_of(t, "script")?)),
             "rules" => Item::new("rules"),
             "version" => Item::new("version"),
             other => return Err(format!("no kind of row is called {other}")),
@@ -487,6 +493,9 @@ pub fn content_of(
             "loot_cantrips" => c
                 .loot_cantrips
                 .push(kinds::loot_cantrips_of(table).map_err(err)?),
+            "loot_mutation" => c
+                .loot_mutations
+                .push(kinds::loot_mutation_of(table).map_err(err)?),
             "rules" => c.rules = Some(kinds::rules_of(table).map_err(err)?),
             // The world builder's: checked, and not served.
             "name_table" => kinds::name_table_of(table).map_err(err)?,
@@ -591,6 +600,7 @@ pub fn key_fields(kind: &str) -> &'static [&'static str] {
         "loot_mix" => &["group", "selection"],
         "loot_spells" => &["code"],
         "loot_cantrips" => &["kind"],
+        "loot_mutation" => &["script"],
         _ => &[],
     }
 }

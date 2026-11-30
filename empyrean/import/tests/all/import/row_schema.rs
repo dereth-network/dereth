@@ -179,6 +179,12 @@ fn fixture_world() -> empyrean_content::WorldContent {
             weight: 3,
         }],
     });
+    // And its own mutation script.
+    c.loot_mutations
+        .push(empyrean_content::loot_pools::LootMutation {
+            script: "Casters.caster.txt".into(),
+            text: "Caster Mutation #1:\nTier chances: 1, 0, 0, 0, 0, 0, 0, 0\n".into(),
+        });
     // And its own spell selection and cantrips.
     c.loot_spells
         .push(empyrean_content::loot_pools::LootSpells {

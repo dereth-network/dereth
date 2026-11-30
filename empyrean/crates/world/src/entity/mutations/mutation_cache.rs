@@ -41,6 +41,25 @@ pub struct MutationCacheState {
     pub t_sys_mutation_filters: Mutex<HashMap<String, Arc<MutationFilter>>>,
 }
 
+std::thread_local! {
+    /// Not ACE: the lines a world's own script being checked couldn't be read at ([`parse_script`]).
+    static PROBLEMS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// ACE's `log.Error` for a script line it can't read; not ACE, also gathered while a world's own
+/// script is checked ([`parse_script`]).
+macro_rules! bad {
+    ($($t:tt)*) => {{
+        let message = format!($($t)*);
+        log::error!("{message}");
+        PROBLEMS.with(|p| {
+            if let Some(found) = p.borrow_mut().as_mut() {
+                found.push(message);
+            }
+        });
+    }};
+}
+
 /// For lootgen -- custom filenames (`"Casters.caster.txt"`).
 // ACE: MutationCache.GetMutation
 pub fn get_mutation(w: &World, filename: &str) -> Option<Arc<MutationFilter>> {
@@ -54,7 +73,17 @@ pub fn get_mutation(w: &World, filename: &str) -> Option<Arc<MutationFilter>> {
         return Some(Arc::clone(t_sys_mutation_filter));
     }
 
-    let t_sys_mutation_filter = build_mutation(filename).map(Arc::new);
+    // DIVERGE: V588 a world's own script of the name stands in for ACE's.
+    let own = w
+        .content
+        .get_loot_mutations()
+        .into_iter()
+        .find(|m| m.name() == filename.trim().to_lowercase());
+    let t_sys_mutation_filter = match own {
+        Some(m) => build_mutation_from(filename, read_lines(&m.text)),
+        None => build_mutation(filename),
+    }
+    .map(Arc::new);
 
     if let Some(filter) = &t_sys_mutation_filter {
         // ConcurrentDictionary.TryAdd: the first one stored wins
@@ -109,7 +138,33 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
         log::error!("MutationCache.BuildMutation({filename}) - embedded resource not found");
         return None;
     };
+    build_mutation_from(filename, lines)
+}
 
+/// Not ACE: whether ACE has a script of `filename`.
+#[must_use]
+pub fn has_script(filename: &str) -> bool {
+    read_script(filename).is_some()
+}
+
+/// Not ACE: a world's own script `name`, compiled from `text` as ACE compiles its own; every line
+/// it couldn't read, said as ACE says it, when it couldn't read them all.
+///
+/// # Errors
+/// The lines it couldn't read, or that it holds no mutation.
+pub fn parse_script(name: &str, text: &str) -> Result<MutationFilter, Vec<String>> {
+    PROBLEMS.with(|p| *p.borrow_mut() = Some(Vec::new()));
+    let built = build_mutation_from(name, read_lines(text));
+    let problems = PROBLEMS.with(|p| p.borrow_mut().take()).unwrap_or_default();
+    match built {
+        Some(f) if problems.is_empty() && !f.mutations.is_empty() => Ok(f),
+        _ if problems.is_empty() => Err(vec![format!("{name}: no mutation")]),
+        _ => Err(problems),
+    }
+}
+
+/// The body of ACE's `BuildMutation`: `lines` compiled.
+fn build_mutation_from(filename: &str, lines: Vec<String>) -> Option<MutationFilter> {
     let mut prev_mutation_line: Option<String> = None;
     let mut mutation_line: Option<String> = None;
 
@@ -142,7 +197,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
                     .last()
                     .map(|l| l.chance);
                 if last.expect("InvalidOperationException: Sequence contains no elements") != 1.0 {
-                    log::error!(
+                    bad!(
                         "MutationCache.BuildMutation({filename}) - {} total {}, expected 1.0",
                         prev_mutation_line.as_deref().unwrap_or_default(),
                         last.unwrap_or_default()
@@ -162,7 +217,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
                 {
                     Some(tier_chance) => mutation_filter.mutations[m].chances.push(tier_chance),
                     None => {
-                        log::error!(
+                        bad!(
                             "MutationCache.BuildMutation({filename}) - couldn't parse tier chances for {}: {tier_piece}",
                             mutation_line.as_deref().unwrap_or_default()
                         );
@@ -184,7 +239,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
         if contains_ignore_case(&line, "- Chance") {
             if total_chance.cmp_value(Decimal::ONE) != std::cmp::Ordering::Less {
                 if total_chance.cmp_value(Decimal::ONE) == std::cmp::Ordering::Greater {
-                    log::error!(
+                    bad!(
                         "MutationCache.BuildMutation({filename}) - {} total {}, expected 1.0",
                         mutation_line.as_deref().unwrap_or_default(),
                         total_chance.dotnet_string()
@@ -209,7 +264,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
                     new_effect_list.chance = total_chance.to_f32();
                 }
                 None => {
-                    log::error!(
+                    bad!(
                         "MutationCache.BuildMutation({filename}) - couldn't parse {line} for {}",
                         mutation_line.as_deref().unwrap_or_default()
                     );
@@ -237,7 +292,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
         let pieces: Vec<&str> = line.splitn(2, first_operator).collect();
 
         if pieces.len() != 2 {
-            log::error!("MutationCache.BuildMutation({filename}) - couldn't parse {line}");
+            bad!("MutationCache.BuildMutation({filename}) - couldn't parse {line}");
             continue;
         }
 
@@ -262,7 +317,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
             let subpieces: Vec<&str> = piece1.splitn(2, second_operator).collect();
 
             if subpieces.len() != 2 {
-                log::error!("MutationCache.BuildMutation({filename}) - couldn't parse {line}");
+                bad!("MutationCache.BuildMutation({filename}) - couldn't parse {line}");
                 continue;
             }
 
@@ -287,7 +342,7 @@ pub fn build_mutation(filename: &str) -> Option<MutationFilter> {
             .last()
             .map(|l| l.chance);
         if last.expect("InvalidOperationException: Sequence contains no elements") != 1.0 {
-            log::error!(
+            bad!(
                 "MutationCache.BuildMutation({filename}) - {} total {}, expected 1.0",
                 mutation_line.as_deref().unwrap_or_default(),
                 last.unwrap_or_default()
@@ -341,7 +396,7 @@ fn parse_effect_argument(filename: &str, effect: &Effect, operand: &str) -> Effe
                 } else if let Some(skill) = enum_try_parse::<Skill>(operand) {
                     effect_argument.int_val = skill.cs_cast();
                 } else {
-                    log::error!(
+                    bad!(
                         "MutationCache.BuildMutation({filename}) - couldn't parse IntVal {operand}"
                     );
                 }
@@ -352,9 +407,7 @@ fn parse_effect_argument(filename: &str, effect: &Effect, operand: &str) -> Effe
             if let Ok(v) = operand.parse::<i64>() {
                 effect_argument.long_val = v;
             } else {
-                log::error!(
-                    "MutationCache.BuildMutation({filename}) - couldn't parse Int64Val {operand}"
-                );
+                bad!("MutationCache.BuildMutation({filename}) - couldn't parse Int64Val {operand}");
             }
         }
 
@@ -362,7 +415,7 @@ fn parse_effect_argument(filename: &str, effect: &Effect, operand: &str) -> Effe
             if let Ok(v) = operand.parse::<f64>() {
                 effect_argument.double_val = v;
             } else {
-                log::error!(
+                bad!(
                     "MutationCache.BuildMutation({filename}) - couldn't parse DoubleVal {operand}"
                 );
             }
@@ -374,30 +427,30 @@ fn parse_effect_argument(filename: &str, effect: &Effect, operand: &str) -> Effe
             match effect_argument.stat_type {
                 StatType::Int => match enum_try_parse::<PropertyInt>(operand) {
                     Some(prop_int) => effect_argument.stat_idx = prop_int.cs_cast(),
-                    None => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyInt.{operand}"),
+                    None => bad!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyInt.{operand}"),
                 },
 
                 StatType::Int64 => match enum_try_parse::<PropertyInt64>(operand) {
                     Some(prop_int64) => effect_argument.stat_idx = prop_int64.cs_cast(),
-                    None => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyInt64.{operand}"),
+                    None => bad!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyInt64.{operand}"),
                 },
 
                 StatType::Float => match enum_try_parse::<PropertyFloat>(operand) {
                     Some(prop_float) => effect_argument.stat_idx = prop_float.cs_cast(),
-                    None => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyFloat.{operand}"),
+                    None => bad!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyFloat.{operand}"),
                 },
 
                 StatType::Bool => match enum_try_parse::<PropertyBool>(operand) {
                     Some(prop_bool) => effect_argument.stat_idx = prop_bool.cs_cast(),
-                    None => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyBool.{operand}"),
+                    None => bad!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyBool.{operand}"),
                 },
 
                 StatType::DataID => match enum_try_parse::<PropertyDataId>(operand) {
                     Some(prop_did) => effect_argument.stat_idx = prop_did.cs_cast(),
-                    None => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyBool.{operand}"),
+                    None => bad!("MutationCache.BuildMutation({filename}) - couldn't parse PropertyBool.{operand}"),
                 },
 
-                _ => log::error!("MutationCache.BuildMutation({filename}) - unknown PropertyType.{operand}"),
+                _ => bad!("MutationCache.BuildMutation({filename}) - unknown PropertyType.{operand}"),
             }
         }
 
@@ -412,22 +465,20 @@ fn parse_effect_argument(filename: &str, effect: &Effect, operand: &str) -> Effe
                     // attempted when the first succeeded
                     effect_argument.min_val = min.unwrap_or(0.0);
                     effect_argument.max_val = 0.0;
-                    log::error!(
-                        "MutationCache.BuildMutation({filename}) - couldn't parse {operand}"
-                    );
+                    bad!("MutationCache.BuildMutation({filename}) - couldn't parse {operand}");
                 }
             },
             None => {
-                log::error!("MutationCache.BuildMutation({filename}) - couldn't parse {operand}")
+                bad!("MutationCache.BuildMutation({filename}) - couldn't parse {operand}")
             }
         },
 
         EffectArgumentType::Variable => match match_variable(operand).map(str::parse::<i32>) {
             Some(Ok(v)) => effect_argument.int_val = v,
-            _ => log::error!("MutationCache.BuildMutation({filename}) - couldn't parse {operand}"),
+            _ => bad!("MutationCache.BuildMutation({filename}) - couldn't parse {operand}"),
         },
 
-        _ => log::error!(
+        _ => bad!(
             "MutationCache.BuildMutation({filename}) - unknown EffectArgumentType from {operand}"
         ),
     }
