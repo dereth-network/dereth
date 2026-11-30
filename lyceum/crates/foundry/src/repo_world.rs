@@ -295,6 +295,9 @@ pub const START_PREFIX: &str = "Start: ";
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldStart {
     pub area: String,
+    /// The point's own name (`Start: Arwic #2`) and the weenie it names.
+    pub point: String,
+    pub class: i64,
     pub cell: Option<u32>,
     pub at: Option<[f64; 3]>,
     pub turn: Option<[f64; 4]>,
@@ -305,14 +308,17 @@ pub struct WorldStart {
 /// points puts them ([`start_for`]).
 #[must_use]
 pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
-    let mut starts: std::collections::BTreeMap<String, (String, i64)> =
+    let mut starts: std::collections::BTreeMap<String, (String, String, i64)> =
         std::collections::BTreeMap::new();
     type Place = (i64, Option<[f64; 3]>, Option<[f64; 4]>);
     let mut places: std::collections::BTreeMap<i64, Place> = std::collections::BTreeMap::new();
     for pack in repo.layers.iter().flat_map(|l| &l.packs) {
         for text in pack.files.values() {
-            // Only a point of interest or a weenie with a destination is read.
-            if !text.contains("[[poi]]") && !text.contains("Destination") {
+            // Only a point of interest, a weenie with a destination or a removal is read.
+            if !text.contains("[[poi]]")
+                && !text.contains("Destination")
+                && !text.contains("[[remove]]")
+            {
                 continue;
             }
             let Ok(t) = toml::from_str::<toml::Table>(text) else {
@@ -333,7 +339,24 @@ pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
                     continue;
                 };
                 if let Some(area) = dereth_assets::tables::world_start_area(name) {
-                    starts.insert(name.to_lowercase(), (area.to_owned(), class));
+                    starts.insert(
+                        name.to_lowercase(),
+                        (area.to_owned(), name.to_owned(), class),
+                    );
+                }
+            }
+            // A patch's `[[remove]]` of a point (`poi <name>`, the name in lower case).
+            for r in rows("remove") {
+                let named = r.get("item").into_iter().chain(
+                    r.get("items")
+                        .and_then(toml::Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                );
+                for item in named.filter_map(toml::Value::as_str) {
+                    if let Some(name) = item.strip_prefix("poi ") {
+                        starts.remove(name);
+                    }
                 }
             }
             for weenie in rows("weenie") {
@@ -366,10 +389,12 @@ pub fn world_starts(repo: &Repo) -> Vec<WorldStart> {
     }
     starts
         .into_values()
-        .map(|(area, class)| {
+        .map(|(area, point, class)| {
             let place = places.get(&class);
             WorldStart {
                 area,
+                point,
+                class,
                 cell: place.and_then(|(c, _, _)| u32::try_from(*c).ok()),
                 at: place.and_then(|(_, a, _)| *a),
                 turn: place.and_then(|(_, _, t)| *t),

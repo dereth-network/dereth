@@ -114,6 +114,7 @@ pub mod source;
 pub mod sql;
 pub mod sql_ids;
 pub mod stab;
+pub mod start_points;
 pub mod starter_areas;
 pub mod symbol;
 pub mod table_edit;

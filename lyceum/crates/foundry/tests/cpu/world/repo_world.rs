@@ -354,3 +354,156 @@ fn a_character_starts_at_the_start_of_its_areas_name_else_the_repositorys_first(
     );
     assert_eq!(start_for(&[], "Holtburg"), None);
 }
+
+/// The rows a world repository is written in: the server's fixture schema's, with its points of
+/// interest as the server names them.
+fn start_schema() -> lyceum_foundry::repo::RowSchema {
+    let pair =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cpu/world/row_sql_pair");
+    let mut schema: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(pair.join("schema.json")).unwrap()).unwrap();
+    schema["rows"]["poi"] = serde_json::json!({
+        "file": "poi/{name:file}.toml",
+        "item": "poi {name:lower}",
+        "key": ["name"],
+        "fields": { "name": "text", "weenie_class_id": "int" }
+    });
+    lyceum_foundry::repo::RowSchema::of_schema(&serde_json::json!({ "rows": schema["rows"] }))
+        .unwrap()
+        .unwrap()
+}
+
+/// **A spot added to a starting area is a second point the server reads as that area's**: the
+/// Starting Areas tab's new spot of Arwic, written as the patch's rows, is the point
+/// `Start: Arwic #2` with its weenie's destination where the camera stood, facing its way; the
+/// repository then has two spots of Arwic, which the creation table it serves lists as one area
+/// with both (the server's own grouping of its points); and a new name makes a new area.
+#[test]
+fn a_spot_added_to_a_starting_area_is_a_second_point_the_server_reads_as_that_areas() {
+    use lyceum_foundry::repo_world::world_starts;
+    use lyceum_foundry::start_points;
+    let f = Fixture::new("repo-start-spots");
+    let path = repo(&f, None);
+    f.write(
+        "repo/base/emergence/poi/Start__Arwic.toml",
+        "[[poi]]\nname = \"Start: Arwic\"\nweenie_class_id = 2300001\n",
+    );
+    f.write(
+        "repo/base/emergence/weenie/2300001.toml",
+        "[[weenie]]\nclass = 2300001\nclass_name = \"start-arwic\"\ntype = \"Portal\"\n\n[weenie.position]\nDestination = { cell = 0x6498002C, at = [122.5, 76.5, 128.0], rotation = [1.0, 0.0, 0.0, 0.0] }\n",
+    );
+    let schema = start_schema();
+    let pack = f.path().join("repo/patches/2027-01-fixes/packs/fixes");
+    let add = |area: &str, class: u32, cell: u32| {
+        let starts = world_starts(&Repo::open(&path).unwrap());
+        let name = start_points::point_name(&starts, area);
+        let turn = [0.6, 0.0, 0.0, -0.8];
+        let (poi, weenie) = start_points::point_rows(&name, class, cell, [100.0, 50.0, 60.0], turn);
+        let writes = start_points::add(
+            &schema,
+            &mut |rel| std::fs::read_to_string(pack.join(rel)).ok(),
+            &poi,
+            &weenie,
+        )
+        .unwrap();
+        for (rel, text) in writes {
+            let file = pack.join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text.unwrap()).unwrap();
+        }
+        name
+    };
+
+    assert_eq!(add("Arwic", 2_300_002, 0x6499_0021), "Start: Arwic #2");
+    let starts = world_starts(&Repo::open(&path).unwrap());
+    let spots: Vec<(&str, &str, Option<u32>)> = starts
+        .iter()
+        .map(|s| (s.area.as_str(), s.point.as_str(), s.cell))
+        .collect();
+    assert_eq!(
+        spots,
+        [
+            ("Arwic", "Start: Arwic", Some(0x6498_002C)),
+            ("Arwic", "Start: Arwic #2", Some(0x6499_0021)),
+        ]
+    );
+    assert_eq!(starts[1].at, Some([100.0, 50.0, 60.0]));
+    let turn = starts[1].turn.unwrap();
+    assert!(
+        (turn[0] - 0.6).abs() < 1e-6 && (turn[3] + 0.8).abs() < 1e-6,
+        "{turn:?}"
+    );
+    let areas = start_points::areas(&starts);
+    assert_eq!(areas.len(), 1);
+    assert_eq!(areas[0].spots.len(), 2);
+
+    // The creation table the world serves, made as the server makes it of its points.
+    let served = |starts: &[lyceum_foundry::repo_world::WorldStart]| {
+        let points: Vec<(String, dereth_primitives::Position)> = starts
+            .iter()
+            .map(|s| {
+                (
+                    s.point.clone(),
+                    dereth_primitives::Position {
+                        cell: dereth_primitives::CellId(s.cell.unwrap()),
+                        frame: dereth_primitives::Frame::default(),
+                    },
+                )
+            })
+            .collect();
+        let table = dereth_assets::tables::CharGen {
+            help_strings: Vec::new(),
+            id: dereth_primitives::DataId(0x0E00_0002),
+            second_data_id: dereth_primitives::DataId(0x0E00_0002),
+            starter_areas: Vec::new(),
+            hg_table_marker: 0,
+            heritage_order: Vec::new(),
+            heritage_groups: std::collections::BTreeMap::new(),
+        };
+        table
+            .with_world_starts(&points)
+            .unwrap()
+            .starter_areas
+            .into_iter()
+            .map(|a| (a.name, a.locations.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(served(&starts), [("Arwic".to_owned(), 2)]);
+
+    // A new name: a new area, of one spot.
+    assert_eq!(add("Kehan", 2_300_003, 0x7A65_0010), "Start: Kehan");
+    let starts = world_starts(&Repo::open(&path).unwrap());
+    assert_eq!(
+        served(&starts),
+        [("Arwic".to_owned(), 2), ("Kehan".to_owned(), 1)]
+    );
+
+    // The patch's own spot taken away is its rows taken away, its weenie's too; a spot of the
+    // base is taken away by the patch's removal of its point.
+    let files: Vec<(String, String)> = ["poi/Start__Arwic__2.toml", "weenie/2300002.toml"]
+        .iter()
+        .filter_map(|rel| {
+            Some((
+                rel.to_string(),
+                std::fs::read_to_string(pack.join(rel)).ok()?,
+            ))
+        })
+        .collect();
+    assert_eq!(files.len(), 2, "the spot's two files");
+    let second = starts
+        .iter()
+        .find(|s| s.point == "Start: Arwic #2")
+        .unwrap();
+    for (rel, text) in start_points::remove(&schema, &files, second, false).unwrap() {
+        assert_eq!(text, None, "{rel} held the spot alone");
+        std::fs::remove_file(pack.join(rel)).unwrap();
+    }
+    let item = start_points::poi_item(&schema, "Start: Arwic").unwrap();
+    let removal = lyceum_foundry::layer_rows::write_removal(None, &item, true).unwrap();
+    std::fs::write(pack.join("remove.toml"), removal.unwrap()).unwrap();
+    let points: Vec<String> = world_starts(&Repo::open(&path).unwrap())
+        .into_iter()
+        .map(|s| s.point)
+        .collect();
+    assert_eq!(points, ["Start: Kehan"]);
+}

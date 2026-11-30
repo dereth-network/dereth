@@ -5833,6 +5833,9 @@ mod rows_tab;
 #[path = "rules_tab.rs"]
 mod rules_tab;
 
+#[path = "start_points_tab.rs"]
+mod start_points_tab;
+
 #[path = "areas_tab.rs"]
 mod areas_tab;
 

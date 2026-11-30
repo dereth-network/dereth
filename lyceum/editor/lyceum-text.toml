@@ -1684,6 +1684,8 @@ no_floor = "There is no floor under the camera in this cell."
 off_land = "There is no land under the camera."
 under_ground = "The camera is under the ground."
 starts_at = "Starts at Start: {start}"
+last_spot = "The world keeps one starting spot at least."
+no_class = "The world's own weenie numbers are all taken."
 
 [tables]
 head = "The game's tables. Changes go into {pack}."

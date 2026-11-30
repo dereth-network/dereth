@@ -9,6 +9,9 @@
 //! A place is added where the camera is, standing on the floor of the cell it is in or on the
 //! ground; a spot with no floor under it, off the land or under the ground is refused. A new area
 //! is offered to every heritage until it names its own.
+//!
+//! A world repository with `Start:` points, which doesn't serve the table's starter areas, shows
+//! and changes its points instead ([`super::start_points_tab`]).
 
 use dereth_assets::tables::CharGen;
 use dereth_assets::Decode;
@@ -28,6 +31,11 @@ pub struct AreasView {
     pub new_name: String,
     /// A world repository's own starting areas, as last read.
     pub starts: Option<Vec<lyceum_foundry::repo_world::WorldStart>>,
+    /// The repository's `Start:` points with the session's changes in, as read at the history's
+    /// step it names ([`super::start_points_tab`]).
+    pub live: Option<((usize, usize), Vec<lyceum_foundry::repo_world::WorldStart>)>,
+    /// The files of the layer's pack the tab has written, by their paths in the pack.
+    pub written: std::collections::BTreeSet<String>,
 }
 
 /// A change of one area.
@@ -51,6 +59,7 @@ impl EditorApp {
         self.bring_back(Tab::Areas);
         // Read again, as the repository's points may have changed since.
         self.areas.starts = None;
+        self.areas.live = None;
         let world = self.world_rect.unwrap_or(egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
             egui::vec2(1400.0, 900.0),
@@ -208,6 +217,10 @@ impl EditorApp {
 
     /// The Starting Areas tab's body.
     pub(super) fn areas_tab(&mut self, ui: &mut egui::Ui) {
+        // A world that starts its characters at its `Start:` points shows those instead.
+        if self.start_points_shown(ui) {
+            return;
+        }
         let t = self.text.table();
         let Some(cg) = self.chargen_now() else {
             ui.label(t.get("areas.no_table"));
