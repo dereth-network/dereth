@@ -745,8 +745,10 @@ pub struct EditorApp {
     pub settings_button: Option<egui::Rect>,
     /// Whether the settings menu was open at the last pass: its button is lit only then.
     pub settings_open: bool,
-    /// The World data menu's button, as laid out last.
+    /// The World data menu's button, as laid out last: `None` while the menu is hidden.
     pub world_data_button: Option<egui::Rect>,
+    /// Whether the top bar offers the World data menu ([`panels::world_data_switch`]).
+    pub show_world_data: bool,
     /// The names the world's land gives its grounds, read once ([`lyceum_foundry::land::ground_names`]).
     ground_names: std::cell::OnceCell<BTreeMap<u16, String>>,
     /// The history's place and the clock when the world was last saved.
@@ -1256,6 +1258,7 @@ impl EditorApp {
             play_menu_button: None,
             settings_open: false,
             world_data_button: None,
+            show_world_data: panels::world_data_switch(|n| std::env::var_os(n)),
             ground_names: std::cell::OnceCell::new(),
             saved: None,
             log: Vec::new(),

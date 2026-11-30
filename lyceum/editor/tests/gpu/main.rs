@@ -2542,6 +2542,31 @@ fn plays_menu_is_an_arrow_drawn_beside_play_in_the_bars_icon_color() {
 }
 
 #[test]
+fn the_world_data_menu_is_on_the_top_bar_only_while_its_switch_is_on() {
+    let _gpu = gpu_lock();
+    let (_dir, world) = sample("editor-world-data-switch");
+    let mut ed = editor(&world);
+    // Off, as it starts without the environment variable.
+    ed.show_world_data = false;
+    for _ in 0..2 {
+        ed.frame();
+    }
+    assert!(ed.world_data_button.is_none(), "no World data menu");
+    ed.show_world_data = true;
+    for _ in 0..2 {
+        ed.frame();
+    }
+    let menu = ed.world_data_button.expect("the World data menu");
+    let settings = ed.settings_button.expect("Settings");
+    assert!(menu.min.x > settings.max.x, "{menu:?} after {settings:?}");
+    ed.show_world_data = false;
+    for _ in 0..2 {
+        ed.frame();
+    }
+    assert!(ed.world_data_button.is_none(), "hidden again");
+}
+
+#[test]
 fn the_editors_head_words_end_before_its_buttons_at_any_width_and_scale() {
     let _gpu = gpu_lock();
     let (dir, world) = sample("editor-editor-head");

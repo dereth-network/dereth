@@ -418,7 +418,8 @@ impl EditorApp {
                     }
                     self.settings_menu(ui, out);
                     ui.separator();
-                    if SHOW_WORLD_DATA {
+                    self.world_data_button = None;
+                    if self.show_world_data {
                         self.world_data_menu(ui, out);
                         ui.separator();
                     }
@@ -465,7 +466,7 @@ impl EditorApp {
     }
 
     /// The world's data, each in its tab: a world repository's rows and rules, and any world's
-    /// starting areas and tables. Hidden while [`SHOW_WORLD_DATA`] is off.
+    /// starting areas and tables. Hidden unless [`world_data_switch`] is on.
     fn world_data_menu(&mut self, ui: &mut egui::Ui, out: &mut Vec<UiAction>) {
         use egui::containers::menu::MenuButton;
         let t = self.text.table();
@@ -2869,11 +2870,17 @@ enum Icon {
     Menu,
 }
 
-/// The size of a button of the bar of tools.
-/// Whether the top bar offers the World data menu (rows, rules, starting areas, tables): off
-/// until those editors are ready to ship.
-const SHOW_WORLD_DATA: bool = false;
+/// The environment variable that shows the World data menu while its editors are not ready to
+/// ship: set to anything but empty or `0`.
+pub const WORLD_DATA_SWITCH: &str = "LYCEUM_WORLD_DATA";
 
+/// Whether the top bar offers the World data menu (rows, rules, starting areas, tables), reading
+/// the environment through `env`: only when [`WORLD_DATA_SWITCH`] is set.
+pub fn world_data_switch(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    env(WORLD_DATA_SWITCH).is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The size of a button of the bar of tools.
 const BUTTON: egui::Vec2 = egui::vec2(30.0, 28.0);
 
 /// The width of a menu's arrow beside the button it belongs to.
@@ -3253,6 +3260,22 @@ mod tests {
         let mut next = Pass::default();
         assert!(input.take(&mut next).is_none());
         assert!(next.keys.is_empty());
+    }
+
+    /// The World data menu is hidden unless its switch is set to something other than `0`.
+    #[test]
+    fn the_world_data_menu_is_offered_only_while_its_switch_is_set() {
+        let with = |value: Option<&str>| {
+            world_data_switch(|n| {
+                assert_eq!(n, WORLD_DATA_SWITCH);
+                value.map(Into::into)
+            })
+        };
+        assert!(!with(None), "unset");
+        assert!(!with(Some("")), "empty");
+        assert!(!with(Some("0")), "0");
+        assert!(with(Some("1")));
+        assert!(with(Some("yes")));
     }
 
     #[test]
