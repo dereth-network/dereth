@@ -1,9 +1,10 @@
 //! `yalain world`: the world database's commands, and the compile `--world-db` runs at start.
 //!
 //! ```text
-//! yalain world check <folder>
+//! yalain world check <folder> [--dats <install>]
 //!   reads a database and checks it without an install: the schema, keys, references, the
-//!   merge of its packs and every row's provenance
+//!   merge of its packs and every row's provenance; with an install, also the rows that name its
+//!   data, and that every step's quest has a definition
 //!
 //! yalain world release <folder> --tag vX.Y.Z [--since vA.B.C] [--out <folder>] [--package-only]
 //!   checks it and writes its release archive, yalain-world-<tag>.zip, the archive's SHA-256
@@ -296,7 +297,7 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
         [dir, flag, dats] if flag == "--dats" => (dir, Some(PathBuf::from(dats))),
         _ => {
             return Err(
-                "world check takes the database's folder [--dats <install>] (with an install, the rows that name its data are held to it too)"
+                "world check takes the database's folder [--dats <install>] (with an install, the rows that name its data are held to it too, and every step's quest to a definition)"
                     .into(),
             )
         }
@@ -308,6 +309,8 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
             let db = rows::read(&files).map_err(|p| report(&p))?;
             let portal = data::Portal::open(&dats, None)?;
             problems.extend(install_problems(&portal, &db)?);
+            let merged = merge::merge(&db).map_err(|p| report(&p))?;
+            problems.extend(check::unrun_steps(&merged, &dat_install(&portal)?));
         }
     }
     if !problems.is_empty() {
@@ -1103,6 +1106,27 @@ fn compile_merged(
     merged: &merge::Merged,
     db_dir: &Path,
 ) -> Result<Tables, String> {
+    let install = dat_install(p)?;
+    let mut tables = compile(merged, &install).map_err(|p| {
+        format!(
+            "{}\n{} problems compiling {}",
+            report(&p),
+            p.len(),
+            db_dir.display()
+        )
+    })?;
+    if let Some(w) = clearing_warning(merged, p.has_overlay()) {
+        tables.warnings.push(Problem::new("world.toml", 0, w));
+    }
+    Ok(tables)
+}
+
+/// The install a compile reads: its records, its script library, its quests' saved states and,
+/// where it has them, its English texts.
+///
+/// # Errors
+/// The install's library does not read.
+fn dat_install(p: &data::Portal) -> Result<DatInstall<'_>, String> {
     let mut install = DatInstall::new(
         Box::new(|id| p.dat.read(id).ok()),
         p.ctx.clone(),
@@ -1123,18 +1147,7 @@ fn compile_merged(
     if let Some(local) = p.english() {
         install = install.with_text(Box::new(move |id| local.read(id).ok()));
     }
-    let mut tables = compile(merged, &install).map_err(|p| {
-        format!(
-            "{}\n{} problems compiling {}",
-            report(&p),
-            p.len(),
-            db_dir.display()
-        )
-    })?;
-    if let Some(w) = clearing_warning(merged, p.has_overlay()) {
-        tables.warnings.push(Problem::new("world.toml", 0, w));
-    }
-    Ok(tables)
+    Ok(install)
 }
 
 fn compile_cmd(args: &[String]) -> Result<(), String> {

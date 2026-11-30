@@ -1,7 +1,8 @@
 //! The public check of a database, needing no install: the schema (read by [`crate::rows`]), keys,
 //! references between rows, the merge, the shape of every row's provenance, and that a line's
 //! token name is the one its string id is keyed by. What it cannot see without the install (that
-//! a template exists, that an identifier is the install's) the compile checks.
+//! a template exists, that an identifier is the install's) the compile checks; with the install's
+//! quest definitions at hand, [`unrun_steps`] finds the steps whose quest has no definition.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,6 +106,60 @@ pub fn check_read(db: &Database) -> (Vec<Problem>, Option<Merged>) {
     };
     problems.sort();
     (problems, merged)
+}
+
+/// Every step of a merged database whose quest has no definition in the world, so it never runs:
+/// the quest has no `[[quest]]` row and is no subquest of a quest with one. A step for a quest not
+/// under way needs the quest's definition to give it, and a step for a phase waits on a quest no
+/// player is ever given. A subquest the install holds no definition of is given with its phase,
+/// but its steps never move it. The subquests are read from the install's definitions of the
+/// quests the rows name, as a compile reads them.
+#[must_use]
+pub fn unrun_steps(m: &Merged, install: &dyn crate::compile::Install) -> Vec<Problem> {
+    let rows: BTreeSet<u32> = m
+        .rows
+        .iter()
+        .filter_map(|l| match &l.row {
+            Row::Quest(q) => Some(q.id),
+            _ => None,
+        })
+        .collect();
+    // Each subquest of a quest with a row, and whether the install defines it.
+    let mut subquests: BTreeMap<u32, bool> = BTreeMap::new();
+    for l in &m.rows {
+        let Row::Quest(q) = &l.row else { continue };
+        let Some(def) = install.quest_definition(q.state, q.id) else {
+            continue;
+        };
+        for sub in def.subquests.iter().flat_map(|p| &p.quests) {
+            subquests
+                .entry(*sub)
+                .or_insert_with(|| install.quest_definition(None, *sub).is_some());
+        }
+    }
+    let mut out = Vec::new();
+    for l in &m.rows {
+        let Row::Step(s) = &l.row else { continue };
+        if rows.contains(&s.quest) {
+            continue;
+        }
+        let why = match subquests.get(&s.quest) {
+            Some(true) => continue,
+            Some(false) => {
+                "is a subquest the install holds no definition of, so the step never moves it"
+            }
+            None => "has no [[quest]] row and is no subquest of one, so the step never runs",
+        };
+        out.push(Problem::new(
+            &l.file,
+            l.line,
+            format!(
+                "[[step]] {} of pack {}: quest {:08X} {why}",
+                s.key, l.pack, s.quest
+            ),
+        ));
+    }
+    out
 }
 
 /// A world that gives any sort's treasure numbers gives every sort's: a sort it left out would

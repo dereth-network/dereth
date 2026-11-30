@@ -13,7 +13,7 @@ use dereth_primitives::num::math;
 use yalain_content::quests::{Need, Trigger, Update};
 use yalain_content::talk::{How, Role, TalkUpdate, When};
 use yalain_content::{FactIds, Kind, Words};
-use yalain_world_db::check::{check, check_read};
+use yalain_world_db::check::{check, check_read, unrun_steps};
 use yalain_world_db::compile::{compile, FailsOn, Install, InstallSale, QuestDefinition};
 use yalain_world_db::merge::merge;
 use yalain_world_db::release::{self, Host};
@@ -118,6 +118,8 @@ struct Fake {
     fails: FailsOn,
     /// The templates' qualities records, by record.
     qualities: HashMap<u32, Qualities>,
+    /// The rescue's phases done by subquests.
+    subquests: Vec<yalain_content::quests::Subquests>,
 }
 
 impl Fake {
@@ -209,6 +211,7 @@ impl Fake {
             setup_pay: yalain_content::quests::CompletionPay::default(),
             fails: FailsOn::default(),
             qualities: HashMap::new(),
+            subquests: Vec::new(),
         }
     }
 }
@@ -277,7 +280,11 @@ impl Install for Fake {
             play_fx: true,
             journals: vec![(0x2E5C_1E52, 0x2500_17EE), (0x2E5F_1E52, 0x2500_17EE)],
             effects: Vec::new(),
-            subquests: Vec::new(),
+            subquests: if id == 0x4000_0088 {
+                self.subquests.clone()
+            } else {
+                Vec::new()
+            },
             once: false,
             fellows: self.fellows,
             ranges: Vec::new(),
@@ -9589,6 +9596,72 @@ prov = {{ from = \"authored\" }}
             "{of}: {problems:?}"
         );
     }
+}
+
+/// The test world with one more quest's step, needing the quest at `needs`.
+fn with_step_of(mut files: Files, quest: u32, needs: u32) -> Files {
+    files.insert(
+        format!("town/server/quests/{quest:08X}.toml"),
+        format!(
+            "[[step]]\nkey = \"extra\"\nquest = {quest:#010X}\nneeds = {needs}\n\
+             trigger = {{ use = 0x470033D0 }}\nupdate = \"complete\"\nprov = {{ from = \"authored\" }}\n"
+        ),
+    );
+    files
+}
+
+/// The problems of the steps of a database's merged rows that never run, against an install.
+fn unrun(files: &Files, install: &Fake) -> Vec<String> {
+    assert_eq!(check(files), Vec::new());
+    unrun_steps(&merge(&read(files).unwrap()).unwrap(), install)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// A step whose quest has no `[[quest]]` row, at any phase it needs, is a problem naming its file,
+/// its pack, its key and the quest; with the quest's row, it is none.
+#[test]
+fn a_step_whose_quest_has_no_row_never_runs() {
+    assert_eq!(unrun(&fixture(), &Fake::new()), Vec::<String>::new());
+    for needs in [0, 1, 3] {
+        let files = with_step_of(fixture(), 0x4000_0089, needs);
+        assert_eq!(
+            unrun(&files, &Fake::new()),
+            ["town/server/quests/40000089.toml:1: [[step]] extra of pack town: quest 40000089 has no [[quest]] row and is no subquest of one, so the step never runs"],
+            "needs {needs}"
+        );
+        let mut with_row = files.clone();
+        with_row
+            .get_mut("town/server/quests/40000089.toml")
+            .unwrap()
+            .push_str("\n[[quest]]\nid = 0x40000089\nprov = { from = \"authored\" }\n");
+        assert_eq!(
+            unrun(&with_row, &Fake::new()),
+            Vec::<String>::new(),
+            "needs {needs}"
+        );
+    }
+}
+
+/// A step of a subquest of a quest with a row runs with no row of its own, its definition the
+/// install's; one of a subquest the install holds no definition of never moves it.
+#[test]
+fn a_subquests_step_runs_by_the_install_definition() {
+    let mut install = Fake::new();
+    install.subquests = vec![yalain_content::quests::Subquests {
+        phase: 2,
+        quests: vec![0x4000_0089, 0x4000_0090],
+        any: false,
+    }];
+    let files = with_step_of(fixture(), 0x4000_0089, 1);
+    assert_eq!(unrun(&files, &install), Vec::<String>::new());
+    assert_eq!(unrun(&files, &Fake::new()).len(), 1);
+    let files = with_step_of(fixture(), 0x4000_0090, 1);
+    assert_eq!(
+        unrun(&files, &install),
+        ["town/server/quests/40000090.toml:1: [[step]] extra of pack town: quest 40000090 is a subquest the install holds no definition of, so the step never moves it"]
+    );
 }
 
 /// The test world with one more static object, `lever@77B7`, a sign beside the gate.
