@@ -50,8 +50,9 @@ It writes the overlay folder `ac2-world/overlay`:
 |---|---|
 | `overlay_cell.dat`, `overlay_portal.dat` | The world's records over the two game files. The portal overlay also holds AC2's towns and landmarks, which the map shows, and for a world of format 2 what land it is (below). |
 | `world.toml` | The world's own rules: its dungeons are told apart by cell, and it places its own things. |
-| `creatures.tsv` | AC2's creatures, each family the creature tables name and every look of it, made into the portal overlay at ids of their own (`0xB000` and on, a block of `0x100` a family): the setup, motion table, combat table and texture swaps a world's weenie names for each look. |
+| `creatures.tsv` | AC2's creatures, each family the creature tables name and every look of it, made into the portal overlay at ids of their own (`0xB000` and on, a block of `0x100` a family): the setup, motion table, combat table, sound table and texture swaps a world's weenie names for each look. |
 | `environments.tsv` | Each AC2 cell mesh a building's rooms or a dungeon is drawn with, the environment made of it, and the surfaces its cells name. |
+| `looks.tsv` | Each dungeon mesh's surfaces in every look AC2's dungeons dress their kits in, by appearance key (`mesh appearance surfaces`, in the slots of its dungeon environment, the clear one last): a world builder dresses a new room in an olthoi hive's or a haunted hall's look with no AC2 files. A key with no line for a mesh draws it in its own surfaces. |
 
 Beside the folder go `generations.tsv` (the ledger, below), a `README.txt` saying how the world was
 made, `stats.txt` and a set of reports in tab-separated text: how the ground was rounded, which
@@ -65,7 +66,13 @@ The repository's `converter_args` choose these options:
   AC2's scenes on AC2's 10 m vertices, grown by the client and the server alike. `--scenery
   scenes` grows AC1 scenes made of samples of AC2's cover instead.
 - `--scenery-omit FILE` lists the AC2 objects the land does not grow (New Dereth's lists the grass
-  and the small plants that spread over the ground); with one, every other frill grows.
+  and the small plants that spread over the ground); with one, every other frill grows. A line
+  naming one placement instead, `XXYY/N` (AC2 block `XXYY`'s `N`th placed entity), leaves out
+  that one of AC2's statics alone: a stray standing apart from everything it belongs with.
+- `--objects FILE` lists AC2 objects (a template, or a drawable entity) to make into setups the
+  world's rows wear, in a block of ids of their own so a weenie names the same setup whenever the
+  land is built again; `objects.tsv` beside the overlay says which setup each became (New
+  Dereth's lists its market shop doors).
 - `--frills on` grows all of AC2's small plants with the cover, and `--frills off` none of them. By
   default the cover is AC2's trees, bushes and rocks, and those of its small plants that stand on
   one stem or a narrow foot: its grass, leaf litter, roots and the plants that spread over the

@@ -17,11 +17,19 @@ use crate::ac2_world::art::Records;
 /// The table written into the overlay folder.
 pub const TABLE: &str = "creatures.tsv";
 
-/// The first family's first low id. The land numbers its other records from `0xC000` up.
-const FIRST: u16 = 0xB000;
+/// The first family's first low id: the creatures' band ([`dereth_dat::bands::creatures`]). The
+/// land numbers its other records from the land's band up.
+#[allow(clippy::cast_possible_truncation)]
+// LINT-OK: the band's start is a low sixteen-bit id.
+const FIRST: u16 = dereth_dat::bands::CREATURES as u16;
 
 /// Low ids a family may take of each kind.
 const BLOCK: u16 = 0x100;
+
+/// The low id past the last family's block.
+#[allow(clippy::cast_possible_truncation)]
+// LINT-OK: twelve families.
+pub(crate) const FAMILIES_END: u32 = FIRST as u32 + FAMILIES.len() as u32 * BLOCK as u32;
 
 /// Each family's table, in the order its blocks of ids follow.
 const FAMILIES: [(&str, &str); 12] = [
@@ -235,11 +243,12 @@ pub fn make(ac2: &Ac2, out: &mut Records) -> Result<Vec<Family>, String> {
 
 /// `creatures.tsv`: a line per look, the family's own first, with the ids its weenie names, the
 /// texture swaps it lays on the body's parts (`part:old>new`, space separated; none for a
-/// family's own look), and its family's creature type and icon.
+/// family's own look), its family's creature type and icon, and its family's sound table (none
+/// when the family makes no sound).
 #[must_use]
 pub fn table(families: &[Family]) -> String {
     let mut s = String::from(
-        "look\tfamily\tlabel\tsetup\tmotion_table\tcombat_table\ttranslucency\ttexture_swaps\tcreature_type\ticon\n",
+        "look\tfamily\tlabel\tsetup\tmotion_table\tcombat_table\ttranslucency\ttexture_swaps\tcreature_type\ticon\tsound_table\n",
     );
     for f in families {
         let m = &f.made;
@@ -250,7 +259,7 @@ pub fn table(families: &[Family]) -> String {
                 .collect();
             let _ = writeln!(
                 s,
-                "{look}\t{}\t{}\t{:08X}\t{:08X}\t{:08X}\t{}\t{}\t{}\t{}",
+                "{look}\t{}\t{}\t{:08X}\t{:08X}\t{:08X}\t{}\t{}\t{}\t{}\t{}",
                 f.table.name,
                 f.table.label,
                 m.setup.raw(),
@@ -259,7 +268,10 @@ pub fn table(families: &[Family]) -> String {
                 translucency.map_or(String::new(), |t| format!("{t:.2}")),
                 swaps.join(" "),
                 f.creature_type,
-                f.table.icon.map_or(String::new(), |i| format!("{i:08X}"))
+                f.table.icon.map_or(String::new(), |i| format!("{i:08X}")),
+                m.sounds
+                    .table
+                    .map_or(String::new(), |t| format!("{:08X}", t.raw()))
             );
         };
         line(&f.table.name, None, &[]);

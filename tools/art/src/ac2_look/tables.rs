@@ -113,8 +113,6 @@ pub struct RedDesert {
 #[serde(deny_unknown_fields)]
 pub struct TerrainTable {
     pub version: u32,
-    /// The largest picture taken, texels a side.
-    pub picture_limit: u32,
     /// How strongly a ground's relief bends its normal.
     pub relief_strength: f32,
     /// Whether each ground carries its own detail picture, the fine grain AC2's ground names
@@ -471,8 +469,8 @@ impl Tables {
                 ));
             }
         }
-        if self.terrain.picture_limit == 0 || self.trees.clear_size == 0 {
-            return Err("a picture limit of 0".into());
+        if self.trees.clear_size == 0 {
+            return Err("a clear size of 0".into());
         }
         let mut setups = BTreeSet::new();
         for (m, rock) in self

@@ -184,6 +184,18 @@ usage: {USAGE}"
                     if let Some((carried, lift)) = m.death {
                         println!("death: {carried:.2} m of travel taken out, raised {lift:.2} m");
                     }
+                    match m.sounds.table {
+                        Some(t) => println!("sound table {:08X}", t.raw()),
+                        None => println!("no sounds"),
+                    }
+                    for (kind, (effect, waves)) in &m.sounds.types {
+                        let waves: Vec<String> =
+                            waves.iter().map(|w| format!("{:08X}", w.raw())).collect();
+                        println!(
+                            "sound type {kind:#04X} from effect {effect:08X}: {}",
+                            waves.join(" ")
+                        );
+                    }
                     for l in &m.looks {
                         let swaps: Vec<String> = l
                             .textures

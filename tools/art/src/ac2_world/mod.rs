@@ -34,9 +34,15 @@
 //!   to read as Dereth reads them;
 //! - `environments.tsv`: each AC2 cell mesh a building's rooms or a dungeon is drawn with, and the
 //!   environment written for it, with the surfaces its cells name;
+//! - `looks.tsv`: the dungeons' meshes' surfaces in every look AC2's dungeons dress their kits in
+//!   (an olthoi hive's, a haunted hall's), so a world builder dresses a new room in any of them
+//!   with no AC2 files;
 //! - `creatures.tsv`: AC2's creatures, every family a creature table names, made into the portal
 //!   overlay in ids of their own, each family a creature type of its own, and the ids and creature
 //!   type each look's weenie names ([`creatures`]);
+//! - with `--objects FILE` (a world repository's `land/objects.tsv`), `objects.tsv`: each AC2
+//!   object the list names (a shop's door, say) made into the portal overlay as a setup in ids of
+//!   its own, and the setup a weenie names to wear it ([`objects`]);
 //! - `ground-names.tsv`: each of the land's grounds (a terrain type and its variant) by its AC2
 //!   name in words, for a world builder's terrain brush ([`art::GROUND_NAMES`]);
 //! - `world.toml`: the world's own rules for Empyrean (`dungeons_by_cells`, since AC2's dungeons
@@ -85,7 +91,7 @@
 //! along its foot before and after) and `sky.tsv` (each AC2 sky object of each day, and what it
 //! became). The same inputs give the same bytes, the reports too. With `--reports off` (the
 //! launcher's builds) only `stats.txt` is written beside the overlay folder, and the overlay
-//! folder holds no `creatures.tsv`: the land is the same either way.
+//! folder holds no `creatures.tsv` or `objects.tsv`: the land is the same either way.
 //!
 //! Everything it writes is made from the player's own installs and stays with them.
 
@@ -115,6 +121,7 @@ mod kinds;
 mod layer;
 mod ledges;
 mod names;
+mod objects;
 mod passage;
 mod pinned;
 mod placeholder;
@@ -159,7 +166,7 @@ pub const LAND_FORMAT: u32 = 1;
 /// installs and recipe, look included, so a land's number ([`dereth_pack::land::land_number`])
 /// names its content exactly on every machine. The pinned conversion of the retail-data tier
 /// fails on a changed output whose revision did not rise.
-pub const LAND_REVISION: u32 = 2;
+pub const LAND_REVISION: u32 = 4;
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -303,9 +310,13 @@ pub struct Args {
     /// default: [`layer`]), or by AC1 scenes made of samples of it (`--scenery scenes`).
     pub scenery_layer: bool,
     /// The AC2 objects the land does not grow (`--scenery-omit`, a list read from the world
-    /// repository: [`layer::read_omit`]). With one, `--frills` grows every frill it does not name
-    /// unless asked otherwise.
+    /// repository: [`layer::read_omit`]), and the single placed statics it leaves out, each an
+    /// AC2 block and an entity's index there ([`layer::read_omit_placed`]). With one, `--frills`
+    /// grows every frill it does not name unless asked otherwise.
     pub scenery_omit: Option<PathBuf>,
+    /// The AC2 objects made as looks a world's rows wear (`--objects`, a list read from the world
+    /// repository: [`objects`]).
+    pub objects: Option<PathBuf>,
     /// The sky: AC2's (`--sky ac2`, the default), every day or the `--sky-day`th alone, with its
     /// tints ([`sky`]); or AC1's own (`--sky ac1`).
     pub sky: bool,
@@ -323,7 +334,7 @@ pub struct Args {
     /// recipe ledger does not hold yet, added to it.
     pub new_land: bool,
     /// Whether the build writes its reports (`--reports on|off`, on unless told): off, it writes
-    /// beside the overlay folder only `stats.txt`, and no `creatures.tsv` in it.
+    /// beside the overlay folder only `stats.txt`, and no `creatures.tsv` or `objects.tsv` in it.
     pub reports: bool,
     /// The land a world of source format 2 asks for, by format and recipe; `None` for a world that
     /// pins its land's exact content ([`Self::pin`]).
@@ -379,16 +390,17 @@ pub const WORLD_USAGE: &str =
 const NOT_IN_CONVERTER_ARGS: [&str; 4] = ["--ac1", "--ac2", "--out", "--ledger"];
 
 /// The options whose value is a file, read from the world repository's folder.
-const FILE_OPTIONS: [&str; 5] = [
+const FILE_OPTIONS: [&str; 6] = [
     "--vaults",
     "--placements",
     "--start",
     "--vista",
     "--scenery-omit",
+    "--objects",
 ];
 
 /// The options a world repository's `converter_args` may give.
-pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills upright|on|off] [--scenery layer|scenes] [--scenery-omit FILE] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
+pub const CONVERTER_ARGS: &str = "[--table fitted|ac2] [--levels 1|2|3] [--names on|off] [--frills upright|on|off] [--scenery layer|scenes] [--scenery-omit FILE] [--objects FILE] [--sky ac2|ac1] [--sky-day 1-7] [--vaults FILE --placements FILE] [--start FILE] [--vista FILE] [--any-install]";
 
 impl Args {
     /// The arguments after `newdereth-world`: the world repository's `world.toml` (`--world`),
@@ -540,6 +552,7 @@ impl Args {
         let mut frills = None;
         let mut scenery_layer = true;
         let mut scenery_omit = None;
+        let mut objects = None;
         let (mut sky, mut sky_day) = (true, None);
         let mut ledger = None;
         let mut any_install = false;
@@ -564,6 +577,7 @@ impl Args {
                 "--frills" if v == "upright" => frills = Some(grown::Frills::Upright),
                 "--scenery" if v == "layer" || v == "scenes" => scenery_layer = v == "layer",
                 "--scenery-omit" => scenery_omit = Some(PathBuf::from(v)),
+                "--objects" => objects = Some(PathBuf::from(v)),
                 "--sky" if v == "ac2" || v == "ac1" => sky = v == "ac2",
                 "--sky-day" => {
                     sky_day = Some(
@@ -608,6 +622,7 @@ impl Args {
             }),
             scenery_layer,
             scenery_omit,
+            objects,
             sky,
             sky_day,
             ledger,
@@ -1131,10 +1146,17 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let rooms_found = rooms::find(&ac2_world);
     let shells_asked = rooms_found.shells();
     lap("rooms-found");
+    // The single placements the world's omit list leaves out.
+    let omit_text = match &args.scenery_omit {
+        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+        None => String::new(),
+    };
+    let omit_placed = layer::read_omit_placed(&omit_text)?;
     let (mut statics, standing) = statics::place_statics(
         &args.ac2,
         &ac2_art,
         &on_dropped,
+        &omit_placed,
         &under_of(&g, &w),
         &shells_asked,
         &mut pictures,
@@ -1174,6 +1196,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let mut ac2_buildings: std::collections::BTreeMap<(usize, usize), Vec<rooms::Building>> =
         std::collections::BTreeMap::new();
     let mut room_environments = BTreeMap::new();
+    // The objects AC2 places in its cells, made once for the buildings' rooms and the dungeons.
+    let mut cell_objects = statics::CellObjects::sharing(std::mem::take(&mut statics.shared));
     for b in rooms::make(
         &rooms_found,
         &statics.shells,
@@ -1185,6 +1209,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &mut rooms_passed,
         &mut statics.by_block,
         &mut room_environments,
+        &mut cell_objects,
+        args.levels,
     )? {
         ac2_buildings.entry(b.block).or_default().push(b);
     }
@@ -1251,7 +1277,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         std::collections::BTreeMap::new();
     let (mut dungeon_cells, mut dungeon_closed, mut dungeon_lights, mut dungeon_lights_left) =
         (0usize, 0usize, 0usize, 0usize);
-    let mut shared = vaults::Shared::default();
+    let mut shared = vaults::Shared::with_objects(cell_objects);
     shared.make_environments(
         &dungeons,
         &ac2_world,
@@ -1270,6 +1296,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
             &mut ids,
             &mut art_records,
             &mut shared,
+            args.levels,
         )?;
         dungeon_cells += m.cells.len();
         dungeon_closed += m.closed;
@@ -1287,11 +1314,61 @@ pub fn build(args: &Args) -> Result<u32, String> {
         vault_cells.entry(m.block).or_default().push(m);
     }
     let environments_tsv = environments_table(&room_environments, shared.environments());
+    // Each dungeon piece in every look AC2's dungeons dress their kits in, so a world builder
+    // needs no AC2 files to dress a new room in one.
+    let own_looks: Vec<(u32, Vec<DataId>)> = shared
+        .environments()
+        .map(|(m, r)| (m, r.1.clone()))
+        .collect();
+    let before: std::collections::BTreeSet<DataId> = art_records.0.keys().copied().collect();
+    let look_rows = shared.every_look(
+        &own_looks,
+        &ac2_world,
+        &ac2_art,
+        &mut pictures,
+        &mut ids,
+        &mut art_records,
+    )?;
+    let looks_tsv = looks_table(&look_rows);
+    // What the looks no cell is drawn in added: their surfaces and pictures.
+    let added = |kind: u32| {
+        art_records
+            .0
+            .iter()
+            .filter(|(id, _)| id.raw() >> 24 == kind && !before.contains(id))
+            .fold((0usize, 0usize), |(n, b), (_, bytes)| {
+                (n + 1, b + bytes.len())
+            })
+    };
+    let (surfaces_added, _) = added(0x08);
+    let (pictures_added, picture_bytes) = added(0x06);
+    let looks_line = format!(
+        "{LOOKS}: {} lines, {} of the dungeons' {} meshes in up to {} more looks each; {surfaces_added} surfaces and {pictures_added} pictures ({picture_bytes} bytes) made for the looks no cell is drawn in",
+        look_rows.len(),
+        look_rows
+            .iter()
+            .map(|(m, _, _)| *m)
+            .collect::<std::collections::BTreeSet<u32>>()
+            .len(),
+        own_looks.len(),
+        vaults::DUNGEON_LOOKS.len(),
+    );
+    eprintln!("{looks_line}");
     let dungeons_line = format!(
         "AC2's dungeons: {} written under AC1 blocks ({} where the list puts them), {dungeon_cells} cells, {dungeon_closed} portals left closed, {dungeon_lights} lights placed, {dungeon_lights_left} left out (dungeons-ac2.tsv, dungeon-cells.tsv)",
         dungeons.len(),
         dungeons.iter().filter(|(v, _)| listed.contains(v)).count(),
     );
+    let objects_line = format!(
+        "AC2's objects in its rooms and dungeons' cells: {} placed ({} drawing nothing but an effect's particles, {} drawn ones playing one too, {} with their effects' lights left out), {} left out {:?}",
+        shared.objects.placed,
+        shared.objects.effects,
+        shared.objects.playing,
+        shared.objects.lights_left,
+        shared.objects.left.values().sum::<usize>(),
+        shared.objects.left,
+    );
+    eprintln!("{objects_line}");
     for x in 0..255usize {
         for y in 0..255usize {
             #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
@@ -1510,6 +1587,12 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &check,
     )?;
     eprintln!("{}", climb.line);
+    // A static's collision past its own block, copied into each block it reaches.
+    let (copies, crossing) = statics::cross_block_copies(&mut statics, &mut ids, &mut art_records)?;
+    let crossing_line = format!(
+        "statics whose collision reaches another block: {crossing}, {copies} collision-only copies placed there"
+    );
+    eprintln!("{crossing_line}");
     let mut busiest: Vec<(usize, (usize, usize))> = statics
         .by_block
         .iter()
@@ -1542,12 +1625,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         census.vertices.len()
     );
     let wside = grid.side();
-    let omit = match &args.scenery_omit {
-        Some(p) => layer::read_omit(
-            &std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
-        )?,
-        None => std::collections::BTreeSet::new(),
-    };
+    let omit = layer::read_omit(&omit_text)?;
     let (
         scene_info,
         scene_lists,
@@ -2168,6 +2246,29 @@ pub fn build(args: &Args) -> Result<u32, String> {
     // AC2's creatures, each family in ids of its own, for a world's weenies to name.
     eprintln!("making AC2's creatures");
     let mut creatures_made = creatures::make(&ac2_art, &mut art_records)?;
+    // AC2's objects a world's rows wear, each a setup in ids of its own.
+    let objects_made = match &args.objects {
+        Some(p) => {
+            let list = objects::read_list(
+                &std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+            )?;
+            let made = objects::make(
+                &ac2_world,
+                &ac2_art,
+                &list,
+                &mut pictures,
+                &mut art_records,
+                args.levels,
+            )?;
+            eprintln!(
+                "AC2's objects worn by the world's rows: {} of {} made",
+                made.made(),
+                list.len()
+            );
+            Some(made)
+        }
+        None => None,
+    };
     // Every new record's id is free: the converted world names none of AC1's scenery records.
     check_free(&portal, art_records.0.keys().copied())?;
     // Each family's icon a picture: its own drawn one, or one AC1's files hold.
@@ -2527,15 +2628,23 @@ pub fn build(args: &Args) -> Result<u32, String> {
         format!("{}: none (--names off)", dungeon_names::FILE)
     };
 
-    // The environment each AC2 cell mesh was made as.
+    // The environment each AC2 cell mesh was made as, and the dungeons' pieces in every look.
     let environments_path = args.out.join(ENVIRONMENTS);
     std::fs::write(&environments_path, &environments_tsv)
         .map_err(|e| format!("{}: {e}", environments_path.display()))?;
+    let looks_path = args.out.join(LOOKS);
+    std::fs::write(&looks_path, &looks_tsv)
+        .map_err(|e| format!("{}: {e}", looks_path.display()))?;
     // The ids each creature look's weenie names, for a world's author.
     if args.reports {
         let creature_table = args.out.join(creatures::TABLE);
         std::fs::write(&creature_table, creatures::table(&creatures_made))
             .map_err(|e| format!("{}: {e}", creature_table.display()))?;
+        if let Some(made) = &objects_made {
+            let objects_table = args.out.join(objects::TABLE);
+            std::fs::write(&objects_table, made.table())
+                .map_err(|e| format!("{}: {e}", objects_table.display()))?;
+        }
     }
     // The land's grounds by name, for a world builder's terrain brush.
     let ground_names = args.out.join(art::GROUND_NAMES);
@@ -2992,6 +3101,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     );
     let _ = writeln!(stats, "{rooms_line}");
     let _ = writeln!(stats, "{dungeons_line}");
+    let _ = writeln!(stats, "{objects_line}");
+    let _ = writeln!(stats, "{looks_line}");
     let _ = writeln!(stats, "{pinned_line}");
     let _ = writeln!(stats, "{buried_line}");
     let _ = writeln!(stats, "{grounded_line}");
@@ -3145,6 +3256,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let _ = writeln!(readme, "The portal overlay's places record (0x18000002): AC2's towns and landmarks where AC2's map names them, which Dereth's map shows in place of AC1's notes (on by default; --names off leaves it out). For a world's land, its land record (0x18000001) says what land it is.");
     let _ = writeln!(readme, "overlay/dungeon-names.tsv: each AC2 dungeon, the AC1 block it lies under and its name, the name of the portals that lead in from the AC2 install's own strings (on by default; --names off leaves it out).");
     let _ = writeln!(readme, "overlay/environments.tsv: each AC2 cell mesh, whether a building's rooms or the dungeons are drawn with it, the environment made of it and the surfaces its cells name.");
+    let _ = writeln!(readme, "overlay/looks.tsv: the dungeons' meshes' surfaces in every look AC2's dungeons dress their kits in, by its appearance key.");
+    let _ = writeln!(readme, "overlay/objects.tsv (with --objects): each AC2 object the world's list names, the drawable entity it is drawn as, and the setup a world's weenie names to wear it.");
     let _ = writeln!(readme, "overlay/creatures.tsv: AC2's creatures, every look of each family, and the setup, motion table, combat table, texture swaps and creature type a world's weenie names for each.");
     let _ = writeln!(readme, "overlay/ground-names.tsv: each of the land's grounds, its terrain type and variant, and its AC2 name in words, for a world builder's terrain brush.");
     let _ = writeln!(readme, "The converted blocks hold none of AC1's buildings, its cells (its dungeons' among them), its statics or its house restrictions (ac1-removed.tsv).");
@@ -3388,6 +3501,29 @@ fn environments_table<'a>(
     }
     s
 }
+
+/// The table of each dungeon piece's surfaces in every look AC2's dungeons dress their kits in, in
+/// the overlay folder.
+const LOOKS: &str = "looks.tsv";
+
+/// `looks.tsv`: a line per AC2 cell mesh the dungeons are drawn with (`made_for` `dungeon` in
+/// `environments.tsv`) and appearance key of [`vaults::DUNGEON_LOOKS`] whose look changes the
+/// mesh's materials, `mesh appearance surfaces`, tab-separated, the ids in hex and the surfaces
+/// apart by spaces, in the slots of the mesh's dungeon environment (one for each of its materials,
+/// then the clear one its own list ends with). A key with no line for a mesh draws it in its own
+/// surfaces. The header line is the table's version.
+fn looks_table(rows: &[(u32, u32, Vec<DataId>)]) -> String {
+    let mut s = String::from("mesh\tappearance\tsurfaces\n");
+    for (mesh, key, surfaces) in rows {
+        let surfaces: Vec<String> = surfaces
+            .iter()
+            .map(|d| format!("{:08X}", d.raw()))
+            .collect();
+        let _ = writeln!(s, "{mesh:08X}\t{key:08X}\t{}", surfaces.join(" "));
+    }
+    s
+}
+
 /// The file in the overlay folder holding the things the world places itself, as Empyrean reads
 /// it: one landblock instance a line, `guid wcid cell x y z qw qx qy qz [links]`, tab-separated.
 const PLACEMENTS: &str = "placements.tsv";
@@ -3443,6 +3579,25 @@ own_placements = true
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (tooling: the AC2 world's build)
+
+    /// The looks table starts with its header, the version a world builder reads it by, and names
+    /// each mesh, appearance and surface in eight hex digits, the surfaces apart by single spaces.
+    #[test]
+    fn the_looks_table_is_its_header_then_a_line_per_mesh_and_look() {
+        let rows = [(
+            0x0100_001C,
+            0x4100_0026,
+            vec![
+                DataId(0x0800_D001),
+                DataId(0x0800_D002),
+                DataId(0x0800_CFEE),
+            ],
+        )];
+        assert_eq!(
+            looks_table(&rows),
+            "mesh\tappearance\tsurfaces\n0100001C\t41000026\t0800D001 0800D002 0800CFEE\n"
+        );
+    }
 
     /// The installs' files are held to the expected ones unless `--any-install` says otherwise;
     /// the ledger goes beside the overlay folder unless named; the start point is the tool's unless
@@ -3860,8 +4015,8 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// lets a land's number name it: pinned on Windows (x86_64), and the same pin must hold on
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
-        2,
-        "c3ba7e25cbc1e2e47f17c13a8e5f67b9f1343a8de0020d8f7d024677ce39587e",
+        4,
+        "744f34233f1dea51c902abec3004478b9f66b5cdb4fb1fb6ef295180fb66162a",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

@@ -6,7 +6,6 @@
 # this grain but never drew it). With `pebbles = false`, the presentation's own pebbles are kept
 # off every ground and the road the look lays.
 version = 5
-picture_limit = 1024
 relief_strength = 6
 detail = false
 pebbles = false

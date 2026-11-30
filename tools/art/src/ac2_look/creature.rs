@@ -21,9 +21,6 @@ use super::picture;
 use super::source::{Ac2, Rgba};
 use super::tables::{Body, Creature, Look, SLOTS};
 
-/// The largest picture a body takes, texels a side.
-pub const PICTURE_LIMIT: u32 = 1024;
-
 /// Keys a second a carried clip is written at.
 const RATE: f64 = 30.0;
 
@@ -1427,7 +1424,7 @@ pub fn look_files(
         .ok_or_else(|| format!("look {}: no picture {skin_list:08X}", l.name))?;
     let (w, h) = (plain.width, plain.height);
     let read = |list: u32| -> Result<Rgba, String> {
-        ac2.picture(list, PICTURE_LIMIT)
+        ac2.largest_picture(list)
             .ok_or_else(|| format!("look {}: picture {list:08X} will not read", l.name))
     };
     let skin = picture::resized(&picture::opaque(&read(l.picture)?), w, h);

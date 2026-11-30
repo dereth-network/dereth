@@ -9,6 +9,9 @@
 //! corner stands [`CORNER`] meters in from the AC1 block's, so its 160 m lie inside the 192, at
 //! AC2's heights lowered as the land's are. Whether a portal leads into it is the world's to say.
 //!
+//! The objects AC2 places in a cell stand in it as AC1 statics ([`statics::CellObjects`]): its
+//! props, and the whole of some dungeons, whose cells' meshes hold nothing but their doorways.
+//!
 //! AC2 lights its dungeons with point lights it lists for the block, baked into its meshes' vertices;
 //! AC1 lights a cell from the light-bearing statics in it and near it. Each of AC2's point lights
 //! becomes a static in the cell AC2 names, a setup of no parts with one light of AC2's color and
@@ -30,6 +33,7 @@ use dereth_primitives::{DataId, Frame, Quat, Vec3};
 
 use crate::ac2_world::art::{Ids, Pictures, Records};
 use crate::ac2_world::rooms;
+use crate::ac2_world::statics;
 
 /// An AC2 dungeon block and where its cells go.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +141,28 @@ fn place(
     Ok(out)
 }
 
+/// The appearances AC2's dungeons dress their kits' pieces in, by appearance key: the basic halls'
+/// haunted (also the mine's) and emplite looks, the palace's broken one, the castle's human one,
+/// and the stones, ice, volcanic rock, chaos and olthoi hive AC2's caves are drawn in. A cell can
+/// name a few more, which draw a piece as its own or dress the outdoor rooms of towns.
+pub const DUNGEON_LOOKS: [u32; 15] = [
+    0x4100_0008,
+    0x4100_0009,
+    0x4100_000A,
+    0x4100_000B,
+    0x4100_000F,
+    0x4100_0018,
+    0x4100_001F,
+    0x4100_0023,
+    0x4100_0026,
+    0x4100_0029,
+    0x4100_002A,
+    0x4100_002B,
+    0x4100_002C,
+    0x4100_002D,
+    0x4100_002F,
+];
+
 /// AC2's lights as statics, by the AC2 cell they stand in.
 pub type Lit = BTreeMap<u16, Vec<ObjectEntry>>;
 
@@ -196,14 +222,67 @@ pub fn lights_in(
 pub struct Shared {
     environments: BTreeMap<u32, Option<rooms::Room>>,
     surfaces: BTreeMap<dereth_ac2_convert::surface::MadeKey, dereth_ac2_convert::surface::Made>,
+    /// The looks the dungeons' cells dress their meshes in.
+    looks: rooms::Looks,
+    /// The objects AC2 places in the dungeons' cells, and how many were placed and left out.
+    pub(crate) objects: statics::CellObjects,
 }
 
 impl Shared {
+    /// Nothing made yet but the objects `objects` has made.
+    pub(crate) fn with_objects(objects: statics::CellObjects) -> Self {
+        Self {
+            objects,
+            ..Self::default()
+        }
+    }
+
     /// Each AC2 cell mesh made and its environment; a mesh that makes no cell is left out.
     pub fn environments(&self) -> impl Iterator<Item = (u32, &rooms::Room)> {
         self.environments
             .iter()
             .filter_map(|(&m, r)| Some((m, r.as_ref()?)))
+    }
+
+    /// Each of `meshes` (a cell mesh and its environment's surfaces in the mesh's own look) in
+    /// each of [`DUNGEON_LOOKS`] that changes its materials: the mesh, the appearance key and the
+    /// surfaces, in the environment's slots, the clear one last as in its own. A look that changes
+    /// none of a mesh's materials gives no line: the mesh is drawn in it with its own surfaces. A
+    /// world builder dresses a new room in any of them with no AC2 files.
+    ///
+    /// # Errors
+    /// A picture that will not read.
+    pub fn every_look(
+        &mut self,
+        meshes: &[(u32, Vec<DataId>)],
+        wr: &WorldRecords,
+        ac2: &Ac2,
+        pictures: &mut Pictures,
+        ids: &mut Ids,
+        out: &mut Records,
+    ) -> Result<Vec<(u32, u32, Vec<DataId>)>, String> {
+        let mut rows = Vec::new();
+        for (mesh, own) in meshes {
+            for &key in &DUNGEON_LOOKS {
+                let s = rooms::surfaces_in_look(
+                    *mesh,
+                    key,
+                    0.0,
+                    own,
+                    &mut self.looks,
+                    wr,
+                    ac2,
+                    pictures,
+                    ids,
+                    out,
+                    &mut self.surfaces,
+                )?;
+                if s != *own {
+                    rows.push((*mesh, key, s));
+                }
+            }
+        }
+        Ok(rows)
     }
 
     /// The environments of every cell mesh `dungeons` name that none is made for yet, made at
@@ -293,7 +372,8 @@ pub struct Made {
 pub(crate) const WITH_STATICS: u32 = 2;
 use dereth_ac2_convert::light::{argb, light_setup};
 
-/// The dungeon `v` names, its cells `lows` (AC2's numbers) made.
+/// The dungeon `v` names, its cells `lows` (AC2's numbers) made, each with the objects AC2 places
+/// in it (its models at most `max_levels` levels of detail) and the lights standing in it.
 ///
 /// # Errors
 /// A record that will not encode.
@@ -307,10 +387,13 @@ pub fn make(
     ids: &mut Ids,
     out: &mut Records,
     shared: &mut Shared,
+    max_levels: usize,
 ) -> Result<Made, String> {
     let Shared {
         environments,
         surfaces: made_statics,
+        looks,
+        objects,
     } = shared;
     let mut kept = Vec::new();
     for &low in lows {
@@ -346,9 +429,11 @@ pub fn make(
         let c = wr
             .cell(v.ac2.0, v.ac2.1, low)
             .ok_or("a cell went missing")?;
-        let Some((env, surfaces, portal_polygons, _)) = environments[&c.mesh.0].clone() else {
+        let Some((env, own, portal_polygons, _)) = environments[&c.mesh.0].clone() else {
             continue;
         };
+        let surfaces =
+            rooms::surfaces_of_cell(&c, &own, looks, wr, ac2, pictures, ids, out, made_statics)?;
         let mut portals = Vec::with_capacity(c.portals.len());
         for p in &c.portals {
             let Some(&polygon_id) = portal_polygons.get(usize::from(p.portal)) else {
@@ -366,10 +451,32 @@ pub fn make(
                 other_portal_id: i16::try_from(p.other_portal).unwrap_or(-1),
             });
         }
+        let k = numbers[&low];
+        // A room with no doorway of AC2's has the one its environment was given, which leads back
+        // into the room ([`dereth_ac2_convert::cell`]).
+        if c.portals.is_empty() {
+            if let Some(&polygon_id) = portal_polygons.first() {
+                portals.push(CellPortal {
+                    flags: 0,
+                    polygon_id,
+                    other_cell_id: u32::from(k),
+                    other_portal_id: 0,
+                });
+            }
+        }
         let r = c.frame.rotation;
         let o = c.frame.origin;
-        let k = numbers[&low];
-        let statics = lit.remove(&low).unwrap_or_default();
+        let mut statics = objects.of_cell(
+            &c,
+            &|o| v.at.add(o),
+            wr,
+            ac2,
+            pictures,
+            ids,
+            out,
+            max_levels,
+        )?;
+        statics.extend(lit.remove(&low).unwrap_or_default());
         cells.push(EnvCell {
             id: DataId(u32::from(k)),
             flags: if statics.is_empty() { 0 } else { WITH_STATICS },
@@ -413,6 +520,412 @@ pub fn make(
 mod tests {
     //! Behaviour: none (tooling: the AC2 world's dungeons)
     use super::*;
+
+    /// A weapon shop is a room of its own with no doorway, AC2 reaching it by a portal object
+    /// alone. AC1 holds no point in a cell with no portal, so its room takes one: back into
+    /// itself, its polygon one of the room's own, drawn clear.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_room_with_no_doorway_takes_one_back_into_itself() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0xFE, 0xFD),
+            block: (0xFD, 0xA9),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let lows = lows(&wr, v.ac2);
+        assert_eq!(lows, [0x0100], "one room");
+        let mut shared = Shared::default();
+        shared
+            .make_environments(
+                &[(v.clone(), lows.clone())],
+                &wr,
+                &ac2,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+            )
+            .expect("its room");
+        let made = make(
+            &v,
+            &lows,
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the shop");
+        let room = &made.cells[0];
+        assert_eq!(room.portals.len(), 1, "{:?}", room.portals);
+        assert_eq!(room.portals[0].other_cell_id, room.id.raw());
+    }
+
+    /// The floor under `p` of the statics in `cells`: the highest of their upward-facing collision
+    /// polygons under it, as a body let go there falls onto.
+    fn floor_under(cells: &[EnvCell], objects: &statics::CellObjects, p: Vec3) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for o in cells.iter().flat_map(|c| &c.static_objects) {
+            let Some(polys) = objects.collision_of(o.id) else {
+                continue;
+            };
+            for poly in polys {
+                let w: Vec<Vec3> = poly
+                    .iter()
+                    .map(|c| o.frame.origin.add(rooms::turn(o.frame.rotation, *c)))
+                    .collect();
+                if w.len() < 3 {
+                    continue;
+                }
+                let n = w[1].sub(w[0]).cross(w[2].sub(w[0]));
+                if n.z <= 0.0 || n.z * n.z < 0.25 * n.dot(n) {
+                    continue;
+                }
+                // Inside it seen from above, every edge turning the same way about p.
+                let inside = (0..w.len()).all(|k| {
+                    let (a, b) = (w[k], w[(k + 1) % w.len()]);
+                    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0.0
+                });
+                if !inside {
+                    continue;
+                }
+                let z = w[0].z - (n.x * (p.x - w[0].x) + n.y * (p.y - w[0].y)) / n.z;
+                if z <= p.z && best.is_none_or(|b| z > b) {
+                    best = Some(z);
+                }
+            }
+        }
+        best
+    }
+
+    /// AC2 dresses one cave mesh as bare earth in one dungeon and as an olthoi hive in another, by
+    /// the appearance each cell names. Heart of Darkness's cells name the hive's: a tunnel there
+    /// draws its walls with the hive's web picture (`0x400007A1`), not the cave's own earth
+    /// (`0x400003C8`), on the same environment the cave's own look draws.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_cell_draws_its_mesh_in_the_look_its_appearance_names() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0x06, 0xDE),
+            block: (0xFE, 0xF1),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let tunnel = 0x0109;
+        let mut shared = Shared::default();
+        let made = make(
+            &v,
+            &[tunnel],
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the tunnel");
+        let drawn_from = |list: u32| -> Vec<DataId> {
+            shared
+                .surfaces
+                .iter()
+                .filter(|(k, _)| k.1 .1 == list)
+                .filter_map(|(_, m)| m.0.map(|(s, _)| s))
+                .collect()
+        };
+        let mesh = wr.cell(0x06, 0xDE, tunnel).expect("the tunnel").mesh.0;
+        let (env, own, ..) = shared.environments[&mesh].clone().expect("its environment");
+        let cell = &made.cells[0];
+        assert_eq!(cell.environment, env);
+        let web = drawn_from(0x4000_07A1);
+        let earth = drawn_from(0x4000_03C8);
+        assert!(
+            cell.surfaces.iter().any(|s| web.contains(s)),
+            "{:?}",
+            cell.surfaces
+        );
+        assert!(
+            !cell.surfaces.iter().any(|s| earth.contains(s)),
+            "{:?}",
+            cell.surfaces
+        );
+        assert!(own.iter().any(|s| earth.contains(s)), "{own:?}");
+        assert_eq!(cell.surfaces.len(), own.len());
+    }
+
+    /// Heart of Darkness's walls repeat their 1024-texel hive pictures every 6 to 20 m. Its cells
+    /// draw each at AC2's own size, as AC2 does: a quarter of that smears across the walls.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_dungeon_cell_draws_its_pictures_at_ac2s_own_size() {
+        use dereth_assets::{Decode, RenderSurface, Surface, SurfaceTexture};
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0x06, 0xDE),
+            block: (0xFE, 0xF1),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let arrival = 0x0269;
+        let mut shared = Shared::default();
+        let made = make(
+            &v,
+            &[arrival],
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the arrival");
+        assert_eq!(ac2.levels(0x4000_07A1)[0], (1024, 1024), "the hive's web");
+        let side = |s: DataId| -> Option<u32> {
+            let surface = Surface::decode_payload(s, out.0.get(&s)?).ok()?;
+            let t = surface.orig_texture_id?;
+            let texture = SurfaceTexture::decode_payload(t, out.0.get(&t)?).ok()?;
+            let r = *texture.source_levels.first()?;
+            let image = RenderSurface::decode_payload(r, out.0.get(&r)?).ok()?;
+            Some(image.width.max(image.height))
+        };
+        let sides: Vec<Option<u32>> = made.cells[0].surfaces.iter().map(|&s| side(s)).collect();
+        assert!(
+            sides.iter().flatten().count() >= 3,
+            "its walls and floor: {sides:?}"
+        );
+        assert!(
+            sides.iter().flatten().all(|&s| s == 1024),
+            "each at AC2's own size: {sides:?}"
+        );
+    }
+
+    /// A dungeon piece is carried in every look AC2's dungeons dress their kits in, so a world
+    /// builder dresses a new room in one with no AC2 files: Heart of Darkness's tunnel in the olthoi
+    /// hive's look is the very list its own cell draws, each look's list holds a surface for each
+    /// slot of its environment and ends with the same clear one, and a look that changes none of a
+    /// cave's materials (the castle's human halls) gives no line.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_dungeon_piece_carries_every_look_its_kit_is_dressed_in() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0x06, 0xDE),
+            block: (0xFE, 0xF1),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let tunnel = 0x0109;
+        let mut shared = Shared::default();
+        let made = make(
+            &v,
+            &[tunnel],
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the tunnel");
+        let mesh = wr.cell(0x06, 0xDE, tunnel).expect("the tunnel").mesh.0;
+        let own = shared.environments[&mesh]
+            .clone()
+            .expect("its environment")
+            .1;
+        let rows = shared
+            .every_look(
+                &[(mesh, own.clone())],
+                &wr,
+                &ac2,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+            )
+            .expect("its looks");
+        let hive = rows
+            .iter()
+            .find(|(m, k, _)| *m == mesh && *k == 0x4100_0026)
+            .expect("the olthoi hive's look");
+        assert_eq!(hive.2, made.cells[0].surfaces);
+        for (_, key, surfaces) in &rows {
+            assert!(DUNGEON_LOOKS.contains(key), "{key:08X}");
+            assert_eq!(surfaces.len(), own.len(), "{key:08X}");
+            assert_eq!(surfaces.last(), own.last(), "{key:08X}");
+            assert_ne!(*surfaces, own, "{key:08X}");
+        }
+        assert!(!rows.iter().any(|(_, k, _)| *k == 0x4100_002B), "{rows:?}");
+    }
+
+    /// The Chaos Plane is built of the objects AC2 places in its cells: islands in a void, its
+    /// cells' own meshes holding nothing but their doorways. Each cell takes its objects as
+    /// statics, colliding as they do in AC2, so a body let go where AC2 stands the plane's
+    /// portals lands on the island under it.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_dungeon_built_of_its_cells_objects_stands_on_their_floors() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0x04, 0xB5),
+            block: (0xFE, 0xB3),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let lows = lows(&wr, v.ac2);
+        let mut shared = Shared::default();
+        let dungeon = [(v.clone(), lows.clone())];
+        shared
+            .make_environments(&dungeon, &wr, &ac2, &mut pictures, &mut ids, &mut out)
+            .expect("its rooms");
+        let made = make(
+            &v,
+            &lows,
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the dungeon");
+        // The portals up, to the Eidolon and to the Shadow, where they stand in the converted
+        // block.
+        for at in [
+            Vec3::new(15.91, 15.95, 87.55),
+            Vec3::new(66.5, -3.53, 146.15),
+            Vec3::new(34.85, 66.62, 145.95),
+        ] {
+            let floor = floor_under(
+                &made.cells,
+                &shared.objects,
+                at.add(Vec3::new(0.0, 0.0, 2.0)),
+            );
+            assert!(
+                floor.is_some_and(|f| (f - at.z).abs() < 0.5),
+                "a body let go at {at:?} lands on {floor:?}"
+            );
+        }
+    }
+
+    /// The Forge's lamps hang in the air under beams of fire, objects AC2 stands with them that
+    /// draw nothing but their particles. Each stands in the converted cell where AC2 stands it, a
+    /// static whose script starts its particles, and none gives a light of its own: the cell's
+    /// lights are the ones AC2 lists.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_cells_object_drawing_only_particles_plays_them_where_ac2_stands_it() {
+        use dereth_assets::hook::HookData;
+        use dereth_assets::{Decode, PhysicsScript, Setup};
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let v = Vault {
+            ac2: (0x07, 0xB8),
+            block: (0xFD, 0x0C),
+            at: Vec3::new(CORNER, CORNER, -crate::ac2_world::table::SEA),
+        };
+        let forge = 0x0100;
+        let mut shared = Shared::default();
+        let dungeon = [(v.clone(), vec![forge])];
+        shared
+            .make_environments(&dungeon, &wr, &ac2, &mut pictures, &mut ids, &mut out)
+            .expect("its room");
+        let made = make(
+            &v,
+            &[forge],
+            &wr,
+            &ac2,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            &mut shared,
+            1,
+        )
+        .expect("the forge");
+        let cell = wr.cell(0x07, 0xB8, forge).expect("the forge");
+        let fires: Vec<Vec3> = cell
+            .entities
+            .iter()
+            .flat_map(|g| g.entities.iter())
+            .filter(|e| matches!(e.object, Some(0x4700_04BC | 0x4700_3C66)))
+            .filter_map(|e| e.offset.as_ref())
+            .map(|o| {
+                let p = o.frame.origin;
+                v.at.add(Vec3::new(p.x, p.y, p.z))
+            })
+            .collect();
+        assert_eq!(fires.len(), 17, "the forge's fires");
+        let plays_particles = |o: &ObjectEntry| {
+            let Some(setup) = out
+                .0
+                .get(&o.id)
+                .and_then(|b| Setup::decode_payload(o.id, b).ok())
+            else {
+                return false;
+            };
+            let script = setup.default_script_id;
+            setup.lights.is_empty()
+                && out
+                    .0
+                    .get(&script)
+                    .and_then(|b| PhysicsScript::decode_payload(script, b).ok())
+                    .is_some_and(|s| {
+                        s.script_data
+                            .iter()
+                            .any(|st| matches!(st.hook.data, HookData::CreateParticle(_)))
+                    })
+        };
+        for at in fires {
+            assert!(
+                made.cells[0].static_objects.iter().any(|o| {
+                    let d = o.frame.origin.sub(at);
+                    d.dot(d) < 1e-6 && plays_particles(o)
+                }),
+                "a static playing particles at {at:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_vault_line_names_both_blocks_and_where_the_corner_goes() {

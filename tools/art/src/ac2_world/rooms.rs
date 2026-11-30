@@ -65,6 +65,80 @@ const ON_ROOM: f32 = 0.5;
 /// are a dungeon under its entrance, whose rooms see as AC2 has them see.
 pub(crate) const MOST_ROOMS: usize = 8;
 
+/// The surfaces a cell mesh's environment draws with in each look a cell dresses it in, by the
+/// mesh, the appearance key and the bits of its strength.
+pub type Looks = BTreeMap<(u32, u32, u32), Vec<DataId>>;
+
+/// The surfaces AC2's cell `c` draws its environment with: the mesh's own look's (`own`), or the
+/// look its appearance dresses the mesh in, as AC2 draws one cave mesh as earth in one dungeon and
+/// as an olthoi hive in another. Each look is made once, into `looks`.
+///
+/// # Errors
+/// A picture that will not read.
+#[allow(clippy::too_many_arguments)]
+pub fn surfaces_of_cell(
+    c: &auberean_assets::landblock::Cell,
+    own: &[DataId],
+    looks: &mut Looks,
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    pictures: &mut Pictures,
+    ids: &mut Ids,
+    out: &mut Records,
+    made: &mut BTreeMap<dereth_ac2_convert::surface::MadeKey, dereth_ac2_convert::surface::Made>,
+) -> Result<Vec<DataId>, String> {
+    let Some((key, strength)) = auberean_world::place::cell_appearance(c) else {
+        return Ok(own.to_vec());
+    };
+    surfaces_in_look(
+        c.mesh.0, key, strength, own, looks, wr, ac2, pictures, ids, out, made,
+    )
+}
+
+/// The surfaces cell mesh `mesh`'s environment draws with in the look appearance `key` at
+/// `strength` dresses it in, its own look's being `own`: `own` when the key changes none of its
+/// materials. Each look is made once, into `looks`.
+///
+/// # Errors
+/// A picture that will not read.
+#[allow(clippy::too_many_arguments)]
+pub fn surfaces_in_look(
+    mesh: u32,
+    key: u32,
+    strength: f32,
+    own: &[DataId],
+    looks: &mut Looks,
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    pictures: &mut Pictures,
+    ids: &mut Ids,
+    out: &mut Records,
+    made: &mut BTreeMap<dereth_ac2_convert::surface::MadeKey, dereth_ac2_convert::surface::Made>,
+) -> Result<Vec<DataId>, String> {
+    let k = (mesh, key, strength.to_bits());
+    if let Some(s) = looks.get(&k) {
+        return Ok(s.clone());
+    }
+    let clear = *own.last().ok_or("a room with no surfaces")?;
+    let dressed = match auberean_world::place::appearance_look(wr, key, strength) {
+        Some(look) => dereth_ac2_convert::cell::dressed_surfaces(
+            wr,
+            ac2,
+            mesh,
+            Some(&look),
+            clear,
+            pictures,
+            ids,
+            out,
+            made,
+        )?,
+        None => None,
+    };
+    let s = dressed.unwrap_or_else(|| own.to_vec());
+    looks.insert(k, s.clone());
+    Ok(s)
+}
+
 /// The shells AC2's rooms belong to: AC2's block and the entity's index there, with its rooms by
 /// their numbers in that block.
 #[derive(Debug, Default)]
@@ -188,7 +262,8 @@ const NEAR_DOORWAY: f32 = 6.0;
 
 /// The buildings `found` names, from the statics `shells` made of their shells; each shell's
 /// collision is added to `solids`, its block's statics, as a collision-only static. Each AC2 cell
-/// mesh a room is drawn with is made once, into `environments`.
+/// mesh a room is drawn with is made once, into `environments`; the objects AC2 places in a room
+/// stand in it, made through `objects` (their models at most `max_levels` levels of detail).
 ///
 /// # Errors
 /// A record that will not encode, or one of the materials' pictures that will not convert.
@@ -204,9 +279,12 @@ pub fn make(
     passed: &mut BTreeMap<&'static str, usize>,
     solids: &mut BTreeMap<(usize, usize), Vec<ObjectEntry>>,
     environments: &mut BTreeMap<u32, Option<Room>>,
+    objects: &mut statics::CellObjects,
+    max_levels: usize,
 ) -> Result<Vec<Building>, String> {
     let mut made = Vec::new();
     let mut surfaces = BTreeMap::new();
+    let mut looks = Looks::new();
     for shell in shells {
         let Some(rooms) = found.rooms.get(&shell.ac2) else {
             continue;
@@ -270,12 +348,22 @@ pub fn make(
                     &mut surfaces,
                 )?);
             }
-            let Some((env, cell_surfaces, portal_polygons, portal_points)) =
-                environments[&c.mesh.0].clone()
+            let Some((env, own, portal_polygons, portal_points)) = environments[&c.mesh.0].clone()
             else {
                 whole = false;
                 break;
             };
+            let cell_surfaces = surfaces_of_cell(
+                &c,
+                &own,
+                &mut looks,
+                wr,
+                ac2,
+                pictures,
+                ids,
+                out,
+                &mut surfaces,
+            )?;
             let mut portals = Vec::with_capacity(c.portals.len());
             let mut ways_out = Vec::new();
             let mut land_ways = Vec::new();
@@ -363,7 +451,9 @@ pub fn make(
                 }
             }
             let k16 = u16::try_from(k).unwrap_or(u16::MAX);
-            let statics = lit.remove(&low).unwrap_or_default();
+            let mut statics =
+                objects.of_cell(&c, &moved, wr, ac2, pictures, ids, out, max_levels)?;
+            statics.extend(lit.remove(&low).unwrap_or_default());
             cells.push(EnvCell {
                 id: DataId(u32::from(k16)),
                 flags: c.flags & SEEN_OUTSIDE

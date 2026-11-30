@@ -33,10 +33,9 @@
 //!
 //! **Materials:** each as AC2 makes it ready to draw: its template's own parameters, then its
 //! instance's modifiers, then the changes the part's look makes to it (its appearance's), the last
-//! diffuse picture and color named winning. Pictures are AC2's own blocks
-//! ([`crate::ac2_world::art::Pictures`]), the pictures made for one language from the English file; a
-//! picture stored only larger than the limit is taken at its smallest level, and one mostly clear
-//! is drawn two-sided, blended by its alpha where AC2 blends rather than tests it, else cut out.
+//! diffuse picture and color named winning. Pictures are AC2's own blocks at AC2's own size
+//! ([`crate::ac2_world::art::Pictures`]), the pictures made for one language from the English file;
+//! one mostly clear is drawn two-sided, blended by its alpha where AC2 blends rather than tests it, else cut out.
 //! Where the diffuse stage shows no picture, or one the install does not hold, AC2 draws white
 //! times the material's color, and so the static is drawn in that
 //! color; a material whose color is clear is not drawn (an object drawn clear keeps its collision).
@@ -85,8 +84,10 @@ use dereth_ac2_convert::surface::{surface_of, Shown};
 /// given one, the most detailed: AC2's coarser levels add about 68 MB to the overlay and drew
 /// no faster where measured.
 pub const MAX_LEVELS: usize = 3;
-/// AC1 models keep at most this many vertices.
-const MAX_VERTICES: usize = 30_000;
+/// AC1 models keep at most this many vertices: each vertex stores its own number as a signed
+/// 16-bit value, though the polygons name them by unsigned 16-bit numbers (up to 65,536). A mesh
+/// with more is cut into several models ([`cut_to_fit`]).
+const MAX_VERTICES: usize = 32_767;
 /// AC2's block side, meters; AC1's.
 const AC2_BLOCK: f64 = 160.0;
 const AC1_BLOCK: f64 = 192.0;
@@ -163,6 +164,9 @@ pub struct Statics {
     /// at a scale of 1 by its AC2 object.
     pub solids: Vec<Solid>,
     pub collisions: BTreeMap<u32, Collision>,
+    /// The effects' pictures and empty part, which the objects in AC2's cells share
+    /// ([`CellObjects::sharing`]).
+    pub shared: effects::Shared,
 }
 
 /// Where a placed static's collision stands: its model, scale and frame, its AC1 block and its
@@ -208,6 +212,120 @@ impl Solid {
             .collect()
     }
 }
+
+/// How far past its own block a static's collision reaches before another block takes a copy of
+/// it, meters.
+const PAST_EDGE: f32 = 0.05;
+
+/// A placed static's collision where it reaches past its own block: AC1 meets a static only from
+/// the cells of the blocks loaded when its own block is, so a block loaded after it never takes
+/// the static's collision and a body walks through that part of it. Each other block the
+/// collision reaches takes a copy of it that only collides, its origin brought inside that block
+/// (a static whose origin is in another block is no static of this one) and its polygons moved
+/// to stand where the static's do. Answers the copies made and the statics they were made for.
+///
+/// # Errors
+/// A record that will not encode.
+pub(crate) fn cross_block_copies(
+    st: &mut Statics,
+    ids: &mut Ids,
+    out: &mut Records,
+) -> Result<(usize, usize), String> {
+    let mut copies: Vec<((usize, usize), ObjectEntry)> = Vec::new();
+    let mut statics = 0;
+    for s in &st.solids {
+        let Some(c) = st.collisions.get(&s.object) else {
+            continue;
+        };
+        let made = copies_beyond(s.block, s.frame, s.scale, c);
+        statics += usize::from(!made.is_empty());
+        for (block, frame, moved) in made {
+            let id = collision_setup(&moved, ids, out)?;
+            copies.push((block, ObjectEntry { id, frame }));
+        }
+    }
+    let made = copies.len();
+    for (b, e) in copies {
+        st.by_block.entry(b).or_default().push(e);
+    }
+    Ok((made, statics))
+}
+
+/// The copies [`cross_block_copies`] makes of collision `c`, placed at `frame` in `block` at
+/// `scale`: each other block it reaches, the copy's frame there and its polygons, scaled, about
+/// that frame.
+fn copies_beyond(
+    block: (usize, usize),
+    frame: Frame,
+    scale: Vec3,
+    c: &Collision,
+) -> Vec<((usize, usize), Frame, Collision)> {
+    let (q, o, k) = (frame.rotation, frame.origin, scale);
+    let points: Vec<Vec3> = c
+        .points
+        .iter()
+        .map(|p| Vec3::new(p.x * k.x, p.y * k.y, p.z * k.z))
+        .collect();
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for p in &points {
+        let v = crate::ac2_world::rooms::turn(q, *p);
+        let (x, y) = (o.x + v.x, o.y + v.y);
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let span = |a: f32, b: f32| {
+        let first = ((a + PAST_EDGE) / BLOCK_M).floor() as i64;
+        let last = ((b - PAST_EDGE) / BLOCK_M).floor() as i64;
+        first..=last
+    };
+    let back = Quat {
+        w: q.w,
+        x: -q.x,
+        y: -q.y,
+        z: -q.z,
+    };
+    let mut out = Vec::new();
+    for dx in span(lo.0, hi.0) {
+        for dy in span(lo.1, hi.1) {
+            if (dx, dy) == (0, 0) {
+                continue;
+            }
+            let (Some(nx), Some(ny)) = (
+                usize::try_from(i64::try_from(block.0).unwrap_or(-1) + dx).ok(),
+                usize::try_from(i64::try_from(block.1).unwrap_or(-1) + dy).ok(),
+            ) else {
+                continue;
+            };
+            if nx > LAST_BLOCK || ny > LAST_BLOCK {
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let there = Vec3::new(o.x - dx as f32 * BLOCK_M, o.y - dy as f32 * BLOCK_M, o.z);
+            let at = Vec3::new(
+                there.x.clamp(INSIDE, BLOCK_M - INSIDE),
+                there.y.clamp(INSIDE, BLOCK_M - INSIDE),
+                o.z,
+            );
+            let shift = crate::ac2_world::rooms::turn(back, there.sub(at));
+            out.push((
+                (nx, ny),
+                Frame::new(at, q),
+                Collision {
+                    points: points.iter().map(|p| p.add(shift)).collect(),
+                    rings: c.rings.clone(),
+                },
+            ));
+        }
+    }
+    out
+}
+
+/// A block's side, meters; how far inside its block a copy's origin stands; the last block on a
+/// side of AC1's world.
+const BLOCK_M: f32 = 192.0;
+const INSIDE: f32 = 0.01;
+const LAST_BLOCK: usize = 0xFE;
 
 /// A static made to stand as a building's shell: where AC2 places it, and where and how it stands
 /// in AC1's world.
@@ -618,6 +736,272 @@ fn milli(s: auberean_primitives::Vec3) -> [i32; 3] {
     [m(s.x), m(s.y), m(s.z)]
 }
 
+/// The objects AC2 places in its interior cells, made as AC1 statics: each object's models made
+/// once at its own size, and its setup once at each scale it is placed at. What they make is
+/// numbered in the props band ([`Ids::props`]), apart from the rest of the land.
+///
+/// Each plays its effects' particles, as AC2's do: a brazier's flame, the beam of fire over a
+/// forge's lamp. One that draws nothing else stands as a part that draws nothing
+/// ([`effects::played_setup`]). The effects' lights are left out: a cell takes its lights from
+/// the ones AC2 lists for its dungeon.
+pub(crate) struct CellObjects {
+    ids: Ids,
+    models: BTreeMap<u32, Result<Model, &'static str>>,
+    setups: BTreeMap<ModelKey, DataId>,
+    creatures: std::collections::BTreeSet<u32>,
+    /// The setups of the objects that draw nothing but play an effect, by object and scale.
+    effect_setups: BTreeMap<ModelKey, Result<DataId, &'static str>>,
+    /// The drawn objects that play an effect too, and the objects whose effects give lights.
+    plays: std::collections::BTreeSet<ModelKey>,
+    lit: std::collections::BTreeSet<ModelKey>,
+    /// The effects' pictures and empty part, shared with the land's statics.
+    shared: effects::Shared,
+    /// The objects placed, and those left out by why.
+    pub(crate) placed: usize,
+    pub(crate) left: BTreeMap<&'static str, usize>,
+    /// Of those placed, the ones that draw nothing but an effect's particles, the drawn ones that
+    /// play an effect's particles too, and those whose effects' lights are left out.
+    pub(crate) effects: usize,
+    pub(crate) playing: usize,
+    pub(crate) lights_left: usize,
+}
+
+impl Default for CellObjects {
+    fn default() -> Self {
+        Self::sharing(effects::Shared::default())
+    }
+}
+
+/// Why an object that draws nothing is left out of a cell: its effects give only light.
+const ONLY_LIGHT: &str = effects::ONLY_LIGHT;
+
+/// The particles AC2's `object` placed at `scale` plays, without the lights its effects give (its
+/// key put in `lit` when they give any), or why it plays none. The particles' records are numbered
+/// from `ids`, borrowing the kinds they do not number from `land_ids` ([`Ids::borrowing`]).
+#[allow(clippy::too_many_arguments)]
+fn particles(
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    key: ModelKey,
+    scale: auberean_primitives::Vec3,
+    shared: &mut effects::Shared,
+    lit: &mut std::collections::BTreeSet<ModelKey>,
+    ids: &mut Ids,
+    land_ids: &mut Ids,
+    out: &mut Records,
+) -> Result<Result<effects::Played, &'static str>, String> {
+    let played = ids.borrowing(land_ids, |ids| {
+        effects::effects_of(wr, ac2, key.0, scale, shared, ids, out)
+    })?;
+    Ok(played.and_then(|p| {
+        if !p.lights.is_empty() {
+            lit.insert(key);
+        }
+        if p.emitters == 0 {
+            return Err(ONLY_LIGHT);
+        }
+        Ok(effects::Played {
+            lights: BTreeMap::new(),
+            ..p
+        })
+    }))
+}
+
+impl CellObjects {
+    /// Cell objects whose effects share `shared`'s pictures and part with the land's statics.
+    pub(crate) fn sharing(shared: effects::Shared) -> Self {
+        Self {
+            ids: Ids::props(),
+            models: BTreeMap::new(),
+            setups: BTreeMap::new(),
+            creatures: std::collections::BTreeSet::new(),
+            effect_setups: BTreeMap::new(),
+            plays: std::collections::BTreeSet::new(),
+            lit: std::collections::BTreeSet::new(),
+            shared,
+            placed: 0,
+            left: BTreeMap::new(),
+            effects: 0,
+            playing: 0,
+            lights_left: 0,
+        }
+    }
+
+    /// The objects AC2 places in `cell`, as AC1 statics standing at `place` of their AC2 block
+    /// points: a cell's objects stand in its block's frame, as the cell does. They are its props,
+    /// and in some of AC2's dungeons the whole of it, their cells' own meshes holding nothing to
+    /// collide with but their doorways, so an object's collision comes with it. Each plays its
+    /// effects' particles, their emitters and scripts numbered from `land_ids`. One that is not
+    /// made, draws nothing and plays no particles, plays as a creature, or moves at an uneven
+    /// scale is left out ([`Self::left`]).
+    ///
+    /// # Errors
+    /// A picture that will not read, or a record that will not encode.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_cell(
+        &mut self,
+        cell: &auberean_assets::landblock::Cell,
+        place: &dyn Fn(Vec3) -> Vec3,
+        wr: &WorldRecords,
+        ac2: &Ac2,
+        pictures: &mut Pictures,
+        land_ids: &mut Ids,
+        out: &mut Records,
+        max_levels: usize,
+    ) -> Result<Vec<ObjectEntry>, String> {
+        let mut placed = Vec::new();
+        for e in cell.entities.iter().flat_map(|g| g.entities.iter()) {
+            if !e.kind.is_some_and(|k| DRAWN_KINDS.contains(&k)) {
+                continue;
+            }
+            let (Some(object), Some(offset)) = (e.object, e.offset.as_ref()) else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.models.entry(object) {
+                let ids = &mut self.ids;
+                let mut m = make_model(wr, ac2, object, false, pictures, ids, out, max_levels)?;
+                // One whose idle bends it is frozen ([`make_frozen`]).
+                if matches!(m, Err(why) if why == MOVES_BENDING) {
+                    m = make_frozen(wr, ac2, object, pictures, ids, out, max_levels)?;
+                    if m.is_ok() && plays_as_creature(wr, object) {
+                        self.creatures.insert(object);
+                    }
+                }
+                slot.insert(m);
+            }
+            let scale = e
+                .scale
+                .unwrap_or(auberean_primitives::Vec3::new(1.0, 1.0, 1.0));
+            let key = (object, milli(scale));
+            let (o, r) = (offset.frame.origin, offset.frame.rotation);
+            let frame = Frame::new(
+                place(Vec3::new(o.x, o.y, o.z)),
+                Quat {
+                    w: r.w,
+                    x: r.x,
+                    y: r.y,
+                    z: r.z,
+                },
+            );
+            // One that draws nothing may still play an effect: its particles, on a part that draws
+            // nothing.
+            if matches!(&self.models[&object], Err(why) if *why == DRAWS_NOTHING || *why == NO_MESH)
+            {
+                if !self.effect_setups.contains_key(&key) {
+                    let made = match particles(
+                        wr,
+                        ac2,
+                        key,
+                        scale,
+                        &mut self.shared,
+                        &mut self.lit,
+                        &mut self.ids,
+                        land_ids,
+                        out,
+                    )? {
+                        Ok(p) => {
+                            Ok(
+                                effects::played_setup(p, &mut self.shared, &mut self.ids, out)?
+                                    .setup,
+                            )
+                        }
+                        Err(why) => Err(why),
+                    };
+                    self.effect_setups.insert(key, made);
+                }
+                match self.effect_setups[&key] {
+                    Ok(setup) => {
+                        placed.push(ObjectEntry { id: setup, frame });
+                        self.placed += 1;
+                        self.effects += 1;
+                        self.lights_left += usize::from(self.lit.contains(&key));
+                    }
+                    Err(why) => *self.left.entry(why).or_default() += 1,
+                }
+                continue;
+            }
+            let model = match &self.models[&object] {
+                Ok(_) if self.creatures.contains(&object) => Err(A_CREATURE),
+                Ok(model) => Ok(model),
+                Err(why) => Err(*why),
+            };
+            // A moving static turns its parts whole only at a scale the same along each axis.
+            let even = (scale.x - scale.y).abs() < 1e-3 && (scale.x - scale.z).abs() < 1e-3;
+            let model = model.and_then(|m| {
+                if m.frames.is_some() && !(even && scale.x > 0.0) {
+                    Err(MOVES_UNEVEN)
+                } else {
+                    Ok(m)
+                }
+            });
+            let model = match model {
+                Ok(m) => m,
+                Err(why) => {
+                    *self.left.entry(why).or_default() += 1;
+                    continue;
+                }
+            };
+            let setup = match self.setups.get(&key) {
+                Some(&s) => s,
+                None => {
+                    // What it plays as well as what it draws: a brazier's flame.
+                    let played = particles(
+                        wr,
+                        ac2,
+                        key,
+                        scale,
+                        &mut self.shared,
+                        &mut self.lit,
+                        &mut self.ids,
+                        land_ids,
+                        out,
+                    )?
+                    .ok();
+                    let s = setup_playing(model, key.1, 0.0, played.as_ref(), &mut self.ids, out)?;
+                    if played.is_some() {
+                        self.plays.insert(key);
+                    }
+                    self.setups.insert(key, s);
+                    s
+                }
+            };
+            placed.push(ObjectEntry { id: setup, frame });
+            self.placed += 1;
+            self.playing += usize::from(self.plays.contains(&key));
+            self.lights_left += usize::from(self.lit.contains(&key));
+        }
+        Ok(placed)
+    }
+
+    /// The collision of the static `setup` names, in its frame: its polygons, each its corners.
+    #[cfg(test)]
+    pub(crate) fn collision_of(&self, setup: DataId) -> Option<Vec<Vec<Vec3>>> {
+        let (&(object, scale), _) = self.setups.iter().find(|(_, &s)| s == setup)?;
+        let c = self
+            .models
+            .get(&object)?
+            .as_ref()
+            .ok()?
+            .collision
+            .as_ref()?;
+        #[allow(clippy::cast_precision_loss)]
+        let k = scale.map(|v| v as f32 / 1000.0);
+        Some(
+            c.rings
+                .iter()
+                .map(|r| {
+                    r.iter()
+                        .map(|&i| {
+                            let p = c.points[usize::from(i)];
+                            Vec3::new(p.x * k[0], p.y * k[1], p.z * k[2])
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+}
+
 /// A placed static's point, the converted square it lies on, and where it lies in AC2's world.
 type OnGround = (Point, (usize, usize), (f64, f64));
 
@@ -628,12 +1012,15 @@ pub type Under = (f64, f64, bool, (usize, usize));
 
 /// Every static AC2's landblocks place, made and placed, their heights waiting on the ground
 /// ([`Standing`], [`stand`]). `skip_block` says which AC2 blocks were left out as placeholder
-/// land; `under` the ground under a world point (none off AC2's land).
+/// land; `omitted` the single placements a world's list leaves out, each its AC2 block and the
+/// entity's index there ([`crate::ac2_world::layer::read_omit_placed`]); `under` the ground
+/// under a world point (none off AC2's land).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn place_statics(
     ac2_dir: &Path,
     ac2: &Ac2,
     skip_block: &dyn Fn(usize, usize) -> bool,
+    omitted: &std::collections::BTreeSet<(u32, usize)>,
     under: &dyn Fn(f64, f64) -> Option<Under>,
     shells: &std::collections::BTreeSet<(usize, usize, usize)>,
     pictures: &mut Pictures,
@@ -679,6 +1066,7 @@ pub fn place_statics(
         shells: Vec::new(),
         solids: Vec::new(),
         collisions: BTreeMap::new(),
+        shared: effects::Shared::default(),
     };
     let mut left_of: BTreeMap<(u32, &'static str), usize> = BTreeMap::new();
     let mut models: BTreeMap<u32, Result<Model, &'static str>> = BTreeMap::new();
@@ -711,6 +1099,11 @@ pub fn place_statics(
                 };
                 if skip_block(bx, by) {
                     skip(&mut st, "on placeholder land left out");
+                    continue;
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                if omitted.contains(&(((bx as u32) << 8) | by as u32, index)) {
+                    skip(&mut st, "left out by the world's list");
                     continue;
                 }
                 let scale = e
@@ -1127,6 +1520,7 @@ pub fn place_statics(
             rounds.1,
         );
     }
+    st.shared = shared;
     Ok((st, Standing { pending, models }))
 }
 
@@ -1503,7 +1897,16 @@ fn join_piece(piece: &mut Piece) {
         .collect();
     // Joined, and once more for faces only the joins make alike (a leaf's back cut into other
     // triangles than its front).
-    let joined = crate::ac2_world::polys::join_flat(&drawn, &pos);
+    let uv: Vec<[f64; 2]> = piece
+        .vertices
+        .iter()
+        .map(|v| {
+            v.uvs
+                .first()
+                .map_or([0.0, 0.0], |&(u, w)| [f64::from(u), f64::from(w)])
+        })
+        .collect();
+    let joined = crate::ac2_world::polys::join_drawn(&drawn, &pos, &uv);
     let sides = crate::ac2_world::polys::unfought(
         &joined
             .iter()
@@ -2642,9 +3045,168 @@ struct Built {
     shown: std::collections::BTreeSet<(u32, u32, &'static str)>,
 }
 
-/// Meshes laid into AC1 models (more where one would pass AC1's vertex limit), each with its
-/// levels of detail; `None` when they draw nothing (and collide with nothing they are drawn clear
-/// for).
+/// The level a mesh draws at its most detailed: the one of the most triangles (the first of
+/// those), when it has any level.
+fn most_detailed(m: &Mesh) -> Option<usize> {
+    let total = |l: &auberean_assets::mesh::DetailLevel| {
+        l.fragments.iter().map(|f| f.indices.len()).sum::<usize>()
+    };
+    (0..m.levels.len()).max_by_key(|&k| (total(&m.levels[k]), usize::MAX - k))
+}
+
+/// Mesh `m` as meshes that each keep at most `most` vertices, and for each the number in `m` of
+/// each of its vertices. Its most detailed level's triangles, then its physics polygons, are taken
+/// in the mesh's order, each into the mesh being filled while its corners fit there and into a
+/// new one when they do not; a mesh keeps the vertices its share names, in the order it first
+/// names them. A mesh within the limit is itself. A cut mesh draws at that one level and has no
+/// trees: the models it becomes are given theirs.
+fn cut_to_fit(m: &Mesh, most: usize) -> Vec<(Mesh, Vec<usize>)> {
+    let count = m.vertices.count as usize;
+    if count <= most {
+        return vec![(m.clone(), (0..count).collect())];
+    }
+    let stride = auberean_assets::mesh::vertex_size(m.vertices.format);
+    let best = most_detailed(m);
+    // Each share: the triangles of each fragment, the physics polygons, the vertices named.
+    struct Share {
+        triangles: Vec<Vec<u16>>,
+        physics: Vec<auberean_assets::mesh::MeshPolygon>,
+        number: BTreeMap<u16, u16>,
+        order: Vec<usize>,
+    }
+    let fragments = best.map_or(0, |b| m.levels[b].fragments.len());
+    let new_share = || Share {
+        triangles: vec![Vec::new(); fragments],
+        physics: Vec::new(),
+        number: BTreeMap::new(),
+        order: Vec::new(),
+    };
+    let mut shares = vec![new_share()];
+    let take = |corners: &[u16], shares: &mut Vec<Share>| -> Vec<u16> {
+        let fresh = |s: &Share| {
+            let mut seen: Vec<u16> = corners
+                .iter()
+                .copied()
+                .filter(|c| !s.number.contains_key(c))
+                .collect();
+            seen.sort_unstable();
+            seen.dedup();
+            seen.len()
+        };
+        let last = shares.len() - 1;
+        if !shares[last].order.is_empty() && shares[last].order.len() + fresh(&shares[last]) > most
+        {
+            shares.push(new_share());
+        }
+        let s = shares.last_mut().expect("a share");
+        corners
+            .iter()
+            .map(|&c| {
+                let next = u16::try_from(s.order.len()).unwrap_or(u16::MAX);
+                *s.number.entry(c).or_insert_with(|| {
+                    s.order.push(usize::from(c));
+                    next
+                })
+            })
+            .collect()
+    };
+    if let Some(b) = best {
+        for (fi, f) in m.levels[b].fragments.iter().enumerate() {
+            for tri in f.indices.as_chunks::<3>().0 {
+                if tri.iter().any(|&i| usize::from(i) >= count) {
+                    continue;
+                }
+                let at = take(tri, &mut shares);
+                shares.last_mut().expect("a share").triangles[fi].extend(at);
+            }
+        }
+    }
+    for p in &m.physics_polygons {
+        if p.vertices.iter().any(|&i| usize::from(i) >= count) {
+            continue;
+        }
+        let at = take(&p.vertices, &mut shares);
+        shares
+            .last_mut()
+            .expect("a share")
+            .physics
+            .push(auberean_assets::mesh::MeshPolygon {
+                id: p.id,
+                vertices: at,
+            });
+    }
+    shares
+        .into_iter()
+        .filter(|s| !s.order.is_empty())
+        .map(|s| {
+            let mut bytes = Vec::with_capacity(s.order.len() * stride);
+            for &k in &s.order {
+                bytes.extend_from_slice(&m.vertices.bytes[k * stride..(k + 1) * stride]);
+            }
+            let levels = best.map_or_else(Vec::new, |b| {
+                let l = &m.levels[b];
+                vec![auberean_assets::mesh::DetailLevel {
+                    degrade: l.degrade,
+                    detail: l.detail,
+                    fragments: l
+                        .fragments
+                        .iter()
+                        .zip(s.triangles)
+                        .filter(|(_, t)| !t.is_empty())
+                        .map(|(f, t)| auberean_assets::mesh::Fragment {
+                            material: f.material,
+                            indices: std::sync::Arc::new(t),
+                        })
+                        .collect(),
+                }]
+            });
+            let cut = Mesh {
+                vertices: auberean_assets::mesh::VertexArray {
+                    format: m.vertices.format,
+                    count: u32::try_from(s.order.len()).unwrap_or(u32::MAX),
+                    bytes,
+                    bounds: m.vertices.bounds,
+                },
+                levels,
+                polygons: Vec::new(),
+                polygon_tree: None,
+                physics_polygons: s.physics,
+                physics_tree: None,
+                ..m.clone()
+            };
+            (cut, s.order)
+        })
+        .collect()
+}
+
+/// `input` as inputs whose meshes each keep at most [`MAX_VERTICES`] vertices ([`cut_to_fit`]),
+/// each taking the vertices of its own that `input` takes.
+fn cut_input(input: Input) -> Vec<Input> {
+    if input.m.vertices.count as usize <= MAX_VERTICES {
+        return vec![input];
+    }
+    cut_to_fit(&input.m, MAX_VERTICES)
+        .into_iter()
+        .map(|(m, order)| Input {
+            m,
+            carry: input.carry.clone(),
+            only: input.only.as_ref().map(|o| {
+                order
+                    .iter()
+                    .map(|&k| o.get(k).copied().unwrap_or(false))
+                    .collect()
+            }),
+            detail: input.detail,
+            look: input.look.clone(),
+            physics: input.physics,
+            scale: input.scale,
+        })
+        .collect()
+}
+
+/// Meshes laid into AC1 models (more where one would pass AC1's vertex limit, a mesh that would
+/// itself pass it cut first, [`cut_to_fit`]), each with its levels of detail; `None` when they draw
+/// nothing (and collide with nothing they are drawn clear for).
 #[allow(clippy::too_many_lines)]
 fn build(
     ac2: &Ac2,
@@ -2654,6 +3216,7 @@ fn build(
     out: &mut Records,
     max_levels: usize,
 ) -> Result<Option<Built>, String> {
+    let inputs: Vec<Input> = inputs.into_iter().flat_map(cut_input).collect();
     // Each mesh: its vertices in the object's frame, the levels it is drawn at (its most
     // detailed, then the coarser ones AC2 marks for its highest model detail, each with the
     // distance AC2 hands over to it at), and the piece it goes in.
@@ -2674,6 +3237,8 @@ fn build(
         inside_out: bool,
     }
     let mut drawn: Vec<Drawn> = Vec::new();
+    // Whether any of the meshes has a level that draws: one with none is AC2's collision alone.
+    let mut any_drawn = false;
     let mut sizes: Vec<usize> = vec![0];
     for Input {
         m,
@@ -2694,6 +3259,7 @@ fn build(
         };
         let best = (0..m.levels.len()).max_by_key(|&k| (total(&m.levels[k]), usize::MAX - k));
         let has_drawn = best.is_some_and(|k| total(&m.levels[k]) > 0);
+        any_drawn |= has_drawn;
         if (!has_drawn && m.physics_polygons.is_empty()) || vs.len() > MAX_VERTICES {
             continue;
         }
@@ -2919,10 +3485,13 @@ fn build(
     let keep: Vec<usize> = (0..sizes.len())
         .filter(|&p| !levels[0][p].polygons.is_empty())
         .collect();
-    // A model that draws nothing is left out, unless AC2 draws it clear and it collides: its
-    // collision stays, unseen, as AC2's does.
+    // A model that draws nothing is left out, unless it collides and AC2 draws it clear or its
+    // meshes are AC2's collision alone, drawn at no level: its collision stays, unseen, as AC2's
+    // does.
     let clear = shown.iter().any(|s| s.2 == Shown::CLEAR);
-    if keep.iter().all(|&p| levels[0][p].polygons.is_empty()) && !(clear && physics > 0) {
+    if keep.iter().all(|&p| levels[0][p].polygons.is_empty())
+        && !((clear || !any_drawn) && physics > 0)
+    {
         return Ok(None);
     }
     // Each piece as an AC1 model, its coarser levels as the models its detail-level record names.
@@ -3050,6 +3619,25 @@ impl Collision {
     }
 }
 
+/// Whether polygons `rings` (corners welded to one number a place) close round an inside: every
+/// edge met by exactly two of them, running opposite ways. An edge from a corner to itself, left by
+/// a polygon that welded flat, closes nothing and opens nothing.
+fn closes<K>(rings: &[(K, Vec<u16>)]) -> bool {
+    let mut edges: BTreeMap<(u16, u16), i32> = BTreeMap::new();
+    for (_, ring) in rings {
+        for (k, &a) in ring.iter().enumerate() {
+            let b = ring[(k + 1) % ring.len()];
+            if a != b {
+                *edges.entry((a, b)).or_default() += 1;
+            }
+        }
+    }
+    !edges.is_empty()
+        && edges
+            .iter()
+            .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+}
+
 /// A model of `c` alone at scale `k`: physics polygons and their tree, nothing drawn.
 fn collision_model(
     c: &Collision,
@@ -3086,6 +3674,7 @@ fn collision_model(
         .map(|r| (0, r.iter().map(|&i| weld[usize::from(i)]).collect()))
         .collect();
     let joined = crate::ac2_world::polys::join_flat(&rings, &pos);
+    let solid = closes(&joined);
     // Only the corners a polygon names, numbered afresh.
     let mut new_id: BTreeMap<u16, u16> = BTreeMap::new();
     let mut vertices: Vec<SwVertex> = Vec::new();
@@ -3124,7 +3713,13 @@ fn collision_model(
         vertex_type: 1,
         vertices,
     };
-    let physics_bsp = dereth_builder::bsp::physics(&va, &polygons, true);
+    // A tree's solid leaves stand for the inside of what its polygons enclose. Many of AC2's rocks
+    // and arches are open shells, with no back or no underside, and a solid leaf behind such a
+    // shell reaches out through the opening: the open ground under an overhang would count as
+    // inside the rock, and a body stepping down there would be refused its footing every few
+    // frames. A shell that does not close has no inside, so its leaves are left open, as an indoor
+    // cell's always are; it is still met wherever a polygon touches.
+    let physics_bsp = dereth_builder::bsp::physics(&va, &polygons, solid);
     let id = ids.next(0x01);
     let g = GfxObj {
         id,
@@ -3380,6 +3975,264 @@ mod tests {
     //! Behavior: none (tooling: the AC2 world's statics)
     use super::*;
 
+    /// A static whose collision reaches past its block's east edge has a copy in the block east of
+    /// it: the copy's origin is inside that block, and its polygons stand where the static's do in
+    /// the world. One wholly inside its block has none.
+    #[test]
+    fn a_statics_collision_past_its_blocks_edge_is_copied_into_the_next_block_where_it_stands() {
+        // A 30 m wall along x, its middle 10 m short of the block's east edge, turned a quarter
+        // round: its far end reaches 5 m into the next block east.
+        let wall = Collision {
+            points: vec![
+                Vec3::new(0.0, -15.0, 0.0),
+                Vec3::new(0.0, 15.0, 0.0),
+                Vec3::new(0.0, 15.0, 4.0),
+            ],
+            rings: vec![vec![0, 1, 2]],
+        };
+        let turn = Quat {
+            w: std::f32::consts::FRAC_1_SQRT_2,
+            x: 0.0,
+            y: 0.0,
+            z: -std::f32::consts::FRAC_1_SQRT_2,
+        };
+        let frame = Frame::new(Vec3::new(182.0, 50.0, 10.0), turn);
+        let made = copies_beyond((0x40, 0x40), frame, Vec3::new(1.0, 1.0, 1.0), &wall);
+        assert_eq!(made.len(), 1, "one block beyond");
+        let ((bx, by), at, moved) = &made[0];
+        assert_eq!((*bx, *by), (0x41, 0x40));
+        assert!(at.origin.x >= 0.0 && at.origin.x < 1.0, "{:?}", at.origin);
+        // Every corner stands where the static's does, measured in the world.
+        for (p, q) in wall.points.iter().zip(&moved.points) {
+            let here = frame.origin.add(crate::ac2_world::rooms::turn(turn, *p));
+            let there = at.origin.add(crate::ac2_world::rooms::turn(turn, *q));
+            assert!(
+                (here.x - (there.x + 192.0)).abs() < 1e-3
+                    && (here.y - there.y).abs() < 1e-3
+                    && (here.z - there.z).abs() < 1e-3,
+                "{here:?} {there:?}"
+            );
+        }
+        let inside = Frame::new(Vec3::new(100.0, 50.0, 10.0), turn);
+        assert!(copies_beyond((0x40, 0x40), inside, Vec3::new(1.0, 1.0, 1.0), &wall).is_empty());
+    }
+
+    /// A drawn polygon is drawn as a fan of triangles from its first corner, the picture spread
+    /// across each by its corners' coordinates. The hut by the water at 0xB87D (AC2's `0x4700029A`)
+    /// has floor and wall triangles that share edges and a plane but not one map of their
+    /// coordinates: joined, the picture smeared across the fan. Every polygon of the hut as made
+    /// is one map's.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn the_huts_polygons_each_carry_one_map_of_their_pictures_coordinates() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        make_model(
+            &wr,
+            &ac2,
+            0x4700_029A,
+            false,
+            &mut pictures,
+            &mut ids,
+            &mut out,
+            1,
+        )
+        .expect("reads")
+        .expect("the hut");
+        let (mut joined, mut bent) = (0, 0);
+        for (id, bytes) in out.0.iter().filter(|(id, _)| id.raw() >> 24 == 0x01) {
+            let g = <dereth_assets::GfxObj as dereth_assets::Decode>::decode_payload(*id, bytes)
+                .expect("a model");
+            let at: std::collections::BTreeMap<u16, &SwVertex> = g
+                .vertex_array
+                .vertices
+                .iter()
+                .filter_map(|v| Some((u16::try_from(v.id).ok()?, v)))
+                .collect();
+            let pos: Vec<[f64; 3]> = (0..=at.keys().max().copied().unwrap_or(0))
+                .map(|k| {
+                    at.get(&k).map_or([0.0; 3], |v| {
+                        [
+                            f64::from(v.position.x),
+                            f64::from(v.position.y),
+                            f64::from(v.position.z),
+                        ]
+                    })
+                })
+                .collect();
+            let uv: Vec<[f64; 2]> = (0..pos.len())
+                .map(|k| {
+                    let k = u16::try_from(k).unwrap_or(u16::MAX);
+                    at.get(&k)
+                        .and_then(|v| v.uvs.first())
+                        .map_or([0.0; 2], |&(u, w)| [f64::from(u), f64::from(w)])
+                })
+                .collect();
+            for p in g.polygons.iter().filter(|p| p.vertex_ids.len() > 3) {
+                joined += 1;
+                let pts: Vec<[f64; 3]> =
+                    p.vertex_ids.iter().map(|&i| pos[usize::from(i)]).collect();
+                let n = crate::ac2_world::polys::normal(&pts).expect("a flat polygon");
+                if !crate::ac2_world::polys::one_map(&p.vertex_ids, &pos, &uv, n) {
+                    bent += 1;
+                }
+            }
+        }
+        assert!(joined > 0, "some of its triangles are joined");
+        assert_eq!(bent, 0, "of {joined} joined polygons");
+    }
+
+    /// A strip of `n` triangles over `n + 2` vertices, three floats each, every vertex named.
+    fn strip(n: u16) -> Mesh {
+        let count = n + 2;
+        let mut bytes = Vec::new();
+        for k in 0..count {
+            for v in [f32::from(k), f32::from(k % 2), 0.0] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let indices: Vec<u16> = (0..n).flat_map(|k| [k, k + 1, k + 2]).collect();
+        Mesh {
+            vertices: auberean_assets::mesh::VertexArray {
+                format: 0x2,
+                count: u32::from(count),
+                bytes,
+                bounds: auberean_primitives::BBox::default(),
+            },
+            levels: vec![auberean_assets::mesh::DetailLevel {
+                fragments: vec![auberean_assets::mesh::Fragment {
+                    material: 0,
+                    indices: std::sync::Arc::new(indices),
+                }],
+                ..Default::default()
+            }],
+            ..Mesh::default()
+        }
+    }
+
+    /// A mesh over the vertex limit is cut into meshes within it, by its triangles in its order:
+    /// every triangle lands in exactly one of them, over the same vertices it named, and the cut
+    /// is the same each time it is made. A mesh within the limit is left whole.
+    #[test]
+    fn a_mesh_over_the_vertex_limit_is_cut_by_its_triangles_the_same_way_each_time() {
+        let m = strip(40);
+        let cut = cut_to_fit(&m, 10);
+        assert!(cut.len() > 1, "{} meshes", cut.len());
+        let mut triangles: Vec<[usize; 3]> = Vec::new();
+        for (piece, order) in &cut {
+            assert!(
+                piece.vertices.count as usize <= 10,
+                "{}",
+                piece.vertices.count
+            );
+            assert_eq!(piece.vertices.bytes.len(), order.len() * 12);
+            for tri in piece.levels[0].fragments[0].indices.as_chunks::<3>().0 {
+                triangles.push(tri.map(|i| order[usize::from(i)]));
+            }
+        }
+        let want: Vec<[usize; 3]> = (0..40usize).map(|k| [k, k + 1, k + 2]).collect();
+        assert_eq!(triangles, want);
+        assert_eq!(cut, cut_to_fit(&m, 10));
+        assert_eq!(cut_to_fit(&m, 42).len(), 1);
+    }
+
+    /// AC2's four objects drawn by a mesh of more vertices than an AC1 model keeps (the great
+    /// tower by the shore at 0x9826, AC2's `0x47003D71`, among them) were left out whole, walls
+    /// and all. Each is made, every model within the limit, drawing and colliding; and made
+    /// twice, its records are the same.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn objects_over_the_vertex_limit_are_made_in_models_within_it() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let make = |object: u32| {
+            let (mut ids, mut out, mut pictures) =
+                (Ids::default(), Records::default(), Pictures::default());
+            let m = make_model(
+                &wr,
+                &ac2,
+                object,
+                false,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                1,
+            )
+            .expect("reads");
+            (m, out)
+        };
+        for object in [0x4700_3D71, 0x4700_3D96, 0x4700_3D9A, 0x4700_3DC5] {
+            let (model, out) = make(object);
+            let model = model.unwrap_or_else(|why| panic!("{object:08X}: {why}"));
+            assert!(model.collision.is_some(), "{object:08X}");
+            assert!(!model.parts.is_empty(), "{object:08X}");
+            for id in &model.parts {
+                let g = <dereth_assets::GfxObj as dereth_assets::Decode>::decode_payload(
+                    *id, &out.0[id],
+                )
+                .expect("a model");
+                assert!(
+                    g.vertex_array.vertices.len() <= MAX_VERTICES,
+                    "{object:08X}"
+                );
+                assert!(!g.polygons.is_empty(), "{object:08X}");
+            }
+            let (again, out_again) = make(object);
+            assert_eq!(again.expect("made again").parts, model.parts);
+            assert_eq!(out_again.0, out.0, "{object:08X}");
+        }
+    }
+
+    /// Some of AC2's objects collide by a mesh of their own that AC2 draws at no level. The Arwic
+    /// Vault's stairs (AC2's `0x47000258`) are such an object: its torches and the portal at the
+    /// top move with its idle, its steps by a collision mesh that stands still, which a body climbs
+    /// in AC2. Made, it keeps that mesh's collision as its stairs: a slope from the vault's floor
+    /// up past four meters. And an object of nothing but such a mesh (`0x47003C0E`, placed in
+    /// AC2's dungeons) is made as its collision alone.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn collision_ac2_draws_at_no_level_is_kept() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let mut made = |object: u32| {
+            make_model(
+                &wr,
+                &ac2,
+                object,
+                false,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                1,
+            )
+            .expect("reads")
+        };
+        let stairs = made(0x4700_0258).expect("the stairs");
+        assert_eq!(stairs.made, MADE_MOVING);
+        let c = stairs.collision.as_ref().expect("the stairs' collision");
+        let (lo, hi) = bounds(c.points.iter().copied());
+        assert!(hi.z - lo.z > 4.0, "{lo:?}..{hi:?}");
+        let alone = made(0x4700_3C0E).expect("the collision alone");
+        assert!(alone.parts.is_empty(), "{:?}", alone.parts);
+        assert!(alone.collision.is_some());
+    }
+
     /// The bounds of AC2 object `object` as made, drawn and collided with.
     fn drawn_and_collided(object: u32) -> ((Vec3, Vec3), (Vec3, Vec3)) {
         let dir = auberean_dat::testing::require_target_install();
@@ -3416,6 +4269,37 @@ mod tests {
                 (a - b).abs() < 1.0,
                 "collision {lo:?}..{hi:?}, drawn {dlo:?}..{dhi:?}"
             );
+        }
+    }
+
+    /// AC2's portal stones (the two-way portal, the one-way portal and the portal pad) are drawn
+    /// and keep their collision: a platform a world's portal stands on, and steps a player climbs.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn the_portal_stones_of_ac2_are_drawn_and_keep_their_collision() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        for object in [0x4700_03E9, 0x4700_03E8, 0x4700_0398] {
+            let m = make_model(
+                &wr,
+                &ac2,
+                object,
+                false,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                1,
+            )
+            .expect("reads")
+            .expect("the model");
+            assert!(!m.parts.is_empty(), "{object:08X} draws");
+            assert!(m.collision.is_some(), "{object:08X} has no collision");
         }
     }
 
@@ -3812,6 +4696,57 @@ mod tests {
     fn decoded(out: &Records, id: DataId) -> GfxObj {
         use dereth_assets::Decode;
         GfxObj::decode_payload(id, &out.0[&id]).expect("a model")
+    }
+
+    /// A 2 × 2 × 2 m box standing on the ground, each face turned outward; without its floor, a
+    /// hood over open ground.
+    fn box_shell(floor: bool) -> Collision {
+        let mut rings = vec![
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        if floor {
+            rings.push(vec![0, 3, 2, 1]);
+        }
+        Collision {
+            points: vec![
+                Vec3::new(-1.0, -1.0, 0.0),
+                Vec3::new(1.0, -1.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(-1.0, 1.0, 0.0),
+                Vec3::new(-1.0, -1.0, 2.0),
+                Vec3::new(1.0, -1.0, 2.0),
+                Vec3::new(1.0, 1.0, 2.0),
+                Vec3::new(-1.0, 1.0, 2.0),
+            ],
+            rings,
+        }
+    }
+
+    /// The leaves of a collision model's tree marked solid.
+    fn solid_leaves(c: &Collision) -> usize {
+        let (mut ids, mut out) = (Ids::default(), Records::default());
+        let id = collision_model(c, Vec3::new(1.0, 1.0, 1.0), &mut ids, &mut out).unwrap();
+        let g = decoded(&out, id);
+        let tree = g.physics_bsp.expect("a tree");
+        assert!(
+            tree.nodes.iter().any(|n| !n.in_polys.is_empty()),
+            "its polygons are still in the tree to be met"
+        );
+        tree.nodes.iter().filter(|n| n.solid == Some(1)).count()
+    }
+
+    #[test]
+    fn a_statics_collision_that_closes_round_an_inside_keeps_its_solid_leaves() {
+        assert!(solid_leaves(&box_shell(true)) > 0);
+    }
+
+    #[test]
+    fn a_statics_collision_open_underneath_has_no_solid_leaves_to_reach_the_ground_below() {
+        assert_eq!(solid_leaves(&box_shell(false)), 0);
     }
 
     #[test]

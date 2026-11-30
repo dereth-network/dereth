@@ -43,6 +43,7 @@
 #![doc(html_no_source)]
 
 pub mod archive;
+pub mod bands;
 pub mod btree;
 pub mod client_layer;
 pub mod container;

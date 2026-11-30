@@ -322,29 +322,28 @@ pub fn look_color(
     out
 }
 
-/// Picture list `list`'s largest level no more than `limit` a side, its colors made over by
-/// `bake`, as an image texture: its id.
+/// Picture list `list`'s largest level, its colors made over by `bake`, as an image texture: its
+/// id.
 ///
 /// # Errors
 /// The picture will not read.
 pub fn baked_texture(
     ac2: &Ac2,
     list: u32,
-    limit: u32,
     category: u32,
     bake: &Bake,
     ids: &mut dyn NewIds,
     out: &mut Records,
 ) -> Result<DataId, String> {
     let p = ac2
-        .picture(list, limit)
+        .largest_picture(list)
         .ok_or_else(|| format!("AC2 picture {list:08X} will not read"))?;
     let rgba = bake.apply(&p.texels);
     let bgra: Vec<u8> = rgba
         .chunks(4)
         .flat_map(|t| [t[2], t[1], t[0], t[3]])
         .collect();
-    let name = format!("picture {list:08X} {limit} baked {:?}", bake.key());
+    let name = format!("picture {list:08X} baked {:?}", bake.key());
     let (rs_id, st_id) = (ids.next_for(0x06, &name), ids.next_for(0x05, &name));
     let rs = RenderSurface {
         id: rs_id,

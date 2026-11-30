@@ -12,7 +12,7 @@
 //!   unarmed combat), each with its own Ready where the table gives one, the links between them
 //!   (eased from one pose to the next where they stand apart), and its **combat table**: the
 //!   attacks the server may choose by height. Its death plays where it stands and ends on the
-//!   ground; it turns at AC2's own rate.
+//!   ground; it turns at AC2's own rate, in place from Ready and as it walks or runs.
 //! - **Its collision**, from its skin: a radius that reaches its head and its blows, so a target
 //!   it closes on stays outside it, and the one or two spheres that make it solid, in the shape
 //!   Asheron's Call's creatures' spheres take.
@@ -367,6 +367,8 @@ pub struct Made {
     /// Its death's sideways travel taken out, and how far its last pose was raised to the ground
     /// (lowered, where negative).
     pub death: Option<(f64, f64)>,
+    /// Its sounds: its sound table, and what each clip plays.
+    pub sounds: super::sound::Sounds,
 }
 
 /// A made creature's size against AC2's.
@@ -387,7 +389,6 @@ type Surfaces = (Vec<(DataId, bool)>, Vec<Option<DataId>>);
 fn surfaces(
     ac2: &Ac2,
     b: &Bound,
-    limit: u32,
     pictures: &mut Pictures,
     ids: &mut Ids,
     out: &mut Records,
@@ -398,7 +399,7 @@ fn surfaces(
         let mut texture = None;
         let surface = match list {
             Some(list) => {
-                let (tex, _) = pictures.texture(ac2, list, limit, IMAGE_CATEGORY, ids, out)?;
+                let (tex, _) = pictures.texture(ac2, list, IMAGE_CATEGORY, ids, out)?;
                 texture = Some(tex);
                 let clear = ac2
                     .picture(list, 128)
@@ -587,17 +588,12 @@ fn looks(
                 Some(bake) => match baked.get(&(p.list, bake.key())) {
                     Some(id) => *id,
                     None => {
-                        let id =
-                            baked_texture(ac2, p.list, t.picture, IMAGE_CATEGORY, bake, ids, out)?;
+                        let id = baked_texture(ac2, p.list, IMAGE_CATEGORY, bake, ids, out)?;
                         baked.insert((p.list, bake.key()), id);
                         id
                     }
                 },
-                None => {
-                    pictures
-                        .texture(ac2, p.list, t.picture, IMAGE_CATEGORY, ids, out)?
-                        .0
-                }
+                None => pictures.texture(ac2, p.list, IMAGE_CATEGORY, ids, out)?.0,
             };
             if new != old && !swaps.contains(&(old, new)) {
                 swaps.push((old, new));
@@ -1201,11 +1197,13 @@ const fn class(c: MotionCommand) -> u32 {
 /// again; a walk or a run carries the body forward `travel` meters (AC2's size) a round, spread
 /// evenly over its frames, as the object's own motion; a death (`dying`) is [`settle`]d, and
 /// what that changed is returned with it.
+#[allow(clippy::too_many_arguments)] // LINT-OK: an animation's every part, each said once.
 fn animation(
     b: &Bound,
     clip: &NativeClip,
     id: DataId,
     hit: Option<(f64, &super::table::Attack)>,
+    cues: &[(f64, u32)],
     looped: bool,
     travel: Option<f64>,
     dying: bool,
@@ -1215,18 +1213,28 @@ fn animation(
     // LINT-OK: a clip's length in steps is small and positive.
     let steps = ((period * RATE).round() as usize).max(1);
     let count = if looped { steps } else { steps + 1 };
-    let hit_frame = hit.map(|(share, _)| {
+    let frame_at = |share: f64| {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // LINT-OK: a share of a small frame count.
         let f = (share * steps as f64).round() as usize;
         f.min(count - 1)
-    });
+    };
+    let hit_frame = hit.map(|(share, _)| frame_at(share));
     let mut part_frames = (0..count)
         .map(|k| {
             let t = (period * k as f64 / steps as f64)
                 .min(period - 1e-4)
                 .max(0.0);
-            let mut hooks = Vec::new();
+            // Each sound where AC2 plays it, either way the clip plays.
+            let mut hooks: Vec<AnimHook> = cues
+                .iter()
+                .filter(|(share, _)| frame_at(*share) == k)
+                .map(|&(_, sound_type)| AnimHook {
+                    hook_type: 2,
+                    direction: 0,
+                    data: HookData::SoundTable { sound_type },
+                })
+                .collect();
             if let (Some(at), Some((_, a))) = (hit_frame, hit) {
                 if at == k {
                     #[allow(clippy::cast_possible_truncation)] // LINT-OK: single precision.
@@ -1350,6 +1358,32 @@ fn blend(b: &Bound, from: &[Frame], to: &[Frame], id: DataId, count: usize) -> A
     }
 }
 
+/// A cycle's bitfield bit that lets it start only from its stance's Ready (or while it already
+/// plays), as Asheron's Call's own turn cycles carry it.
+const TURN_ONLY_FROM_READY: u8 = 2;
+
+/// The turn as a modifier, for a body that turns while it walks or runs: right at `turn` radians a
+/// second and left at the opposite, under the keys of no stance, so every stance turns so. A table
+/// with no turn has none.
+fn turn_modifiers(turn: Option<f64>) -> Vec<MotionData> {
+    let Some(w) = turn else {
+        return Vec::new();
+    };
+    let any = MotionCommand(0);
+    vec![
+        entry(
+            dereth_animation::MotionTable::key(any, MotionCommand::TURN_RIGHT),
+            Vec::new(),
+            Some(w),
+        ),
+        entry(
+            dereth_animation::MotionTable::key(any, MotionCommand::TURN_LEFT),
+            Vec::new(),
+            Some(-w),
+        ),
+    ]
+}
+
 #[allow(clippy::cast_possible_truncation)] // LINT-OK: the files hold single precision.
 fn entry(key: u32, anims: Vec<AnimData>, omega: Option<f64>) -> MotionData {
     MotionData {
@@ -1371,7 +1405,7 @@ fn entry(key: u32, anims: Vec<AnimData>, omega: Option<f64>) -> MotionData {
 pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Made, String> {
     let b = bind(ac2, t)?;
     let mut pictures = Pictures::default();
-    let (surfaces, textures) = surfaces(ac2, &b, t.picture, &mut pictures, ids, out)?;
+    let (surfaces, textures) = surfaces(ac2, &b, &mut pictures, ids, out)?;
     let mut looks = looks(ac2, t, &b, &textures, &mut pictures, ids, out)?;
     let materials = part_materials(&b);
     for l in &mut looks {
@@ -1413,6 +1447,7 @@ pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Ma
     let vertices = body.vertices.len();
     out.add(body.id, body.encode());
 
+    let sounds = super::sound::make(ac2, t, ids, out)?;
     let mtable_id = ids.next(0x09);
     let ctable_id = ids.next(0x30);
     let mut cycles: Vec<MotionData> = Vec::new();
@@ -1458,7 +1493,16 @@ pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Ma
             *done
         } else {
             let id = ids.next(0x03);
-            let (a, settled) = animation(&b, &clip, id, hit, looped, travel, dying);
+            let (a, settled) = animation(
+                &b,
+                &clip,
+                id,
+                hit,
+                sounds.cues(m.animation),
+                looped,
+                travel,
+                dying,
+            );
             if settled.is_some() {
                 death = settled;
             }
@@ -1519,11 +1563,17 @@ pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Ma
                 if omega.is_some() {
                     turn = omega;
                 }
-                cycles.push(entry(
+                let mut cycle = entry(
                     dereth_animation::MotionTable::key(style, command),
                     vec![whole],
                     omega,
-                ));
+                );
+                if command == MotionCommand::TURN_RIGHT {
+                    // Turning in place starts only from a stance's Ready; turning while moving is
+                    // the modifier below.
+                    cycle.bitfield = TURN_ONLY_FROM_READY;
+                }
+                cycles.push(cycle);
                 starts.insert((style.0, command.0), anim_id);
             } else {
                 // An action played once from Ready: a link.
@@ -1655,7 +1705,7 @@ pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Ma
             .map(|s| (s.0, MotionCommand::READY.0))
             .collect(),
         cycles,
-        modifiers: Vec::new(),
+        modifiers: turn_modifiers(turn),
         links,
     };
     out.add(mtable_id, table.encode());
@@ -1694,6 +1744,7 @@ pub fn make(ac2: &Ac2, t: &Table, ids: &mut Ids, out: &mut Records) -> Result<Ma
             })
             .collect(),
         death,
+        sounds,
     })
 }
 
@@ -1870,6 +1921,56 @@ mod tests {
         made("tyrant")
     }
 
+    /// The sound types the animation made for motion `command` plays.
+    fn sounds_of(m: &Made, out: &Records, command: &str) -> std::collections::BTreeSet<u32> {
+        let (_, _, anim, ..) = m
+            .motions
+            .iter()
+            .find(|x| x.0 == command)
+            .unwrap_or_else(|| panic!("no {command}"));
+        let a: Animation = read(out, *anim);
+        a.part_frames
+            .iter()
+            .flat_map(|f| f.hooks.iter())
+            .filter_map(|h| match h.data {
+                HookData::SoundTable { sound_type } => Some(sound_type),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The tyrant swings, is wounded and dies to AC2's own sounds: each a sound type its clip's
+    /// animation plays and its sound table holds, every row a wave of its own in PCM; its wound
+    /// is also the three wounds the server plays on a hard blow.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn the_tyrants_swing_wound_and_death_play_waves_of_its_own() {
+        use super::super::sound::kind;
+        let (m, out) = tyrant();
+        let table: dereth_assets::SoundTable = read(&out, m.sounds.table.expect("a sound table"));
+        let keys: std::collections::BTreeSet<u32> =
+            table.nodes[1..].iter().map(|n| n.key).collect();
+        for n in &table.nodes[1..] {
+            for e in &n.data {
+                let w: dereth_assets::Wave = read(&out, e.sound_id);
+                assert_eq!(w.format.map(|f| f.format_tag), Some(1), "{:?}", e.sound_id);
+            }
+        }
+        for k in kind::WOUND {
+            assert!(keys.contains(&k), "wound {k:#X} in {keys:X?}");
+        }
+        let swing = sounds_of(&m, &out, "AttackHigh1");
+        let wound = sounds_of(&m, &out, "Twitch1");
+        let death = sounds_of(&m, &out, "Dead");
+        assert!(!swing.is_empty() && swing.is_subset(&keys), "{swing:X?}");
+        assert!(wound.contains(&kind::WOUND[0]), "{wound:X?}");
+        assert!(death.iter().any(|k| kind::DEATH.contains(k)), "{death:X?}");
+        assert!(death.is_subset(&keys), "{death:X?}");
+    }
+
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
@@ -1893,11 +1994,8 @@ mod tests {
                 .collect()
         };
         // Left out, the default scale; set, the table's own.
-        let set = Table::parse(&text.replace(
-            "picture = 512\n",
-            "picture = 512\ndetail_distance_scale = 2.0\n",
-        ))
-        .expect("the table reads");
+        let set = Table::parse(&text.replace("icon = ", "detail_distance_scale = 2.0\nicon = "))
+            .expect("the table reads");
         assert_eq!(set.detail_distance_scale, Some(2.0));
         for (t, scale) in [(&kept, DETAIL_DISTANCE_SCALE), (&set, 2.0)] {
             let mut out = Records::default();
@@ -2553,5 +2651,148 @@ mod tests {
         assert_eq!(c.spheres.len(), 2);
         assert!(c.spheres[0].0.y.abs() < 1e-9 && c.spheres[1].0.y.abs() < 1e-9);
         assert!(c.spheres[1].0.z > c.spheres[0].0.z);
+    }
+
+    /// Every creature's turn cycle starts only from its stance's Ready, and its table carries the
+    /// turn as a modifier too, right and left at its own rate under no stance's key: what lets it
+    /// turn while it walks or runs, as Asheron's Call's own tables let theirs.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn every_creatures_turn_starts_from_ready_and_turns_it_while_it_moves() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ac2-creatures");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("the tables")
+            .filter_map(|e| {
+                let n = e.ok()?.file_name().into_string().ok()?;
+                n.strip_suffix(".toml").map(str::to_owned)
+            })
+            .collect();
+        names.sort();
+        assert!(names.len() >= 12, "{names:?}");
+        let any = MotionCommand(0);
+        for name in names {
+            let (made, out) = made(&name);
+            let table: MotionTable = read(&out, made.motion_table);
+            let turns: Vec<&MotionData> = STYLES
+                .iter()
+                .map(|&style| cycle(&table, style, MotionCommand::TURN_RIGHT))
+                .collect();
+            #[allow(clippy::cast_possible_truncation)] // the file's single precision
+            let w = made.turn as f32;
+            for c in &turns {
+                assert_eq!(
+                    c.bitfield & TURN_ONLY_FROM_READY,
+                    TURN_ONLY_FROM_READY,
+                    "{name}"
+                );
+                assert_eq!(c.omega, Some(Vec3::new(0.0, 0.0, w)), "{name}");
+            }
+            let modifier = |command: MotionCommand| {
+                table
+                    .modifiers
+                    .iter()
+                    .find(|m| m.key == dereth_animation::MotionTable::key(any, command))
+                    .unwrap_or_else(|| panic!("{name}: no {command:?} modifier"))
+            };
+            let right = modifier(MotionCommand::TURN_RIGHT);
+            let left = modifier(MotionCommand::TURN_LEFT);
+            assert!(right.anims.is_empty() && left.anims.is_empty(), "{name}");
+            assert_eq!(right.omega, Some(Vec3::new(0.0, 0.0, w)), "{name}");
+            assert_eq!(left.omega, Some(Vec3::new(0.0, 0.0, -w)), "{name}");
+            assert_eq!((right.flags, left.flags), (2, 2), "{name}");
+        }
+    }
+
+    /// The tyrant running in its combat stance and told to turn keeps running, its run's
+    /// animation still playing, and turns as it goes; one standing in Ready turns in place.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn a_running_tyrant_told_to_turn_keeps_running_as_it_turns() {
+        use std::sync::Arc;
+        let (made, out) = tyrant();
+        let mut assets = dereth_animation::MapAssets::default();
+        for id in out.0.keys() {
+            if id.0 >> 24 == 0x03 {
+                let a: Animation = read(&out, *id);
+                assets.animations.insert(
+                    id.0,
+                    Arc::new(dereth_world_data::anim_convert::animation(&a)),
+                );
+            }
+        }
+        let table: MotionTable = read(&out, made.motion_table);
+        let data = Arc::new(dereth_world_data::anim_convert::motion_table(&table));
+        let t = dereth_animation::MotionTable::new(Arc::clone(&data));
+        let mut state = dereth_animation::MotionState::new();
+        let mut seq = dereth_animation::Sequence::new();
+        t.set_default_state(&mut state, &mut seq, &assets)
+            .expect("its default state");
+        t.do_object_motion(
+            MotionCommand::HAND_COMBAT,
+            &mut state,
+            &mut seq,
+            1.0,
+            &assets,
+        )
+        .expect("into combat");
+        t.do_object_motion(
+            MotionCommand::RUN_FORWARD,
+            &mut state,
+            &mut seq,
+            1.0,
+            &assets,
+        )
+        .expect("runs");
+        let run = cycle(
+            &table,
+            MotionCommand::HAND_COMBAT,
+            MotionCommand::RUN_FORWARD,
+        )
+        .anims[0]
+            .anim_id;
+        t.do_object_motion(
+            MotionCommand::TURN_RIGHT,
+            &mut state,
+            &mut seq,
+            1.0,
+            &assets,
+        )
+        .expect("turns as it runs");
+        assert_eq!(state.substate, MotionCommand::RUN_FORWARD);
+        assert_eq!(
+            seq.nodes().last().map(|n| n.anim_id),
+            Some(run),
+            "the run still plays"
+        );
+        assert!(seq.omega.z.abs() > 0.0, "and turns: {:?}", seq.omega);
+
+        // Standing, the turn is its own cycle.
+        let mut state = dereth_animation::MotionState::new();
+        let mut seq = dereth_animation::Sequence::new();
+        t.set_default_state(&mut state, &mut seq, &assets)
+            .expect("its default state");
+        t.do_object_motion(
+            MotionCommand::HAND_COMBAT,
+            &mut state,
+            &mut seq,
+            1.0,
+            &assets,
+        )
+        .expect("into combat");
+        t.do_object_motion(
+            MotionCommand::TURN_RIGHT,
+            &mut state,
+            &mut seq,
+            1.0,
+            &assets,
+        )
+        .expect("turns in place");
+        assert_eq!(state.substate, MotionCommand::TURN_RIGHT);
     }
 }

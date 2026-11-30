@@ -25,17 +25,17 @@ pub const TILED: u8 = 1;
 /// How an environment's polygons name their surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slots {
-    /// One slot for each surface its materials make, as one cell draws it: a material drawn clear
-    /// draws nothing.
-    BySurface,
     /// One slot for each of the mesh's materials, in its order, whatever it is drawn with: the
     /// environment serves every look, a look being a list of surfaces ([`look_surfaces`]).
     ByMaterial,
 }
 
 /// AC2's cell mesh `mesh` as an AC1 environment of one cell shape: its id, the surfaces its cell
-/// draws with, and the polygon of the shape each of AC2's portals is; `None` for a mesh that
-/// will not read. Its cell tree is cut at its doorways, so it ends where the room beyond begins.
+/// draws with in the mesh's own look, and the polygon of the shape each of AC2's portals is;
+/// `None` for a mesh that will not read. One surface slot for each of the mesh's materials in its
+/// order, then the clear one its doorways draw with, so a cell dressed in another look draws the
+/// same environment with that look's surfaces ([`dressed_surfaces`]). Its cell tree is cut at its
+/// doorways, so it ends where the room beyond begins.
 #[allow(clippy::too_many_arguments)]
 pub fn environment(
     wr: &WorldRecords,
@@ -50,7 +50,7 @@ pub fn environment(
         wr,
         ac2,
         mesh,
-        Slots::BySurface,
+        Slots::ByMaterial,
         true,
         pictures,
         ids,
@@ -104,14 +104,48 @@ pub fn look_surfaces(
     out: &mut Records,
     made: &mut BTreeMap<statics::MadeKey, statics::Made>,
 ) -> Result<Option<Vec<DataId>>, String> {
+    if wr.get::<CellMesh>(mesh).is_none() {
+        return Ok(None);
+    }
+    let look: Option<PartLook> =
+        key.and_then(|k| auberean_world::place::appearance_look(wr, k, 0.0));
+    let clear = clear_surface(ids, out);
+    dressed_surfaces(
+        wr,
+        ac2,
+        mesh,
+        look.as_ref(),
+        clear,
+        pictures,
+        ids,
+        out,
+        made,
+    )
+}
+
+/// The surfaces an environment made by material from `mesh` ([`environment`],
+/// [`environment_by_material`]) draws with in `look` (`None`: the mesh's own materials): one for
+/// each of its materials (`clear` where the look draws it clear), then `clear`. `None` for a mesh
+/// that will not read.
+///
+/// # Errors
+/// A picture that will not read.
+#[allow(clippy::too_many_arguments)]
+pub fn dressed_surfaces(
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    mesh: u32,
+    look: Option<&PartLook>,
+    clear: DataId,
+    pictures: &mut Pictures,
+    ids: &mut dyn NewIds,
+    out: &mut Records,
+    made: &mut BTreeMap<statics::MadeKey, statics::Made>,
+) -> Result<Option<Vec<DataId>>, String> {
     let Some(cm) = wr.get::<CellMesh>(mesh) else {
         return Ok(None);
     };
     let m = &cm.mesh;
-    let look: Option<PartLook> =
-        key.and_then(|k| auberean_world::place::appearance_look(wr, k, 0.0));
-    let look = look.as_ref();
-    let clear = clear_surface(ids, out);
     let mut surfaces = Vec::with_capacity(m.materials.len() + 1);
     for mi in &m.materials {
         let (surface, _, _) =
@@ -130,6 +164,7 @@ pub fn look_surfaces(
 pub struct Pending {
     mesh: u32,
     slots: Slots,
+    cut: bool,
     va: VertexArray,
     polygons: Vec<Polygon>,
     portal_polygons: Vec<u16>,
@@ -144,6 +179,7 @@ pub struct Pending {
 pub struct Built {
     mesh: u32,
     slots: Slots,
+    cut: bool,
     shape: CellStruct,
     surfaces: Vec<DataId>,
     portal_polygons: Vec<u16>,
@@ -167,7 +203,7 @@ pub fn pending(
         wr,
         ac2,
         mesh,
-        Slots::BySurface,
+        Slots::ByMaterial,
         true,
         pictures,
         ids,
@@ -192,6 +228,7 @@ impl Pending {
         Ok(Built {
             mesh: self.mesh,
             slots: self.slots,
+            cut: self.cut,
             shape,
             surfaces: self.surfaces,
             portal_polygons: self.portal_polygons,
@@ -205,7 +242,12 @@ impl Built {
     pub fn store(self, ids: &mut dyn NewIds, out: &mut Records) -> Room {
         let id = ids.next_for(
             0x0D,
-            &format!("environment {:08X} {:?}", self.mesh, self.slots),
+            &format!(
+                "environment {:08X} {:?}{}",
+                self.mesh,
+                self.slots,
+                if self.cut { " cut" } else { "" }
+            ),
         );
         let env = Environment {
             id,
@@ -299,17 +341,6 @@ fn prepare(
         let (surface, _, _) =
             statics::surface_of(ac2, mi.0, m.kind, None, pictures, ids, out, made)?;
         let (s, both) = match (slots, surface) {
-            (Slots::BySurface, None) => continue,
-            (Slots::BySurface, Some((surface, both))) => {
-                let s = surfaces
-                    .iter()
-                    .position(|x| *x == surface)
-                    .unwrap_or_else(|| {
-                        surfaces.push(surface);
-                        surfaces.len() - 1
-                    });
-                (s, both)
-            }
             (Slots::ByMaterial, surface) => {
                 let k = f.material as usize;
                 if let Some(slot) = by_material.get_mut(k) {
@@ -402,18 +433,65 @@ fn prepare(
     for (k, p) in physics.iter_mut().enumerate() {
         p.poly_id = i16::try_from(k).unwrap_or(i16::MAX);
     }
+    // The cell tree, cut only at the room's own doorways.
+    let doorway_points = portal_points.clone();
+    // A room with no doorway at all, one AC2 reaches by a portal object alone, takes one portal of
+    // its own: AC1 holds no point in a cell with no portal, so the room could hold no one. It is a
+    // sliver drawn clear in the corner of the room's box, leading back into the room, which nothing
+    // sees or walks through.
+    let mut va = va;
+    if cm.portals.is_empty() && !polygons.is_empty() {
+        let lo = va.vertices.iter().fold([f32::MAX; 3], |m, v| {
+            [
+                m[0].min(v.position.x),
+                m[1].min(v.position.y),
+                m[2].min(v.position.z),
+            ]
+        });
+        let corners = [
+            Vec3::new(lo[0] + SLIVER, lo[1] + SLIVER, lo[2] + SLIVER),
+            Vec3::new(lo[0] + 2.0 * SLIVER, lo[1] + SLIVER, lo[2] + SLIVER),
+            Vec3::new(lo[0] + SLIVER, lo[1] + 2.0 * SLIVER, lo[2] + SLIVER),
+        ];
+        let first = va.vertices.len();
+        for (k, c) in corners.iter().enumerate() {
+            va.vertices.push(SwVertex {
+                id: i16::try_from(first + k).unwrap_or(i16::MAX),
+                position: *c,
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                uvs: vec![(0.0, 0.0)],
+            });
+        }
+        let ids_of: Vec<u16> = (first..first + 3)
+            .map(|k| u16::try_from(k).unwrap_or(u16::MAX))
+            .collect();
+        portal_polygons.push(u16::try_from(polygons.len()).map_err(|e| e.to_string())?);
+        portal_points.push(corners.to_vec());
+        polygons.push(Polygon {
+            poly_id: i16::try_from(polygons.len()).unwrap_or(i16::MAX),
+            num_pts: 3,
+            stippling: 4,
+            sides_type: 0,
+            pos_surface: clear_slot,
+            neg_surface: u16::MAX,
+            vertex_ids: ids_of,
+            pos_uv_indices: None,
+            neg_uv_indices: None,
+        });
+    }
     // Vertex ids stay the mesh's: one array serves the drawn and the physics polygons.
     // The cell tree: the box about the room, as AC2's own cell tree is (the hull of every vertex
     // of AC2's carved rooms takes the tree builder minutes), cut at its doorways when asked so it
     // ends where its neighbors begin.
     let cell_bsp = if cut_at_doorways {
-        cell_tree(&va, &portal_points)
+        cell_tree(&va, &doorway_points)
     } else {
         box_tree(&va)
     };
     Ok(Some(Pending {
         mesh,
         slots,
+        cut: cut_at_doorways,
         va,
         polygons,
         portal_polygons,
@@ -423,6 +501,9 @@ fn prepare(
         portal_points,
     }))
 }
+
+/// How far in from its box's corner, and how small, the doorway of a room with none is, meters.
+const SLIVER: f32 = 0.01;
 
 /// How far past its own doorway a cell's tree reaches: a point on the doorway is in both cells.
 const DOOR_SLACK: f64 = 0.05;

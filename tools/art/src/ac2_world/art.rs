@@ -13,8 +13,6 @@ use crate::ac2_look::source::Ac2;
 use dereth_assets::region::TerrainDesc;
 use dereth_assets::{Region, RenderSurface, SurfaceTexture};
 
-/// The greatest side of an AC2 ground picture taken, texels.
-pub const GROUND_PICTURE_LIMIT: u32 = 1024;
 /// The image category AC1's terrain pictures carry.
 const TERRAIN_IMAGE_CATEGORY: u32 = 2;
 pub use dereth_ac2_convert::records::{Ids, Pictures, Records};
@@ -204,14 +202,7 @@ pub fn ground_textures(
         let Some(own) = tm.terrain_desc.iter().find(|d| d.terrain_type == own_type) else {
             return Err(format!("AC1's region has no terrain texture {own_type}"));
         };
-        let (tex, note) = pictures.texture(
-            ac2,
-            list,
-            GROUND_PICTURE_LIMIT,
-            TERRAIN_IMAGE_CATEGORY,
-            ids,
-            out,
-        )?;
+        let (tex, note) = pictures.texture(ac2, list, TERRAIN_IMAGE_CATEGORY, ids, out)?;
         let tiling = textures::tiling(tile, cell);
         if ty == own_type {
             g.set.insert(ty, (tex.raw(), tiling));

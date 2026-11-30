@@ -46,8 +46,6 @@ use dereth_primitives::num::math;
 use dereth_primitives::records::{HookCreateParticle, LightInfo};
 use dereth_primitives::{DataId, EraId, Frame, Quat, Vec3};
 
-/// The greatest side of a particle's picture taken, texels.
-const PICTURE_LIMIT: u32 = 128;
 /// The image category AC1's particle pictures carry.
 const PARTICLE_IMAGE_CATEGORY: u32 = 4;
 /// `A8R8G8B8`'s pixel format id.
@@ -603,7 +601,7 @@ fn tinted(
     if let Some(&id) = made.tinted.get(&(list, key, keep_alpha)) {
         return Some(id);
     }
-    let p = ac2.picture(list, PICTURE_LIMIT)?;
+    let p = ac2.largest_picture(list)?;
     let bgra: Vec<u8> = p
         .texels
         .chunks(4)
@@ -987,6 +985,51 @@ pub fn effect_setup(
         Ok(p) => p,
         Err(why) => return Ok(Err(why)),
     };
+    played_setup(played, shared, ids, out).map(Ok)
+}
+
+/// Why an object that draws nothing plays nothing worn without its lights: its effects give only
+/// light.
+pub const ONLY_LIGHT: &str = "plays only light";
+
+/// AC2's `object`, which draws nothing of its own, as an AC1 setup that plays its effects'
+/// particles alone ([`effects_of`], [`played_setup`]): no light, and nothing to collide with. Or
+/// why not: it plays no effect, or only light.
+///
+/// # Errors
+/// A record that will not encode.
+pub fn particle_setup(
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    object: u32,
+    shared: &mut Shared,
+    ids: &mut Ids,
+    out: &mut Records,
+) -> Result<Result<DataId, &'static str>, String> {
+    let unit = auberean_primitives::Vec3::new(1.0, 1.0, 1.0);
+    let played = match effects_of(wr, ac2, object, unit, shared, ids, out)? {
+        Ok(p) if p.emitters > 0 => p,
+        Ok(_) => return Ok(Err(ONLY_LIGHT)),
+        Err(why) => return Ok(Err(why)),
+    };
+    let particles = Played {
+        lights: BTreeMap::new(),
+        ..played
+    };
+    Ok(Ok(played_setup(particles, shared, ids, out)?.setup))
+}
+
+/// What `played` plays as an AC1 setup of one part that draws nothing: its default script starts
+/// the effects' emitters, and its lights are the effects'.
+///
+/// # Errors
+/// A record that will not encode.
+pub fn played_setup(
+    played: Played,
+    shared: &mut Shared,
+    ids: &mut Ids,
+    out: &mut Records,
+) -> Result<Made, String> {
     let reach = played.reach;
     let sphere = Sphere {
         center: Vec3::new(0.0, 0.0, reach * 0.5),
@@ -1029,14 +1072,14 @@ pub fn effect_setup(
         written_order: SetupOrder::default(),
     };
     crate::ac2_world::statics::add_setup(&setup, out)?;
-    Ok(Ok(Made {
+    Ok(Made {
         setup: setup_id,
         systems: played.systems,
         emitters: played.emitters,
         look: played.look,
         lights: light_count,
         lost: played.lost,
-    }))
+    })
 }
 
 #[cfg(test)]

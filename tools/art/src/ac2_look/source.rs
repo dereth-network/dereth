@@ -61,7 +61,7 @@ mod tests {
             let levels = ac2.levels(list);
             let largest = levels.iter().map(|(w, h)| w * h).max().expect("a level");
             let p = ac2
-                .picture(list, t.terrain.picture_limit)
+                .largest_picture(list)
                 .unwrap_or_else(|| panic!("{list:08X} gives no picture"));
             assert_eq!(p.width * p.height, largest, "{list:08X}: {levels:?}");
         }

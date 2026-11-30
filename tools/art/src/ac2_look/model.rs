@@ -68,8 +68,6 @@ pub struct Recipe {
     pub fit: Option<Fit>,
     /// Every vertex's normal upright, as AC2 lights its frills: as the ground under them.
     pub upright: bool,
-    /// The largest picture taken, texels a side.
-    pub picture_limit: u32,
     /// A material is drawn cut out when this share of its texels...
     pub clear_share: f64,
     /// ...in its picture this many texels a side are clear.
@@ -439,7 +437,7 @@ fn gltf_of(
                 let mut mat = json!({"name": format!("{mi:08X}"),
                     "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.8}});
                 if let Some(d) = textures.get(&mi).and_then(|t| t.0) {
-                    if let Some(rgba) = ac2.picture(d, recipe.picture_limit) {
+                    if let Some(rgba) = ac2.largest_picture(d) {
                         let file = format!("tex_{d:08X}.png");
                         let clear = rgba.clear_share();
                         pictures.insert(file.clone(), rgba);

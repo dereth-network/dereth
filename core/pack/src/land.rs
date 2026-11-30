@@ -26,12 +26,13 @@ use dereth_dat::{DatError, DatFile, DatFolder, DiskFolder, ModernDat};
 use dereth_primitives::DataId;
 
 /// The options of a world's `converter_args` whose value is a file of the repository.
-pub const FILE_OPTIONS: [&str; 5] = [
+pub const FILE_OPTIONS: [&str; 6] = [
     "--vaults",
     "--placements",
     "--start",
     "--vista",
     "--scenery-omit",
+    "--objects",
 ];
 
 /// The source format from which a world names its land by format and recipe.

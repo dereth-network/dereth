@@ -14,9 +14,6 @@ use dereth_primitives::DataId;
 use crate::records::{NewIds, Pictures, Records};
 use crate::source::Ac2;
 
-/// The greatest side of a static's picture taken, texels: smaller than a tree's, as AC1's own
-/// buildings' are, since a town holds hundreds of them.
-pub const PICTURE_LIMIT: u32 = 256;
 /// The image category the converter's model pictures carry.
 pub const MODEL_IMAGE_CATEGORY: u32 = 4;
 /// A picture is drawn cut out when this share of its texels is clear, measured on its level this
@@ -48,7 +45,6 @@ pub enum Shown {
 impl Shown {
     /// The ways a material is drawn, as the tables name them.
     pub const OWN_PICTURE: &'static str = "its picture";
-    pub const SMALLEST_LEVEL: &'static str = "its picture's smallest level, past the limit";
     pub const NO_PICTURE: &'static str = "a plain color: no picture in AC2";
     pub const MISSING: &'static str = "a plain color: its picture is not in the install";
     pub const UNREAD: &'static str = "a plain color: its picture's format is not converted";
@@ -344,9 +340,9 @@ pub fn plain(color: [f32; 4]) -> Surface {
 }
 
 /// The surface material `mi` of a mesh of kind `mesh_kind` draws with as AC2 makes it ready with
-/// `look`'s changes: its diffuse picture (when mostly clear and AC2 takes its alpha from it,
-/// blended where AC2 blends it by its alpha, else cut out), or a plain color where AC2 shows none;
-/// `None` where AC2 draws it clear. Also how it is drawn, and the picture list.
+/// `look`'s changes: its diffuse picture at AC2's own size (when mostly clear and AC2 takes its
+/// alpha from it, blended where AC2 blends it by its alpha, else cut out), or a plain color where
+/// AC2 shows none; `None` where AC2 draws it clear. Also how it is drawn, and the picture list.
 #[allow(clippy::too_many_arguments)]
 pub fn surface_of(
     ac2: &Ac2,
@@ -371,26 +367,25 @@ pub fn surface_of(
     }
     let list = if let Shown::Picture(l) = how { l } else { 0 };
     let levels = ac2.levels(list);
-    let side = taken_at(&levels, PICTURE_LIMIT);
+    let readable = matches!(how, Shown::Picture(_))
+        && !levels.is_empty()
+        && ac2.largest_picture(list).is_some();
     let mut way = match how {
         Shown::Clear => Shown::CLEAR,
         Shown::Color(_) => Shown::NO_PICTURE,
-        Shown::Picture(_) => match side {
-            None => Shown::MISSING,
-            Some(s) if ac2.picture(list, s).is_none() => Shown::UNREAD,
-            Some(s) if s > PICTURE_LIMIT => Shown::SMALLEST_LEVEL,
-            Some(_) => Shown::OWN_PICTURE,
-        },
+        Shown::Picture(_) if levels.is_empty() => Shown::MISSING,
+        Shown::Picture(_) if !readable => Shown::UNREAD,
+        Shown::Picture(_) => Shown::OWN_PICTURE,
     };
-    let (surface, cut) = match (how, side) {
-        (Shown::Clear, _) => {
+    let (surface, cut) = match how {
+        Shown::Clear => {
             made.insert(
                 (mi, how.key(), both, blends, alpha, tested),
                 (None, list, way),
             );
             return Ok((None, list, way));
         }
-        (Shown::Picture(_), Some(side)) if ac2.picture(list, side).is_some() => {
+        Shown::Picture(_) if readable => {
             // A picture whose alpha AC2 does not draw with is drawn whole, however clear; one AC2
             // tests by it is cut out wherever it is clear.
             let share = if tested && !blends {
@@ -402,7 +397,7 @@ pub fn surface_of(
                 && taken_at(&levels, CLEAR_SIZE)
                     .and_then(|s| ac2.picture(list, s))
                     .is_some_and(|p| p.clear_share() >= share);
-            let (tex, _) = pictures.texture(ac2, list, side, MODEL_IMAGE_CATEGORY, ids, out)?;
+            let (tex, _) = pictures.texture(ac2, list, MODEL_IMAGE_CATEGORY, ids, out)?;
             // A mostly clear picture AC2 blends is blended here too: cut out at AC1's alpha
             // reference, its partly clear texels (a sail's canvas) would be thrown away.
             if cut && blends && way == Shown::OWN_PICTURE {
@@ -425,9 +420,9 @@ pub fn surface_of(
                 cut,
             )
         }
-        (Shown::Color(c), _) => (plain(c), false),
+        Shown::Color(c) => (plain(c), false),
         // AC2 draws white where it cannot load the picture.
-        (Shown::Picture(_), _) => (plain([1.0; 4]), false),
+        Shown::Picture(_) => (plain([1.0; 4]), false),
     };
     let id = ids.next_for(
         0x08,

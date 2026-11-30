@@ -59,8 +59,6 @@ use dereth_primitives::{DataId, EraId, Vec3};
 use crate::ac2_look::source::Ac2;
 use crate::ac2_world::art::{Ids, Records};
 
-/// The greatest side of a sky picture taken, texels: the sky fills the screen.
-const PICTURE_LIMIT: u32 = 1024;
 /// The image category the converter's model pictures carry.
 const MODEL_IMAGE_CATEGORY: u32 = 4;
 /// AC1's 32-bit picture format: blue, green, red, alpha.
@@ -688,7 +686,7 @@ fn picture(
     else {
         return Ok(None);
     };
-    let Some(img) = ac2.picture(list, PICTURE_LIMIT) else {
+    let Some(img) = ac2.largest_picture(list) else {
         return Ok(None);
     };
     let d = [l.diffuse.r, l.diffuse.g, l.diffuse.b, l.diffuse.a];

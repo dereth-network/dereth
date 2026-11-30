@@ -52,23 +52,59 @@ impl Grows<'_> {
 }
 
 /// An omit list: one AC2 object a line, in hexadecimal, before an optional tab and a note; `#`
-/// starts a comment and blank lines are passed over.
+/// starts a comment and blank lines are passed over. A line naming a single placement instead
+/// (`XXYY/N`, [`read_omit_placed`]) names no object.
 ///
 /// # Errors
-/// A line whose first field is not a hexadecimal object id.
+/// A line whose first field is neither a hexadecimal object id nor a placement.
 pub fn read_omit(text: &str) -> Result<BTreeSet<u32>, String> {
     let mut out = BTreeSet::new();
-    for (n, line) in text.lines().enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+    for (n, field) in omit_fields(text) {
+        if field.contains('/') {
+            placement(n, field)?;
             continue;
         }
-        let field = line.split('\t').next().unwrap_or("").trim();
         let id = u32::from_str_radix(field.trim_start_matches("0x"), 16)
             .map_err(|_| format!("line {}: {field:?} is not an AC2 object id", n + 1))?;
         out.insert(id);
     }
     Ok(out)
+}
+
+/// The single placements an omit list leaves out, each `(block, index)`: a line's `XXYY/N`
+/// names the `N`th entity AC2 block `XXYY` places (a stray, standing apart from everything it
+/// belongs with).
+///
+/// # Errors
+/// A placement line that does not read.
+pub fn read_omit_placed(text: &str) -> Result<BTreeSet<(u32, usize)>, String> {
+    let mut out = BTreeSet::new();
+    for (n, field) in omit_fields(text) {
+        if field.contains('/') {
+            out.insert(placement(n, field)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Each line's first field with the line's index, past comments and blank lines.
+fn omit_fields(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines().enumerate().filter_map(|(n, line)| {
+        let line = line.split('#').next().unwrap_or("").trim();
+        (!line.is_empty()).then(|| (n, line.split('\t').next().unwrap_or("").trim()))
+    })
+}
+
+/// The placement `field` names, `XXYY/N`, on the line of index `n`.
+fn placement(n: usize, field: &str) -> Result<(u32, usize), String> {
+    let bad = || format!("line {}: {field:?} is not a placement (XXYY/N)", n + 1);
+    let (block, index) = field.split_once('/').ok_or_else(bad)?;
+    let block = u32::from_str_radix(block, 16).map_err(|_| bad())?;
+    let index = index.parse::<usize>().map_err(|_| bad())?;
+    if block > 0xFFFF {
+        return Err(bad());
+    }
+    Ok((block, index))
 }
 
 /// A scene's members with their objects drawn by `drawn` (0 for none), each nested scene its
@@ -532,6 +568,9 @@ mod tests {
         let omit = read_omit("# the grass\n47000006\tthe low mat\n0x47000026\n\n").expect("a list");
         assert_eq!(omit, BTreeSet::from([0x4700_0006, 0x4700_0026]));
         assert!(read_omit("grass\n").is_err());
+        assert!(read_omit_placed("# the grass\n47000006\tthe low mat\n")
+            .expect("a list")
+            .is_empty());
         let grows = Grows {
             frills: Frills::On,
             omit: &omit,
@@ -544,5 +583,24 @@ mod tests {
         };
         assert!(!off.grows(0x4700_00D6, true));
         assert!(off.grows(0x4700_00D6, false));
+    }
+
+    /// A line naming one placement leaves out that placement alone: the objects' list passes it
+    /// over, and the placements' list reads its block and index.
+    #[test]
+    fn an_omit_list_line_naming_a_placement_leaves_out_that_placement_alone() {
+        let text = "470000EF\tan outpost's wall piece, everywhere\n65AE/5\tone stray piece # why\n";
+        assert_eq!(
+            read_omit(text).expect("a list"),
+            BTreeSet::from([0x4700_00EF])
+        );
+        assert_eq!(
+            read_omit_placed(text).expect("a list"),
+            BTreeSet::from([(0x65AE, 5)])
+        );
+        for bad in ["65AE/x\n", "65AEG/5\n", "165AE/5\n", "/5\n"] {
+            assert!(read_omit(bad).is_err(), "{bad:?}");
+            assert!(read_omit_placed(bad).is_err(), "{bad:?}");
+        }
     }
 }

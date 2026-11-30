@@ -5,7 +5,7 @@
 use dereth_assets::{
     Animation, CellLandblock, CombatManeuverTable, Decode, EnvCell, Environment, GfxObj,
     LandblockInfo, MotionTable, ParticleEmitterInfo, PhysicsScript, Region, RenderSurface, Setup,
-    Surface, SurfaceTexture,
+    SoundTable, Surface, SurfaceTexture, Wave,
 };
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::DataId;
@@ -507,4 +507,31 @@ fn every_combat_table_encodes_back_to_its_own_bytes() {
         |id, b| CombatManeuverTable::decode_payload(id, b).unwrap().encode(),
     );
     assert!(n > 20, "{n} combat tables");
+}
+
+#[test]
+fn every_wave_encodes_back_to_its_own_bytes() {
+    let s = store();
+    let ids = s.ids_of(DbType::Wave);
+    let n = round_trip(
+        &ids,
+        |id| s.read_typed(DbType::Wave, id).unwrap(),
+        |id, b| {
+            let w = Wave::decode_payload(id, b).unwrap();
+            w.encode(w.payload(b).unwrap())
+        },
+    );
+    assert!(n > 700, "{n} waves");
+}
+
+#[test]
+fn every_sound_table_encodes_back_to_its_own_bytes() {
+    let s = store();
+    let ids = s.ids_of(DbType::STable);
+    let n = round_trip(
+        &ids,
+        |id| s.read_typed(DbType::STable, id).unwrap(),
+        |id, b| SoundTable::decode_payload(id, b).unwrap().encode(),
+    );
+    assert!(n > 150, "{n} sound tables");
 }

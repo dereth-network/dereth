@@ -303,9 +303,9 @@ pub fn build_args(world: &Path, dats: &Path, ac2: &Path, out: &Path) -> Vec<OsSt
 /// The files of the data set's folder of data files that something reads, all a build keeps: the
 /// two containers (the portal overlay holds the land's identity and its places, which Dereth's map
 /// and Empyrean read); the world's rules, which Empyrean reads; the views behind character select,
-/// which Dereth reads; and the names and environments Lyceum reads when it opens a world over the
-/// set.
-pub const KEPT: [&str; 7] = [
+/// which Dereth reads; and the names, environments and their looks Lyceum reads when it opens a
+/// world over the set.
+pub const KEPT: [&str; 8] = [
     "overlay_cell.dat",
     "overlay_portal.dat",
     "world.toml",
@@ -313,6 +313,7 @@ pub const KEPT: [&str; 7] = [
     "dungeon-names.tsv",
     "ground-names.tsv",
     "environments.tsv",
+    "looks.tsv",
 ];
 
 /// Leave in the folder a build wrote, `staging`, only what the data set keeps: its folder of data

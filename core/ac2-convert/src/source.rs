@@ -278,6 +278,13 @@ impl Ac2 {
             .collect()
     }
 
+    /// Picture list `list`'s largest level, expanded: AC2's own size, which the client's texture
+    /// detail setting scales as it does its own pictures.
+    #[must_use]
+    pub fn largest_picture(&self, list: u32) -> Option<Rgba> {
+        self.picture(list, u32::MAX)
+    }
+
     /// The largest level of picture list `list` no more than `limit` texels a side, expanded.
     #[must_use]
     pub fn picture(&self, list: u32, limit: u32) -> Option<Rgba> {

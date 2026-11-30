@@ -1,8 +1,9 @@
 //! An Asheron's Call 2 creature as Asheron's Call's own records, made from the player's own
 //! Asheron's Call 2 files into an overlay folder: its body (a setup, a model a part, and the
-//! skinned body drawn in their place), an animation for each motion, its motion table and its
-//! combat table. A world names the setup, the motion table and the combat table in a weenie, and
-//! then the server and the client use the creature as they use any other.
+//! skinned body drawn in their place), an animation for each motion, its motion table, its
+//! combat table, and its sounds' waves and sound table ([`sound`]). A world names the setup, the
+//! motion table, the combat table and the sound table in a weenie, and then the server and the
+//! client use the creature as they use any other.
 //!
 //! The creature's table (`tools/art/ac2-creatures/<name>.toml`) says which AC2 body and which of
 //! its clips stand for each motion; [`table`] reads it and [`make`] makes the records.
@@ -22,6 +23,7 @@
 
 pub mod make;
 pub mod probe;
+pub mod sound;
 pub mod table;
 pub mod tint;
 

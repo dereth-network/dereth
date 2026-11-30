@@ -27,7 +27,7 @@ A world of source format 2 (`format_version = 2` in its `world.toml`) names its 
 | `[land]` key | what it is |
 |---|---|
 | `land_format` | The land format the world's rows depend on (§2). Required. |
-| `converter_args` | The converter's options; those naming a file (`--vaults`, `--placements`, `--start`, `--vista`, `--scenery-omit`) name one of the repository. |
+| `converter_args` | The converter's options; those naming a file (`--vaults`, `--placements`, `--start`, `--vista`, `--scenery-omit`, `--objects`) name one of the repository. |
 | `recipes` | The recipe ledger (§3), in the repository. Required. |
 | `ac1_*_sha256`, `ac1_*_records`, `ac2_*_sha256` | The installs the land is made from, as in format 1: still checked. |
 
@@ -134,6 +134,36 @@ for a world that is not a converted land may still name its places in `places.ts
 
 A host's land and a player's land are the same land exactly when their numbers agree, because the
 same converter makes the same bytes from the same installs and recipe.
+
+## 4b. Whose ids are whose
+
+A land and a world built over it both add records to the same types, so each takes a type's new ids
+from a band of its own (`dereth_dat::bands`, which the converter and Lyceum both read). Each band is
+a span of the low sixteen bits under the type's top byte, the most the client reads for these types:
+
+| band | from | to |
+|---|---|---|
+| retail's records | `0x0000` | the type's retail end |
+| a world's own records | just above the retail end | the props band's start − 1 |
+| the props in the land's rooms | the type's props start | `0xAFFF` |
+| the land's creatures | `0xB000` | `0xBFFF` |
+| the rest of the land | `0xC000` | `0xFFFF` |
+
+| type | top byte | retail end | props start |
+|---|---|---|---|
+| GfxObj | `01` | `4E59` | `8000` |
+| Setup | `02` | `1C56` | `6000` |
+| Animation | `03` | `0E24` | `8000` |
+| SurfaceTexture | `05` | `3358` | `8000` |
+| RenderSurface | `06` | `7576` | `9000` |
+| Surface | `08` | `194D` | `8000` |
+| Environment | `0D` | `063F` | `8000` |
+| GfxObjDegradeInfo | `11` | `10BF` | `8000` |
+
+The retail ends are acclient 00.00.11.6096's highest records of each type in its portal and
+high-resolution files. A world's new record takes the next id above the highest its base holds in
+the world's band; a band spent is refused, never run past. A land built again keeps every band, so a
+world's ids and the land's never meet.
 
 ## 5. What a server serves over the land
 

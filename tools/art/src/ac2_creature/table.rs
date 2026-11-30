@@ -66,8 +66,6 @@ pub struct Table {
     /// the walk carries it as far as its feet step at any size, so drawn at another size it
     /// covers the ground faster or slower than at this one.
     pub paced_at: Option<f64>,
-    /// The largest side of its pictures, texels.
-    pub picture: u32,
     /// The icon its weenies show: a picture of the client's (`0x06…`). Until the family's own is
     /// drawn, the icon of the Asheron's Call creature type nearest it.
     pub icon: Option<u32>,
@@ -175,8 +173,7 @@ mod tests {
 
     #[test]
     fn a_table_of_another_version_or_with_no_motions_is_refused() {
-        let base =
-            "version = 1\nname = \"x\"\nlabel = \"X\"\nentity = 1\nbind = 2\npicture = 512\n";
+        let base = "version = 1\nname = \"x\"\nlabel = \"X\"\nentity = 1\nbind = 2\n";
         assert!(Table::parse(base).is_err(), "no motions");
         let one = format!("{base}[[motion]]\ncommand = \"Ready\"\nanimation = 3\n");
         assert!(Table::parse(&one).is_ok());
@@ -185,8 +182,7 @@ mod tests {
 
     #[test]
     fn a_row_names_its_stance_as_peace_or_combat() {
-        let base =
-            "version = 1\nname = \"x\"\nlabel = \"X\"\nentity = 1\nbind = 2\npicture = 512\n";
+        let base = "version = 1\nname = \"x\"\nlabel = \"X\"\nentity = 1\nbind = 2\n";
         let row = |stance: &str| {
             format!("{base}[[motion]]\ncommand = \"Ready\"\nstance = \"{stance}\"\nanimation = 3\n")
         };

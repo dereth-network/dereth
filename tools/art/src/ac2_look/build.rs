@@ -140,7 +140,6 @@ fn ground(
     let region = ac2.region()?;
     let terrain = parts.contains(&Part::Terrain);
     let red = parts.contains(&Part::RedDesert);
-    let limit = t.terrain.picture_limit;
     // Each picture written: (file stem, tinted) to the file, its tile, and its relief maps.
     let mut done: BTreeMap<(String, bool), Option<String>> = BTreeMap::new();
     let mut stems: BTreeMap<String, bool> = BTreeMap::new();
@@ -160,7 +159,7 @@ fn ground(
         };
         stems.entry(stem.to_owned()).or_insert(tint.is_some());
         progress(&format!("ground {name}"));
-        let made = match ac2.picture(list, limit) {
+        let made = match ac2.largest_picture(list) {
             None => None,
             Some(p) => {
                 let p = match tint {
@@ -197,7 +196,7 @@ fn ground(
                 None => {
                     let file = format!("ground/detail_{list:08X}.png");
                     progress(&format!("detail {list:08X}"));
-                    let made = match ac2.picture(list, limit) {
+                    let made = match ac2.largest_picture(list) {
                         Some(p) => {
                             folder.picture(&file, &p)?;
                             Some(file)
@@ -383,7 +382,6 @@ fn recipe(t: &Tables, height: f64, foliage: bool) -> Recipe {
         cylinder: 0.0,
         fit: None,
         upright: false,
-        picture_limit: t.terrain.picture_limit,
         clear_share: t.trees.clear_share,
         clear_size: t.trees.clear_size,
     }
@@ -495,7 +493,7 @@ fn creatures(
                 if own.contains_key(list) {
                     continue;
                 }
-                let p = ac2.picture(*list, creature::PICTURE_LIMIT).ok_or_else(|| {
+                let p = ac2.largest_picture(*list).ok_or_else(|| {
                     format!("creature {}: picture {list:08X} will not read", c.name)
                 })?;
                 folder.picture(&format!("{at}/tex_{list:08X}.png"), &p)?;
@@ -511,11 +509,9 @@ fn creatures(
                     for list in lists {
                         let p = match own.get(list) {
                             Some(p) => p.clone(),
-                            None => {
-                                ac2.picture(*list, creature::PICTURE_LIMIT).ok_or_else(|| {
-                                    format!("creature {}: picture {list:08X} will not read", c.name)
-                                })?
-                            }
+                            None => ac2.largest_picture(*list).ok_or_else(|| {
+                                format!("creature {}: picture {list:08X} will not read", c.name)
+                            })?,
                         };
                         pictures.push(picture::opaque(&p));
                     }
@@ -677,7 +673,7 @@ pub fn build(t: &Tables, req: &Request, progress: &mut dyn FnMut(&str)) -> Resul
     }
     if req.parts.contains(&Part::Sky) {
         progress("sky");
-        match ac2.picture(t.sky.clouds, t.terrain.picture_limit) {
+        match ac2.largest_picture(t.sky.clouds) {
             Some(p) => {
                 folder.picture("sky/clouds.png", &p)?;
                 let decks: Vec<String> = t

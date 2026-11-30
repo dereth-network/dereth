@@ -3,8 +3,8 @@
 //! composite object (`Setup`), an animation (each frame's part frames and hooks), a particle
 //! emitter and the script that starts it (its timed hooks), an environment
 //! with its cell shapes, the character-creation table with the world's own starter areas, the
-//! region with its sky, the skill, experience, spell and contract tables, and a creature's motion
-//! table and combat maneuvers.
+//! region with its sky, the skill, experience, spell and contract tables, a creature's motion
+//! table and combat maneuvers, and a wave and the sound table that names it.
 //!
 //! Each `encode` is the exact inverse of its type's decoder: decoding a record and encoding the
 //! value gives back the record's bytes, for every record of the kind the retail files hold. The
@@ -44,7 +44,7 @@ use crate::world::{
     BuildInfo, BuildingPortal, CellLandblock, CellPortal, EnvCell, LandblockInfo, ObjectEntry,
     ParticleEmitterInfo, LANDBLOCK_BYTES,
 };
-use crate::{RenderSurface, Surface, SurfaceTexture};
+use crate::{RenderSurface, SoundTable, Surface, SurfaceTexture, Wave};
 
 /// A record being written, little-endian, as the files are.
 #[derive(Default)]
@@ -1222,6 +1222,53 @@ impl CombatManeuverTable {
             o.u32(m.min_skill_level);
             o.u32(m.motion);
         }
+        o.0
+    }
+}
+
+impl Wave {
+    /// The `0x0A` record holding `samples`: the id, the header's and the samples' sizes, the
+    /// header as stored, then the samples.
+    #[must_use]
+    pub fn encode(&self, samples: &[u8]) -> Vec<u8> {
+        let mut o = Out(Vec::with_capacity(12 + self.header.len() + samples.len()));
+        o.id(self.id);
+        o.count(self.header.len());
+        o.count(samples.len());
+        o.0.extend_from_slice(&self.header);
+        o.0.extend_from_slice(samples);
+        o.0
+    }
+}
+
+impl SoundTable {
+    /// The `0x20` record: the id, then the root node and, after each node, its children, each
+    /// node its key, its rows (wave, priority, probability, volume) and its child count; then
+    /// zero bytes to four.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out(Vec::new());
+        o.id(self.id);
+        // Depth first in file order, by a work list as the decoder reads it.
+        let mut stack: Vec<usize> = if self.nodes.is_empty() {
+            Vec::new()
+        } else {
+            vec![0]
+        };
+        while let Some(k) = stack.pop() {
+            let Some(n) = self.nodes.get(k) else { continue };
+            o.u32(n.key);
+            o.count(n.data.len());
+            for e in &n.data {
+                o.id(e.sound_id);
+                o.f32(e.priority);
+                o.f32(e.probability);
+                o.f32(e.volume);
+            }
+            o.count(n.children.len());
+            stack.extend(n.children.iter().rev().map(|&c| c as usize));
+        }
+        o.align();
         o.0
     }
 }

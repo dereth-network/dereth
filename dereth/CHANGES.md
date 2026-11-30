@@ -18,6 +18,22 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Plugins: answer the Yes/No question after their own give or use.
 - Fixed distant ground blending its terrains differently from retail.
 - Fixed the client staying on Patching data after a large data patch.
+- New Dereth: monsters keep running while they turn to chase.
+- New Dereth: rooms and dungeons have their props, and the Chaos Plane has its floors.
+- New Dereth: shops, houses and inner vaults can be entered.
+- New Dereth: no more walking through the far end of big buildings.
+- New Dereth: town portals stand on AC2's portal stones.
+- New Dereth: no more stumbling and falling under rock overhangs and arches.
+- New Dereth: dungeons keep AC2's looks, such as the olthoi hives.
+- New Dereth: no more stretched textures on buildings and props.
+- New Dereth: no more walking through the Arwic Vault's stairs and some dungeon props.
+- New Dereth: textures at AC2's full size, scaled by the texture detail setting.
+- New Dereth: lamps, braziers and torches indoors show their flames.
+- New Dereth: four of AC2's largest buildings, missing until now, stand in the land.
+- New Dereth: AC2's creatures make their own sounds as they attack, are hurt and die.
+- Plugins: windows can offer a pip that rolls them up to their title bar.
+- Fixed objects sometimes standing sunk into the floor after a teleport.
+- The radar and minimap no longer show things that aren't in the world.
 
 ## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.

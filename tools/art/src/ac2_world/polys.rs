@@ -4,7 +4,10 @@
 //! models pay for every polygon (its header, its corners, its place in the model's trees). Two
 //! triangles of one material that share an edge and lie in one plane draw and collide exactly as
 //! the four-cornered polygon they make, so they are joined, and the join is joined again while it
-//! stays flat and convex. Nothing is added or taken away: the shape is the same shape.
+//! stays flat and convex. Nothing is added or taken away: the shape is the same shape. A drawn
+//! polygon is drawn as a fan of triangles from its first corner, its picture spread across each
+//! by its corners' coordinates, so drawn triangles join only while one map of their plane gives
+//! every corner its coordinates: then the picture lies on the join as it lay on the triangles.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +16,9 @@ pub const MAX_CORNERS: usize = 12;
 /// How far from one plane, in meters, points may lie and count as on it; and how far a corner may
 /// bend the wrong way and still count as straight.
 const FLAT: f64 = 1e-3;
+/// How far, in repeats of the picture, a corner's coordinates may stand from where the join's one
+/// map puts them: a hundredth, under three texels of the largest picture the land keeps.
+const SAME_MAP: f64 = 1e-2;
 
 type P = [f64; 3];
 
@@ -31,7 +37,7 @@ fn dot(a: P, b: P) -> f64 {
 }
 
 /// The unit normal of a polygon's corners (Newell's), or none for a degenerate one.
-fn normal(pts: &[P]) -> Option<P> {
+pub(crate) fn normal(pts: &[P]) -> Option<P> {
     let mut n = [0.0; 3];
     for i in 0..pts.len() {
         let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
@@ -69,8 +75,47 @@ fn flat_convex(ring: &[u16], pos: &[P], n: P) -> bool {
     seen.windows(2).all(|w| w[0] != w[1])
 }
 
+/// Whether one map of the plane facing `n` gives every corner of `ring` (indexes into `pos`) its
+/// picture coordinates `uv` (by corner), within [`SAME_MAP`]: the map the polygon's widest
+/// triangle from its first corner makes.
+pub(crate) fn one_map(ring: &[u16], pos: &[P], uv: &[[f64; 2]], n: P) -> bool {
+    let at = |i: u16| pos[usize::from(i)];
+    let coords = |i: u16| uv.get(usize::from(i)).copied().unwrap_or([0.0, 0.0]);
+    let a = ring[0];
+    // The widest triangle from the first corner, so the map is the least swayed by rounding.
+    let mut best: Option<(f64, u16, u16)> = None;
+    for (k, &b) in ring.iter().enumerate().skip(1) {
+        for &c in &ring[k + 1..] {
+            let area = dot(cross(sub(at(b), at(a)), sub(at(c), at(a))), n).abs();
+            if best.is_none_or(|(w, _, _)| area > w) {
+                best = Some((area, b, c));
+            }
+        }
+    }
+    let Some((area, b, c)) = best else {
+        return true;
+    };
+    if area < 1e-12 {
+        return true;
+    }
+    // Each corner as a mix of the triangle's two edges from `a`, by areas in the plane.
+    let (eb, ec) = (sub(at(b), at(a)), sub(at(c), at(a)));
+    let whole = dot(cross(eb, ec), n);
+    let (ua, ub, uc) = (coords(a), coords(b), coords(c));
+    ring.iter().all(|&q| {
+        let eq = sub(at(q), at(a));
+        let s = dot(cross(eq, ec), n) / whole;
+        let t = dot(cross(eb, eq), n) / whole;
+        let got = coords(q);
+        (0..2).all(|i| {
+            let want = ua[i] + s * (ub[i] - ua[i]) + t * (uc[i] - ua[i]);
+            (want - got[i]).abs() <= SAME_MAP
+        })
+    })
+}
+
 /// `a` and `b` joined across an edge they share running opposite ways, when they share one.
-fn join(a: &[u16], b: &[u16]) -> Option<Vec<u16>> {
+fn join_rings(a: &[u16], b: &[u16]) -> Option<Vec<u16>> {
     for i in 0..a.len() {
         let (u, v) = (a[i], a[(i + 1) % a.len()]);
         for j in 0..b.len() {
@@ -98,6 +143,26 @@ fn join(a: &[u16], b: &[u16]) -> Option<Vec<u16>> {
 /// the polygons' order.
 #[must_use]
 pub fn join_flat<K: Ord + Copy>(polys: &[(K, Vec<u16>)], pos: &[P]) -> Vec<(K, Vec<u16>)> {
+    join(polys, pos, None)
+}
+
+/// Drawn polygons joined as [`join_flat`] joins them, a join kept only where one map of its plane
+/// gives every corner its picture coordinates (`uv`, by corner): the picture lies on it as it lay
+/// on the polygons it was joined from.
+#[must_use]
+pub fn join_drawn<K: Ord + Copy>(
+    polys: &[(K, Vec<u16>)],
+    pos: &[P],
+    uv: &[[f64; 2]],
+) -> Vec<(K, Vec<u16>)> {
+    join(polys, pos, Some(uv))
+}
+
+fn join<K: Ord + Copy>(
+    polys: &[(K, Vec<u16>)],
+    pos: &[P],
+    uv: Option<&[[f64; 2]]>,
+) -> Vec<(K, Vec<u16>)> {
     // By key and plane, so only polygons that could join are tried together.
     let mut groups: BTreeMap<(K, [i64; 4]), Vec<Vec<u16>>> = BTreeMap::new();
     let mut order: Vec<(K, [i64; 4])> = Vec::new();
@@ -130,8 +195,10 @@ pub fn join_flat<K: Ord + Copy>(polys: &[(K, Vec<u16>)], pos: &[P]) -> Vec<(K, V
                 let mut j = i + 1;
                 while j < rings.len() {
                     if rings[i].len() + rings[j].len() - 2 <= MAX_CORNERS {
-                        if let Some(r) = join(&rings[i], &rings[j]) {
-                            if flat_convex(&r, pos, n) {
+                        if let Some(r) = join_rings(&rings[i], &rings[j]) {
+                            if flat_convex(&r, pos, n)
+                                && uv.is_none_or(|uv| one_map(&r, pos, uv, n))
+                            {
                                 rings[i] = r;
                                 rings.remove(j);
                                 joined = true;
@@ -238,6 +305,26 @@ mod tests {
         c.sort_unstable();
         assert_eq!(c, [0, 1, 2, 3]);
         assert!(flat_convex(&out[0].1, &pos, [0.0, 0.0, 1.0]));
+    }
+
+    /// A square's two drawn triangles join when one map gives all four corners their picture
+    /// coordinates (the picture laid across the square, stretched twice along it), and stay two
+    /// when the far corner's coordinates fold the picture back over the second triangle: a fan
+    /// of the joined square from another corner would spread the picture over other triangles.
+    #[test]
+    fn drawn_triangles_join_only_where_one_map_gives_their_corners_coordinates() {
+        let pos = square();
+        let tris = [(0u16, vec![0, 1, 2]), (0, vec![0, 2, 3])];
+        let mut uv = vec![[0.0, 0.0]; pos.len()];
+        uv[0] = [0.0, 0.0];
+        uv[1] = [2.0, 0.0];
+        uv[2] = [2.0, 1.0];
+        uv[3] = [0.0, 1.0];
+        assert_eq!(join_drawn(&tris, &pos, &uv).len(), 1);
+        uv[3] = [1.5, 0.4];
+        assert_eq!(join_drawn(&tris, &pos, &uv).len(), 2);
+        // Where they are only collided with, their coordinates are nothing to them.
+        assert_eq!(join_flat(&tris, &pos).len(), 1);
     }
 
     #[test]
