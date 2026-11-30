@@ -1280,8 +1280,8 @@ fn rapid_teleports_preserve_the_final_local_and_remote_arrivals() {
         .expect("the unloaded-cell arrival still owns one physical instance");
     assert_eq!(
         cell_of(app.objects(), RAPID_REMOTE),
-        Some(final_cell),
-        "the destination arrival can place during its own event boundary"
+        None,
+        "the destination arrival waits out of the world until the rebuilt block is whole"
     );
 
     assert!(

@@ -829,14 +829,18 @@ impl ObjectStream {
         now: LocalTime,
     ) {
         // Initializing a loaded interior consumes its lost-object list before each
-        // visibility reentry. Do not infer availability from a saved wire position.
+        // visibility reentry. Do not infer availability from a saved wire position. A cell the
+        // local body's arrival loaded ahead of its block's static objects is not initialized yet.
         let loaded: Vec<_> = self
             .world
             .tables
             .lost_cells
             .iter()
             .filter_map(|(cell, _)| {
-                (!cell.is_outdoor() && world.land().env_cell(cell).is_some()).then_some(cell)
+                (!cell.is_outdoor()
+                    && world.land().env_cell(cell).is_some()
+                    && !world.land().cells_loaded_ahead(cell.landblock()))
+                .then_some(cell)
             })
             .collect();
         let mut reentering = Vec::new();

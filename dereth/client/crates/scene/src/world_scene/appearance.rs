@@ -129,7 +129,11 @@ impl SceneDraw {
         self.set_character_parts(gpu, parts);
         // The window was built before the body existed, so nothing has prefetched its blocks'
         // interior cells into *this* land source yet.
-        let resident: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
+        let resident: Vec<((i32, i32), bool)> = self
+            .blocks
+            .keys()
+            .map(|&b| (b, self.has_its_statics(ws, b)))
+            .collect();
         world_build::place_body(ws, character, resident);
         // For the same reason: the blocks already in the window were baked with no
         // physics world to add their cells' objects to.

@@ -647,16 +647,23 @@ pub fn body_sound_table(c: &crate::character::Character) -> Option<DataId> {
 /// into its land source (the window was built before the body existed, so nothing has prefetched
 /// them), and it becomes the world's body. The caller registers the blocks' statics and
 /// restrictions next, because those were built with no physics world to add them to.
+///
+/// Each block comes with whether the window has built it with its static objects (or will give it
+/// none): a block whose objects are still being made is loaded ahead of them, and the server's
+/// objects wait to enter it until they are in.
 pub fn place_body(
     ws: &mut WorldState,
     character: crate::character::Character,
-    resident: impl IntoIterator<Item = (i32, i32)>,
+    resident: impl IntoIterator<Item = ((i32, i32), bool)>,
 ) {
-    for (bx, by) in resident {
+    for ((bx, by), built) in resident {
         if let Some(id) = block_id(bx, by) {
-            character
-                .land()
-                .load_block_cells(dereth_primitives::LandblockId(id));
+            let id = dereth_primitives::LandblockId(id);
+            if built {
+                character.land().load_built_block_cells(id);
+            } else {
+                character.land().load_block_cells_before_statics(id);
+            }
         }
     }
     ws.character = Some(character);
@@ -1028,7 +1035,7 @@ impl BlockResidency {
         {
             for (bx, by) in touched {
                 if let Some(id) = block_id(bx, by) {
-                    land.load_block_cells(dereth_primitives::LandblockId(id));
+                    land.load_built_block_cells(dereth_primitives::LandblockId(id));
                 }
             }
         }
@@ -1167,7 +1174,8 @@ pub fn attach_body(
     let character = body_for(store, &residency.region, cfg)
         .map_err(|e| dereth_world_data::landblock::WorldError::Render(e.to_string()))?;
     ws.character_sound_table = body_sound_table(&character);
-    let resident: Vec<(i32, i32)> = residency.resident().collect();
+    // This world builds every block it holds whole, statics and all, in one call.
+    let resident: Vec<((i32, i32), bool)> = residency.resident().map(|b| (b, true)).collect();
     place_body(ws, character, resident);
     residency.register(ws, store, cfg);
     stand_at_start_cell(ws, store, cfg);
@@ -1557,6 +1565,170 @@ mod tests {
                 .iter()
                 .all(|&(_, side, statics)| side == 4 && statics == 0),
             "retail's second ring is coarse and bare: {retail:?}"
+        );
+    }
+
+    /// A portal the server sends onto the dais of the Holtburg Redoubt's hall in the frames after
+    /// the player has been teleported into the dungeon, before the window has built the block and
+    /// given the dais its body, waits outside the world, and once the block is whole it is put down
+    /// on the dais, 0.92 m above the floor, and stays there. Put down at once, it lands on the
+    /// floor under the missing dais and stays sunk in it. A block the window holds while its
+    /// objects are still being made keeps a second portal out the same way.
+    ///
+    /// Behaviour: world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn an_object_sent_into_the_arrival_block_before_it_is_built_stands_on_its_statics() {
+        use dereth_physics::LandSource as _;
+        use dereth_primitives::{Frame, LandblockId, LocalTime, Position, Quat};
+        use dereth_protocol::Message as _;
+
+        const PORTAL: ObjectId = ObjectId(0x7000_0001);
+        const REDOUBT: LandblockId = LandblockId(0x0163);
+        let at = |cell: u32, x: f32, y: f32, z: f32| {
+            Position::new(CellId(cell), Frame::new(Vec3::new(x, y, z), Quat::IDENTITY))
+        };
+        // The dais's top, and the floor beside it where the player arrives.
+        let dais = at(0x0163_0137, 47.0, -25.75, -11.08);
+        let floor = at(0x0163_0136, 48.75, -23.0, -12.0);
+        // A portal as the server describes one: its own setup, ethereal, falling, lit.
+        let create = |id: ObjectId| {
+            let payload = dereth_protocol::objects::ObjectCreatePayload {
+                id,
+                objdesc: Default::default(),
+                physicsdesc: dereth_protocol::types::PhysicsDesc {
+                    bitfield: dereth_protocol::types::physicsdesc::flags::POSITION
+                        | dereth_protocol::types::physicsdesc::flags::SETUP,
+                    setup_id: Some(0x0200_01B3),
+                    position: Some(dereth_protocol::types::PositionWire {
+                        objcell_id: dais.cell.raw(),
+                        frame: dereth_protocol::types::Frame {
+                            origin: dais.frame.origin.into(),
+                            orientation: dais.frame.rotation.into(),
+                        },
+                    }),
+                    state: 0x0C0C,
+                    ..Default::default()
+                },
+                wdesc: dereth_protocol::types::PublicWeenieDesc {
+                    name: "Portal".into(),
+                    obj_type: 0x0001_0000,
+                    ..Default::default()
+                },
+            };
+            dereth_client_net::client_session::SessionEvent::WorldObject {
+                opcode: dereth_protocol::objects::ItemCreateObject::OPCODE,
+                body: dereth_protocol::write_body(&dereth_protocol::objects::ItemCreateObject(
+                    payload,
+                ))
+                .expect("the create encodes"),
+            }
+        };
+
+        let store = retail_store();
+        let cfg = SceneConfig {
+            landblock: 0xA9B4,
+            character: true,
+            ..SceneConfig::default()
+        };
+        let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+        let mut stream = crate::objects::ObjectStream::new();
+        let mut counters = crate::world_objects::ObjectCounters::default();
+        let now = std::cell::Cell::new(2.0);
+        // One frame: the objects synchronised and placed, then a physics step.
+        let mut frame = |ws: &mut WorldState, stream: &mut crate::objects::ObjectStream| {
+            now.set(now.get() + 1.0 / 20.0);
+            crate::world_objects::sync_objects(
+                ws,
+                &store,
+                &cfg,
+                stream,
+                &mut counters,
+                &mut crate::world_objects::NoAppearance,
+            )
+            .expect("the objects synchronise");
+            let c = ws.character.as_mut().expect("a body");
+            stream.sync_physics_at(&store, &mut c.world, LocalTime(now.get()));
+            c.update(LocalTime(now.get()));
+        };
+        let portal = |ws: &WorldState, id: ObjectId| {
+            let c = ws.character.as_ref().expect("a body");
+            let o = c.world.get(c.world.by_object_id(id)?)?;
+            o.cell.map(|_| o.position.frame.origin)
+        };
+
+        // The teleport the server sent, then the window scrolled onto the dungeon, as the client
+        // takes them: the body stands in the dungeon's cells before the window has built it.
+        {
+            let c = ws.character.as_mut().expect("a body");
+            crate::app::complete_player_teleport_at(
+                floor,
+                c,
+                &mut crate::character::MovementCommands::default(),
+                &mut crate::character::CharacterInput::default(),
+                |_| {},
+            );
+            assert!(
+                c.land().landblock_resident(REDOUBT) && c.land().cells_loaded_ahead(REDOUBT),
+                "the arrival loads the dungeon's cells ahead of the window"
+            );
+        }
+        let _ = residency.release_for_teleport(&mut ws, &cfg, REDOUBT);
+        stream.apply_event(&create(PORTAL), LocalTime(now.get()));
+        for _ in 0..40 {
+            frame(&mut ws, &mut stream);
+        }
+        let waited = portal(&ws, PORTAL);
+        assert_eq!(waited, None, "the portal entered a block with no statics");
+
+        // The window builds the block; the portal goes in, onto the dais.
+        residency.stream(&mut ws, &store, &cfg);
+        assert!(!ws
+            .character
+            .as_ref()
+            .expect("a body")
+            .land()
+            .cells_loaded_ahead(REDOUBT));
+        for _ in 0..80 {
+            frame(&mut ws, &mut stream);
+        }
+        let stood =
+            portal(&ws, PORTAL).expect("the portal is in the world once the block is whole");
+        assert!(
+            (stood.z - dais.frame.origin.z).abs() < 0.1
+                && (stood.x - dais.frame.origin.x).abs() < 0.01
+                && (stood.y - dais.frame.origin.y).abs() < 0.01,
+            "the portal stands at {stood:?}, not on the dais at {:?} (the floor is {:.2} m lower)",
+            dais.frame.origin,
+            dais.frame.origin.z - floor.frame.origin.z
+        );
+
+        // The window can also hold a block while its objects are still being made, as a bake
+        // made off the frame does: the block's cells are loaded ahead of them in the same way, and
+        // a second portal sent meanwhile waits too, until the window says the block is whole.
+        const SECOND: ObjectId = ObjectId(0x7000_0002);
+        let land = std::sync::Arc::clone(ws.character.as_ref().expect("a body").land());
+        land.load_block_cells_before_statics(REDOUBT);
+        stream.apply_event(&create(SECOND), LocalTime(now.get()));
+        for _ in 0..20 {
+            frame(&mut ws, &mut stream);
+        }
+        assert_eq!(
+            portal(&ws, SECOND),
+            None,
+            "the second portal entered a block whose statics are still to come"
+        );
+        land.load_built_block_cells(REDOUBT);
+        for _ in 0..20 {
+            frame(&mut ws, &mut stream);
+        }
+        assert!(
+            portal(&ws, SECOND).is_some_and(|at| (at.z - stood.z).abs() < 0.01),
+            "the second portal stands on the dais once the block is whole: {:?}",
+            portal(&ws, SECOND)
         );
     }
 }

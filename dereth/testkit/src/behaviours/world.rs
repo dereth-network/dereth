@@ -1805,6 +1805,14 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics",
+        says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1495-ARRIVAL-STATICS"),
+        station: "dereth-client-runtime::lib::world_build::tests::an_object_sent_into_the_arrival_block_before_it_is_built_stands_on_its_statics",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.landblock-release.a-returning-parent-rescues-its-held-child",
         says: "An outdoor object that left with its landblock and comes back when the block \
                returns cancels the pending destruction for itself and for everything it holds, so \

@@ -376,6 +376,15 @@ pub trait LandSource: Send + Sync {
         self.landblock(id).is_some()
     }
 
+    /// **Are this block's cells loaded ahead of the rest of it?** A body arriving in a block the
+    /// window has not built yet needs the block's cells at once, before the block's static
+    /// objects are in; until they are, the block is resident for that arrival and for nothing
+    /// else, and another object that would enter it waits, as it waits for a block that is not
+    /// loaded at all. A source with no such early load never answers yes, which is this default.
+    fn cells_loaded_ahead(&self, _id: LandblockId) -> bool {
+        false
+    }
+
     /// The 256-entry land height table from the Region file. Must already have been validated:
     /// rejects the table if any entry is negative or
     /// greater than 800.

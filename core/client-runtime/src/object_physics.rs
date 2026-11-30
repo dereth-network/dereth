@@ -689,6 +689,14 @@ impl ObjectPhysics {
                     continue;
                 }
                 arm.placed()
+            } else if world.land().cells_loaded_ahead(pos.cell.landblock()) {
+                // A block whose cells the local body's arrival loaded before the window built
+                // it has none of its static objects yet. Retail never has such a block: a block's
+                // static objects are in before any other object enters it, and an object sent
+                // into a block that is not yet whole waits outside the world for it. So does this
+                // one, retried each frame like any other object with no cell, rather than be put
+                // down on whatever lies under the missing statics and stay there once they come.
+                false
             } else {
                 Self::place(world, h, pos)
             };

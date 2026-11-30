@@ -754,6 +754,7 @@ impl SceneDraw {
         let _stream =
             tracing::debug_span!("stream_landblocks", queued = self.pending.len()).entered();
         let mut touched: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut waiting: BTreeSet<(i32, i32)> = BTreeSet::new();
         let started = web_time::Instant::now();
         let mut order: Vec<((i32, i32), SlotWork)> =
             self.pending.iter().map(|(&b, &w)| (b, w)).collect();
@@ -792,10 +793,16 @@ impl SceneDraw {
                 }
                 self.awaiting_pictures.remove(&block);
             }
-            // So does one whose objects are baked off the frame, until they are.
+            // So does one whose objects are baked off the frame, until they are. One the window
+            // already holds without them is loaded ahead of them meanwhile.
             let prepared = match self.bake_off_frame(ws, store, gpu, block, work) {
                 bake_worker::OffFrame::Ready(done) => Some(done),
-                bake_worker::OffFrame::Wait => continue,
+                bake_worker::OffFrame::Wait => {
+                    if self.blocks.contains_key(&block) {
+                        waiting.insert(block);
+                    }
+                    continue;
+                }
                 bake_worker::OffFrame::OnFrame => None,
             };
             self.pending.remove(&block);
@@ -810,16 +817,22 @@ impl SceneDraw {
         // Load each touched block's interior cells on the **physics** side. It is
         // here rather than inside `env_cell` because `env_cell` is a pure decoder and
         // must never load (see [`dereth_world_data::land_source`]); "the same path that loads landblocks"
-        // is this one.
+        // is this one. A block built with its static objects gets their bodies just below,
+        // before any other object is placed, so it is whole from here; one whose objects are
+        // still being made has its cells loaded ahead of them, and the server's objects wait.
         if let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) {
-            for (bx, by) in touched {
+            for (bx, by) in touched.into_iter().chain(waiting) {
                 if !(0..=0xFE).contains(&bx) || !(0..=0xFE).contains(&by) {
                     continue;
                 }
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 // LINT-OK: both bounded to 0..=0xFE above. Not a float conversion.
                 let id = dereth_primitives::LandblockId(((bx as u16) << 8) | (by as u16));
-                land.load_block_cells(id);
+                if self.has_its_statics(ws, (bx, by)) {
+                    land.load_built_block_cells(id);
+                } else {
+                    land.load_block_cells_before_statics(id);
+                }
             }
         }
         self.init_cell_statics(ws, store);

@@ -116,6 +116,15 @@ pub struct DatLandSource {
     loader: Mutex<EnvCellLoader>,
     /// Blocks whose cells have already been pulled, so a second scroll over the same block is free.
     prefetched: Mutex<std::collections::BTreeSet<u16>>,
+    /// Of those, the blocks the window has built with their static objects
+    /// ([`Self::load_built_block_cells`]). A block leaves the set when it is released, or when the
+    /// window rebuilds it to give it static objects it did not have ([`Self::load_block_cells_before_statics`]).
+    built: Mutex<std::collections::BTreeSet<u16>>,
+    /// The resident blocks whose static objects are still to come: pulled for the local body's
+    /// arrival before the window built them ([`Self::load_block_cells_ahead`]), or held by the
+    /// window while their objects are made ([`Self::load_block_cells_before_statics`]). Each
+    /// leaves the set when the window builds it with its statics, or releases it.
+    ahead: Mutex<std::collections::BTreeSet<u16>>,
     /// **The run-time cache miss.** Cell-dat records this source asked for and the
     /// store did not have, as `(DbType, DataID)`.
     ///
@@ -161,6 +170,8 @@ impl DatLandSource {
             building_stats: Mutex::new(BuildingLoadStats::default()),
             loader: Mutex::new(EnvCellLoader::new()),
             prefetched: Mutex::new(std::collections::BTreeSet::new()),
+            built: Mutex::new(std::collections::BTreeSet::new()),
+            ahead: Mutex::new(std::collections::BTreeSet::new()),
             missing: Mutex::new(std::collections::BTreeSet::new()),
             patched: Mutex::new(None),
         })
@@ -237,6 +248,45 @@ impl DatLandSource {
         self.blocks
             .lock()
             .map_or(0, |b| b.values().filter(|v| v.is_some()).count())
+    }
+
+    /// [`Self::load_block_cells`] for the local body arriving in `block`. The body stands in the
+    /// cells at once; a block the window has not built yet has none of its static objects, so
+    /// until the window builds it ([`Self::load_built_block_cells`]) or releases it, its cells are
+    /// loaded ahead of them ([`LandSource::cells_loaded_ahead`]), whatever else pulled them first.
+    pub fn load_block_cells_ahead(&self, block: LandblockId) {
+        if !self.built.lock().is_ok_and(|b| b.contains(&block.0)) {
+            if let Ok(mut ahead) = self.ahead.lock() {
+                ahead.insert(block.0);
+            }
+        }
+        self.load_block_cells(block);
+    }
+
+    /// [`Self::load_block_cells`] for a block the window holds while its static objects are still
+    /// being made: its cells are loaded ahead of them until the window builds it with them
+    /// ([`Self::load_built_block_cells`]) or releases it.
+    pub fn load_block_cells_before_statics(&self, block: LandblockId) {
+        if let Ok(mut built) = self.built.lock() {
+            built.remove(&block.0);
+        }
+        if let Ok(mut ahead) = self.ahead.lock() {
+            ahead.insert(block.0);
+        }
+        self.load_block_cells(block);
+    }
+
+    /// [`Self::load_block_cells`] for the window building `block` with its static objects, or a
+    /// block it gives none: they get their bodies next, before any other object is placed, so
+    /// its cells are no longer loaded ahead of them.
+    pub fn load_built_block_cells(&self, block: LandblockId) {
+        self.load_block_cells(block);
+        if let Ok(mut built) = self.built.lock() {
+            built.insert(block.0);
+        }
+        if let Ok(mut ahead) = self.ahead.lock() {
+            ahead.remove(&block.0);
+        }
     }
 
     /// Prefetch the block's cells and wire its buildings to those cells.
@@ -369,6 +419,12 @@ impl DatLandSource {
         // this type's locks are ever held at once.
         if let Ok(mut done) = self.prefetched.lock() {
             done.remove(&block.0);
+        }
+        if let Ok(mut built) = self.built.lock() {
+            built.remove(&block.0);
+        }
+        if let Ok(mut ahead) = self.ahead.lock() {
+            ahead.remove(&block.0);
         }
         let mut cells_released = 0u64;
         if let Ok(mut cells) = self.cells.lock() {
@@ -621,6 +677,10 @@ impl LandSource for DatLandSource {
     /// it, matching the original loaded-state test.
     fn landblock_resident(&self, id: LandblockId) -> bool {
         self.prefetched.lock().is_ok_and(|p| p.contains(&id.0))
+    }
+
+    fn cells_loaded_ahead(&self, id: LandblockId) -> bool {
+        self.ahead.lock().is_ok_and(|a| a.contains(&id.0))
     }
 
     fn height_table(&self) -> &[f32; LAND_HEIGHT_TABLE_LEN] {
