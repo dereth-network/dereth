@@ -92,10 +92,11 @@ return and line feed pair read as a line feed. The base's files are `world.lock`
 `FEATURES.toml` when the world has them, then each base pack (`world.toml`'s `packs`) in order. A
 patch's files are its own folder's `*.toml` files by name (`patch.toml`, `checkpoint.toml`,
 `drift.toml`, `keys.toml`, `features.toml`, ...), then each of its packs (`patch.toml`'s `packs`)
-in order. A pack's files are every `.toml` file under its folder, except under its `records`,
-`edits` and `art` folders, by path. So a layer's digest moves when a value folded into it moves,
-in its own files or a layer's below, and only then: not with a comment, the builder, a note, line
-endings, or a layer added above it. A push that changes only comments makes no release.
+in order. A pack's files are every `.toml` file under its folder, its `records/` and `edits/`
+among them, and every file under its `art/`, by path. So a layer's digest moves when a value it
+serves moves, in its own files or a layer's below, and only then: not with a comment, the builder,
+a note outside `art/`, line endings, or a layer added above it. A push that changes only comments
+makes no release.
 
 **The land.**
 

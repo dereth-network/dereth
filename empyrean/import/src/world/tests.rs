@@ -3116,7 +3116,7 @@ fn a_new_dereth_worlds_pack_carries_when_its_calendar_starts() {
 }
 
 /// The small world the digests are pinned on: a base of one pack (one file with Windows line
-/// endings, one in the world builder's own folder), patches with a pack and a note each, and a
+/// endings, one in the world builder's `records/`), patches with a pack and a note each, and a
 /// land built by a converter from a file it names and its ledger. Its world file's `lineage` is
 /// `lineage`.
 fn golden_world(dir: &Path, lineage: &[&str]) -> PathBuf {
@@ -3165,8 +3165,8 @@ fn sha_hex(text: &str) -> String {
 
 /// A layer's digest is the definition's text hashed, whatever builds it: the base's of the world
 /// file as canonical JSON (no lineage, the land cut to its iterations) and its pack's files as
-/// their parsed values in canonical JSON, but not the world builder's own folder; a patch's of the
-/// digest below, its own `.toml` files and its packs', but not its notes. The land's is of
+/// their parsed values in canonical JSON, the world builder's `records/` among them; a patch's of
+/// the digest below, its own `.toml` files and its packs', but not its notes. The land's is of
 /// `[land]` whole and the files it names, one that isn't TOML by its bytes. These values are
 /// pinned: the release script's own reading of the definition must reach the same ones.
 #[test]
@@ -3176,9 +3176,10 @@ fn a_layers_digest_is_its_definitions_text_hashed_and_pinned() {
     let i = super::digest::inputs_of(&path).expect("digests");
     let f = |text: &str| sha_hex(text);
     let base = format!(
-        "dereth-world-layer 1\nlayer base\nworld {}\nfile base/pack.toml {}\nfile base/rows/weenie.toml {}\n",
+        "dereth-world-layer 1\nlayer base\nworld {}\nfile base/pack.toml {}\nfile base/records/kept.toml {}\nfile base/rows/weenie.toml {}\n",
         r#"{"format_version":1,"game":"ac1","key":"golden","land":{"cell_iteration":7},"packs":["base"],"title":"Golden \"one\""}"#,
         f(r#"{"name":"base"}"#),
+        f(r#"{"not":"read"}"#),
         f(r#"{"weenie":[{"class":1}]}"#),
     );
     let first = format!(
@@ -3220,16 +3221,17 @@ fn a_layers_digest_is_its_definitions_text_hashed_and_pinned() {
     );
 }
 
-const GOLDEN_BASE: &str = "dac5c1c2a2fcb07247c24080275dbd99fb92aa50fccc4a7df7d7587855d60e5e";
-const GOLDEN_FIRST: &str = "af75e2fb94d2656ff9c93b3237ffe5d06f662f7e284f82f2ae036d2721b4a877";
+const GOLDEN_BASE: &str = "0ee25f9ef53a441d6f7342dc4575ca7cb40b4600103b29ad3d29566c4e9191fe";
+const GOLDEN_FIRST: &str = "a87304a0d8e5aa7b1ff019910e8bdfe63e62d07dfb2f9757a79742dba56c2ad6";
 const GOLDEN_LAND: &str = "4789176a21eb0fe39873fefb0034f30ebd9c36b8c78d5dd3fe9d55f5ded3313b";
 
-/// A layer's digest moves when a file folded into it changes, its own or a layer's below, and
-/// only then: not for line endings, a note, the world builder's folder, a comment in the world
-/// file, a layer added above it, or the land's recipe; a data file's iteration in `[land]` is the
-/// base's, so it moves them all. The land's digest moves with the files its recipe names.
+/// A layer's digest moves when a value in its files changes, its own or a layer's below, and
+/// only then: not for line endings, a note, a comment in the world builder's `records/` or in the
+/// world file, a layer added above it, or the land's recipe; a value in `records/` moves its layer
+/// and those above; a data file's iteration in `[land]` is the base's, so it moves them all. The
+/// land's digest moves with the files its recipe names.
 #[test]
-fn a_layers_digest_moves_with_what_folds_into_it_and_nothing_else() {
+fn a_layers_digest_moves_with_a_value_in_its_files_and_nothing_else() {
     let dir = Scratch::new("digest-moves");
     let path = golden_world(&dir.0, &["2000-01-first", "2000-02-second"]);
     let digests = || {
@@ -3248,10 +3250,10 @@ fn a_layers_digest_moves_with_what_folds_into_it_and_nothing_else() {
         let text = std::fs::read_to_string(&p).expect("read");
         std::fs::write(&p, f(text)).expect("written");
     };
-    // Nothing folded changes.
+    // No value changes.
     edit("base/pack.toml", &|t| t.replace('\n', "\r\n"));
     edit("patches/2000-01-first/README.md", &|t| t + "more\n");
-    edit("base/records/kept.toml", &|t| t + "more = 1\n");
+    edit("base/records/kept.toml", &|t| format!("# kept\n{t}"));
     edit("world.toml", &|t| {
         t.replace("# A world.", "# A world, said again.")
     });
@@ -3271,13 +3273,18 @@ fn a_layers_digest_moves_with_what_folds_into_it_and_nothing_else() {
         start[..2],
         "a layer added above changes none below"
     );
+    // The base's records: every layer moves.
+    edit("base/records/kept.toml", &|t| t + "more = 1\n");
+    let (records, l) = digests();
+    assert!(records.iter().zip(&start).all(|(a, b)| a != b));
+    assert_eq!(l, land, "records aren't the land's");
     // The first patch's rows: it and the layer above move, the base doesn't.
     edit("patches/2000-01-first/packs/fix/pack.toml", &|t| {
         t + "version = \"2\"\n"
     });
     let (now, l) = digests();
-    assert_eq!(now[0], start[0]);
-    assert!(now[1] != start[1] && now[2] != start[2]);
+    assert_eq!(now[0], records[0]);
+    assert!(now[1] != records[1] && now[2] != records[2]);
     assert_eq!(l, land, "rows aren't the land's");
     // The land's file: the land moves, no layer does.
     edit("land/vaults.txt", &|t| t + "another\n");
@@ -3291,6 +3298,99 @@ fn a_layers_digest_moves_with_what_folds_into_it_and_nothing_else() {
     let (last, _) = digests();
     assert!(last.iter().zip(&after).all(|(a, b)| a != b));
 }
+
+/// A pack's world builder folders count as the definition says: every `.toml` file under its
+/// `records/` and `edits/`, by its values, and every file under its `art/` (a note there too), by
+/// its bytes with each `\r\n` read as `\n`; not a note in `records/` or `edits/`, its server's
+/// SQL, or a folder named `art` deeper in the pack. A value in `edits/`, a picture's bytes and a
+/// picture taken away move its layer and those above, not the base; a picture's line endings
+/// don't. The digest is pinned: the release script's own reading must reach the same.
+#[test]
+fn a_packs_records_edits_and_art_count_toward_its_layers_digest() {
+    let dir = Scratch::new("digest-builder");
+    let path = golden_world(&dir.0, &["2000-01-first", "2000-02-second"]);
+    let put = |rel: &str, bytes: &[u8]| {
+        let p = dir.0.join("patches/2000-01-first/packs/fix").join(rel);
+        std::fs::create_dir_all(p.parent().expect("a folder")).expect("folder");
+        std::fs::write(p, bytes).expect("written");
+    };
+    let glb: &[u8] = b"glTF\x02\x00\r\n\x00\xff";
+    put(
+        "records/contracts.toml",
+        b"[[contract]]\nid = 1\nname = \"A\"\n",
+    );
+    put("records/README.md", b"notes\n");
+    put(
+        "edits/landblocks/A9B4.toml",
+        b"[[object]]\nat = [1.0, 2.0, 3.0]\n",
+    );
+    put("edits/landblocks/notes.txt", b"notes\n");
+    put("art/stripes.svg", b"<svg/>\n");
+    put("art/models/arch.glb", glb);
+    put("art/README.md", b"where the pictures are from\n");
+    put("server/sql/extra.sql", b"-- rows\n");
+    put("docs/art/picture.png", b"not art\n");
+    let digests = || {
+        super::digest::inputs_of(&path)
+            .expect("digests")
+            .layers
+            .iter()
+            .map(|l| l.digest.clone())
+            .collect::<Vec<_>>()
+    };
+    let start = digests();
+    let f = |text: &str| sha_hex(text);
+    let b = |bytes: &[u8]| super::release::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes));
+    let fix = "patches/2000-01-first/packs/fix";
+    let first = format!(
+        "dereth-world-layer 1\nlayer 2000-01-first\nbelow {GOLDEN_BASE}\nfile patches/2000-01-first/patch.toml {}\nfile {fix}/art/README.md {}\nfile {fix}/art/models/arch.glb {}\nfile {fix}/art/stripes.svg {}\nfile {fix}/edits/landblocks/A9B4.toml {}\nfile {fix}/pack.toml {}\nfile {fix}/records/contracts.toml {}\n",
+        f(r#"{"after":"","date":"2000-01-01","id":"2000-01-first","packs":["fix"],"title":"2000-01-first"}"#),
+        f("where the pictures are from\n"),
+        b(b"glTF\x02\x00\n\x00\xff"),
+        f("<svg/>\n"),
+        f(r#"{"object":[{"at":[{"float":"3ff0000000000000"},{"float":"4000000000000000"},{"float":"4008000000000000"}]}]}"#),
+        f(r#"{"name":"fix"}"#),
+        f(r#"{"contract":[{"id":1,"name":"A"}]}"#),
+    );
+    assert_eq!(start[0], GOLDEN_BASE);
+    assert_eq!(start[1], f(&first));
+    assert_eq!(start[1], GOLDEN_FIRST_BUILDER_FOLDERS);
+    // Notes outside `art/`, the server's SQL, a deeper `art`, a picture's line endings: nothing.
+    put("records/README.md", b"more notes\n");
+    put("edits/landblocks/notes.txt", b"more notes\n");
+    put("server/sql/extra.sql", b"-- more rows\n");
+    put("docs/art/picture.png", b"still not art\n");
+    put("art/stripes.svg", b"<svg/>\r\n");
+    assert_eq!(digests(), start);
+    // A value in `edits/`, a picture's bytes, a note in `art/`, a picture taken away: the layer and
+    // the one above move, the base doesn't.
+    let mut was = start;
+    let moves: [(&str, &dyn Fn()); 4] = [
+        ("an edit", &|| {
+            put(
+                "edits/landblocks/A9B4.toml",
+                b"[[object]]\nat = [1.0, 2.0, 4.0]\n",
+            )
+        }),
+        ("a picture", &|| put("art/stripes.svg", b"<svg></svg>\n")),
+        ("a note in art", &|| put("art/README.md", b"drawn anew\n")),
+        ("a picture taken away", &|| {
+            std::fs::remove_file(dir.0.join(fix).join("art/models/arch.glb")).expect("removed");
+        }),
+    ];
+    for (what, change) in moves {
+        change();
+        let now = digests();
+        assert_eq!(now[0], was[0], "{what}");
+        assert!(now[1] != was[1] && now[2] != was[2], "{what}");
+        was = now;
+    }
+}
+
+/// The first patch of the world [`a_packs_records_edits_and_art_count_toward_its_layers_digest`]
+/// writes, with its pack's `records/`, `edits/` and `art/`.
+const GOLDEN_FIRST_BUILDER_FOLDERS: &str =
+    "2c41589de9b20a64215a7303df640268b223ad224e9fb80bdc6ec4e33928149b";
 
 /// Canonical JSON orders a table's keys by their bytes, has no spaces, and escapes only quotes,
 /// backslashes and control characters; a date or time is written from its parts, a zero offset

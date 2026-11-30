@@ -28,9 +28,10 @@
 //! the world has them, then each of the base's packs in `world.toml`'s order; a patch's are its
 //! own folder's `*.toml` files (`patch.toml`, `checkpoint.toml`, `drift.toml`, `keys.toml`,
 //! `features.toml`, ...) by name, then each of its packs in `patch.toml`'s order. A pack's files
-//! are the ones the fold reads, every `.toml` under its folder but its world builder's folders, by
-//! path. So a layer's digest moves when a value folded into it does, its own or any layer's below,
-//! and only then: never with a comment, the builder, or a later layer added.
+//! are every `.toml` file under its folder, its world builder's `records/` and `edits/` among them,
+//! and every file under its `art/`, by path. So a layer's digest moves when a value it serves does,
+//! its own or any layer's below, and only then: never with a comment, a note outside `art/`, the
+//! builder, or a later layer added.
 //!
 //! The land's digest is of the world file's `[land]`, whole, and the files it names (its
 //! `ledger`, and each word of `converter_args` that is a file of the world), by path:
@@ -69,6 +70,10 @@ pub const LAND: &str = "dereth-world-land 1";
 
 /// The files at a world's root that its base reads besides `world.toml`, when they are there.
 const BASE_FILES: [&str; 2] = ["world.lock", "FEATURES.toml"];
+
+/// A pack's world builder folder of pictures and models: every file in it counts, not only its
+/// `.toml` files.
+const ART: &str = "art";
 
 /// One layer as its files make it: its id, whether its rows are written, and its digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +156,7 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
             line(&mut text, dir, f)?;
         }
         for pack in &def.packs {
-            for rel in empyrean_world_db::files::read_dir(pack)?.keys() {
+            for rel in pack_files(pack)? {
                 line(&mut text, dir, &pack.join(rel))?;
             }
         }
@@ -280,9 +285,33 @@ fn own_tomls(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "toml"))
+        .filter(|p| p.is_file() && is_toml_name(p))
         .collect();
     out.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+    Ok(out)
+}
+
+/// A pack's files, by path from its folder in the order of their UTF-8 bytes: every `.toml` file
+/// under it, its world builder's `records/` and `edits/` among them, and every file under its
+/// `art/`. A link to a folder is not followed.
+fn pack_files(pack: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut todo = vec![(pack.to_path_buf(), false)];
+    while let Some((d, in_art)) = todo.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
+            let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
+            let p = e.path();
+            let kind = e.file_type().map_err(|e| format!("{}: {e}", p.display()))?;
+            if kind.is_dir() {
+                todo.push((p, in_art || (d == pack && e.file_name() == ART)));
+            } else if kind.is_symlink() && p.is_dir() {
+                continue;
+            } else if in_art || is_toml_name(&p) {
+                out.push(rel_of(pack, &p)?);
+            }
+        }
+    }
+    out.sort();
     Ok(out)
 }
 
@@ -316,8 +345,16 @@ fn line(text: &mut String, dir: &Path, path: &Path) -> Result<(), String> {
 
 /// Whether a file is TOML: `world.lock`, or a `.toml` file.
 fn is_toml(path: &Path) -> bool {
-    path.extension().is_some_and(|x| x == "toml")
-        || path.file_name().is_some_and(|n| n == "world.lock")
+    is_toml_name(path) || path.file_name().is_some_and(|n| n == "world.lock")
+}
+
+/// Whether a file's name ends `.toml` after something other than dots (`.toml` alone, or `..toml`,
+/// is a name with no extension).
+fn is_toml_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".toml"))
+        .is_some_and(|stem| stem.chars().any(|c| c != '.'))
 }
 
 /// `bytes` with each `\r\n` as `\n`.

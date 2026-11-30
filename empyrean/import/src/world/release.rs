@@ -41,7 +41,7 @@
 //!
 //! so one manifest, the newest, says where every layer's world is, and fetching a layer is
 //! downloading one pack. A layer's `era` is the era its world's pack records; its `digest` is of
-//! the files folded into it ([`super::digest`]), the same whatever builds it; its `version` is the
+//! its files and its packs' ([`super::digest`]), the same whatever builds it; its `version` is the
 //! release its digest or its pack last changed in; a pack's `min_empyrean` is the version of the
 //! Empyrean whose import tool made it ([`EMPYREAN`]), the oldest a host may serve it on, and a
 //! host on an older one waits for its server's update. `land`, for a world whose land is built by a
