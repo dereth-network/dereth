@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- Navigator: new Falls setting, for routes with drops that cost some health.
 - Places with large pictures appear sooner after a portal.
 - New Dereth: AC2 dungeons lit as AC2 lit them.
 - Clients in the background now draw the remaster more cheaply.

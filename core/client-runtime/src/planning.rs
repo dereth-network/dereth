@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use dereth_dat::RetailDatStore;
 use dereth_navigation::{
-    Done, HandBack, Journey, JourneyConfig, NavPath, NoPath, Obstacle, PortalEdge, Realm, Refusal,
-    Task, Teleport,
+    Done, FallCost, HandBack, Journey, JourneyConfig, NavPath, NoPath, Obstacle, PortalEdge, Realm,
+    Refusal, Task, Teleport,
 };
 use dereth_primitives::{CellId, ObjectId, Position};
 use dereth_world_data::land_source::DatLandSource;
@@ -60,9 +60,13 @@ pub enum Job {
         teleports: Vec<Teleport>,
         hand_backs: Vec<HandBack>,
         reach: Option<f32>,
-        /// The highest drop off a ledge the character lands from unhurt, metres; `0.0` for
+        /// The highest drop off a ledge the journey may take, metres: one the character lands
+        /// from unhurt, or that costs it no more than the share of its health allowed; `0.0` for
         /// none. A journey takes a drop only where nothing else reaches the goal.
         highest_drop: f32,
+        /// What the journey's drops cost the character in health, and the most they may cost
+        /// together.
+        falls: Option<FallCost>,
     },
     /// The objects in the world now (doors, other solid objects, creatures), replacing the last.
     Obstacles(Vec<Obstacle>),
@@ -233,6 +237,7 @@ struct Ask {
     hand_backs: Vec<HandBack>,
     reach: Option<f32>,
     highest_drop: f32,
+    falls: Option<FallCost>,
 }
 
 /// The most interior cells looked at to tell whether a cell of a landblock that is not loaded is
@@ -466,6 +471,7 @@ impl Worker {
                 hand_backs,
                 reach,
                 highest_drop,
+                falls,
             } => {
                 let Some(to) = self.place_of(to) else {
                     out.push(Answer::Journey {
@@ -488,6 +494,7 @@ impl Worker {
                         hand_backs,
                         reach,
                         highest_drop,
+                        falls,
                     },
                 });
             }
@@ -509,6 +516,7 @@ impl Worker {
             hand_backs: ask.hand_backs.clone(),
             reach: ask.reach,
             highest_drop: ask.highest_drop,
+            falls: ask.falls,
         };
         all.portals
             .extend(ask.refused.iter().map(|(e, _)| e.clone()));
@@ -569,8 +577,8 @@ impl Worker {
         let clock = web_time::Instant::now();
         let realm = |p: &Position| self.realm_of(p);
         let portals: Vec<&PortalEdge> = ask.portals.iter().collect();
-        // A drop off a ledge only where nothing else reaches the goal: one way, and only where
-        // the body falls unhurt.
+        // A drop off a ledge only where nothing else reaches the goal: one way, and only within
+        // the highest drop asked for.
         let drops = || {
             if ask.highest_drop <= 0.0 {
                 return Vec::new();
@@ -588,7 +596,10 @@ impl Worker {
             &ask.hand_backs,
             drops,
             &realm,
-            &JourneyConfig::default(),
+            &JourneyConfig {
+                falls: ask.falls,
+                ..JourneyConfig::default()
+            },
         )?;
         Some((j, clock.elapsed().as_secs_f64() * 1000.0))
     }
@@ -1048,6 +1059,7 @@ mod guard_tests {
                 hand_backs: Vec::new(),
                 reach: None,
                 highest_drop: 0.0,
+                falls: None,
             },
             Job::Route {
                 id: 8,
@@ -1183,6 +1195,7 @@ mod refusal_tests {
             hand_backs: Vec::new(),
             reach: None,
             highest_drop: 0.0,
+            falls: None,
         });
         let answers = planning.answers_waited();
         match answers.as_slice() {
@@ -1254,6 +1267,54 @@ mod land_region_tests {
         ]
     }
 
+    /// Behaviour: plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed
+    /// From Colier Mine's entrance to its floor at -12 m, only a 12-metre drop down a hole leads,
+    /// which costs a character jumping at 10 metres a second a point: the planning takes it with
+    /// points to spend, and not with none, however high a drop it was told it may take.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_journey_down_a_hole_that_hurts_is_planned_only_with_health_to_spend_on_it() {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        let entrance = at(0x01AE_032C, 76.59, -97.36, 0.0);
+        let below = at(0x01AE_01FE, 97.99, -28.29, -11.99);
+        let ask = |budget: f32| {
+            let mut planning = Planning::in_frame(&land, &store, None).expect("a planner");
+            planning.ask(Job::Journey {
+                id: 1,
+                from: entrance,
+                to: Goal::Place(below),
+                portals: Vec::new(),
+                refused: Vec::new(),
+                teleports: Vec::new(),
+                hand_backs: Vec::new(),
+                reach: None,
+                highest_drop: 20.0,
+                falls: Some(FallCost {
+                    jump_speed: 10.0,
+                    budget,
+                    point_seconds: dereth_navigation::FALL_POINT_SECONDS,
+                }),
+            });
+            match planning.answers_waited().as_slice() {
+                [Answer::Journey { journey, .. }] => journey.as_ref().map(|(j, _)| j.clone()),
+                other => panic!("{other:?}"),
+            }
+        };
+        let j = ask(10.0).expect("down the hole, with points to spend");
+        assert!(
+            j.legs
+                .iter()
+                .any(|l| matches!(l, dereth_navigation::Leg::Drop { .. })),
+            "{j:?}"
+        );
+        assert!(ask(0.0).is_none(), "no point to spend on the fall");
+    }
+
     /// Behaviour: plugins.nav.a-journey-reaches-land-walled-off-from-here-through-the-portal-that-leads-in
     /// The land inside Mt Esper's crater is walled off from the land round it, which no walk
     /// leaves: a journey there from Holtburg goes through the Crater Pathway; with no portal known
@@ -1281,6 +1342,7 @@ mod land_region_tests {
                 hand_backs: Vec::new(),
                 reach: None,
                 highest_drop: 0.0,
+                falls: None,
             });
             planning.answers_waited()
         };

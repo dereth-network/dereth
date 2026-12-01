@@ -15,6 +15,7 @@ dereth_testkit::scenarios! {
     scenario_the_navigator_searches_a_whole_eras_places_and_keeps_running => the_navigator_searches_a_whole_eras_places_and_keeps_running ["plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest"],
     scenario_the_navigator_says_what_it_knows_before_a_search => the_navigator_says_what_it_knows_before_a_search ["plugins.samples.the-navigator-says-what-it-knows-before-a-search"],
     scenario_a_plugins_journey_hands_a_token_back_only_when_it_says_it_may => a_plugins_journey_hands_a_token_back_only_when_it_says_it_may ["plugins.nav.handing-a-token-back-asks-the-player-first"],
+    scenario_the_navigators_falls_setting_lets_its_journeys_take_drops_that_cost_that_share_of_health => the_navigators_falls_setting_lets_its_journeys_take_drops_that_cost_that_share_of_health ["plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed"],
     scenario_the_navigator_finds_places_by_name_and_type_and_points_at_the_nearest => the_navigator_finds_places_by_name_and_type_and_points_at_the_nearest ["plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest"],
     scenario_the_navigator_keeps_the_players_own_places_outdoors_and_in_a_dungeon => the_navigator_keeps_the_players_own_places_outdoors_and_in_a_dungeon ["plugins.samples.the-navigator-keeps-the-players-own-places-outdoors-and-in-a-dungeon"],
     scenario_the_navigator_lists_coordinates_seen_in_chat_and_points_at_the_one_picked => the_navigator_lists_coordinates_seen_in_chat_and_points_at_the_one_picked ["plugins.samples.the-navigator-lists-coordinates-seen-in-chat-and-points-at-the-one-picked"],
@@ -912,6 +913,51 @@ end)
         Some(dereth_client_runtime::travel::HandBacks::Refused)
     );
     note_asserted("plugins.nav.handing-a-token-back-asks-the-player-first");
+}
+
+/// The Navigator's Falls setting: none at first, so its journeys take only drops the character
+/// lands from unhurt; picked, its journeys and plans may take a drop costing up to that share of
+/// the character's health; kept for the character across a reload.
+fn the_navigators_falls_setting_lets_its_journeys_take_drops_that_cost_that_share_of_health() {
+    let mut run = navigator();
+    run.scripted_world("Tester", Vec::new());
+    run.scripted_portals(&portals(), Vec::new());
+    run.advance(0.5);
+    run.type_line("/nav arwic");
+    let share = |run: &mut PluginRun| {
+        run.type_line("/nav go");
+        run.advance(0.5);
+        let share = run.last_journey_allow().map(|a| a.fall_share);
+        run.type_line("/nav stop");
+        run.advance(0.5);
+        share
+    };
+    assert_eq!(share(&mut run), Some(0.0), "unhurt only, at first");
+    run.type_line("/nav");
+    assert!(
+        node_line(&run.ui_dump(), "falls").contains("None"),
+        "{}",
+        run.ui_dump()
+    );
+    run.set(ID, "main.falls", Value::from("Up to 25% of health"));
+    run.advance(0.5);
+    assert_eq!(share(&mut run), Some(0.25));
+    run.set(ID, "main.falls", Value::from("Up to 10% of health"));
+    run.advance(0.5);
+    assert_eq!(share(&mut run), Some(0.1));
+    run.type_line(&format!("/plugin reload {ID}"));
+    run.advance(1.0);
+    run.type_line("/nav");
+    assert!(
+        node_line(&run.ui_dump(), "falls").contains("Up to 10% of health"),
+        "kept across a reload: {}",
+        run.ui_dump()
+    );
+    assert_eq!(share(&mut run), Some(0.1));
+    run.set(ID, "main.falls", Value::from("None"));
+    run.advance(0.5);
+    assert_eq!(share(&mut run), Some(0.0));
+    note_asserted("plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed");
 }
 
 /// A world as big as the end of retail's package (5,300 portals and 11,300 places): a search

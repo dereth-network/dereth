@@ -83,9 +83,10 @@ mod world;
 pub use export::{path_json, region_json, svg};
 pub use follow::{FollowConfig, Follower, Steer};
 pub use journey::{
-    land_realm, plan_journey, plan_journey_or_drop, plan_journey_with, plan_journey_with_drops,
-    reach_for, survivable_drop, CharacterState, DropLink, HandBack, Journey, JourneyConfig, Leg,
-    Reach, Realm, Teleport, HARMLESS_LANDING, LEAST_JUMP_RISE,
+    affordable_drop, fall_damage, land_realm, plan_journey, plan_journey_or_drop,
+    plan_journey_with, plan_journey_with_drops, reach_for, survivable_drop, CharacterState,
+    DropLink, FallCost, HandBack, Journey, JourneyConfig, Leg, Reach, Realm, Teleport,
+    FALL_POINT_SECONDS, HARMLESS_LANDING, LEAST_FALL_DAMAGE, LEAST_JUMP_RISE,
 };
 pub use mesh::SearchWork;
 pub use path::{global, global_distance};

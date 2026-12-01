@@ -308,8 +308,10 @@ api.nav = {
 	-- known portal sends) or `{ recall = "lifestone" | "marketplace" | spell }` (where a recall
 	-- landed). `opts`: `portals`, `recalls` (false leaves them out), `show` (false: the host does
 	-- not draw it), `hand_backs` (true: it may hand a token back, leaving the Training Academy for
-	-- good; otherwise such a journey fails at once), and `on_planned`, `on_leg`, `on_learned`,
-	-- called with this journey's events.
+	-- good; otherwise such a journey fails at once), `max_fall_health_share` (0 to 1: the drops off
+	-- ledges may cost, together, up to that share of the character's health; 0, the default, only
+	-- drops it lands from unhurt), and `on_planned`, `on_leg`, `on_learned`, called with this
+	-- journey's events.
 	path_to = function(target, opts)
 		opts = opts or {}
 		local p = request("nav.path_to", {
@@ -319,6 +321,7 @@ api.nav = {
 				recalls = opts.recalls,
 				show = opts.show,
 				hand_backs = opts.hand_backs,
+				max_fall_health_share = opts.max_fall_health_share,
 			},
 		})
 		local heard = {}
@@ -349,7 +352,12 @@ api.nav = {
 		opts = opts or {}
 		return request("nav.plan", {
 			target = journey_target(target),
-			opts = { portals = opts.portals, recalls = opts.recalls, hand_backs = opts.hand_backs },
+			opts = {
+				portals = opts.portals,
+				recalls = opts.recalls,
+				hand_backs = opts.hand_backs,
+				max_fall_health_share = opts.max_fall_health_share,
+			},
 		})
 	end,
 	-- `nav.path(target)`: the walking route there as the client plans it, round walls and

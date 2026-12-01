@@ -217,6 +217,7 @@ nearest it that a walk does reach, within 3 metres of it, the distance most peop
 | `recalls` | `true` | `false` leaves the character's recalls out |
 | `show` | `true` | `false`: the host does not draw it |
 | `hand_backs` | `false` | `true` lets it hand a token back (leaving the Training Academy for good) without asking |
+| `max_fall_health_share` | `0` | from `0` to `1`: the journey's drops off ledges may cost, all together, up to this share of the character's health now (`0.25`, a quarter), and where the time is close it takes the falls that cost less; `0` takes only drops it lands from unhurt. Out of range is an error |
 | `on_planned`, `on_leg`, `on_learned` | | called with this journey's `nav.journey_planned`, `nav.journey_leg` and `nav.journey_learned` events |
 
 The promise completes on arrival with `{ distance, portals, recalls, replans, walked, seconds }` and
@@ -226,8 +227,8 @@ door on the way would not open and no walk goes round it; the last `door` leg na
 failure carries the door: see [A shut door](#a-shut-door)),
 `refused: …` (a portal on the only way refuses the character, saying why: a level it needs, a quest
 it asks, or what the server said when it refused it before), `only_by_drop: …` (only a drop the body
-would not survive leads on), `drop_blocked: …` (the body could not leave the ledge of a drop),
-`drop_failed: …`, `stuck`, `too_many_replans`, `interrupted` (the player moved the character),
+would not land from unhurt, or within `max_fall_health_share`, leads on), `drop_blocked: …` (the
+body could not leave the ledge of a drop), `drop_failed: …`, `stuck`, `too_many_replans`, `interrupted` (the player moved the character),
 `dead` (the character died; nothing moves the body until the server stands it up),
 `stopped` (`nav.stop()`),
 `replaced`, `declined` (the player said no to leaving the Academy), `needs the player to agree to

@@ -877,11 +877,39 @@ pub static ROWS: &[Behaviour] = &[
                world's jump scale set, so the highest drop taken is the one a hop off the ledge \
                with the least jump lands from at one and a half times it. A character whose jump \
                is not known takes none. Colier Mine's floors under its 12-metre holes are \
-               reached so by a character jumping at 10.5 metres a second, and not by one at 10.",
+               reached so by a character jumping at 10.5 metres a second, and not by one at 10. \
+               This is the default: a journey's `max_fall_health_share` (the Navigator's Falls \
+               setting) lets it take a drop that hurts too, up to that share of the character's \
+               health.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-RR1003-FALL-DAMAGE"),
         station: "dereth-navigation::dat::drops::colier_mines_floors_under_its_holes_are_reached_from_its_entrance_by_a_drop",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed",
+        says: "A journey given a share of the character's health a drop may cost \
+               (`max_fall_health_share`, from 0 to 1, refused outside it; the Navigator's Falls \
+               setting: none, or up to 10%, 25% or 50% of health) also takes a drop off a ledge \
+               that hurts, where what it costs, with the journey's other drops, is at most that \
+               share of the character's health now. The cost is retail's server's measured amount for the landing of a hop off the \
+               ledge with the least jump: none under one and a half times the character's \
+               full-power jump speed, otherwise 0.325 (v - 1.46 vj)^1.5 points for a landing at \
+               v by a character jumping at vj, and at least one. With no share, a share worth less \
+               than a point, or the character's health not known, only a drop it lands from \
+               unhurt. Colier Mine's floor at -12 m, under a 12-metre hole, is reached so by a \
+               character jumping at 10 metres a second with 40 points of health at a quarter, and \
+               not without a share. A way down by several drops, each within the share and more \
+               than it together, is not taken. Ways are weighed by their seconds and ten seconds \
+               for each point a fall costs, so where the time is close a journey takes cheaper \
+               falls over a dearer one: a 2.9-metre drop that does not hurt and a 6.2-metre one \
+               over one of 9.7 metres a few seconds quicker. A journey's seconds are the trip's \
+               own.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-RR1004-FALL-DAMAGE-AMOUNT"),
+        station: "dereth-navigation::dat::drops::a_drop_that_hurts_reaches_colier_mines_lower_floor_only_within_the_share_of_health_allowed",
         tier: Tier::Dat,
     },
     behaviour! {

@@ -4,7 +4,9 @@
 -- in), and one list holds them with the player's saved places, the coordinates seen in chat and
 -- the spots picked on the game's map, a Filter choosing which. The place picked is the
 -- destination; Go travels there (through portals and by recalls where the client knows a
--- journey, else on foot round what stands in the way), Stop stops, Clear forgets it. Dungeon Map
+-- journey, else on foot round what stands in the way), Stop stops, Clear forgets it. Falls says
+-- how much of the character's health the drops off ledges on a journey may cost together: none (only drops
+-- it lands from unhurt) unless the player picks a share, kept for the character. Dungeon Map
 -- opens a map of the dungeon the character is in, named as the portals into it name it, with the
 -- way, the creatures, where portals set a character down and the portals inside it on it; the
 -- wheel zooms it, a drag moves it, and Reset brings it back to the character.
@@ -58,6 +60,10 @@ local MAX_RESULTS = 200
 local MAX_CLICKS = 10
 -- The filter's choices, and the list's columns: the delete column is the fourth.
 local FILTERS = { "Everything", "Saved", "Chat", "Map" }
+-- The Falls setting's choices: how much of the character's health a drop off a ledge on a journey
+-- may cost.
+local FALLS = { "None", "Up to 10% of health", "Up to 25% of health", "Up to 50% of health" }
+local FALL_SHARES = { 0, 0.1, 0.25, 0.5 }
 local DELETE_COLUMN = 4
 -- Two left clicks on the map this close in time (seconds) and place (map units) are a double-click.
 local DOUBLE_SECS = 0.5
@@ -91,7 +97,11 @@ local win = ui.window({
 	width = 72,
 	height = 17,
 	ui.input({ id = "search", text = "Where to?", value = "", placeholder = "a name, a type (dungeon, portal...) or 12.3N 45.6E" }),
-	ui.choice({ id = "filter", text = "Filter", options = FILTERS, value = FILTERS[1] }),
+	ui.row({
+		ui.choice({ id = "filter", text = "Filter", options = FILTERS, value = FILTERS[1] }),
+		ui.label({ text = "", grow = 1 }),
+		ui.choice({ id = "falls", text = "Falls", options = FALLS, value = FALLS[1] }),
+	}),
 	ui.list({ id = "results", columns = { { title = "Name", grow = 1 }, { title = "Type", width = 12 },
 		{ title = "Where", width = 11 }, { title = "", width = 2 } }, rows = {}, height = 7, grow = 1 }),
 	-- The destination and status lines ask for a few cells only, so the window keeps its own width
@@ -155,7 +165,19 @@ local function remember()
 	if target ~= nil and target.object == nil and target.place ~= nil then
 		t = { name = target.name, place = target.place, travel = target.travel }
 	end
-	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent }
+	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent, falls = R.fall_share }
+end
+
+-- The Falls setting, as a share of health (one of the choices', else none), shown in the window.
+local function set_falls(share)
+	local at = 1
+	for i, s in ipairs(FALL_SHARES) do
+		if s == share then
+			at = i
+		end
+	end
+	R.fall_share = FALL_SHARES[at]
+	win:get("falls").value = FALLS[at]
 end
 
 -- Stop what this plugin set going: a journey, a walk or a route.
@@ -602,6 +624,7 @@ local function restore()
 	end
 	clicks = n.clicks or {}
 	C.recent = n.chat or {}
+	set_falls(n.falls)
 	if n.target ~= nil and n.target.place ~= nil and target == nil then
 		target = { name = n.target.name, place = n.target.place, travel = n.target.travel or n.target.place }
 		mark()
@@ -814,6 +837,13 @@ end)
 on("ui.changed", function(e)
 	if e.window == "main" and (e.id == "search" or e.id == "filter") then
 		refresh_results()
+	elseif e.window == "main" and e.id == "falls" then
+		for i, name in ipairs(FALLS) do
+			if name == e.value then
+				R.fall_share = FALL_SHARES[i]
+			end
+		end
+		remember()
 	end
 end)
 
@@ -1000,7 +1030,7 @@ commands.add("nav", "get from point A to point B: /nav <place | coordinates | fi
 			say("No place, coordinates, cell or portal in " .. rest .. ".")
 		elseif verb == "plan" then
 			task.spawn(function()
-				local ok, r = pawait(nav.plan(to))
+				local ok, r = pawait(nav.plan(to, R.with_falls()))
 				local line = ok and string.format("To %s: %s (about %d s).", name, R.legs_text(r.legs), math.floor(r.seconds + 0.5))
 					or ("No way to " .. name .. ": " .. tostring(r) .. ".")
 				say(line)

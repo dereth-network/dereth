@@ -60,7 +60,7 @@ pub type Placements = Box<dyn Fn(LandblockId) -> Vec<StaticPlacement>>;
 pub type Planner = NavWorld<LandNavSource<Arc<DatLandSource>, Setups, Placements>>;
 
 /// Which kinds of leg a journey may use besides walking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TravelAllow {
     /// Portals.
     pub portals: bool,
@@ -72,6 +72,9 @@ pub struct TravelAllow {
     pub commands: bool,
     /// Handing a token back (leaving the Training Academy for good): who says yes to it.
     pub hand_backs: HandBacks,
+    /// How much of the character's health now (0 to 1) the journey's drops off ledges may cost
+    /// together; 0 takes only drops it lands from unhurt.
+    pub fall_share: f32,
 }
 
 impl Default for TravelAllow {
@@ -82,6 +85,7 @@ impl Default for TravelAllow {
             items: true,
             commands: true,
             hand_backs: HandBacks::Ask,
+            fall_share: 0.0,
         }
     }
 }
@@ -2255,11 +2259,11 @@ impl Travel {
             teleports,
             hand_backs,
             reach: object.then_some(OBJECT_REACH),
-            // Only a drop the character lands from unhurt; none with its jump unknown.
-            highest_drop: self
-                .character
-                .jump_speed
-                .map_or(0.0, dereth_navigation::survivable_drop),
+            // Only a drop the character lands from unhurt, or that costs it no more than its
+            // share of health; none with its jump unknown.
+            highest_drop: self.character.highest_drop(allow.fall_share),
+            // Every drop together within that share.
+            falls: self.character.fall_cost(allow.fall_share),
         });
         Some(id)
     }
@@ -2331,7 +2335,7 @@ impl Travel {
         tracing::info!(
             target: "travel",
             "recalls for {:?}: spells {:?}, items {:?}, by command {}; can cast {}, mana {:?}; \
-             jump {:?} m/s, drops to {:.1} m; allowed {allow:?}; stance {:?}",
+             jump {:?} m/s, health {:?}, drops to {:.1} m; allowed {allow:?}; stance {:?}",
             c.name,
             c.recall_spells,
             c.recall_items,
@@ -2339,7 +2343,8 @@ impl Travel {
             c.can_cast,
             c.mana,
             c.jump_speed,
-            c.jump_speed.map_or(0.0, dereth_navigation::survivable_drop),
+            c.health,
+            c.highest_drop(allow.fall_share),
             self.stance
         );
         let Some(job) = self.ask_journey(from, goal, allow, disabled, object) else {
@@ -5810,6 +5815,62 @@ mod tests {
             travel.trip_frame(p, true, &mut out);
             out
         }
+    }
+
+    /// Behaviour: plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed
+    /// The journey asked of the planning may take drops as high as the character's jump lands it
+    /// unhurt from, unless the trip lets a drop cost a share of its health now: then as high as
+    /// costs no more than that share. With its health not known, or its jump, as before.
+    #[test]
+    fn a_journey_asks_for_drops_that_cost_no_more_than_the_share_of_health_it_allows() {
+        let hall = courtyard::at(0x8602_0273, 70.0, -40.0);
+        let asked = |jump: Option<f32>, health: Option<u32>, share: f32| {
+            let mut travel = courtyard::journey("+Climber");
+            travel.character.jump_speed = jump;
+            travel.character.health = health;
+            travel.trip.as_mut().expect("the trip").allow.fall_share = share;
+            let mut out = Vec::new();
+            travel.plan_trip(&hall, &mut out, None);
+            match travel.planning.as_ref().and_then(Planning::last_asked) {
+                Some(Job::Journey { highest_drop, .. }) => *highest_drop,
+                j => panic!("no journey asked for: {j:?}"),
+            }
+        };
+        let unhurt = dereth_navigation::survivable_drop(7.0);
+        assert_eq!(asked(Some(7.0), Some(40), 0.0), unhurt);
+        assert_eq!(asked(Some(7.0), None, 0.25), unhurt);
+        assert_eq!(asked(None, Some(40), 0.25), 0.0);
+        let quarter = asked(Some(7.0), Some(40), 0.25);
+        assert_eq!(quarter, dereth_navigation::affordable_drop(7.0, 10.0));
+        assert!(quarter > unhurt + 1.0, "{quarter} against {unhurt}");
+        assert!(dereth_navigation::fall_damage(quarter - 0.05, 7.0) <= 10.0);
+        assert!(dereth_navigation::fall_damage(quarter + 0.05, 7.0) > 10.0);
+    }
+
+    /// Behaviour: plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed
+    /// The journey asked of the planning counts what its drops cost: the character's jump, and
+    /// the trip's share of its health now as what they may cost together (none with no share or
+    /// its health not known); with its jump not known, no drop is counted, as none is taken.
+    #[test]
+    fn a_journey_asks_that_its_drops_together_cost_no_more_than_the_share_of_health() {
+        let hall = courtyard::at(0x8602_0273, 70.0, -40.0);
+        let asked = |jump: Option<f32>, health: Option<u32>, share: f32| {
+            let mut travel = courtyard::journey("+Climber");
+            travel.character.jump_speed = jump;
+            travel.character.health = health;
+            travel.trip.as_mut().expect("the trip").allow.fall_share = share;
+            let mut out = Vec::new();
+            travel.plan_trip(&hall, &mut out, None);
+            match travel.planning.as_ref().and_then(Planning::last_asked) {
+                Some(Job::Journey { falls, .. }) => *falls,
+                j => panic!("no journey asked for: {j:?}"),
+            }
+        };
+        let budget = |f: Option<dereth_navigation::FallCost>| f.map(|f| (f.jump_speed, f.budget));
+        assert_eq!(budget(asked(Some(7.0), Some(40), 0.25)), Some((7.0, 10.0)));
+        assert_eq!(budget(asked(Some(7.0), Some(40), 0.0)), Some((7.0, 0.0)));
+        assert_eq!(budget(asked(Some(7.0), None, 0.25)), Some((7.0, 0.0)));
+        assert_eq!(asked(None, Some(40), 0.25), None);
     }
 
     /// Behaviour: none (the travel's own carrying out of a drop)

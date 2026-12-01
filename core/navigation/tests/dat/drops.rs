@@ -2,10 +2,12 @@
 //! whose portal lands a character on a floor its stairs and ramps join to one 48 m down, below
 //! which the way goes on only by dropping off a ledge; and Colier Mine, whose floors at -12 m and
 //! 12 m lie under holes in the floor its entrance is on. A walk never takes a drop; a journey
-//! takes one, one way, where nothing else reaches, within a fall the body survives.
+//! takes one, one way, where nothing else reaches, within a fall the body lands from unhurt, or
+//! one that costs it no more than the share of its health allowed.
 
 use dereth_navigation::{
-    plan_journey_or_drop, survivable_drop, DropLink, JourneyConfig, Leg, NoPath, Realm,
+    fall_damage, plan_journey_or_drop, survivable_drop, CharacterState, DropLink, JourneyConfig,
+    Leg, NoPath, Realm,
 };
 use dereth_primitives::{CellId, Frame, Position, Quat, Vec3};
 
@@ -31,13 +33,23 @@ fn journey(
     to: &Position,
     jump_speed: f32,
 ) -> (Option<Vec<Leg>>, bool) {
+    journey_within(d, from, to, survivable_drop(jump_speed))
+}
+
+/// [`journey`], over the drops no higher than `highest`.
+fn journey_within(
+    d: &Dungeon,
+    from: &Position,
+    to: &Position,
+    highest: f32,
+) -> (Option<Vec<Leg>>, bool) {
     let realm = |p: &Position| -> Option<Realm> { d.nav.walk_set(p).or_else(|| d.nav.realm(p)) };
     let asked = std::cell::Cell::new(false);
     let drops = || -> Vec<DropLink> {
         asked.set(true);
         [from, to]
             .into_iter()
-            .flat_map(|p| d.nav.drops(p, survivable_drop(jump_speed)))
+            .flat_map(|p| d.nav.drops(p, highest))
             .collect()
     };
     let j = plan_journey_or_drop(
@@ -204,6 +216,48 @@ fn colier_mines_floors_under_its_holes_are_reached_from_its_entrance_by_a_drop()
         let r = drive(world, &player, path, 20.0, &mut replan);
         assert!(r.arrived && r.stuck == 0, "{floor}: on to it, {r:?}");
     }
+}
+
+/// Behaviour: plugins.nav.a-drop-that-hurts-is-taken-only-within-the-share-of-health-allowed
+/// From Colier Mine's entrance to its floor at -12 m, for the heavier jumper with 40 points of
+/// health, whom the 12-metre drop down a hole hurts: no journey while a drop may cost it nothing,
+/// or a share worth less than the least a landing that hurts takes; given a quarter of its health,
+/// the drop, costing it no more than that.
+#[test]
+fn a_drop_that_hurts_reaches_colier_mines_lower_floor_only_within_the_share_of_health_allowed() {
+    let mut d = dungeon(0x01AE);
+    let entrance = at(ENTRANCE.0, ENTRANCE.1, ENTRANCE.2, ENTRANCE.3);
+    let below = at(0x01AE_01FE, 97.99, -28.29, -11.99);
+    assert!(
+        matches!(
+            d.nav.plan(&entrance, &below),
+            Err(NoPath::OnlyByDrop { .. })
+        ),
+        "premise: no walk reaches the floor"
+    );
+    let me = CharacterState {
+        jump_speed: Some(HEAVY),
+        health: Some(40),
+        ..CharacterState::default()
+    };
+    for (share, why) in [(0.0, "unhurt only"), (0.02, "under a point to spend")] {
+        assert!(
+            journey_within(&d, &entrance, &below, me.highest_drop(share))
+                .0
+                .is_none(),
+            "{why}: no journey"
+        );
+    }
+    let (legs, _) = journey_within(&d, &entrance, &below, me.highest_drop(0.25));
+    let drops = the_drops(&legs.expect("a journey by a drop that hurts"));
+    let [drop] = drops.as_slice() else {
+        panic!("one drop down a hole: {drops:?}");
+    };
+    let cost = fall_damage(drop.height, HEAVY);
+    assert!(
+        drop.height > survivable_drop(HEAVY) && (1.0..=10.0).contains(&cost),
+        "a drop that hurts, within a quarter of 40: {drop:?} costs {cost}"
+    );
 }
 
 /// Behaviour: plugins.nav.a-way-only-a-drop-leads-on-is-taken-by-the-drop

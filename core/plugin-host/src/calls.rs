@@ -167,7 +167,9 @@ pub const DATA_FILES_MAX: usize = 1000;
 /// of its own domain: a portal used, a recall item used and a recall by command are travel
 /// (`nav`); a recall cast is a spell on oneself (`buff`, `may_buff`). Handing a token back cannot
 /// be undone: only a plugin that says it may (`hand_backs`, off unless given) has one carried out;
-/// otherwise such a journey ends at once, saying the player must agree.
+/// otherwise such a journey ends at once, saying the player must agree. A drop off a ledge is taken
+/// only where the character lands unhurt, unless `max_fall_health_share` (0 to 1) lets the journey's
+/// drops cost, together, up to that share of the character's health now.
 fn journey_allow(opts: &Value, may_buff: bool) -> Result<(TravelAllow, bool), CallError> {
     let flag = |k: &str, default: bool| match opts.get(k) {
         Value::Nil => Ok(default),
@@ -189,6 +191,18 @@ fn journey_allow(opts: &Value, may_buff: bool) -> Result<(TravelAllow, bool), Ca
             HandBacks::Agreed
         } else {
             HandBacks::Refused
+        },
+        fall_share: match opts.get("max_fall_health_share") {
+            Value::Nil => 0.0,
+            v => {
+                #[allow(clippy::cast_possible_truncation)]
+                let share = v
+                    .as_f64()
+                    .filter(|s| (0.0..=1.0).contains(s))
+                    .ok_or_else(|| bad("a journey's max_fall_health_share is from 0 to 1"))?
+                    as f32;
+                share
+            }
         },
     };
     Ok((allow, show))
@@ -2778,6 +2792,32 @@ mod journey_allow_tests {
         .expect("reads");
         assert!(!on_foot.0.portals && !on_foot.0.items && !on_foot.0.spells);
         assert!(!journey_allow(&Value::Nil, false).expect("reads").0.spells);
+    }
+
+    #[test]
+    fn a_plugins_journey_takes_a_fall_that_hurts_only_up_to_the_share_of_health_it_gives() {
+        let share = |v: Value| {
+            journey_allow(&Value::map().with("max_fall_health_share", v), true).map(|a| a.0)
+        };
+        assert_eq!(
+            journey_allow(&Value::Nil, true)
+                .expect("reads")
+                .0
+                .fall_share,
+            0.0
+        );
+        assert_eq!(share(Value::from(0.25)).expect("reads").fall_share, 0.25);
+        assert_eq!(share(Value::from(0)).expect("reads").fall_share, 0.0);
+        assert_eq!(share(Value::from(1)).expect("reads").fall_share, 1.0);
+        for refused in [
+            Value::from(1.01),
+            Value::from(-0.1),
+            Value::from(f64::NAN),
+            Value::from("a quarter"),
+            Value::from(true),
+        ] {
+            assert!(share(refused.clone()).is_err(), "{refused:?}");
+        }
     }
 }
 

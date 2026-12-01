@@ -1345,6 +1345,8 @@ fn nav_character(
 ) -> dereth_navigation::CharacterState {
     /// The character's level.
     const LEVEL: u32 = 25;
+    /// Current health.
+    const HEALTH: u32 = 2;
     /// Current mana.
     const MANA: u32 = 6;
     let mut out = dereth_navigation::CharacterState::default();
@@ -1365,6 +1367,7 @@ fn nav_character(
     if let Some(q) = world.player_qualities() {
         out.level = q.ints.as_ref().and_then(|i| i.get(&LEVEL).copied());
         out.mana = q.attribute_2nd(MANA).map(|a| a.current_level);
+        out.health = q.attribute_2nd(HEALTH).map(|a| a.current_level);
         for spell in q.spell_book.iter().flat_map(|b| b.keys()) {
             if let Some(b) = recall(*spell) {
                 out.recall_spells.push((

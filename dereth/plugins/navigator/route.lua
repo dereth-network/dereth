@@ -15,6 +15,22 @@ R.WAYS = {
 	{ name = "On foot", opts = { portals = false, recalls = false } },
 }
 
+-- How much of the character's health a drop off a ledge may cost (0 to 1): the Falls setting.
+-- At 0 a journey takes only drops the character lands from unhurt.
+R.fall_share = 0
+
+-- `opts` with the Falls setting.
+function R.with_falls(opts)
+	local o = {}
+	for k, v in pairs(opts or {}) do
+		o[k] = v
+	end
+	if R.fall_share > 0 then
+		o.max_fall_health_share = R.fall_share
+	end
+	return o
+end
+
 -- One leg in words.
 function R.leg_text(leg)
 	if leg.kind == "portal" then
@@ -59,7 +75,7 @@ function R.plan_all(target, done)
 	task.spawn(function()
 		local plans, seen = {}, {}
 		for _, way in ipairs(R.WAYS) do
-			local ok, r = pawait(nav.plan(target, way.opts))
+			local ok, r = pawait(nav.plan(target, R.with_falls(way.opts)))
 			if ok and r ~= nil then
 				local key = R.legs_text(r.legs)
 				if not seen[key] then
@@ -98,7 +114,7 @@ function R.go(target, name, opts, tell)
 			end
 		end,
 	}
-	for k, v in pairs(opts or {}) do
+	for k, v in pairs(R.with_falls(opts)) do
 		o[k] = v
 	end
 	task.spawn(function()
