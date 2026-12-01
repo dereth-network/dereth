@@ -477,10 +477,10 @@ pub fn roll_wcid_in(
     roll_wcid_with(rules, None, treasure_death, category, treasure_item_type)
 }
 
-/// [`roll_wcid_in`] with a world's own loot pools and kind mixes, `pools`, where it has them. Not
-/// ACE: the kind is drawn from the world's mix of the group when it holds the one the treasure
-/// type names, and the item from the world's pool of the kind at the type's tier when it holds
-/// one; the rest is ACE's.
+/// [`roll_wcid_in`] with a world's own loot pools and kind mixes, `pools`, where it has them.
+/// Not ACE: the kind is drawn from the world's mix of the group when it holds the one the
+/// treasure type names, and the item from the world's pool of the kind at the type's tier when
+/// it holds one; the rest is ACE's.
 #[must_use]
 pub fn roll_wcid_with(
     rules: LootRules,
