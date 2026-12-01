@@ -338,11 +338,21 @@ const DEFAULT_SPEED: u32 = 40; // TODO: find default speed
 /// Returns the weapon speed, with enchantments factored in.
 // ACE: WorldObject.GetWeaponSpeed
 pub fn get_weapon_speed(w: &mut World, wielder: Option<ObjectGuid>) -> u32 {
-    let weapon = get_weapon(w, as_player(w, wielder), false);
+    // DIVERGE (V593): a creature other than a player attacks at its own wielded weapon's speed,
+    // and at none (0) when it fights unarmed, as retail's server did. ACE reads the weapon of a
+    // player only, so every other creature took the default speed, armed or not.
+    let monster = wielder.filter(|&g| w.objects.get(g).is_some_and(|o| !o.is_player()));
+    let (weapon, default_speed) = match monster {
+        Some(_) => (get_weapon(w, monster, false), 0),
+        None => (
+            get_weapon(w, as_player(w, wielder), false),
+            DEFAULT_SPEED.cs_cast(),
+        ),
+    };
 
     let base_speed: i32 = weapon
         .and_then(|g| object(w, g).weapon_time())
-        .unwrap_or(DEFAULT_SPEED.cs_cast());
+        .unwrap_or(default_speed);
 
     let speed_mod = match weapon {
         Some(g) => emc::get_weapon_speed_mod(w, g),

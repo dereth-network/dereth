@@ -92,10 +92,10 @@ const ATTACK_ANIM: u32 = 0x0300_0202;
 const AIM_ANIM: u32 = 0x0300_0203;
 
 const RUN_VELOCITY: f32 = 4.0;
-/// `GetAnimSpeed()` with Quickness 60 and no weapon: `GetWeaponSpeed` answers ACE's
-/// `defaultSpeed` (40) for a non-player, so `1 / (1 - 60/300 + 40/150)`.
-const ANIM_SPEED: f32 = 0.9375;
-/// The attack's length at that speed: 1 s / 0.9375.
+/// `GetAnimSpeed()` with Quickness 60 and no weapon: an unarmed monster's weapon speed is 0
+/// (V593), so `1 / (1 - 60/300)`.
+const ANIM_SPEED: f32 = 1.25;
+/// The attack's length at that speed: 1 s / 1.25.
 const ANIM_LENGTH: f32 = 1.0 / ANIM_SPEED;
 const TURN_OMEGA: f32 = -std::f32::consts::FRAC_PI_2;
 
