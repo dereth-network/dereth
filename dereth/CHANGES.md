@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Fixed particles turning into white squares after switching the remaster off.
+- Dungeons appear sooner after a portal.
 - Navigator: new Falls setting, for routes with drops that cost some health.
 - New --playtest switch: log in and stay in the world until you quit.
 - Towns appear sooner after a portal.

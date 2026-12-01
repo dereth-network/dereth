@@ -346,6 +346,40 @@ impl WorldState {
         self.cell_static_objects.registered_cells()
     }
 
+    /// Whether the block in window slot `(xi, yi)` holds the portal tunnel while it is still to be
+    /// built: a block whose objects the window bakes
+    /// ([`crate::world_stream::WorldStreamer::wants_objects`]), except where the player stands in
+    /// an interior cell that cannot see outside, a dungeon's: there only the player's own block
+    /// does. The game keeps no landscape around such a cell at all and waits for nothing but that
+    /// block's own cells, and the blocks beside it are other places, out of the player's reach.
+    #[must_use]
+    pub fn holds_the_tunnel(
+        &self,
+        xi: u32,
+        yi: u32,
+        land_radius: u32,
+        scenery_radius: u32,
+    ) -> bool {
+        if !self
+            .streamer
+            .wants_objects(xi, yi, land_radius, scenery_radius)
+        {
+            return false;
+        }
+        let Some(cell) = self.character.as_ref().map(|c| c.position().cell) else {
+            return true;
+        };
+        if dereth_physics::landdefs::is_outdoors(cell) || self.cell_seen_outside(cell) {
+            return true;
+        }
+        let block = cell.landblock().0;
+        let own = (i32::from(block >> 8), i32::from(block & 0xFF));
+        self.streamer
+            .window
+            .slot(xi, yi)
+            .is_some_and(|s| (s.block_x, s.block_y) == own)
+    }
+
     pub fn cell_seen_outside(&self, cell: CellId) -> bool {
         match (&self.character, self.free_camera_cell) {
             (None, Some((free, seen))) if free == cell => seen,

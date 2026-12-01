@@ -2269,6 +2269,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "world.teleport.in-a-dungeon-the-tunnel-waits-for-the-dungeons-own-block",
+        says: "Arriving in a dungeon room that cannot see outside, the portal tunnel waits for the \
+               dungeon's own landblock alone; the landblocks beside it, other places out of the \
+               player's reach, do not hold it. Arriving outdoors, or in a room that sees outside, \
+               the landblocks around the player hold it too.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1557-DUNGEON-TUNNEL-WAIT"),
+        station: "dereth-client-runtime::lib::sim_present::tests::in_a_dungeon_only_the_players_own_block_holds_the_tunnel",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.the-tunnel-hides-the-world-and-leaves-the-hud",
         says: "While the portal tunnel is up the world is taken off the screen and the portal view \
                is drawn where it was, while every opaque part of the interface stays exactly as it \

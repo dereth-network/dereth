@@ -2881,6 +2881,12 @@ struct LandContext {
     /// The blocks the bake threads found no record for: built on the frame, which finds none
     /// either.
     bakes_on_frame: HashSet<(i32, i32)>,
+    /// The thread that makes ready the interior cells of blocks built without objects, for the
+    /// body's physics; `None` before it is first wanted, or where it could not be started.
+    cell_worker: Option<bake_worker::CellWorker>,
+    cell_worker_failed: bool,
+    /// The blocks asked of it and not yet taken.
+    cells_asked: HashSet<(i32, i32)>,
     /// How many blocks' objects have been baked on the frame, and how many off it.
     objects_baked: (u64, u64),
     /// The thread that decodes the splat draw's pictures while the landscape streams over

@@ -668,6 +668,8 @@ impl SceneDraw {
                             filled,
                             mesh,
                             objects,
+                            // Taken in already, as a block's whose objects are still to come.
+                            physics_cells: None,
                         },
                     );
                 }
@@ -941,16 +943,18 @@ impl SceneDraw {
     }
 
     /// Whether a block the player can reach -- one inside the scenery radius, where
-    /// objects, interiors and their collision live -- is still waiting to be built. The
-    /// portal tunnel is held while this is true; blocks further out may keep streaming in
-    /// after it ends.
+    /// objects, interiors and their collision live, or in a dungeon the player's own block alone
+    /// ([`WorldState::holds_the_tunnel`]) -- is still waiting to be built. The portal tunnel is
+    /// held while this is true; blocks further out may keep streaming in after it ends.
     #[must_use]
     pub fn loading_near_viewer(&self, ws: &WorldState) -> bool {
         self.pending
             .keys()
             .filter(|b| !self.upgrading.contains(b))
             .filter_map(|&b| self.slot_of_block(ws, b))
-            .any(|(xi, yi)| self.wants_objects(ws, xi, yi))
+            .any(|(xi, yi)| {
+                ws.holds_the_tunnel(xi, yi, self.cfg.land_radius, self.cfg.scenery_radius)
+            })
     }
 
     pub(super) fn recenter(&mut self, ws: &mut WorldState) -> RenderSpace {

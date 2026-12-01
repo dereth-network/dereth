@@ -44,7 +44,9 @@ use dereth_physics::PlaneExt;
 use dereth_primitives::land_grid::LandGrid;
 use dereth_primitives::{CellId, LandblockId, Position};
 
-use crate::env_cells::{gfxobj_physics_bsp, physics_geometry, CellLoadStats, EnvCellLoader};
+use crate::env_cells::{
+    gfxobj_physics_bsp, physics_geometry, CellLoadStats, DecodedCell, EnvCellLoader,
+};
 
 /// What the building half of `DatLandSource::load_block_cells` did. Counted, and **asserted on**
 /// by the tests.
@@ -141,6 +143,46 @@ pub struct DatLandSource {
     /// new record -- its entries can name chains that are now on the free list. Replacing the
     /// handle is the only fix, and `App::invalidate_after_ddd` is where the replacement is built.
     patched: Mutex<Option<Arc<RetailDatStore>>>,
+    /// How many times [`Self::resupply`] has given this source new files: cells prepared before
+    /// the last one are not taken ([`Self::take_block_cells`]).
+    resupplied: std::sync::atomic::AtomicU64,
+    /// How many blocks' cells were taken in made ready ([`Self::take_block_cells`]).
+    taken: std::sync::atomic::AtomicU64,
+}
+
+/// A block's interior cells and the wiring of its buildings to them, made ready on any thread
+/// ([`DatLandSource::prepare_block_cells`], or from cells decoded elsewhere:
+/// [`DatLandSource::prepare_decoded_cells`]) and taken in at once
+/// ([`DatLandSource::take_block_cells`]). The decode and the geometry, which are most of a block's
+/// load, are then done off the thread that takes them.
+#[derive(Debug)]
+pub struct PreparedCells {
+    block: LandblockId,
+    /// [`DatLandSource`]'s count of resupplies when these were prepared.
+    resupplied: u64,
+    /// What the decode counted, added to the source's own counts when these are taken.
+    counted: CellLoadStats,
+    cells: Vec<(u32, Arc<EnvCellGeometry>)>,
+    /// `None` where the block has no landblock information to wire buildings from.
+    buildings: Option<PreparedBuildings>,
+}
+
+/// The building half of [`PreparedCells`].
+#[derive(Debug)]
+struct PreparedBuildings {
+    /// Each land cell's building portals' interior cells, in the order the buildings name them.
+    owners: Vec<(u32, Vec<CellId>)>,
+    /// The shells, by the land cell each stands in, in building order.
+    shells: Vec<(CellId, BuildingGeometry)>,
+    stats: BuildingLoadStats,
+}
+
+impl PreparedCells {
+    /// The block these are the cells of.
+    #[must_use]
+    pub fn block(&self) -> LandblockId {
+        self.block
+    }
 }
 
 impl std::fmt::Debug for DatLandSource {
@@ -173,6 +215,8 @@ impl DatLandSource {
             built: Mutex::new(std::collections::BTreeSet::new()),
             ahead: Mutex::new(std::collections::BTreeSet::new()),
             missing: Mutex::new(std::collections::BTreeSet::new()),
+            resupplied: std::sync::atomic::AtomicU64::new(0),
+            taken: std::sync::atomic::AtomicU64::new(0),
             patched: Mutex::new(None),
         })
     }
@@ -221,6 +265,8 @@ impl DatLandSource {
         if let Ok(mut p) = self.patched.lock() {
             *p = Some(store);
         }
+        self.resupplied
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.forget_blocks(ids);
     }
 
@@ -310,56 +356,156 @@ impl DatLandSource {
             Ok(mut l) => l.load_block(&self.store(), block.0),
             Err(_) => return,
         };
-        if let Ok(mut cells) = self.cells.lock() {
-            for d in &decoded {
-                cells.insert(d.id.0, Arc::new(physics_geometry(d)));
-            }
-        }
+        // Counted by this source's own loader as it decoded.
+        self.insert_cells(self.prepare_decoded_cells(block, &decoded, CellLoadStats::default()));
+    }
+
+    /// [`Self::load_block_cells`]'s work on `block`'s cells short of taking them in: decoded from
+    /// this source's files by a decoder of its own, so it is done on any thread, and
+    /// [`Self::take_block_cells`] takes the result.
+    #[must_use]
+    pub fn prepare_block_cells(&self, block: LandblockId) -> PreparedCells {
+        let mut loader = EnvCellLoader::new();
+        let decoded = loader.load_block(&self.store(), block.0);
+        self.prepare_decoded_cells(block, &decoded, loader.stats)
+    }
+
+    /// [`Self::load_block_cells`]'s work on `block`'s cells as `decoded` decoded them, with
+    /// `counted` what that decode counted, short of taking them in: their geometry, and the
+    /// building wiring from the block's landblock information. Touches none of this source's
+    /// tables, so it is done on any thread, and [`Self::take_block_cells`] takes the result.
+    #[must_use]
+    pub fn prepare_decoded_cells(
+        &self,
+        block: LandblockId,
+        decoded: &[DecodedCell],
+        counted: CellLoadStats,
+    ) -> PreparedCells {
+        let mut prepared = PreparedCells {
+            block,
+            resupplied: self.resupplied.load(std::sync::atomic::Ordering::SeqCst),
+            counted,
+            cells: decoded
+                .iter()
+                .map(|d| (d.id.0, Arc::new(physics_geometry(d))))
+                .collect(),
+            buildings: None,
+        };
         // Each building portal's other-cell id is the interior cell behind the
         // building's own portal polygon; building initialization puts the building in the land
         // cell its origin falls in, so that is where the transit test has to find it.
         let lbi_id = crate::landblock::lbi_did(block.0);
         let Ok(bytes) = self.store().read_typed(DbType::Lbi, lbi_id) else {
-            return;
+            return prepared;
         };
         let Ok(lbi) = dereth_assets::world::LandblockInfo::decode_payload_in(
             self.store().era_of(lbi_id),
             lbi_id,
             &bytes,
         ) else {
-            return;
+            return prepared;
         };
         let mut stats = BuildingLoadStats::default();
         if !lbi.buildings.is_empty() {
             stats.blocks = 1;
         }
-        // The shells, built in the same pass and inserted after it so that no two of this type's
-        // locks are ever held at once.
+        let mut owners: Vec<(u32, Vec<CellId>)> = Vec::new();
         let mut shells: Vec<(CellId, BuildingGeometry)> = Vec::new();
+        for b in &lbi.buildings {
+            stats.buildings += 1;
+            let mut cell = block.cell(1);
+            let mut origin = b.frame.origin;
+            let inside = dereth_physics::landdefs::adjust_to_outside(&mut cell, &mut origin);
+            let at = match owners.iter().position(|(c, _)| *c == cell.0) {
+                Some(at) => at,
+                None => {
+                    owners.push((cell.0, Vec::new()));
+                    owners.len() - 1
+                }
+            };
+            let entry = &mut owners[at].1;
+            for p in &b.portals {
+                // A building portal's `other_cell_id` is the low 16 bits, like every other cell
+                // reference in the cell dat.
+                let id = CellId((u32::from(block.0) << 16) | u32::from(p.other_cell_id));
+                if !entry.contains(&id) {
+                    entry.push(id);
+                }
+            }
+            if !inside {
+                stats.outside_the_block += 1;
+                continue;
+            }
+            if let Some(g) = self.shell(block, b, cell, &mut stats) {
+                shells.push((cell, g));
+            }
+        }
+        prepared.buildings = Some(PreparedBuildings {
+            owners,
+            shells,
+            stats,
+        });
+        prepared
+    }
+
+    /// Take in cells made ready ([`PreparedCells`]), as [`Self::load_block_cells`] would have
+    /// loaded them: nothing where the block's cells are in already. `false`, and nothing taken,
+    /// where they were prepared from files this source has since been given new ones for
+    /// ([`Self::resupply`]); [`Self::load_block_cells`] then loads them from the new ones.
+    pub fn take_block_cells(&self, prepared: PreparedCells) -> bool {
+        if prepared.resupplied != self.resupplied.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        if let Ok(mut done) = self.prefetched.lock() {
+            if !done.insert(prepared.block.0) {
+                return true;
+            }
+        }
+        if let Ok(mut l) = self.loader.lock() {
+            let (s, c) = (&mut l.stats, prepared.counted);
+            s.blocks += c.blocks;
+            s.loaded += c.loaded;
+            s.missing += c.missing;
+            s.undecodable += c.undecodable;
+            s.no_environment += c.no_environment;
+        }
+        self.insert_cells(prepared);
+        self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        true
+    }
+
+    /// How many blocks' cells were taken in made ready rather than loaded here, for the tests.
+    #[must_use]
+    pub fn blocks_taken(&self) -> u64 {
+        self.taken.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Put prepared cells and building wiring into this source's tables.
+    fn insert_cells(&self, prepared: PreparedCells) {
+        if let Ok(mut cells) = self.cells.lock() {
+            for (id, g) in prepared.cells {
+                cells.insert(id, g);
+            }
+        }
+        let Some(PreparedBuildings {
+            owners: wiring,
+            shells,
+            mut stats,
+        }) = prepared.buildings
+        else {
+            return;
+        };
+        // The wiring and the shells under their own locks, one at a time.
         {
             let Ok(mut owners) = self.building_cells.lock() else {
                 return;
             };
-            for b in &lbi.buildings {
-                stats.buildings += 1;
-                let mut cell = block.cell(1);
-                let mut origin = b.frame.origin;
-                let inside = dereth_physics::landdefs::adjust_to_outside(&mut cell, &mut origin);
-                let entry = owners.entry(cell.0).or_default();
-                for p in &b.portals {
-                    // A building portal's `other_cell_id` is the low 16 bits, like every other cell
-                    // reference in the cell dat.
-                    let id = CellId((u32::from(block.0) << 16) | u32::from(p.other_cell_id));
+            for (cell, ids) in wiring {
+                let entry = owners.entry(cell).or_default();
+                for id in ids {
                     if !entry.contains(&id) {
                         entry.push(id);
                     }
-                }
-                if !inside {
-                    stats.outside_the_block += 1;
-                    continue;
-                }
-                if let Some(g) = self.shell(block, b, cell, &mut stats) {
-                    shells.push((cell, g));
                 }
             }
         }

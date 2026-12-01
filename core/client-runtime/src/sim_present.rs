@@ -1069,6 +1069,87 @@ mod tests {
         }
     }
 
+    /// A headless app with no device and its world loaded round `landblock`, the body standing in
+    /// `start_cell` when one is named.
+    fn world_with_a_body(landblock: u16, start_cell: Option<CellId>) -> App<NullShell> {
+        let store = Arc::new(dereth_dat::testing::open_store().expect("retail dats"));
+        let mut app = App::<NullShell>::bring_up_with_store(
+            Config {
+                headless: true,
+                frames: None,
+                connect: false,
+                sound: false,
+                dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+                ..Config::default()
+            },
+            Some(store),
+            |_| Ok(Platform::headless(64, 64)),
+            |_, _, _, _| Ok(Box::new(SimPresentation::new(64, 64))),
+        )
+        .expect("bring-up");
+        app.start_shell(&mut NullShell).expect("the shell starts");
+        app.load_static_scene(SceneConfig {
+            landblock,
+            start_cell,
+            land_radius: 2,
+            scenery_radius: 1,
+            character: true,
+            ..SceneConfig::default()
+        })
+        .expect("the world loads");
+        app
+    }
+
+    /// Behaviour: world.teleport.in-a-dungeon-the-tunnel-waits-for-the-dungeons-own-block
+    /// In a dungeon cell that cannot see outside, the player's own block holds the portal tunnel
+    /// while it is built and the blocks beside it do not; outdoors, every block within the scenery
+    /// radius does. Fixture: the training dungeon (cell 0x86020102) and Holtburg (0xA9B4).
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn in_a_dungeon_only_the_players_own_block_holds_the_tunnel() {
+        let (r, sr) = (2, 1);
+        let dungeon = world_with_a_body(0x8602, Some(CellId(0x8602_0102)));
+        let ws = dungeon.world.as_ref().expect("a world");
+        let cell = ws.character.as_ref().expect("a body").position().cell;
+        assert_eq!(cell, CellId(0x8602_0102), "the body stands in the dungeon");
+        assert!(
+            !ws.cell_seen_outside(cell),
+            "a dungeon cell that cannot see outside"
+        );
+        assert!(ws.holds_the_tunnel(r, r, r, sr), "the dungeon's own block");
+        for (xi, yi) in [(r + 1, r), (r - 1, r), (r, r + 1), (r + 1, r + 1)] {
+            assert!(
+                !ws.holds_the_tunnel(xi, yi, r, sr),
+                "a block beside the dungeon, slot ({xi}, {yi})"
+            );
+        }
+        assert!(
+            !ws.holds_the_tunnel(r + 2, r, r, sr),
+            "beyond the scenery radius"
+        );
+
+        let outdoors = world_with_a_body(0xA9B4, None);
+        let ws = outdoors.world.as_ref().expect("a world");
+        let cell = ws.character.as_ref().expect("a body").position().cell;
+        assert!(
+            dereth_physics::landdefs::is_outdoors(cell),
+            "the body stands outdoors"
+        );
+        for (xi, yi) in [(r, r), (r + 1, r), (r - 1, r - 1)] {
+            assert!(
+                ws.holds_the_tunnel(xi, yi, r, sr),
+                "a block within the scenery radius, slot ({xi}, {yi})"
+            );
+        }
+        assert!(
+            !ws.holds_the_tunnel(r + 2, r, r, sr),
+            "beyond the scenery radius"
+        );
+    }
+
     /// The whole application with no device: a headless `App` over a `SimPresentation` loads a
     /// world with a body, and a `MovementForward` injected into its action queue (as a script or
     /// a key would) walks the body forward.

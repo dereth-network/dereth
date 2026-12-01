@@ -188,6 +188,9 @@ impl SceneDraw {
             bakes_asked: HashMap::new(),
             bakes_done: HashMap::new(),
             bakes_on_frame: HashSet::new(),
+            cell_worker: None,
+            cell_worker_failed: false,
+            cells_asked: HashSet::new(),
             objects_baked: (0, 0),
             pictures: None,
             pictures_failed: false,
@@ -753,6 +756,7 @@ impl SceneDraw {
         self.land.mip_worker.poll();
         self.convert_terrain(ws, store, gpu)?;
         self.take_bakes(ws);
+        self.take_cells(ws);
         self.land.take_pictures();
         if self.pending.is_empty() {
             return Ok(());
@@ -761,6 +765,8 @@ impl SceneDraw {
             tracing::debug_span!("stream_landblocks", queued = self.pending.len()).entered();
         let mut touched: BTreeSet<(i32, i32)> = BTreeSet::new();
         let mut waiting: BTreeSet<(i32, i32)> = BTreeSet::new();
+        // The interior cells the bakes made ready for the body's physics, taken in below.
+        let mut physics_cells = Vec::new();
         let started = web_time::Instant::now();
         let mut order: Vec<((i32, i32), SlotWork)> =
             self.pending.iter().map(|(&b, &w)| (b, w)).collect();
@@ -801,7 +807,7 @@ impl SceneDraw {
             }
             // So does one whose objects are baked off the frame, until they are. One the window
             // already holds without them is loaded ahead of them meanwhile.
-            let prepared = match self.bake_off_frame(ws, store, gpu, block, work) {
+            let mut prepared = match self.bake_off_frame(ws, store, gpu, block, work) {
                 bake_worker::OffFrame::Ready(done) => Some(done),
                 bake_worker::OffFrame::Wait => {
                     if self.blocks.contains_key(&block) {
@@ -819,6 +825,7 @@ impl SceneDraw {
                 continue;
             };
             touched.insert(block);
+            physics_cells.extend(prepared.as_mut().and_then(|d| d.physics_cells.take()));
             self.build_slot(ws, store, gpu, xi, yi, work, prepared)?;
         }
         // Load each touched block's interior cells on the **physics** side. It is
@@ -827,7 +834,16 @@ impl SceneDraw {
         // is this one. A block built with its static objects gets their bodies just below,
         // before any other object is placed, so it is whole from here; one whose objects are
         // still being made has its cells loaded ahead of them, and the server's objects wait.
+        //
+        // While the landscape streams, the cells are made ready off the frame instead: a block
+        // baked off it brings them, and they are taken in here before its statics get their
+        // bodies; a block built without objects asks the cells thread, and takes them in when
+        // they are done ([`Self::take_cells`]); a block whose bake is still being made gets them
+        // with it.
         if let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) {
+            for cells in physics_cells {
+                land.take_block_cells(cells);
+            }
             for (bx, by) in touched.into_iter().chain(waiting) {
                 if !(0..=0xFE).contains(&bx) || !(0..=0xFE).contains(&by) {
                     continue;
@@ -835,6 +851,9 @@ impl SceneDraw {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 // LINT-OK: both bounded to 0..=0xFE above. Not a float conversion.
                 let id = dereth_primitives::LandblockId(((bx as u16) << 8) | (by as u16));
+                if self.cells_off_frame(ws, &land, (bx, by), id) {
+                    continue;
+                }
                 if self.has_its_statics(ws, (bx, by)) {
                     land.load_built_block_cells(id);
                 } else {

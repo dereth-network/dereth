@@ -16,11 +16,19 @@
 //! surface's bounding sphere: the frame resolves the surfaces from those. Bakes under way at once
 //! share the pictures they decode ([`SharedPictures`]): neighboring blocks name many of the same.
 //!
+//! With a body in the world, the bake also makes the block's interior cells ready for its
+//! physics from the same decode ([`DatLandSource::prepare_decoded_cells`]), and the frame takes
+//! them in when it finishes the block. A block the window builds without objects has its cells made
+//! ready by a thread of their own ([`CellWorker`]), and taken in when they are done.
+//!
 //! A bake is made for what it was asked under ([`BakeKey`]): the block's detail, the land's
 //! inputs and the switches. One that comes back for anything else is thrown away and asked for
 //! again.
 
 use std::sync::{mpsc, Condvar, Mutex, PoisonError};
+
+use dereth_primitives::LandblockId;
+use dereth_world_data::land_source::{DatLandSource, PreparedCells};
 
 use super::land::{self, ObjectKnobs, PreparedObjects};
 use super::*;
@@ -59,6 +67,8 @@ pub(super) struct BakeJob {
     pub(super) from: Arc<BakeFrom>,
     /// The surfaces the frame has resolved already: their pictures are not decoded again.
     pub(super) known: Arc<HashSet<DataId>>,
+    /// The body's land, whose physics takes the block's interior cells; `None` with no body.
+    pub(super) land: Option<Arc<DatLandSource>>,
 }
 
 /// One block baked off the frame, as far as it is without the device.
@@ -71,6 +81,9 @@ pub(super) struct BakeDone {
     /// The mesh, before its vertex lighting: the frame lights it with the light it has then.
     pub(super) mesh: LandblockMesh,
     pub(super) objects: PreparedObjects,
+    /// The block's interior cells made ready for the body's physics, from the decode its objects
+    /// were made from; `None` with no body.
+    pub(super) physics_cells: Option<PreparedCells>,
 }
 
 /// A job for a [`Pool`]: the block it is for. The waiting job nearest the viewer's block is
@@ -340,6 +353,52 @@ impl BakeWorker {
     }
 }
 
+/// A block whose interior cells the body's physics is to take, made ready off the frame.
+struct CellJob {
+    block: (i32, i32),
+    land: Arc<DatLandSource>,
+}
+
+impl ForBlock for CellJob {
+    fn block(&self) -> (i32, i32) {
+        self.block
+    }
+}
+
+/// The thread that makes ready the interior cells of the blocks the window builds without
+/// objects, for the body's physics to take ([`DatLandSource::take_block_cells`]). A block it has
+/// not finished has none of its cells in physics meanwhile, as a block the game has not fetched
+/// yet: nobody stands in such a block, and objects wait for it.
+pub(super) struct CellWorker(Pool<CellJob, CellsMade>);
+
+/// A block's interior cells made ready, with the block and the land they were made for.
+type CellsMade = ((i32, i32), Arc<DatLandSource>, PreparedCells);
+
+impl std::fmt::Debug for CellWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CellWorker").finish_non_exhaustive()
+    }
+}
+
+impl CellWorker {
+    /// Start the thread; `None` where it cannot be started, and the cells are loaded on the frame.
+    pub(super) fn start() -> Option<Self> {
+        Pool::start(
+            "block cells",
+            1,
+            || (),
+            |job: CellJob, ()| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                // LINT-OK: a block the window holds, both halves within 0..=0xFE. Not a float.
+                let id = LandblockId(((job.block.0 as u16) << 8) | (job.block.1 as u16));
+                let cells = job.land.prepare_block_cells(id);
+                (job.block, job.land, cells)
+            },
+        )
+        .map(Self)
+    }
+}
+
 /// `job`'s block baked as far as it is without the device, through `cache`, its pictures shared
 /// with the other bakes under way through `pictures`; `None` for a block whose record the files
 /// do not hold.
@@ -379,7 +438,13 @@ fn bake(
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let block = ((bx as u16) << 8) | (by as u16);
     let mut models: HashSet<DataId> = HashSet::new();
-    let cells = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&from.store, block);
+    let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
+    let cells = cell_loader.load_block(&from.store, block);
+    // The same cells for the body's physics, which the frame would otherwise decode again.
+    let physics_cells = job
+        .land
+        .as_ref()
+        .map(|land| land.prepare_decoded_cells(LandblockId(block), &cells, cell_loader.stats));
     for d in &cells {
         surfaces.extend(d.cell.surfaces.iter().copied());
         models.extend(d.cell.static_objects.iter().map(|o| o.id));
@@ -434,6 +499,7 @@ fn bake(
             textures,
             cells: Some(cells),
         },
+        physics_cells,
     })
 }
 
@@ -645,11 +711,99 @@ impl SceneDraw {
                 key: key.clone(),
                 from,
                 known: Arc::new(known),
+                land: ws.character.as_ref().map(|c| Arc::clone(c.land())),
             },
             viewer,
         );
         self.land.bakes_asked.insert(block, key);
         OffFrame::Wait
+    }
+
+    /// Whether block `block` (`id`) has its interior cells made ready for `land` off the frame,
+    /// rather than loaded on it now: while the landscape streams, for a block whose cells `land`
+    /// does not hold yet, either because its bake off the frame brings them, or because it is
+    /// built without objects and the cells thread is asked for them.
+    pub(super) fn cells_off_frame(
+        &mut self,
+        ws: &WorldState,
+        land: &Arc<DatLandSource>,
+        block: (i32, i32),
+        id: LandblockId,
+    ) -> bool {
+        if self.cfg.stream_budget.is_none()
+            || dereth_physics::LandSource::landblock_resident(land.as_ref(), id)
+        {
+            return false;
+        }
+        if self.land.bakes_asked.contains_key(&block) {
+            return true;
+        }
+        let Some((xi, yi)) = self.slot_of_block(ws, block) else {
+            return false;
+        };
+        if self.wants_objects(ws, xi, yi) || self.land.cell_worker_failed {
+            return false;
+        }
+        if self.land.cell_worker.is_none() {
+            self.land.cell_worker = CellWorker::start();
+            self.land.cell_worker_failed = self.land.cell_worker.is_none();
+        }
+        let Some(worker) = self.land.cell_worker.as_ref() else {
+            return false;
+        };
+        if self.land.cells_asked.insert(block) {
+            let viewer = ws.streamer.window.viewer_block().unwrap_or(block);
+            worker.0.ask(
+                CellJob {
+                    block,
+                    land: Arc::clone(land),
+                },
+                viewer,
+            );
+        }
+        true
+    }
+
+    /// Take in the interior cells the cells thread has made ready, for the blocks the window still
+    /// holds and the body's land they were made for, as the frame would have loaded them; and
+    /// drop the jobs for blocks the window no longer holds.
+    pub(super) fn take_cells(&mut self, ws: &WorldState) {
+        let Some(worker) = self.land.cell_worker.as_ref() else {
+            return;
+        };
+        let done: Vec<_> = std::iter::from_fn(|| worker.0.done.try_recv().ok()).collect();
+        let land = ws.character.as_ref().map(|c| Arc::clone(c.land()));
+        for (block, from, cells) in done {
+            self.land.cells_asked.remove(&block);
+            let Some(land) = land.as_ref().filter(|l| Arc::ptr_eq(l, &from)) else {
+                continue;
+            };
+            if self.slot_of_block(ws, block).is_none() {
+                continue;
+            }
+            // Refused when the files changed since: loaded again from the new ones just below.
+            land.take_block_cells(cells);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            // LINT-OK: a block the window holds, both halves within 0..=0xFE. Not a float.
+            let id = LandblockId(((block.0 as u16) << 8) | (block.1 as u16));
+            if self.has_its_statics(ws, block) {
+                land.load_built_block_cells(id);
+            } else {
+                land.load_block_cells_before_statics(id);
+            }
+        }
+        let held: HashSet<(i32, i32)> = self
+            .land
+            .cells_asked
+            .iter()
+            .copied()
+            .filter(|&b| self.slot_of_block(ws, b).is_some())
+            .collect();
+        if let Some(worker) = self.land.cell_worker.as_ref() {
+            let viewer = ws.streamer.window.viewer_block().unwrap_or((0, 0));
+            worker.0.keep(viewer, |b| held.contains(&b));
+        }
+        self.land.cells_asked = held;
     }
 
     /// What bakes off the frame are made from now, made again when it has changed.
@@ -696,6 +850,13 @@ impl SceneDraw {
         self.land.bakes = None;
         self.land.bakes_failed = false;
         self.land.bakes_asked.clear();
+    }
+
+    /// How many blocks' interior cells the cells thread is still making ready for the body's
+    /// physics.
+    #[must_use]
+    pub fn cells_waiting(&self) -> usize {
+        self.land.cells_asked.len()
     }
 
     /// How many threads bake blocks' objects off the frame: none before the first block is

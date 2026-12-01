@@ -15,7 +15,7 @@ use dereth_client_net::client_session::SessionEvent;
 use dereth_client_runtime::config::Config;
 use dereth_client_runtime::scene::SceneConfig;
 use dereth_dat::RetailDatStore;
-use dereth_primitives::{CellId, LocalTime, ObjectId, Vec3};
+use dereth_primitives::{CellId, LandblockId, LocalTime, ObjectId, Vec3};
 use dereth_protocol::movement::{MovementPositionEvent, PositionPack};
 use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
 use dereth_protocol::types::{physicsdesc, Origin, PositionWire};
@@ -318,5 +318,105 @@ fn a_server_teleport_into_a_dungeon_draws_what_logging_in_there_draws() {
         teleported.painted, login.painted,
         "the teleported arrival paints {} pixels and the login arrival {}",
         teleported.painted, login.painted
+    );
+}
+
+/// What the body's physics holds of the window's interior cells once a teleport into the
+/// dungeon has settled, and how many blocks' cells were taken in made ready off the frame.
+fn physics_after_teleport(
+    store: &Arc<RetailDatStore>,
+    point: Vec3,
+    streamed: bool,
+) -> (String, u64) {
+    let mut app = app().expect("a headless app");
+    let budget = streamed.then(|| std::time::Duration::from_millis(4));
+    app.probe_mut()
+        .load_world(
+            store,
+            SceneConfig {
+                stream_budget: budget,
+                ..scene(SURFACE, None)
+            },
+        )
+        .expect("the surface loads");
+    app.probe_mut()
+        .objects_mut()
+        .apply_event(&SessionEvent::PlayerCreated(PLAYER), LocalTime(0.0));
+    app.probe_mut().objects_mut().apply_event(
+        &create_player_at(SURFACE_CELL, Vec3::new(96.0, 96.0, 0.0)),
+        LocalTime(0.0),
+    );
+    drive(&mut app, 4);
+    app.probe_mut()
+        .objects_mut()
+        .apply_event(&server_teleport(DRUDGE_CELL, point, 1), LocalTime(1.0));
+    // A guard against a hang, not a measure: the threads finish in seconds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    loop {
+        assert!(app.frame(), "the app's own frame loop ended early");
+        let world = app.world_scene().expect("a world");
+        if world.pending_slot_count() == 0 && world.draw.cells_waiting() == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the window never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let world = app.world_scene().expect("a world");
+    let land = world.character.as_ref().expect("a body").land();
+    // What physics holds now, block by block round the window's centre: whether the block is
+    // in, and which of its interior cells. What it loaded and released on the way differs with
+    // how much of the window it left had been loaded before the teleport.
+    let (vx, vy) = world.viewer_block().expect("a window");
+    let mut held = format!(
+        "window ({vx}, {vy}): {} cells, {} buildings, {} building cells",
+        land.resident_cells(),
+        land.resident_buildings(),
+        land.building_cell_count()
+    );
+    for (x, y) in (vx - 4..=vx + 4).flat_map(|x| (vy - 4..=vy + 4).map(move |y| (x, y))) {
+        let (Ok(x), Ok(y)) = (u8::try_from(x), u8::try_from(y)) else {
+            continue;
+        };
+        let block = (u16::from(x) << 8) | u16::from(y);
+        let cells = (0x0100..=0xFFFF_u32)
+            .filter(|k| {
+                let id = CellId((u32::from(block) << 16) | k);
+                dereth_physics::LandSource::env_cell(land.as_ref(), id).is_some()
+            })
+            .count();
+        let resident =
+            dereth_physics::LandSource::landblock_resident(land.as_ref(), LandblockId(block));
+        held.push_str(&format!("; {block:04X} {resident} {cells}"));
+    }
+    (held, land.blocks_taken())
+}
+
+/// Behaviour: none (an equivalence of two load paths inside the client, not a retail claim)
+///
+/// **A streamed teleport's interior cells are made ready off the frame and are the cells a loaded
+/// one holds.** The same server teleport into Drudge Hideout, once while the landscape streams
+/// over several frames and once built at once: streamed, the blocks' cells for the body's
+/// physics are taken in made ready off the frame rather than decoded on it, and once the window
+/// has settled the physics holds the same blocks, cells and buildings as the window built at once.
+#[test]
+fn a_streamed_teleport_takes_its_cells_made_off_the_frame_and_holds_what_a_loaded_one_does() {
+    let store = store();
+    let point = point_in(&store, DRUDGE_CELL).expect("the destination cell has a standable point");
+    let (streamed, taken) = physics_after_teleport(&store, point, true);
+    let (loaded, loaded_taken) = physics_after_teleport(&store, point, false);
+    assert!(
+        taken > 0,
+        "the streamed window's cells were all decoded on the frame"
+    );
+    assert_eq!(
+        loaded_taken, 0,
+        "the window built at once loads its cells in place"
+    );
+    assert_eq!(
+        streamed, loaded,
+        "the physics' cells, streamed against built at once"
     );
 }

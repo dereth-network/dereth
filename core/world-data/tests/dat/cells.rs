@@ -71,6 +71,110 @@ fn interior_cells_build_to_the_recorded_geometry() {
     );
 }
 
+/// Everything a land source holds of `blocks`' cells and buildings, written out.
+fn held(land: &DatLandSource, blocks: &[u16]) -> String {
+    let mut out = String::new();
+    for &block in blocks {
+        for k in 1..=0xFFFF_u32 {
+            let id = CellId((u32::from(block) << 16) | k);
+            if let Some(c) = land.env_cell(id) {
+                write!(out, "{id:?} {c:?}").unwrap();
+            }
+            if k <= 64 {
+                write!(
+                    out,
+                    "{id:?} {:?} {:?}",
+                    land.building(id),
+                    land.building_cells(id)
+                )
+                .unwrap();
+            }
+        }
+    }
+    write!(
+        out,
+        "{:?} {:?} {} {} {}",
+        land.cell_stats(),
+        land.building_stats(),
+        land.resident_cells(),
+        land.resident_buildings(),
+        land.building_cell_count()
+    )
+    .unwrap();
+    out
+}
+
+/// A block's cells made ready on another thread, or from cells decoded elsewhere, and taken in
+/// at once are the cells loaded in place: every cell, building shell and building's cells the
+/// same, and the same counts. Taken again they change nothing, and once the source has been given new files, cells
+/// made ready from the old ones are not taken. Fixture: the training dungeon, Holtburg's
+/// buildings and three dungeons.
+///
+/// Behaviour: none (an equivalence of two load paths inside the client, not a retail claim)
+#[test]
+fn cells_made_ready_on_another_thread_are_the_cells_loaded_in_place() {
+    let store = Arc::new(dereth_dat::testing::open_store().expect("the retail dats"));
+    let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+    let blocks = [0x8602_u16, 0xA9B4, 0x0007, 0x7F03, 0x01D9];
+    let in_place = DatLandSource::new(Arc::clone(&store), &region).expect("the land");
+    for &block in &blocks {
+        in_place.load_block_cells(LandblockId(block));
+    }
+    let taken = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+    let prepared: Vec<_> = std::thread::scope(|scope| {
+        blocks
+            .iter()
+            .map(|&block| {
+                let land = &taken;
+                scope.spawn(move || land.prepare_block_cells(LandblockId(block)))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().expect("made ready"))
+            .collect()
+    });
+    let again: Vec<_> = blocks
+        .iter()
+        .map(|&block| {
+            let mut loader = EnvCellLoader::new();
+            let decoded = loader.load_block(&store, block);
+            taken.prepare_decoded_cells(LandblockId(block), &decoded, loader.stats)
+        })
+        .collect();
+    for p in prepared {
+        assert!(taken.take_block_cells(p), "taken");
+    }
+    let expected = held(&in_place, &blocks);
+    assert!(
+        in_place.resident_cells() > 0 && in_place.resident_buildings() > 0,
+        "there are cells and buildings to compare"
+    );
+    assert_eq!(held(&taken, &blocks), expected, "made ready and taken");
+    for p in again {
+        assert!(taken.take_block_cells(p), "taken again");
+    }
+    assert_eq!(
+        held(&taken, &blocks),
+        expected,
+        "taken again, nothing changes"
+    );
+
+    let stale = {
+        let mut loader = EnvCellLoader::new();
+        let decoded = loader.load_block(&store, 0x0100);
+        taken.prepare_decoded_cells(LandblockId(0x0100), &decoded, loader.stats)
+    };
+    taken.resupply(Arc::clone(&store), &[]);
+    assert!(
+        !taken.take_block_cells(stale),
+        "made ready from the old files"
+    );
+    assert!(
+        !taken.landblock_resident(LandblockId(0x0100)),
+        "and not taken in"
+    );
+}
+
 /// An interior cell and its collision tree hold one list of the cell's polygons between them:
 /// every cell of the training dungeon and Holtburg that has a tree.
 ///

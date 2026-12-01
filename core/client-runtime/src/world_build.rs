@@ -972,14 +972,14 @@ impl BlockResidency {
         ((slot.block_x, slot.block_y) == (bx, by)).then_some((xi, yi))
     }
 
-    /// Whether a block the player can reach (inside the scenery radius) is still waiting to be
-    /// built.
+    /// Whether a block the player can reach (inside the scenery radius, or in a dungeon the
+    /// player's own block alone: [`WorldState::holds_the_tunnel`]) is still waiting to be built.
     #[must_use]
     pub fn loading_near_viewer(&self, ws: &WorldState, cfg: &SceneConfig) -> bool {
         self.pending
             .keys()
             .filter_map(|&b| Self::slot_of_block(ws, b))
-            .any(|(xi, yi)| Self::wants_objects(ws, cfg, xi, yi))
+            .any(|(xi, yi)| ws.holds_the_tunnel(xi, yi, cfg.land_radius, cfg.scenery_radius))
     }
 
     /// The landscape half of a teleport: every resident block released regardless of how near
