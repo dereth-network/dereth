@@ -23,6 +23,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed distant ground blending its terrains differently from retail.
 - Fixed the client staying on Patching data after a large data patch.
 - New Dereth: monsters keep running while they turn to chase.
+- New Dereth: big monsters no longer leave the ground on steep slopes.
 - New Dereth: rooms and dungeons have their props, and the Chaos Plane has its floors.
 - New Dereth: shops, houses and inner vaults can be entered.
 - New Dereth: no more walking through the far end of big buildings.

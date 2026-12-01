@@ -996,7 +996,7 @@ fn setup(
         height: c.height as f32,
         radius: c.radius as f32,
         step_up_height: ac2_setup.step_up,
-        step_down_height: ac2_setup.step_down,
+        step_down_height: step_down(ac2_setup.step_down, c),
         sorting_sphere: sorting,
         selection_sphere: Sphere {
             center: Vec3::new(sel.center.x, sel.center.y, sel.center.z),
@@ -1010,6 +1010,24 @@ fn setup(
         default_phstable_id: DataId(0),
         written_order: dereth_assets::SetupOrder::default(),
     })
+}
+
+/// The least a body steps down, as a share of its first sphere's radius: Asheron's Call's own
+/// bodies step down at least four fifths of it, and its large creatures exactly that.
+///
+/// Before each step a body walking a slope is lifted clear of the ground it sinks into, by
+/// `r (1 - n) / n` for a sphere of radius `r` on ground whose normal rises `n`, and then steps
+/// back down onto it. On the steepest ground a body walks, that lift is about half the radius,
+/// so a body stepping down little more than that has nothing left for a bend in the slope and
+/// runs off it into the air.
+pub const STEP_DOWN_PER_RADIUS: f32 = 0.8;
+
+/// How far a made body steps down: AC2's own step, or [`STEP_DOWN_PER_RADIUS`] of its first
+/// sphere's radius where that is more.
+#[allow(clippy::cast_possible_truncation)] // LINT-OK: the files hold single precision.
+fn step_down(ac2: f32, c: &Collision) -> f32 {
+    let r = c.spheres.first().map_or(0.0, |s| s.1 as f32);
+    ac2.max(STEP_DOWN_PER_RADIUS * r)
 }
 
 /// AC2's collision for a body: its height, radius, girth (its first collision sphere's radius,
@@ -2651,6 +2669,186 @@ mod tests {
         assert_eq!(c.spheres.len(), 2);
         assert!(c.spheres[0].0.y.abs() < 1e-9 && c.spheres[1].0.y.abs() < 1e-9);
         assert!(c.spheres[1].0.z > c.spheres[0].0.z);
+    }
+
+    #[test]
+    fn a_body_steps_down_four_fifths_of_its_first_sphere_or_its_own_step_where_that_is_more() {
+        let body = |r: f64| Collision {
+            radius: r,
+            height: r * 2.0,
+            spheres: vec![
+                (DVec3::new(0.0, 0.0, r), r),
+                (DVec3::new(0.0, 0.0, 3.0 * r), 0.1),
+            ],
+        };
+        // A wide body stepping down little steps down four fifths of its first sphere.
+        assert!((step_down(3.0, &body(5.5)) - 4.4).abs() < 1e-5);
+        // One that already steps down more keeps its own step.
+        assert!((step_down(0.6, &body(0.5)) - 0.6).abs() < 1e-6);
+        // On the steepest ground a body walks, the lift before each step leaves room to step down.
+        let r = 5.5f32;
+        let n = dereth_physics::globals::FLOOR_Z;
+        let lift = r * (1.0 - n) / n;
+        assert!(
+            step_down(0.0, &body(f64::from(r))) > lift * 1.5,
+            "lift {lift}"
+        );
+    }
+
+    /// Every made body steps down at least four fifths of its first sphere's radius, as
+    /// Asheron's Call's own bodies do: the tyrant's own step would leave its huge sphere stepping
+    /// down barely more than it is lifted before each step on a steep slope.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn every_made_body_steps_down_four_fifths_of_its_first_sphere() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ac2-creatures");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("the tables")
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                let stem = p.file_stem()?.to_string_lossy().into_owned();
+                (p.extension()? == "toml").then_some(stem)
+            })
+            .collect();
+        names.sort();
+        assert!(names.len() >= 12, "{names:?}");
+        for name in &names {
+            let (made, out) = made(name);
+            let setup: Setup = read(&out, made.setup);
+            let r = setup.spheres[0].radius;
+            assert!(
+                setup.step_down_height >= STEP_DOWN_PER_RADIUS * r - 1e-5,
+                "{name}: steps down {} for a sphere of {r}",
+                setup.step_down_height
+            );
+        }
+        let (tyrant, out) = made("tyrant");
+        let setup: Setup = read(&out, tyrant.setup);
+        assert!(setup.step_down_height > 4.0, "{}", setup.step_down_height);
+    }
+
+    /// Whether a body of `setup` at `scale`, running 10.6 m/s in whole 0.2 s steps down a slope
+    /// that bends from ground whose normal rises 0.86 to ground near the steepest a body walks
+    /// (0.68), stays on the ground the whole way. The step that crosses the bend ends 2.1 m past
+    /// it.
+    fn runs_down_the_bend_on_the_ground(setup: &Setup, scale: f32) -> bool {
+        use dereth_physics::land::VERTEX_COUNT;
+        use dereth_physics::{
+            LandSource, LandblockCollision, PhysicsState, Plane, ScriptedMotion, SetupGeometry,
+            StaticLandSource, TransientState,
+        };
+        use dereth_primitives::{CellId, Frame, LandblockId, LocalTime, ObjectId, Position};
+        // Heights a meter apart, so a column's fall per land cell is whole meters: 14 m a cell
+        // (normal 0.86) for three cells, then 26 m (0.68).
+        let mut table = [0.0f32; dereth_physics::globals::LAND_HEIGHT_TABLE_LEN];
+        for (i, v) in table.iter_mut().enumerate() {
+            *v = i as f32;
+        }
+        let mut land = StaticLandSource::new(table);
+        let mut column = [0u8; 9];
+        let mut z = 250i32;
+        for (x, c) in column.iter_mut().enumerate() {
+            *c = u8::try_from(z).expect("on the table");
+            z -= if x < 3 { 14 } else { 26 };
+        }
+        let mut heights = [0u8; VERTEX_COUNT];
+        for (i, h) in heights.iter_mut().enumerate() {
+            *h = column[i / 9];
+        }
+        let block = LandblockId::new(0xA9, 0xB4);
+        let t = *land.height_table();
+        land.add_block(
+            LandblockCollision::build(
+                block,
+                Box::new(heights),
+                Box::new([0; VERTEX_COUNT]),
+                false,
+                8,
+                &t,
+            )
+            .expect("a block"),
+        );
+        let mut world = dereth_physics::PhysicsWorld::new(std::sync::Arc::new(land));
+        let geometry = SetupGeometry {
+            spheres: setup
+                .spheres
+                .iter()
+                .map(|s| dereth_physics::geom::Sphere::new(s.center, s.radius))
+                .collect(),
+            sorting_sphere: dereth_physics::geom::Sphere::new(
+                setup.sorting_sphere.center,
+                setup.sorting_sphere.radius,
+            ),
+            step_up_height: setup.step_up_height,
+            step_down_height: setup.step_down_height,
+            radius: setup.radius,
+            height: setup.height,
+            ..SetupGeometry::default()
+        };
+        // Running east, down the slope; the bend is at x = 72.
+        let step = 10.6 * 0.2;
+        let start_x = 72.0 + 2.1 - 20.0 * step;
+        let n = (1.0f32 + (14.0f32 / 24.0).powi(2)).sqrt();
+        let normal = Vec3::new(14.0 / 24.0 / n, 0.0, 1.0 / n);
+        let origin = Vec3::new(start_x, 100.0, 250.0 - 14.0 * start_x / 24.0);
+        // It starts in the second column of land cells, about 32 m east, halfway up the block.
+        assert!((24.0..48.0).contains(&start_x));
+        let cell = CellId(u32::from(block.0) << 16 | (1 + 8 + 4));
+        let h = world.create(ObjectId(0x5000_0001), std::sync::Arc::new(geometry), true);
+        world.enter_cell(h, cell);
+        let facing_east = Quat::new(
+            std::f32::consts::FRAC_1_SQRT_2,
+            0.0,
+            0.0,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        );
+        // An animation's travel is scaled with the body.
+        let offsets = (0..30)
+            .map(|_| Frame::new(Vec3::new(0.0, step / scale, 0.0), Quat::IDENTITY))
+            .collect();
+        {
+            let o = world.get_mut(h).expect("the body");
+            o.position = Position::new(cell, Frame::new(origin, facing_east));
+            o.scale = scale;
+            // Gravity and collisions, no edge slide: a creature's own state.
+            o.state = PhysicsState(0x408);
+            o.transient_state = TransientState(0x83);
+            o.contact_plane = Plane {
+                normal,
+                d: -normal.dot(origin),
+            };
+            o.contact_plane_cell_id = cell;
+            o.calc_acceleration();
+            o.set_motion(Box::new(ScriptedMotion::new(offsets, true)));
+            o.update_time = 0.0;
+        }
+        world.calc_cross_cells(h, false);
+        (1..=30).all(|i| {
+            world.update_object(h, LocalTime(f64::from(i) * 0.2));
+            world.get(h).is_some_and(|o| o.transient_state.0 & 1 != 0)
+        })
+    }
+
+    /// The tyrant, at the size worlds draw it, runs down a steep slope's bend in whole 0.2 s
+    /// steps on the ground. With AC2's own step down it leaves the ground there: the lift before
+    /// the step and the bend under the step's far end are more than it steps down.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn the_tyrant_runs_down_a_steep_slopes_bend_on_the_ground() {
+        let (tyrant, out) = made("tyrant");
+        let mut setup: Setup = read(&out, tyrant.setup);
+        assert!(runs_down_the_bend_on_the_ground(&setup, 0.45));
+        setup.step_down_height = 3.0;
+        assert!(
+            !runs_down_the_bend_on_the_ground(&setup, 0.45),
+            "the slope bends too little to tell"
+        );
     }
 
     /// Every creature's turn cycle starts only from its stance's Ready, and its table carries the
