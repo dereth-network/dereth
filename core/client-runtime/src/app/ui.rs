@@ -290,6 +290,7 @@ impl<S: Shell> App<S> {
         {
             self.deliver_session_events(shell, now);
         }
+        self.note_arrival_pending();
         crate::interaction::registered_systems_use_time(
             &mut self.interaction,
             self.present.scene(self.world.as_ref()).as_deref(),

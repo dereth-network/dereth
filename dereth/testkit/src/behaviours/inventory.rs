@@ -3624,6 +3624,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "use.portal-space.a-use-of-the-world-made-before-the-arrival-waits-for-it",
+        says: "A use of something in the world, or of an item on something in the world, made \
+               while the player is still arriving from a portal or the log-in waits, and goes \
+               to the server straight after the client reports its arrival, in the order the \
+               uses were made. A use of the player's own things goes at once. Uses still \
+               waiting when the character leaves the world are dropped.",
+        since: THIS_CLIENT,
+        divergence: "CD-use-waits-for-arrival",
+        evidence: Evidence::Private("AC-EVID-1542-USE-WAITS-FOR-ARRIVAL"),
+        station: "dereth-client-runtime::lib::interaction::tests::a_use_of_the_world_made_before_the_arrival_waits_for_it_and_the_players_own_do_not",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "use.progress-notice.names-the-object",
         says: "Using something in the world prints a progress line in the notice strip: \"Using \
                the <name>\" for an ordinary object and \"Approaching <name>\" for a creature.",

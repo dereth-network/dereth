@@ -55,6 +55,9 @@ impl<S: Shell> App<S> {
             .world
             .refuse_advanced_combat(self.press_attacks);
         self.objects.world.always_repeat_attacks(self.press_attacks);
+        // Uses of things in the world wait for the arrival to be reported; this frame's UI step
+        // has already sent the notification if it was due.
+        self.note_arrival_pending();
         let (mut unowned, left) = crate::interaction::draw_use_time_with_chat_focus(
             &mut self.interaction,
             &self.store,
@@ -346,5 +349,16 @@ impl<S: Shell> App<S> {
             }
         }
         rest
+    }
+
+    /// Tells the interaction layer, before a send pass, whether the client has yet to tell the
+    /// server it has arrived. Only a client with a server holds anything back, and only one with
+    /// a body standing in the world (or one being built), since the arrival is reported once the
+    /// body stands in a loaded scene: a client with no world never reports it.
+    pub(super) fn note_arrival_pending(&mut self) {
+        let will_arrive = self.pending_scene.is_some()
+            || self.world.as_ref().is_some_and(|w| w.character.is_some());
+        let pending = self.link.is_some() && will_arrive && self.teleport.arrival_pending();
+        self.interaction.note_arrival_pending(pending);
     }
 }

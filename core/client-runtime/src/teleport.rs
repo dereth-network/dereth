@@ -384,6 +384,13 @@ impl Teleport {
     pub fn login_complete_sent(&mut self) {
         self.login_complete_pending = false;
     }
+
+    /// Whether the client has yet to tell the server it has arrived: from a teleport's (or the
+    /// log-in's) start until its login-complete notification has gone out.
+    #[must_use]
+    pub const fn arrival_pending(&self) -> bool {
+        self.teleport_in_progress() || self.anim.teleport_in_progress || self.login_complete_pending
+    }
 }
 
 /// Every smart-box message except `0xF746` and `0xF751` opens with the object id.
@@ -482,6 +489,47 @@ mod tests {
         }
         assert_eq!(t.anim.state, TeleportAnimState::Off, "ends on the world");
         assert_eq!(t.login_completes, 1, "one notification for one login");
+    }
+
+    /// The arrival is pending from the teleport message until the login-complete notification
+    /// has gone out, through the tunnel and the fades that follow the landing; not before the
+    /// teleport, and not once the notification is out. It is when a held use of the world goes
+    /// out.
+    #[test]
+    fn the_arrival_is_pending_from_a_teleport_until_its_login_complete_goes_out() {
+        let mut t = Teleport::new();
+        assert!(!t.arrival_pending(), "no player, nothing to arrive");
+        t.apply_events(&[player_created(0x5000_0001)]);
+        assert!(t.arrival_pending(), "the log-in is an arrival too");
+        for i in 0..400 {
+            t.use_time(f64::from(i) * 0.05, false, 1.354_264_5);
+            if t.login_complete_owed() {
+                t.login_complete_sent();
+            }
+        }
+        assert!(!t.arrival_pending(), "the log-in's arrival was reported");
+
+        t.apply_events(&[teleport_msg()]);
+        assert!(t.arrival_pending(), "from the teleport message on");
+        t.apply_events(&[position_msg(0x5000_0001)]);
+        let mut now = 20.0;
+        let mut pending_after_landing = 0;
+        while !t.login_complete_owed() {
+            now += 0.05;
+            t.use_time(now, false, 1.354_264_5);
+            assert!(now < 40.0, "the tunnel ends");
+            if !t.teleport_in_progress() && t.arrival_pending() {
+                pending_after_landing += 1;
+            }
+        }
+        assert!(
+            pending_after_landing > 60,
+            "still pending through the seconds of tunnel and fade after the landing: \
+             {pending_after_landing} frames"
+        );
+        assert!(t.arrival_pending(), "owed but not yet out");
+        t.login_complete_sent();
+        assert!(!t.arrival_pending(), "the notification is out");
     }
 
     /// Oracle: player-teleport handling and smart-box simulation's

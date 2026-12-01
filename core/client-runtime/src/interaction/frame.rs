@@ -71,7 +71,7 @@ pub fn registered_systems_use_time(
         objects,
         now,
     );
-    flush_requests(inter, net, false);
+    flush_requests(inter, &objects.world, net, false);
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -307,15 +307,53 @@ pub(super) fn interaction_frame_tail(
     }
 
     // 4. The wire. One `send_action` per request, and the rollback is the session's.
-    flush_requests(inter, net, compatibility_timers);
+    flush_requests(inter, &objects.world, net, compatibility_timers);
     (unowned, left)
 }
 
-fn flush_requests(
+/// Whether a request uses something in the world, not in the player's own possession: a use of
+/// it, or a use of an item on it.
+fn uses_the_world(world: &dereth_client_model::World, r: &Request) -> bool {
+    match r {
+        Request::UseEvent(m) => !world.is_owned_by_player(m.object),
+        Request::UseWithTargetEvent(m) => !world.is_owned_by_player(m.target),
+        _ => false,
+    }
+}
+
+/// Holds this frame's uses of things in the world while the client has yet to tell the server
+/// it has arrived, and puts the held ones back at the head of the outbox once it has.
+///
+/// This client's own rule (client divergence CD-use-waits-for-arrival): the final client sent
+/// such a use at once, and a server that ignores a use made before the arrival (Empyrean ignores
+/// a portal's) drops it without a word. Held, it reaches the server straight after the
+/// login-complete notification, which the same frame's UI step sent. Uses of the player's own
+/// things go out at once, as they always did. A character session that ends first takes its held
+/// uses with it.
+fn hold_uses_until_arrival(inter: &mut Interaction, world: &dereth_client_model::World) {
+    if inter.arrival_pending {
+        let (held, rest): (Vec<Request>, Vec<Request>) = std::mem::take(&mut inter.outbox)
+            .into_iter()
+            .partition(|r| uses_the_world(world, r));
+        inter.held_uses.extend(held);
+        inter.outbox = rest;
+    } else if !inter.held_uses.is_empty() {
+        let mut out = std::mem::take(&mut inter.held_uses);
+        if world.player.is_none() {
+            return;
+        }
+        out.append(&mut inter.outbox);
+        inter.outbox = out;
+    }
+}
+
+pub(super) fn flush_requests(
     inter: &mut Interaction,
+    world: &dereth_client_model::World,
     net: Option<&mut crate::net::ClientNetwork>,
     clear: bool,
 ) {
+    hold_uses_until_arrival(inter, world);
     let outbox = std::mem::take(&mut inter.outbox);
     if clear {
         inter.last_sent.clear();

@@ -647,6 +647,17 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A Mac window is expected to resize.",
     },
     Divergence {
+        id: "CD-use-waits-for-arrival",
+        title: "A use made while still arriving waits for the arrival",
+        change: "A use of something in the world made while the player is still arriving from \
+                 a portal or the log-in (before the client has told the server it has arrived) \
+                 is held, and sent straight after the client reports its arrival. Uses of the \
+                 player's own things go at once. The final client sent every use at once.",
+        why: "A server that ignores a use made before the arrival, as Empyrean does a portal's, \
+              would otherwise drop it without a word, and a player who clicks a nearby portal \
+              on landing would get nothing.",
+    },
+    Divergence {
         id: "CD-world-sky-tints",
         title: "A world can color its sky by the hour",
         change: "A world whose overlay carries sky tints gives each of its sky objects a color \

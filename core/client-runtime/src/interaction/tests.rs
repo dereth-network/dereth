@@ -1507,3 +1507,76 @@ fn endurance_help_never_advertises_later_benefits_on_launch() {
         }
     }
 }
+
+/// A use of something in the world made before the client has told the server it has arrived
+/// from a teleport waits, and goes out once the arrival is reported, in the order it was made;
+/// a use of the player's own things goes out at once; a character session that ends first sends
+/// none of what it held.
+///
+/// Behaviour: use.portal-space.a-use-of-the-world-made-before-the-arrival-waits-for-it
+#[test]
+fn a_use_of_the_world_made_before_the_arrival_waits_for_it_and_the_players_own_do_not() {
+    use dereth_client_model::weenie::{item_useable, Weenie};
+    const PLAYER: ObjectId = ObjectId(0x5000_0001);
+    const PORTAL: ObjectId = ObjectId(0x7A9B_4080);
+    const POTION: ObjectId = ObjectId(0x8000_0010);
+    let mut game = dereth_client_model::World::new();
+    game.player = Some(PLAYER);
+    game.tables.weenies.insert(PLAYER, Weenie::new(PLAYER));
+    let mut portal = Weenie::new(PORTAL);
+    portal.pwd.name = "Portal to Town Network".to_owned();
+    portal.pwd.bitfield = dereth_rules::weenie::bitfield::STUCK;
+    portal.pwd.useability = Some(item_useable::REMOTE);
+    game.tables.weenies.insert(PORTAL, portal);
+    let mut potion = Weenie::new(POTION);
+    potion.pwd.name = "Health Potion".to_owned();
+    potion.pwd.container_id = Some(PLAYER);
+    potion.pwd.useability = Some(item_useable::CONTAINED);
+    game.tables.weenies.insert(POTION, potion);
+    let uses = |sent: &[Request]| -> Vec<ObjectId> {
+        sent.iter()
+            .filter_map(|r| match r {
+                Request::UseEvent(m) => Some(m.object),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut inter = Interaction::new();
+    let frame = |inter: &mut Interaction,
+                 game: &mut dereth_client_model::World,
+                 now: f64,
+                 used: Option<ObjectId>| {
+        if let Some(id) = used {
+            inter.queue(vec![], vec![UiRequest::Use(id)]);
+            assert!(inter
+                .run_ui_requests(game, true, ServerTime(now))
+                .is_empty());
+        }
+        frame::flush_requests(inter, game, None, true);
+        uses(&inter.last_sent)
+    };
+
+    // In portal space: the portal waits, the potion does not.
+    inter.note_arrival_pending(true);
+    assert_eq!(frame(&mut inter, &mut game, 10.0, Some(PORTAL)), vec![]);
+    assert_eq!(
+        frame(&mut inter, &mut game, 10.5, Some(POTION)),
+        vec![POTION]
+    );
+    assert_eq!(frame(&mut inter, &mut game, 11.0, None), vec![]);
+    assert_eq!(inter.held_uses(), 1);
+
+    // The arrival is reported: the portal's use goes out, once.
+    inter.note_arrival_pending(false);
+    assert_eq!(frame(&mut inter, &mut game, 12.0, None), vec![PORTAL]);
+    assert_eq!(frame(&mut inter, &mut game, 12.5, None), vec![]);
+    assert_eq!(inter.held_uses(), 0);
+
+    // Held, and then the character leaves the world before arriving: nothing goes out.
+    inter.note_arrival_pending(true);
+    assert_eq!(frame(&mut inter, &mut game, 13.0, Some(PORTAL)), vec![]);
+    game.player = None;
+    inter.note_arrival_pending(false);
+    assert_eq!(frame(&mut inter, &mut game, 14.0, None), vec![]);
+    assert_eq!(inter.held_uses(), 0);
+}

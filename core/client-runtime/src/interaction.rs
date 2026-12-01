@@ -498,6 +498,14 @@ pub struct Interaction {
     player_motions_pending: Option<bool>,
     /// The requests this frame produced, drained into the session by [`draw_use_time_with_chat_focus`].
     outbox: Vec<Request>,
+    /// Whether the client has yet to tell the server it has arrived from a teleport or the
+    /// log-in (the login-complete notification), pushed in by `App` before each send pass. A
+    /// server may ignore a use made before then without a word (Empyrean ignores a portal's).
+    arrival_pending: bool,
+    /// Uses of things in the world made while [`Self::arrival_pending`], in order. They go out
+    /// with the first send pass after the arrival is reported (client divergence
+    /// CD-use-waits-for-arrival).
+    held_uses: Vec<Request>,
     /// Ordered notices for the current gameplay subscriber; App drains even without a UI.
     pending_external_container: Vec<ExternalContainerNotice>,
     /// The open-salvage-panel notice and the two item notices, in
@@ -1038,6 +1046,18 @@ impl Interaction {
     /// check's only test.
     pub fn note_controlled_by_server(&mut self, on: bool) {
         self.controlled_by_server = on;
+    }
+
+    /// Whether the client has yet to tell the server it has arrived, pushed in by `App` before
+    /// each send pass: uses of things in the world wait until it has.
+    pub fn note_arrival_pending(&mut self, pending: bool) {
+        self.arrival_pending = pending;
+    }
+
+    /// How many uses are waiting for the arrival to be reported.
+    #[must_use]
+    pub fn held_uses(&self) -> usize {
+        self.held_uses.len()
     }
 
     /// Whether a cast asked for while a spell is still being cast leaves the player moving
