@@ -1252,8 +1252,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "chat.talk-to-menu.a-tell-goes-to-the-chat-target-and-not-to-the-selection",
         says: "A line typed with the talk-to menu on Tell to <name> goes to the one the menu names \
                -- the chat target, which is taken up from what the player picked out and then kept \
-               while it stays near -- and not to whatever the player has picked out since. With no \
-               chat target the line goes nowhere.",
+               while it stays near -- and not to something he has picked out since that he cannot \
+               talk to. With no chat target the line goes nowhere.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-CHAT-TARGET-TELL"),
         station: "dereth-testkit::cpu::chat::scenario_a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection",
@@ -1272,10 +1272,13 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near",
-        says: "Who the player is talking to follows what he has picked out in the world: something \
-               he can talk to and that is near him is taken up when he has nobody, kept while it \
-               stays near, and let go of when it goes. Something picked out but far away is not \
-               taken up at all.",
+        says: "Who the player is talking to follows what he has picked out in the world. Picking \
+               out something he can talk to, other than himself, makes it the one he is talking to \
+               at once, in place of whoever it was, near or not; picking out anything else changes \
+               nothing. Something he can talk to that is near him is taken up when he has nobody, \
+               kept while it stays near, and let go of when it goes; one that is far away is not \
+               taken up and is not kept, so picking out someone beyond the radar leaves him \
+               speaking aloud.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O235-AUTOTARGET"),
         station: "dereth-testkit::cpu::chat::scenario_the_chat_target_follows_what_is_selected_while_it_is_near",
@@ -1338,12 +1341,13 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
-        id: "chat.target-menu.requires-current-named-player",
-        says: "Tell and Squelch menu actions require a currently selected named other player; changing selection does not redirect an already active Tell.",
+        id: "chat.target-menu.squelch-requires-current-named-player",
+        says: "The Squelch menu action requires a currently selected named other player, whatever \
+               the chat target is. The Tell row follows the chat target, an NPC as much as a player.",
         since: THIS_CLIENT,
         divergence: "CD-015",
         evidence: Evidence::Private("AC-EVID-POST-P09-CHAT-TARGET"),
-        station: "dereth-testkit::cpu::chat::scenario_target_menu_and_activation_require_the_current_named_player",
+        station: "dereth-testkit::cpu::chat::scenario_the_squelch_action_requires_the_current_named_player",
         tier: Tier::Cpu,
     },
     behaviour! {

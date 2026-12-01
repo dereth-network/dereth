@@ -163,8 +163,10 @@ feedback,channel: 0x1A, text},
                 UiRequest::SetTalkFocus { focus } => {
                     if let Some(focus) = dereth_client_model::chat::TalkFocus::from_raw(focus) {
                         if focus == dereth_client_model::chat::TalkFocus::Selected {
-                            if let Some(target) = game.selected_chat_player() {
-                                game.chat.set_speakable_target(Some(target), true);
+                            // The Tell row tells the chat target it names, which the sweep took
+                            // up from the selection: picking it only switches to it, and a
+                            // closed row (no named chat target) does nothing.
+                            if game.named_chat_target().is_some() {
                                 game.chat.set_talk_focus(focus);
                             }
                         } else {

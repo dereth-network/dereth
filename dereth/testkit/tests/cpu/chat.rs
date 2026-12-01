@@ -2015,9 +2015,11 @@ dereth_testkit::scenarios! {
     scenario_a_composed_room_line_still_carries_its_markup => a_composed_room_line_still_carries_its_markup ["chat.tell-markup.a-composed-room-line-still-carries-its-markup-at-the-model-boundary"],
     scenario_a_populated_squelch_list_is_read_whole => a_populated_squelch_list_is_read_whole ["chat.squelch.a-populated-list-is-read-whole-and-keeps-the-kind-of-each-entry"],
     scenario_the_squelch_row_is_a_toggle_and_names_the_speaker => the_squelch_row_is_a_toggle_and_names_the_speaker ["chat.talk-to-menu.the-squelch-row-is-a-toggle-and-its-message-names-the-speaker"],
-    /// Behaviour: chat.target-menu.requires-current-named-player
-    scenario_target_menu_and_activation_require_the_current_named_player => target_menu_and_activation_require_the_current_named_player ["chat.target-menu.requires-current-named-player"],
+    /// Behaviour: chat.target-menu.squelch-requires-current-named-player
+    scenario_the_squelch_action_requires_the_current_named_player => the_squelch_action_requires_the_current_named_player ["chat.target-menu.squelch-requires-current-named-player"],
     scenario_the_chat_target_follows_what_is_selected_while_it_is_near => the_chat_target_follows_what_is_selected_while_it_is_near ["chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near"],
+    scenario_selecting_another_creature_makes_it_the_chat_target => selecting_another_creature_makes_it_the_chat_target ["chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near"],
+    scenario_selecting_a_far_creature_lets_go_of_the_chat_target_and_speech_is_aloud => selecting_a_far_creature_lets_go_of_the_chat_target_and_speech_is_aloud ["chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near"],
     scenario_a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection => a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection ["chat.talk-to-menu.a-tell-goes-to-the-chat-target-and-not-to-the-selection"],
     scenario_the_channel_rows_follow_the_service_and_the_options => the_channel_rows_follow_the_service_and_the_options ["chat.talk-focus.the-channel-rows-follow-the-service-and-the-players-own-options"],
     scenario_every_recorded_login_asks_for_the_room_service => every_recorded_login_asks_for_the_room_service ["chat.turbine.every-recorded-login-asks-the-client-to-use-the-service"],
@@ -2468,8 +2470,9 @@ pub fn the_squelch_row_is_a_toggle_and_names_the_speaker() {
     );
 }
 
-/// Menu eligibility follows the current named player while an active Tell keeps its target.
-pub fn target_menu_and_activation_require_the_current_named_player() {
+/// The Squelch action needs a currently selected, named other player, whatever the chat target
+/// is; the Tell row follows the chat target instead, an NPC as much as a player.
+pub fn the_squelch_action_requires_the_current_named_player() {
     use dereth_rules::weenie::bitfield;
     let mut c = a_client_with_a_named_player();
     let peer = ObjectId(0x5000_2000);
@@ -2489,8 +2492,14 @@ pub fn target_menu_and_activation_require_the_current_named_player() {
         }
         c.world_mut().tables.weenies.insert(id, object);
     }
-    let mut ui = dereth_ui::UiSystem::new((800, 600));
-    let mut menu = MainChatPanel::default();
+    // The chat target is the NPC: the Tell row names it, but squelching it sends nothing.
+    c.world_mut().chat.set_speakable_target(Some(npc), true);
+    let facts = c.view().hud().chat_focus_view(c.view().world());
+    assert!(facts.selectable[ROW_SELECTED]);
+    assert_eq!(
+        facts.target.as_ref().map(|t| (t.id, t.name.as_str())),
+        Some((npc.0, "Merchant"))
+    );
     for selected in [
         None,
         Some(npc),
@@ -2499,51 +2508,23 @@ pub fn target_menu_and_activation_require_the_current_named_player() {
         c.view().world().player,
     ] {
         c.world_mut().selected = selected;
-        let facts = c.view().hud().chat_focus_view(c.view().world());
-        assert!(facts.target.is_none());
-        assert!(!facts.selectable[ROW_SELECTED]);
-        menu.project_communication(&mut ui, &facts);
-        assert_eq!(menu.last_speakable_target, 0);
-        assert_eq!(
-            menu.row_state(&ui, 2),
-            Some(dereth_ui_screens::chat::mainchat::STATE_DISABLED)
-        );
-        c.when(Player::ui(UiRequest::SetTalkFocus { focus: 2 }));
         c.when(Player::ui(UiRequest::ToggleCharacterSquelch(
             selected.unwrap_or(peer),
         )));
-        assert_eq!(c.view().world().chat.talk_focus, TalkFocus::All);
         assert!(c.outbound().is_empty());
     }
-    c.world_mut().selected = Some(peer);
-    let facts = c.view().hud().chat_focus_view(c.view().world());
-    assert!(facts.selectable[ROW_SELECTED]);
-    assert_eq!(
-        facts.target.as_ref().map(|t| (t.id, t.name.as_str())),
-        Some((peer.0, "Alba"))
-    );
-    menu.project_communication(&mut ui, &facts);
-    assert_eq!(menu.last_speakable_target, peer.0);
-    c.when(Player::ui(UiRequest::SetTalkFocus { focus: 2 }));
-    assert_eq!(c.view().world().chat.talk_focus, TalkFocus::Selected);
-    assert_eq!(c.view().world().chat.last_speakable_target, Some(peer));
+    // A stale row cannot squelch a player who is no longer the selection.
     c.world_mut().selected = Some(npc);
-    let facts = c.view().hud().chat_focus_view(c.view().world());
-    menu.project_communication(&mut ui, &facts);
-    assert_eq!(menu.last_speakable_target, 0);
-    assert!(!facts.selectable[ROW_SELECTED]);
-    // A stale open row cannot act on its previous identity.
     c.when(Player::ui(UiRequest::ToggleCharacterSquelch(peer)));
     assert!(c.outbound().is_empty());
-    assert_eq!(c.view().world().chat.talk_focus, TalkFocus::Selected);
-    assert_eq!(c.view().world().chat.last_speakable_target, Some(peer));
-    c.assert_behaviour("chat.target-menu.requires-current-named-player", |view| {
-        let facts = view.hud().chat_focus_view(view.world());
-        facts.target.is_none()
-            && !facts.selectable[ROW_SELECTED]
-            && view.world().chat.talk_focus == TalkFocus::Selected
-            && view.world().chat.last_speakable_target == Some(peer)
-    });
+    // The named other player, selected: the toggle sends.
+    c.world_mut().selected = Some(peer);
+    c.when(Player::ui(UiRequest::ToggleCharacterSquelch(peer)));
+    let sent = c.outbound().len() == 1;
+    c.assert_behaviour(
+        "chat.target-menu.squelch-requires-current-named-player",
+        move |view| sent && view.world().chat.last_speakable_target == Some(npc),
+    );
 }
 
 /// Who the player is talking to follows what he has selected, while that is near him -- and is
@@ -2608,21 +2589,138 @@ pub fn the_chat_target_follows_what_is_selected_while_it_is_near() {
     );
 }
 
+const MERCHANT: ObjectId = ObjectId(0x7000_5001);
+const PROFESSOR: ObjectId = ObjectId(0x7000_5002);
+const DOOR: ObjectId = ObjectId(0x7000_5003);
+
+/// A client whose player has a merchant and a professor (creatures) and a door (not one) about.
+fn a_client_among_a_merchant_a_professor_and_a_door() -> HeadlessClient {
+    let mut c = a_client_with_a_named_player();
+    for (id, name, creature) in [
+        (MERCHANT, "Merchant", true),
+        (PROFESSOR, "Professor of War Magic", true),
+        (DOOR, "Door", false),
+    ] {
+        let mut object = dereth_client_model::Weenie::new(id);
+        object.pwd.name = name.into();
+        if creature {
+            object.pwd.obj_type = dereth_rules::weenie::item_type::CREATURE;
+        }
+        c.world_mut().tables.weenies.insert(id, object);
+    }
+    c
+}
+
+/// Selects `id` (nothing for `None`), then runs the chat-target sweep at `now` with only `near`
+/// in range of the player: the chat target after, and the name the Tell row shows for it.
+fn select_with_near(
+    c: &mut HeadlessClient,
+    id: Option<ObjectId>,
+    near: &[ObjectId],
+    now: f64,
+) -> (Option<ObjectId>, Option<String>) {
+    c.when(Player::ui(UiRequest::Select(id.unwrap_or(ObjectId(0)))));
+    let facts = dereth_client_contract::chat::mainchat::AutoTargetWorld {
+        in_range_of_player: near.iter().map(|n| n.0).collect(),
+        ..c.view().hud().auto_target_world(c.view().world())
+    };
+    let (interaction, world) = c.interaction_and_world_mut();
+    interaction.update_chat_target(world, now, &facts);
+    let view = c.view().hud().chat_focus_view(c.view().world());
+    (
+        c.view().world().chat.last_speakable_target,
+        view.target.map(|t| t.name),
+    )
+}
+
+/// Selecting a creature other than the player makes it the chat target at once, in place of the
+/// one before, without waiting for the timed pass; selecting anything else leaves the target as
+/// it is.
+pub fn selecting_another_creature_makes_it_the_chat_target() {
+    let mut c = a_client_among_a_merchant_a_professor_and_a_door();
+    let near = [MERCHANT, PROFESSOR, DOOR];
+    // The timed pass runs at most once a second, so every selection after the first is heard
+    // between passes.
+    let first = select_with_near(&mut c, Some(MERCHANT), &near, 0.0);
+    let second = select_with_near(&mut c, Some(PROFESSOR), &near, 0.1);
+    let player = c.view().world().player;
+    let kept: Vec<_> = [Some(DOOR), player, None]
+        .into_iter()
+        .zip([0.2, 0.3, 0.4])
+        .map(|(id, now)| select_with_near(&mut c, id, &near, now))
+        .collect();
+    let named = |id, name: &str| (Some(id), Some(name.to_owned()));
+    let taken_up = first == named(MERCHANT, "Merchant");
+    let replaced = second == named(PROFESSOR, "Professor of War Magic");
+    let unchanged = kept
+        .iter()
+        .all(|k| *k == named(PROFESSOR, "Professor of War Magic"));
+    c.assert_behaviour(
+        "chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near",
+        move |_| taken_up && replaced && unchanged,
+    );
+}
+
+/// Selecting a creature beyond the radar takes the chat target from one that is near, as any
+/// selection does, and the next timed pass lets go of it for being far: the talk-to menu falls
+/// back to speaking aloud, and a line typed is said, not told to anyone.
+pub fn selecting_a_far_creature_lets_go_of_the_chat_target_and_speech_is_aloud() {
+    let mut c = a_client_among_a_merchant_a_professor_and_a_door();
+    // Only the merchant is near; the professor is beyond the radar.
+    let near = [MERCHANT];
+    let adopted = select_with_near(&mut c, Some(MERCHANT), &near, 0.0).0 == Some(MERCHANT);
+    c.when(Player::ui(UiRequest::SetTalkFocus { focus: 2 }));
+    let telling = c.view().world().chat.talk_focus == TalkFocus::Selected;
+    let taken = select_with_near(&mut c, Some(PROFESSOR), &near, 0.1).0 == Some(PROFESSOR);
+    let let_go = select_with_near(&mut c, Some(PROFESSOR), &near, 1.0)
+        .0
+        .is_none();
+    let aloud = c.view().world().chat.talk_focus == TalkFocus::All;
+    let sent = type_line(&mut c, "still there?");
+    let said = matches!(
+        sent.as_slice(),
+        [Request::Talk(m)] if m.message == "still there?"
+    );
+    c.assert_behaviour(
+        "chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near",
+        move |_| adopted && telling && taken && let_go && aloud && said,
+    );
+}
+
 /// A line typed to "Tell to <name>" goes to the chat target the talk-to menu names, not to what
 /// happens to be selected; with no chat target it goes nowhere. The squelch row asks about the
 /// same target.
 pub fn a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection() {
     use dereth_ui_screens::chat::mainchat::MainChatPanel;
 
-    let npc = ObjectId(0x5000_1111);
+    // An NPC: a named creature that is not a player.
+    let npc = ObjectId(0x7000_1111);
     let door = ObjectId(0x7000_2222);
+    let nameless = ObjectId(0x7000_3333);
+    let missing = ObjectId(0x7000_4444);
 
     let mut c = a_client_with_a_named_player();
-    let mut object = dereth_client_model::Weenie::new(npc);
-    object.pwd.name = "Ulgrim".into();
-    object.pwd.obj_type = dereth_rules::weenie::item_type::CREATURE;
-    object.pwd.bitfield |= dereth_rules::weenie::bitfield::PLAYER;
-    c.world_mut().tables.weenies.insert(npc, object);
+    for (id, name) in [(npc, "Ulgrim"), (nameless, "")] {
+        let mut object = dereth_client_model::Weenie::new(id);
+        object.pwd.name = name.into();
+        object.pwd.obj_type = dereth_rules::weenie::item_type::CREATURE;
+        c.world_mut().tables.weenies.insert(id, object);
+    }
+    // A closed Tell row -- no chat target, a nameless one, or one whose object is gone -- is
+    // shown closed, and picking it does not switch to Tell.
+    let mut closed = true;
+    for target in [None, Some(nameless), Some(missing)] {
+        c.world_mut()
+            .chat
+            .set_speakable_target(target, target.is_some());
+        let facts = c.view().hud().chat_focus_view(c.view().world());
+        c.when(Player::ui(UiRequest::SetTalkFocus { focus: 2 }));
+        closed &= facts.target.is_none()
+            && !facts.selectable[ROW_SELECTED]
+            && c.view().world().chat.talk_focus != TalkFocus::Selected
+            && c.outbound().is_empty();
+    }
+    c.world_mut().chat.set_speakable_target(None, false);
     c.world_mut().selected = Some(npc);
     let facts = dereth_client_contract::chat::mainchat::AutoTargetWorld {
         selected_id: npc.0,
@@ -2639,7 +2737,9 @@ pub fn a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection() {
     menu.project_communication(&mut ui, &c.view().hud().chat_focus_view(c.view().world()));
     let told = menu.last_speakable_target == npc.0 && ui.requests.take().is_empty();
     c.when(Player::ui(UiRequest::SetTalkFocus { focus: 2 }));
-    // An active Tell retains its recipient after a different object is selected.
+    let switched =
+        c.view().world().chat.talk_focus == dereth_client_model::chat::TalkFocus::Selected;
+    // An active Tell keeps its recipient when something it cannot talk to is selected.
     c.world_mut().selected = Some(door);
     let sent = type_line(&mut c, "well met");
     let to_the_target = matches!(
@@ -2673,7 +2773,16 @@ pub fn a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection() {
 
     c.assert_behaviour(
         "chat.talk-to-menu.a-tell-goes-to-the-chat-target-and-not-to-the-selection",
-        move |_| told && recorded && to_the_target && squelched_seen && cleared && nowhere,
+        move |_| {
+            closed
+                && told
+                && recorded
+                && switched
+                && to_the_target
+                && squelched_seen
+                && cleared
+                && nowhere
+        },
     );
 }
 

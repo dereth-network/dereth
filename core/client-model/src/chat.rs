@@ -980,6 +980,23 @@ impl crate::world::World {
         .then_some(id)
     }
 
+    /// The chat target the talk-to menu's Tell row names: the speakable target the sweep took up
+    /// from the selection -- any named creature, an NPC as much as a player -- while talk focus 2
+    /// is open and the object still has a name. The row is shown open exactly when this is
+    /// `Some`, and picking it switches to Tell exactly then.
+    #[must_use]
+    pub fn named_chat_target(&self) -> Option<ObjectId> {
+        let id = self
+            .chat
+            .last_speakable_target
+            .filter(|_| self.chat.is_talk_focus_enabled(TalkFocus::Selected))?;
+        let object = self.weenie(id)?;
+        (!object
+            .object_name(crate::weenie::NameType::Appropriate)
+            .is_empty())
+        .then_some(id)
+    }
+
     /// Recomputes chat talk focuses from the two notices that drive it in the client.
     ///
     /// Its two callers, and there are no others:

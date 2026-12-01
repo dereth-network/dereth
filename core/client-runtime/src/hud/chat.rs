@@ -411,26 +411,28 @@ impl Hud {
         &self,
         world: &dereth_client_model::World,
     ) -> dereth_client_contract::chat::mainchat::ChatFocusView {
-        let selected = world.selected_chat_player();
+        // The Tell row names the chat target the sweep took up -- any named creature near the
+        // player, an NPC as much as a player -- and is open only while there is one with a name.
+        let target = world.named_chat_target().and_then(|id| {
+            world.weenie(id).map(
+                |w| dereth_client_contract::chat::mainchat::SpeakableTarget {
+                    id: id.0,
+                    name: w.object_name(dereth_client_model::weenie::NameType::Appropriate),
+                    talkable: w.is_talkable(),
+                    squelched: world.chat.is_squelched(id, "", 1),
+                },
+            )
+        });
         let mut enabled = world.chat.enabled_focuses();
         let mut selectable = world.chat.selectable_focuses();
-        enabled[2] = selected.is_some();
-        selectable[2] = selected.is_some();
+        enabled[2] = target.is_some();
+        selectable[2] &= target.is_some();
         dereth_client_contract::chat::mainchat::ChatFocusView {
             focus: world.chat.talk_focus as u32,
             enabled,
             selectable,
             is_olthoi: self.is_olthoi(world),
-            target: selected.and_then(|id| {
-                world.weenie(id).map(
-                    |w| dereth_client_contract::chat::mainchat::SpeakableTarget {
-                        id: id.0,
-                        name: w.object_name(dereth_client_model::weenie::NameType::Appropriate),
-                        talkable: w.is_talkable(),
-                        squelched: world.chat.is_squelched(id, "", 1),
-                    },
-                )
-            }),
+            target,
         }
     }
 }

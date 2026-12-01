@@ -156,6 +156,12 @@ pub trait ChatGame {
     /// The name and colour the input line shows before what is typed: the command `text` starts
     /// with, else `focus` (the destination's).
     fn channel_label(&self, text: &str, focus: (&str, Argb)) -> (String, Argb);
+    /// Whether the line being typed is nothing but a command for whom it goes to, which a
+    /// destination chosen from the talk-focus menu takes the place of: the line is emptied, so
+    /// the destination chosen is the one it goes to. None unless the game has such commands.
+    fn replaced_by_destination(&self, _text: &str) -> bool {
+        false
+    }
     /// The filter groups a tab's menu offers for window `id`: caption and mask.
     fn filter_groups(&self, id: u32) -> Vec<(String, u64)>;
     /// Whether the game has told the windows' filters, so the tab's menu can change them.
@@ -1320,10 +1326,13 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             out.push(entry(&text, EntryAct::Next));
         }
         let send = ctx.input.take_key(vk::ENTER);
-        // Escape, or a press anywhere off the log window, lets the keyboard go back to the game;
-        // the line is kept for the next opening.
+        // Escape, or a press anywhere off the log window and its open menu, lets the keyboard go
+        // back to the game; the line is kept for the next opening. The menu can stand above a
+        // short window, and a row chosen there keeps the line open to type to it.
         let (mx, my) = ctx.input.mouse;
-        let pressed_away = (ctx.input.pressed[0] || ctx.input.pressed[1]) && !r.contains(mx, my);
+        let on_menu = self.menu_rect().is_some_and(|m| m.contains(mx, my));
+        let pressed_away =
+            (ctx.input.pressed[0] || ctx.input.pressed[1]) && !r.contains(mx, my) && !on_menu;
         let cancel = ctx.input.take_key(vk::ESCAPE) || pressed_away;
         crate::hud::entry_line(p, input);
         let (label, colour) = game.channel_label(&text, (&focus_label, focus_colour));
@@ -1575,6 +1584,13 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
                     if usable && ctx.input.clicked(&rr) {
                         out.push(ChatEvent::Focus(item.focus));
                         chosen = true;
+                        if let Some(typed) = self
+                            .typing
+                            .as_mut()
+                            .filter(|t| game.replaced_by_destination(t))
+                        {
+                            typed.clear();
+                        }
                     }
                 }
                 area

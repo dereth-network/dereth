@@ -13,6 +13,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- The chat menu's Tell row now offers a selected NPC nearby, not only players, so NPCs that answer a tell, such as the Professors of Magic, can be told.
+- Selecting a different creature now makes it the one you tell straight away, instead of keeping the last NPC you dealt with until you walked away from them. Selecting one beyond the radar lets go of whoever you were telling, so what you type next is said aloud, as the original client does.
+- In Horizon, choosing a destination from the chat menu no longer closes the line you are typing, and a bare `/tell` left on the line gives way to the destination you chose.
 
 ## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.

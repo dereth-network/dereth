@@ -1597,6 +1597,17 @@ impl World {
                 previous: old,
                 current: id,
             });
+            // The main chat panel hears the change too: a newly selected creature that is not the
+            // player becomes the chat target at once, in place of the one before, near or not.
+            // The chat-target sweep still lets go of a target that is not near.
+            if let Some(n) = id.filter(|n| Some(*n) != self.player) {
+                if let Some(w) = self.weenie(n).filter(|w| w.is_talkable()) {
+                    let named = !w
+                        .object_name(crate::weenie::NameType::Appropriate)
+                        .is_empty();
+                    self.chat.set_speakable_target(Some(n), named);
+                }
+            }
         }
         // This broadcast sits outside the `old != id` skip and runs on every call that passes the
         // `force` guard. It is the whole observable effect of forcing an unchanged selection. The

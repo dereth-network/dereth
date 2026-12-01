@@ -153,8 +153,9 @@ fn line_with_focus(focus: u32, text: &str) -> Vec<dereth_client_model::Request> 
     let mut objects = dereth_client_runtime::objects::ObjectStream::new();
     let mut requests = vec![UiRequest::SetTalkFocus { focus }];
     if focus == 2 {
-        // The tell row is taken only with a named player picked out, so one is; the chat window
-        // then gives up its target before the line is typed -- whoever it was has gone.
+        // The tell row is taken only with a named chat target, so the sweep is taken to have
+        // adopted one; the chat window then gives up its target before the line is typed --
+        // whoever it was has gone.
         let world = &mut objects.world;
         let me = ObjectId(0x5000_0001);
         let them = ObjectId(0x5000_0002);
@@ -165,6 +166,7 @@ fn line_with_focus(focus: u32, text: &str) -> Vec<dereth_client_model::Request> 
         world.tables.weenies.insert(them, peer);
         world.player = Some(me);
         world.selected = Some(them);
+        world.chat.set_speakable_target(Some(them), true);
         requests.push(UiRequest::SetLastSpeakableTarget {
             object: ObjectId(0),
         });
