@@ -491,6 +491,30 @@ pub fn publish(
 /// The creation table's record.
 const CREATION_TABLE: u32 = 0x0E00_0002;
 
+/// Write the overlay folder `dir` a world builder's playtest of `session`'s world reads, its server
+/// and its client alike: the world as compiled, with the creation table of the world's own starting
+/// areas `starts` staged as a publish stages it ([`stage_creation_table`]), so the client holds the
+/// table the world serves and its server, which patches no playtest client, lays none of its own.
+///
+/// # Errors
+/// The writer's errors.
+pub fn write_playtest_overlay(
+    session: &crate::edit::Session,
+    starts: &[crate::repo_world::WorldStart],
+    dir: &Path,
+) -> Result<(), Error> {
+    let compiled = session.compiled();
+    let mut records = compiled.records.clone();
+    stage_creation_table(&mut records, session.base(), starts);
+    crate::compile::write_records(
+        &records,
+        &compiled.tombstones,
+        session.base(),
+        &session.world().key,
+        dir,
+    )
+}
+
 /// Stage over `records` (what the world serves over `base`) the creation table a world with its own
 /// starting areas serves: the one it holds, with a starter area for each of `starts` in place of its
 /// own ([`dereth_assets::tables::CharGen::with_world_starts`], the one writer of it, which the server

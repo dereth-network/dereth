@@ -733,15 +733,10 @@ fn served_spots(out: &Path) -> Vec<(String, usize)> {
         .collect()
 }
 
-/// **A world with its own starting areas serves a creation table listing them**: published over its
-/// land, a world with `Start: <area>` points serves the land's creation table with one starter area
-/// each, in order of their names; a world with one names it (where the land's table named the town
-/// its start point lay by); an area's several points (`Start: Arwic #2`) are one area with several
-/// spots; and a world with none serves the land's table as the land has it.
-#[test]
-fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
-    let f = Fixture::new("publish-starts");
-    let world = repo(&f, PICTURE);
+/// A world repository over a land whose creation table is [`land_table`]'s: its world file, and
+/// the land's overlay.
+fn world_over_a_land_with_a_table(f: &Fixture) -> (PathBuf, PathBuf) {
+    let world = repo(f, PICTURE);
     let text = std::fs::read_to_string(&world)
         .unwrap()
         .replace("format_version = 1", "format_version = 2")
@@ -751,7 +746,7 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
         );
     std::fs::write(&world, text).unwrap();
     let on = f.path().join("land/overlay");
-    land(&f, &on, 1, true);
+    land(f, &on, 1, true);
     {
         let base =
             lyceum_foundry::dats::DatSet::for_world(&f.dats(), dereth_primitives::EraId::Eor)
@@ -776,6 +771,30 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
         .unwrap();
         w.flush(0).unwrap();
     }
+    (world, on)
+}
+
+/// The world's `Start: <area>` points, each a point of interest naming a weenie class whose
+/// destination is the spot.
+fn write_starts(f: &Fixture, rows: &[(&str, u32)]) {
+    let mut text = String::new();
+    for (name, class) in rows {
+        text.push_str(&format!(
+            "[[poi]]\nname = \"{name}\"\nweenie_class_id = {class}\n\n[[weenie]]\nclass = {class}\nclass_name = \"start\"\ntype = \"Portal\"\n\n[weenie.position]\nDestination = {{ cell = 0x6498002C, at = [122.5, 76.5, 127.5], rotation = [1.0, 0.0, 0.0, 0.0] }}\n\n"
+        ));
+    }
+    f.write("repo/base/emergence/poi/starts.toml", &text);
+}
+
+/// **A world with its own starting areas serves a creation table listing them**: published over its
+/// land, a world with `Start: <area>` points serves the land's creation table with one starter area
+/// each, in order of their names; a world with one names it (where the land's table named the town
+/// its start point lay by); an area's several points (`Start: Arwic #2`) are one area with several
+/// spots; and a world with none serves the land's table as the land has it.
+#[test]
+fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
+    let f = Fixture::new("publish-starts");
+    let (world, on) = world_over_a_land_with_a_table(&f);
     let tool = Tool::default();
     let operator = Publish {
         layer: None,
@@ -783,15 +802,7 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
         number: false,
         importer: &tool,
     };
-    let starts = |rows: &[(&str, u32)]| {
-        let mut text = String::new();
-        for (name, class) in rows {
-            text.push_str(&format!(
-                "[[poi]]\nname = \"{name}\"\nweenie_class_id = {class}\n\n[[weenie]]\nclass = {class}\nclass_name = \"start\"\ntype = \"Portal\"\n\n[weenie.position]\nDestination = {{ cell = 0x6498002C, at = [122.5, 76.5, 127.5], rotation = [1.0, 0.0, 0.0, 0.0] }}\n\n"
-            ));
-        }
-        f.write("repo/base/emergence/poi/starts.toml", &text);
-    };
+    let starts = |rows: &[(&str, u32)]| write_starts(&f, rows);
 
     starts(&[("Start: Kehan", 2_300_002), ("Start: Arwic", 2_300_001)]);
     let out = f.path().join("two");
@@ -812,6 +823,83 @@ fn a_world_with_its_own_starting_areas_serves_a_creation_table_listing_them() {
     let out = f.path().join("none");
     publish(&world, &f.dats(), &out, &operator).unwrap();
     assert_eq!(served_areas(&out), ["Cragstone"], "the land's table");
+}
+
+/// **A world builder's playtest reads the creation table the world serves**: the overlay folder a
+/// playtest's server and client read, written for a world with its own starting areas over a land
+/// whose table lists another, holds the creation table a publish of the world serves, to the byte,
+/// so its server lays no table of its own over the folder and its client, which the server patches
+/// with nothing, holds every iteration the server has. A world with none carries the land's table
+/// as the land has it.
+#[test]
+fn a_playtests_overlay_carries_the_creation_table_a_publish_serves() {
+    use dereth_assets::Decode as _;
+    let f = Fixture::new("playtest-starts");
+    let (world, on) = world_over_a_land_with_a_table(&f);
+    let tool = Tool::default();
+    let operator = Publish {
+        layer: None,
+        land: Some(&on),
+        number: false,
+        importer: &tool,
+    };
+    let table_in = |overlay: &Path| {
+        let file = dereth_dat::DatFile::open(
+            &overlay.join(dereth_dat::overlay::container_name(ModernDat::Portal)),
+        )
+        .ok()?;
+        file.read(dereth_primitives::DataId(CREATION_TABLE))
+            .ok()
+            .map(|b| b.to_vec())
+    };
+    let playtest = |tag: &str| {
+        let repo = lyceum_foundry::repo::Repo::open(&world).unwrap();
+        let w = lyceum_foundry::repo_world::world_of(
+            &repo,
+            repo.shown_layers() - 1,
+            Some(&on),
+            &f.path().join(format!("{tag}-build")),
+        )
+        .unwrap();
+        let session = lyceum_foundry::edit::Session::open_world(w, &f.dats(), None, None).unwrap();
+        let dir = f.path().join(format!("{tag}-play/overlay-0"));
+        lyceum_foundry::publish::write_playtest_overlay(
+            &session,
+            &lyceum_foundry::repo_world::world_starts(&repo),
+            &dir,
+        )
+        .unwrap();
+        dir
+    };
+
+    write_starts(
+        &f,
+        &[("Start: Kehan", 2_300_002), ("Start: Arwic", 2_300_001)],
+    );
+    let out = f.path().join("two");
+    publish(&world, &f.dats(), &out, &operator).unwrap();
+    let served = table_in(&out.join("overlay")).expect("the world's table");
+    let played = playtest("two");
+    let held = table_in(&played).expect("the playtest's table");
+    assert_eq!(held, served, "the table the world serves");
+    let id = dereth_primitives::DataId(CREATION_TABLE);
+    let areas: Vec<String> = dereth_assets::tables::CharGen::decode_payload(id, &held)
+        .unwrap()
+        .starter_areas
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(areas, ["Arwic", "Kehan"]);
+
+    write_starts(&f, &[("Arwic Vault", 2_300_003)]);
+    let held = table_in(&playtest("none")).expect("the land's table");
+    let areas: Vec<String> = dereth_assets::tables::CharGen::decode_payload(id, &held)
+        .unwrap()
+        .starter_areas
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(areas, ["Cragstone"], "the land's table");
 }
 
 /// The map pages' picture.

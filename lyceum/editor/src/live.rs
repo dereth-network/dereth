@@ -21,6 +21,7 @@ use std::time::Duration;
 use dereth_dat::ModernDat;
 use lyceum_foundry::compile::Records;
 use lyceum_foundry::edit::{ServerSpawn, Session};
+use lyceum_foundry::repo_world::WorldStart;
 use lyceum_foundry::sql_ids;
 
 /// What the editor's server is made of.
@@ -114,12 +115,18 @@ pub struct Live {
     /// The overlay folder it reads now, and how many it has had.
     pub overlay: PathBuf,
     turns: u32,
+    /// The folder it serves in place of `overlay` since it started, the world's own layer laid
+    /// over it there ([`served_folder`]), until it reads a revision of the overlay.
+    served: Option<PathBuf>,
     /// The SQL files pushed to its content folder, by path there: as pushed, and the import
     /// that takes them.
     pushed: Pushed,
     /// The records and deletions of the overlay it reads now.
     records: Records,
     tombstones: BTreeMap<ModernDat, BTreeSet<(u32, u32)>>,
+    /// The world's own starting areas, whose creation table each overlay folder written for it
+    /// carries ([`write_play_overlay`]).
+    starts: Vec<WorldStart>,
     /// Whether the folder stays when the server ends; whether a client has made the player's
     /// character there yet.
     keep: bool,
@@ -803,16 +810,13 @@ pub fn undo(pushed: &Pushed, writes: &Pushed, own: &Own<'_>) -> Pushed {
         .collect()
 }
 
-/// Even an unmodified world carries an empty container naming the playtest world.
-fn write_play_overlay(session: &Session, dir: &Path) -> Result<(), String> {
+/// Even an unmodified world carries an empty container naming the playtest world. A world with
+/// starting areas of its own (`starts`) carries the creation table that lists them, as a published
+/// world's overlay does, so its server lays no table of its own over the folder.
+fn write_play_overlay(session: &Session, dir: &Path, starts: &[WorldStart]) -> Result<(), String> {
     use dereth_dat::overlay::{container_name, OverlayDir, OverlayWriter};
-    lyceum_foundry::compile::write_overlay(
-        session.compiled(),
-        session.base(),
-        &session.world().key,
-        dir,
-    )
-    .map_err(|e| e.to_string())?;
+    lyceum_foundry::publish::write_playtest_overlay(session, starts, dir)
+        .map_err(|e| e.to_string())?;
     // The world's own files, as the export writes them: the packs' spawns among the things a
     // world that places its own things places.
     lyceum_foundry::compile::write_world_files(session.world(), &session.compiled().sql, dir)
@@ -876,14 +880,22 @@ impl Live {
         let (lock, run) = prepare_folder(&dir)?;
         let overlay = run.join("overlay-0");
         let compiled = session.compiled();
-        write_play_overlay(session, &overlay)?;
+        // A world repository's own starting areas, as the world database its server is built
+        // from has them.
+        let starts = setup
+            .repo
+            .as_ref()
+            .and_then(|(world, _, _)| lyceum_foundry::repo::Repo::open(world).ok())
+            .map(|r| lyceum_foundry::repo_world::world_starts(&r))
+            .unwrap_or_default();
+        write_play_overlay(session, &overlay, &starts)?;
         let (records, tombstones) = (compiled.records.clone(), compiled.tombstones.clone());
         let setup = setup.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             // A start nobody waits for any more ends its server as it is dropped.
             let _ = tx.send(Self::start(
-                &setup, overlay, records, tombstones, lock, &built,
+                &setup, overlay, records, tombstones, starts, lock, &built,
             ));
         });
         Ok(Starting { rx })
@@ -896,6 +908,7 @@ impl Live {
         overlay: PathBuf,
         records: Records,
         tombstones: BTreeMap<ModernDat, BTreeSet<(u32, u32)>>,
+        starts: Vec<WorldStart>,
         lock: std::fs::File,
         built: &BTreeMap<PathBuf, String>,
     ) -> Result<Self, String> {
@@ -1027,10 +1040,12 @@ impl Live {
             port,
             overlay: overlay.clone(),
             turns: 0,
+            served: None,
             // What the world was built with is in it already: only a change of it is pushed.
             pushed: placed(built),
             records,
             tombstones,
+            starts,
             keep: setup.keep,
             made_character: false,
             pending: None,
@@ -1046,6 +1061,8 @@ impl Live {
                 live.log_from(0).last().cloned().unwrap_or_default()
             )
         })?;
+        // Laid as it starts, so said before it is ready.
+        live.served = served_folder(&live.log_from(0));
         let mark = live.log_len();
         live.command(&format!(
             "modifystring content_folder {}",
@@ -1308,7 +1325,7 @@ impl Live {
             .parent()
             .unwrap()
             .join(format!("overlay-{}", self.turns));
-        write_play_overlay(session, &overlay)?;
+        write_play_overlay(session, &overlay, &self.starts)?;
         let revision = Revision {
             number: u64::from(self.turns),
             overlay,
@@ -1361,8 +1378,13 @@ impl Live {
         let line = self
             .wait_for(&prefix, mark)
             .ok_or("The server did not acknowledge the live revision.")?;
-        revision_answer(&line, revision.number)
-            .unwrap_or_else(|| Err("Unexpected revision acknowledgement.".into()))
+        let answer = revision_answer(&line, revision.number)
+            .unwrap_or_else(|| Err("Unexpected revision acknowledgement.".into()));
+        if answer.is_ok() {
+            // It reads the revision as it is, with nothing of its own laid over it.
+            self.served = None;
+        }
+        answer
     }
 
     fn publish_pending(&mut self) -> Result<(), String> {
@@ -1433,43 +1455,27 @@ impl Live {
         })
     }
 
+    /// The overlay folder the server reads its world's data from now, which the client that
+    /// plays it reads too: the one it serves, the world's own layer laid over its overlay, from
+    /// its start until it reads a revision.
+    #[must_use]
+    pub fn client_overlay(&self) -> &Path {
+        self.served.as_deref().unwrap_or(&self.overlay)
+    }
+
     /// The Dereth client's command line that plays this world: the playtest account, its
     /// character `Builder` made the first time and taken in after, and left in the world (the
-    /// client logs off a day later); the data files `dats` with the server's overlay laid over
-    /// them. Where it is put once there, and its buffs, are the console's
-    /// ([`arrival_commands`]).
+    /// client logs off a day later); the data files `dats` with the overlay the server reads
+    /// laid over them ([`Self::client_overlay`]). Where it is put once there, and its buffs, are
+    /// the console's ([`arrival_commands`]).
     #[must_use]
     pub fn play_args(&self, dats: &Path) -> Vec<String> {
-        let mut v: Vec<String> = [
-            "-h",
-            &format!("127.0.0.1:{}", self.port),
-            "-a",
-            ACCOUNT,
-            "-v",
-            ACCOUNT,
-            "--enter-world",
-            "--linger",
-            "86400",
-            if self.made_character { "-u" } else { "-r" },
-            "Builder",
-            "--dat-dir",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-        v.push(dats.display().to_string());
-        if self.era.container_era() == dereth_dat::ContainerEra::Classic {
-            // The world's own files, beside the player's later ones.
-            v.push("--classic-dat-dir".into());
-            v.push(self.world_dats.display().to_string());
-        }
-        if self.era != dereth_primitives::EraId::Eor {
-            v.push("--era".into());
-            v.push(self.era.name().into());
-        }
-        v.push("--overlay-dat-dir".into());
-        v.push(self.overlay.display().to_string());
-        v
+        client_args(
+            (self.port, self.made_character),
+            (self.era, &self.world_dats),
+            dats,
+            self.client_overlay(),
+        )
     }
 
     /// End the server: `exit` at its console, then waited for (killed when it does not end).
@@ -1493,6 +1499,64 @@ impl Drop for Live {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
+}
+
+/// The line the server says, as it starts, when it serves its world from a folder of its own: the
+/// world's own layer (its creation table, the AC1 dungeons its land took off) laid over the overlay
+/// it was given.
+const SERVED_FROM: &str = "The world's own layer over its data overlay is served from ";
+
+/// The folder the server's log `lines` say it serves its world's data from in place of the overlay
+/// it was given: the world's own layer laid over that overlay, at the overlay's next iteration.
+/// `None` when it serves the overlay as it is.
+#[must_use]
+pub fn served_folder(lines: &[String]) -> Option<PathBuf> {
+    lines.iter().rev().find_map(|l| {
+        let (_, dir) = l.split_once(SERVED_FROM)?;
+        let dir = dir.trim();
+        (!dir.is_empty()).then(|| PathBuf::from(dir))
+    })
+}
+
+/// The client's command line for the server on the loopback at `port`, its character made already
+/// or not (`made`), the world's era and files, the player's data files `dats` and the overlay
+/// folder laid over them, `overlay`.
+fn client_args(
+    (port, made): (u16, bool),
+    (era, world_dats): (dereth_primitives::EraId, &Path),
+    dats: &Path,
+    overlay: &Path,
+) -> Vec<String> {
+    let mut v: Vec<String> = [
+        "-h",
+        &format!("127.0.0.1:{port}"),
+        "-a",
+        ACCOUNT,
+        "-v",
+        ACCOUNT,
+        "--enter-world",
+        "--linger",
+        "86400",
+        if made { "-u" } else { "-r" },
+        "Builder",
+        "--dat-dir",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    v.push(dats.display().to_string());
+    if era.container_era() == dereth_dat::ContainerEra::Classic {
+        // The world's own files, beside the player's later ones.
+        v.push("--classic-dat-dir".into());
+        v.push(world_dats.display().to_string());
+    }
+    if era != dereth_primitives::EraId::Eor {
+        v.push("--era".into());
+        v.push(era.name().into());
+    }
+    v.push("--overlay-dat-dir".into());
+    v.push(overlay.display().to_string());
+    v
 }
 
 #[cfg(test)]
@@ -1709,6 +1773,57 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
             Some("D:/live/sql/empyrean.sql")
         );
         assert!(t.contains("dat_files_directory = \"C:/feb2005\""), "{t}");
+    }
+
+    /// A server that lays its world's own layer over the overlay it was given as it starts (a
+    /// creation table of the world's own starting areas, at the overlay's next iteration) serves
+    /// the folder it laid it in, and the playtest client reads that folder: it holds every
+    /// iteration the server has, so the server, which patches no playtest client, has none to send
+    /// it. A server that lays nothing serves the overlay it was given, which the client reads.
+    #[test]
+    fn the_playtest_client_reads_the_folder_the_server_serves_its_world_from() {
+        let lines =
+            |said: &[&str]| -> Vec<String> { said.iter().map(|l| (*l).to_owned()).collect() };
+        let given = Path::new("D:/live/run-7-0/overlay-0");
+        let args = |overlay: &Path| {
+            client_args(
+                (9123, true),
+                (dereth_primitives::EraId::Eor, Path::new("C:/dats")),
+                Path::new("C:/dats"),
+                overlay,
+            )
+        };
+        let overlay_of = |args: &[String]| {
+            let at = args
+                .iter()
+                .position(|a| a == "--overlay-dat-dir")
+                .expect("an overlay");
+            args[at + 1].clone()
+        };
+        let laid = lines(&[
+            "2026-11-30 18:40:01.002 INFO [Program] The world database is loaded",
+            "2026-11-30 18:40:01.120 INFO [Program] The world's own layer over its data overlay is served from D:/live/served-overlay",
+            "2026-11-30 18:40:01.121 INFO [Program] The AC1 dungeons the world places things in are served again: 019E",
+            "2026-11-30 18:40:03.500 INFO [Program] command prompt ready",
+        ]);
+        let served = served_folder(&laid).expect("the folder it serves");
+        assert_eq!(served, Path::new("D:/live/served-overlay"));
+        assert_eq!(overlay_of(&args(&served)), "D:/live/served-overlay");
+        let nothing = lines(&[
+            "2026-11-30 18:40:01.002 INFO [Program] The world database is loaded",
+            "2026-11-30 18:40:03.500 INFO [Program] command prompt ready",
+        ]);
+        assert_eq!(served_folder(&nothing), None);
+        let read = served_folder(&nothing).unwrap_or_else(|| given.to_path_buf());
+        assert_eq!(overlay_of(&args(&read)), "D:/live/run-7-0/overlay-0");
+        // A folder with a space in its name is said as it is.
+        let spaced = lines(&[
+            "INFO The world's own layer over its data overlay is served from C:\\My Worlds\\.playtest\\served-overlay ",
+        ]);
+        assert_eq!(
+            served_folder(&spaced),
+            Some(PathBuf::from("C:\\My Worlds\\.playtest\\served-overlay"))
+        );
     }
 
     #[test]
