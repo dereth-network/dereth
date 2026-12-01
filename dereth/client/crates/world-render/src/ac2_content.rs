@@ -23,6 +23,11 @@ pub const DUNGEON_VIEWER_LIGHT_INTENSITY: f32 = 1.0;
 /// `1 + DUNGEON_LIGHT_FALLOFF (d / reach)^2`.
 pub const DUNGEON_LIGHT_FALLOFF: f32 = 10.0;
 
+/// The light type a world's own dungeon's light reaches the shader as: a point light that falls
+/// off as `1 / (1 + DUNGEON_LIGHT_FALLOFF (d / reach)^2)`, its reach two thirds of its range, in
+/// place of the game's `1 / d`. Not one of the game's types.
+pub const D3DLIGHT_DUNGEON_POINT: u32 = 4;
+
 /// A world's own dungeon's light as the hardware lights what stands in the dungeon:
 /// [`config_hardware_light`]'s record, but a point light's diffuse is its color times its own
 /// strength, read back from its intensity ([`dereth_assets::ac2_content::dungeon_light::LIGHT_STRENGTH`]),
@@ -36,6 +41,7 @@ pub fn dungeon_hardware_light(info: &LightInfo) -> D3dLight {
             info.intensity / (dereth_assets::ac2_content::dungeon_light::LIGHT_STRENGTH * reach2);
         l.diffuse = info.color.map(|c| c * strength);
         l.attenuation = [1.0, 0.0, DUNGEON_LIGHT_FALLOFF / reach2];
+        l.light_type = D3DLIGHT_DUNGEON_POINT;
     }
     l
 }

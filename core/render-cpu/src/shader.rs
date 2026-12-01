@@ -50,6 +50,11 @@ const LIGHTING: &str = "    if (g_draw.lighting_params.x > 0.5) {
                     L = d / max(dist, 1e-6);
                     // Attenuation0 + Attenuation1 * d + Attenuation2 * d^2 with (0, 1, 0).
                     atten = 1.0 / (0.0 + 1.0 * dist + 0.0 * dist * dist);
+                    if (ld.w == 4.0) {
+                        // A converted world's dungeon light: 1 / (1 + 10 d^2 / R^2), its reach
+                        // R two thirds of the range.
+                        atten = 1.0 / (1.0 + 22.5 * dist * dist / (lp.w * lp.w));
+                    }
                 }
                 sum = sum + ld.rgb * max(dot(N, L), 0.0) * atten;
             }

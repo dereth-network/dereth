@@ -10,6 +10,7 @@
 #![cfg(gpu)]
 
 mod dungeon_light;
+mod falloff;
 mod sky_tints;
 mod surface_detail;
 
