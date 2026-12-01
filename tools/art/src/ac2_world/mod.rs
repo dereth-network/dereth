@@ -1971,6 +1971,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let mut dungeon_cells_tsv = String::from("ac2_cell\tac1_cell\n");
     // Each AC2 dungeon written and the AC1 block it went under, for their names.
     let mut placed_dungeons: Vec<(u16, u16)> = Vec::new();
+    // Each dungeon's own ambient and fog, by the cells it was given.
+    let mut dungeon_light = dereth_assets::dungeon_light::DungeonLight::default();
     // Each block written and how many cells it has, for the placements' cells.
     let mut written_cells: std::collections::BTreeMap<(usize, usize), u32> =
         std::collections::BTreeMap::new();
@@ -2152,6 +2154,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
                             first + u32::from(k)
                         );
                     }
+                    if let Some(look) = dungeon_look(&ac2_world, m, (bx, by), first) {
+                        dungeon_light.dungeons.push(look);
+                    }
                     for (rid, bytes) in rooms::add_cells(&mut info, &m.cells) {
                         versions.push(1);
                         records.push((rid, bytes));
@@ -2219,6 +2224,22 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &mut ids,
         &mut art_records,
     )?;
+    // Each dungeon's own ambient and fog, beside the region.
+    eprintln!(
+        "AC2's dungeons' own light: {} dungeons, {} with a fog of their own",
+        dungeon_light.dungeons.len(),
+        dungeon_light
+            .dungeons
+            .iter()
+            .filter(|d| d.fog.is_some())
+            .count()
+    );
+    if !dungeon_light.dungeons.is_empty() {
+        art_records.add(
+            dereth_assets::dungeon_light::DUNGEON_LIGHT,
+            dungeon_light.encode(),
+        );
+    }
     // AC2's sky as AC1's, its models among the new records, and its tints beside the region.
     let sky = if args.sky {
         eprintln!("converting AC2's sky");
@@ -2868,6 +2889,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             _ if *id == dereth_assets::sky_tints::SKY_TINTS => {
                 dereth_assets::sky_tints::SkyTints::decode(bytes).map(|_| ())
             }
+            _ if *id == dereth_assets::dungeon_light::DUNGEON_LIGHT => {
+                dereth_assets::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
+            }
             _ => Ok(()),
         };
         decoded.map_err(|e| format!("{id:?} does not decode: {e:?}"))?;
@@ -3478,6 +3502,31 @@ const ENVIRONMENTS: &str = "environments.tsv";
 /// `environments.tsv`: a line per AC2 cell mesh and what it was made for (a building's rooms, or
 /// the dungeons), with the environment made and the surfaces its cells name, in order. A mesh
 /// that makes no cell has no line.
+/// The light of the dungeon `m`, made in block `block` from its cell `first` on: AC2's ambient and
+/// fog for the dungeon's own block. `None` when AC2 names none, or the dungeon has no cells.
+fn dungeon_look(
+    ac2: &auberean_world::records::WorldRecords,
+    m: &vaults::Made,
+    block: (usize, usize),
+    first: u32,
+) -> Option<dereth_assets::dungeon_light::DungeonLook> {
+    use dereth_assets::dungeon_light::{DungeonFog, DungeonLook};
+    let count = u32::try_from(m.cells.len()).ok().filter(|&n| n > 0)?;
+    let lights = auberean_world::inside::BlockLights::of(ac2, m.ac2.0, m.ac2.1)?;
+    let id = (u32::try_from(block.0).ok()? << 24) | (u32::try_from(block.1).ok()? << 16);
+    let rgb = |c: &auberean_world::color::Color| [c.r, c.g, c.b];
+    Some(DungeonLook {
+        first: id | first,
+        last: id | (first + count - 1),
+        ambient: rgb(&lights.ambient),
+        fog: lights.fog.map(|(c, near, far)| DungeonFog {
+            color: rgb(&c),
+            near,
+            far,
+        }),
+    })
+}
+
 fn environments_table<'a>(
     rooms: &BTreeMap<u32, Option<rooms::Room>>,
     dungeons: impl Iterator<Item = (u32, &'a rooms::Room)>,
@@ -4016,7 +4065,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         4,
-        "744f34233f1dea51c902abec3004478b9f66b5cdb4fb1fb6ef295180fb66162a",
+        "f2be0c80b3f1ce22dbcb336ad14c3b25c5546ced222e9e27ed3a283ff4ab4dde",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

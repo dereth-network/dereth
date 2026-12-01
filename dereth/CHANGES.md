@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Places with large pictures appear sooner after a portal.
+- New Dereth: AC2 dungeons lit as AC2 lit them.
 - Clients in the background now draw the remaster more cheaply.
 - Remaster: new Water reflections option.
 - Tank: changing a setting no longer stops the plugin.

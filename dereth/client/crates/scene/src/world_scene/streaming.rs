@@ -326,6 +326,7 @@ impl SceneDraw {
             detail_from: DetailSource::World,
             sky: None,
             sky_region: sky_region.map(Box::new),
+            dungeon_light: super::lighting::world_dungeon_light(store),
             sky_store,
             sky_cache: None,
             // The default device states' fog quartet, until the first tick writes

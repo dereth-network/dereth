@@ -12,6 +12,7 @@ mod clipped_outdoor_pass;
 mod degrade_marker_parts;
 mod degraded_shell_interiors;
 mod detail_textures;
+mod dungeon_light;
 pub(crate) mod dungeon_webs;
 mod foliage_occlusion;
 mod game_viewport;

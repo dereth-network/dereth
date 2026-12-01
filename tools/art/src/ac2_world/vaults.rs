@@ -181,7 +181,7 @@ pub fn lights_in(
     out: &mut Records,
 ) -> Result<(Lit, usize, usize), String> {
     let mut lit: BTreeMap<u16, Vec<ObjectEntry>> = BTreeMap::new();
-    let mut setups: BTreeMap<(u32, u32), DataId> = BTreeMap::new();
+    let mut setups: BTreeMap<(u32, u32, u32), DataId> = BTreeMap::new();
     let (mut lights, mut lights_left) = (0, 0);
     if let Some(li) = wr.light_info(ac2.0, ac2.1) {
         for l in &li.lights {
@@ -196,13 +196,16 @@ pub fn lights_in(
                 lights_left += 1;
                 continue;
             }
-            let color = argb(&light);
-            let reach = light.most_range.max(light.range);
-            let setup = match setups.get(&(color, reach.to_bits())) {
+            let key = (
+                argb(&light),
+                light.most_range.max(light.range).to_bits(),
+                light.intensity.to_bits(),
+            );
+            let setup = match setups.get(&key) {
                 Some(&s) => s,
                 None => {
-                    let s = light_setup(color, reach, ids, out)?;
-                    setups.insert((color, reach.to_bits()), s);
+                    let s = ac2_light_setup(&light, ids, out)?;
+                    setups.insert(key, s);
                     s
                 }
             };
@@ -370,7 +373,7 @@ pub struct Made {
 
 /// A cell flag: static objects follow.
 pub(crate) const WITH_STATICS: u32 = 2;
-use dereth_ac2_convert::light::{argb, light_setup};
+use dereth_ac2_convert::light::{ac2_light_setup, argb};
 
 /// The dungeon `v` names, its cells `lows` (AC2's numbers) made, each with the objects AC2 places
 /// in it (its models at most `max_levels` levels of detail) and the lights standing in it.

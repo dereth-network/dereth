@@ -487,6 +487,15 @@ pub const VIEWER_LIGHT_HEIGHT: f32 = 2.0;
 /// the world ambient is set to `level` with colour `0xFFFFFFFF`, and the level the client holds
 /// is **0.2**.
 pub const INDOOR_AMBIENT_LEVEL: f32 = 0.2;
+/// How much of a world's own dungeon's ambient lights it (`CD-ac2-dungeon-light`): the ambient
+/// a world's dungeon light names, twice over, in place of [`INDOOR_AMBIENT_LEVEL`]'s white.
+pub const DUNGEON_AMBIENT_SCALE: f32 = 2.0;
+/// The viewer light's intensity in a world's own dungeon (`CD-ac2-dungeon-light`), in place of
+/// [`VIEWER_LIGHT_INTENSITY`].
+pub const DUNGEON_VIEWER_LIGHT_INTENSITY: f32 = 1.0;
+/// How sharply a world's own dungeon's light falls off on what stands in it
+/// (`CD-ac2-dungeon-light`): its strength over `1 + DUNGEON_LIGHT_FALLOFF (d / reach)^2`.
+pub const DUNGEON_LIGHT_FALLOFF: f32 = 10.0;
 /// The sunlight validity threshold, 0.0002.
 pub const SUNLIGHT_EPSILON: f32 = 0.0002;
 /// Byte-to-float factor, the `float` value `1/255`.
@@ -597,6 +606,23 @@ pub fn config_hardware_light(info: &LightInfo) -> D3dLight {
         }
     }
     l.attenuation = [0.0, 1.0, 0.0];
+    l
+}
+
+/// A world's own dungeon's light as the hardware lights what stands in the dungeon
+/// (`CD-ac2-dungeon-light`): [`config_hardware_light`]'s record, but a point light's diffuse is
+/// its color times its own strength, read back from its intensity
+/// ([`dereth_assets::dungeon_light::LIGHT_STRENGTH`]), and it falls off as
+/// `1 / (1 + DUNGEON_LIGHT_FALLOFF (d / reach)^2)` in place of `1 / d`.
+#[must_use]
+pub fn dungeon_hardware_light(info: &LightInfo) -> D3dLight {
+    let mut l = config_hardware_light(info);
+    let reach2 = info.falloff * info.falloff;
+    if info.light_type == LightType::Point && reach2 > 0.0 {
+        let strength = info.intensity / (dereth_assets::dungeon_light::LIGHT_STRENGTH * reach2);
+        l.diffuse = info.color.map(|c| c * strength);
+        l.attenuation = [1.0, 0.0, DUNGEON_LIGHT_FALLOFF / reach2];
+    }
     l
 }
 
@@ -732,6 +758,7 @@ impl LightPools {
         cell_id: CellId,
         frame: &Frame,
         player_origin: Vec3,
+        hardware: fn(&LightInfo) -> D3dLight,
     ) {
         let d2 = if info.light_type == LightType::Point {
             frame.origin.sub(player_origin).mag2()
@@ -741,7 +768,7 @@ impl LightPools {
         let mut combined = quantise_colour(*info);
         combined.offset = dereth_terrain::math::combine(frame, &info.offset);
         combined.viewerspace_location = combined.offset.origin;
-        let d3d = config_hardware_light(&combined);
+        let d3d = hardware(&combined);
         let (pool, cap, base) = if is_static {
             // LINT-OK: index arithmetic; the pool caps are at most 60.
             (
@@ -774,7 +801,35 @@ impl LightPools {
         frame: &Frame,
         player_origin: Vec3,
     ) {
-        self.add_from(true, info, cell_id, frame, player_origin);
+        self.add_from(
+            true,
+            info,
+            cell_id,
+            frame,
+            player_origin,
+            config_hardware_light,
+        );
+    }
+
+    /// Add one static `LIGHTOBJ` of a world's own dungeon (`CD-ac2-dungeon-light`): as
+    /// [`Self::add_static_from`], but what stands in the dungeon is lit by
+    /// [`dungeon_hardware_light`]. The rooms' own light, burned in from the same light, is the
+    /// game's.
+    pub fn add_dungeon_static_from(
+        &mut self,
+        info: &LightInfo,
+        cell_id: CellId,
+        frame: &Frame,
+        player_origin: Vec3,
+    ) {
+        self.add_from(
+            true,
+            info,
+            cell_id,
+            frame,
+            player_origin,
+            dungeon_hardware_light,
+        );
     }
 
     /// Add one dynamic `LIGHTOBJ` without the static bit.
@@ -785,7 +840,14 @@ impl LightPools {
         frame: &Frame,
         player_origin: Vec3,
     ) {
-        self.add_from(false, info, cell_id, frame, player_origin);
+        self.add_from(
+            false,
+            info,
+            cell_id,
+            frame,
+            player_origin,
+            config_hardware_light,
+        );
     }
 
     /// Clear the static-light pool.
@@ -847,6 +909,51 @@ mod tests {
             falloff,
             ..LightInfo::default()
         }
+    }
+
+    /// Behaviour: rendering.lighting.a-worlds-own-dungeon-lights-what-stands-in-it-by-its-own-falloff
+    /// A world's own dungeon's light of strength 0.8 reaching 6 m, written at the intensity its
+    /// strength makes: what stands in the dungeon takes the strength, falling off over
+    /// `1 + 10 (d / reach)^2` (a tenth and a bit at the reach), where the game's hardware light
+    /// is the full intensity over `d`. The pool's dungeon add keeps the light itself, which the
+    /// rooms burn in, as the game's.
+    #[test]
+    fn a_dungeons_own_light_falls_off_on_what_stands_in_it_as_the_dungeon_lights_it() {
+        let reach = 6.0;
+        let strength = 0.8;
+        let l = LightInfo {
+            intensity: strength * dereth_assets::dungeon_light::LIGHT_STRENGTH * reach * reach,
+            ..light_at(0.0, reach)
+        };
+        let game = config_hardware_light(&l);
+        let own = dungeon_hardware_light(&l);
+        for k in 0..3 {
+            assert!(
+                (own.diffuse[k] - l.color[k] * strength).abs() < 1e-5,
+                "{own:?}"
+            );
+            assert!((game.diffuse[k] - l.color[k] * l.intensity).abs() < 1e-5);
+        }
+        assert_eq!(game.attenuation, [0.0, 1.0, 0.0]);
+        let [a0, a1, a2] = own.attenuation;
+        let at = |d: f32| 1.0 / (a0 + a1 * d + a2 * d * d);
+        assert!((at(0.0) - 1.0).abs() < 1e-6);
+        assert!((at(reach) - 1.0 / 11.0).abs() < 1e-6);
+        assert_eq!((own.range, own.position), (game.range, game.position));
+
+        let mut pools = LightPools::new(1.0);
+        let frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), dereth_primitives::Quat::IDENTITY);
+        pools.add_dungeon_static_from(&l, CellId(0x01AE_0100), &frame, Vec3::ZERO);
+        pools.add_static_from(&l, CellId(0x01AE_0101), &frame, Vec3::ZERO);
+        let (a, b) = (pools.statics[0], pools.statics[1]);
+        assert_eq!(a.info, b.info, "the light itself is the game's either way");
+        let (one, other) = if a.cell_id == CellId(0x01AE_0100) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        assert_eq!(one.d3d.attenuation, own.attenuation);
+        assert_eq!(other.d3d.attenuation, game.attenuation);
     }
 
     /// Oracle: the recovered point-light formula, evaluated by hand.

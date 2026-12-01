@@ -452,6 +452,23 @@ pub static DIVERGENCES: &[Divergence] = &[
               the day.",
     },
     Divergence {
+        id: "CD-ac2-dungeon-light",
+        title: "A world can light its own dungeons",
+        change: "In a dungeon a world's overlay names in its dungeon light, the indoor ambient \
+                 is the dungeon's own color, twice over, in place of the game's dim white; the \
+                 dungeon's own fog, when it has one, is drawn while the player is inside, \
+                 whatever the hour outside; the light the viewer carries is dimmer (1.0 \
+                 for 2.25); and what stands in the dungeon is lit by each of its lights at the \
+                 light's own strength (its intensity over 0.14 times its reach squared), falling \
+                 off over one plus ten times the square of the distance over the reach, in place \
+                 of the full intensity over the distance. Every other dungeon, as every retail \
+                 world's are, is lit as before. The final client lit every dungeon alike.",
+        why: "Dungeons made to be seen in their own light, such as those built from \
+              Asheron's Call 2, keep their dark, their colors and their haze instead of the \
+              game's bright even light, and the creatures and things in them are no brighter \
+              than their walls.",
+    },
+    Divergence {
         id: "CD-background-frame-rate",
         title: "Frame rate limits for the active window and the background",
         change: "Every interface's Client Options page has a Max FPS, the most frames a \

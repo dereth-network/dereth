@@ -220,6 +220,41 @@ Then each day:
   time of day's other values are.
 - A day whose counts are not its day group's is not used: that day's sky is drawn untinted.
 
+### 5.5 A world's dungeon light (`0x13000002`, this client's own)
+
+No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
+lights the dungeons it names by it; every other dungeon, and every dungeon of a world without it,
+is lit as the game lights it, and a client that does not read it keeps it unread. It gives a
+dungeon its own ambient and fog, which no cell or region field holds. All values are
+little-endian.
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | id | `0x13000002`. |
+| 4 | version | 1. |
+| 4 | dungeons | The count of dungeons that follow. |
+
+Then each dungeon, 44 bytes:
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | first | The dungeon's first cell, a whole cell id. |
+| 4 | last | Its last cell, of the same block: every cell from `first` to `last` is the dungeon's. |
+| 12 | ambient | Red, green and blue, floats from 0 to 1. |
+| 4 | fog | 1 when the dungeon has a fog, 0 when it has none. |
+| 12 | fog color | Red, green and blue, floats from 0 to 1 (zeros without a fog). |
+| 4 | near | Where the fog starts, meters from the eye (0 without one). |
+| 4 | far | Where the fog is whole, meters from the eye (0 without one). |
+
+- In one of its cells, the indoor ambient is the dungeon's own, twice over, in place of the
+  game's white 0.2; the fog, when it has one, is drawn in place of the hour's; and the viewer's
+  own light is 1.0 in place of 2.25.
+- A dungeon's lights are written at an intensity of their own strength times 0.14 times the
+  square of their reach. The rooms are lit by that intensity as the game lights any room; what
+  stands in them (creatures, players, objects) is lit by the strength, the intensity over
+  0.14 times the reach squared, falling off as `1 / (1 + 10 (d / reach)^2)`, in place of the
+  game's full intensity over `d`.
+
 ## 6. Ambient sound and scene tables
 
 The sound block is a count and that many entries, each a [sound table](21-sound-tables.md) id, a

@@ -1,11 +1,68 @@
 //! Static and frame lighting, fog and environment colors.
 
 use super::*;
+use dereth_assets::dungeon_light::DungeonLook;
 
 /// Decode one `0x02……` setup's light entries in key order; a
 /// bare `0x01……` graphics-object id has none.
 /// The serialized light entry has no `type` field, so this path chooses point/type 0
 /// and converts the packed colour word into float components.
+/// The light of the world `store` holds's own dungeons, when its overlay carries it
+/// ([`dereth_assets::dungeon_light`]); `None` for a world without it, as every retail world is,
+/// or with a record that does not read.
+pub(super) fn world_dungeon_light(
+    store: &RetailDatStore,
+) -> Option<dereth_assets::dungeon_light::DungeonLight> {
+    use dereth_assets::dungeon_light::{DungeonLight, DUNGEON_LIGHT};
+    let bytes = store.read_portal(DUNGEON_LIGHT).ok()?;
+    match DungeonLight::decode(&bytes) {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::warn!("the world's dungeon light does not read, and its dungeons are lit as the game's: {e}");
+            None
+        }
+    }
+}
+
+/// The ambient a cell is lit by indoors, where the viewer's cell has not seen outside: the white
+/// [`INDOOR_AMBIENT_LEVEL`], or in a world's own dungeon ([`DungeonLook`]) the dungeon's own
+/// ambient, [`DUNGEON_AMBIENT_SCALE`] times over.
+pub(super) fn indoor_ambient(look: Option<&DungeonLook>) -> [f32; 3] {
+    look.map_or_else(
+        || world_ambient(INDOOR_AMBIENT_LEVEL, 0xFFFF_FFFF),
+        |l| l.ambient.map(|c| c * DUNGEON_AMBIENT_SCALE),
+    )
+}
+
+/// A world's own dungeon's fog, as the device's fog state: its color, and where it starts and
+/// is whole. `None` for a dungeon without one.
+pub(super) fn dungeon_fog(look: &DungeonLook) -> Option<dereth_render::camera::FogParams> {
+    let f = look.fog?;
+    let byte = |c: f32| {
+        // LINT-OK: clamped to 0..=255 before the cast.
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        {
+            dereth_primitives::num::to_i32((c * 255.0).round()).clamp(0, 255) as u32
+        }
+    };
+    Some(dereth_render::camera::FogParams {
+        color: 0xFF00_0000 | (byte(f.color[0]) << 16) | (byte(f.color[1]) << 8) | byte(f.color[2]),
+        near: f.near,
+        far: f.far,
+        enabled: true,
+    })
+}
+
+/// The viewer light, as [`viewer_light`] makes it, at [`DUNGEON_VIEWER_LIGHT_INTENSITY`] in a
+/// world's own dungeon.
+pub(super) fn viewer_light_in(look: Option<&DungeonLook>, has_player: bool) -> LightInfo {
+    let mut v = viewer_light(has_player);
+    if look.is_some() {
+        v.intensity = DUNGEON_VIEWER_LIGHT_INTENSITY;
+    }
+    v
+}
+
 pub(super) fn read_setup_lights(store: &RetailDatStore, id: DataId) -> Vec<LightInfo> {
     if dereth_dat::divine_type(id) != Some(DbType::Setup) {
         return Vec::new();
@@ -253,6 +310,15 @@ pub(super) fn color_rgb(color: u32) -> [u8; 3] {
     ]
 }
 impl SceneDraw {
+    /// The world's own dungeon light for the interior cell `cell`, when the world names one
+    /// for it (`CD-ac2-dungeon-light`).
+    pub(super) fn dungeon_look(&self, cell: u32) -> Option<&DungeonLook> {
+        if cell & 0xFFFF < 0x100 {
+            return None;
+        }
+        self.dungeon_light.as_ref()?.at(cell)
+    }
+
     /// Update landscape lighting for the current time of day.
     ///
     /// ```text
@@ -410,6 +476,14 @@ impl SceneDraw {
                 },
                 false,
             );
+        }
+        // A world's own dungeon is in its own fog, whatever the hour outside.
+        if let Some(fog) = ws
+            .viewer_cell()
+            .and_then(|c| self.dungeon_look(c.0))
+            .and_then(dungeon_fog)
+        {
+            return (fog, false);
         }
         let Some(group) = dereth_world_render::sky::drawn_day_group(
             self.sky_region.as_deref().unwrap_or(&self.land.region),
@@ -834,8 +908,14 @@ impl SceneDraw {
                         ),
                         l.frame.rotation,
                     );
-                    self.light_pools
-                        .add_static_from(&l.info, l.cell, &frame, rank_from);
+                    // A world's own dungeon lights what stands in it by its own falloff.
+                    if self.dungeon_look(l.cell.0).is_some() {
+                        self.light_pools
+                            .add_dungeon_static_from(&l.info, l.cell, &frame, rank_from);
+                    } else {
+                        self.light_pools
+                            .add_static_from(&l.info, l.cell, &frame, rank_from);
+                    }
                 }
             }
             // A body whose cell the land source does not hold yet sees no table: try again on
@@ -847,7 +927,7 @@ impl SceneDraw {
         let has_player = ws.character.is_some();
         if self.viewer_light {
             self.light_pools.add_dynamic_from(
-                &viewer_light(has_player),
+                &viewer_light_in(self.dungeon_look(cell), has_player),
                 CellId(cell),
                 &player,
                 player.origin,
@@ -986,7 +1066,7 @@ impl SceneDraw {
     pub fn world_ambient_color(&self, ws: &WorldState) -> [f32; 3] {
         let indoors_unseen = ws.viewer_cell().is_some_and(|c| !ws.cell_seen_outside(c));
         if indoors_unseen {
-            return world_ambient(INDOOR_AMBIENT_LEVEL, 0xFFFF_FFFF);
+            return indoor_ambient(ws.viewer_cell().and_then(|c| self.dungeon_look(c.0)));
         }
         let l = &self.land.lighting;
         let c = (u32::from(l.ambient_color[0]) << 16)
@@ -1232,5 +1312,79 @@ mod origin_tests {
             "a room not held"
         );
         assert_eq!(cell_light_origin(0, || Some(room)), None, "no cell");
+    }
+}
+
+#[cfg(test)]
+mod dungeon_light_tests {
+    use super::*;
+    use dereth_assets::dungeon_light::{DungeonFog, DungeonLight};
+
+    fn light() -> DungeonLight {
+        DungeonLight {
+            dungeons: vec![
+                DungeonLook {
+                    first: 0xFE40_0100,
+                    last: 0xFE40_0180,
+                    ambient: [0.08, 0.13, 0.21],
+                    fog: None,
+                },
+                DungeonLook {
+                    first: 0xFD0A_0100,
+                    last: 0xFD0A_01C0,
+                    ambient: [0.09, 0.18, 0.09],
+                    fog: Some(DungeonFog {
+                        color: [0.4, 0.4, 0.0],
+                        near: 10.0,
+                        far: 110.0,
+                    }),
+                },
+            ],
+        }
+    }
+
+    /// Behaviour: rendering.lighting.a-worlds-dungeon-light-lights-its-own-dungeons
+    #[test]
+    fn a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light() {
+        let l = light();
+        let vault = l.at(0xFE40_0120);
+        let ambient = indoor_ambient(vault);
+        for (got, want) in ambient.iter().zip([0.16, 0.26, 0.42]) {
+            assert!((got - want).abs() < 1e-6, "{ambient:?}");
+        }
+        assert!(
+            dungeon_fog(vault.unwrap()).is_none(),
+            "a dungeon without fog has none"
+        );
+        let pens = l.at(0xFD0A_0150).unwrap();
+        let fog = dungeon_fog(pens).unwrap();
+        assert!(fog.enabled);
+        assert_eq!(fog.color, 0xFF66_6600);
+        assert_eq!((fog.near, fog.far), (10.0, 110.0));
+        let viewer = viewer_light_in(Some(pens), true);
+        assert_eq!(viewer.intensity, DUNGEON_VIEWER_LIGHT_INTENSITY);
+        assert_eq!(
+            viewer.falloff,
+            viewer_light(true).falloff,
+            "only the intensity changes"
+        );
+    }
+
+    /// Behaviour: rendering.lighting.a-dungeon-the-world-names-no-light-for-is-lit-as-the-games
+    #[test]
+    fn a_dungeon_without_its_own_light_takes_the_games_white_ambient_and_viewer_light() {
+        let l = light();
+        // Another block's dungeon, and a cell past the named ones, are lit as the game's.
+        for look in [l.at(0x0123_0150), l.at(0xFE40_0181)] {
+            assert!(look.is_none());
+            assert_eq!(
+                indoor_ambient(look),
+                world_ambient(INDOOR_AMBIENT_LEVEL, 0xFFFF_FFFF)
+            );
+            assert_eq!(
+                viewer_light_in(look, true).intensity,
+                viewer_light(true).intensity
+            );
+        }
     }
 }

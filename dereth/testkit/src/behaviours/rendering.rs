@@ -502,6 +502,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-dungeon-the-world-names-no-light-for-is-lit-as-the-games",
+        says: "A dungeon a world's dungeon light does not name, as every retail world's are, is \
+               lit as the game lights it: the white indoor ambient and the viewer light at its \
+               own intensity.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-light",
+        evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT-NONE"),
+        station: "dereth-scene::lib::world_scene::imp::lighting::dungeon_light_tests::a_dungeon_without_its_own_light_takes_the_games_white_ambient_and_viewer_light",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-light-shines-only-from-the-rooms-the-players-room-sees",
         says: "A lit object in a room that the player's room cannot see lights nothing, however \
                near it stands: in a room of the drudges' hideout, the exit portal's purple light \
@@ -522,6 +533,29 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PART-NORMALS"),
         station: "dereth-client::gpu::rendering::stretched_part_lighting::an_unevenly_scaled_part_is_lit_along_its_inverse_transpose_normal_moving_or_baked",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.lighting.a-worlds-dungeon-light-lights-its-own-dungeons",
+        says: "In a dungeon a world's dungeon light names, the indoor ambient is the dungeon's \
+               own, twice over, in place of the game's white; the dungeon's fog, when it has \
+               one, is the fog drawn while the player is inside; and the viewer light is dimmer.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-light",
+        evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT"),
+        station: "dereth-scene::lib::world_scene::imp::lighting::dungeon_light_tests::a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.lighting.a-worlds-own-dungeon-lights-what-stands-in-it-by-its-own-falloff",
+        says: "In a dungeon a world's overlay names in its dungeon light, creatures, players and \
+               objects are lit by each of the dungeon's lights at its own strength, falling off \
+               over one plus ten times the square of the distance over its reach, so they are as \
+               bright as the walls around them; the walls keep the game's light.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-light",
+        evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT-OBJECTS"),
+        station: "dereth-world-render::lib::lighting::tests::a_dungeons_own_light_falls_off_on_what_stands_in_it_as_the_dungeon_lights_it",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "rendering.lighting.interior-station-matches-the-retail-pair-region-by-region",

@@ -196,7 +196,7 @@ use dereth_world_render::lighting::{
     ambient_render_state, calc_object_light, enabled_lights, minimize_envcell_lighting,
     minimize_object_lighting, set_color32, sunlight_light, use_sunlight_set, viewer_light,
     world_ambient, ActiveLights, D3dLight, LightInfo, LightPools, LightType, BYTE_TO_FLOAT,
-    INDOOR_AMBIENT_LEVEL,
+    DUNGEON_AMBIENT_SCALE, DUNGEON_VIEWER_LIGHT_INTENSITY, INDOOR_AMBIENT_LEVEL,
 };
 
 use dereth_animation::parts::MaterialOverride;
@@ -1664,6 +1664,8 @@ pub struct SceneDraw {
     /// The region whose sky draws, with its light and fog, when it is not the world's own
     /// (`[Render] Sky`); the scenery and everything else still read the world's.
     sky_region: Option<Box<dereth_assets::Region>>,
+    /// The world's own dungeons' light, when its overlay carries it ([`Self::dungeon_look`]).
+    pub(super) dungeon_light: Option<dereth_assets::dungeon_light::DungeonLight>,
     /// The files that sky's objects are read from when they are not the world's.
     sky_store: Option<RetailDatStore>,
     /// The surface cache that sky's textures are held in when its files are not the world's,

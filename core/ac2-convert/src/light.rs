@@ -12,6 +12,23 @@ use crate::source::Ac2;
 /// An AC1 light's intensity, as the rooms Lyceum builds are lit.
 pub const LIGHT_INTENSITY: f32 = 100.0;
 
+/// How bright an AC2 dungeon light is made, as AC1's intensity for each unit of AC2's own
+/// strength and square meter of its reach.
+///
+/// AC1 lights a surface by its light's intensity over the square of its distance, near enough,
+/// and gives no light past its reach; AC2 lights it by its light's strength over
+/// `1 + 10 (d / reach)^2`. AC1's intensity `strength * AC2_LIGHT_STRENGTH * reach^2` comes
+/// closest to AC2's light across the reach without a wall near the light washing out to its
+/// color.
+pub const AC2_LIGHT_STRENGTH: f32 = dereth_assets::dungeon_light::LIGHT_STRENGTH;
+
+/// AC1's intensity for an AC2 dungeon light of `strength` reaching `reach` meters
+/// ([`AC2_LIGHT_STRENGTH`]), never past [`LIGHT_INTENSITY`].
+#[must_use]
+pub fn ac2_intensity(strength: f32, reach: f32) -> f32 {
+    (strength.max(0.0) * AC2_LIGHT_STRENGTH * reach * reach).min(LIGHT_INTENSITY)
+}
+
 /// A light and nothing else: a setup of no parts with one point light of `color` (ARGB) reaching
 /// `reach` at its origin.
 /// # Errors
@@ -22,9 +39,42 @@ pub fn light_setup(
     ids: &mut dyn NewIds,
     out: &mut Records,
 ) -> Result<DataId, String> {
+    light_setup_of(
+        color,
+        reach,
+        LIGHT_INTENSITY,
+        &light_name(color, reach),
+        ids,
+        out,
+    )
+}
+
+/// An AC2 dungeon light `l` as AC1's: a setup of no parts with one point light of its color,
+/// reaching its reach, as bright as [`ac2_intensity`] makes it.
+/// # Errors
+/// A setup that will not encode.
+pub fn ac2_light_setup(
+    l: &Light,
+    ids: &mut dyn NewIds,
+    out: &mut Records,
+) -> Result<DataId, String> {
+    let (color, reach) = (argb(l), l.most_range.max(l.range));
+    let intensity = ac2_intensity(l.intensity, reach);
+    let name = format!("{} at {intensity:.2}", light_name(color, reach));
+    light_setup_of(color, reach, intensity, &name, ids, out)
+}
+
+fn light_setup_of(
+    color: u32,
+    reach: f32,
+    intensity: f32,
+    name: &str,
+    ids: &mut dyn NewIds,
+    out: &mut Records,
+) -> Result<DataId, String> {
     use dereth_assets::geometry::{LightInfo, Placement, SetupOrder};
     use dereth_assets::{Setup, Sphere};
-    let id = ids.next_for(0x02, &light_name(color, reach));
+    let id = ids.next_for(0x02, name);
     let sphere = Sphere {
         center: Vec3::ZERO,
         radius: 0.1,
@@ -59,7 +109,7 @@ pub fn light_setup(
             LightInfo {
                 frame: Frame::new(Vec3::ZERO, Quat::IDENTITY),
                 color_argb: color,
-                intensity: LIGHT_INTENSITY,
+                intensity,
                 falloff: reach,
                 cone_angle: 0.0,
             },
@@ -136,6 +186,17 @@ pub fn dungeon_lights(ac2: &Ac2, blocks: &[(i32, i32)]) -> Vec<(u32, f32, usize)
 mod tests {
     //! Behaviour: none (tooling: AC2's dungeon lights as AC1's)
     use super::*;
+
+    /// Behaviour: none (tooling: an AC2 dungeon light's strength as AC1's intensity)
+    #[test]
+    fn an_ac2_lights_intensity_grows_with_its_strength_and_the_square_of_its_reach() {
+        assert!((ac2_intensity(0.5, 10.0) - 7.0).abs() < 1e-4);
+        assert!((ac2_intensity(1.0, 10.0) - 14.0).abs() < 1e-4);
+        assert!((ac2_intensity(0.5, 20.0) - 28.0).abs() < 1e-4);
+        // Never past AC1's brightest, and a light of no strength gives none.
+        assert_eq!(ac2_intensity(1.0, 100.0), LIGHT_INTENSITY);
+        assert_eq!(ac2_intensity(-1.0, 10.0), 0.0);
+    }
 
     #[test]
     fn a_light_is_named_by_its_color_and_its_reach_to_a_tenth_when_not_whole() {

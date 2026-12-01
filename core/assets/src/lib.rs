@@ -36,6 +36,7 @@ pub mod art_pack;
 pub mod audio;
 pub mod common;
 pub mod dbobj;
+pub mod dungeon_light;
 pub mod encode;
 pub mod error;
 /// The escape pass every string-table row goes through before it is shown. Here, beside
