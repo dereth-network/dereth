@@ -35,8 +35,8 @@
 //! for and made); `game` (`ac1` or `ac2`: the game an empty dungeon is built of, as the dungeon
 //! panel's buttons choose it); `ac2_room` (`{ east, north, square = [x, y] }`:
 //! an AC2 room of tiles laid from that square of the grid on the floor shown, or with no square
-//! against the dungeon's first free doorway that takes it); `ac2_look` (the look an AC2 kit's pieces are
-//! placed in, `haunted`); `piece` (the dungeon kit's, by its label, `0094/0`, or an AC2 kit's by
+//! against the dungeon's first free doorway that takes it); `ac2_look` (the look the AC2 dungeon gone
+//! into is made in, `haunted`: one of its kit's, before its first piece); `piece` (the dungeon kit's, by its label, `0094/0`, or an AC2 kit's by
 //! its kit and label, `basic/straight`); `extend` (that piece placed so many times, each at the first free portal of the
 //! pack's cells there); `fit` (of what fits at the dungeon's first free doorway, or on its middle
 //! square when it has no room yet, the best of a kind: `corridor`, `corner`, `tee`, `cross`, `tile`,

@@ -1771,7 +1771,7 @@ fn an_ac2_kits_pieces_are_made_in_every_look_and_two_of_its_halls_join_and_walk(
     assert_eq!(pieces.len(), 40, "every piece of the basic kit");
     for p in &pieces {
         let names: Vec<&str> = p.looks.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["own", "plain", "haunted", "emplite"], "{}", p.label);
+        assert_eq!(names, ["own", "haunted", "emplite"], "{}", p.label);
         let env = s
             .environment(p.environment)
             .expect("its environment is the world's");
@@ -1809,7 +1809,7 @@ fn an_ac2_kits_pieces_are_made_in_every_look_and_two_of_its_halls_join_and_walk(
     // A look is another list of surfaces for the same environment.
     let straight = pieces.iter().find(|p| p.label == "straight").unwrap();
     assert_ne!(
-        straight.looks[0].1, straight.looks[2].1,
+        straight.looks[0].1, straight.looks[1].1,
         "haunted is not its own look"
     );
     // Full size: AC2's 20 m hall, 10 m doorways.
@@ -1824,7 +1824,7 @@ fn an_ac2_kits_pieces_are_made_in_every_look_and_two_of_its_halls_join_and_walk(
     // Two halls, the second snapped to the first's doorway 0 by its own doorway 1.
     let store = dereth_dat::testing::open_store_or_fail();
     let lb = empty_landblock(&store);
-    let surfaces = straight.looks[2].1.clone();
+    let surfaces = straight.looks[1].1.clone();
     s.apply(&Op::PlaceCell {
         landblock: lb,
         environment: straight.environment,
@@ -1928,8 +1928,13 @@ fn an_editor_given_the_ac2_install_adds_its_kits_to_the_pack_once_and_saves_the_
 /// A small land converted from AC2 in folder `land`, as New Dereth's is made: the environment of
 /// each of `meshes`, made as the land makes its rooms (in the mesh's own materials, its cell tree
 /// cut at its doorways), with its surfaces, and the table naming each mesh's environment and
-/// surfaces. Answers the table's rows, by mesh.
-fn ac2_land(land: &std::path::Path, meshes: &[u32]) -> BTreeMap<u32, (DataId, Vec<DataId>)> {
+/// surfaces; with `looks` (appearances), the land's looks too, each mesh's surfaces in each, its
+/// own clear one last. Answers the table's rows, by mesh.
+fn ac2_land(
+    land: &std::path::Path,
+    meshes: &[u32],
+    looks: &[u32],
+) -> BTreeMap<u32, (DataId, Vec<DataId>)> {
     use dereth_ac2_convert::records::{Ids, Pictures, Records};
     use lyceum_foundry::compile::{self, Staged};
     let ac2 = ac2_install();
@@ -1964,6 +1969,29 @@ fn ac2_land(land: &std::path::Path, meshes: &[u32]) -> BTreeMap<u32, (DataId, Ve
         ));
         rows.insert(mesh, (env, surfaces));
     }
+    let mut listed = format!("{}\n", lyceum_foundry::ac2_kit::LOOKS_HEADER);
+    for (mesh, (_, own)) in &rows {
+        for &key in looks {
+            let mut surfaces = dereth_ac2_convert::cell::look_surfaces(
+                ac2.records(),
+                &ac2,
+                *mesh,
+                Some(key),
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                &mut made,
+            )
+            .unwrap()
+            .expect("the mesh reads");
+            *surfaces.last_mut().unwrap() = *own.last().unwrap();
+            let ids: Vec<String> = surfaces
+                .iter()
+                .map(|s| format!("{:08X}", s.raw()))
+                .collect();
+            listed.push_str(&format!("{mesh:08X}\t{key:08X}\t{}\n", ids.join(" ")));
+        }
+    }
     let mut records = compile::Records::new();
     records.insert(
         ModernDat::Portal,
@@ -1983,6 +2011,9 @@ fn ac2_land(land: &std::path::Path, meshes: &[u32]) -> BTreeMap<u32, (DataId, Ve
     let base = lyceum_foundry::dats::DatSet::open(&dereth_dat::testing::dat_dir()).unwrap();
     compile::write_records(&records, &BTreeMap::new(), &base, "a-land", land).unwrap();
     std::fs::write(land.join(lyceum_foundry::ac2_kit::LAND_TABLE), table).unwrap();
+    if !looks.is_empty() {
+        std::fs::write(land.join(lyceum_foundry::ac2_kit::LAND_LOOKS), listed).unwrap();
+    }
     rows
 }
 
@@ -2001,8 +2032,9 @@ fn made_environments(s: &Session) -> Vec<u32> {
 /// each piece is the land's environment in the one look the land drew it in, and a hall, a room
 /// laid against it and the hall's end all fit, join doorway to doorway and are built into cells
 /// naming the land's environments and surfaces, with no environment or surface made for them.
-/// Without the land's table, the world makes its own from the install, as a world over AC1's land
-/// does.
+/// A land that lists its looks gives the pieces the rest of the kit's looks, with no install, and a
+/// dungeon made in one keeps it. Without the land's table, the world makes its own from the
+/// install, as a world over AC1's land does.
 #[test]
 fn on_a_land_converted_from_ac2_the_kit_is_the_lands_own_and_a_new_dungeon_makes_no_environment() {
     let (dir, world) = super::sample::sample("dungeon-ac2-land");
@@ -2024,7 +2056,7 @@ fn on_a_land_converted_from_ac2_the_kit_is_the_lands_own_and_a_new_dungeon_makes
         0x0100_0056, // room ceiling corner
         0x0100_0057, // room ceiling center
     ];
-    let rows = ac2_land(&land, &meshes);
+    let rows = ac2_land(&land, &meshes, &[]);
     let text = std::fs::read_to_string(&world).unwrap();
     let imports = format!(
         "imports = [{:?}]\npacks",
@@ -2111,6 +2143,63 @@ fn on_a_land_converted_from_ac2_the_kit_is_the_lands_own_and_a_new_dungeon_makes
     let cell = EnvCell::decode_payload(id, &built.cell.read(id).unwrap()).unwrap();
     assert_eq!(cell.environment, rows[&0x0100_0042].0);
 
+    // A land that lists its looks gives its pieces the rest of the kit's natural looks, with no
+    // install and nothing made: a new dungeon made in one keeps it, and a piece that comes in
+    // another takes it.
+    let relisted = ac2_land(&land, &meshes, &[0x4100_000F, 0x4100_001F]);
+    assert_eq!(relisted, rows, "the land's own records as they were");
+    let mut both = Session::open(&world, &dats, None).unwrap();
+    both.set_today("2026-11-30 00:00:00");
+    assert!(both.ac2_from_land());
+    assert_eq!(
+        both.ac2_natural_looks(lyceum_foundry::ac2_kit::Kit::Basic),
+        ["own", "haunted", "emplite"]
+    );
+    for p in both.ac2_pieces() {
+        let (env, surfaces) = &rows[&p.mesh];
+        assert_eq!(
+            (&p.environment, &p.looks[0].1),
+            (env, surfaces),
+            "{}",
+            p.label
+        );
+        assert_eq!(p.looks.len(), 3, "{}", p.label);
+        assert!(p.looks.iter().all(|(_, s)| s.len() == surfaces.len()));
+    }
+    let haunted = empty_landblocks(&store)
+        .find(|l| *l != lb)
+        .expect("a second empty landblock");
+    place_ac2(
+        &mut both,
+        haunted,
+        "straight",
+        "haunted",
+        Vec3::new(105.0, 90.0, z),
+        "EW",
+    );
+    assert_eq!(both.ac2_dungeon_look(haunted).as_deref(), Some("haunted"));
+    place_ac2(
+        &mut both,
+        haunted,
+        "end",
+        "emplite",
+        Vec3::new(120.0, 90.0, z),
+        "",
+    );
+    let pieces = both.ac2_pieces().to_vec();
+    let cells = both.cells(haunted);
+    assert_eq!(cells.len(), 2);
+    for c in cells.values() {
+        let p = pieces
+            .iter()
+            .find(|p| p.environment == c.environment)
+            .unwrap();
+        assert_eq!(c.surfaces, p.surfaces("haunted"), "{}", p.label);
+        assert_ne!(c.surfaces, p.looks[0].1, "{}", p.label);
+    }
+    let made = made_environments(&both);
+    assert!(made.is_empty(), "made {made:08X?}");
+
     // Without the land's table, the world makes its own from the install.
     std::fs::remove_file(land.join(lyceum_foundry::ac2_kit::LAND_TABLE)).unwrap();
     let e = Session::open(&world, &dats, None).unwrap_err().to_string();
@@ -2122,7 +2211,7 @@ fn on_a_land_converted_from_ac2_the_kit_is_the_lands_own_and_a_new_dungeon_makes
     assert!(own
         .ac2_pieces()
         .iter()
-        .all(|p| !imported.contains_key(&p.environment.raw()) && p.looks.len() == 4));
+        .all(|p| !imported.contains_key(&p.environment.raw()) && p.looks.len() == 3));
     assert!(!made_environments(&own).is_empty());
 }
 
@@ -2722,7 +2811,8 @@ fn dungeons_of_either_kit_build_and_walk_on_a_finer_land() {
 }
 
 /// AC2's mine on its 20 m grid: its tunnels read as their kinds, join one another and, through
-/// its piece for the purpose, one of basic's halls, and walk; it has no room tiles to lay.
+/// its piece for the purpose, one of basic's halls, and walk; it has no room tiles to lay. Its
+/// haunted look dresses that piece as basic's haunted halls are.
 #[test]
 fn the_ac2_mine_stands_on_twenty_meter_squares_and_joins_a_basic_hall() {
     use lyceum_foundry::ac2_kit::Kit;
@@ -2742,6 +2832,14 @@ fn the_ac2_mine_stands_on_twenty_meter_squares_and_joins_a_basic_hall() {
         .cloned()
         .collect();
     assert_eq!(mine.len(), 14);
+    // Its looks: its own, and haunted, which draws otherwise only the piece meeting a basic hall.
+    assert_eq!(s.ac2_natural_looks(Kit::Mine), ["own", "haunted"]);
+    let haunted: Vec<&str> = mine
+        .iter()
+        .filter(|p| p.surfaces("haunted") != p.looks[0].1.as_slice())
+        .map(|p| p.label)
+        .collect();
+    assert_eq!(haunted, ["to basic"]);
     let kind = |label: &str| {
         let p = mine.iter().find(|p| p.label == label).unwrap();
         lyceum_foundry::kit::form_on(&s.environment(p.environment).unwrap(), &Kit::Mine.grid())
@@ -4097,8 +4195,9 @@ fn a_sample_cave_of_every_family_is_set_at_its_doorways_and_walks_clean() {
         .cloned()
         .collect();
     assert_eq!(cave.len(), 108);
-    // Each look of the kit draws the pieces of the set it is drawn over in other stones: of its
-    // tunnels (88 pieces) and of its second set (`a`, 19), how many each look changes.
+    // Each look of the kit draws the pieces of the set it is drawn over in other stones, lava or
+    // chaos: of its tunnels (88 pieces) and of its second set (`a`, 19), how many each look
+    // changes.
     let mut changed: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for p in &cave {
         for (n, surfaces) in &p.looks[1..] {
@@ -4115,6 +4214,8 @@ fn a_sample_cave_of_every_family_is_set_at_its_doorways_and_walks_clean() {
     assert_eq!(
         changed,
         BTreeMap::from([
+            ("carved rock", (88, 0)),
+            ("chaos", (88, 19)),
             ("coldstone", (88, 19)),
             ("dark", (0, 19)),
             ("greystone", (88, 19)),
@@ -4122,6 +4223,8 @@ fn a_sample_cave_of_every_family_is_set_at_its_doorways_and_walks_clean() {
             ("olthoi", (88, 19)),
             ("red", (0, 19)),
             ("seashore", (88, 0)),
+            ("volcano", (88, 19)),
+            ("volcano 2", (88, 19)),
         ])
     );
     let store = dereth_dat::testing::open_store_or_fail();

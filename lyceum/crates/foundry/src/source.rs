@@ -584,12 +584,14 @@ pub struct LandblockEdits {
     pub provenance: Rows,
 }
 
-/// What a pack says of a landblock's dungeon: its name, and the look its pieces are drawn in, as a
-/// dungeon's landblock whose look it shares.
+/// What a pack says of a landblock's dungeon: its name, and the look its pieces are drawn in: for
+/// a dungeon of the world's own pieces, a dungeon's landblock whose look it shares (`look =
+/// 0x019E`); for one built of AC2's kits, the kit's look it was made in (`look = "haunted"`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DungeonInfo {
     pub name: Option<String>,
     pub look: Option<u16>,
+    pub ac2_look: Option<String>,
 }
 
 impl LandblockEdits {
@@ -826,7 +828,8 @@ struct AddDungeonRow {
 #[serde(deny_unknown_fields)]
 struct DungeonRow {
     name: Option<String>,
-    look: Option<i64>,
+    /// A landblock (an AC1 dungeon's look), or an AC2 kit's look by its name.
+    look: Option<toml::Value>,
     /// Where the row came from; left out, a person wrote it.
     #[serde(default)]
     prov: Option<Provenance>,
@@ -1631,18 +1634,29 @@ pub fn parse_edits(pack: &Pack, path: &Path, text: &str) -> Result<LandblockEdit
         let at = loc(row.span().start);
         edits.provenance.note(&at, row.get_ref().prov.as_ref());
         let r = row.get_ref();
-        let look = r
-            .look
-            .map(|l| {
-                u16::try_from(l)
-                    .map_err(|_| Error::source(&at, format!("look {l:#X} is not a landblock")))
-            })
-            .transpose()?;
+        let (look, ac2_look) = match &r.look {
+            None => (None, None),
+            Some(toml::Value::Integer(l)) => {
+                let lb = u16::try_from(*l)
+                    .map_err(|_| Error::source(&at, format!("look {l:#X} is not a landblock")))?;
+                (Some(lb), None)
+            }
+            Some(toml::Value::String(s)) if !s.trim().is_empty() => {
+                (None, Some(s.trim().to_owned()))
+            }
+            Some(other) => {
+                return Err(Error::source(
+                    &at,
+                    format!("look {other} is not a landblock or an AC2 kit's look"),
+                ));
+            }
+        };
         edits.dungeon = Some(Located {
             at,
             item: DungeonInfo {
                 name: r.name.clone().filter(|n| !n.trim().is_empty()),
                 look,
+                ac2_look,
             },
         });
     }

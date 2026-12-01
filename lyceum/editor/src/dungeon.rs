@@ -135,9 +135,9 @@ pub struct Kit {
     /// The part of the fits' list in view, as drawn last.
     pub fits_view: Option<egui::Rect>,
     pub look_rects: Vec<(usize, egui::Rect)>,
-    /// The look each AC2 kit's pieces are placed in, by the kit's name and the look's: the kit's
-    /// own until one is chosen.
-    pub ac2_looks: BTreeMap<&'static str, &'static str>,
+    /// The look chosen for each AC2 dungeon not yet made, by landblock: its first piece is made in
+    /// it, and the dungeon keeps it from then on ([`EditorApp::ac2_look`]).
+    pub ac2_looks: BTreeMap<u16, &'static str>,
     /// The AC2 room the panel lays next: squares east and north.
     pub ac2_room: (u8, u8),
     /// The game chosen for each empty dungeon, by landblock: till its first room, which decides
@@ -685,9 +685,9 @@ impl EditorApp {
     /// The surfaces kit piece `piece` is drawn with in dungeon `lb`: as its look dresses it (the
     /// look the palette shows, else the dungeon's), else its own.
     pub(super) fn surfaces_for(&mut self, lb: u16, piece: &KitPiece) -> Vec<DataId> {
-        // An AC2 kit's piece wears its kit's look chosen, by name.
+        // An AC2 kit's piece wears the dungeon's look.
         if let Some(a) = &piece.ac2 {
-            return a.surfaces(self.kit.ac2_looks.get(a.kit).copied().unwrap_or("own"));
+            return a.surfaces(&self.ac2_look(lb));
         }
         let look = self.kit.look.or_else(|| self.dungeon_look(lb));
         match look {
@@ -1668,23 +1668,55 @@ impl EditorApp {
                 }
             }
         });
-        // The look the kit's pieces are placed in: on a land converted from AC2, the one the land
-        // drew them in, which nothing changes.
-        if self.session.ac2_from_land() {
+        // The dungeon's look: before its first piece, one of the kit's natural looks to make it
+        // in; after, the one it was made in, which it keeps.
+        let now = self.ac2_look(lb);
+        if self.session.ac2_dungeon_look(lb).is_some() {
             ui.horizontal_wrapped(|ui| {
                 name(ui, t.get("dungeon.ac2_look"));
-                ui.weak(t.get("dungeon.ac2_look_fixed"));
+                ui.weak(self.ac2_look_label(&now))
+                    .on_hover_text(t.get("dungeon.ac2_look_kept"));
             });
         } else if let Some((_, names)) = kits.iter().find(|(k, _)| *k == kit) {
             ui.horizontal_wrapped(|ui| {
                 name(ui, t.get("dungeon.ac2_look"));
-                let now = self.kit.ac2_looks.get(kit).copied().unwrap_or("own");
                 for n in names {
-                    if ui.selectable_label(now == *n, *n).clicked() {
-                        self.kit.ac2_looks.insert(kit, n);
+                    let label = self.ac2_look_label(n);
+                    if ui.selectable_label(now == *n, label).clicked() {
+                        self.kit.ac2_looks.insert(lb, n);
                     }
                 }
             });
+        }
+    }
+
+    /// The look AC2 dungeon `lb` is drawn in: the one it keeps
+    /// ([`lyceum_foundry::edit::Session::ac2_dungeon_look`]); before its first piece, the one
+    /// chosen for it, if its kit offers it; else its kit's own.
+    #[must_use]
+    pub fn ac2_look(&self, lb: u16) -> String {
+        if let Some(l) = self.session.ac2_dungeon_look(lb) {
+            return l;
+        }
+        let kit = self
+            .palette_ac2_kit(lb)
+            .and_then(lyceum_foundry::ac2_kit::Kit::parse);
+        self.kit
+            .ac2_looks
+            .get(&lb)
+            .filter(|l| kit.is_some_and(|k| self.session.ac2_natural_looks(k).contains(l)))
+            .copied()
+            .unwrap_or("own")
+            .to_owned()
+    }
+
+    /// What a builder sees an AC2 look called: its name, the kit's own as the default.
+    #[must_use]
+    pub fn ac2_look_label(&self, look: &str) -> String {
+        if look == "own" {
+            self.text.table().get("dungeon.ac2_look_own").to_owned()
+        } else {
+            look.to_owned()
         }
     }
 
@@ -1764,13 +1796,7 @@ impl EditorApp {
             }
             None => return Err(self.say("dungeon.ac2_room_square")),
         };
-        let look = self
-            .kit
-            .ac2_looks
-            .get(kit.name())
-            .copied()
-            .unwrap_or("own")
-            .to_owned();
+        let look = self.ac2_look(lb);
         let room = lyceum_foundry::edit::Ac2Room {
             landblock: lb,
             kit,
@@ -1796,7 +1822,8 @@ impl EditorApp {
         self.reload(&touched)
     }
 
-    /// Each AC2 kit the kit holds pieces of, with its looks' names, in the kit's order.
+    /// Each AC2 kit the kit holds pieces of, with its natural looks' names
+    /// ([`lyceum_foundry::edit::Session::ac2_natural_looks`]), in the kit's order.
     pub fn ac2_kit_looks(&self) -> Vec<(&'static str, Vec<&'static str>)> {
         let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
         for a in self
@@ -1807,7 +1834,10 @@ impl EditorApp {
             .filter_map(|p| p.ac2.as_ref())
         {
             if !out.iter().any(|(k, _)| *k == a.kit) {
-                out.push((a.kit, a.looks.iter().map(|(n, _)| *n).collect()));
+                let looks = lyceum_foundry::ac2_kit::Kit::parse(a.kit)
+                    .map(|k| self.session.ac2_natural_looks(k))
+                    .unwrap_or_default();
+                out.push((a.kit, looks));
             }
         }
         out

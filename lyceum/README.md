@@ -212,11 +212,14 @@ from the install when it is given.
   `records/ac2.toml`). From its first room on, its rooms decide. An AC2 dungeon offers only AC2's
   kits, the one chosen in its **Kit** row, named for what they are; at a doorway, every AC2 kit's
   pieces that fit there, as AC2 joins its kits.
-- **Looks.** An AC2 dungeon has no look of its own: each kit has its own looks, `own`, `plain`,
-  `haunted` and `emplite` for basic; `own` and `broken` for fancy; `own` for the tomb and the
-  mine; `own` and `human` for the castle; `own`, `coldstone`, `seashore`, `greystone`, `ice`,
-  `olthoi`, `red` and `dark` for the cave (the last two for its second set, the pieces named `a`).
-  The **Look** row chooses the one the kit's pieces are placed in.
+- **Looks.** An AC2 dungeon is made in one of its kit's looks, those AC2's own dungeons draw it
+  in: `own`, `haunted` and `emplite` for basic; `own` and `broken` for fancy; `own` for the tomb;
+  `own` and `haunted` for the mine; `own` and `human` for the castle; `own`, `coldstone`,
+  `seashore`, `greystone`, `carved rock`, `ice`, `volcano`, `olthoi`, `volcano 2`, `chaos`, `red`
+  and `dark` for the cave (`red` and `dark` for its second set, the pieces named `a`). The
+  **Look** row chooses it before the dungeon's first piece; from then on the dungeon keeps it,
+  every piece added takes it, and it can't be restyled. On a land converted from AC2, the kits'
+  looks are those the land lists.
 - **Halls** fit like any piece. Basic's and fancy's are two 10 m squares a side, with 10 by 9 m
   doorways in the middle of their sides, and their floors are 10 m apart. The tomb's grid is 15 m
   squares, a hall a square, and its floors are 12 m apart. The mine's is 20 m squares, a tunnel a

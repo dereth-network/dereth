@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::common::{Fixture, HOME};
 
-fn source(f: &Fixture, reverse: bool, portal_name: &str) {
+pub(super) fn source(f: &Fixture, reverse: bool, portal_name: &str) {
     f.world();
     f.write(
         "sample/records/room.toml",

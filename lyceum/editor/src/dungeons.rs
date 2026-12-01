@@ -437,13 +437,14 @@ impl EditorApp {
     /// # Errors
     /// The pack would not take it, or a server portal's weenie cannot be read to copy.
     pub fn name_dungeon(&mut self, lb: u16, name: &str) -> Result<(), String> {
-        let look = self.session.dungeon_info(lb).look;
+        let kept = self.session.dungeon_info(lb);
         let old = self.dungeon_name_of(lb);
         let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
         let mut ops = vec![Op::SetDungeon {
             landblock: lb,
             name: name.clone(),
-            look,
+            look: kept.look,
+            ac2_look: kept.ac2_look,
         }];
         if let Some(new) = &name {
             for w in self.portals_into(lb) {
@@ -482,17 +483,21 @@ impl EditorApp {
     /// Choose the look dungeon `lb` is drawn in, kept in the pack: the look of the world's dungeon
     /// `of`, or each piece as the world draws it most (`None`). Every room of it is drawn in that
     /// look, the world's own too: by the world's own list where it draws the piece so, else each
-    /// surface by its role. One step.
+    /// surface by its role. One step. A dungeon of AC2's kits keeps the look it was made in.
     ///
     /// # Errors
-    /// The pack would not take it.
+    /// A dungeon of AC2's kits, or the pack would not take it.
     pub fn choose_dungeon_look(&mut self, lb: u16, of: Option<u16>) -> Result<(), String> {
         self.wait_for_pieces();
+        if self.dungeon_game(lb) == Some(super::dungeon::Game::Ac2) {
+            return Err(self.say("dungeon.ac2_look_kept"));
+        }
         let name = self.session.dungeon_info(lb).name;
         let mut ops = vec![Op::SetDungeon {
             landblock: lb,
             name,
             look: of,
+            ac2_look: None,
         }];
         let family = of.and_then(|l| self.family_of_landblock(l));
         let pieces = self.kit.pieces.clone().unwrap_or_default();
@@ -615,6 +620,7 @@ impl EditorApp {
             landblock: lb,
             name: None,
             look: None,
+            ac2_look: None,
         });
         // The portals that lead in: their spawns, and the packs' own weenies of them.
         let spawns = self.session.spawns();
@@ -709,11 +715,12 @@ impl EditorApp {
                     }
                 }
                 ui.end_row();
-                // A dungeon-wide look is AC1's: an AC2 piece wears its own kit's, and an AC2
-                // dungeon of the land its own, which nothing changes.
+                // An AC2 dungeon keeps the look it was made in: shown, never offered again.
                 if self.dungeon_game(lb) == Some(super::dungeon::Game::Ac2) {
                     ui.label(t.get("dungeon.look"));
-                    ui.weak(t.get("dungeon.ac2_look_fixed"));
+                    let look = self.ac2_look(lb);
+                    ui.weak(self.ac2_look_label(&look))
+                        .on_hover_text(t.get("dungeon.ac2_look_kept"));
                     ui.end_row();
                     return;
                 }

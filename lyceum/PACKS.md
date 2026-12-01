@@ -136,8 +136,15 @@ with those ids, as any piece.
 
 On a land converted from AC2 (New Dereth's), whose overlay folder lists the environment each AC2
 cell mesh became (`environments.tsv`), the kits' pieces are the land's own: nothing is made for
-them, rooms name the land's environments and surfaces, and each piece has one look, the land's.
-The install is then needed only for the kits' lights.
+them, and rooms name the land's environments and surfaces. Each piece has its own look and the
+rest of its kit's looks the land lists (`looks.tsv`). The install is then needed only for the
+kits' lights.
+
+A dungeon built of a kit is made in one of the looks AC2's own dungeons draw that kit in (`basic`:
+haunted, emplite; `fancy`: broken; `mine`: haunted; `castle`: human; `cave`: its stones,
+volcano and chaos; and every kit its own). Its landblock's file keeps it, `look = "haunted"` under `[dungeon]`, and every piece added
+to it takes that look: an AC2 dungeon is not restyled. A look the dungeon's kit doesn't have stops
+the build; rooms drawn in another look are warned of.
 
 ### The game's tables
 
@@ -250,8 +257,8 @@ at = [61.5, 40.2, 94.0]
 heading = 90.0
 
 [dungeon]                    # the landblock's dungeon: its name, and the dungeon whose
-name = "Drudge Warren"       # look its pieces are drawn in
-look = 0x019E
+name = "Drudge Warren"       # look its pieces are drawn in (for one of AC2's kits, the kit's
+look = 0x019E                # look it was made in: look = "haunted")
 
 [[replace-cell]]             # one of the landblock's own cells, another piece in its place;
 cell = 0x0103                # it keeps its number and statics

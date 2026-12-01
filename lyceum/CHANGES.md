@@ -18,6 +18,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 - New Contracts page in the Tables tab.
 - Playtest characters are ordinary players unless you tick Admin.
 - New Top Down view.
+- AC2 dungeons keep the look they were made with, one of their kit's own.
 - Fixed Play restarting when a character's kit names an item the world lacks.
 
 ## 0.3.0 (2026-11-30)

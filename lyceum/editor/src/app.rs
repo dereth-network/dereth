@@ -5374,16 +5374,24 @@ impl EditorApp {
         }
         if let Some(look) = &s.ac2_look {
             self.wait_for_pieces();
-            let mut known = false;
-            for (kit, names) in self.ac2_kit_looks() {
-                if let Some(n) = names.into_iter().find(|n| n == look) {
-                    self.kit.ac2_looks.insert(kit, n);
-                    known = true;
-                }
+            let lb = self
+                .dungeon_mode()
+                .ok_or_else(|| self.say("messages.off_world"))?;
+            if self
+                .session
+                .ac2_dungeon_look(lb)
+                .is_some_and(|l| l != *look)
+            {
+                return Err(self.say("dungeon.ac2_look_kept"));
             }
-            if !known {
-                return Err(format!("{look:?} is no AC2 kit's look"));
-            }
+            let kit = self.palette_ac2_kit(lb).unwrap_or_default();
+            let n = self
+                .ac2_kit_looks()
+                .into_iter()
+                .find(|(k, _)| *k == kit)
+                .and_then(|(_, names)| names.into_iter().find(|n| n == look))
+                .ok_or_else(|| format!("{look:?} is not a look of the {kit} kit"))?;
+            self.kit.ac2_looks.insert(lb, n);
         }
         if let Some(kind) = &s.fit {
             self.fit_kind(kind)?;

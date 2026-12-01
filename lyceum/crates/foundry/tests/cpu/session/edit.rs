@@ -724,6 +724,7 @@ fn a_dungeon_is_named_and_given_a_look_in_its_landblocks_file_and_the_list_calls
         landblock: lb,
         name: Some("Warren of Tests".into()),
         look: Some(0x019E),
+        ac2_look: None,
     })
     .unwrap();
     let info = s.dungeon_info(lb);
@@ -749,6 +750,7 @@ fn a_dungeon_is_named_and_given_a_look_in_its_landblocks_file_and_the_list_calls
         landblock: lb,
         name: None,
         look: None,
+        ac2_look: None,
     })
     .unwrap();
     assert_eq!(s.dungeon_info(lb), source::DungeonInfo::default());

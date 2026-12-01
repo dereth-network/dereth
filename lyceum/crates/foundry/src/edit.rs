@@ -307,12 +307,15 @@ pub enum Op {
         name: String,
         surfaces: Vec<DataId>,
     },
-    /// Name the dungeon of `landblock` and choose the look its pieces are drawn in (a dungeon's
-    /// landblock whose look it shares); `None` leaves each unsaid.
+    /// Name the dungeon of `landblock` and choose the look its pieces are drawn in: a dungeon's
+    /// landblock whose look it shares (`look`), or for a dungeon of AC2's kits, the kit's look it
+    /// is made in (`ac2_look`); `None` leaves each unsaid. A dungeon of AC2's kits keeps the look
+    /// it was made in: another, or an AC1 dungeon's, is refused for it.
     SetDungeon {
         landblock: u16,
         name: Option<String>,
         look: Option<u16>,
+        ac2_look: Option<String>,
     },
     /// Add a copy of a retail building to `landblock`, with its rooms ([`crate::drops`]); or,
     /// for a name the target pack drops there already, write that row anew.
@@ -1287,6 +1290,25 @@ pub(crate) fn with_dungeon_row(
     Ok(render(&doc))
 }
 
+/// What refusing to restyle an AC2 dungeon says.
+const AC2_LOOK_KEPT: &str = "an AC2 dungeon keeps the look it was made in";
+
+/// Keep AC2 kit look `look` as the look of `doc`'s dungeon (its `[dungeon]` row, made at the head
+/// of the file when it has none).
+fn keep_ac2_look(doc: &mut DocumentMut, look: &str) {
+    if let Some(t) = doc.get_mut("dungeon").and_then(Item::as_table_mut) {
+        t.insert("look", Item::Value(Value::from(look)));
+        return;
+    }
+    let mut t = Table::new();
+    t.set_position(Some(0));
+    if !doc.to_string().trim().is_empty() {
+        t.decor_mut().set_suffix("");
+    }
+    t.insert("look", Item::Value(Value::from(look)));
+    doc.insert("dungeon", Item::Table(t));
+}
+
 /// A cell's number as the session writes it: `0x0105`.
 fn hex16(n: u16) -> Value {
     parse_value(&format!("0x{n:04X}"))
@@ -1609,7 +1631,7 @@ impl Session {
     }
 
     /// Whether the AC2 dungeon kits' pieces are the world's land's own: a land converted from AC2
-    /// holds them all, each in the one look it drew it in, which nothing changes
+    /// holds them all, each in its own look and the rest of its kit's natural looks the land lists
     /// ([`crate::ac2_kit::from_land`]).
     #[must_use]
     pub fn ac2_from_land(&self) -> bool {
@@ -1697,6 +1719,34 @@ impl Session {
         self.cells(lb)
             .values()
             .find_map(|c| kits.get(&c.environment).copied())
+    }
+
+    /// The looks natural to AC2 kit `kit` the world offers: of those AC2's own dungeons draw it
+    /// in, the ones its pieces here hold ([`crate::ac2_kit::natural_looks`]).
+    #[must_use]
+    pub fn ac2_natural_looks(&self, kit: crate::ac2_kit::Kit) -> Vec<&'static str> {
+        crate::ac2_kit::natural_looks(kit, &self.compiled.ac2_pieces)
+    }
+
+    /// The look AC2 dungeon `lb` is drawn in, which it keeps: the one the packs keep for it, else
+    /// the one most of its rooms of the kits' pieces wear ([`crate::ac2_kit::worn_look`]); `None`
+    /// for a dungeon that has neither yet, whose first piece of a kit then gives it its look.
+    #[must_use]
+    pub fn ac2_dungeon_look(&self, lb: u16) -> Option<String> {
+        if let Some(l) = self.dungeon_info(lb).ac2_look {
+            return Some(l);
+        }
+        if self.compiled.ac2_pieces.is_empty() {
+            return None;
+        }
+        let cells = self.cells(lb);
+        crate::ac2_kit::worn_look(
+            &self.compiled.ac2_pieces,
+            cells
+                .values()
+                .map(|c| (c.environment, c.surfaces.as_slice())),
+        )
+        .map(str::to_owned)
     }
 
     /// How far apart the floors of dungeon `lb` stand, in meters: its AC2 kit's
@@ -2995,6 +3045,9 @@ impl Session {
                     }
                     if d.item.look.is_some() {
                         out.look = d.item.look;
+                    }
+                    if d.item.ac2_look.is_some() {
+                        out.ac2_look.clone_from(&d.item.ac2_look);
                     }
                 }
             }
@@ -4908,6 +4961,9 @@ impl Session {
                 rotation,
                 links,
             } => {
+                let surfaces = &self
+                    .in_dungeon_look(*landblock, &[(*environment, surfaces)], out)?
+                    .remove(0);
                 let path = self.edits_file(*landblock);
                 let mut doc = self.doc(&path, out)?;
                 let pack = self.packs[self.target].name.clone();
@@ -5028,6 +5084,14 @@ impl Session {
                 name,
                 surfaces,
             } => {
+                let cell = self
+                    .cell_names(*landblock)
+                    .into_iter()
+                    .find(|(_, n)| n == name)
+                    .map(|(c, _)| c);
+                if let Some(c) = cell {
+                    self.restyle_refused(*landblock, c, surfaces)?;
+                }
                 let path = self.edits_file(*landblock);
                 let mut doc = self.doc(&path, out)?;
                 let pack = self.packs[self.target].name.clone();
@@ -5053,11 +5117,13 @@ impl Session {
                 landblock,
                 name,
                 look,
+                ac2_look,
             } => {
+                self.dungeon_look_refused(*landblock, *look, ac2_look.as_deref())?;
                 let path = self.edits_file(*landblock);
                 let mut doc = self.doc(&path, out)?;
                 let name = name.as_deref().map(str::trim).filter(|n| !n.is_empty());
-                if name.is_none() && look.is_none() {
+                if name.is_none() && look.is_none() && ac2_look.is_none() {
                     doc.remove("dungeon");
                 } else {
                     let mut t = Table::new();
@@ -5071,6 +5137,9 @@ impl Session {
                     }
                     if let Some(l) = look {
                         t.insert("look", Item::Value(hex16(*l)));
+                    }
+                    if let Some(l) = ac2_look {
+                        t.insert("look", Item::Value(Value::from(l.as_str())));
                     }
                     doc.insert("dungeon", Item::Table(t));
                 }
@@ -5108,7 +5177,20 @@ impl Session {
                 pieces,
                 joins,
             } => {
-                self.draft_pieces(*landblock, pieces, joins, out)?;
+                let rooms: Vec<(DataId, &Vec<DataId>)> = pieces
+                    .iter()
+                    .map(|p| (p.environment, &p.surfaces))
+                    .collect();
+                let dressed = self.in_dungeon_look(*landblock, &rooms, out)?;
+                let pieces: Vec<NewPiece> = pieces
+                    .iter()
+                    .zip(dressed)
+                    .map(|(p, surfaces)| NewPiece {
+                        surfaces,
+                        ..p.clone()
+                    })
+                    .collect();
+                self.draft_pieces(*landblock, &pieces, joins, out)?;
             }
             Op::TakeCells { landblock, cells } => {
                 self.draft_take(*landblock, cells, out)?;
@@ -5118,6 +5200,7 @@ impl Session {
                 cell,
                 surfaces,
             } => {
+                self.restyle_refused(*landblock, *cell, surfaces)?;
                 self.draft_dress(*landblock, *cell, surfaces, out)?;
             }
             Op::MoveCell {
@@ -5692,6 +5775,110 @@ impl Session {
     }
 
     /// The change drawing cell `cell` of landblock `lb` with `surfaces` makes, in `out`.
+    /// The surfaces each of `rooms` (its environment and surfaces), new rooms of dungeon `lb`, is
+    /// drawn with: a piece of an AC2 kit in the dungeon's look ([`Self::ac2_dungeon_look`]),
+    /// whatever look it came in; the first such piece of a dungeon with no look yet in the look
+    /// it came in (its kit's own, when it came in none), which the dungeon then keeps, written
+    /// into its landblock's file in `out`. Any other piece as it came.
+    fn in_dungeon_look(
+        &mut self,
+        lb: u16,
+        rooms: &[(DataId, &Vec<DataId>)],
+        out: &mut BTreeMap<PathBuf, Option<String>>,
+    ) -> Result<Vec<Vec<DataId>>, Error> {
+        let mut look = self.ac2_dungeon_look(lb);
+        let mut made_in = None;
+        let mut dressed = Vec::new();
+        for (env, surfaces) in rooms {
+            let Some(p) = self
+                .compiled
+                .ac2_pieces
+                .iter()
+                .find(|p| p.environment == *env)
+            else {
+                dressed.push((*surfaces).clone());
+                continue;
+            };
+            let l = look.get_or_insert_with(|| {
+                let l = p
+                    .look_of(surfaces)
+                    .or_else(|| p.looks.first().map(|(n, _)| *n))
+                    .unwrap_or_default()
+                    .to_owned();
+                made_in = Some(l.clone());
+                l
+            });
+            dressed.push(p.surfaces(l).to_vec());
+        }
+        if let Some(l) = made_in {
+            let path = self.edits_file(lb);
+            let mut doc = self.doc(&path, out)?;
+            keep_ac2_look(&mut doc, &l);
+            out.insert(path, Some(render(&doc)));
+        }
+        Ok(dressed)
+    }
+
+    /// Refuse drawing room `cell` of dungeon `lb` with `surfaces` when it is a piece of an AC2
+    /// kit and they are not its dungeon's look's: an AC2 dungeon keeps the look it was made in.
+    fn restyle_refused(&self, lb: u16, cell: u16, surfaces: &[DataId]) -> Result<(), Error> {
+        let Some(env) = self.cells(lb).get(&cell).map(|c| c.environment) else {
+            return Ok(());
+        };
+        let Some(p) = self
+            .compiled
+            .ac2_pieces
+            .iter()
+            .find(|p| p.environment == env)
+        else {
+            return Ok(());
+        };
+        let look = self.ac2_dungeon_look(lb).unwrap_or_default();
+        if p.surfaces(&look) == surfaces {
+            return Ok(());
+        }
+        Err(Error::Refused(AC2_LOOK_KEPT.into()))
+    }
+
+    /// Refuse dungeon `lb`'s look set to `look` (an AC1 dungeon's) or `ac2_look` (an AC2 kit's)
+    /// when it is not one the dungeon can take: both at once; for a dungeon built of AC2's kits,
+    /// any other than the look it keeps (an AC2 dungeon keeps the look it was made in); for any
+    /// other, an AC2 look none of the kits offered has.
+    fn dungeon_look_refused(
+        &self,
+        lb: u16,
+        look: Option<u16>,
+        ac2_look: Option<&str>,
+    ) -> Result<(), Error> {
+        if look.is_some() && ac2_look.is_some() {
+            return Err(Error::Refused(
+                "a dungeon's look is an AC1 dungeon's or an AC2 kit's, not both".into(),
+            ));
+        }
+        let kept = self.dungeon_info(lb);
+        if self.ac2_kit_in(lb).is_some() {
+            let other_ac1 = look.is_some() && look != kept.look;
+            let other_ac2 =
+                ac2_look.is_some_and(|l| self.ac2_dungeon_look(lb).as_deref() != Some(l));
+            if other_ac1 || other_ac2 {
+                return Err(Error::Refused(AC2_LOOK_KEPT.into()));
+            }
+            return Ok(());
+        }
+        let Some(l) = ac2_look else {
+            return Ok(());
+        };
+        let offered = crate::ac2_kit::Kit::ALL
+            .into_iter()
+            .any(|k| self.ac2_natural_looks(k).contains(&l));
+        if offered || kept.ac2_look.as_deref() == Some(l) {
+            return Ok(());
+        }
+        Err(Error::Refused(format!(
+            "{l:?} is no look of the AC2 kits offered"
+        )))
+    }
+
     fn draft_dress(
         &mut self,
         lb: u16,
@@ -7157,7 +7344,11 @@ impl Session {
             }),
             ..Default::default()
         };
+        // The AC2 dungeons' looks, each one the dungeon's kit offers.
+        let looks = crate::ac2_kit::check_packs(&self.packs, &self.compiled.ac2_pieces);
         for x in crate::content_check::check_packs(&self.packs, &self.compiled, &self.base, &known)
+            .into_iter()
+            .chain(looks)
         {
             let line = format!("{}: {}", x.at, x.text);
             if x.warning {

@@ -3520,12 +3520,16 @@ fn build_inner(
             report
                 .problems
                 .extend(crate::sql_ids::check(&layered, &sql_named(&packs, &c)));
+            let looks = crate::ac2_kit::check_packs(&packs, &c.ac2_pieces);
             for x in crate::content_check::check_packs(
                 &packs,
                 &c,
                 &base,
                 &crate::content_check::Known::default(),
-            ) {
+            )
+            .into_iter()
+            .chain(looks)
+            {
                 let line = format!("{}: {}", x.at, x.text);
                 if x.warning {
                     report.warnings.push(line);

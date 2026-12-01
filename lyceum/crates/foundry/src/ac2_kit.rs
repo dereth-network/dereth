@@ -18,17 +18,22 @@
 //! mesh walls in.
 //!
 //! **Looks.** An AC2 cell can name an appearance that swaps its mesh's materials. Each kit's looks
-//! are its own materials (`own`) and the appearances AC2's dungeons draw it in: `plain`, `haunted`
-//! and `emplite` for `basic`, `broken` for `fancy`, `human` for `castle`; for `cave`, the stones
-//! AC2's caves are drawn in.
+//! are its own materials (`own`) and the appearances AC2's dungeons draw it in that draw its pieces
+//! otherwise: `haunted` and `emplite` for `basic`, `broken` for `fancy`, `haunted` for `mine`, `human` for `castle`;
+//! for `cave`, the stones, lava and chaos AC2's caves are drawn in.
 //!
 //! **On a converted land.** A land converted from AC2 (New Dereth's) already holds every kit
 //! piece: each AC2 cell mesh its rooms and dungeons are drawn with is one of its environments, in
 //! the mesh's own materials, its cell tree cut at its doorways. The land says which in its overlay
 //! folder ([`LAND_TABLE`]). A world over such a land takes its kits' pieces from it
 //! ([`from_land`]): no environment or surface is made for them, a new dungeon's cells name the
-//! land's records, and each piece has the one look the land drew it in (`own`), which nothing
-//! changes. No install is needed for them; the kits' lights still come from one when it is given.
+//! land's records, and each piece has its own look and, where the land lists them
+//! ([`LAND_LOOKS`]), the rest of its kit's natural looks. No install is needed for them; the kits'
+//! lights still come from one when it is given.
+//!
+//! **A dungeon's look.** A dungeon built of a kit is made in one of the kit's natural looks
+//! ([`natural_looks`]), which its packs keep (`[dungeon]`, `look = "haunted"`) and which every
+//! piece added to it takes; nothing restyles it after.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -36,6 +41,9 @@ use std::path::PathBuf;
 use dereth_ac2_convert::records::{NewIds, Pictures, Records};
 use dereth_ac2_convert::source::Ac2;
 use dereth_primitives::DataId;
+
+use crate::content_check::Finding;
+use crate::error::Loc;
 
 /// The player's Asheron's Call 2 install, open, to make the kits from.
 pub type Ac2Install = Ac2;
@@ -435,22 +443,32 @@ impl Kit {
     #[must_use]
     pub const fn looks(self) -> &'static [(&'static str, Option<u32>)] {
         match self {
+            // Its plain look, which AC2 also names, draws every piece as its own.
             Self::Basic => &[
                 ("own", None),
-                ("plain", Some(0x4100_000E)),
                 ("haunted", Some(0x4100_000F)),
                 ("emplite", Some(0x4100_001F)),
             ],
             Self::Fancy => &[("own", None), ("broken", Some(0x4100_002C))],
-            Self::Tomb | Self::Mine => &[("own", None)],
+            Self::Tomb => &[("own", None)],
+            // Of the mine's cells AC2 dresses, only haunted draws its pieces otherwise (where one
+            // meets a basic hall); its plain and ice draw them as its own.
+            Self::Mine => &[("own", None), ("haunted", Some(0x4100_000F))],
             Self::Castle => &[("own", None), ("human", Some(0x4100_002B))],
+            // Each look AC2's caves are drawn in that draws a cave piece otherwise than its own
+            // or another of these: grass and two more change only the canyons' materials, and
+            // one draws the pieces as seashore does.
             Self::Cave => &[
                 ("own", None),
                 ("coldstone", Some(0x4100_0008)),
                 ("seashore", Some(0x4100_0009)),
                 ("greystone", Some(0x4100_000A)),
+                ("carved rock", Some(0x4100_000B)),
                 ("ice", Some(0x4100_0018)),
+                ("volcano", Some(0x4100_0023)),
                 ("olthoi", Some(0x4100_0026)),
+                ("volcano 2", Some(0x4100_0029)),
+                ("chaos", Some(0x4100_002A)),
                 ("red", Some(0x4100_002D)),
                 ("dark", Some(0x4100_002F)),
             ],
@@ -784,6 +802,248 @@ pub struct Ac2Piece {
     pub looks: Vec<(&'static str, Vec<DataId>)>,
 }
 
+impl Ac2Piece {
+    /// The surfaces it is drawn with in look `name`; in its kit's own, for a look it lacks.
+    #[must_use]
+    pub fn surfaces(&self, name: &str) -> &[DataId] {
+        self.looks
+            .iter()
+            .find(|(n, _)| *n == name)
+            .or_else(|| self.looks.first())
+            .map_or(&[], |(_, s)| s.as_slice())
+    }
+
+    /// The look `surfaces` draw it in, when they are one of its looks' lists.
+    #[must_use]
+    pub fn look_of(&self, surfaces: &[DataId]) -> Option<&'static str> {
+        self.looks
+            .iter()
+            .find(|(_, s)| s.as_slice() == surfaces)
+            .map(|(n, _)| *n)
+    }
+}
+
+/// The looks natural to `kit` that the world's kit pieces `pieces` offer, in the kit's order: of
+/// the looks AC2's own dungeons draw the kit in ([`Kit::looks`]), those a piece of it holds. Made
+/// from an install, each one the install holds; on a converted land, every one when the land lists
+/// its looks ([`LAND_LOOKS`]), else its own alone.
+/// These are the looks a new dungeon of the kit can be made in, and the only ones a pack may keep
+/// for one.
+#[must_use]
+pub fn natural_looks(kit: Kit, pieces: &[Ac2Piece]) -> Vec<&'static str> {
+    kit.looks()
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| {
+            pieces
+                .iter()
+                .any(|p| p.kit == kit && p.looks.iter().any(|(l, _)| l == n))
+        })
+        .collect()
+}
+
+/// The look an AC2 dungeon's rooms `rooms` (each its environment and surfaces) wear: the one most
+/// of its kit pieces' rooms are drawn in (of two as common, the one met first), the kit's own when
+/// none is drawn in a look of its kit; `None` for a dungeon with no room of a kit's piece.
+#[must_use]
+pub fn worn_look<'a>(
+    pieces: &[Ac2Piece],
+    rooms: impl IntoIterator<Item = (DataId, &'a [DataId])>,
+) -> Option<&'static str> {
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    let mut any = None;
+    for (env, surfaces) in rooms {
+        let Some(p) = pieces.iter().find(|p| p.environment == env) else {
+            continue;
+        };
+        any = any.or(p.looks.first().map(|(n, _)| *n));
+        if let Some(l) = p.look_of(surfaces) {
+            match counts.iter_mut().find(|(n, _)| *n == l) {
+                Some((_, c)) => *c += 1,
+                None => counts.push((l, 1)),
+            }
+        }
+    }
+    let mut best: Option<(&'static str, usize)> = None;
+    for (n, c) in counts {
+        if best.is_none_or(|(_, b)| c > b) {
+            best = Some((n, c));
+        }
+    }
+    best.map(|(n, _)| n).or(any)
+}
+
+/// A pack's room of a dungeon: where it is written, its environment and its surfaces.
+pub type PackRoom = (Loc, DataId, Vec<DataId>);
+
+/// What is wrong with the look of AC2 dungeon `lb`, of kit `kit` (its first room's), as packs
+/// keep it: `kept`, the look a pack keeps for it and where; `ac1`, where a pack keeps an AC1
+/// dungeon's look for it; `rooms`, the packs' rooms of it. A kept look the kit does not offer
+/// ([`natural_looks`]) is a fault; an AC1 dungeon's look kept, and rooms drawn in another look
+/// than the dungeon's (or in none of their kit's), are warnings: the dungeon opens as it is.
+#[must_use]
+pub fn look_findings(
+    lb: u16,
+    kit: Kit,
+    pieces: &[Ac2Piece],
+    kept: Option<(&Loc, &str)>,
+    ac1: Option<&Loc>,
+    rooms: &[PackRoom],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let natural = natural_looks(kit, pieces);
+    if let Some((at, look)) = kept {
+        if !natural.contains(&look) {
+            // One of the kit's looks the world's pieces don't have: a land listing none.
+            let made = if kit.looks().iter().any(|(n, _)| *n == look) {
+                ": the land this world is built over lists no such look for the kit's pieces"
+            } else {
+                ""
+            };
+            out.push(Finding {
+                at: at.clone(),
+                text: format!(
+                    "dungeon {lb:04X}: look {look:?} is not one of the {} kit's looks ({}){made}",
+                    kit.name(),
+                    natural.join(", ")
+                ),
+                warning: false,
+            });
+        }
+    }
+    if let Some(at) = ac1 {
+        out.push(Finding {
+            at: at.clone(),
+            text: format!(
+                "dungeon {lb:04X} is built of AC2's {} kit: an AC1 dungeon's look does not apply \
+                 to it",
+                kit.name()
+            ),
+            warning: true,
+        });
+    }
+    let look = kept
+        .map(|(_, l)| l)
+        .or_else(|| worn_look(pieces, rooms.iter().map(|(_, e, s)| (*e, s.as_slice()))));
+    let Some(look) = look else {
+        return out;
+    };
+    let (mut other, mut none): (Vec<&Loc>, Vec<&Loc>) = (Vec::new(), Vec::new());
+    for (at, env, surfaces) in rooms {
+        let Some(p) = pieces.iter().find(|p| p.environment == *env) else {
+            continue;
+        };
+        if p.surfaces(look) == surfaces.as_slice() {
+            continue;
+        }
+        if p.look_of(surfaces).is_some() {
+            other.push(at);
+        } else {
+            none.push(at);
+        }
+    }
+    for (rooms, what) in [
+        (
+            other,
+            format!("in another look than the dungeon's ({look})"),
+        ),
+        (none, "in no look of their kit".to_owned()),
+    ] {
+        if let Some(at) = rooms.first() {
+            out.push(Finding {
+                at: (*at).clone(),
+                text: format!("dungeon {lb:04X}: {} room(s) drawn {what}", rooms.len()),
+                warning: true,
+            });
+        }
+    }
+    out
+}
+
+/// The looks of the packs' dungeons that AC2's kits bear on ([`look_findings`]): each landblock
+/// whose packs' rooms hold one of the kits' pieces `pieces`, or for which a pack keeps an AC2
+/// kit's look. A look kept for a dungeon of AC1's pieces is a warning; one no kit offers, kept
+/// for a dungeon with no room yet, a fault.
+#[must_use]
+pub fn check_packs(packs: &[crate::source::Pack], pieces: &[Ac2Piece]) -> Vec<Finding> {
+    #[derive(Default)]
+    struct Dungeon {
+        rooms: Vec<PackRoom>,
+        kept: Option<(Loc, String)>,
+        ac1: Option<Loc>,
+    }
+    let mut by_lb: BTreeMap<u16, Dungeon> = BTreeMap::new();
+    for p in packs {
+        for e in &p.edits {
+            let d = by_lb.entry(e.landblock).or_default();
+            let cells = e
+                .cells
+                .iter()
+                .map(|c| (&c.at, c.item.environment, &c.item.surfaces));
+            let replaced = e
+                .replaces
+                .iter()
+                .map(|r| (&r.at, r.item.environment, &r.item.surfaces));
+            for (at, env, surfaces) in cells.chain(replaced) {
+                d.rooms.push((at.clone(), env, surfaces.clone()));
+            }
+            // A later pack's over an earlier's, as the editor reads them.
+            if let Some(info) = &e.dungeon {
+                if let Some(l) = &info.item.ac2_look {
+                    d.kept = Some((info.at.clone(), l.clone()));
+                }
+                if info.item.look.is_some() {
+                    d.ac1 = Some(info.at.clone());
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (lb, d) in by_lb {
+        let kit = d
+            .rooms
+            .iter()
+            .find_map(|(_, env, _)| pieces.iter().find(|p| p.environment == *env).map(|p| p.kit));
+        if let Some(kit) = kit {
+            out.extend(look_findings(
+                lb,
+                kit,
+                pieces,
+                d.kept.as_ref().map(|(at, l)| (at, l.as_str())),
+                d.ac1.as_ref(),
+                &d.rooms,
+            ));
+            continue;
+        }
+        let Some((at, look)) = &d.kept else {
+            continue;
+        };
+        let (text, warning) = if !d.rooms.is_empty() {
+            let text = format!(
+                "dungeon {lb:04X} is built of AC1's pieces: an AC2 kit's look ({look:?}) does not \
+                 apply to it"
+            );
+            (text, true)
+        } else if !Kit::ALL
+            .iter()
+            .any(|k| natural_looks(*k, pieces).contains(&look.as_str()))
+        {
+            (
+                format!("dungeon {lb:04X}: look {look:?} is no look of the AC2 kits offered"),
+                false,
+            )
+        } else {
+            continue;
+        };
+        out.push(Finding {
+            at: at.clone(),
+            text,
+            warning,
+        });
+    }
+    out
+}
+
 /// The most lights a kit offers: the commonest in its dungeons.
 pub const LIGHTS: usize = 8;
 
@@ -899,7 +1159,23 @@ pub const LAND_TABLE: &str = "environments.tsv";
 /// the environment and the surfaces its cells name. A mesh made both for a building's rooms and
 /// for the dungeons is the dungeons' here, as a kit's pieces are dungeon pieces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LandEnvironments(BTreeMap<u32, (DataId, Vec<DataId>)>);
+pub struct LandEnvironments {
+    rooms: BTreeMap<u32, (DataId, Vec<DataId>)>,
+    /// The land's looks ([`LAND_LOOKS`]), by mesh and appearance; `None` for a land that lists
+    /// none.
+    looks: Option<BTreeMap<(u32, u32), Vec<DataId>>>,
+}
+
+/// The file beside [`LAND_TABLE`] naming the surfaces each AC2 cell mesh a dungeon is drawn with
+/// takes in each of the looks it can be dressed in: a line per mesh and appearance, `mesh
+/// appearance surfaces`, tab-separated under the header [`LOOKS_HEADER`], the ids in hex and the
+/// surfaces apart by spaces, as many as the mesh's own list and in its order (a slot for each of
+/// the mesh's materials, then the clear one). A mesh and appearance it leaves out draws as the
+/// mesh's own; a land without the file offers each piece's own look alone.
+pub const LAND_LOOKS: &str = "looks.tsv";
+
+/// The first line of [`LAND_LOOKS`], which a reader takes as its format.
+pub const LOOKS_HEADER: &str = "mesh\tappearance\tsurfaces";
 
 impl LandEnvironments {
     /// The table in `text`.
@@ -931,15 +1207,62 @@ impl LandEnvironments {
                 rows.insert(mesh, row);
             }
         }
-        Ok(Self(
-            rows.into_iter()
+        Ok(Self {
+            rooms: rows
+                .into_iter()
                 .map(|(m, (_, env, surfaces))| (m, (env, surfaces)))
                 .collect(),
-        ))
+            looks: None,
+        })
     }
 
-    /// The table of the world's land: the last of `imports` (overlay folders) that holds one.
-    /// `None` when none does, as for a land not converted from AC2.
+    /// The land's looks in `text` ([`LAND_LOOKS`]) taken in.
+    ///
+    /// # Errors
+    /// Another header; a line that is not a mesh, an appearance and surfaces; a mesh the land's
+    /// table lacks; or surfaces not as many as the mesh's own.
+    pub fn read_looks(&mut self, text: &str) -> Result<(), String> {
+        let mut lines = text.lines();
+        if lines.next().map(str::trim_end) != Some(LOOKS_HEADER) {
+            return Err(format!("line 1: not the header {LOOKS_HEADER:?}"));
+        }
+        let hex = |s: &str, n: usize| {
+            u32::from_str_radix(s.trim(), 16).map_err(|_| format!("line {n}: {s:?} is not an id"))
+        };
+        let mut looks = BTreeMap::new();
+        for (k, line) in lines.enumerate() {
+            let n = k + 2;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            let [mesh, key, surfaces] = cols[..] else {
+                return Err(format!("line {n}: not three columns"));
+            };
+            let mesh = hex(mesh, n)?;
+            let surfaces = surfaces
+                .split_whitespace()
+                .map(|s| hex(s, n).map(DataId))
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some((_, own)) = self.rooms.get(&mesh) else {
+                return Err(format!("line {n}: mesh {mesh:08X} is not in {LAND_TABLE}"));
+            };
+            if surfaces.len() != own.len() {
+                return Err(format!(
+                    "line {n}: {} surfaces, and mesh {mesh:08X} draws with {}",
+                    surfaces.len(),
+                    own.len()
+                ));
+            }
+            looks.insert((mesh, hex(key, n)?), surfaces);
+        }
+        self.looks = Some(looks);
+        Ok(())
+    }
+
+    /// The table of the world's land: the last of `imports` (overlay folders) that holds one,
+    /// with its looks when that folder lists them ([`LAND_LOOKS`]). `None` when none does, as for
+    /// a land not converted from AC2.
     ///
     /// # Errors
     /// A table that will not read or parse.
@@ -948,9 +1271,17 @@ impl LandEnvironments {
             let path = dir.join(LAND_TABLE);
             match std::fs::read_to_string(&path) {
                 Ok(text) => {
-                    return Self::parse(&text)
-                        .map(Some)
-                        .map_err(|e| format!("{}: {e}", path.display()));
+                    let mut land =
+                        Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let looks = dir.join(LAND_LOOKS);
+                    match std::fs::read_to_string(&looks) {
+                        Ok(text) => land
+                            .read_looks(&text)
+                            .map_err(|e| format!("{}: {e}", looks.display()))?,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(format!("{}: {e}", looks.display())),
+                    }
+                    return Ok(Some(land));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -962,13 +1293,28 @@ impl LandEnvironments {
     /// The environment mesh `mesh` became and the surfaces its cells name.
     #[must_use]
     pub fn get(&self, mesh: u32) -> Option<&(DataId, Vec<DataId>)> {
-        self.0.get(&mesh)
+        self.rooms.get(&mesh)
+    }
+
+    /// The looks of piece `mesh` of kit `kit`, its own list `own` first: with the land's looks
+    /// listed, each of the kit's natural looks, the land's list for it, or `own` where it lists
+    /// none; else its own alone.
+    fn looks_of(&self, kit: Kit, mesh: u32, own: &[DataId]) -> Vec<(&'static str, Vec<DataId>)> {
+        let mut out = vec![(kit.looks()[0].0, own.to_vec())];
+        if let Some(looks) = &self.looks {
+            for &(name, key) in &kit.looks()[1..] {
+                let listed = key.and_then(|k| looks.get(&(mesh, k)));
+                out.push((name, listed.map_or_else(|| own.to_vec(), Clone::clone)));
+            }
+        }
+        out
     }
 }
 
 /// Every piece of `kits` as the land `land` holds it, in the order of [`PIECES`]: the land's
-/// environment for its mesh, and one look, the kit's own (`own`), the surfaces the land's cells
-/// name. Answers the pieces, and those the land lacks (left out).
+/// environment for its mesh; its own look (`own`), the surfaces the land's cells name; and where
+/// the land lists looks ([`LAND_LOOKS`]), the rest of its kit's natural looks. Answers the pieces,
+/// and those the land lacks (left out).
 #[must_use]
 pub fn from_land(
     land: &LandEnvironments,
@@ -983,7 +1329,7 @@ pub fn from_land(
                 mesh,
                 label,
                 environment: *environment,
-                looks: vec![(kit.looks()[0].0, surfaces.clone())],
+                looks: land.looks_of(kit, mesh, surfaces),
             }),
             None => lacks.push((kit, mesh, label)),
         }
@@ -1061,6 +1407,203 @@ mod tests {
         let e = LandEnvironments::parse("mesh\tmade_for\tenvironment\tsurfaces\n0100\tdungeon\n")
             .unwrap_err();
         assert!(e.contains("line 2"), "{e}");
+    }
+
+    /// A piece of `kit` whose looks are `looks`, each a list of one surface numbered after it.
+    fn piece(kit: Kit, env: u32, looks: &[&'static str]) -> Ac2Piece {
+        Ac2Piece {
+            kit,
+            mesh: 0x0100_0042,
+            label: "straight",
+            environment: DataId(env),
+            looks: looks
+                .iter()
+                .zip(env + 0x100..)
+                .map(|(n, s)| (*n, vec![DataId(s)]))
+                .collect(),
+        }
+    }
+
+    /// A kit's natural looks are those AC2's dungeons draw it in that its pieces hold, in the
+    /// kit's order: every one for a kit made from the install, its own alone for a land listing
+    /// none, and none of another kit's.
+    #[test]
+    fn a_kits_natural_looks_are_those_its_pieces_hold_of_ac2s_own() {
+        let made = [piece(
+            Kit::Basic,
+            0x0D00_0001,
+            &["own", "plain", "haunted", "emplite"],
+        )];
+        // Plain, which AC2 names too, draws every basic piece as its own: not offered.
+        assert_eq!(
+            natural_looks(Kit::Basic, &made),
+            ["own", "haunted", "emplite"]
+        );
+        let land = [
+            piece(Kit::Basic, 0x0D00_0001, &["own"]),
+            piece(Kit::Fancy, 0x0D00_0002, &["own", "broken"]),
+            piece(Kit::Mine, 0x0D00_0003, &["own", "ice"]),
+        ];
+        assert_eq!(natural_looks(Kit::Basic, &land), ["own"]);
+        assert_eq!(natural_looks(Kit::Fancy, &land), ["own", "broken"]);
+        assert_eq!(
+            natural_looks(Kit::Mine, &land),
+            ["own"],
+            "not one of the mine's"
+        );
+        assert!(natural_looks(Kit::Castle, &land).is_empty());
+        // Every look AC2 draws the cave and the mine in otherwise than their own: the cave's lava
+        // and carved rock among them, and the mine's haunted.
+        let all = |kit: Kit, env: u32| {
+            let names: Vec<&'static str> = kit.looks().iter().map(|(n, _)| *n).collect();
+            piece(kit, env, &names)
+        };
+        let made = [all(Kit::Cave, 0x0D00_0004), all(Kit::Mine, 0x0D00_0005)];
+        let cave = natural_looks(Kit::Cave, &made);
+        assert_eq!(cave.len(), 12, "{cave:?}");
+        for look in ["carved rock", "volcano", "volcano 2", "chaos", "olthoi"] {
+            assert!(cave.contains(&look), "{look}: {cave:?}");
+        }
+        assert_eq!(natural_looks(Kit::Mine, &made), ["own", "haunted"]);
+    }
+
+    /// A kept look the dungeon's kit does not offer is a fault; one it does is none. Rooms in
+    /// another look than the kept one, or in none of their kit's, and an AC1 dungeon's look kept,
+    /// are warnings; with no look kept, the dungeon's look is the one most of its rooms wear.
+    #[test]
+    fn a_look_the_kit_does_not_offer_is_a_fault_and_mixed_rooms_a_warning() {
+        let p = piece(Kit::Basic, 0x0D00_0001, &["own", "haunted"]);
+        let pieces = [p.clone()];
+        let at = Loc::new(std::path::Path::new("0102.toml"), 1);
+        let room = |look: &str| (at.clone(), p.environment, p.surfaces(look).to_vec());
+        let found = |kept: Option<&str>, ac1: bool, rooms: &[PackRoom]| {
+            look_findings(
+                0x0102,
+                Kit::Basic,
+                &pieces,
+                kept.map(|l| (&at, l)),
+                ac1.then_some(&at),
+                rooms,
+            )
+            .into_iter()
+            .map(|f| (f.text, f.warning))
+            .collect::<Vec<_>>()
+        };
+        assert!(found(Some("haunted"), false, &[room("haunted")]).is_empty());
+        let wrong = found(Some("broken"), false, &[]);
+        assert_eq!(wrong.len(), 1);
+        assert!(
+            !wrong[0].1
+                && wrong[0]
+                    .0
+                    .contains("\"broken\" is not one of the basic kit's"),
+            "{wrong:?}"
+        );
+        assert!(!wrong[0].0.contains("land"), "{wrong:?}");
+        let unlisted = found(Some("emplite"), false, &[]);
+        assert!(
+            !unlisted[0].1 && unlisted[0].0.contains("lists no such look"),
+            "{unlisted:?}"
+        );
+        let mixed = found(Some("haunted"), false, &[room("haunted"), room("own")]);
+        assert_eq!(
+            mixed,
+            [(
+                "dungeon 0102: 1 room(s) drawn in another look than the dungeon's (haunted)".into(),
+                true
+            )]
+        );
+        let odd = (at.clone(), p.environment, vec![DataId(7)]);
+        let worn = found(
+            None,
+            true,
+            &[room("own"), room("own"), room("haunted"), odd],
+        );
+        assert_eq!(worn.len(), 3, "{worn:?}");
+        assert!(worn.iter().all(|(_, w)| *w));
+        assert!(worn[1].0.contains("dungeon's (own)"), "{worn:?}");
+        assert!(worn[2].0.contains("no look of their kit"), "{worn:?}");
+    }
+
+    /// The look a dungeon's rooms wear: the commonest of their kit's looks among them, the first
+    /// met of two as common, the kit's own when none wears one; none with no kit room.
+    #[test]
+    fn a_dungeons_worn_look_is_its_rooms_commonest() {
+        let p = piece(Kit::Basic, 0x0D00_0001, &["own", "emplite", "haunted"]);
+        let pieces = [p.clone()];
+        let rooms = |looks: &[&str]| -> Vec<(DataId, Vec<DataId>)> {
+            looks
+                .iter()
+                .map(|l| (p.environment, p.surfaces(l).to_vec()))
+                .collect()
+        };
+        let worn = |r: &[(DataId, Vec<DataId>)]| {
+            worn_look(&pieces, r.iter().map(|(e, s)| (*e, s.as_slice())))
+        };
+        assert_eq!(
+            worn(&rooms(&["emplite", "haunted", "haunted"])),
+            Some("haunted")
+        );
+        assert_eq!(worn(&rooms(&["emplite", "haunted"])), Some("emplite"));
+        assert_eq!(worn(&[(p.environment, vec![DataId(7)])]), Some("own"));
+        assert_eq!(worn(&[(DataId(0x0D00_0009), vec![])]), None);
+    }
+
+    /// A land's table holding one basic mesh, its own list three surfaces.
+    const ONE_MESH: &str = "mesh\tmade_for\tenvironment\tsurfaces\n\
+                            01000042\tdungeon\t0D00C002\t0800C001 0800C002 0800C003\n";
+
+    /// A land listing its looks gives each piece every natural look of its kit: the land's list
+    /// for each it names, the piece's own for one it leaves out, and nothing of another kit's look;
+    /// a land listing none gives its own alone.
+    #[test]
+    fn a_lands_looks_give_its_pieces_every_natural_look_their_own_where_unlisted() {
+        let basic = BTreeSet::from([Kit::Basic]);
+        let mut land = LandEnvironments::parse(ONE_MESH).unwrap();
+        let (pieces, _) = from_land(&land, &basic);
+        assert_eq!(natural_looks(Kit::Basic, &pieces), ["own"]);
+        land.read_looks(&format!(
+            "{LOOKS_HEADER}\n\
+             01000042\t4100000F\t0800D001 0800D002 0800C003\n\
+             01000042\t4100002C\t0800E001 0800E002 0800C003\n"
+        ))
+        .unwrap();
+        let (pieces, _) = from_land(&land, &basic);
+        assert_eq!(
+            natural_looks(Kit::Basic, &pieces),
+            ["own", "haunted", "emplite"]
+        );
+        let own = land.get(0x0100_0042).unwrap().1.clone();
+        let p = &pieces[0];
+        assert_eq!(p.looks[0].1, own);
+        assert_eq!(
+            p.surfaces("haunted"),
+            [
+                DataId(0x0800_D001),
+                DataId(0x0800_D002),
+                DataId(0x0800_C003)
+            ]
+        );
+        assert_eq!(p.surfaces("emplite"), own.as_slice(), "not listed: its own");
+        assert!(p.looks.iter().all(|(n, _)| *n != "broken"));
+    }
+
+    /// A land's looks under another header, with a line of another surface count than its mesh's
+    /// own list, or naming a mesh the land's table lacks, are refused.
+    #[test]
+    fn a_lands_looks_of_another_format_or_surface_count_are_refused() {
+        let land = LandEnvironments::parse(ONE_MESH).unwrap();
+        let read = |text: &str| land.clone().read_looks(text);
+        let e = read("mesh\tlook\tsurfaces\n").unwrap_err();
+        assert!(e.contains("line 1"), "{e}");
+        let e = read(&format!(
+            "{LOOKS_HEADER}\n01000042\t4100000F\t0800D001 0800D002\n"
+        ))
+        .unwrap_err();
+        assert!(e.contains("line 2: 2 surfaces") && e.contains("3"), "{e}");
+        let e = read(&format!("{LOOKS_HEADER}\n0100003F\t4100000F\t0800D001\n")).unwrap_err();
+        assert!(e.contains("0100003F"), "{e}");
+        assert!(read(&format!("{LOOKS_HEADER}\n")).is_ok());
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod build;
 mod buildings;
 mod classic;
 mod conflicts;
+mod dungeon_looks;
 mod format;
 mod import;
 mod layer_rows;
