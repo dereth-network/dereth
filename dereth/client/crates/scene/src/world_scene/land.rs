@@ -412,7 +412,7 @@ impl LandContext {
             shell_placements,
             parts_not_drawn,
         } = gathered;
-        // Gathered off the frame, they were counted in the thread's own cache.
+        // Gathered off the frame, they were counted in the bake thread's own cache.
         self.bake.parts_not_drawn += parts_not_drawn;
         let pending_before = self.bake.pending_surfaces;
         let look_pending_before = self

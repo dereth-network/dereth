@@ -2847,22 +2847,26 @@ struct LandContext {
     /// Whether a bake may leave textures pending on the worker: set with a streaming budget,
     /// that is on a connected client. Offline runs, captures and the tests bake synchronously.
     defer_mips: bool,
-    /// The thread that bakes blocks' objects off the frame while the landscape streams over
-    /// several frames; `None` before it is first wanted, or where it could not be started.
+    /// The threads that bake blocks' objects off the frame while the landscape streams over
+    /// several frames; `None` before they are first wanted, or where not one could be started.
     bakes: Option<bake_worker::BakeWorker>,
+    /// How many threads [`Self::bakes`] starts: as many as the machine has room for, unless
+    /// told ([`SceneDraw::bake_on_threads`]).
+    bake_threads: Option<usize>,
     bakes_failed: bool,
     /// The generation of what a bake is made from besides the block (the ground):
     /// bumped whenever it changes, so a bake off the frame for an older one is thrown away.
     bake_epoch: u64,
     /// What bakes off the frame are made from, for [`Self::bake_epoch`] and the switches.
     bake_from: Option<Arc<bake_worker::BakeFrom>>,
-    /// The blocks asked of the thread and not yet taken, each with what it was asked for.
+    /// The blocks asked of the bake threads and not yet taken, each with what it was asked for.
     // ORDER-OK: looked up by block only.
     bakes_asked: HashMap<(i32, i32), bake_worker::BakeKey>,
-    /// The blocks the thread is done with, waiting for their build.
+    /// The blocks the bake threads are done with, waiting for their build.
     // ORDER-OK: looked up by block only.
     bakes_done: HashMap<(i32, i32), bake_worker::BakeDone>,
-    /// The blocks the thread found no record for: built on the frame, which finds none either.
+    /// The blocks the bake threads found no record for: built on the frame, which finds none
+    /// either.
     bakes_on_frame: HashSet<(i32, i32)>,
     /// How many blocks' objects have been baked on the frame, and how many off it.
     objects_baked: (u64, u64),

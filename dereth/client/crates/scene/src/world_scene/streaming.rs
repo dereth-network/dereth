@@ -181,6 +181,7 @@ impl SceneDraw {
             mip_worker: crate::mip_worker::MipWorker::new(),
             defer_mips: cfg.stream_budget.is_some(),
             bakes: None,
+            bake_threads: None,
             bakes_failed: false,
             bake_epoch: 0,
             bake_from: None,

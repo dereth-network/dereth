@@ -3,15 +3,18 @@
 //! While the landscape streams over several frames (a connected client), the part of a block's
 //! bake that needs no device is made on a thread of its own: the block's mesh, what stands on it
 //! ([`land::place_objects`]) and every placement's triangles gathered by surface
-//! ([`land::gather_objects`]), which together are most of a bake's time. The frame finishes it:
+//! ([`land::gather_objects`]), which together are most of a bake's time. A few threads bake at
+//! once ([`bake_threads`]), each block on one of them, so the blocks round a portal's arrival are
+//! baked side by side rather than one after another. The frame finishes them:
 //! the pictures and pipeline states the surfaces resolve to, the interior cells and the
 //! buildings' openings ([`LandContext::finish_objects`]). Both sides run the same functions as a
 //! bake on the frame does, so a block baked off the frame is the block baked on it; an offline run
 //! or a capture bakes on the frame.
 //!
-//! The thread also decodes the pictures of the block's surfaces the frame has not resolved yet,
+//! The bake also decodes the pictures of the block's surfaces the frame has not resolved yet,
 //! as texture resolution decodes them, with their compressed mip chains, and works out each
-//! surface's bounding sphere: the frame resolves the surfaces from those.
+//! surface's bounding sphere: the frame resolves the surfaces from those. Bakes under way at once
+//! share the pictures they decode ([`SharedPictures`]): neighboring blocks name many of the same.
 //!
 //! A bake is made for what it was asked under ([`BakeKey`]): the block's detail, the land's
 //! inputs and the switches. One that comes back for anything else is thrown away and asked for
@@ -70,29 +73,44 @@ pub(super) struct BakeDone {
     pub(super) objects: PreparedObjects,
 }
 
-/// What the thread shares with the frame: the blocks asked for and not started, and the viewer's
-/// block, the nearest to which is started first.
-struct Queue {
-    jobs: Vec<BakeJob>,
+/// A job for a [`Pool`]: the block it is for. The waiting job nearest the viewer's block is
+/// started first.
+trait ForBlock: Send + 'static {
+    fn block(&self) -> (i32, i32);
+}
+
+impl ForBlock for BakeJob {
+    fn block(&self) -> (i32, i32) {
+        (self.key.spec.block_x, self.key.spec.block_y)
+    }
+}
+
+/// What a pool's threads share with the frame: the jobs asked for and not started, and the
+/// viewer's block, the nearest to which is started first.
+struct Queue<J> {
+    jobs: Vec<J>,
     viewer: (i32, i32),
     stop: bool,
 }
 
-/// The thread that bakes blocks' objects off the frame.
-pub(super) struct BakeWorker {
-    shared: Arc<(Mutex<Queue>, Condvar)>,
-    done: mpsc::Receiver<(SlotSpec, Option<BakeDone>)>,
+/// Threads that take jobs from one queue, the waiting job nearest the viewer first, each making
+/// what a job makes through a state of its own, and hand back what they made as they finish.
+struct Pool<J, R> {
+    shared: Arc<(Mutex<Queue<J>>, Condvar)>,
+    done: mpsc::Receiver<R>,
+    threads: usize,
 }
 
-impl std::fmt::Debug for BakeWorker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BakeWorker").finish_non_exhaustive()
-    }
-}
-
-impl BakeWorker {
-    /// Start the thread; `None` where it cannot be started, and blocks are baked on the frame.
-    pub(super) fn start() -> Option<Self> {
+impl<J: ForBlock, R: Send + 'static> Pool<J, R> {
+    /// Start up to `threads` threads named `name`, each making its state with `state` and each
+    /// job's result with `work`. As many as start make the pool; `None` where not one does (a
+    /// build with no threads).
+    fn start<S: 'static>(
+        name: &str,
+        threads: usize,
+        state: impl Fn() -> S + Send + Clone + 'static,
+        work: fn(J, &mut S) -> R,
+    ) -> Option<Self> {
         let shared = Arc::new((
             Mutex::new(Queue {
                 jobs: Vec::new(),
@@ -102,40 +120,42 @@ impl BakeWorker {
             Condvar::new(),
         ));
         let (send, done) = mpsc::channel();
-        let queue = Arc::clone(&shared);
-        crate::workers::spawn("landblock bakes", move || run(&queue, &send)).ok()?;
-        Some(Self { shared, done })
+        let mut started = 0;
+        for _ in 0..threads.max(1) {
+            let (queue, send, state) = (Arc::clone(&shared), send.clone(), state.clone());
+            if crate::workers::spawn(name, move || run(&queue, &send, state, work)).is_err() {
+                break;
+            }
+            started += 1;
+        }
+        (started > 0).then_some(Self {
+            shared,
+            done,
+            threads: started,
+        })
     }
 
-    /// Bake `job`'s block too, in place of any job for it still waiting, with the viewer in block
+    /// Make `job` too, in place of any job for its block still waiting, with the viewer in block
     /// `viewer`.
-    pub(super) fn ask(&self, job: BakeJob, viewer: (i32, i32)) {
+    fn ask(&self, job: J, viewer: (i32, i32)) {
         let (lock, wake) = &*self.shared;
         let mut q = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let block = (job.key.spec.block_x, job.key.spec.block_y);
-        q.jobs
-            .retain(|j| (j.key.spec.block_x, j.key.spec.block_y) != block);
+        let block = job.block();
+        q.jobs.retain(|j| j.block() != block);
         q.jobs.push(job);
         q.viewer = viewer;
         wake.notify_one();
     }
 
     /// Drop the jobs still waiting that `keep` does not keep, with the viewer in block `viewer`.
-    pub(super) fn keep(&self, viewer: (i32, i32), keep: impl Fn((i32, i32)) -> bool) {
+    fn keep(&self, viewer: (i32, i32), keep: impl Fn((i32, i32)) -> bool) {
         let mut q = self.shared.0.lock().unwrap_or_else(PoisonError::into_inner);
         q.viewer = viewer;
-        q.jobs
-            .retain(|j| keep((j.key.spec.block_x, j.key.spec.block_y)));
-    }
-
-    /// A block the thread is done with: its spec, and the bake, or `None` for a block whose
-    /// record the files do not hold.
-    pub(super) fn try_take(&self) -> Option<(SlotSpec, Option<BakeDone>)> {
-        self.done.try_recv().ok()
+        q.jobs.retain(|j| keep(j.block()));
     }
 }
 
-impl Drop for BakeWorker {
+impl<J, R> Drop for Pool<J, R> {
     fn drop(&mut self) {
         let (lock, wake) = &*self.shared;
         lock.lock().unwrap_or_else(PoisonError::into_inner).stop = true;
@@ -143,10 +163,15 @@ impl Drop for BakeWorker {
     }
 }
 
-/// The thread: the job nearest the viewer, baked, until told to stop or the frame's side is gone.
-/// Its decode memo is its own, kept for its life.
-fn run(shared: &(Mutex<Queue>, Condvar), send: &mpsc::Sender<(SlotSpec, Option<BakeDone>)>) {
-    let mut cache = BakeCache::default();
+/// One of a pool's threads: the waiting job nearest the viewer, made, until told to stop or the
+/// frame's side is gone. Its state is its own, kept for its life.
+fn run<J: ForBlock, R, S>(
+    shared: &(Mutex<Queue<J>>, Condvar),
+    send: &mpsc::Sender<R>,
+    state: impl FnOnce() -> S,
+    work: fn(J, &mut S) -> R,
+) {
+    let mut state = state();
     loop {
         let job = {
             let (lock, wake) = shared;
@@ -158,8 +183,9 @@ fn run(shared: &(Mutex<Queue>, Condvar), send: &mpsc::Sender<(SlotSpec, Option<B
                 return;
             }
             let viewer = q.viewer;
-            let apart = |j: &BakeJob| {
-                let (dx, dy) = (j.key.spec.block_x - viewer.0, j.key.spec.block_y - viewer.1);
+            let apart = |j: &J| {
+                let (x, y) = j.block();
+                let (dx, dy) = (x - viewer.0, y - viewer.1);
                 (dx.abs().max(dy.abs()), dx * dx + dy * dy)
             };
             let nearest = (0..q.jobs.len())
@@ -167,16 +193,162 @@ fn run(shared: &(Mutex<Queue>, Condvar), send: &mpsc::Sender<(SlotSpec, Option<B
                 .unwrap_or(0);
             q.jobs.swap_remove(nearest)
         };
-        let spec = job.key.spec;
-        if send.send((spec, bake(job, &mut cache))).is_err() {
+        if send.send(work(job, &mut state)).is_err() {
             return;
         }
     }
 }
 
-/// `job`'s block baked as far as it is without the device, through `cache`; `None` for a block
-/// whose record the files do not hold.
-fn bake(job: BakeJob, cache: &mut BakeCache) -> Option<BakeDone> {
+/// How many blocks are baked at once off the frame on a machine of `cores` hardware threads: one
+/// for every four, and at least one, so a small machine bakes one at a time as before. At most
+/// four: each bake decodes its pictures on a few threads of its own, and the frame keeps cores of
+/// its own.
+fn bake_threads_for(cores: usize) -> usize {
+    (cores / 4).clamp(1, 4)
+}
+
+/// [`bake_threads_for`] this machine; one where it cannot say (a build with no threads).
+fn bake_threads() -> usize {
+    bake_threads_for(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+}
+
+/// The most pictures [`SharedPictures`] keeps: past it they are forgotten, and decoded again where
+/// another bake wants one.
+const SHARED_PICTURES: usize = 256;
+
+/// The pictures decoded by the bakes under way, by surface, for the threads to share: blocks side
+/// by side name many of the same pictures, and each is decoded once for all of them. A picture is
+/// the same whichever bake decodes it. Forgotten when the last bake under way finishes, when the
+/// bakes are made from anything else (`F`, a [`BakeFrom`]), and past [`SHARED_PICTURES`].
+struct SharedPictures<F, P>(Mutex<Shared<F, P>>);
+
+/// What [`SharedPictures`] holds.
+struct Shared<F, P> {
+    /// What the pictures were decoded from.
+    from: Option<Arc<F>>,
+    /// How many bakes are under way.
+    bakes: usize,
+    /// Each surface's picture, or the one decoding it: `None` for one with no picture.
+    pictures: HashMap<DataId, Arc<std::sync::OnceLock<Option<Arc<P>>>>>,
+}
+
+impl<F, P> Default for SharedPictures<F, P> {
+    fn default() -> Self {
+        Self(Mutex::new(Shared {
+            from: None,
+            bakes: 0,
+            pictures: HashMap::new(),
+        }))
+    }
+}
+
+impl<F, P> SharedPictures<F, P> {
+    /// A bake from `from` under way, until what this returns is dropped.
+    fn enter(&self, from: &Arc<F>) -> Underway<'_, F, P> {
+        let mut s = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !s.from.as_ref().is_some_and(|f| Arc::ptr_eq(f, from)) {
+            s.from = Some(Arc::clone(from));
+            s.pictures.clear();
+        }
+        s.bakes += 1;
+        Underway(self)
+    }
+
+    /// Surface `surface`'s picture from `from`: the one another bake under way has decoded or is
+    /// decoding, waited for, or `decode`d here.
+    fn picture(
+        &self,
+        from: &Arc<F>,
+        surface: DataId,
+        decode: impl FnOnce() -> Option<P>,
+    ) -> Option<Arc<P>> {
+        let cell = {
+            let mut s = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if !s.from.as_ref().is_some_and(|f| Arc::ptr_eq(f, from)) {
+                drop(s);
+                return decode().map(Arc::new);
+            }
+            if s.pictures.len() >= SHARED_PICTURES && !s.pictures.contains_key(&surface) {
+                s.pictures.clear();
+            }
+            Arc::clone(s.pictures.entry(surface).or_default())
+        };
+        cell.get_or_init(|| decode().map(Arc::new)).clone()
+    }
+}
+
+/// A bake under way ([`SharedPictures::enter`]); the last to finish forgets the pictures.
+struct Underway<'a, F, P>(&'a SharedPictures<F, P>);
+
+impl<F, P> Drop for Underway<'_, F, P> {
+    fn drop(&mut self) {
+        let mut s = self.0 .0.lock().unwrap_or_else(PoisonError::into_inner);
+        s.bakes = s.bakes.saturating_sub(1);
+        if s.bakes == 0 {
+            s.from = None;
+            s.pictures.clear();
+        }
+    }
+}
+
+/// The threads that bake blocks' objects off the frame, each block on one of them, each thread
+/// with a decode memo of its own and the pictures shared ([`SharedPictures`]).
+pub(super) struct BakeWorker(Pool<BakeJob, (SlotSpec, Option<BakeDone>)>);
+
+impl std::fmt::Debug for BakeWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BakeWorker")
+            .field("threads", &self.0.threads)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BakeWorker {
+    /// Start [`bake_threads`] threads, or `threads` when given; `None` where not one can be
+    /// started, and blocks are baked on the frame.
+    pub(super) fn start(threads: Option<usize>) -> Option<Self> {
+        let pictures: Arc<SharedPictures<BakeFrom, PrefetchedTexture>> = Arc::default();
+        Pool::start(
+            "landblock bakes",
+            threads.unwrap_or_else(bake_threads),
+            move || (BakeCache::default(), Arc::clone(&pictures)),
+            |job: BakeJob, (cache, pictures)| (job.key.spec, bake(job, cache, pictures)),
+        )
+        .map(Self)
+    }
+
+    /// How many threads bake.
+    pub(super) fn threads(&self) -> usize {
+        self.0.threads
+    }
+
+    /// Bake `job`'s block too, in place of any job for it still waiting, with the viewer in block
+    /// `viewer`.
+    pub(super) fn ask(&self, job: BakeJob, viewer: (i32, i32)) {
+        self.0.ask(job, viewer);
+    }
+
+    /// Drop the jobs still waiting that `keep` does not keep, with the viewer in block `viewer`.
+    pub(super) fn keep(&self, viewer: (i32, i32), keep: impl Fn((i32, i32)) -> bool) {
+        self.0.keep(viewer, keep);
+    }
+
+    /// A block a thread is done with: its spec, and the bake, or `None` for a block whose
+    /// record the files do not hold.
+    pub(super) fn try_take(&self) -> Option<(SlotSpec, Option<BakeDone>)> {
+        self.0.done.try_recv().ok()
+    }
+}
+
+/// `job`'s block baked as far as it is without the device, through `cache`, its pictures shared
+/// with the other bakes under way through `pictures`; `None` for a block whose record the files
+/// do not hold.
+fn bake(
+    job: BakeJob,
+    cache: &mut BakeCache,
+    pictures: &SharedPictures<BakeFrom, PrefetchedTexture>,
+) -> Option<BakeDone> {
+    let _underway = pictures.enter(&job.from);
     let from = &*job.from;
     let spec = job.key.spec;
     let (bx, by) = (spec.block_x, spec.block_y);
@@ -243,7 +415,9 @@ fn bake(job: BakeJob, cache: &mut BakeCache) -> Option<BakeDone> {
         .filter(|s| !job.known.contains(s))
         .collect();
     let textures = in_parallel(&wanted, picture_threads(), |&s| {
-        prefetch(from, s).map(|t| (s, Arc::new(t)))
+        pictures
+            .picture(&job.from, s, || prefetch(from, s))
+            .map(|t| (s, t))
     })
     .into_iter()
     .flatten()
@@ -344,7 +518,7 @@ fn prefetch(from: &BakeFrom, surface: DataId) -> Option<PrefetchedTexture> {
 pub(super) enum OffFrame {
     /// Baked off the frame: the build finishes them.
     Ready(Box<BakeDone>),
-    /// Asked of the thread and not done: the block waits.
+    /// Asked of the threads and not done: the block waits.
     Wait,
     /// Baked on the frame, by the build.
     OnFrame,
@@ -362,7 +536,7 @@ impl SceneDraw {
         }
     }
 
-    /// Take the blocks the thread is done with, and forget, there and here, the blocks no longer
+    /// Take the blocks the threads are done with, and forget, there and here, the blocks no longer
     /// queued.
     pub(super) fn take_bakes(&mut self, ws: &WorldState) {
         let Some(worker) = self.land.bakes.as_ref() else {
@@ -393,7 +567,7 @@ impl SceneDraw {
 
     /// What block `block`'s build, `work`, does with its objects. While the landscape streams
     /// over several frames, a build that bakes the block's objects with the world's own look
-    /// takes them baked off the frame: ready when the thread has them for what the block would be
+    /// takes them baked off the frame: ready when the threads have them for what the block would be
     /// baked for now, and asked for otherwise while the block waits. Anything else bakes on the
     /// frame, the viewer's own block among it while the world is drawn: a window built round the
     /// viewer stands the camera and the body on that block at once. While the world is hidden (the
@@ -450,7 +624,7 @@ impl SceneDraw {
             return OffFrame::Wait;
         }
         if self.land.bakes.is_none() {
-            self.land.bakes = BakeWorker::start();
+            self.land.bakes = BakeWorker::start(self.land.bake_threads);
             self.land.bakes_failed = self.land.bakes.is_none();
         }
         let from = self.bake_from(store, knobs);
@@ -513,6 +687,23 @@ impl SceneDraw {
     pub fn objects_baked(&self) -> (u64, u64) {
         self.land.objects_baked
     }
+
+    /// Bake blocks' objects off the frame on `threads` threads (at least one) from here on,
+    /// however many the machine has room for. Threads already baking finish what they hold and
+    /// stop; the blocks they were asked for are asked of the new ones.
+    pub fn bake_on_threads(&mut self, threads: usize) {
+        self.land.bake_threads = Some(threads.max(1));
+        self.land.bakes = None;
+        self.land.bakes_failed = false;
+        self.land.bakes_asked.clear();
+    }
+
+    /// How many threads bake blocks' objects off the frame: none before the first block is
+    /// asked of them, or where not one could be started.
+    #[must_use]
+    pub fn bake_threads(&self) -> usize {
+        self.land.bakes.as_ref().map_or(0, BakeWorker::threads)
+    }
 }
 
 #[cfg(test)]
@@ -533,5 +724,105 @@ mod tests {
             );
         }
         assert!(in_parallel(&[] as &[u32], 4, |&k| k).is_empty());
+    }
+
+    /// A job that comes to a meeting of `want` and waits there for the rest.
+    struct Meeting {
+        block: (i32, i32),
+        here: Arc<(Mutex<usize>, Condvar)>,
+        want: usize,
+    }
+
+    impl ForBlock for Meeting {
+        fn block(&self) -> (i32, i32) {
+            self.block
+        }
+    }
+
+    /// Whether everyone came to `m`'s meeting while this one waited there.
+    fn attend(m: Meeting, (): &mut ()) -> bool {
+        let (lock, wake) = &*m.here;
+        let mut here = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *here += 1;
+        wake.notify_all();
+        // A guard against a hang, not a measure: made one at a time, the first job waits for
+        // ever.
+        let (here, waited) = wake
+            .wait_timeout_while(here, std::time::Duration::from_secs(60), |n| *n < m.want)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(here);
+        !waited.timed_out()
+    }
+
+    /// The blocks round a portal's arrival are baked side by side: each of a pool's threads takes
+    /// a job while the others are still making theirs, so three jobs that each wait until all
+    /// three are under way are all made.
+    #[test]
+    fn a_pool_of_threads_makes_its_jobs_side_by_side() {
+        let pool = Pool::start("side by side", 3, || (), attend).expect("the threads start");
+        assert_eq!(pool.threads, 3);
+        let here = Arc::new((Mutex::new(0), Condvar::new()));
+        for x in 0..3 {
+            let job = Meeting {
+                block: (x, 0),
+                here: Arc::clone(&here),
+                want: 3,
+            };
+            pool.ask(job, (0, 0));
+        }
+        let met: Vec<bool> = (0..3)
+            .map(|_| pool.done.recv().expect("each job is made"))
+            .collect();
+        assert_eq!(met, [true; 3], "each job was under way with the other two");
+    }
+
+    /// Blocks baked side by side share their pictures: a picture two bakes under way want is
+    /// decoded once. A bake made from anything else decodes its own, and so does a bake after the
+    /// last one under way has finished, the pictures being forgotten then.
+    #[test]
+    fn bakes_under_way_decode_each_picture_once_and_forget_it_when_done() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        let shared: SharedPictures<u8, u32> = SharedPictures::default();
+        let decodes = AtomicUsize::new(0);
+        let decode = || {
+            decodes.fetch_add(1, Relaxed);
+            Some(7)
+        };
+        let (from, other, surface) = (Arc::new(0), Arc::new(0), DataId(0x0800_0001));
+        {
+            let _one = shared.enter(&from);
+            let _two = shared.enter(&from);
+            assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
+            assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
+            assert_eq!(decodes.load(Relaxed), 1, "two bakes under way, one decode");
+            assert_eq!(shared.picture(&other, surface, decode).as_deref(), Some(&7));
+            assert_eq!(decodes.load(Relaxed), 2, "made from something else");
+        }
+        let _three = shared.enter(&from);
+        assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
+        assert_eq!(
+            decodes.load(Relaxed),
+            3,
+            "forgotten once no bake was under way"
+        );
+    }
+
+    /// A machine of fewer than eight hardware threads bakes one block at a time, keeping the
+    /// rest for the frame; a larger one bakes one for every four of its threads, at most four.
+    #[test]
+    fn a_small_machine_bakes_one_block_at_a_time_and_a_large_one_a_few() {
+        for (cores, threads) in [
+            (1, 1),
+            (2, 1),
+            (4, 1),
+            (7, 1),
+            (8, 2),
+            (12, 3),
+            (16, 4),
+            (64, 4),
+        ] {
+            assert_eq!(bake_threads_for(cores), threads, "{cores} hardware threads");
+        }
     }
 }
