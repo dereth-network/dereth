@@ -513,7 +513,11 @@ pub struct Config {
     /// connected acceptance run reproducible; injected keystrokes do not prove that the client reached the
     /// playable state on its own.
     pub enter_world: bool,
-    /// Enter a hosted playtest as soon as its character screens are ready.
+    /// `--playtest`: enter the world as `--enter-world` does, as soon as the character screens are
+    /// ready, and stay there until the player quits. Nothing logs the character off unless
+    /// `--linger` names a stay; a refused login, a character error or a lost connection shows its
+    /// screen, as it does to a player, rather than ending the run. A world builder's playtest
+    /// starts the client so.
     pub hosted_entry: bool,
     /// `--linger <seconds>`: how long `--enter-world` stays in the world before logging off.
     ///
@@ -1122,6 +1126,11 @@ const REBUILD_SWITCHES: &[Switch] = &[
     },
     Switch {
         long: "enter-world",
+        short: None,
+        arity: Arity::None,
+    },
+    Switch {
+        long: "playtest",
         short: None,
         arity: Arity::None,
     },
@@ -2214,9 +2223,23 @@ impl Config {
                 self.enter_world = true;
                 self.connect = true;
             }
+            // A playtest enters as `--enter-world` does, and stays.
+            "playtest" => {
+                self.enter_world = true;
+                self.connect = true;
+                self.hosted_entry = true;
+            }
             other => return Err(ConfigError::new(format!("unhandled switch {other}"))),
         }
         Ok(())
+    }
+
+    /// Whether the entry's script ends the run: `--enter-world`'s does (it logs off, and a refusal
+    /// or a lost connection ends it, as nobody is there to press the screen's button); a
+    /// playtest's (`--playtest`) leaves the run to the player.
+    #[must_use]
+    pub fn scripted_run_ends(&self) -> bool {
+        self.enter_world && !self.hosted_entry
     }
 
     /// Whether this run will open a socket at all.

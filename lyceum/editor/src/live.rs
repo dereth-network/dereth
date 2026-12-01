@@ -1464,8 +1464,8 @@ impl Live {
     }
 
     /// The Dereth client's command line that plays this world: the playtest account, its
-    /// character `Builder` made the first time and taken in after, and left in the world (the
-    /// client logs off a day later); the data files `dats` with the overlay the server reads
+    /// character `Builder` made the first time and taken in after, and left in the world until the
+    /// playtest stops (`--playtest`); the data files `dats` with the overlay the server reads
     /// laid over them ([`Self::client_overlay`]). Where it is put once there, and its buffs, are
     /// the console's ([`arrival_commands`]).
     #[must_use]
@@ -1534,9 +1534,7 @@ fn client_args(
         ACCOUNT,
         "-v",
         ACCOUNT,
-        "--enter-world",
-        "--linger",
-        "86400",
+        "--playtest",
         if made { "-u" } else { "-r" },
         "Builder",
         "--dat-dir",
@@ -1824,6 +1822,28 @@ DELETE FROM `landblock_instance` WHERE `guid` = 0x{g:08X};
             served_folder(&spaced),
             Some(PathBuf::from("C:\\My Worlds\\.playtest\\served-overlay"))
         );
+    }
+
+    /// The playtest client enters as a playtest and stays in the world until the playtest stops:
+    /// no scripted entry, whose stay ends it, and no stay named.
+    #[test]
+    fn the_playtest_client_stays_in_the_world_until_the_playtest_stops() {
+        for made in [false, true] {
+            let args = client_args(
+                (9123, made),
+                (dereth_primitives::EraId::Eor, Path::new("C:/dats")),
+                Path::new("C:/dats"),
+                Path::new("D:/live/served-overlay"),
+            );
+            assert!(args.iter().any(|a| a == "--playtest"), "{args:?}");
+            assert!(
+                !args.iter().any(|a| a == "--enter-world" || a == "--linger"),
+                "{args:?}"
+            );
+            let character = if made { "-u" } else { "-r" };
+            let at = args.iter().position(|a| a == character).expect(character);
+            assert_eq!(args[at + 1], "Builder");
+        }
     }
 
     #[test]

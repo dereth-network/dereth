@@ -564,8 +564,9 @@ impl<S: Shell> App<S> {
         }
         if self.link.is_none() && self.world_refused().is_some() {
             // Refused at the start, before any connection: a run with no screen to show why, or
-            // whose script has nobody to press its button, ends here.
-            if !shell.has_ui() || self.cfg.enter_world {
+            // whose script has nobody to press its button, ends here. A playtest's player reads
+            // the screen.
+            if !shell.has_ui() || self.cfg.scripted_run_ends() {
                 self.script = EnterWorldScript::Done;
             }
             return;
@@ -597,14 +598,16 @@ impl<S: Shell> App<S> {
                 // epilogue, never straight to `exit`). A run with no UI at all -- `--no-ui`, the
                 // scripted slices -- still ends here, because in that build there is nothing that
                 // could show the reason or take the player's answer, and so does an
-                // `--enter-world` run, whose script has nobody to press the button.
-                if !shell.has_ui() || self.cfg.enter_world {
+                // `--enter-world` run, whose script has nobody to press the button. A playtest
+                // (`--playtest`) has its player there to press it.
+                if !shell.has_ui() || self.cfg.scripted_run_ends() {
                     self.script = EnterWorldScript::Done;
                 }
             }
             return;
         }
         let scripted = self.cfg.enter_world;
+        let script_ends = self.cfg.scripted_run_ends();
         let no_ui = !shell.has_ui();
         let stays_after_log_off = shell.stays_after_log_off();
         let runtime_enters = !shell.drives_scripted_entry();
@@ -955,15 +958,18 @@ impl<S: Shell> App<S> {
                     self.playable_at = Some(self.timer.local_time);
                     if !scripted {
                         tracing::info!("session Playable");
-                    } else if self.cfg.linger <= 0.0 {
+                    } else if self.cfg.linger > 0.0 {
+                        tracing::info!("in world; staying {} s", self.cfg.linger);
+                    } else if !script_ends {
+                        // A playtest stays until its player quits.
+                        tracing::info!("in world; playing until the player quits");
+                    } else {
                         // `--linger` holds the session in the world so the objects have time to
                         // move. Without it a scripted run logs off in the same frame `0x0013`
                         // arrives, which is the default.
                         tracing::info!("logging off");
                         link.net.session.log_off();
                         self.script = EnterWorldScript::LoggingOff;
-                    } else {
-                        tracing::info!("in world; staying {} s", self.cfg.linger);
                     }
                 }
                 SessionEvent::StateChanged(s) => {
@@ -1014,8 +1020,9 @@ impl<S: Shell> App<S> {
                     // take the answer. So does an `--enter-world` run, screen or not: the screen's
                     // one button only leads to the quit screen, and a script that will never press
                     // it would otherwise wait on it for ever (a second login a second after a
-                    // log-off is refused as an account already logged on, code 1).
-                    if no_ui || scripted {
+                    // log-off is refused as an account already logged on, code 1). A playtest's
+                    // player reads the screen.
+                    if no_ui || script_ends {
                         self.script = EnterWorldScript::Done;
                     }
                 }
@@ -1035,7 +1042,7 @@ impl<S: Shell> App<S> {
                 if self.host_state.disconnect.is_none() {
                     self.end_session_refused(&refusal);
                 }
-                if no_ui || scripted {
+                if no_ui || script_ends {
                     self.script = EnterWorldScript::Done;
                 }
                 return;

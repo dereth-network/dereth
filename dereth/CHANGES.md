@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Navigator: new Falls setting, for routes with drops that cost some health.
+- New --playtest switch: log in and stay in the world until you quit.
 - Places with large pictures appear sooner after a portal.
 - Fixed a portal clicked while still arriving doing nothing.
 - New Dereth: AC2 dungeons lit as AC2 lit them.

@@ -441,6 +441,97 @@ fn a_scripted_entry_with_no_interface_waits_for_the_data_files_to_be_updated() {
     );
 }
 
+/// Behaviour: none (tooling: a playtest's entry, which a world builder's Play As and a playtest's
+/// own script start the client with).
+/// A playtest (`--playtest`) enters the world as `--enter-world` does and stays there: nothing logs
+/// it off as the session becomes playable, nor hours after, where `--enter-world` alone logs off at
+/// once.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_playtest_stays_in_the_world_where_a_scripted_entry_logs_off_at_once() {
+    use dereth_client_net::client_session::{DddEvent, SessionEvent, SessionState};
+    use dereth_protocol::login::{CharacterIdentity, LoginCharacterSet};
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    for (switch, stays) in [("--playtest", true), ("--enter-world", false)] {
+        let parsed = Config::from_args_and_prefs_with(
+            &[switch.to_owned()],
+            &crate::config::Preferences::default(),
+        )
+        .expect("the switch");
+        assert!(parsed.enter_world, "{switch} enters the world");
+        assert_eq!(parsed.scripted_run_ends(), !stays, "{switch}");
+        let cfg = Config {
+            headless: true,
+            frames: None,
+            connect: false,
+            sound: false,
+            enter_world: parsed.enter_world,
+            hosted_entry: parsed.hosted_entry,
+            start_char: "builder".into(),
+            dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+            ..Config::default()
+        };
+        let mut app = App::<NullShell>::bring_up_with_store(
+            cfg,
+            Some(std::sync::Arc::clone(&store)),
+            |_| Ok(Platform::headless(64, 64)),
+            |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+        )
+        .expect("bring-up");
+        let net = crate::net::ClientNetwork::new("127.0.0.1", 9000, "builder", "password", 1)
+            .expect("an endpoint");
+        assert!(app.attach_replay_network(net).is_ok());
+        let mut shell = NullShell;
+        let set = LoginCharacterSet {
+            characters: vec![CharacterIdentity {
+                gid: dereth_primitives::ObjectId(0x5000_0001),
+                name: "Builder".into(),
+                seconds_greyed_out: 0,
+            }],
+            account: "builder".into(),
+            ..LoginCharacterSet::default()
+        };
+        app.process_logon_event_queue(
+            &mut shell,
+            vec![
+                SessionEvent::CharacterSet(Box::new(set)),
+                SessionEvent::Ddd(DddEvent::End),
+            ],
+        );
+        assert_eq!(app.script, EnterWorldScript::Entering, "{switch}");
+        app.process_logon_event_queue(
+            &mut shell,
+            vec![SessionEvent::StateChanged(SessionState::Playable)],
+        );
+        if !stays {
+            assert_eq!(app.script, EnterWorldScript::LoggingOff, "{switch}");
+            continue;
+        }
+        assert_eq!(
+            app.script,
+            EnterWorldScript::Entering,
+            "{switch}: in the world"
+        );
+        // Hours in the world, past any stay a scripted run could name.
+        app.timer.local_time += 6.0 * 3600.0;
+        app.process_logon_event_queue(&mut shell, Vec::new());
+        assert_eq!(
+            app.script,
+            EnterWorldScript::Entering,
+            "{switch}: still there"
+        );
+        assert!(app.playable_at.is_some(), "{switch}: still playable");
+    }
+}
+
 mod backdrop_vista;
 mod bulk_patch;
 mod patch_rebuild;
