@@ -37,7 +37,6 @@ pub mod camera;
 pub mod gpu;
 /// Marks a front end places in the world, and their geometry.
 pub mod marks;
-/// Building compressed textures' mip chains off the main thread.
 pub mod mip_worker;
 /// Presentation: the emitter geometry it caches is device-resident, so the whole module is
 /// gated with the other presentation modules.

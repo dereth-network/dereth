@@ -10,6 +10,10 @@
 //! device the finished chain, which skips its own build. The bytes are the ones the upload would
 //! have made.
 //!
+//! Below full texture detail the level is first halved to the image scale, by the same codec and
+//! as costly: that is done here too ([`MipWorker::prepare_scaled`]), so a landblock baked again
+//! while its chains are built does not halve its pictures on the frame each time.
+//!
 //! One worker thread; the chain build spreads each large level over a few more threads itself.
 //! Finished chains are kept for the session, so a texture's chain is built once however often its
 //! texture is released and made again.
@@ -19,6 +23,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use dereth_primitives::{TextureData, TextureFormat};
+use dereth_render::texture::ImageScale;
 
 /// A chain's identity: the texture's cache key and the image scale its level was made at.
 pub type ChainKey = (u64, u32);
@@ -34,7 +39,7 @@ pub enum Prepared {
     Pending,
 }
 
-type Job = (ChainKey, TextureData);
+type Job = (ChainKey, TextureData, ImageScale);
 type Done = (ChainKey, Option<TextureData>);
 
 /// The worker thread and the chains it has made.
@@ -59,10 +64,14 @@ impl MipWorker {
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, done) = mpsc::channel::<Done>();
         let thread = crate::workers::spawn("dere mip chains", move || {
-            for (key, data) in rx {
-                let chain = dereth_render::mip::compressed_system_chain(&data)
+            for (key, data, scale) in rx {
+                let chain = dereth_render::texture::scale_surface(&data, scale)
                     .ok()
-                    .flatten();
+                    .and_then(|scaled| {
+                        dereth_render::mip::compressed_system_chain(&scaled)
+                            .ok()
+                            .flatten()
+                    });
                 if tx.send((key, chain)).is_err() {
                     break;
                 }
@@ -112,6 +121,18 @@ impl MipWorker {
 
     /// The chain for `data` under `key`: ready, not needed, or requested now and pending.
     pub fn prepare(&mut self, key: ChainKey, data: &TextureData) -> Prepared {
+        self.prepare_scaled(key, data, ImageScale::FullRes)
+    }
+
+    /// The chain for `data` halved to `scale` ([`dereth_render::texture::scale_surface`]) under
+    /// `key`, whose scale is `scale`'s: ready, not needed, or requested now and pending. The
+    /// halving is the worker's, with the chain.
+    pub fn prepare_scaled(
+        &mut self,
+        key: ChainKey,
+        data: &TextureData,
+        scale: ImageScale,
+    ) -> Prepared {
         if !Self::needs_chain(data) || self.failed.contains(&key) {
             return Prepared::NotNeeded;
         }
@@ -121,7 +142,7 @@ impl MipWorker {
         let Some(jobs) = self.jobs.as_ref() else {
             return Prepared::NotNeeded;
         };
-        if self.in_flight.insert(key) && jobs.send((key, data.clone())).is_err() {
+        if self.in_flight.insert(key) && jobs.send((key, data.clone(), scale)).is_err() {
             // The worker is gone; build it the ordinary way.
             self.in_flight.remove(&key);
             return Prepared::NotNeeded;
@@ -152,6 +173,23 @@ impl MipWorker {
 impl Default for MipWorker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+impl MipWorker {
+    /// Wait for the worker to finish one chain, and take it in as [`Self::poll`] does.
+    fn wait_one(&mut self) {
+        let (key, chain) = self.done.recv().expect("the worker answers");
+        self.in_flight.remove(&key);
+        match chain {
+            Some(c) => {
+                self.ready.insert(key, Arc::new(c));
+            }
+            None => {
+                self.failed.insert(key);
+            }
+        }
     }
 }
 
@@ -227,5 +265,34 @@ mod tests {
         };
         assert!(matches!(w.prepare(key(2), &bgra), Prepared::NotNeeded));
         assert!(w.take_requested().is_empty());
+    }
+
+    /// Below full texture detail the worker halves the picture to the image scale before it
+    /// builds the chain, so the frame does neither: the chain is the one the upload would have
+    /// built from the picture the frame would have halved, a quarter of the picture a side.
+    #[test]
+    fn the_worker_halves_a_picture_below_full_detail_as_the_frame_would() {
+        let mut w = MipWorker::new();
+        let data = bc1(256, 128, 3);
+        let scaled_key = (5, ImageScale::QuarterRes as u32);
+        assert!(matches!(
+            w.prepare_scaled(scaled_key, &data, ImageScale::QuarterRes),
+            Prepared::Pending
+        ));
+        w.wait_one();
+        let Prepared::Ready(chain) = w.prepare_scaled(scaled_key, &data, ImageScale::QuarterRes)
+        else {
+            panic!("the worker finished the chain");
+        };
+        let halved = dereth_render::texture::scale_surface(&data, ImageScale::QuarterRes).unwrap();
+        let direct = dereth_render::mip::compressed_system_chain(&halved)
+            .unwrap()
+            .unwrap();
+        assert_eq!((chain.width, chain.height), (64, 32));
+        assert_eq!(
+            (chain.width, chain.height, chain.format),
+            (direct.width, direct.height, direct.format)
+        );
+        assert_eq!(chain.levels, direct.levels);
     }
 }

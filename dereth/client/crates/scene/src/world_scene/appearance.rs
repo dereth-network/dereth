@@ -421,34 +421,36 @@ pub(super) fn resolve_surface(
     // (palette, texture) pair take **one** shared runtime texture and one descriptor pair. See
     // [`combined_key`] for how the key is derived and why a shift palette gets none.
     let (texture_key, palettised) = combined_key(textures, texture_id, shift.as_ref());
+    // The picture, and the scale it is still to be halved to: none for one decoded off the frame,
+    // which is already at the image scale.
     let picture = match (texture_id, prefetched) {
         // Held: the picture is neither decoded nor uploaded.
         (Some(_), _) if held.is_some() => None,
-        (Some(_), Some(p)) => Some(Ok((std::borrow::Cow::Borrowed(&p.data), p.source))),
-        (Some(id), None) => match textures.texture_data_shifted(id, clip_map, shift.as_ref()) {
-            // Texture upload creates the device
-            // texture at the current texture scale, not at the source extent; see
-            // [`dereth_render::texture::scale_surface`] for the arithmetic and the one
-            // declared departure (the block-compressed arm).
-            Ok(data) => Some(
-                dereth_render::texture::scale_surface(&data, image_scale)
-                    .map(|scaled| (std::borrow::Cow::Owned(scaled), (data.width, data.height))),
-            ),
-            Err(_) => None,
-        },
+        (Some(_), Some(p)) => Some((
+            std::borrow::Cow::Borrowed(&p.data),
+            p.source,
+            dereth_render::texture::ImageScale::FullRes,
+        )),
+        (Some(id), None) => textures
+            .texture_data_shifted(id, clip_map, shift.as_ref())
+            .ok()
+            .map(|data| {
+                let source = (data.width, data.height);
+                (std::borrow::Cow::Owned(data), source, image_scale)
+            }),
         (None, _) => None,
     };
     let slot = match picture {
-        Some(picture) => {
-            let (data, (src_w, src_h)) = picture?;
-            // A compressed texture's mip chain from the worker when it can make it: a key
-            // the device already holds is a cache hit and builds nothing, and an uncached
-            // key has no identity for the worker to remember it by.
+        Some((data, (src_w, src_h), halve)) => {
+            // A compressed texture's mip chain from the worker when it can make it, halved to
+            // the image scale there as well: a key the device already holds is a cache hit and
+            // builds nothing, and an uncached key has no identity for the worker to remember it
+            // by.
             let prepared = match defer {
                 Some(w) if !texture_key.is_uncached() && !gpu.has_texture_key(texture_key) => {
                     #[allow(clippy::as_conversions)]
                     // LINT-OK: the image scale's shift count, as its own casts elsewhere.
-                    w.prepare((texture_key.raw(), image_scale as u32), &data)
+                    w.prepare_scaled((texture_key.raw(), image_scale as u32), &data, halve)
                 }
                 _ => crate::mip_worker::Prepared::NotNeeded,
             };
@@ -456,6 +458,14 @@ pub(super) fn resolve_surface(
                 crate::mip_worker::Prepared::Pending => return Ok(None),
                 crate::mip_worker::Prepared::Ready(chain) => {
                     std::borrow::Cow::Owned((*chain).clone())
+                }
+                // Texture upload creates the device texture at the current texture scale, not
+                // at the source extent; see [`dereth_render::texture::scale_surface`] for the
+                // arithmetic and the one declared departure (the block-compressed arm).
+                crate::mip_worker::Prepared::NotNeeded
+                    if halve != dereth_render::texture::ImageScale::FullRes =>
+                {
+                    std::borrow::Cow::Owned(dereth_render::texture::scale_surface(&data, halve)?)
                 }
                 crate::mip_worker::Prepared::NotNeeded => data,
             };

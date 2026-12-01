@@ -238,11 +238,16 @@ fn bake(job: BakeJob, cache: &mut BakeCache) -> Option<BakeDone> {
     }
     surfaces.sort_unstable_by_key(|id| id.0);
     surfaces.dedup();
-    let textures = surfaces
+    let wanted: Vec<DataId> = surfaces
         .into_iter()
         .filter(|s| !job.known.contains(s))
-        .filter_map(|s| prefetch(from, s).map(|t| (s, Arc::new(t))))
         .collect();
+    let textures = in_parallel(&wanted, picture_threads(), |&s| {
+        prefetch(from, s).map(|t| (s, Arc::new(t)))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     Some(BakeDone {
         key: job.key,
         lb,
@@ -256,6 +261,52 @@ fn bake(job: BakeJob, cache: &mut BakeCache) -> Option<BakeDone> {
             cells: Some(cells),
         },
     })
+}
+
+/// How many of a block's pictures are made at once off the frame. Each one's halvings already
+/// spread over up to four threads, so a few at a time fill the machine: a block of large pictures
+/// is drawn sooner, the frame keeping cores of its own.
+fn picture_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 8))
+}
+
+/// `f` of each of `items`, in their order, made on up to `threads` threads at once, each taking
+/// every `threads`-th item.
+fn in_parallel<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let threads = threads.clamp(1, items.len().max(1));
+    if threads == 1 {
+        return items.iter().map(f).collect();
+    }
+    let mut made: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let f = &f;
+        let runs: Vec<_> = (0..threads)
+            .map(|t| {
+                scope.spawn(move || {
+                    items
+                        .iter()
+                        .enumerate()
+                        .skip(t)
+                        .step_by(threads)
+                        .map(|(k, item)| (k, f(item)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for run in runs {
+            let done = run
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            for (k, r) in done {
+                made[k] = Some(r);
+            }
+        }
+    });
+    made.into_iter().flatten().collect()
 }
 
 /// Surface `surface`'s picture, decoded as texture resolution decodes it for a surface with no
@@ -461,5 +512,26 @@ impl SceneDraw {
     #[must_use]
     pub fn objects_baked(&self) -> (u64, u64) {
         self.land.objects_baked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block's pictures made a few at a time come back as made one by one: each the same, in
+    /// the same order, however many threads make them.
+    #[test]
+    fn pictures_made_at_once_come_back_in_their_order() {
+        let items: Vec<u32> = (0..23).collect();
+        let one_by_one: Vec<u64> = items.iter().map(|&k| u64::from(k) * 7 + 1).collect();
+        for threads in [1, 2, 3, 8, 64] {
+            assert_eq!(
+                in_parallel(&items, threads, |&k| u64::from(k) * 7 + 1),
+                one_by_one,
+                "{threads} threads"
+            );
+        }
+        assert!(in_parallel(&[] as &[u32], 4, |&k| k).is_empty());
     }
 }
