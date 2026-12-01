@@ -133,6 +133,23 @@ pub struct LandblockManagerState {
     pub multi_threaded_landblock_group_physics_ticking: bool,
     /// `ConfigManager.Config.Server.Threading.MultiThreadedLandblockGroupTicking`, likewise.
     pub multi_threaded_landblock_group_ticking: bool,
+
+    /// Not ACE's (V594): the clock of the creatures' physics frames ([`tick_bodies`]).
+    pub body_frames: BodyFrames,
+}
+
+/// Not ACE's (V594): how often the world looks whether the creatures' physics frame is due, on a
+/// clock of whole intervals as the retail server's 1/64 s timer was. With the 1/30 s gate this
+/// lands frames 3/64 s (46.875 ms) apart, the frame the retail server stepped its bodies at.
+pub const BODY_WAKE_INTERVAL: f64 = 1.0 / 64.0;
+
+/// Not ACE's (V594): when the creatures' physics frame last woke and last ran.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BodyFrames {
+    /// The next whole [`BODY_WAKE_INTERVAL`] of the physics clock: the world does not look before.
+    pub next_wake: f64,
+    /// When the last frame ran.
+    pub last_frame: f64,
 }
 
 impl LandblockManagerState {
@@ -384,8 +401,46 @@ pub fn tick(w: &mut World, portal_year_ticks: f64) {
     tick_single_threaded_work(w);
     perf::register_event_end(w, MonitorType::LandblockManagerTickSingleThreadedWork);
 
+    // Not ACE's (V594): the creatures' frame, when it is due; a world that wakes more often than
+    // this pass (the world loop) has already stepped it.
+    tick_bodies(w);
+
     // clean up inactive landblocks
     unload_landblocks(w);
+}
+
+/// Not ACE's (V594): the physics frame of the server-moved bodies, run as the client runs its
+/// own. It wakes on whole [`BODY_WAKE_INTERVAL`]s of the physics clock; a frame runs when 1/30 s
+/// has passed since the last one (a clock that went back restarts it). A frame hands every
+/// creature (not a player) of each landblock that is not dormant to `UpdateObjectPhysics`, which
+/// steps the ones the server moves, each by its own elapsed time, cut into 0.2 s pieces only past
+/// the cap (`update_object`). The monster tick still decides and sends; the bodies move between
+/// its ticks. Answers whether a frame ran.
+pub fn tick_bodies(w: &mut World) -> bool {
+    let now = crate::physics::phys_ext::physics_timer_current_time(w);
+    let frames = &mut w.landblock_manager.body_frames;
+    if now < frames.next_wake {
+        return false;
+    }
+    frames.next_wake = ((now / BODY_WAKE_INTERVAL).floor() + 1.0) * BODY_WAKE_INTERVAL;
+    let elapsed = now - frames.last_frame;
+    if elapsed < 0.0 {
+        frames.last_frame = now;
+        return false;
+    }
+    if elapsed < dereth_physics::globals::MIN_QUANTUM {
+        return false;
+    }
+    frames.last_frame = now;
+
+    process_pending_landblock_group_additions(w);
+
+    let mut moved_objects: Vec<ObjectGuid> = Vec::new();
+    for landblock in landblocks_in_tick_order(w) {
+        landblock::tick_creature_bodies(w, landblock, &mut moved_objects);
+    }
+    relocate_moved_objects(w, &moved_objects);
+    true
 }
 
 /// Every landblock of every group, in `foreach (group) foreach (landblock)` order. Taken before
@@ -413,6 +468,12 @@ fn tick_physics(w: &mut World, portal_year_ticks: f64) {
         landblock::tick_physics(w, landblock, portal_year_ticks, &mut moved_objects);
     }
 
+    relocate_moved_objects(w, &moved_objects);
+}
+
+/// `foreach (var movedObject in movedObjects)` of `TickPhysics`: each object that changed
+/// landblock joins its new one.
+fn relocate_moved_objects(w: &mut World, moved_objects: &[ObjectGuid]) {
     // iterate through objects that have changed landblocks (a ConcurrentBag: newest first)
     for &moved_object in moved_objects.iter().rev() {
         // NOTE: The object's Location can now be null, if a player logs out, or an item is picked up

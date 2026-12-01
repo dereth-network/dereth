@@ -1017,7 +1017,12 @@ pub fn tick_physics(
 
     let world_objects: Vec<ObjectGuid> = lb(w, id).world_objects.keys().copied().collect();
     for wo in world_objects {
-        if !w.objects.contains(wo) {
+        let Some(o) = w.objects.get(wo) else {
+            continue;
+        };
+        // DIVERGE: V594, a creature's body is stepped in the bodies' own frame
+        // (`LandblockManager::tick_bodies`), not in this pass
+        if o.is_creature() && !o.is_player() {
             continue;
         }
 
@@ -1030,6 +1035,27 @@ pub fn tick_physics(
     }
 
     pause_monitors(w, id);
+}
+
+/// Not ACE's (V594): one physics frame of the landblock's creatures (not its players), each
+/// through `UpdateObjectPhysics`, unless the landblock is dormant. Creatures that changed
+/// landblock are appended to `moved_objects`.
+pub fn tick_creature_bodies(w: &mut World, id: LandblockId, moved_objects: &mut Vec<ObjectGuid>) {
+    let Some(l) = w.landblock_manager.landblocks.get(id) else {
+        return;
+    };
+    if l.is_dormant {
+        return;
+    }
+    let creatures: Vec<ObjectGuid> = l.sorted_creatures_by_next_tick.iter().copied().collect();
+    for creature in creatures {
+        if !w.objects.contains(creature) {
+            continue;
+        }
+        if crate::dispatch::update_object_physics::update_object_physics(w, creature) {
+            moved_objects.push(creature);
+        }
+    }
 }
 
 /// Not ACE (V525): how long an object whose tick panicked waits before that tick runs again.

@@ -948,7 +948,8 @@ fn it_gives_up_and_returns_home_when_the_player_leaves_its_range() {
     let at = h.pos(MONSTER);
     let d = ((at.position_x - home.position_x).powi(2) + (at.position_y - home.position_y).powi(2))
         .sqrt();
-    assert!(d < 1.0, "back home: {d}");
+    // the way home ends once its 0.5 m body is within 0.6 m of home
+    assert!(d <= 0.5 + 0.6 + 0.01, "back home: {d}");
 }
 
 /// With its target gone and nobody else around, the monster's next think finds no target, is

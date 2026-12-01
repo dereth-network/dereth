@@ -20,12 +20,14 @@
 //! 4. *(not ACE)* the shard callbacks ([`run_shard_callbacks`]; see below);
 //! 5. `ActionQueue.RunActions()`;
 //! 6. `DelayManager.RunActions()`;
-//! 7. [`update_game_world`], at most 60 times a second (`LandblockManager.Tick` and
+//! 7. *(not ACE, V594)* the creatures' physics frame, when its own clock says it is due
+//!    (`landblock_manager::tick_bodies`);
+//! 8. [`update_game_world`], at most 60 times a second (`LandblockManager.Tick` and
 //!    `HouseManager.Tick` are `not_ported!`);
-//! 8. `NetworkManager.DoSessionWork()`, through the [`NetDriver`], then the game half of each
+//! 9. `NetworkManager.DoSessionWork()`, through the [`NetDriver`], then the game half of each
 //!    session's `TickOutbound` (`sessions::tick_outbound`);
-//! 9. `ServerPerformanceMonitor.Tick()`;
-//! 10. *(not ACE)* `PropertyManager`'s 300 s worker timer
+//! 10. `ServerPerformanceMonitor.Tick()`;
+//! 11. *(not ACE)* `PropertyManager`'s 300 s worker timer
 //!     (`property_manager::run_worker_timer`): ACE's `System.Timers.Timer` raises `DoWork` on a
 //!     pool thread; here the world thread checks the timer once per iteration.
 //!
@@ -937,6 +939,14 @@ impl World {
             delay_manager::run_actions,
         );
         perf::register_event_end(self, MonitorType::DelayManagerRunActions);
+
+        // Not ACE's (V594): the creatures' physics frame, which wakes on its own clock
+        run_stage(
+            self,
+            "LandblockManager.TickBodies",
+            false,
+            crate::managers::landblock_manager::tick_bodies,
+        );
 
         perf::restart_event(self, MonitorType::UpdateGameWorld);
         let game_world_updated = run_stage(

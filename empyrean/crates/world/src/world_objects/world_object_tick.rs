@@ -56,7 +56,8 @@ const HEARTBEAT_SPREAD_INTERVAL: i32 = 5;
 // ACE: WorldObject.ProjectileTimeout
 pub const PROJECTILE_TIMEOUT: f64 = 30.0;
 
-/// `public static double UpdateRate_Creature = 0.2f;`: the float literal widened to double.
+/// `public static double UpdateRate_Creature = 0.2f;`: the float literal widened to double. Not
+/// read (V594): a creature's body is stepped in the bodies' frame instead.
 // ACE: WorldObject.UpdateRate_Creature
 #[allow(clippy::cast_lossless)]
 pub const UPDATE_RATE_CREATURE: f64 = 0.2f32 as f64;
@@ -250,8 +251,9 @@ pub fn world_object_enqueue_action(
     crate::entity::actions::i_actor::world_object_enqueue_action(w, this, action);
 }
 
-/// Handles calling the physics engine for non-player objects: a creature at most every
-/// `UpdateRate_Creature` seconds, a missile always (until `ProjectileTimeout`), anything else only
+/// Handles calling the physics engine for non-player objects: a creature whenever it is called
+/// (DIVERGE: V594, the bodies' frame calls it, where ACE steps a creature at most every
+/// `UpdateRate_Creature` seconds), a missile always (until `ProjectileTimeout`), anything else only
 /// while animating or in its first updates. Syncs `Location` from the body when it moved, and
 /// answers whether the body changed landblock.
 // ACE: WorldObject.UpdateObjectPhysics
@@ -280,18 +282,12 @@ pub fn world_object_update_object_physics(
     };
 
     if is_creature {
-        let last_physics_update =
-            phys_ext::server_record(w, h).map_or(0.0, |e| e.last_physics_update);
-        if last_physics_update + UPDATE_RATE_CREATURE > now {
-            return false;
-        }
-
+        // DIVERGE: V594, no `UpdateRate_Creature` (0.2 s) wait: the bodies' frame paces the
+        // calls, and `update_object` steps only once 1/30 s has passed
         if let Some(e) = phys_ext::ext_mut(w, h) {
             e.last_physics_update = now;
         }
 
-        // monsters have separate physics updates,
-        // except during the first frame of spawning, idle emotes, and dying
         is_dying = crate::world_objects::monster_combat::is_dead(
             w.objects.get(this).expect("checked above"),
         );
@@ -299,7 +295,10 @@ pub fn world_object_update_object_physics(
         // determine if updates should be run for object
         let is_monster = crate::world_objects::monster::fields(w, this).is_monster;
         let is_awake = crate::world_objects::monster_awareness::is_awake(w, this);
-        let run_update = phys_ext::is_animating(w, h) && (!is_monster || !is_awake)
+        // DIVERGE: V594, every body the server moves steps in the frame: an awake monster (in
+        // ACE only its monster tick steps it) and any creature moving, turning or animating
+        let run_update = is_monster && is_awake
+            || crate::physics::motion::is_moving_or_animating(w, h)
             || is_dying
             || initial_updates <= 1;
 
