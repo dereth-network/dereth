@@ -1624,6 +1624,12 @@ impl SceneDraw {
         }
         self.release_block_interiors(ws, &departed);
         self.release_departed_blocks(gpu);
+        // The emitters' meshes are the scene's, not a block's, so the blocks' release leaves them:
+        // they go too, and each is built again the next time its emitter is stepped, with its own
+        // pictures or the held texel, as the world is drawn then.
+        for slot in self.particle_gfx.take_textures() {
+            self.land.bake.release_group_texture(gpu, slot);
+        }
     }
 
     /// Register the static objects of every interior cell that has just been

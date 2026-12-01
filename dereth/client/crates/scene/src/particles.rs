@@ -136,6 +136,28 @@ impl ParticleGeometry {
         self.cache.insert(id, gfx);
     }
 
+    /// Empty the cache, answering the texture of every mesh it held, one per mesh that has one:
+    /// the links its meshes took, for the caller to hand back. Every emitter's meshes are built
+    /// again the next time it is stepped.
+    pub(crate) fn take_textures(&mut self) -> Vec<dereth_render::device::TextureSlot> {
+        std::mem::take(&mut self.cache)
+            .into_values()
+            .flatten()
+            .flat_map(|g| g.meshes.into_iter().filter_map(|m| m.texture))
+            .collect()
+    }
+
+    /// The texture of every mesh the cache holds, one per mesh that has one, for the tests of
+    /// the remaster's switch.
+    #[cfg(all(test, feature = "remaster"))]
+    pub(crate) fn textures(&self) -> Vec<dereth_render::device::TextureSlot> {
+        self.cache
+            .values()
+            .flatten()
+            .flat_map(|g| g.meshes.iter().filter_map(|m| m.texture))
+            .collect()
+    }
+
     /// `degrades[n-2].max_dist`, or
     /// `degrades[0].max_dist` with two levels or fewer, and **100.0** with no degrade info at all.
     ///

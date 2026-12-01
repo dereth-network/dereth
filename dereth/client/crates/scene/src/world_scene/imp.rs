@@ -4437,6 +4437,10 @@ mod animated_scenery;
 #[path = "../world_env_surface_visibility_tests.rs"]
 mod env_surface_visibility;
 
+#[cfg(all(test, feature = "remaster"))]
+#[path = "../world_held_textures_tests.rs"]
+mod held_textures;
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
