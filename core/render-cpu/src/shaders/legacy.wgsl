@@ -269,9 +269,15 @@ fn ps_blendcurrentalpha(i: VsOut) -> @location(0) vec4<f32> {
     return finish(c, i.fog);
 }
 
-// A surface's own detail, laid on by a signed add before the light: the picture plus the detail
-// less a half (`ADDSIGNED`), each channel kept to 0 to 1, then lit as stage 0 lights. The diffuse
-// alpha weights the detail from no effect at zero to full effect at one, as the class detail's.
+// ---------------------------------------------------------------------------------------------
+// Converted content. What only a world converted from Asheron's Call 2 draws, where its own records
+// name a surface; the game's own content never reaches it.
+// ---------------------------------------------------------------------------------------------
+
+// A converted world's own detail for a surface, laid on by a signed add before the light: the
+// picture plus the detail less a half (`ADDSIGNED`), each channel kept to 0 to 1, then lit as
+// stage 0 lights. The diffuse alpha weights the detail from no effect at zero to full effect at
+// one, as the class detail's.
 // Preserve the base alpha for alpha testing instead of adding the detail's.
 @fragment
 fn ps_addsigned_detail(i: VsOut) -> @location(0) vec4<f32> {

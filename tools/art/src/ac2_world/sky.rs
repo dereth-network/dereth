@@ -12,7 +12,7 @@
 //! AC1's day length stays AC1's.
 //!
 //! **The tints.** AC2 colors most of its sky objects by a tint for the time of day, which AC1's
-//! region has no place for. The world's sky tints ([`dereth_assets::sky_tints`]) carry it: for
+//! region has no place for. The world's sky tints ([`dereth_assets::ac2_content::sky_tints`]) carry it: for
 //! each day group, time of day and object, AC2's tint (its color; its alpha is the transparency
 //! above), and how much AC2's fog veils the sky then. Each object's picture is its material's
 //! texture stages worked out over the tints it is drawn in: the picture that, times each tint,
@@ -49,8 +49,8 @@ use auberean_draw::material::{
 use auberean_world::math::Mat4;
 use auberean_world::place::parts_of;
 use auberean_world::records::WorldRecords;
+use dereth_assets::ac2_content::sky_tints::{SkyTints, TintedDay, TintedTime};
 use dereth_assets::region::{Region, SkyDayPreset, SkyObject, SkyObjectReplace, SkyTime};
-use dereth_assets::sky_tints::{SkyTints, TintedDay, TintedTime};
 use dereth_assets::{
     GfxObj, Polygon, RenderSurface, Surface, SurfaceTexture, SwVertex, VertexArray,
 };
@@ -296,7 +296,7 @@ fn color_of(t: &Ac2Time, name: u32) -> u32 {
 
 /// A packed color's red, green and blue, 0 to 1.
 fn rgb(c: u32) -> [f32; 3] {
-    let t = dereth_assets::sky_tints::unpack(c);
+    let t = dereth_assets::ac2_content::sky_tints::unpack(c);
     [t[0], t[1], t[2]]
 }
 

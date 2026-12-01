@@ -944,8 +944,13 @@ impl SceneDraw {
             // mesh with one (1.0 and 3.0), and
             // re-tiles to the current detail tiling on the first draw that disagrees.
             let mut world = world;
-            let (detail, key_detail) =
-                own_or_class_detail(gpu, detail, m.own_detail, &m.key_detail, &m.key_own_detail);
+            let (detail, key_detail) = super::ac2_content::detail::own_or_class_detail(
+                gpu,
+                detail,
+                m.own_detail,
+                &m.key_detail,
+                &m.key_own_detail,
+            );
             if let Some((slot, tiling)) = detail {
                 gpu.bind_stage1_texture(slot);
                 world.detail_params = [tiling, 1.0, 0.0, 0.0];
@@ -1443,27 +1448,6 @@ impl SceneDraw {
             }
         }
         Ok(())
-    }
-}
-
-/// The detail a subset is drawn with while `class` (the class's detail picture and tiling) is
-/// installed: the surface's own (`own`, its picture's texture key and its tiling) with its
-/// signed-add state `key_own` where the world names one and the picture is resident, else the
-/// class's with `key_class` (`CD-ac2-surface-detail`). No detail without the class's: the own
-/// detail follows Environment Detail Textures as the class's does.
-pub(super) fn own_or_class_detail<'k>(
-    gpu: &Gpu,
-    class: Option<(TextureSlot, f32)>,
-    own: Option<(dereth_render::TextureKey, f32)>,
-    key_class: &'k PipelineKey,
-    key_own: &'k PipelineKey,
-) -> (Option<(TextureSlot, f32)>, &'k PipelineKey) {
-    let Some(class) = class else {
-        return (None, key_class);
-    };
-    match own.and_then(|(key, tiling)| Some((gpu.texture_slot_of(key)?, tiling))) {
-        Some(own) => (Some(own), key_own),
-        None => (Some(class), key_class),
     }
 }
 

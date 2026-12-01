@@ -32,11 +32,11 @@
 
 #![doc(html_no_source)]
 
+pub mod ac2_content;
 pub mod art_pack;
 pub mod audio;
 pub mod common;
 pub mod dbobj;
-pub mod dungeon_light;
 pub mod encode;
 pub mod error;
 /// The escape pass every string-table row goes through before it is shown. Here, beside
@@ -47,12 +47,9 @@ pub mod hook;
 pub mod material;
 pub mod motion;
 pub mod packed_art;
-pub mod particle_curves;
 pub mod region;
 pub mod skinned;
-pub mod sky_tints;
 pub mod subids;
-pub mod surface_detail;
 pub mod tables;
 pub mod texture_lookup;
 pub mod ui;

@@ -31,6 +31,27 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.converted-content.every-converted-world-record-has-an-id-of-its-own",
+        says: "Each record a world converted from Asheron's Call 2 carries (sky tints, dungeon \
+               light, surface detail, room light, particle curves) has an id no other record \
+               has, after the region's own.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-AC2-CONTENT-RECORD-IDS"),
+        station: "dereth-assets::lib::ac2_content::tests::every_converted_world_record_has_an_id_of_its_own",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-games-own-places-draw-as-they-always-have-whatever-a-converted-world-names",
+        says: "A dungeon room with its lights, a training academy room, a mine and a town's \
+               buildings draw exactly as before, byte for byte, with no converted world's records \
+               and with records naming only other places, and every light in them lights what \
+               stands near it as the game's does.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-AC2-CONTENT-RETAIL"),
+        station: "dereth-client::gpu::rendering::converted_content::the_games_own_places_draw_as_they_always_have_whatever_a_converted_world_names_elsewhere",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.culling.an-object-outside-the-view-cone-is-not-drawn",
         says: "An object standing behind the camera is not drawn at all, so it cannot be drawn as \
                the highlighted selection either, while an object in front of the camera in the \
@@ -231,17 +252,6 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
-        id: "rendering.detail-textures.a-world-without-surface-detail-details-its-surfaces-as-the-game",
-        says: "With environment detail textures on, buildings and dungeon rooms of a world whose \
-               overlay gives no surface its own detail, as no retail world does, are drawn exactly \
-               as before, byte for byte: each surface takes its class's detail.",
-        since: THIS_CLIENT,
-        divergence: "CD-ac2-surface-detail",
-        evidence: Evidence::Private("AC-EVID-AC2-SURFACE-DETAIL-NONE"),
-        station: "dereth-client::gpu::rendering::surface_detail::a_world_without_surface_detail_draws_its_detail_exactly_as_before",
-        tier: Tier::Gpu,
-    },
-    behaviour! {
         id: "rendering.detail-textures.a-worlds-surface-detail-details-its-own-surfaces",
         says: "A surface a world's overlay gives its own detail is detailed by that picture at \
                its own tiling, added to the surface before it is lit, in place of its class's \
@@ -249,7 +259,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-ac2-surface-detail",
         evidence: Evidence::Private("AC-EVID-AC2-SURFACE-DETAIL"),
-        station: "dereth-client::gpu::rendering::surface_detail::a_surface_the_world_details_takes_its_own_picture_only_with_the_option_on",
+        station: "dereth-client::gpu::rendering::converted_content::surface_detail::a_surface_the_world_details_takes_its_own_picture_only_with_the_option_on",
         tier: Tier::Gpu,
     },
     behaviour! {
@@ -531,7 +541,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT-NONE"),
-        station: "dereth-scene::lib::world_scene::imp::lighting::dungeon_light_tests::a_dungeon_without_its_own_light_takes_the_games_white_ambient_and_viewer_light",
+        station: "dereth-scene::lib::world_scene::imp::ac2_content::lighting::tests::a_dungeon_without_its_own_light_is_named_by_no_record",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -564,7 +574,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT"),
-        station: "dereth-scene::lib::world_scene::imp::lighting::dungeon_light_tests::a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light",
+        station: "dereth-scene::lib::world_scene::imp::ac2_content::lighting::tests::a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -576,7 +586,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT-OBJECTS"),
-        station: "dereth-world-render::lib::lighting::tests::a_dungeons_own_light_falls_off_on_what_stands_in_it_as_the_dungeon_lights_it",
+        station: "dereth-world-render::lib::ac2_content::tests::a_dungeons_own_light_falls_off_on_what_stands_in_it_as_the_dungeon_lights_it",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1225,9 +1235,9 @@ pub static ROWS: &[Behaviour] = &[
                sky exactly as its region says: no sky object is tinted, no veil is laid over the \
                sky, and the frame is the same as with tints that change nothing.",
         since: THIS_CLIENT,
-        divergence: "CD-world-sky-tints",
+        divergence: "CD-ac2-sky-tints",
         evidence: Evidence::Private("AC-EVID-SKY-TINTS-NONE"),
-        station: "dereth-client::gpu::rendering::sky::a_world_without_sky_tints_draws_its_sky_as_the_region_says",
+        station: "dereth-client::gpu::rendering::converted_content::sky_tints::a_world_without_sky_tints_draws_its_sky_as_the_region_says",
         tier: Tier::Gpu,
     },
     behaviour! {
@@ -1238,9 +1248,9 @@ pub static ROWS: &[Behaviour] = &[
                opacity, and the time's fog color is laid over the sky drawn before the land by \
                the share the tints give.",
         since: THIS_CLIENT,
-        divergence: "CD-world-sky-tints",
+        divergence: "CD-ac2-sky-tints",
         evidence: Evidence::Private("AC-EVID-SKY-TINTS"),
-        station: "dereth-client::gpu::rendering::sky::a_worlds_sky_tints_color_its_sky_and_veil_it",
+        station: "dereth-client::gpu::rendering::converted_content::sky_tints::a_worlds_sky_tints_color_its_sky_and_veil_it",
         tier: Tier::Gpu,
     },
     behaviour! {

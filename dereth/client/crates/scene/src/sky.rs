@@ -12,8 +12,8 @@
 //! | the heading-then-rotation frame | `sky::calc_frame` |
 //! | the two passes and pass 0's three skip rules | `sky::SkyPass`, `sky::draws_in_pass_0` |
 //!
-//! A world may color its sky by the hour (client divergence CD-world-sky-tints): its overlay's sky
-//! tints ([`dereth_assets::sky_tints`]) give each sky object a color at each time of day, which
+//! A world may color its sky by the hour (client divergence CD-ac2-sky-tints): its overlay's sky
+//! tints ([`dereth_assets::ac2_content::sky_tints`]) give each sky object a color at each time of day, which
 //! multiplies the object's drawn color and its opacity, and a share of the time's fog color laid
 //! over the sky drawn before the land. A world without them, as every retail world is, draws its
 //! sky exactly as the region says: nothing of the tints is made, bound or drawn.
@@ -43,7 +43,7 @@ mod imp {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
-    use dereth_assets::sky_tints::{SkyTints, Tint};
+    use dereth_assets::ac2_content::sky_tints::{SkyTints, Tint};
     use dereth_assets::Region;
     use dereth_dat::RetailDatStore;
     use dereth_primitives::{DataId, Frame, Vec3};
@@ -971,25 +971,6 @@ mod imp {
                     card: shape.card.map(|c| c.turned(&o.frame)),
                 }
             })
-        }
-    }
-
-    /// The sky tints the world `store` holds carries in its overlay ([`dereth_assets::sky_tints`]);
-    /// `None` for a world without them, as every retail world is, or with a record that does not
-    /// read.
-    #[must_use]
-    pub fn world_tints(store: &RetailDatStore) -> Option<SkyTints> {
-        let bytes = store
-            .read_portal(dereth_assets::sky_tints::SKY_TINTS)
-            .ok()?;
-        match SkyTints::decode(&bytes) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                tracing::warn!(
-                    "the world's sky tints do not read, and the sky is drawn without them: {e}"
-                );
-                None
-            }
         }
     }
 

@@ -707,7 +707,7 @@ pub(super) fn submit_static_vertices(
     if let Some(l) = lights {
         bind_lights(&mut world, l, batch.luminosity, false);
     }
-    let (detail, key_detail) = super::cells::own_or_class_detail(
+    let (detail, key_detail) = super::ac2_content::detail::own_or_class_detail(
         gpu,
         detail,
         batch.own_detail,

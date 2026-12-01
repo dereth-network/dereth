@@ -302,7 +302,7 @@ const CURVED_WORLD: &str = "a world with particle curves";
 fn curved_world(
     scratch: &dereth_dat::testing::ScratchDir,
     name: &str,
-    curves: &dereth_assets::particle_curves::ParticleCurves,
+    curves: &dereth_assets::ac2_content::particle_curves::ParticleCurves,
 ) -> RetailDatStore {
     use dereth_dat::overlay::{OverlayDir, OverlayWriter};
     let dir = OverlayDir::new(&scratch.path().join(name)).expect("an overlay folder");
@@ -318,7 +318,7 @@ fn curved_world(
     .expect("the portal overlay");
     w.save(
         &portal,
-        dereth_assets::particle_curves::PARTICLE_CURVES,
+        dereth_assets::ac2_content::particle_curves::PARTICLE_CURVES,
         &curves.encode(),
         1,
         revision,
@@ -342,7 +342,7 @@ fn curved_world(
 /// can be held to it.
 #[test]
 fn holtburgs_particles_draw_the_same_frame_beside_curves_that_name_none_of_them() {
-    use dereth_assets::particle_curves::{CurveKey, EmitterCurve, ParticleCurves};
+    use dereth_assets::ac2_content::particle_curves::{CurveKey, EmitterCurve, ParticleCurves};
     use dereth_primitives::DataId;
     let shot = |store: &Arc<RetailDatStore>| -> Vec<u8> {
         let mut gpu = crate::common::test_gpu(640, 480);

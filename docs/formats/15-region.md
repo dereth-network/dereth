@@ -190,6 +190,22 @@ key points, not a curve.
 Those two sentinel values are the easiest thing on this page to get wrong, and both produce a sky that
 looks subtly wrong rather than obviously broken.
 
+### A converted world's records
+
+A world converted from Asheron's Call 2 carries records of its own beside the region, so that its
+content looks and plays as it was made to. No retail file holds them, and a world without them, as
+every retail world is, is drawn and played as the game does it. Each names what it changes (a
+dungeon's cells, a surface, a room, an emitter), so nothing else is touched. Their ids follow the
+region's own, and a new record takes the next one:
+
+| id | record | section |
+|---|---|---|
+| `0x13000001` | sky tints | 5.4 |
+| `0x13000002` | dungeon light | 5.5 |
+| `0x13000003` | surface detail | 5.6 |
+| `0x13000004` | room light | not yet written |
+| `0x13000005` | particle curves | [17, 3.4](17-scene-and-particles.md) |
+
 ### 5.4 A world's sky tints (`0x13000001`, this client's own)
 
 No retail file holds this record. A world's overlay may carry it beside the region, and Dereth

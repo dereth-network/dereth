@@ -18,6 +18,7 @@
 
 #![doc(html_no_source)]
 
+pub mod ac2_content;
 pub mod block_codec;
 pub mod camera;
 mod d3dx_bc;

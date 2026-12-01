@@ -18,7 +18,7 @@ use dereth_primitives::DataId;
 use crate::error::AssetError;
 
 /// The sky tints' record id, beside the region's (`0x13000000`) in the portal file.
-pub const SKY_TINTS: DataId = DataId(0x1300_0001);
+pub const SKY_TINTS: DataId = super::SKY_TINTS;
 
 /// The record layout this crate reads and writes.
 pub const VERSION: u32 = 1;

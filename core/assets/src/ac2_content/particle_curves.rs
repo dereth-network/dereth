@@ -21,7 +21,7 @@ use crate::error::AssetError;
 
 /// The particle curves' record id, in the regions' own range of the portal file, after the
 /// surface detail's (`0x13000003`) and the room light's (`0x13000004`).
-pub const PARTICLE_CURVES: DataId = DataId(0x1300_0005);
+pub const PARTICLE_CURVES: DataId = super::PARTICLE_CURVES;
 
 /// The record layout this crate reads and writes.
 pub const VERSION: u32 = 1;

@@ -1,11 +1,11 @@
 //! Particle curves: the size and opacity a land converted from Asheron's Call 2 gives the particles
 //! of its own emitters over their lives.
 //!
-//! Such a land carries a record naming each emitter it made and, for each, its particles' scale and
-//! opacity at ages along their lives, as Asheron's Call 2 keyed them (a glow that fades in and then
-//! out as it shrinks). An emitter the record names takes its curve when it is made, and each of its
-//! particles takes the curve's look at its age whenever it is born or updated: [`shape`], the one
-//! hook. Nothing here runs for any other emitter: a retail emitter is never named, has no curve,
+//! Such a land carries a record (`dereth_assets::ac2_content::particle_curves`) naming each emitter
+//! it made and, for each, its particles' scale and opacity at ages along their lives, as Asheron's
+//! Call 2 keyed them (a glow that fades in and then out as it shrinks). An emitter the record
+//! names takes its curve when it is made, and each of its particles takes the curve's look at its
+//! age whenever it is born or updated: [`shape`], the one hook. Nothing here runs for any other emitter: a retail emitter is never named, has no curve,
 //! and its particles keep the straight lines of their own record.
 
 use crate::particles::Particle;

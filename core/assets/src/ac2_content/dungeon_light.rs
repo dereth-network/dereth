@@ -18,7 +18,7 @@ use dereth_primitives::DataId;
 use crate::error::AssetError;
 
 /// The dungeon light's record id, after the sky tints' (`0x13000001`) in the portal file.
-pub const DUNGEON_LIGHT: DataId = DataId(0x1300_0002);
+pub const DUNGEON_LIGHT: DataId = super::DUNGEON_LIGHT;
 
 /// The record layout this crate reads and writes.
 pub const VERSION: u32 = 1;
@@ -64,6 +64,16 @@ impl DungeonLight {
         self.dungeons
             .iter()
             .find(|d| d.first <= cell && cell <= d.last && d.first >> 16 == cell >> 16)
+    }
+
+    /// The blocks the record's dungeons lie in: every block a converted dungeon of the world
+    /// stands in, and no other. Each is a cell id's upper half.
+    #[must_use]
+    pub fn blocks(&self) -> std::collections::BTreeSet<u16> {
+        self.dungeons
+            .iter()
+            .filter_map(|d| u16::try_from(d.first >> 16).ok())
+            .collect()
     }
 
     /// The record's bytes: its id, its layout's version, the count of dungeons, then each
@@ -224,5 +234,11 @@ mod tests {
         assert!(l.at(0x6E8F_0105).is_none());
         assert!(l.at(0x6E8F_0021).is_none());
         assert!(l.at(0xA9B4_0130).is_none());
+        // Its blocks are its dungeons' blocks, each once.
+        assert_eq!(
+            l.blocks().into_iter().collect::<Vec<_>>(),
+            vec![0x6E8F, 0xFE40]
+        );
+        assert!(DungeonLight::default().blocks().is_empty());
     }
 }

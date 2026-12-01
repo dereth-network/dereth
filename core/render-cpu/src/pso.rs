@@ -89,8 +89,8 @@ pub enum TexOp {
     SelectArg1 = 2,
     SelectArg2 = 3,
     Modulate = 4,
-    /// `D3DTOP_ADDSIGNED (8)`: arg1 + arg2 − 0.5. Not one the retail client issues; the detail of
-    /// a surface a world details with a picture of its own (`CD-ac2-surface-detail`).
+    /// `D3DTOP_ADDSIGNED (8)`: arg1 + arg2 − 0.5. Not one the retail client issues: only a
+    /// converted world's own surface detail uses it ([`crate::ac2_content`]).
     AddSigned = 8,
     BlendCurrentAlpha = 16,
     PreModulate = 17,
@@ -178,24 +178,6 @@ impl StageOps {
         ],
     };
 
-    /// [`Self::SINGLE_PASS_DETAIL`] with the surface's own detail picture laid on by a signed add,
-    /// stage 1 COLOROP `ADDSIGNED(TEXTURE, CURRENT)` (`CD-ac2-surface-detail`). The detail is
-    /// added to the surface's picture before it is lit, as Asheron's Call 2 orders its stages, so
-    /// the pixel shader adds it ahead of stage 0's light.
-    pub const SINGLE_PASS_SIGNED_DETAIL: Self = Self {
-        stages: [
-            Self::SINGLE_PASS_DETAIL.stages[0],
-            StageOp {
-                color_op: TexOp::AddSigned,
-                color_arg1: TexArg::Texture,
-                color_arg2: TexArg::Current,
-                alpha_op: TexOp::Modulate,
-                alpha_arg1: TexArg::Texture,
-                alpha_arg2: TexArg::Current,
-            },
-        ],
-    };
-
     /// The UI quad, opaque source:
     /// COLOROP `MODULATE(TEXTURE, TFACTOR)`, ALPHAOP `SELECTARG2(TEXTURE, TFACTOR)`.
     /// Colour modulation *and* opacity both come from `D3DRS_TEXTUREFACTOR`.
@@ -266,7 +248,7 @@ impl StageOps {
 ///
 /// Two vertex shaders (one per FVF family) and six pixel shaders: the retail client's five,
 /// MODULATE, SELECTARG1, SELECTARG2, PREMODULATE and BLENDCURRENTALPHA, and the signed-add detail
-/// of a surface detailed with a picture of its own (`CD-ac2-surface-detail`).
+/// of a converted world's own surface detail ([`crate::ac2_content`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelShader {
     Modulate,
@@ -348,8 +330,9 @@ pub struct SurfaceContext {
     pub tiled: bool,
     /// Single-pass detail texturing.
     pub detail_in_stage1: bool,
-    /// The detail is the surface's own, laid on by a signed add ([`StageOps::SINGLE_PASS_SIGNED_DETAIL`])
-    /// rather than the class picture's multiply; only with [`Self::detail_in_stage1`].
+    /// The detail is a converted world's own for the surface, laid on by a signed add
+    /// ([`StageOps::SINGLE_PASS_SIGNED_DETAIL`], [`crate::ac2_content`]) rather than the class
+    /// picture's multiply; only with [`Self::detail_in_stage1`].
     pub detail_signed_add: bool,
     /// Force alpha — set by the alpha-list flush (row 12).
     pub force_alpha: bool,

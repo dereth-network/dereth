@@ -20,7 +20,7 @@ use dereth_primitives::DataId;
 use crate::error::AssetError;
 
 /// The surface detail's record id, after the dungeon light's (`0x13000002`) in the portal file.
-pub const SURFACE_DETAIL: DataId = DataId(0x1300_0003);
+pub const SURFACE_DETAIL: DataId = super::SURFACE_DETAIL;
 
 /// The record layout this crate reads and writes.
 pub const VERSION: u32 = 1;

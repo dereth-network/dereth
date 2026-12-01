@@ -1359,7 +1359,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     );
     if !surface_detail.entries.is_empty() {
         art_records.add(
-            dereth_assets::surface_detail::SURFACE_DETAIL,
+            dereth_assets::ac2_content::surface_detail::SURFACE_DETAIL,
             surface_detail.encode(),
         );
     }
@@ -2005,7 +2005,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     // Each AC2 dungeon written and the AC1 block it went under, for their names.
     let mut placed_dungeons: Vec<(u16, u16)> = Vec::new();
     // Each dungeon's own ambient and fog, by the cells it was given.
-    let mut dungeon_light = dereth_assets::dungeon_light::DungeonLight::default();
+    let mut dungeon_light = dereth_assets::ac2_content::dungeon_light::DungeonLight::default();
     // Each block written and how many cells it has, for the placements' cells.
     let mut written_cells: std::collections::BTreeMap<(usize, usize), u32> =
         std::collections::BTreeMap::new();
@@ -2269,7 +2269,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     );
     if !dungeon_light.dungeons.is_empty() {
         art_records.add(
-            dereth_assets::dungeon_light::DUNGEON_LIGHT,
+            dereth_assets::ac2_content::dungeon_light::DUNGEON_LIGHT,
             dungeon_light.encode(),
         );
     }
@@ -2284,7 +2284,10 @@ pub fn build(args: &Args) -> Result<u32, String> {
             &mut ids,
             &mut art_records,
         )?;
-        art_records.add(dereth_assets::sky_tints::SKY_TINTS, s.tints.encode());
+        art_records.add(
+            dereth_assets::ac2_content::sky_tints::SKY_TINTS,
+            s.tints.encode(),
+        );
         eprintln!("{}", s.line);
         Some(s)
     } else {
@@ -2919,17 +2922,18 @@ pub fn build(args: &Args) -> Result<u32, String> {
             0x11 => {
                 dereth_assets::motion::GfxObjDegradeInfo::decode_payload(*id, bytes).map(|_| ())
             }
-            _ if *id == dereth_assets::sky_tints::SKY_TINTS => {
-                dereth_assets::sky_tints::SkyTints::decode(bytes).map(|_| ())
+            _ if *id == dereth_assets::ac2_content::sky_tints::SKY_TINTS => {
+                dereth_assets::ac2_content::sky_tints::SkyTints::decode(bytes).map(|_| ())
             }
-            _ if *id == dereth_assets::surface_detail::SURFACE_DETAIL => {
-                dereth_assets::surface_detail::SurfaceDetail::decode(bytes).map(|_| ())
+            _ if *id == dereth_assets::ac2_content::surface_detail::SURFACE_DETAIL => {
+                dereth_assets::ac2_content::surface_detail::SurfaceDetail::decode(bytes).map(|_| ())
             }
-            _ if *id == dereth_assets::dungeon_light::DUNGEON_LIGHT => {
-                dereth_assets::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
+            _ if *id == dereth_assets::ac2_content::dungeon_light::DUNGEON_LIGHT => {
+                dereth_assets::ac2_content::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
             }
-            _ if *id == dereth_assets::particle_curves::PARTICLE_CURVES => {
-                dereth_assets::particle_curves::ParticleCurves::decode(bytes).map(|_| ())
+            _ if *id == dereth_assets::ac2_content::particle_curves::PARTICLE_CURVES => {
+                dereth_assets::ac2_content::particle_curves::ParticleCurves::decode(bytes)
+                    .map(|_| ())
             }
             _ => Ok(()),
         };
@@ -3557,8 +3561,10 @@ fn surface_detail_record<'a>(
     pictures: &mut art::Pictures,
     ids: &mut art::Ids,
     out: &mut art::Records,
-) -> Result<dereth_assets::surface_detail::SurfaceDetail, String> {
-    use dereth_assets::surface_detail::{DetailBlend, SurfaceDetail, SurfaceDetailEntry};
+) -> Result<dereth_assets::ac2_content::surface_detail::SurfaceDetail, String> {
+    use dereth_assets::ac2_content::surface_detail::{
+        DetailBlend, SurfaceDetail, SurfaceDetailEntry,
+    };
     let mut found: BTreeMap<u32, (u32, [f32; 2])> = BTreeMap::new();
     let mut take =
         |mesh: u32, look: Option<&auberean_world::look::PartLook>, surfaces: &[DataId]| {
@@ -3601,8 +3607,8 @@ fn dungeon_look(
     m: &vaults::Made,
     block: (usize, usize),
     first: u32,
-) -> Option<dereth_assets::dungeon_light::DungeonLook> {
-    use dereth_assets::dungeon_light::{DungeonFog, DungeonLook};
+) -> Option<dereth_assets::ac2_content::dungeon_light::DungeonLook> {
+    use dereth_assets::ac2_content::dungeon_light::{DungeonFog, DungeonLook};
     let count = u32::try_from(m.cells.len()).ok().filter(|&n| n > 0)?;
     let lights = auberean_world::inside::BlockLights::of(ac2, m.ac2.0, m.ac2.1)?;
     let id = (u32::try_from(block.0).ok()? << 24) | (u32::try_from(block.1).ok()? << 16);

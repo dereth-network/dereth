@@ -232,7 +232,8 @@ pub fn discover(ws: &Path) -> Registry {
         // `tests/<tier>/<stem>.rs`, one module per former target; `main.rs` is the binary and
         // `common/` its shared helpers, neither a suite. An area directory,
         // `tests/<tier>/<area>/<stem>.rs`, gives the suite `<area>::<stem>`, which is also its
-        // filter.
+        // filter; so does a module that is a folder of its own, `tests/<tier>/<area>/<stem>/mod.rs`,
+        // its files run with it.
         for tier in TIERS {
             let ddir = tdir.join(tier);
             if !ddir.is_dir() {
@@ -247,6 +248,8 @@ pub fn discover(ws: &Path) -> Registry {
                     for (g, gdir) in rs_files(&ddir.join(&f)) {
                         if let Some(stem) = g.strip_suffix(".rs").filter(|s| !gdir && *s != "mod") {
                             add(format!("{f}::{stem}"), &pkg, Some(tier));
+                        } else if gdir && ddir.join(&f).join(&g).join("mod.rs").is_file() {
+                            add(format!("{f}::{g}"), &pkg, Some(tier));
                         }
                     }
                 }
@@ -288,7 +291,13 @@ impl Registry {
                 for part in suite.split("::") {
                     p = p.join(part);
                 }
-                p.with_extension("rs")
+                // A module that is a folder of its own is its `mod.rs`.
+                let file = p.with_extension("rs");
+                if !file.is_file() && p.join("mod.rs").is_file() {
+                    p.join("mod.rs")
+                } else {
+                    file
+                }
             }
             None => tests.join(format!("{suite}.rs")),
         }
@@ -1791,13 +1800,19 @@ mod tests {
         make("core/one/tests/gpu/main.rs");
         make("core/one/tests/gpu/zone/mod.rs");
         make("core/one/tests/gpu/zone/spot.rs");
+        make("core/one/tests/gpu/zone/folder/mod.rs");
+        make("core/one/tests/gpu/zone/folder/part.rs");
         make("dereth/client/crates/two/Cargo.toml");
         make("dereth/client/crates/two/tests/cpu/main.rs");
         make("dereth/client/crates/two/tests/cpu/flat.rs");
         make("core/one/tests/gpu/flat.rs");
         let reg = discover(&ws);
         let names: Vec<&str> = reg.targets.keys().map(String::as_str).collect();
-        assert_eq!(names, ["flat", "legacy", "zone::spot"]);
+        assert_eq!(
+            names,
+            ["flat", "legacy", "zone::folder", "zone::spot"],
+            "a module that is a folder is a suite of its own, its files run with it"
+        );
         let loc = |p: &str, t: Option<&str>| (p.to_owned(), t.map(str::to_owned));
         assert_eq!(
             reg.targets["flat"],
@@ -1819,6 +1834,10 @@ mod tests {
             ws.join("core/one/tests/gpu/zone/spot.rs")
         );
         assert!(Registry::touches_gpu(&ws, sky));
+        assert_eq!(
+            Registry::suite_path(&ws, &reg.picks("zone::folder")[0]),
+            ws.join("core/one/tests/gpu/zone/folder/mod.rs")
+        );
         assert!(!Registry::touches_gpu(&ws, &flats[0]));
         assert!(Registry::touches_gpu(&ws, &flats[1]));
         std::fs::remove_dir_all(&ws).ok();

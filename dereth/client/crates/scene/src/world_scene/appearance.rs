@@ -392,9 +392,8 @@ pub(super) fn resolve_surface(
     // The texel a textured surface takes in place of its picture while the remaster draws the
     // world ([`BakeCache::held`]).
     held: Option<TextureSlot>,
-    // The surface's own detail, when the world's surface detail names one for it
-    // (`CD-ac2-surface-detail`).
-    own_detail: Option<&dereth_assets::surface_detail::SurfaceDetailEntry>,
+    // The surface's own detail, when a converted world's surface detail names one for it.
+    own_detail: Option<&dereth_assets::ac2_content::surface_detail::SurfaceDetailEntry>,
 ) -> Result<Option<ResolvedSurface>, RenderError> {
     let (surface, two_sided, tiled) = (key.surface, key.two_sided, key.tiled);
     let decoded = surface.and_then(|id| read_surface(store, id));
@@ -539,20 +538,9 @@ pub(super) fn resolve_surface(
             ..ctx
         },
     );
-    // The surface's own detail: its picture's texture key, its tiling, and the state that lays it
-    // on by a signed add in place of the class picture's multiply.
-    let own = own_detail.map(|e| {
-        let (detail_key, _) = combined_key(textures, Some(e.texture), None);
-        (detail_key, e.tiling[0])
-    });
-    let st_own_detail = PipelineKey::state_from_surface(
-        &state,
-        SurfaceContext {
-            detail_in_stage1: true,
-            detail_signed_add: own.is_some(),
-            ..ctx
-        },
-    );
+    // A converted world's own detail for this surface, where it names one.
+    let (own, key_own_detail) =
+        super::ac2_content::detail::own_detail(textures, &state, ctx, own_detail);
     // The alpha-list flush draws an entry queued by "Multiple Pass Alpha" through surface
     // setup with its force-alpha argument set; nothing else about the device changes. Computed
     // here for the same reason as the two above.
@@ -611,7 +599,7 @@ pub(super) fn resolve_surface(
         key_material_alpha: st_material_alpha.key,
         key_detail: st_detail.key,
         own_detail: own,
-        key_own_detail: st_own_detail.key,
+        key_own_detail,
         key_force_alpha: st_force_alpha.key,
         alpha_ref: st.alpha_ref,
         vertex_alpha: st.vertex_alpha,
@@ -719,23 +707,4 @@ pub(super) fn combined_key(
 #[must_use]
 pub(crate) const fn vertex_diffuse(alpha: u8) -> u32 {
     ((alpha as u32) << 24) | 0x00FF_FFFF
-}
-
-/// The world `store` holds's own surface detail, when its overlay carries it
-/// ([`dereth_assets::surface_detail`]); `None` for a world without it, as every retail world is,
-/// or with a record that does not read.
-pub(super) fn world_surface_detail(
-    store: &RetailDatStore,
-) -> Option<dereth_assets::surface_detail::SurfaceDetail> {
-    use dereth_assets::surface_detail::{SurfaceDetail, SURFACE_DETAIL};
-    let bytes = store.read_portal(SURFACE_DETAIL).ok()?;
-    match SurfaceDetail::decode(&bytes) {
-        Ok(d) => Some(d),
-        Err(e) => {
-            tracing::warn!(
-                "the world's surface detail does not read, and its surfaces take their class's: {e}"
-            );
-            None
-        }
-    }
 }

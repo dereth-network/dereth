@@ -221,7 +221,9 @@ pub fn emitter_info(i: &dereth_assets::world::ParticleEmitterInfo) -> ParticleEm
 
 /// One emitter's particle curve from a converted land's record, in the runtime shape.
 #[must_use]
-pub fn particle_curve(c: &dereth_assets::particle_curves::EmitterCurve) -> ParticleCurve {
+pub fn particle_curve(
+    c: &dereth_assets::ac2_content::particle_curves::EmitterCurve,
+) -> ParticleCurve {
     ParticleCurve {
         keys: c
             .keys

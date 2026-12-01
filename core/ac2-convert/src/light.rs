@@ -20,7 +20,7 @@ pub const LIGHT_INTENSITY: f32 = 100.0;
 /// `1 + 10 (d / reach)^2`. AC1's intensity `strength * AC2_LIGHT_STRENGTH * reach^2` comes
 /// closest to AC2's light across the reach without a wall near the light washing out to its
 /// color.
-pub const AC2_LIGHT_STRENGTH: f32 = dereth_assets::dungeon_light::LIGHT_STRENGTH;
+pub const AC2_LIGHT_STRENGTH: f32 = dereth_assets::ac2_content::dungeon_light::LIGHT_STRENGTH;
 
 /// AC1's intensity for an AC2 dungeon light of `strength` reaching `reach` meters
 /// ([`AC2_LIGHT_STRENGTH`]), never past [`LIGHT_INTENSITY`].

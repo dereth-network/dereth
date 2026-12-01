@@ -42,6 +42,7 @@
 #![doc(html_no_source)]
 #![forbid(unsafe_code)]
 
+pub mod ac2_content;
 pub mod cells;
 pub mod creature_mode;
 pub mod degrade_loop;

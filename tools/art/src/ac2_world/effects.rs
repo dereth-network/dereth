@@ -38,10 +38,12 @@ use auberean_primitives::Vec3 as Vec3A;
 use auberean_world::inside::{Light, LightKind};
 use auberean_world::math::Mat4;
 use auberean_world::records::WorldRecords;
+use dereth_assets::ac2_content::particle_curves::{
+    CurveKey, EmitterCurve, ParticleCurves, PARTICLE_CURVES,
+};
 use dereth_assets::geometry::{Placement, SetupOrder};
 use dereth_assets::hook::{AnimHook, HookData};
 use dereth_assets::motion::{GfxObjDegradeInfo, GfxObjInfo, ScriptStep};
-use dereth_assets::particle_curves::{CurveKey, EmitterCurve, ParticleCurves, PARTICLE_CURVES};
 use dereth_assets::{
     GfxObj, ParticleEmitterInfo, PhysicsScript, Polygon, RenderSurface, Setup, Sphere, Surface,
     SurfaceTexture, SwVertex, VertexArray,

@@ -44,6 +44,20 @@ pub struct Divergence {
     pub why: &'static str,
 }
 
+/// The id prefix of the rows that are support for converted Asheron's Call 2 content rather than
+/// differences from the game: what a world converted from Asheron's Call 2 needs drawn or played
+/// its own way, acting only where that world's own records name what changes, so never on the
+/// game's own content. They are listed apart ([`render`]), and are not differences to correct.
+pub const CONVERTED_CONTENT: &str = "CD-ac2-";
+
+impl Divergence {
+    /// Whether this row is support for converted content ([`CONVERTED_CONTENT`]).
+    #[must_use]
+    pub fn converted_content(&self) -> bool {
+        self.id.starts_with(CONVERTED_CONTENT)
+    }
+}
+
 /// The ids of divergences that were withdrawn because the client turned out to behave as retail
 /// does. Each keeps its number out of circulation, so the register skips it.
 pub static WITHDRAWN: &[&str] = &["CD-020"];
@@ -481,6 +495,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               Call 2, keep their steady look instead of flashing at every birth.",
     },
     Divergence {
+        id: "CD-ac2-sky-tints",
+        title: "A world can color its sky by the hour",
+        change: "A world whose overlay carries sky tints gives each of its sky objects a color \
+                 at each time of day, which multiplies the object's own color and opacity, and \
+                 lays a share of the time's fog color over the sky before the land is drawn. \
+                 Both looks color the sky's objects; the classic look lays the fog over them. A \
+                 world without them, as every retail world is, draws its sky as before. The \
+                 final client's sky had no colors of its own.",
+        why: "A world with a sky of its own, such as one built from Asheron's Call 2, can show \
+              a blue day, an orange dusk and a dark night with its own pictures.",
+    },
+    Divergence {
         id: "CD-ac2-surface-detail",
         title: "A world can detail its own surfaces",
         change: "With Environment Detail Textures on, a building or dungeon surface a world's \
@@ -682,18 +708,6 @@ pub static DIVERGENCES: &[Divergence] = &[
               on landing would get nothing.",
     },
     Divergence {
-        id: "CD-world-sky-tints",
-        title: "A world can color its sky by the hour",
-        change: "A world whose overlay carries sky tints gives each of its sky objects a color \
-                 at each time of day, which multiplies the object's own color and opacity, and \
-                 lays a share of the time's fog color over the sky before the land is drawn. \
-                 Both looks color the sky's objects; the classic look lays the fog over them. A \
-                 world without them, as every retail world is, draws its sky as before. The \
-                 final client's sky had no colors of its own.",
-        why: "A world with a sky of its own, such as one built from Asheron's Call 2, can show \
-              a blue day, an orange dusk and a dark night with its own pictures.",
-    },
-    Divergence {
         id: "CD-world-starting-areas",
         title: "A world's own starting towns are on the creation map",
         change: "On a world whose character-creation table names starting areas of its own, \
@@ -749,10 +763,32 @@ pub fn render() -> String {
         out.push_str(&paragraph);
         out.push_str("\n\n");
     }
+    table(
+        &mut out,
+        DIVERGENCES.iter().filter(|d| !d.converted_content()),
+    );
+    out.push_str("\n## Support for converted Asheron's Call 2 content\n\n");
+    out.push_str(
+        "These rows are not differences from the game to correct. Each is what a world converted \
+         from Asheron's Call 2 needs drawn or played its own way, and acts only where that \
+         world's own records name what it changes: a dungeon's cells, a surface, the sky. The \
+         game's own content never reaches them, and a world without the records, as every \
+         retail world is, is drawn and played exactly as the game does it. Their ids begin \
+         `CD-ac2-`, and their code lives in the `ac2_content` modules.\n\n",
+    );
+    table(
+        &mut out,
+        DIVERGENCES.iter().filter(|d| d.converted_content()),
+    );
+    out
+}
+
+/// One table of `rows`, with its header.
+fn table<'a>(out: &mut String, rows: impl Iterator<Item = &'a Divergence>) {
     out.push_str("| id | divergence | why | behaviour rows / tests |\n");
     out.push_str("|---|---|---|---|\n");
-    for d in DIVERGENCES {
-        let rows: Vec<String> = rows_of(d.id)
+    for d in rows {
+        let tests: Vec<String> = rows_of(d.id)
             .map(|b| format!("`{}`: `{}`", b.id, b.station))
             .collect();
         out.push_str(&format!(
@@ -761,10 +797,9 @@ pub fn render() -> String {
             d.title,
             cell(d.change),
             cell(d.why),
-            rows.join("<br>")
+            tests.join("<br>")
         ));
     }
-    out
 }
 
 /// One table cell: a pipe would end the cell early.
@@ -855,6 +890,37 @@ mod tests {
             assert!(
                 rows_of(d.id).next().is_some(),
                 "{} is named by no behaviour row, so nothing asserts it",
+                d.id
+            );
+        }
+    }
+
+    /// The converted-content rows are named, never numbered, and listed under their own heading,
+    /// after every difference from the game.
+    #[test]
+    fn converted_content_rows_are_named_and_listed_apart() {
+        let converted: Vec<&str> = DIVERGENCES
+            .iter()
+            .filter(|d| d.converted_content())
+            .map(|d| d.id)
+            .collect();
+        assert!(converted.contains(&"CD-ac2-dungeon-light"));
+        assert!(converted.contains(&"CD-ac2-particle-curves"));
+        assert!(converted.contains(&"CD-ac2-sky-tints"));
+        assert!(converted.contains(&"CD-ac2-surface-detail"));
+        let page = render();
+        let heading = page
+            .find("## Support for converted Asheron's Call 2 content")
+            .expect("the heading");
+        for d in DIVERGENCES {
+            assert!(is_named_id(d.id) || !d.converted_content(), "{}", d.id);
+            let at = page
+                .find(&format!("| {} |", d.id))
+                .expect("every row is listed");
+            assert_eq!(
+                at > heading,
+                d.converted_content(),
+                "{} is listed on the wrong side of the heading",
                 d.id
             );
         }

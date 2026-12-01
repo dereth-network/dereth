@@ -195,7 +195,9 @@ impl AnimAssets for DatAnimAssets {
     fn emitter_curve(&self, id: DataId) -> Option<Arc<ParticleCurve>> {
         self.curves
             .get_or_init(|| {
-                use dereth_assets::particle_curves::{ParticleCurves, PARTICLE_CURVES};
+                use dereth_assets::ac2_content::particle_curves::{
+                    ParticleCurves, PARTICLE_CURVES,
+                };
                 let Ok(bytes) = self.store.read_portal(PARTICLE_CURVES) else {
                     return BTreeMap::new();
                 };
