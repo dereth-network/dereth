@@ -801,7 +801,7 @@ pub fn env_find_env_collisions(
         bsp_placement_insert(t, bsp)
     } else {
         // A floor found here is the cell's own.
-        bsp_find_collisions_on(ctx, t, bsp, TreeScale::Uniform(1.0), true)
+        bsp_find_collisions_on(ctx, t, bsp, TreeScale::Uniform(1.0), Some(cell.id()))
     };
     if result != TransitionState::Ok && !t.object_info.has(ObjectInfoState::CONTACT) {
         t.collision_info.collided_with_environment = true;
@@ -824,7 +824,7 @@ pub fn bsp_find_collisions(
     tree: &crate::geom::BspTree,
     scale: f32,
 ) -> TransitionState {
-    bsp_find_collisions_on(ctx, t, tree, TreeScale::Uniform(scale), false)
+    bsp_find_collisions_on(ctx, t, tree, TreeScale::Uniform(scale), None)
 }
 
 /// [`bsp_find_collisions`] with the object's scale as `scale` says ([`TreeScale`]).
@@ -834,7 +834,7 @@ pub fn bsp_find_collisions_scaled(
     tree: &crate::geom::BspTree,
     scale: TreeScale,
 ) -> TransitionState {
-    bsp_find_collisions_on(ctx, t, tree, scale, false)
+    bsp_find_collisions_on(ctx, t, tree, scale, None)
 }
 
 /// A plane carried into the world whose normal is multiplied by `v` along each axis, made unit
@@ -868,16 +868,17 @@ fn times(v: Vec3, s: Vec3) -> Vec3 {
     Vec3::new(v.x * s.x, v.y * s.y, v.z * s.z)
 }
 
-/// [`bsp_find_collisions`], with whether the tree is an interior cell's own (`environment`): a
-/// contact plane found on it is then marked as one
+/// [`bsp_find_collisions`], with the interior cell whose own tree it is, if it is one (`cell`): a
+/// contact plane found on it is then marked as the environment's
 /// ([`super::CollisionInfo::contact_plane_is_environment`]).
 fn bsp_find_collisions_on(
     ctx: &TransitionCtx<'_>,
     t: &mut Transition,
     tree: &crate::geom::BspTree,
     scale: TreeScale,
-    environment: bool,
+    cell: Option<CellId>,
 ) -> TransitionState {
+    let environment = cell.is_some();
     let local = t.sphere_path.localspace_sphere[0];
     let center = t.sphere_path.localspace_curr_center[0];
     let movement = local.center.sub(center);
@@ -939,6 +940,18 @@ fn bsp_find_collisions_on(
                 return TransitionState::Ok;
             };
             let poly = tree.polygons[poly_idx as usize].clone();
+            // In a converted dungeon, feet landing on a floor's very edge stand on the floor
+            // ([`crate::ac2_content`]).
+            if let Some(cell) = cell {
+                if crate::ac2_content::lands_on_edges(ctx.land, cell) {
+                    let allowance = t.sphere_path.walkable_allowance;
+                    if let Some(step) =
+                        crate::ac2_content::onto_floor(tree, &poly, &valid, up, allowance)
+                    {
+                        valid.center = valid.center.add(step);
+                    }
+                }
+            }
             let pos = t.sphere_path.localspace_pos;
             let m = crate::math::l2g(pos.frame.rotation);
             t.sphere_path.walk_interp = interp;
@@ -1089,9 +1102,19 @@ fn bsp_find_collisions_on(
     // The same `returned || hit_poly.is_some()` gate as the `PATH_CLIPPED` arm above.
     let hit = tree.sphere_intersects_poly(&local, movement, &mut hit_poly, &mut contact_pt);
     if hit || hit_poly.is_some() {
-        let n = hit_poly.map_or(Vec3::new(0.0, 0.0, 1.0), |i| {
+        let mut n = hit_poly.map_or(Vec3::new(0.0, 0.0, 1.0), |i| {
             tree.polygons[i as usize].plane.normal
         });
+        // In a converted dungeon, the feet meeting a surface's edge meet the edge
+        // ([`crate::ac2_content`]).
+        if let (Some(cell), Some(i)) = (cell, hit_poly) {
+            if crate::ac2_content::glances_off(ctx.land, cell) {
+                let polygon = &tree.polygons[i as usize];
+                if let Some(edge) = crate::ac2_content::edge_normal(polygon, center) {
+                    n = edge;
+                }
+            }
+        }
         let pos = t.sphere_path.localspace_pos;
         let world_n = crate::math::localtoglobalvec(crate::math::l2g(pos.frame.rotation), n);
         t.sphere_path.set_collide(world_n);
@@ -1104,7 +1127,33 @@ fn bsp_find_collisions_on(
         // the second sphere reuses the **same** polygon slot, and the gate is again
         // `returned || hit_poly.is_some()`. The first arm above already
         // returned for any non-null slot, so `hit_poly` is `None` on the way in here.
-        let hit2 = tree.sphere_intersects_poly(&s2, movement, &mut hit_poly, &mut contact_pt);
+        let mut hit2 = tree.sphere_intersects_poly(&s2, movement, &mut hit_poly, &mut contact_pt);
+        // In a converted dungeon the head is stopped only by a wall or ceiling it moves into
+        // ([`crate::ac2_content`]).
+        if let Some(cell) = cell.filter(|_| hit2 || hit_poly.is_some()) {
+            if crate::ac2_content::head_meets_walls_only(ctx.land, cell) {
+                let up = t.sphere_path.localspace_z;
+                let walkable_z = t.rules.walkable_z;
+                hit_poly = None;
+                hit2 = tree.sphere_intersects_poly_where(
+                    &s2,
+                    movement,
+                    &mut hit_poly,
+                    &mut contact_pt,
+                    |p| !crate::ac2_content::is_floor(p, up, walkable_z),
+                );
+                if !hit2 {
+                    hit_poly = None;
+                }
+                // And it glances off the wall or ceiling it moves into.
+                if let Some(i) = hit_poly {
+                    let n = to_world(tree.polygons[i as usize].plane.normal, t);
+                    if let Some(slid) = crate::ac2_content::glance_along(t, n) {
+                        return slid;
+                    }
+                }
+            }
+        }
         if hit2 || hit_poly.is_some() {
             let n = hit_poly.map_or(Vec3::new(0.0, 0.0, 1.0), |i| {
                 tree.polygons[i as usize].plane.normal
@@ -1953,7 +2002,7 @@ fn gfxobj_find_obj_collisions(
         return if t.sphere_path.insert_type == InsertType::InitialPlacement {
             bsp_placement_insert(t, tree)
         } else {
-            bsp_find_collisions_on(ctx, t, tree, scale, false)
+            bsp_find_collisions_on(ctx, t, tree, scale, None)
         };
     }
     match owner {

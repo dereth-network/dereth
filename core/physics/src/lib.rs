@@ -27,6 +27,7 @@
 
 #![doc(html_no_source)]
 
+pub mod ac2_content;
 pub mod arena;
 pub mod cell;
 pub mod detect;

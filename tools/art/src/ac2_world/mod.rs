@@ -132,6 +132,8 @@ mod rooms;
 mod scenes;
 mod sills;
 mod sky;
+#[cfg(test)]
+mod spiral;
 mod start;
 mod statics;
 mod steep;

@@ -397,6 +397,12 @@ pub fn transitional_insert(
             }
             t.sphere_path.restore_check_pos();
             t.collision_info.clear_contact_plane();
+            // In a converted dungeon, what the feet came down on and could not land on they glance
+            // off ([`crate::ac2_content`]).
+            if let Some(slid) = crate::ac2_content::glance(ctx.land, t) {
+                result = slid;
+                continue;
+            }
             if !t.collision_info.last_known_contact_plane_valid {
                 let n = t.sphere_path.step_up_normal;
                 t.collision_info.set_collision_normal(n);

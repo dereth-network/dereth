@@ -55,6 +55,10 @@ pub struct DatLandSource {
     cells: Mutex<BTreeMap<u32, Arc<EnvCellGeometry>>>,
     building_cells: Mutex<BTreeMap<u32, Vec<CellId>>>,
     buildings: Mutex<BTreeMap<u32, Arc<BuildingGeometry>>>,
+    /// Not ACE: the world's converted Asheron's Call 2 dungeon blocks, read from its dungeon
+    /// light record when first asked; none in a world without the record, as every retail world
+    /// is.
+    converted: Mutex<Option<Arc<BTreeSet<u16>>>>,
 }
 
 impl std::fmt::Debug for DatLandSource {
@@ -104,7 +108,28 @@ impl DatLandSource {
             cells: Mutex::new(BTreeMap::new()),
             building_cells: Mutex::new(BTreeMap::new()),
             buildings: Mutex::new(BTreeMap::new()),
+            converted: Mutex::new(None),
         }
+    }
+
+    /// Not ACE: the world's converted Asheron's Call 2 dungeon blocks, those its dungeon light
+    /// record lists.
+    fn converted(&self) -> Arc<BTreeSet<u16>> {
+        use dereth_assets::ac2_content::dungeon_light::{DungeonLight, DUNGEON_LIGHT};
+        let mut c = lock(&self.converted);
+        if let Some(blocks) = c.as_ref() {
+            return Arc::clone(blocks);
+        }
+        let blocks = Arc::new(
+            self.dats()
+                .portal_dat()
+                .get_reader_for_file(DUNGEON_LIGHT.raw())
+                .and_then(|bytes| DungeonLight::decode(&bytes).ok())
+                .map(|light| light.blocks())
+                .unwrap_or_default(),
+        );
+        *c = Some(Arc::clone(&blocks));
+        blocks
     }
 
     /// The files the source reads now.
@@ -124,6 +149,7 @@ impl DatLandSource {
             .dats
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = dats;
+        *lock(&self.converted) = None;
     }
 
     /// The landblocks loaded and not yet unloaded, ascending.
@@ -242,6 +268,13 @@ impl DatLandSource {
 }
 
 impl LandSource for DatLandSource {
+    // Not ACE, which serves no converted dungeons: whether `cell` is a room of one of the
+    // dungeon blocks the world's dungeon light record lists.
+    fn in_converted_dungeon(&self, cell: CellId) -> bool {
+        cell.0 & 0xFFFF >= 0x100
+            && u16::try_from(cell.0 >> 16).is_ok_and(|block| self.converted().contains(&block))
+    }
+
     fn landblock(&self, id: LandblockId) -> Option<Arc<LandblockCollision>> {
         if let Some(hit) = lock(&self.blocks).get(&id.0) {
             return hit.clone();

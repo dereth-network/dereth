@@ -1050,6 +1050,41 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.converted-content.a-ledge-does-not-hold-a-falling-body-by-its-head",
+        says: "A body falling past a ledge's edge whose feet are clear of the ledge but whose \
+               head comes down on the ledge's floor hangs there by its head in a dungeon of the \
+               game's own, as in every retail world; in a dungeon the world's dungeon light names \
+               it falls on past the edge to the floor below.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-ledges",
+        evidence: Evidence::Private("AC-EVID-AC2-LEDGE-HEAD"),
+        station: "dereth-physics::cpu::transition::converted_content::a_converted_dungeons_ledge_does_not_hold_a_falling_body_by_its_head",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.converted-content.a-ledges-edge-is-landed-on-inside-it",
+        says: "Feet coming down on a ledge's very edge, the body's middle past it, leave the body \
+               perched there in a dungeon of the game's own, every walk back onto the ledge \
+               refused; in a dungeon the world's dungeon light names it stands just inside the \
+               edge and walks back onto the ledge. In both a walk off the edge stops at it.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-ledges",
+        evidence: Evidence::Private("AC-EVID-AC2-LEDGE-EDGE"),
+        station: "dereth-physics::cpu::transition::converted_content::a_converted_dungeons_ledge_edge_is_landed_on_inside_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.converted-content.a-wall-does-not-hold-a-body-falling-down-it",
+        says: "A body jumping up beside a wall that leans back a little comes down with its feet \
+               against the wall and hangs on it in a dungeon of the game's own; in a dungeon the \
+               world's dungeon light names it slides down the wall to the floor.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-ledges",
+        evidence: Evidence::Private("AC-EVID-AC2-LEDGE-WALL"),
+        station: "dereth-physics::cpu::transition::converted_content::a_converted_dungeons_wall_does_not_hold_a_body_falling_down_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.doors.a-door-presents-the-same-surface-from-both-faces-after-an-open-and-close-cycle",
         says: "A door that has been opened, walked through and closed again stops a body at the \
                same distance as a door that never moved, from the front and from the back, and \

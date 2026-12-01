@@ -37,6 +37,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: town portals stand on AC2's portal stones.
 - New Dereth: portal swirls and other AC2 glows fade as in AC2 and no longer pulse.
 - New Dereth: no more stumbling and falling under rock overhangs and arches.
+- New Dereth: no more getting stuck in mid-air on dungeon ledges.
 - New Dereth: dungeons keep AC2's looks, such as the olthoi hives.
 - New Dereth: no more stretched textures on buildings and props.
 - New Dereth: no more walking through the Arwic Vault's stairs and some dungeon props.

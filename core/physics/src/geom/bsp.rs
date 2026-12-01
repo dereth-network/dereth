@@ -307,6 +307,19 @@ impl BspTree {
         hit_poly: &mut Option<u32>,
         contact_point: &mut Vec3,
     ) -> bool {
+        self.sphere_intersects_poly_where(sphere, movement, hit_poly, contact_point, |_| true)
+    }
+
+    /// [`Self::sphere_intersects_poly`] over only the polygons `keep` takes: the rest are not
+    /// there for the sphere.
+    pub fn sphere_intersects_poly_where(
+        &self,
+        sphere: &Sphere,
+        movement: Vec3,
+        hit_poly: &mut Option<u32>,
+        contact_point: &mut Vec3,
+        keep: impl Fn(&Polygon) -> bool,
+    ) -> bool {
         let reach = sphere.radius - EPSILON;
         let mut work = self.work_stack();
         while let Some(idx) = work.pop() {
@@ -316,6 +329,9 @@ impl BspTree {
             }
             if n.is_leaf() {
                 for &p in &n.in_polys {
+                    if !keep(&self.polygons[p as usize]) {
+                        continue;
+                    }
                     let (overlaps, hits) = self.polygons[p as usize].pos_hits_sphere_parts(
                         sphere,
                         movement,

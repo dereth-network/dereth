@@ -148,6 +148,10 @@ pub struct DatLandSource {
     resupplied: std::sync::atomic::AtomicU64,
     /// How many blocks' cells were taken in made ready ([`Self::take_block_cells`]).
     taken: std::sync::atomic::AtomicU64,
+    /// The world's converted Asheron's Call 2 dungeon blocks, read from its dungeon light record
+    /// when first asked; none in a world without the record, as every retail world is. A patch
+    /// has them read again.
+    converted: Mutex<Option<Arc<std::collections::BTreeSet<u16>>>>,
 }
 
 /// A block's interior cells and the wiring of its buildings to them, made ready on any thread
@@ -218,7 +222,30 @@ impl DatLandSource {
             resupplied: std::sync::atomic::AtomicU64::new(0),
             taken: std::sync::atomic::AtomicU64::new(0),
             patched: Mutex::new(None),
+            converted: Mutex::new(None),
         })
+    }
+
+    /// The world's converted Asheron's Call 2 dungeon blocks.
+    fn converted(&self) -> Arc<std::collections::BTreeSet<u16>> {
+        use dereth_assets::ac2_content::dungeon_light::{DungeonLight, DUNGEON_LIGHT};
+        if let Ok(c) = self.converted.lock() {
+            if let Some(blocks) = c.as_ref() {
+                return Arc::clone(blocks);
+            }
+        }
+        let blocks = Arc::new(
+            self.store()
+                .read_portal(DUNGEON_LIGHT)
+                .ok()
+                .and_then(|bytes| DungeonLight::decode(&bytes).ok())
+                .map(|light| light.blocks())
+                .unwrap_or_default(),
+        );
+        if let Ok(mut c) = self.converted.lock() {
+            *c = Some(Arc::clone(&blocks));
+        }
+        blocks
     }
 
     /// The store to read through: the one a DDD patch installed, if one has, else the one this
@@ -267,6 +294,9 @@ impl DatLandSource {
         }
         self.resupplied
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut c) = self.converted.lock() {
+            *c = None;
+        }
         self.forget_blocks(ids);
     }
 
@@ -795,6 +825,11 @@ pub fn land_collision(
 }
 
 impl LandSource for DatLandSource {
+    fn in_converted_dungeon(&self, cell: CellId) -> bool {
+        cell.0 & 0xFFFF >= 0x100
+            && u16::try_from(cell.0 >> 16).is_ok_and(|block| self.converted().contains(&block))
+    }
+
     fn landblock(&self, id: LandblockId) -> Option<Arc<LandblockCollision>> {
         if let Ok(c) = self.blocks.lock() {
             if let Some(hit) = c.get(&id.0) {

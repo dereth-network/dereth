@@ -466,6 +466,19 @@ pub static DIVERGENCES: &[Divergence] = &[
               the day.",
     },
     Divergence {
+        id: "CD-ac2-dungeon-ledges",
+        title: "A body does not hang on a converted dungeon's ledges and walls",
+        change: "In a dungeon a world's overlay names in its dungeon light, a body in the air is \
+                 not held where the final client would hang it: its head is stopped only by a \
+                 wall or ceiling it moves into, and turns along that; its feet glance off a \
+                 surface too steep to stand on, or a floor's edge they cannot land on; and feet \
+                 landing on a floor's very edge stand just inside it. Every other dungeon, as \
+                 every retail world's are, keeps the final client's rules, where a jump past a \
+                 ledge or down beside a leaning wall could leave a body hanging in the air.",
+        why: "Dungeons built from Asheron's Call 2 have long open edges and leaning rock, such as \
+              a ramp spiraling round a shaft, and a jump there must land or fall, never hang.",
+    },
+    Divergence {
         id: "CD-ac2-dungeon-light",
         title: "A world can light its own dungeons",
         change: "In a dungeon a world's overlay names in its dungeon light, the indoor ambient \

@@ -462,6 +462,13 @@ pub trait LandSource: Send + Sync {
         None
     }
 
+    /// Whether `cell` is a room of a converted Asheron's Call 2 dungeon: one of the dungeon blocks
+    /// the world's land marks as converted ([`crate::ac2_content`]). Never a cell of the game's
+    /// own, and never in a world that carries no such mark.
+    fn in_converted_dungeon(&self, _cell: CellId) -> bool {
+        false
+    }
+
     /// Brings a position outside into the land cell its point falls in, the point carried into
     /// that cell's landblock frame; `false`, with the id zeroed, off the map. A transition that
     /// has left every cell it knew falls out into the land here.
