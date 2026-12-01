@@ -161,6 +161,49 @@ fn a_repository_worlds_placement_rows_are_listed_as_its_spawns() {
     assert_eq!(below.cell, 0x0101_0001);
 }
 
+/// On a land that places its own things (`own_placements`, as a converted land says), none of the
+/// server's database is placed, but the world below the layer edited is the repository's own: its
+/// placements are still the world builder's spawns, and an instance of the server's is not.
+#[test]
+fn a_repositorys_placements_below_the_layer_edited_are_spawns_on_a_land_that_places_its_own() {
+    let f = Fixture::new("repo-spawns-own-land");
+    let world = repo(&f);
+    f.write(
+        "land/world.toml",
+        "dungeons_by_cells = true\nown_placements = true\n",
+    );
+    let repo = Repo::open(&world).unwrap();
+    let layer = repo.shown_layers() - 1;
+    let mut w = world_of(&repo, layer, None, &f.path().join("build")).unwrap();
+    w.imports = vec![f.path().join("land")];
+    let mut s = Session::open_world(w, &f.dats(), None, None).unwrap();
+    s.set_schema(Some(Schema::read(&schema_text()).unwrap()));
+    s.open_repository(&repo, layer).unwrap();
+    s.learn_weenies(
+        "INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, \
+         `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, \
+         `last_Modified`) VALUES (0x70101006, 100, 0x01010002, 1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, \
+         False, '2026-11-25 00:00:00');\n",
+    );
+
+    s.show_server_spawns([HOME]);
+    let spawns = s.spawns();
+    let below = spawns
+        .iter()
+        .find(|s| s.guid == "0x70101005")
+        .expect("the library's placement is a spawn on a land that places its own things");
+    assert!(below.server, "{below:?}");
+    assert_eq!(below.cell, 0x0101_0001);
+    assert!(
+        spawns.iter().any(|s| s.guid == "0x70101800"),
+        "the layer's own placement"
+    );
+    assert!(
+        !spawns.iter().any(|s| s.guid == "0x70101006"),
+        "the server's database places nothing on such a land"
+    );
+}
+
 /// A creature placed in a world repository is the layer's placement row, published in the world
 /// pack; moved, the row and the pack hold where it stands now; taken away, it is gone from both.
 /// The layer's other placement and its comment stay as written, and nothing is written as SQL.

@@ -1907,9 +1907,22 @@ impl Session {
     /// its generators' links. A world whose land places its own things (`own_placements`) takes
     /// none of the server's instances, as a server running it places none.
     pub fn learn_server(&mut self, content: sql_ids::ServerContent) {
+        let instances = !compile::imports_own_placements(&self.world);
+        self.learn_content(content, instances);
+    }
+
+    /// Learn the world below a world repository's layer being edited, which stands in for the
+    /// server's own world: its weenies, and its placements as the server's own spawns, also on a
+    /// land that places its own things, since they are the repository's own placements.
+    fn learn_below(&mut self, sql: &str) {
+        self.learn_content(sql_ids::server_content(sql), true);
+    }
+
+    /// Learn `content` as the server's own world; its instances and generators' links only when
+    /// `instances`.
+    fn learn_content(&mut self, content: sql_ids::ServerContent, instances: bool) {
         self.retail.extend(content.weenies);
-        let own = compile::imports_own_placements(&self.world);
-        let (instances, links) = if own {
+        let (instances, links) = if !instances {
             (Vec::new(), Vec::new())
         } else {
             (content.instances, content.links)
@@ -3778,7 +3791,7 @@ impl Session {
             self.sources.set_stored(&path, Some(text));
         }
         self.forget_server();
-        self.learn_weenies(&below);
+        self.learn_below(&below);
         self.refresh()?;
         Ok(())
     }
