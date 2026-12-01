@@ -2928,6 +2928,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             _ if *id == dereth_assets::dungeon_light::DUNGEON_LIGHT => {
                 dereth_assets::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
             }
+            _ if *id == dereth_assets::particle_curves::PARTICLE_CURVES => {
+                dereth_assets::particle_curves::ParticleCurves::decode(bytes).map(|_| ())
+            }
             _ => Ok(()),
         };
         decoded.map_err(|e| format!("{id:?} does not decode: {e:?}"))?;
@@ -4154,7 +4157,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         4,
-        "10c3b3c54123d23e6e681be62be9143d4ab4e8a23478a3a2c1c063117ca29f56",
+        "6ebc3f0af0c06c4a77a1a4101fa46b10b0a8d72ed09a574c8910affc5ac515bb",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

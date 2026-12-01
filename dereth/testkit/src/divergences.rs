@@ -469,6 +469,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               than their walls.",
     },
     Divergence {
+        id: "CD-ac2-particle-curves",
+        title: "A world can shape its own particles' size and fade",
+        change: "The particles of an emitter a world's overlay names in its particle curves take \
+                 their size and opacity at each age from the curve, in straight lines between \
+                 its keys, in place of the emitter's one straight line from birth to death; a \
+                 particle can so fade in and then out. Every other emitter, as every retail \
+                 world's are, draws its particles as before. The final client grew and faded \
+                 every particle in a straight line.",
+        why: "Glows and flames made to fade in and out, such as those built from Asheron's \
+              Call 2, keep their steady look instead of flashing at every birth.",
+    },
+    Divergence {
         id: "CD-ac2-surface-detail",
         title: "A world can detail its own surfaces",
         change: "With Environment Detail Textures on, a building or dungeon surface a world's \

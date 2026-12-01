@@ -6,6 +6,7 @@
 //! and positioned every frame by a **closed-form** function of its own age. This crate owns the
 //! simulation; the drawing is the renderer's.
 
+pub mod ac2_content;
 pub mod emitter;
 pub mod info;
 pub mod manager;

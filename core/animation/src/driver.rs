@@ -916,7 +916,7 @@ impl MotionDriver {
             now: self.cur_time.0,
             should_draw: true,
         };
-        if blocking {
+        let made = if blocking {
             self.particles.create_blocking_particle_emitter(
                 i,
                 part_index,
@@ -924,7 +924,7 @@ impl MotionDriver {
                 emitter_id,
                 &ctx,
                 &mut self.rng,
-            );
+            )
         } else {
             self.particles.create_particle_emitter(
                 i,
@@ -933,7 +933,12 @@ impl MotionDriver {
                 emitter_id,
                 &ctx,
                 &mut self.rng,
-            );
+            )
+        };
+        // A land converted from Asheron's Call 2 may name the emitter in its particle curves; a
+        // retail emitter is never named.
+        if let (Some(id), Some(curve)) = (made, self.assets.emitter_curve(info)) {
+            self.particles.set_curve(id, curve);
         }
     }
 
@@ -1553,6 +1558,49 @@ mod tests {
         }
         let e = d.particles.iter().next().expect("the emitter");
         assert_eq!(e.object_origin, placed.origin);
+    }
+
+    /// Behaviour: rendering.particles.a-worlds-particle-curves-shape-its-own-emitters
+    /// An emitter the world gives a curve takes it as it is made, its first particle already at
+    /// the curve's size and opacity; one the world gives none keeps its own straight lines.
+    #[test]
+    fn an_emitter_takes_the_worlds_curve_for_it_as_it_is_made() {
+        const SHAPED: u32 = 0x3200_0001;
+        const PLAIN: u32 = 0x3200_0002;
+        let mut info = crate::data::ParticleEmitterInfo {
+            particle_type: crate::data::ParticleType::Still,
+            hw_gfxobj_id: DataId(0x0100_0001),
+            emitter_type: crate::data::BIRTHRATE_PER_SEC,
+            birthrate: 0.1,
+            max_particles: 8,
+            initial_particles: 1,
+            lifespan: 10.0,
+            ..crate::data::ParticleEmitterInfo::default()
+        };
+        info.init_end();
+        let mut assets = MapAssets::default();
+        assets.emitters.insert(SHAPED, Arc::new(info));
+        assets.emitters.insert(PLAIN, Arc::new(info));
+        let curve = Arc::new(crate::particles::ac2_content::ParticleCurve {
+            keys: vec![crate::particles::ac2_content::CurveKey {
+                age: 0.0,
+                scale: 3.0,
+                opacity: 0.25,
+            }],
+        });
+        assets.curves.insert(SHAPED, Arc::clone(&curve));
+        let mut d = MotionDriver::new(Arc::new(assets));
+        d.create_emitter(DataId(SHAPED), NO_PART, Frame::default(), 0, false);
+        d.create_emitter(DataId(PLAIN), NO_PART, Frame::default(), 0, false);
+        let looks: Vec<(bool, f32, f32)> = d
+            .particles
+            .iter()
+            .map(|e| {
+                let p = e.live().next().expect("the first particle");
+                (e.curve.is_some(), p.scale, p.translucency)
+            })
+            .collect();
+        assert_eq!(looks, vec![(true, 3.0, 0.75), (false, 1.0, 0.0)]);
     }
 
     /// The driver satisfies the shared motion source trait.

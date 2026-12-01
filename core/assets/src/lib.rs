@@ -47,6 +47,7 @@ pub mod hook;
 pub mod material;
 pub mod motion;
 pub mod packed_art;
+pub mod particle_curves;
 pub mod region;
 pub mod skinned;
 pub mod sky_tints;

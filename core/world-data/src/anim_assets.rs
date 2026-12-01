@@ -16,6 +16,7 @@ use dereth_animation::data::{
     AnimAssets, AnimationData, DegradeInfo, GfxObjLookup, MotionTableData, ParticleEmitterInfo,
     PhysicsScriptData, PhysicsScriptTableData, SetupData,
 };
+use dereth_animation::particles::ac2_content::ParticleCurve;
 use dereth_assets::Decode;
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::DataId;
@@ -35,6 +36,8 @@ pub struct DatAnimAssets {
     scripts: Memo<PhysicsScriptData>,
     script_tables: Memo<PhysicsScriptTableData>,
     emitters: Memo<ParticleEmitterInfo>,
+    /// A converted land's particle curves by emitter, read once; empty for retail files.
+    curves: OnceLock<BTreeMap<u32, Arc<ParticleCurve>>>,
     degrades: Memo<DegradeInfo>,
     /// A qualified degradation-info lookup reduced to the two facts
     /// the degradation lookup reads — present or not, and `did_degrade`.
@@ -76,6 +79,7 @@ impl DatAnimAssets {
             scripts: Mutex::new(BTreeMap::new()),
             script_tables: Mutex::new(BTreeMap::new()),
             emitters: Mutex::new(BTreeMap::new()),
+            curves: OnceLock::new(),
             degrades: Mutex::new(BTreeMap::new()),
             gfxobjs: Mutex::new(BTreeMap::new()),
             surface_palettes: Mutex::new(BTreeMap::new()),
@@ -186,6 +190,29 @@ impl AnimAssets for DatAnimAssets {
             id,
             convert::emitter_info,
         )
+    }
+
+    fn emitter_curve(&self, id: DataId) -> Option<Arc<ParticleCurve>> {
+        self.curves
+            .get_or_init(|| {
+                use dereth_assets::particle_curves::{ParticleCurves, PARTICLE_CURVES};
+                let Ok(bytes) = self.store.read_portal(PARTICLE_CURVES) else {
+                    return BTreeMap::new();
+                };
+                match ParticleCurves::decode(&bytes) {
+                    Ok(c) => c
+                        .curves
+                        .iter()
+                        .map(|c| (c.emitter.raw(), Arc::new(convert::particle_curve(c))))
+                        .collect(),
+                    Err(e) => {
+                        tracing::warn!("the world's particle curves do not read: {e:?}");
+                        BTreeMap::new()
+                    }
+                }
+            })
+            .get(&id.raw())
+            .cloned()
     }
 
     fn degrade_info(&self, id: DataId) -> Option<Arc<DegradeInfo>> {

@@ -18,6 +18,7 @@ use dereth_primitives::{Frame, Vec3};
 use crate::data::{ParticleEmitterInfo, ParticleType};
 use crate::frame::{l2g, localtoglobalvec, rotate, V3};
 
+use super::ac2_content::{self, ParticleCurve};
 use super::info::{
     get_random_a, get_random_b, get_random_c, get_random_final_scale, get_random_final_trans,
     get_random_lifespan, get_random_offset, get_random_start_scale, get_random_start_trans,
@@ -335,6 +336,10 @@ pub struct ParticleEmitter {
     /// particles are that object's parts, so it is the point a renderer measures the object-level
     /// viewer distance from.
     pub object_origin: Vec3,
+    /// The curve a land converted from Asheron's Call 2 gives this emitter's particles
+    /// ([`ac2_content`]); none for every retail emitter, whose particles follow their own straight
+    /// lines.
+    pub curve: Option<Arc<ParticleCurve>>,
 }
 
 /// `part_index` sentinel meaning "the object itself".
@@ -374,12 +379,22 @@ impl ParticleEmitter {
             degrade_distance: 100.0,
             last_update_time: ctx.now,
             object_origin: Vec3::ZERO,
+            curve: None,
         };
         e.object_origin = e.follow_parent(ctx);
         for _ in 0..e.info.initial_particles {
             e.emit_particle(ctx, rng);
         }
         Some(e)
+    }
+
+    /// Shape this emitter's particles by a converted land's `curve` from now on, the live ones at
+    /// once.
+    pub fn set_curve(&mut self, curve: Arc<ParticleCurve>) {
+        for p in self.particles.iter_mut().flatten() {
+            ac2_content::shape(Some(&curve), p);
+        }
+        self.curve = Some(curve);
     }
 
     /// `parent_local` — derived, not read from the info: an emitter with no particle and no time
@@ -413,7 +428,7 @@ impl ParticleEmitter {
         };
         let p = draw_birth_params(&self.info, rng);
         let start_frame = self.base_frame(ctx);
-        let particle = Particle::init(
+        let mut particle = Particle::init(
             start_frame,
             self.parent_offset,
             p,
@@ -421,6 +436,7 @@ impl ParticleEmitter {
             ctx.now,
             rng,
         );
+        ac2_content::shape(self.curve.as_deref(), &mut particle);
         self.particles[i] = Some(particle);
         self.num_particles += 1;
         self.total_emitted += 1;
@@ -488,6 +504,7 @@ impl ParticleEmitter {
     pub fn update_particles(&mut self, ctx: &EmitterContext, rng: &mut Ran2) -> bool {
         let parent_local = self.is_infinite();
         let particle_type = self.info.particle_type;
+        let curve = self.curve.clone();
         // The particle object follows its parent whether or not its particles are drawn.
         self.object_origin = self.follow_parent(ctx);
 
@@ -508,6 +525,7 @@ impl ParticleEmitter {
                 };
                 if let Some(p) = &mut self.particles[i] {
                     p.update(particle_type, parent_local, &base, ctx.now);
+                    ac2_content::shape(curve.as_deref(), p);
                 }
                 self.kill_particle(i);
             }
@@ -975,5 +993,106 @@ mod tests {
             !e.update_particles(&ctx(1.0), &mut rng),
             "the last particle died"
         );
+    }
+
+    /// A glow's curve: unseen and ten times its model at birth, a fifth opaque and five times at
+    /// one second, and gone at two, with a step at half a second.
+    fn glow() -> Arc<ParticleCurve> {
+        let key = |age: f32, scale: f32, opacity: f32| ac2_content::CurveKey {
+            age,
+            scale,
+            opacity,
+        };
+        Arc::new(ParticleCurve {
+            keys: vec![
+                key(0.0, 10.0, 0.0),
+                key(0.5, 7.5, 0.1),
+                key(0.5, 7.5, 0.15),
+                key(1.0, 5.0, 0.2),
+                key(2.0, 0.0, 0.0),
+            ],
+        })
+    }
+
+    /// Behaviour: rendering.particles.an-emitter-a-world-names-no-curve-for-keeps-its-own-straight-lines
+    /// An emitter without a world's curve, as every retail emitter is, gives each particle exactly
+    /// the size and translucency the game's straight lines give it, bit for bit: nothing reshapes
+    /// them after the update.
+    #[test]
+    fn an_emitter_without_a_curve_gives_its_particles_exactly_their_own_straight_lines() {
+        let i = {
+            let mut i = *info(ParticleType::Still);
+            i.initial_particles = 2;
+            i.start_scale = 0.5;
+            i.final_scale = 3.0;
+            i.start_trans = 0.2;
+            i.final_trans = 0.9;
+            Arc::new(i)
+        };
+        let mut rng = Ran2::new(5);
+        let mut e =
+            ParticleEmitter::new(4, i, NO_PART, Frame::default(), &ctx(0.0), &mut rng).expect("e");
+        assert!(e.curve.is_none());
+        for step in 1..=6 {
+            let now = f64::from(step) * 0.1;
+            let before: Vec<Particle> = e.live().copied().collect();
+            e.update_particles(&ctx(now), &mut rng);
+            for (was, p) in before.iter().zip(e.live()) {
+                let mut own = *was;
+                own.update(ParticleType::Still, e.is_infinite(), &was.start_frame, now);
+                if own.lifespan <= own.lifetime {
+                    continue;
+                }
+                assert_eq!(p.scale.to_bits(), own.scale.to_bits(), "step {step}");
+                assert_eq!(
+                    p.translucency.to_bits(),
+                    own.translucency.to_bits(),
+                    "step {step}"
+                );
+            }
+        }
+    }
+
+    /// Behaviour: rendering.particles.a-worlds-particle-curves-shape-its-own-emitters
+    /// An emitter a world gives a curve shapes each particle by its age: in a straight line
+    /// between the curve's keys, stepping where two keys share an age, and holding the last
+    /// key's look after it; the particles already alive take it at once.
+    #[test]
+    fn a_worlds_curve_gives_its_emitters_particles_their_size_and_opacity_by_age() {
+        let i = {
+            let mut i = *info(ParticleType::Still);
+            i.initial_particles = 1;
+            i.lifespan = 3.0;
+            i.lifespan_rand = 0.0;
+            i.birthrate = 100.0;
+            Arc::new(i)
+        };
+        let mut rng = Ran2::new(3);
+        let mut e =
+            ParticleEmitter::new(4, i, NO_PART, Frame::default(), &ctx(0.0), &mut rng).expect("e");
+        e.set_curve(glow());
+        let p = *e.live().next().expect("the first particle");
+        assert_eq!(
+            (p.scale, p.translucency),
+            (10.0, 1.0),
+            "born unseen at ten times"
+        );
+        let at = |e: &mut ParticleEmitter, rng: &mut Ran2, now: f64| {
+            e.update_particles(&ctx(now), rng);
+            let p = e.live().next().expect("the particle");
+            (p.scale, 1.0 - p.translucency)
+        };
+        let close = |(s, o): (f32, f32), (ws, wo): (f32, f32)| {
+            assert!(
+                (s - ws).abs() < 1e-4 && (o - wo).abs() < 1e-4,
+                "{s} {o}, not {ws} {wo}"
+            );
+        };
+        close(at(&mut e, &mut rng, 0.25), (8.75, 0.05));
+        close(at(&mut e, &mut rng, 0.5), (7.5, 0.15));
+        close(at(&mut e, &mut rng, 0.75), (6.25, 0.175));
+        close(at(&mut e, &mut rng, 1.5), (2.5, 0.1));
+        close(at(&mut e, &mut rng, 2.5), (0.0, 0.0));
+        assert_eq!(e.curve.as_deref(), Some(&*glow()));
     }
 }

@@ -23,6 +23,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::particles::ac2_content::ParticleCurve;
+
 use dereth_primitives::{DataId, Frame, Vec3};
 
 use crate::command::MotionCommand;
@@ -377,6 +379,13 @@ pub trait AnimAssets: Send + Sync {
     fn emitter_info(&self, id: DataId) -> Option<Arc<ParticleEmitterInfo>>;
     fn degrade_info(&self, id: DataId) -> Option<Arc<DegradeInfo>>;
 
+    /// The curve a land converted from Asheron's Call 2 gives the particles of its emitter `id`
+    /// ([`crate::particles::ac2_content`]). None, as for every retail emitter, leaves them as the
+    /// emitter says.
+    fn emitter_curve(&self, _id: DataId) -> Option<Arc<ParticleCurve>> {
+        None
+    }
+
     /// Fetch graphics-object type 6 by id — does the dat hold this object, which
     /// `GfxObjDegradeInfo` does it name, and which palette do its surfaces name?
     ///
@@ -457,6 +466,8 @@ pub struct MapAssets {
     pub scripts: BTreeMap<u32, Arc<PhysicsScriptData>>,
     pub script_tables: BTreeMap<u32, Arc<PhysicsScriptTableData>>,
     pub emitters: BTreeMap<u32, Arc<ParticleEmitterInfo>>,
+    /// The emitters' curves, for the few a fixture shapes as a converted land would.
+    pub curves: BTreeMap<u32, Arc<ParticleCurve>>,
     pub degrades: BTreeMap<u32, Arc<DegradeInfo>>,
     /// The graphics-object index, or `None` when this fixture has not been given one. `None` answers
     /// [`GfxObjLookup::Unknown`] for every id; `Some(map)` is **authoritative**, so an id the map
@@ -487,6 +498,9 @@ impl AnimAssets for MapAssets {
     }
     fn degrade_info(&self, id: DataId) -> Option<Arc<DegradeInfo>> {
         self.degrades.get(&id.0).cloned()
+    }
+    fn emitter_curve(&self, id: DataId) -> Option<Arc<ParticleCurve>> {
+        self.curves.get(&id.0).cloned()
     }
     fn gfxobj(&self, id: DataId) -> GfxObjLookup {
         match &self.gfxobjs {

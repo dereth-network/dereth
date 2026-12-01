@@ -918,6 +918,38 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.particles.a-retail-particle-scene-draws-the-same-beside-a-worlds-curves",
+        says: "Holtburg's torches and braziers draw the same frame, byte for byte, beside a \
+               world's particle curves that name none of their emitters as with none at all, \
+               and a different one when the curves name them.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-particle-curves",
+        evidence: Evidence::Private("AC-EVID-AC2-PARTICLE-CURVES-RETAIL-FRAME"),
+        station: "dereth-client::gpu::rendering::particles::holtburgs_particles_draw_the_same_frame_beside_curves_that_name_none_of_them",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.particles.a-worlds-particle-curves-shape-its-own-emitters",
+        says: "An emitter a world's particle curves name gives each of its particles the size \
+               and opacity the curve has at the particle's age: in a straight line between two \
+               keys, stepping where two keys share an age, and the last key's after it.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-particle-curves",
+        evidence: Evidence::Private("AC-EVID-AC2-PARTICLE-CURVES"),
+        station: "dereth-animation::lib::particles::emitter::tests::a_worlds_curve_gives_its_emitters_particles_their_size_and_opacity_by_age",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.particles.an-emitter-a-world-names-no-curve-for-keeps-its-own-straight-lines",
+        says: "An emitter no particle curve names, as every retail emitter is, grows and fades \
+               each particle in the straight line its own record gives, bit for bit.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-particle-curves",
+        evidence: Evidence::Private("AC-EVID-AC2-PARTICLE-CURVES-NONE"),
+        station: "dereth-animation::lib::particles::emitter::tests::an_emitter_without_a_curve_gives_its_particles_exactly_their_own_straight_lines",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.particles.an-emitter-s-particles-take-their-place-among-the-parts",
         says: "Smoke, sparks and other particles are drawn in their place by distance among the \
                creatures' and objects' translucent parts, so a chimney's smoke behind a \

@@ -12,12 +12,16 @@
 //!   random direction across, a speed up and a pull), any other way as a straight throw under the
 //!   pull; one that wanders by waveforms as AC1's swarm, its sway as the waveforms';
 //! - **size and fade**: AC1 grows and fades a particle in a straight line over its life, from its
-//!   size at birth to its size at death, and from a clearness whose mean over the life is AC2's;
+//!   size at birth to its size at death, and from an opacity at birth to one at death that give
+//!   AC2's light over the life and, as near as they can, AC2's light at birth and at death, so a
+//!   glow whose particles AC2 fades in is as steady as AC2's;
 //! - **color**: AC1 has no particle color, so the picture is tinted with AC2's color where the
 //!   particle shows most, and drawn added to the scene or blended as AC2's material draws it.
 //!
 //! What AC1's emitters cannot hold is left: a particle's turn, a streak, a fade in after birth,
-//! repulsors, and a system picked at random from several (the first is taken).
+//! repulsors, and a system picked at random from several (the first is taken). A client that
+//! reads a world's particle curves draws each particle's size and opacity as AC2 keys them
+//! instead, fade in included: the record beside the region holds them for every emitter made here.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -37,6 +41,7 @@ use auberean_world::records::WorldRecords;
 use dereth_assets::geometry::{Placement, SetupOrder};
 use dereth_assets::hook::{AnimHook, HookData};
 use dereth_assets::motion::{GfxObjDegradeInfo, GfxObjInfo, ScriptStep};
+use dereth_assets::particle_curves::{CurveKey, EmitterCurve, ParticleCurves, PARTICLE_CURVES};
 use dereth_assets::{
     GfxObj, ParticleEmitterInfo, PhysicsScript, Polygon, RenderSurface, Setup, Sphere, Surface,
     SurfaceTexture, SwVertex, VertexArray,
@@ -241,6 +246,51 @@ fn size_line(
     (a.max(0.0) as f32, (a + b).max(0.0) as f32)
 }
 
+/// The straight line of a particle's opacity over its life, from birth to death, for a particle
+/// whose width runs in a straight line from `w0` to `w1` and whose height is `aspect` times its
+/// width, against `samples` taken at even ages (each a size and a color).
+///
+/// The light a particle gives (its opacity times its area: what it adds to the scene, or covers of
+/// it) is AC2's over the life, and the light it brings when it is born and takes away when it dies
+/// are as near AC2's as that allows. Particles born one after another then show steadily where
+/// AC2's do: one that AC2 fades in after birth is born unseen, not at its brightest.
+// LINT-OK: opacities near one and a count of a few dozen samples.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn fade_line(
+    samples: &[((f32, f32), [f32; 4])],
+    size: &dyn Fn((f32, f32)) -> (f32, f32),
+    (w0, w1): (f32, f32),
+    aspect: f32,
+) -> (f32, f32) {
+    let light: Vec<f64> = samples
+        .iter()
+        .map(|s| {
+            let (x, y) = size(s.0);
+            f64::from(s.1[3].max(0.0)) * f64::from(x) * f64::from(y)
+        })
+        .collect();
+    let (s0, s1) = (light[0], light[light.len() - 1]);
+    // The mean over the life, the samples at birth and death each standing for half a step.
+    let mean = (light.iter().sum::<f64>() - (s0 + s1) * 0.5) / (light.len() - 1).max(1) as f64;
+    let (w0, w1, aspect) = (f64::from(w0), f64::from(w1), f64::from(aspect));
+    // The areas at birth and death, and the mean light a line gives for each unit of opacity at
+    // birth and at death.
+    let (q0, q1) = (w0 * w0 * aspect, w1 * w1 * aspect);
+    let c0 = (3.0 * w0 * w0 + 2.0 * w0 * w1 + w1 * w1) / 12.0 * aspect;
+    let c1 = (w0 * w0 + 2.0 * w0 * w1 + 3.0 * w1 * w1) / 12.0 * aspect;
+    // The opacities nearest AC2's light at birth and at death whose mean light is AC2's.
+    let m = (mean - c0 * s0 / q0 - c1 * s1 / q1) / (c0 * c0 / (q0 * q0) + c1 * c1 / (q1 * q1));
+    let (a0, a1) = (s0 / q0 + m * c0 / (q0 * q0), s1 / q1 + m * c1 / (q1 * q1));
+    let (a0, a1) = if a0 < 0.0 {
+        (0.0, mean / c1)
+    } else if a1 < 0.0 {
+        (mean / c0, 0.0)
+    } else {
+        (a0, a1)
+    };
+    (a0 as f32, a1 as f32)
+}
+
 /// One AC2 emitter as AC1 draws it: its emitter (without its model), the tint and size of the
 /// model its particles draw, where it stands, and what was lost.
 struct Carried {
@@ -254,6 +304,8 @@ struct Carried {
     lost: Vec<&'static str>,
     /// For the report: whether it rises, and its color.
     rises: bool,
+    /// Its size and opacity at AC2's own keys, for a client that reads a world's curves.
+    curve: Vec<CurveKey>,
 }
 
 /// Emitter `e` drawn with `drawn`, scaled by `k` (positions) and `size_k` (sizes); `None` when it
@@ -298,11 +350,16 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     let scale = |w: f32| (w / side).clamp(MIN_SCALE, MAX_SCALE);
     #[allow(clippy::cast_precision_loss)]
     let mean_alpha = samples.iter().map(|s| s.1[3]).sum::<f32>() / samples.len() as f32;
-    let alpha_end = samples[SAMPLES].1[3];
-    let alpha_start = 2.0 * mean_alpha - alpha_end;
     if mean_alpha <= 1e-3 {
         return None;
     }
+    // AC1 fades a particle in a straight line over its life too.
+    let (alpha_start, alpha_end) = fade_line(
+        &samples,
+        &size,
+        (side * scale(ends.0), side * scale(ends.1)),
+        widest.1 / widest.0,
+    );
     let peak = samples.iter().map(|s| s.1[3]).fold(0.0f32, f32::max);
     if samples
         .iter()
@@ -325,6 +382,36 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         (alpha_start * boost).clamp(0.0, 1.0),
         (alpha_end * boost).clamp(0.0, 1.0),
     );
+    // AC2's own size and opacity at each of its keys over the life, in AC1's scale and
+    // opacity: a key that sets a value where the one before blended toward another is a step,
+    // two keys at its age.
+    let key_at = |age: f32| {
+        let (s, c) = look_at(e, &next, age);
+        CurveKey {
+            age,
+            scale: size(s).0 / side,
+            opacity: (c[3] * boost).clamp(0.0, 1.0),
+        }
+    };
+    let mut ages: Vec<f32> = e
+        .keyframes
+        .iter()
+        .map(|kf| kf.time)
+        .filter(|t| *t > 0.0 && *t <= life_hi)
+        .collect();
+    ages.sort_by(f32::total_cmp);
+    ages.dedup();
+    let mut curve = vec![key_at(0.0)];
+    for t in ages {
+        let at = key_at(t);
+        let before = key_at(t - 1e-4);
+        if (before.scale - at.scale).abs() * side > 1e-3
+            || (before.opacity - at.opacity).abs() > 1e-3
+        {
+            curve.push(CurveKey { age: t, ..before });
+        }
+        curve.push(at);
+    }
     // Where they are born: in the shape, and as far again across as the origin's waveforms
     // carry it.
     let reach = mid(&e.scale) * 0.5 * k;
@@ -471,6 +558,7 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         start: f64::from(e.start_time.max(0.0)),
         lost,
         rises: a.0.z > 0.05 || (particle_type == SPREADING && b.0.z > 0.0),
+        curve,
     })
 }
 
@@ -799,6 +887,7 @@ pub fn effects_of(
     let mut words: BTreeMap<String, usize> = BTreeMap::new();
     let mut reach = 0.5f32;
     let mut lights: BTreeMap<u32, LightInfo> = BTreeMap::new();
+    let mut curves = Vec::new();
     for (effect, _) in &look.global.startup_fx.entries {
         for data in table.fx_data(wr, *effect) {
             let node = node_for(&data, 0);
@@ -889,6 +978,10 @@ pub fn effects_of(
                     info.encode_for(EraId::Eor)
                         .map_err(|e| format!("{id:?}: {e}"))?,
                 );
+                curves.push(EmitterCurve {
+                    emitter: id,
+                    keys: c.curve,
+                });
                 let at = raised.add(c.origin);
                 reach = reach.max(at.dot(at).sqrt() + c.info.max_offset + c.quad.0);
                 steps.push(ScriptStep {
@@ -917,6 +1010,18 @@ pub fn effects_of(
             }
             systems += usize::from(any);
         }
+    }
+    // The emitters' curves join the world's, which the record beside the region holds.
+    if !curves.is_empty() {
+        let mut all = out
+            .0
+            .get(&PARTICLE_CURVES)
+            .map(|b| ParticleCurves::decode(b))
+            .transpose()
+            .map_err(|e| format!("the particle curves made so far: {e:?}"))?
+            .unwrap_or_default();
+        all.curves.extend(curves);
+        out.add(PARTICLE_CURVES, all.encode());
     }
     if steps.is_empty() && lights.is_empty() {
         return Ok(Err(NONE_DRAWN));
@@ -1248,6 +1353,109 @@ mod tests {
         assert_eq!(c.lost, vec!["a fade in after birth"]);
     }
 
+    /// The light of particles born every `every` seconds and living `life` seconds, each giving
+    /// `light(age)`, through one birth interval: its least, its greatest and its mean.
+    fn light_through_a_birth(every: f64, life: f64, light: &dyn Fn(f64) -> f64) -> [f64; 3] {
+        let (mut least, mut most, mut all) = (f64::MAX, 0.0f64, 0.0);
+        for k in 0..48 {
+            let mut age = every * f64::from(k) / 48.0;
+            let mut sum = 0.0;
+            while age < life {
+                sum += light(age);
+                age += every;
+            }
+            least = least.min(sum);
+            most = most.max(sum);
+            all += sum / 48.0;
+        }
+        [least, most, all]
+    }
+
+    /// A glow whose still particles are born every third of a second and live two, each fading
+    /// in to 0.2 over its first second and out over its second while it shrinks from four meters
+    /// to nothing: AC2's particles add up to a steady light. Carried over, each is born unseen
+    /// and fades in as it shrinks, so a birth is no flash and the light stays as steady, and as
+    /// bright, as AC2's.
+    #[test]
+    fn a_glow_whose_particles_fade_in_as_they_shrink_stays_as_steady_as_it_is() {
+        let mut e = flame();
+        e.birth_rate = 1.0 / 3.0;
+        e.velocity = steady(0.0);
+        e.keyframes = vec![
+            key(0.0, 0x3b8, 4.0, 0.0),
+            key(1.0, KEY_COLOR_TO, 4.0, 0.2),
+            key(2.0, KEY_SCALE_TO | KEY_COLOR_TO, 0.0, 0.0),
+        ];
+        let ps = system(e.clone());
+        let c = carry(&ps.emitters[0], 1.0, 1.0, &PLAIN).expect("it draws");
+        let i = c.info;
+        assert!(i.start_trans > 0.98, "born unseen: {}", i.start_trans);
+        let next = next_keys(&e.keyframes);
+        #[allow(clippy::cast_possible_truncation)]
+        let ac2 = light_through_a_birth(1.0 / 3.0, 2.0, &|age| {
+            let ((x, y), color) = look_at(&e, &next, age as f32);
+            f64::from(color[3].max(0.0) * x * y)
+        });
+        let ours = light_through_a_birth(i.birthrate, i.lifespan, &|age| {
+            #[allow(clippy::cast_possible_truncation)]
+            let u = (age / i.lifespan) as f32;
+            let opacity = 1.0 - (i.start_trans + (i.final_trans - i.start_trans) * u);
+            let width = c.quad.0 * (i.start_scale + (i.final_scale - i.start_scale) * u);
+            f64::from(opacity * width * width)
+        });
+        assert!(ac2[1] / ac2[0] < 1.05, "AC2's is steady: {ac2:?}");
+        assert!(ours[1] / ours[0] < 1.1, "ours as steady: {ours:?}");
+        assert!(
+            (ours[2] / ac2[2] - 1.0).abs() < 0.05,
+            "as bright: {ours:?} {ac2:?}"
+        );
+    }
+
+    /// The same glow carries AC2's own size and opacity at each of its keys for a client that
+    /// reads a world's curves: unseen and ten times its quad at birth, 0.2 opaque and five times
+    /// at one second, gone at two. A key that sets the opacity where the one before blended
+    /// toward another is a step: two keys at its age.
+    #[test]
+    fn a_glow_carries_its_size_and_opacity_at_ac2s_own_keys() {
+        let mut e = flame();
+        e.birth_rate = 1.0 / 3.0;
+        e.velocity = steady(0.0);
+        e.keyframes = vec![
+            key(0.0, 0x3b8, 4.0, 0.0),
+            key(1.0, KEY_COLOR_TO, 4.0, 0.2),
+            key(2.0, KEY_SCALE_TO | KEY_COLOR_TO, 0.0, 0.0),
+        ];
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        let keys: Vec<(f32, f32, f32)> = c
+            .curve
+            .iter()
+            .map(|k| (k.age, k.scale, k.opacity))
+            .collect();
+        let want = [(0.0, 10.0, 0.0), (1.0, 5.0, 0.2), (2.0, 0.0, 0.0)];
+        assert_eq!(keys.len(), want.len(), "{keys:?}");
+        for (k, w) in keys.iter().zip(want) {
+            assert!(
+                (k.0 - w.0).abs() < 1e-5 && (k.1 - w.1).abs() < 1e-3 && (k.2 - w.2).abs() < 1e-5,
+                "{keys:?}"
+            );
+        }
+        // A key at one second that sets the opacity to 0.5 where the first blended toward the
+        // last's nothing.
+        e.keyframes[1] = key(1.0, 0x10, 4.0, 0.5);
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        let at_one: Vec<f32> = c
+            .curve
+            .iter()
+            .filter(|k| k.age == 1.0)
+            .map(|k| k.opacity)
+            .collect();
+        assert_eq!(at_one.len(), 2, "{:?}", c.curve);
+        assert!(
+            at_one[0].abs() < 1e-3 && (at_one[1] - 0.5).abs() < 1e-3,
+            "{at_one:?}"
+        );
+    }
+
     #[test]
     fn an_emitter_that_draws_no_quads_or_is_never_seen_is_not_carried() {
         let mut e = flame();
@@ -1317,12 +1525,14 @@ mod tests {
         let script = setup.default_script_id;
         let script = PhysicsScript::decode_payload(script, &out.0[&script]).expect("a script");
         assert_eq!(script.script_data.len(), 2);
+        let curves = ParticleCurves::decode(&out.0[&PARTICLE_CURVES]).expect("the world's curves");
         for step in &script.script_data {
             let HookData::CreateParticle(p) = &step.hook.data else {
                 panic!("an emitter started: {:?}", step.hook);
             };
             assert_eq!(p.part_index, NO_PART, "at the object itself");
             let id = p.emitter_info_id;
+            assert!(curves.get(id).is_some(), "a curve for each emitter");
             let e = ParticleEmitterInfo::decode_payload(id, &out.0[&id]).expect("an emitter");
             assert_eq!(e.particle_type, SPREADING, "up the flame's cone");
             let id = e.hw_gfxobj_id;

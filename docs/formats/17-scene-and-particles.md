@@ -251,6 +251,38 @@ direction's three components are drawn z, y, x.
 **Both scale draws are clamped to `[0.1, 10.0]`**, which matters for emitters with a large random
 spread.
 
+### 3.4 A world's particle curves (`0x13000005`, this client's own)
+
+No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
+draws the particles of each emitter it names by it; every other emitter, and every emitter of a
+world without it, grows and fades its particles in the straight lines of section 3, and a client
+that does not read it keeps it unread. It gives a particle a size and an opacity that change
+other than in one straight line over its life, such as a glow that fades in and then out as it
+shrinks. All values are little-endian.
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | id | `0x13000005`. |
+| 4 | version | 1. |
+| 4 | curves | The count of curves that follow, in the order of their emitters' ids. |
+
+Then each curve:
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | emitter | The emitter record (`0x32...`) whose particles it shapes. |
+| 4 | keys | The count of its keys, at least one. |
+| keys x 12 | rows | Each key's age (seconds since the particle's birth), scale and opacity, floats, in order of age. |
+
+- At an age between two keys, the scale and the opacity are each in a straight line from the one
+  key's to the other's; two keys at one age make a step there. Before the first key and after
+  the last, the particle keeps that key's.
+- The scale is the emitter's own kind: a multiple of the size of the particle's model, in place of
+  the start and final scales. The opacity is one less the translucency, in place of the start and
+  final translucencies; an opacity of 0 is a particle not drawn.
+- The emitter's own record stays whole, so a client without the curve draws its particles as
+  section 3 says.
+
 ## 4. Where reimplementations differ
 
 | topic | the client | common reimplementations |

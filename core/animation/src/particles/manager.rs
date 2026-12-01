@@ -12,6 +12,7 @@ use dereth_primitives::num::rng::Ran2;
 use dereth_primitives::Frame;
 
 use crate::data::ParticleEmitterInfo;
+use crate::particles::ac2_content::ParticleCurve;
 
 use super::emitter::{EmitterContext, ParticleEmitter, NO_PART};
 
@@ -93,6 +94,14 @@ impl ParticleManager {
             return None;
         }
         self.create_particle_emitter(info, part_index, offset, emitter_id, ctx, rng)
+    }
+
+    /// Shape the particles of emitter `id` by a converted land's `curve`
+    /// ([`ParticleEmitter::set_curve`]); nothing for an id that is not live.
+    pub fn set_curve(&mut self, id: u32, curve: Arc<ParticleCurve>) {
+        if let Some(e) = self.emitters.get_mut(&id) {
+            e.set_curve(curve);
+        }
     }
 
     /// Returns false for 0 and unknown ids.

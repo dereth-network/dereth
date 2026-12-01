@@ -295,6 +295,103 @@ fn a_frame_with_the_emitters_running_differs_from_the_same_frame_without() {
     assert_eq!(on, on2, "the particle run is not reproducible");
 }
 
+/// The world the curve frames are drawn in.
+const CURVED_WORLD: &str = "a world with particle curves";
+
+/// The retail world with an overlay holding `curves` as its particle curves, in `scratch`.
+fn curved_world(
+    scratch: &dereth_dat::testing::ScratchDir,
+    name: &str,
+    curves: &dereth_assets::particle_curves::ParticleCurves,
+) -> RetailDatStore {
+    use dereth_dat::overlay::{OverlayDir, OverlayWriter};
+    let dir = OverlayDir::new(&scratch.path().join(name)).expect("an overlay folder");
+    let portal = store().portal().base();
+    let revision = dereth_dat::decompose::revision_over(&portal);
+    let mut w = OverlayWriter::open_or_create(
+        &dir.container(dereth_dat::ModernDat::Portal),
+        &portal,
+        "client_portal.dat",
+        CURVED_WORLD,
+        1,
+    )
+    .expect("the portal overlay");
+    w.save(
+        &portal,
+        dereth_assets::particle_curves::PARTICLE_CURVES,
+        &curves.encode(),
+        1,
+        revision,
+        1,
+    )
+    .expect("the curves saved");
+    w.add_iteration(revision, 1).expect("the revision");
+    w.flush(1).expect("flushed");
+    drop(w);
+    crate::common::dat_store()
+        .with_overlay(&dir, Some(CURVED_WORLD))
+        .expect("the overlay over the world")
+}
+
+/// Behaviour: rendering.particles.a-retail-particle-scene-draws-the-same-beside-a-worlds-curves
+/// **A world's particle curves reach only the emitters they name.** Holtburg's torches and
+/// braziers draw the same frame, byte for byte, beside a curve record that names none of their
+/// emitters as with no record at all; a record that names every retail emitter, half opaque and
+/// at their model's size throughout, changes it, so the record is read and the sameness is not
+/// for want of reading it. The frame's hash is printed, so the frame of a build without curves
+/// can be held to it.
+#[test]
+fn holtburgs_particles_draw_the_same_frame_beside_curves_that_name_none_of_them() {
+    use dereth_assets::particle_curves::{CurveKey, EmitterCurve, ParticleCurves};
+    use dereth_primitives::DataId;
+    let shot = |store: &Arc<RetailDatStore>| -> Vec<u8> {
+        let mut gpu = crate::common::test_gpu(640, 480);
+        let mut scene = WorldScene::load(store, &mut gpu, cfg(true)).expect("loads");
+        run(store, &mut gpu, &mut scene, 4);
+        look_at_an_emitter(&mut scene);
+        run(store, &mut gpu, &mut scene, 60)
+    };
+    let plain = shot(&store());
+    let hash = plain.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    eprintln!(
+        "Holtburg's particle frame: {} bytes, FNV-1a {hash:016x}",
+        plain.len()
+    );
+
+    let curve = |emitter: DataId| EmitterCurve {
+        emitter,
+        keys: vec![CurveKey {
+            age: 0.0,
+            scale: 1.0,
+            opacity: 0.5,
+        }],
+    };
+    let scratch = dereth_dat::testing::ScratchDir::new("particle-curves").expect("scratch");
+    let elsewhere = ParticleCurves {
+        curves: vec![curve(DataId(0x32FF_FF00))],
+    };
+    let beside = shot(&Arc::new(curved_world(&scratch, "elsewhere", &elsewhere)));
+    assert!(
+        beside == plain,
+        "a curve record naming no emitter of the scene changed its frame"
+    );
+
+    let every = ParticleCurves {
+        curves: store()
+            .ids_of(dereth_dat::DbType::ParticleEmitter)
+            .into_iter()
+            .map(curve)
+            .collect(),
+    };
+    let named = shot(&Arc::new(curved_world(&scratch, "every", &every)));
+    assert!(
+        named != plain,
+        "a curve record naming every retail emitter left the frame as it was"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // 3. The shipped explode and implode quirks.
 // ---------------------------------------------------------------------------------------------

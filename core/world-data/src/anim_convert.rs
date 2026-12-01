@@ -18,6 +18,7 @@ use dereth_animation::data::{
     ParticleType, PhysicsScriptData, PhysicsScriptTableData, ScriptStep, SetupData, Sphere,
 };
 use dereth_animation::hooks::{add_to_list, AnimHook, HookKind};
+use dereth_animation::particles::ac2_content::{CurveKey, ParticleCurve};
 use dereth_animation::script::sort_script_data;
 use dereth_primitives::{DataId, Vec3};
 
@@ -216,6 +217,22 @@ pub fn emitter_info(i: &dereth_assets::world::ParticleEmitterInfo) -> ParticleEm
     };
     out.init_end();
     out
+}
+
+/// One emitter's particle curve from a converted land's record, in the runtime shape.
+#[must_use]
+pub fn particle_curve(c: &dereth_assets::particle_curves::EmitterCurve) -> ParticleCurve {
+    ParticleCurve {
+        keys: c
+            .keys
+            .iter()
+            .map(|k| CurveKey {
+                age: k.age,
+                scale: k.scale,
+                opacity: k.opacity,
+            })
+            .collect(),
+    }
 }
 
 /// Turn one decoded `dereth_assets::AnimHook` into the runtime form.
