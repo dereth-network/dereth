@@ -873,7 +873,8 @@ type Held = BTreeMap<u16, Vec<remaster::Placement>>;
 
 /// What a streamed Holtburg with a pack's ground cover sends the retained scene, frame by frame:
 /// the placements each block holds once nothing more changes, and what the viewer's block held as
-/// it changed, its placements with parts (its objects) and those without (its cover).
+/// it changed, its placements of anything but the pack's cover (its objects, some of which may
+/// draw no part up close) and those of the cover.
 fn covered_holtburg(
     store: &std::sync::Arc<RetailDatStore>,
     gpu: &mut Gpu,
@@ -894,9 +895,9 @@ fn covered_holtburg(
         },
     )
     .expect("the scene loads");
-    scene
-        .draw
-        .set_remaster_pack(Some(super::remaster_rt::cover_pack()), None);
+    let pack = super::remaster_rt::cover_pack();
+    let covers: std::collections::BTreeSet<u32> = pack.covers.iter().map(|c| c.id.0).collect();
+    scene.draw.set_remaster_pack(Some(pack), None);
     scene.draw.set_remaster_packs(RemasterPacks::all(), gpu);
     let r = Rc::new(RefCell::new(Retained::new()));
     assert!(scene
@@ -919,7 +920,7 @@ fn covered_holtburg(
             .map(|b| (b.block, b.placements.clone()))
             .collect();
         if let Some(n) = held.get(&viewer).map(|p| {
-            let cover = p.iter().filter(|p| p.parts.is_empty()).count();
+            let cover = p.iter().filter(|p| covers.contains(&p.id)).count();
             (p.len() - cover, cover)
         }) {
             if counts.last() != Some(&n) {

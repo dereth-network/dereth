@@ -6,9 +6,10 @@
 //! landblock's objects the first time their textures are seen -- several milliseconds a texture --
 //! and it is a pure function of the one decoded level. So the landscape asks for it here instead
 //! of running it in the upload: a texture whose chain is not ready is requested and reported
-//! pending, the landblock that wanted it is baked again once it is, and the upload then hands the
-//! device the finished chain, which skips its own build. The bytes are the ones the upload would
-//! have made.
+//! pending, and meanwhile drawn by its one level, uploaded as it is under its provisional key
+//! (`dereth_render::TextureKey::provisional`); the landblock that wanted it is baked again once
+//! the chain is ready, and the upload then hands the device the finished chain, which skips its
+//! own build. The bytes are the ones the upload would have made.
 //!
 //! Below full texture detail the level is first halved to the image scale, by the same codec and
 //! as costly: that is done here too ([`MipWorker::prepare_scaled`]), so a landblock baked again

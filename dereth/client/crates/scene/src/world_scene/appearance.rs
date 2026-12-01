@@ -420,7 +420,9 @@ pub(super) fn resolve_surface(
     // the combined-texture cache: two surface groups naming the same
     // (palette, texture) pair take **one** shared runtime texture and one descriptor pair. See
     // [`combined_key`] for how the key is derived and why a shift palette gets none.
-    let (texture_key, palettised) = combined_key(textures, texture_id, shift.as_ref());
+    let (mut texture_key, palettised) = combined_key(textures, texture_id, shift.as_ref());
+    // Whether the texture is a provisional one, drawn while its chain is built.
+    let mut provisional = false;
     // The picture, and the scale it is still to be halved to: none for one decoded off the frame,
     // which is already at the image scale.
     let picture = match (texture_id, prefetched) {
@@ -454,23 +456,33 @@ pub(super) fn resolve_surface(
                 }
                 _ => crate::mip_worker::Prepared::NotNeeded,
             };
-            let data = match prepared {
-                crate::mip_worker::Prepared::Pending => return Ok(None),
-                crate::mip_worker::Prepared::Ready(chain) => {
-                    std::borrow::Cow::Owned((*chain).clone())
-                }
-                // Texture upload creates the device texture at the current texture scale, not
-                // at the source extent; see [`dereth_render::texture::scale_surface`] for the
-                // arithmetic and the one declared departure (the block-compressed arm).
-                crate::mip_worker::Prepared::NotNeeded
-                    if halve != dereth_render::texture::ImageScale::FullRes =>
-                {
-                    std::borrow::Cow::Owned(dereth_render::texture::scale_surface(&data, halve)?)
-                }
-                crate::mip_worker::Prepared::NotNeeded => data,
-            };
-            *built = Some((data.width, data.height, src_w, src_h));
-            Some(gpu.upload_imgtex_keyed(texture_key, &data)?)
+            if matches!(prepared, crate::mip_worker::Prepared::Pending) {
+                // The chain is being built: the picture's one level is drawn meanwhile, uploaded
+                // as it is under its provisional key, which builds no chain and halves nothing.
+                // The surface is resolved again once the chain is done, and takes it then.
+                texture_key = dereth_render::TextureKey::provisional(texture_key);
+                provisional = true;
+                Some(gpu.upload_texture_keyed(texture_key, &data)?)
+            } else {
+                let data = match prepared {
+                    crate::mip_worker::Prepared::Ready(chain) => {
+                        std::borrow::Cow::Owned((*chain).clone())
+                    }
+                    // Texture upload creates the device texture at the current texture scale,
+                    // not at the source extent; see [`dereth_render::texture::scale_surface`] for
+                    // the arithmetic and the one declared departure (the block-compressed arm).
+                    crate::mip_worker::Prepared::NotNeeded
+                        if halve != dereth_render::texture::ImageScale::FullRes =>
+                    {
+                        std::borrow::Cow::Owned(dereth_render::texture::scale_surface(
+                            &data, halve,
+                        )?)
+                    }
+                    _ => data,
+                };
+                *built = Some((data.width, data.height, src_w, src_h));
+                Some(gpu.upload_imgtex_keyed(texture_key, &data)?)
+            }
         }
         // One more link on the held texel, as an upload of a key already held would take.
         None => held.filter(|_| texture_id.is_some()).inspect(|&s| {
@@ -591,6 +603,7 @@ pub(super) fn resolve_surface(
         subset_mask: dereth_world_render::objects::draw::subset_mask(state.r#type),
         texture,
         texture_key,
+        provisional,
         solid_texel,
         // The **effective** clip-map: refuses anything that is
         // not `PFID_P8` or `PFID_INDEX16`, and `bClipMap` reaches nothing but the palette

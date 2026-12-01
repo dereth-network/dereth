@@ -203,6 +203,7 @@ impl Default for BakeCache {
             // which `max(v,1)-1` also makes `FULL_RES`, so the two agree on a fresh install.
             image_scale: dereth_render::texture::ImageScale::FullRes,
             pending_surfaces: 0,
+            provisional_surfaces: 0,
             environment_texture_detail:
                 dereth_client_runtime::render_prefs::RenderPreferences::default()
                     .environment_texture_detail,
@@ -386,6 +387,7 @@ impl BakeCache {
                 self.textures_downscaled += 1;
             }
         }
+        self.provisional_surfaces += u64::from(r.provisional);
         self.palette_range_failures += r.palette_failures;
         self.palette_missing += u32::from(r.palette_missing);
         // Counted on the **miss** path: this is a census of distinct surface
@@ -456,7 +458,10 @@ impl BakeCache {
                 }
             }
         }
-        self.surfaces.insert(key, r);
+        // A provisional texture is resolved again on the next use: by then its chain may be done.
+        if !r.provisional {
+            self.surfaces.insert(key, r);
+        }
         Ok(Some(r))
     }
 
@@ -763,6 +768,7 @@ impl SceneDraw {
                 hosts: b.hosts,
                 hosts_spawned: b.hosts_spawned,
                 textures_pending: false,
+                textures_provisional: false,
                 objects_visual: b.objects_visual,
                 #[cfg(feature = "remaster")]
                 remaster: b.remaster_placements,
@@ -817,6 +823,15 @@ impl SceneDraw {
             self.pending.insert((bx, by), SlotWork::Full);
             (BakedObjects::default(), false)
         } else {
+            // A bake that drew some pictures by their provisional textures is kept and drawn,
+            // and queued to bake again once their chains are done, when each takes its chain.
+            // Not a block still loading: the portal tunnel does not wait for it.
+            if built.textures_provisional {
+                let waiting = self.land.mip_worker.take_requested();
+                self.awaiting.insert((bx, by), waiting);
+                self.pending.insert((bx, by), SlotWork::Full);
+                self.upgrading.insert((bx, by));
+            }
             (built, wants_objects)
         };
         ws.streamer.window.set_mesh(xi, yi, SlotMesh::new(mesh));
@@ -930,6 +945,7 @@ impl SceneDraw {
     pub fn loading_near_viewer(&self, ws: &WorldState) -> bool {
         self.pending
             .keys()
+            .filter(|b| !self.upgrading.contains(b))
             .filter_map(|&b| self.slot_of_block(ws, b))
             .any(|(xi, yi)| self.wants_objects(ws, xi, yi))
     }
@@ -1009,11 +1025,18 @@ impl SceneDraw {
     // reasons and a growth station has to name which drain stopped.
     // -----------------------------------------------------------------------------------
 
-    /// How many surface resolves were left pending on the mip worker, ever. See
-    /// [`crate::mip_worker`].
+    /// How many surface resolves waited on the mip worker, ever: left pending, or drawn by
+    /// their provisional textures meanwhile. See [`crate::mip_worker`].
     #[must_use]
     pub fn deferred_surfaces(&self) -> u64 {
-        self.land.bake.pending_surfaces
+        self.land.bake.pending_surfaces + self.land.bake.provisional_surfaces
+    }
+
+    /// How many surfaces were drawn by their provisional textures while their chains were built,
+    /// ever ([`dereth_render::TextureKey::provisional`]).
+    #[must_use]
+    pub fn provisional_surfaces(&self) -> u64 {
+        self.land.bake.provisional_surfaces
     }
 
     /// Window slots [`Self::stream`] still owes geometry.

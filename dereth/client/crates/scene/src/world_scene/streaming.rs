@@ -258,6 +258,7 @@ impl SceneDraw {
             blocks: BTreeMap::new(),
             pending: BTreeMap::new(),
             awaiting: BTreeMap::new(),
+            upgrading: std::collections::BTreeSet::new(),
             awaiting_pictures: BTreeMap::new(),
             released_blocks: Vec::new(),
             land,
@@ -806,6 +807,7 @@ impl SceneDraw {
                 bake_worker::OffFrame::OnFrame => None,
             };
             self.pending.remove(&block);
+            self.upgrading.remove(&block);
             // A block that scrolled out of the window before it was built has nothing to
             // build into.
             let Some((xi, yi)) = self.slot_of_block(ws, block) else {
@@ -1607,6 +1609,7 @@ impl SceneDraw {
 
     pub(super) fn flush_graphics_resources(&mut self, ws: &mut WorldState, gpu: &mut Gpu) {
         self.awaiting.clear();
+        self.upgrading.clear();
         self.awaiting_pictures.clear();
         self.land.sources.clear();
         self.land.forget_pictures();

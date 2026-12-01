@@ -419,6 +419,11 @@ impl LandContext {
             .objects
             .as_ref()
             .map_or(0, |l| l.cache.pending_surfaces);
+        let provisional_before = self.bake.provisional_surfaces;
+        let look_provisional_before = self
+            .objects
+            .as_ref()
+            .map_or(0, |l| l.cache.provisional_surfaces);
         let ObjectKnobs {
             part_degrades,
             degrade_levels,
@@ -533,6 +538,12 @@ impl LandContext {
         Ok(BakedObjects {
             textures_pending: self.bake.pending_surfaces != pending_before
                 || look_pending != look_pending_before,
+            textures_provisional: self.bake.provisional_surfaces != provisional_before
+                || self
+                    .objects
+                    .as_ref()
+                    .map_or(0, |l| l.cache.provisional_surfaces)
+                    != look_provisional_before,
             objects_visual,
             opaque,
             blended,

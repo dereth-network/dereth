@@ -110,7 +110,7 @@ pub const fn combined_texture_key(palette_did: u32, texture_did: u32) -> u64 {
 /// and — worse and more silently — as a use-after-free: `BakeCache::release_group_texture` would
 /// take the slot back while `Gpu::ui_textures` still named it.
 ///
-/// So the space is carried in the key rather than argued about. The four constructors below are
+/// So the space is carried in the key rather than argued about. The constructors below are
 /// **total and disjoint by construction**: two keys from different spaces are unequal whatever
 /// their `u64` payloads are, because `PartialEq` compares the discriminant first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -125,6 +125,10 @@ pub enum TextureSpace {
     Ui,
     /// A font's baked glyph sheet or its outline sheet.
     Font,
+    /// A world picture's one decoded level, drawn while its mip chain is still being built
+    /// ([`TextureKey::provisional`]): its own space, so the finished chain, uploaded under the
+    /// world key, is never answered with it.
+    Provisional,
 }
 
 /// A [`TextureTable`] key: a producer and the 64 bits it computed.
@@ -157,6 +161,17 @@ impl TextureKey {
         Self {
             space: TextureSpace::World,
             key,
+        }
+    }
+
+    /// The provisional texture of the world texture `world`: its one level, uploaded as it is
+    /// while the chain it is uploaded with in the end is built elsewhere. Uncached exactly when
+    /// `world` is.
+    #[must_use]
+    pub const fn provisional(world: Self) -> Self {
+        Self {
+            space: TextureSpace::Provisional,
+            key: world.key,
         }
     }
 

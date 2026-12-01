@@ -662,6 +662,9 @@ struct BakedObjects {
     /// Whether a texture this bake wanted was left pending on the mip worker, so the bake has
     /// to be handed back and taken again. See [`crate::mip_worker`].
     textures_pending: bool,
+    /// Whether a texture this bake wanted is a provisional one, drawn while the mip worker
+    /// builds its chain: the bake is kept and drawn, and taken again once the chains are done.
+    textures_provisional: bool,
     /// Whether another era's look was set when the block was baked ([`LandContext::objects`]);
     /// each batch and interior cell says whether its own links are that look's.
     objects_visual: bool,
@@ -1407,6 +1410,9 @@ pub struct SceneDraw {
     /// Queued blocks whose last bake was handed back to wait on the mip worker, with the chains
     /// it asked for. [`Self::stream`] skips them until every one is done.
     awaiting: BTreeMap<(i32, i32), Vec<crate::mip_worker::ChainKey>>,
+    /// The blocks drawn with provisional textures and queued to bake again once their chains
+    /// are done ([`ResolvedSurface::provisional`]): in [`Self::pending`], and not loading.
+    upgrading: std::collections::BTreeSet<(i32, i32)>,
     /// Queued blocks waiting for the splat draw's pictures to be decoded off the frame, with the
     /// pictures. [`Self::stream`] skips them until every one is.
     awaiting_pictures: BTreeMap<(i32, i32), Vec<DataId>>,
@@ -3081,6 +3087,10 @@ pub(crate) struct BakeCache {
     /// How many surface resolves were left pending on the mip worker, ever. A bake compares it
     /// before and after to learn whether it has to be taken again.
     pub(crate) pending_surfaces: u64,
+    /// How many surfaces were resolved to a provisional texture while their chain is built,
+    /// ever. A bake compares it before and after to learn whether it is to be taken again once
+    /// the chains are done.
+    pub(crate) provisional_surfaces: u64,
     /// `Render.EnvironmentTextureDetail` itself, for texture resolution's
     /// choice between a two-level `SurfaceTexture`'s high-res and original art through
     /// [`TextureStore::with_environment_texture_detail`].
@@ -4346,6 +4356,10 @@ pub(crate) struct ResolvedSurface {
     /// producers put unrestricted 32-bit words in the same halves of the same key, and one of
     /// the three is this type's own solid-colour arm.
     pub(crate) texture_key: dereth_render::TextureKey,
+    /// Whether [`Self::texture`] is the picture's provisional texture, its one level drawn while
+    /// its mip chain is built ([`dereth_render::TextureKey::provisional`]): a resolve to be done
+    /// again once the chain is ready, and never remembered.
+    pub(crate) provisional: bool,
     /// The surface record's `BASE1_CLIPMAP` bit as this resolve expanded the
     /// texture with. It is **not** part of [`Self::texture_key`], because it is not part of
     /// the original's either; it is carried so that two groups sharing a key and disagreeing

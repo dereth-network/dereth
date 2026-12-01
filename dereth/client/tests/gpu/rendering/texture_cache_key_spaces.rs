@@ -284,13 +284,14 @@ fn the_cross_space_census_over_a_shipped_window_is_reported_with_its_denominator
         .expect("the body is created");
 
     let keys = gpu.texture_keys();
-    let mut per_space = [0usize; 4];
+    let mut per_space = [0usize; 5];
     for k in &keys {
         per_space[match k.space() {
             TextureSpace::World => 0,
             TextureSpace::SolidColor => 1,
             TextureSpace::Ui => 2,
             TextureSpace::Font => 3,
+            TextureSpace::Provisional => 4,
         }] += 1;
     }
     let collisions = gpu.texture_table_stats().cross_space_payload_collisions;
