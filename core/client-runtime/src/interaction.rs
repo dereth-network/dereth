@@ -715,6 +715,9 @@ struct Notices {
     /// this sink is: `absorb` is the one place all of them arrive, and the handler needs the
     /// frame's selection geometry.
     selection_changes: u32,
+    /// What each selection-change notice selected, in order, for the chat target, which follows
+    /// a new selection the moment it is made.
+    selections: Vec<Option<ObjectId>>,
     /// The two notices that resolve the trade panel's pending stack split (the first also
     /// resolves the vendor sell list's), in the exact order raised by the batch.
     trade_split: Vec<TradeSplitNotice>,
@@ -816,7 +819,10 @@ impl dereth_client_model::NoticeSink for Notices {
             // Selection assignment raises this only when the id actually
             // moved, matching the native early return — so a re-select of the same object with
             // `force = 0` raises nothing and reaches no handler, in this build and in retail.
-            Notice::SelectionChanged { .. } => self.selection_changes += 1,
+            Notice::SelectionChanged { current, .. } => {
+                self.selection_changes += 1;
+                self.selections.push(current);
+            }
             // Inventory pending-row notices. Backpack placement shows the
             // pending item before attempting placement, then retracts it if the attempt
             // is refused. Without a UI receiver the pack would show nothing until the

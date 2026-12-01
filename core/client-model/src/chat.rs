@@ -968,15 +968,32 @@ impl SpamGate {
 }
 
 impl crate::world::World {
-    /// The named, other player currently selected by the chat target menu.
+    /// The chat window's answer to a new selection: something the player can talk to, other than
+    /// the player himself, becomes the chat target at once, wherever it is. Whether it is a player
+    /// makes no difference; its name decides whether the Tell row opens. Anything else leaves the
+    /// chat target as it was. The once-a-second sweep lets go of a target that is not near.
+    pub fn chat_selection_changed(&mut self, current: Option<ObjectId>) {
+        let Some(id) = current.filter(|id| id.0 != 0 && Some(*id) != self.player) else {
+            return;
+        };
+        let Some(object) = self.weenie(id).filter(|w| w.is_talkable()) else {
+            return;
+        };
+        let named = !object
+            .object_name(crate::weenie::NameType::Appropriate)
+            .is_empty();
+        self.chat.set_speakable_target(Some(id), named);
+    }
+
+    /// The chat target the talk-to menu names, when it has a name: the one a line typed with
+    /// Tell to &lt;name&gt; goes to, and the one the squelch row toggles.
     #[must_use]
-    pub fn selected_chat_player(&self) -> Option<ObjectId> {
-        let id = self.selected.filter(|id| Some(*id) != self.player)?;
+    pub fn named_chat_target(&self) -> Option<ObjectId> {
+        let id = self.chat.last_speakable_target?;
         let object = self.weenie(id)?;
-        (object.is_player()
-            && !object
-                .object_name(crate::weenie::NameType::Appropriate)
-                .is_empty())
+        (!object
+            .object_name(crate::weenie::NameType::Appropriate)
+            .is_empty())
         .then_some(id)
     }
 

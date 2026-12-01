@@ -1252,11 +1252,24 @@ pub static ROWS: &[Behaviour] = &[
         id: "chat.talk-to-menu.a-tell-goes-to-the-chat-target-and-not-to-the-selection",
         says: "A line typed with the talk-to menu on Tell to <name> goes to the one the menu names \
                -- the chat target, which is taken up from what the player picked out and then kept \
-               while it stays near -- and not to whatever the player has picked out since. With no \
-               chat target the line goes nowhere.",
+               while it stays near -- and not to something picked out since that cannot be talked \
+               to, such as a door. With no chat target the line goes nowhere.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-CHAT-TARGET-TELL"),
         station: "dereth-testkit::cpu::chat::scenario_a_tell_to_the_chat_target_goes_to_it_and_not_to_the_selection",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "chat.talk-to-menu.anything-picked-out-that-can-be-talked-to-is-the-chat-target-npc-or-player",
+        says: "Picking out something the player can talk to -- any creature, an NPC as much as \
+               another player, but never himself -- makes it the chat target at once, however far \
+               away it is; the next sweep lets it go if it is not near. The Tell to <name> and \
+               Squelch <name> rows name that target and open when it has a name, and a line typed \
+               with Tell to <name> goes to it as a tell by id. Picking out something that is not a \
+               creature leaves the target as it was.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-TARGET-ANY-CREATURE"),
+        station: "dereth-testkit::cpu::chat::scenario_a_picked_out_npc_is_the_chat_target_and_is_told_by_id",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1274,8 +1287,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "chat.talk-to-menu.the-chat-target-follows-what-is-selected-while-it-is-near",
         says: "Who the player is talking to follows what he has picked out in the world: something \
                he can talk to and that is near him is taken up when he has nobody, kept while it \
-               stays near, and let go of when it goes. Something picked out but far away is not \
-               taken up at all.",
+               stays near, and let go of when it goes. The sweep does not take up something picked \
+               out far away.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O235-AUTOTARGET"),
         station: "dereth-testkit::cpu::chat::scenario_the_chat_target_follows_what_is_selected_while_it_is_near",
@@ -1336,15 +1349,6 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-O109-ROWS"),
         station: "dereth-testkit::dat::chat::scenario_a_rows_place_in_the_list_is_not_the_order_of_the_channels",
         tier: Tier::Dat,
-    },
-    behaviour! {
-        id: "chat.target-menu.requires-current-named-player",
-        says: "Tell and Squelch menu actions require a currently selected named other player; changing selection does not redirect an already active Tell.",
-        since: THIS_CLIENT,
-        divergence: "CD-015",
-        evidence: Evidence::Private("AC-EVID-POST-P09-CHAT-TARGET"),
-        station: "dereth-testkit::cpu::chat::scenario_target_menu_and_activation_require_the_current_named_player",
-        tier: Tier::Cpu,
     },
     behaviour! {
         id: "chat.target-sweep",

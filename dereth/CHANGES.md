@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- You can now send tells to NPCs, such as the Professors of Magic.
 - Fixed particles turning into white squares after switching the remaster off.
 - Dungeons appear sooner after a portal.
 - Navigator: new Falls setting, for routes with drops that cost some health.

@@ -209,6 +209,10 @@ impl Interaction {
         self.pending_selection_changes = self
             .pending_selection_changes
             .saturating_add(out.selection_changes);
+        // The chat window's subscriber needs nothing from the frame, so it runs at once.
+        for current in out.selections {
+            game.chat_selection_changed(current);
+        }
         for (channel, text, feedback) in out.strings {
             game.scroll
                 .add_feedback_to_scroll(&text, channel, true, 0, feedback);

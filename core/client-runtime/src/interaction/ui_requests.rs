@@ -162,9 +162,11 @@ feedback,channel: 0x1A, text},
                 // by enable_selection's current-focus fallback. Nothing is sent here.
                 UiRequest::SetTalkFocus { focus } => {
                     if let Some(focus) = dereth_client_model::chat::TalkFocus::from_raw(focus) {
+                        // Tell to <name> is shut while there is no chat target with a name.
                         if focus == dereth_client_model::chat::TalkFocus::Selected {
-                            if let Some(target) = game.selected_chat_player() {
-                                game.chat.set_speakable_target(Some(target), true);
+                            if game.named_chat_target().is_some()
+                                && game.chat.is_talk_focus_enabled(focus)
+                            {
                                 game.chat.set_talk_focus(focus);
                             }
                         } else {
@@ -926,8 +928,12 @@ feedback,channel: 0x1A, text},
                     game.close_trade_window(now, &mut out, &mut req);
                     self.stats.trade_control_sent += 1;
                 }
+                // The squelch row toggles the chat target, player or not; a row left open on an
+                // earlier target does nothing.
                 UiRequest::ToggleCharacterSquelch(object) => {
-                    if game.selected_chat_player() == Some(object) {
+                    if game.chat.last_speakable_target == Some(object)
+                        && game.weenie(object).is_some()
+                    {
                         let squelched = game.chat.is_squelched(object, "", 1);
                         game.modify_character_squelch(&mut req, object, !squelched, "", 1);
                         self.stats.squelch_requests += 1;
