@@ -17,6 +17,7 @@ use super::{samples, SharedFiles};
 
 dereth_testkit::scenarios! {
     scenario_the_tank_follows_its_leader_straight_or_around_corners_by_a_follow_route => the_tank_follows_its_leader_straight_or_around_corners_by_a_follow_route ["plugins.samples.the-tank-follows-its-leader-straight-or-around-corners-by-a-follow-route"],
+    scenario_the_tank_follows_turning_as_it_runs_and_breaks_off_to_fight => the_tank_follows_turning_as_it_runs_and_breaks_off_to_fight ["plugins.samples.the-tank-follows-by-the-clients-follow-turning-as-it-runs"],
     scenario_the_tank_heals_restams_and_gives_mana_to_fellows_within_reach_and_heals_with_a_healers_heart => the_tank_heals_restams_and_gives_mana_to_fellows_within_reach_and_heals_with_a_healers_heart ["plugins.samples.the-tank-heals-restams-and-gives-mana-to-fellows-within-reach-and-heals-with-a-healers-heart"],
     scenario_the_tank_recruits_on_xp_tells_and_answers_vtanks_fellowship_commands => the_tank_recruits_on_xp_tells_and_answers_vtanks_fellowship_commands ["plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands"],
     scenario_tanks_in_one_fellow_on_a_machine_heal_each_other_and_share_their_debuffs => tanks_in_one_fellow_on_a_machine_heal_each_other_and_share_their_debuffs ["plugins.samples.tanks-in-one-fellow-on-a-machine-heal-each-other-and-share-their-debuffs"],
@@ -230,6 +231,166 @@ fn the_tank_follows_its_leader_straight_or_around_corners_by_a_follow_route() {
     note_asserted(
         "plugins.samples.the-tank-follows-its-leader-straight-or-around-corners-by-a-follow-route",
     );
+}
+
+/// The leader walks from `from` to `to` (north and east metres from the Tank's start) in ten steps
+/// over five seconds.
+fn leader_walks(run: &mut PluginRun, from: (f64, f64), to: (f64, f64)) {
+    for step in 1..=10 {
+        let t = f64::from(step) / 10.0;
+        let north = from.0 + (to.0 - from.0) * t;
+        let east = from.1 + (to.1 - from.1) * t;
+        run.move_object(BOB, START_NS + north / 240.0, START_EW + east / 240.0);
+        run.advance(0.5);
+    }
+}
+
+/// Whether typing `line` while the Tank follows its leader, half way along the leader's walk from
+/// `from` to `to`, lets go of the run lock and leaves the follower where it stands while the
+/// leader walks on.
+fn typing_stops_the_follow(
+    run: &mut PluginRun,
+    line: &str,
+    from: (f64, f64),
+    to: (f64, f64),
+) -> bool {
+    let half = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    leader_walks(run, from, half);
+    let at = run.moves().len();
+    run.type_line(line);
+    run.advance(1.0);
+    let (ns, ew, _) = run.player_place().expect("placed");
+    leader_walks(run, half, to);
+    let since = &run.moves()[at..];
+    let moved = run.player_place().map_or(f64::MAX, |(n, e, _)| {
+        let (dn, de) = ((n - ns) * 240.0, (e - ew) * 240.0);
+        (dn * dn + de * de).sqrt()
+    });
+    since.iter().any(|m| m == "autorun off")
+        && !since.iter().any(|m| m == "autorun on")
+        && moved < 0.1
+}
+
+/// Following a leader who walks off to the side and back past, the Tank follows by the client's
+/// own follow: it turns as it runs and never stops to turn on the spot, and it keeps with the
+/// leader. A monster that comes near while the leader walks on breaks the follow off for the
+/// fight; with the monster gone, the follow is taken up again. Caught up with a leader who stands,
+/// the macro's other work has its turn. Navigation turned off, or the macro stopped, while it
+/// follows ends the follow and lets go of the run lock; another leader named while it follows
+/// takes the follow over.
+fn the_tank_follows_turning_as_it_runs_and_breaks_off_to_fight() {
+    const MONSTER: u32 = 0x8000_0080;
+    const AL: u32 = 0x5000_0003;
+    let mut run = tank_in(
+        PluginRun::new(),
+        &data(&[]),
+        vec![
+            character(BOB, "Bob", 0.0, 10.0),
+            character(AL, "Al", -110.0, 10.0),
+        ],
+    );
+    for line in [
+        "/tank set EnableLooting false",
+        "/tank set EnableBuffing false",
+    ] {
+        run.type_line(line);
+    }
+    run.select(BOB);
+    run.type_line("/tank follow");
+    run.type_line("/tank start");
+    run.advance(4.0);
+    // The leader walks off north, square to the follower's way, then back west past it.
+    leader_walks(&mut run, (0.0, 10.0), (20.0, 10.0));
+    leader_walks(&mut run, (20.0, 10.0), (20.0, -10.0));
+    run.advance(6.0);
+    let moves = run.moves();
+    let kept_up = metres_from(&run, 20.0, -10.0) <= 3.0;
+    let turned_running = moves.iter().any(|m| m == "autorun on")
+        && moves
+            .iter()
+            .any(|m| m == "hold turn_left" || m == "hold turn_right")
+        && !moves.iter().any(|m| m.starts_with("face "));
+
+    // The leader sets off south; a monster comes up beside the follower as it goes, and is fought
+    // before the leader has stopped.
+    leader_walks(&mut run, (20.0, -10.0), (10.0, -10.0));
+    let (ns, ew, _) = run.player_place().expect("placed");
+    run.spawn(vec![monster(
+        MONSTER,
+        "Drudge Skulker",
+        ns,
+        ew + 2.0 / 240.0,
+    )]);
+    let swing = format!("melee_attack {MONSTER:#x}");
+    leader_walks(&mut run, (10.0, -10.0), (0.0, -10.0));
+    let fought = run.sent().contains(&swing);
+
+    // Gone, and the leader walks on: the follow is taken up again, still never stopping to turn.
+    run.remove(MONSTER);
+    run.advance(2.0);
+    let after_fight = run.moves().len();
+    leader_walks(&mut run, (0.0, -10.0), (-20.0, -10.0));
+    run.advance(6.0);
+    let resumed = metres_from(&run, -20.0, -10.0) <= 3.0
+        && !run.moves()[after_fight..]
+            .iter()
+            .any(|m| m.starts_with("face "));
+
+    // Caught up with a leader who stands, the follower stands too and the macro's other work has
+    // its turn: tired, it sets about getting its stamina back.
+    let tired = |run: &PluginRun| {
+        run.console(TANK)
+            .iter()
+            .filter(|l| l.contains(" stamina: "))
+            .count()
+    };
+    let before = tired(&run);
+    run.set_vitals((100, 100), (10, 100), (100, 100));
+    run.advance(3.0);
+    let rested = tired(&run) > before;
+    run.set_vitals((100, 100), (100, 100), (100, 100));
+    run.advance(2.0);
+
+    // Navigation turned off while following ends the follow; turned on again, it follows again;
+    // and the macro stopped while following ends it too.
+    let nav_off = typing_stops_the_follow(
+        &mut run,
+        "/tank set EnableNav false",
+        (-20.0, -10.0),
+        (-60.0, -10.0),
+    );
+    run.type_line("/tank set EnableNav true");
+    run.advance(12.0);
+    let nav_on = metres_from(&run, -60.0, -10.0) <= 3.0;
+    let stopped = typing_stops_the_follow(&mut run, "/tank stop", (-60.0, -10.0), (-100.0, -10.0));
+
+    // Started again, and told to follow somebody else while it follows: the follow goes over to
+    // the new leader rather than on after the old.
+    run.type_line("/tank start");
+    run.advance(8.0);
+    leader_walks(&mut run, (-100.0, -10.0), (-120.0, -10.0));
+    run.select(AL);
+    run.type_line("/tank follow");
+    leader_walks(&mut run, (-120.0, -10.0), (-140.0, -10.0));
+    run.advance(8.0);
+    let changed_leader = metres_from(&run, -110.0, 10.0) <= 3.0;
+    no_errors(&run);
+    assert!(
+        kept_up
+            && turned_running
+            && fought
+            && resumed
+            && rested
+            && nav_off
+            && nav_on
+            && stopped
+            && changed_leader,
+        "kept up {kept_up}, turned running {turned_running}, fought {fought}, resumed \
+         {resumed}, rested {rested}, nav off {nav_off}, on {nav_on}, stopped {stopped}, \
+         changed leader {changed_leader}: {moves:?} {:#?}",
+        run.console(TANK)
+    );
+    note_asserted("plugins.samples.the-tank-follows-by-the-clients-follow-turning-as-it-runs");
 }
 
 /// A fellow of the scripted fellowship: its id, its name, and its health, stamina and mana, each

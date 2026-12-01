@@ -2471,6 +2471,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-follows-by-the-clients-follow-turning-as-it-runs",
+        says: "Following its leader, the Tank uses the client's own follow: it turns as it runs and \
+               keeps the leader's pace, never stopping to turn on the spot when the leader is off to the \
+               side. A monster that comes near breaks the follow off for the fight, the follow is taken \
+               up again after it, and stopping the macro lets go of the run lock.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-FOLLOW-CLIENT"),
+        station: "dereth-testkit::cpu::plugins::tank_fellows::scenario_the_tank_follows_turning_as_it_runs_and_breaks_off_to_fight",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-follows-its-leader-straight-or-around-corners-by-a-follow-route",
         says: "VTank's follow route in the Tank follows the character it names, from a route file, \
                from the selection (VTank's FC, /tank follow) or embedded in a meta: held within \

@@ -551,9 +551,10 @@ one) follows the character it names, by its object while the client knows it, el
 its name: the Tank closes to within `NavCloseStopRange` (VTank's "Follow/Nav Min", 2 m at least)
 and holds there, between its fights, loots and heals. With `FollowAroundCorners` it walks the
 leader's own way, the places the leader passed, round the corners the leader went round (VTank's
-"mostly used inside"); without, straight at the leader ("mostly used outside"). A leader the client
-does not see is walked to, or travelled to by a journey when far, where its own Tank on this machine
-last said it was (*Fellows*, below). **Follow the selected** on the Route page, or `/tank follow`
+"mostly used inside"); without, by the client's own follow (`nav.follow`), which turns as it runs
+and keeps the leader's pace rather than stopping to turn ("mostly used outside"). A leader the
+client does not see is walked to, or travelled to by a journey when far, where its own Tank on this
+machine last said it was (*Fellows*, below). **Follow the selected** on the Route page, or `/tank follow`
 (VTank's MiniRemote FC), makes a follow route of the selected character (`/tank follow <name>`, of
 the character named); **New route** with `follow` chosen does the same, and with a follow route
 **Add point** sets whom it follows to the selection, as VTank's Route tab's Add does. Saved, it is

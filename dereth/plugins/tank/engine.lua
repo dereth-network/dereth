@@ -2774,9 +2774,10 @@ end
 -- Following a character: a follow route (VTank's, which follows another player; its MiniRemote's
 -- FC follows the selected one). The follower closes to within NavCloseStopRange (VTank's
 -- "Follow/Nav Min"; 2 m at least) of its leader and holds there, between its fights, loots and
--- heals: straight at the leader, or with FollowAroundCorners along the leader's own way, the
--- places it passed. A leader the client does not see is walked to where its own Tank on this
--- machine last said it was (a fellow on the machine's bus, see fellows.lua).
+-- heals: by the client's own follow, which turns as it runs and keeps the leader's pace, or with
+-- FollowAroundCorners along the leader's own way, the places it passed. A leader the client does
+-- not see is walked to where its own Tank on this machine last said it was (a fellow on the
+-- machine's bus, see fellows.lua).
 
 -- Where a fellow of the Tank's own on this machine last said it was.
 E.heard_place = fellows.heard_place
@@ -2850,6 +2851,35 @@ task.every(250, function()
 	end
 end)
 
+-- Follow the leader `o` by the client's own follow, held within `reach`: it turns as it runs and
+-- keeps the leader's pace, where a walk to the leader would stop to turn whenever the leader is
+-- off to the side. It is stopped for anything more pressing (a fight, a corpse, a heal), when the
+-- route is changed or cleared or navigation turned off, and once the follower is caught up with a
+-- leader who has stood still a moment (a leader on the move is never let go of), so the macro's
+-- other work has its turn; the next step takes it up again. Answers ok, why.
+local function follow_leader(o, reach, r)
+	local p = nav.follow(o.id, reach)
+	-- How many looks in a row have found the leader where it was, and where that was.
+	local still, lx, ly = 0, nil, nil
+	local watch = task.every(300, function()
+		local x, y = E.global_of(o.position)
+		if x ~= nil and lx ~= nil and math.sqrt((x - lx) ^ 2 + (y - ly) ^ 2) < 0.2 then
+			still = still + 1
+		else
+			still = 0
+		end
+		lx, ly = x, y
+		local d = o:distance()
+		local caught_up = d ~= nil and d <= reach and still >= 5
+		if interrupt_nav() or E.route ~= r or not S.get("EnableNav") or caught_up then
+			nav.stop()
+		end
+	end)
+	local ok, why = pawait(p)
+	task.cancel(watch)
+	return ok, why
+end
+
 -- One step of following: to the leader, or along its way, stopping for anything more pressing.
 local function follow_step(r)
 	set_state("Following")
@@ -2893,7 +2923,7 @@ local function follow_step(r)
 			return
 		end
 	end
-	local ok, why = walk(o, reach, interrupt_nav)
+	local ok, why = follow_leader(o, reach, r)
 	if not ok and why ~= "stopped" then
 		E.logk("Timers", "following %s: %s", tostring(o.name), tostring(why))
 		task.sleep(500)
