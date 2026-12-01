@@ -1196,6 +1196,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let mut ac2_buildings: std::collections::BTreeMap<(usize, usize), Vec<rooms::Building>> =
         std::collections::BTreeMap::new();
     let mut room_environments = BTreeMap::new();
+    // The looks the buildings' rooms dress their meshes in.
+    let mut room_looks = rooms::Looks::new();
     // The objects AC2 places in its cells, made once for the buildings' rooms and the dungeons.
     let mut cell_objects = statics::CellObjects::sharing(std::mem::take(&mut statics.shared));
     for b in rooms::make(
@@ -1209,6 +1211,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &mut rooms_passed,
         &mut statics.by_block,
         &mut room_environments,
+        &mut room_looks,
         &mut cell_objects,
         args.levels,
     )? {
@@ -1330,6 +1333,36 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &mut art_records,
     )?;
     let looks_tsv = looks_table(&look_rows);
+    // Each building room's and dungeon cell's surface AC2 details with a picture of its own: the
+    // picture, as it is, and the record that names it for the surface.
+    let surface_detail = surface_detail_record(
+        &ac2_world,
+        &ac2_art,
+        room_environments
+            .iter()
+            .filter_map(|(&m, r)| Some((m, r.as_ref()?)))
+            .chain(shared.environments()),
+        room_looks.iter().chain(shared.looks()),
+        &mut pictures,
+        &mut ids,
+        &mut art_records,
+    )?;
+    eprintln!(
+        "AC2's surface detail: {} building and dungeon surfaces detailed by {} pictures of their own",
+        surface_detail.entries.len(),
+        surface_detail
+            .entries
+            .iter()
+            .map(|e| e.texture)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    );
+    if !surface_detail.entries.is_empty() {
+        art_records.add(
+            dereth_assets::surface_detail::SURFACE_DETAIL,
+            surface_detail.encode(),
+        );
+    }
     // What the looks no cell is drawn in added: their surfaces and pictures.
     let added = |kind: u32| {
         art_records
@@ -2889,6 +2922,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             _ if *id == dereth_assets::sky_tints::SKY_TINTS => {
                 dereth_assets::sky_tints::SkyTints::decode(bytes).map(|_| ())
             }
+            _ if *id == dereth_assets::surface_detail::SURFACE_DETAIL => {
+                dereth_assets::surface_detail::SurfaceDetail::decode(bytes).map(|_| ())
+            }
             _ if *id == dereth_assets::dungeon_light::DUNGEON_LIGHT => {
                 dereth_assets::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
             }
@@ -3502,6 +3538,59 @@ const ENVIRONMENTS: &str = "environments.tsv";
 /// `environments.tsv`: a line per AC2 cell mesh and what it was made for (a building's rooms, or
 /// the dungeons), with the environment made and the surfaces its cells name, in order. A mesh
 /// that makes no cell has no line.
+/// The surface detail of the cells made: for each surface the building rooms and dungeon cells
+/// draw with, in their meshes' own looks (`own`) and in every look a cell dresses a mesh in
+/// (`looks`), whose material AC2 details with a picture of its own, that picture (written as an
+/// image texture, as it is) and its scale, blended as AC2 blends it, by a signed add.
+///
+/// # Errors
+/// A picture that will not read.
+#[allow(clippy::too_many_arguments)]
+fn surface_detail_record<'a>(
+    wr: &auberean_world::records::WorldRecords,
+    ac2: &dereth_ac2_convert::source::Ac2,
+    own: impl Iterator<Item = (u32, &'a rooms::Room)>,
+    looks: impl Iterator<Item = (&'a (u32, u32, u32), &'a Vec<DataId>)>,
+    pictures: &mut art::Pictures,
+    ids: &mut art::Ids,
+    out: &mut art::Records,
+) -> Result<dereth_assets::surface_detail::SurfaceDetail, String> {
+    use dereth_assets::surface_detail::{DetailBlend, SurfaceDetail, SurfaceDetailEntry};
+    let mut found: BTreeMap<u32, (u32, [f32; 2])> = BTreeMap::new();
+    let mut take =
+        |mesh: u32, look: Option<&auberean_world::look::PartLook>, surfaces: &[DataId]| {
+            for (surface, picture, scale) in
+                dereth_ac2_convert::cell::surface_details(wr, ac2, mesh, look, surfaces)
+            {
+                found.entry(surface.raw()).or_insert((picture, scale));
+            }
+        };
+    for (mesh, room) in own {
+        take(mesh, None, &room.1);
+    }
+    for (&(mesh, key, strength), surfaces) in looks {
+        let look = auberean_world::place::appearance_look(wr, key, f32::from_bits(strength));
+        take(mesh, look.as_ref(), surfaces);
+    }
+    let mut record = SurfaceDetail::default();
+    for (surface, (picture, tiling)) in found {
+        let (texture, _) = pictures.texture(
+            ac2,
+            picture,
+            dereth_ac2_convert::surface::MODEL_IMAGE_CATEGORY,
+            ids,
+            out,
+        )?;
+        record.entries.push(SurfaceDetailEntry {
+            surface: DataId(surface),
+            texture,
+            tiling,
+            blend: DetailBlend::SignedAdd,
+        });
+    }
+    Ok(record)
+}
+
 /// The light of the dungeon `m`, made in block `block` from its cell `first` on: AC2's ambient and
 /// fog for the dungeon's own block. `None` when AC2 names none, or the dungeon has no cells.
 fn dungeon_look(
@@ -4065,7 +4154,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         4,
-        "02def856428199f4c985830d7969f00064bda670f7fea958aaf4b1a2bb7cdc09",
+        "10c3b3c54123d23e6e681be62be9143d4ab4e8a23478a3a2c1c063117ca29f56",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

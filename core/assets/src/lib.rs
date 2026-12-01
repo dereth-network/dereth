@@ -51,6 +51,7 @@ pub mod region;
 pub mod skinned;
 pub mod sky_tints;
 pub mod subids;
+pub mod surface_detail;
 pub mod tables;
 pub mod texture_lookup;
 pub mod ui;

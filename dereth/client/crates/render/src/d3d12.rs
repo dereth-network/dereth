@@ -2889,7 +2889,7 @@ fn blob_text(b: &ID3DBlob) -> String {
 /// The HLSL source, compiled at device-creation time.
 const SHADER_SOURCE: &str = include_str!("shaders/legacy.hlsl");
 
-/// The compiled shader set: one vertex-shader permutation per FVF code, and the five pixel shaders.
+/// The compiled shader set: one vertex-shader permutation per FVF code, and the pixel shaders.
 type ShaderSet = (
     HashMap<VertexFormat, Vec<u8>>,
     HashMap<PixelShader, Vec<u8>>,

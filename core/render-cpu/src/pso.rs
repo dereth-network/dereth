@@ -5,9 +5,9 @@
 //!
 //! There are no programmable shaders in the client: the single `SetVertexShader` call in the whole
 //! binary passes `NULL`, and there is no
-//! `CreatePixelShader` anywhere. The five pixel shaders named by [`PixelShader`] exist only because
+//! `CreatePixelShader` anywhere. The pixel shaders named by [`PixelShader`] exist only because
 //! D3D12 has no fixed-function pipeline; each one *is* one of the texture-stage op combinations the
-//! client issues.
+//! client issues, but for the signed-add detail of a converted world's own surface detail.
 
 use crate::surface::{surface_type as st, Surface};
 use crate::vertex::VertexFormat;
@@ -89,6 +89,9 @@ pub enum TexOp {
     SelectArg1 = 2,
     SelectArg2 = 3,
     Modulate = 4,
+    /// `D3DTOP_ADDSIGNED (8)`: arg1 + arg2 − 0.5. Not one the retail client issues; the detail of
+    /// a surface a world details with a picture of its own (`CD-ac2-surface-detail`).
+    AddSigned = 8,
     BlendCurrentAlpha = 16,
     PreModulate = 17,
 }
@@ -175,6 +178,24 @@ impl StageOps {
         ],
     };
 
+    /// [`Self::SINGLE_PASS_DETAIL`] with the surface's own detail picture laid on by a signed add,
+    /// stage 1 COLOROP `ADDSIGNED(TEXTURE, CURRENT)` (`CD-ac2-surface-detail`). The detail is
+    /// added to the surface's picture before it is lit, as Asheron's Call 2 orders its stages, so
+    /// the pixel shader adds it ahead of stage 0's light.
+    pub const SINGLE_PASS_SIGNED_DETAIL: Self = Self {
+        stages: [
+            Self::SINGLE_PASS_DETAIL.stages[0],
+            StageOp {
+                color_op: TexOp::AddSigned,
+                color_arg1: TexArg::Texture,
+                color_arg2: TexArg::Current,
+                alpha_op: TexOp::Modulate,
+                alpha_arg1: TexArg::Texture,
+                alpha_arg2: TexArg::Current,
+            },
+        ],
+    };
+
     /// The UI quad, opaque source:
     /// COLOROP `MODULATE(TEXTURE, TFACTOR)`, ALPHAOP `SELECTARG2(TEXTURE, TFACTOR)`.
     /// Colour modulation *and* opacity both come from `D3DRS_TEXTUREFACTOR`.
@@ -224,12 +245,13 @@ impl StageOps {
         ],
     };
 
-    /// Which of the five pixel shaders covers this op chain.
+    /// Which of the pixel shaders covers this op chain.
     #[must_use]
     pub const fn pixel_shader(&self) -> PixelShader {
         // Stage 1 decides first: only the single-pass detail chain has a live second stage.
         match self.stages[1].color_op {
             TexOp::BlendCurrentAlpha => PixelShader::BlendCurrentAlpha,
+            TexOp::AddSigned => PixelShader::AddSignedDetail,
             _ => match (self.stages[0].color_op, self.stages[0].alpha_op) {
                 (_, TexOp::PreModulate) => PixelShader::PreModulate,
                 (TexOp::SelectArg1, _) => PixelShader::SelectArg1,
@@ -240,10 +262,11 @@ impl StageOps {
     }
 }
 
-/// The five pixel shaders that stand in for the fixed-function texture-stage chain.
+/// The pixel shaders that stand in for the fixed-function texture-stage chain.
 ///
-/// Two vertex shaders (one per FVF family) and five pixel shaders: MODULATE,
-/// SELECTARG1, SELECTARG2, PREMODULATE, BLENDCURRENTALPHA.
+/// Two vertex shaders (one per FVF family) and six pixel shaders: the retail client's five,
+/// MODULATE, SELECTARG1, SELECTARG2, PREMODULATE and BLENDCURRENTALPHA, and the signed-add detail
+/// of a surface detailed with a picture of its own (`CD-ac2-surface-detail`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelShader {
     Modulate,
@@ -251,6 +274,7 @@ pub enum PixelShader {
     SelectArg2,
     PreModulate,
     BlendCurrentAlpha,
+    AddSignedDetail,
 }
 
 impl PixelShader {
@@ -263,6 +287,7 @@ impl PixelShader {
             Self::SelectArg2 => "ps_selectarg2",
             Self::PreModulate => "ps_premodulate",
             Self::BlendCurrentAlpha => "ps_blendcurrentalpha",
+            Self::AddSignedDetail => "ps_addsigned_detail",
         }
     }
 
@@ -275,17 +300,19 @@ impl PixelShader {
             Self::SelectArg2 => c"ps_selectarg2",
             Self::PreModulate => c"ps_premodulate",
             Self::BlendCurrentAlpha => c"ps_blendcurrentalpha",
+            Self::AddSignedDetail => c"ps_addsigned_detail",
         }
     }
 
     #[must_use]
-    pub const fn all() -> [Self; 5] {
+    pub const fn all() -> [Self; 6] {
         [
             Self::Modulate,
             Self::SelectArg1,
             Self::SelectArg2,
             Self::PreModulate,
             Self::BlendCurrentAlpha,
+            Self::AddSignedDetail,
         ]
     }
 }
@@ -321,6 +348,9 @@ pub struct SurfaceContext {
     pub tiled: bool,
     /// Single-pass detail texturing.
     pub detail_in_stage1: bool,
+    /// The detail is the surface's own, laid on by a signed add ([`StageOps::SINGLE_PASS_SIGNED_DETAIL`])
+    /// rather than the class picture's multiply; only with [`Self::detail_in_stage1`].
+    pub detail_signed_add: bool,
     /// Force alpha — set by the alpha-list flush (row 12).
     pub force_alpha: bool,
     /// The surface resolved to a real image texture.
@@ -345,6 +375,7 @@ impl Default for SurfaceContext {
         Self {
             tiled: false,
             detail_in_stage1: false,
+            detail_signed_add: false,
             force_alpha: false,
             texture_is_set: true,
             texture_has_palette: false,
@@ -504,7 +535,9 @@ impl PipelineKey {
         // Step 8. Fog is disabled unless the device fog is on and the surface is not ADDITIVE.
         let fog_alpha_disabled = !(ctx.fog_enabled && ty & st::ADDITIVE == 0);
 
-        let stage_ops = if ctx.detail_in_stage1 {
+        let stage_ops = if ctx.detail_in_stage1 && ctx.detail_signed_add {
+            StageOps::SINGLE_PASS_SIGNED_DETAIL
+        } else if ctx.detail_in_stage1 {
             StageOps::SINGLE_PASS_DETAIL
         } else {
             StageOps::BASE
@@ -1142,7 +1175,7 @@ mod tests {
     // Oracle: the stage-setup table in section 1 of the same document, and the renderer's five
     // pixel shaders.
     #[test]
-    fn the_stage_op_chains_select_the_five_pixel_shaders() {
+    fn the_stage_op_chains_select_their_pixel_shaders() {
         assert_eq!(StageOps::BASE.pixel_shader(), PixelShader::Modulate);
         assert_eq!(
             StageOps::SINGLE_PASS_DETAIL.pixel_shader(),
@@ -1156,7 +1189,13 @@ mod tests {
         let mut only_stage0 = StageOps::SINGLE_PASS_DETAIL;
         only_stage0.stages[1] = StageOp::DISABLED;
         assert_eq!(only_stage0.pixel_shader(), PixelShader::PreModulate);
-        assert_eq!(PixelShader::all().len(), 5);
+        // The sixth, the signed-add detail of a world's own surface detail, is the only one a
+        // stage-1 ADDSIGNED selects.
+        assert_eq!(
+            StageOps::SINGLE_PASS_SIGNED_DETAIL.pixel_shader(),
+            PixelShader::AddSignedDetail
+        );
+        assert_eq!(PixelShader::all().len(), 6);
     }
 
     // Oracle: the destination-alpha rewrite in the device state setup, section 5 of the same

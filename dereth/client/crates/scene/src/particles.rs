@@ -1247,6 +1247,8 @@ mod tests {
             key_material_alpha: key(t, false),
             key_force_alpha: key(t, true),
             key_detail: key(t, false),
+            own_detail: None,
+            key_own_detail: key(t, false),
             alpha_ref: 0,
             texture: None,
             sampler: 0,

@@ -231,6 +231,28 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.detail-textures.a-world-without-surface-detail-details-its-surfaces-as-the-game",
+        says: "With environment detail textures on, buildings and dungeon rooms of a world whose \
+               overlay gives no surface its own detail, as no retail world does, are drawn exactly \
+               as before, byte for byte: each surface takes its class's detail.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-surface-detail",
+        evidence: Evidence::Private("AC-EVID-AC2-SURFACE-DETAIL-NONE"),
+        station: "dereth-client::gpu::rendering::surface_detail::a_world_without_surface_detail_draws_its_detail_exactly_as_before",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.detail-textures.a-worlds-surface-detail-details-its-own-surfaces",
+        says: "A surface a world's overlay gives its own detail is detailed by that picture at \
+               its own tiling, added to the surface before it is lit, in place of its class's \
+               detail, while environment detail textures are on; with them off it has no detail.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-surface-detail",
+        evidence: Evidence::Private("AC-EVID-AC2-SURFACE-DETAIL"),
+        station: "dereth-client::gpu::rendering::surface_detail::a_surface_the_world_details_takes_its_own_picture_only_with_the_option_on",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.detail-textures.the-preference-binds-a-second-stage-and-moves-pixels",
         says: "With building detail textures turned on, buildings are drawn with a second, \
                repeating detail texture layered over their own from the very next frame; turned \

@@ -279,12 +279,12 @@ pub fn make(
     passed: &mut BTreeMap<&'static str, usize>,
     solids: &mut BTreeMap<(usize, usize), Vec<ObjectEntry>>,
     environments: &mut BTreeMap<u32, Option<Room>>,
+    looks: &mut Looks,
     objects: &mut statics::CellObjects,
     max_levels: usize,
 ) -> Result<Vec<Building>, String> {
     let mut made = Vec::new();
     let mut surfaces = BTreeMap::new();
-    let mut looks = Looks::new();
     for shell in shells {
         let Some(rooms) = found.rooms.get(&shell.ac2) else {
             continue;
@@ -353,17 +353,8 @@ pub fn make(
                 whole = false;
                 break;
             };
-            let cell_surfaces = surfaces_of_cell(
-                &c,
-                &own,
-                &mut looks,
-                wr,
-                ac2,
-                pictures,
-                ids,
-                out,
-                &mut surfaces,
-            )?;
+            let cell_surfaces =
+                surfaces_of_cell(&c, &own, looks, wr, ac2, pictures, ids, out, &mut surfaces)?;
             let mut portals = Vec::with_capacity(c.portals.len());
             let mut ways_out = Vec::new();
             let mut land_ways = Vec::new();

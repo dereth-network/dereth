@@ -14,8 +14,8 @@ use crate::RenderError;
 
 use dereth_render_cpu::shader::{fragment_source, vertex_source};
 
-/// The compiled shader set: one vertex-shader permutation per FVF code, and the five pixel
-/// shaders, as SPIR-V words.
+/// The compiled shader set: one vertex-shader permutation per FVF code, and the pixel shaders, as
+/// SPIR-V words.
 pub(super) type ShaderSet = (
     HashMap<VertexFormat, Vec<u32>>,
     HashMap<PixelShader, Vec<u32>>,
@@ -168,7 +168,7 @@ mod tests {
         {
             let (vs, ps) = compile_shaders(bgra, shader_lod_bias).expect("the shader set compiles");
             assert_eq!(vs.len(), 5);
-            assert_eq!(ps.len(), 5);
+            assert_eq!(ps.len(), PixelShader::all().len());
             for words in vs.values().chain(ps.values()) {
                 assert_eq!(words[0], 0x0723_0203, "SPIR-V magic");
                 assert!(words.len() > 16);

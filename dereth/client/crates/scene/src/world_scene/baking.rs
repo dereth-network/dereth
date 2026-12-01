@@ -203,6 +203,7 @@ impl Default for BakeCache {
             // which `max(v,1)-1` also makes `FULL_RES`, so the two agree on a fresh install.
             image_scale: dereth_render::texture::ImageScale::FullRes,
             pending_surfaces: 0,
+            surface_detail: None,
             provisional_surfaces: 0,
             environment_texture_detail:
                 dereth_client_runtime::render_prefs::RenderPreferences::default()
@@ -373,6 +374,8 @@ impl BakeCache {
             defer,
             prefetched.as_deref(),
             self.held,
+            key.surface
+                .and_then(|id| self.surface_detail.as_ref()?.of(id)),
         )?
         else {
             self.pending_surfaces += 1;

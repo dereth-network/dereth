@@ -268,3 +268,18 @@ fn ps_blendcurrentalpha(i: VsOut) -> @location(0) vec4<f32> {
     alpha_test(c.a);
     return finish(c, i.fog);
 }
+
+// A surface's own detail, laid on by a signed add before the light: the picture plus the detail
+// less a half (`ADDSIGNED`), each channel kept to 0 to 1, then lit as stage 0 lights. The diffuse
+// alpha weights the detail from no effect at zero to full effect at one, as the class detail's.
+// Preserve the base alpha for alpha testing instead of adding the detail's.
+@fragment
+fn ps_addsigned_detail(i: VsOut) -> @location(0) vec4<f32> {
+    let t0 = textureSample(g_tex0, g_samp0, i.uv0);
+    let t1 = textureSample(g_tex1, g_samp1, i.uv1);
+    let arg2 = diffuse_arg(i);
+    let added = clamp(t0.rgb + (t1.rgb - vec3<f32>(0.5)) * arg2.a, vec3<f32>(0.0), vec3<f32>(1.0));
+    let c = vec4<f32>(added * arg2.rgb, (t0 * arg2).a);
+    alpha_test(c.a);
+    return finish(c, i.fog);
+}

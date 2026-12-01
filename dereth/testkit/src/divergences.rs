@@ -469,6 +469,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               than their walls.",
     },
     Divergence {
+        id: "CD-ac2-surface-detail",
+        title: "A world can detail its own surfaces",
+        change: "With Environment Detail Textures on, a building or dungeon surface a world's \
+                 overlay names in its surface detail is detailed by its own picture, at its own \
+                 tiling, added to the surface (less a half) before it is lit, in place of the \
+                 region's building or dungeon detail multiplied over it. Every other surface, as \
+                 every retail world's are, is detailed as before. The final client detailed \
+                 every building surface alike, and every dungeon surface alike.",
+        why: "Walls made with detail of their own, such as those built from Asheron's Call 2, \
+              keep the grain they were made with instead of one picture shared by every wall.",
+    },
+    Divergence {
         id: "CD-background-frame-rate",
         title: "Frame rate limits for the active window and the background",
         change: "Every interface's Client Options page has a Max FPS, the most frames a \

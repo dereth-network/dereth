@@ -321,3 +321,18 @@ float4 ps_blendcurrentalpha(VSOut i) : SV_TARGET
     alpha_test(c.a);
     return finish(c, i.fog);
 }
+
+// A surface's own detail, laid on by a signed add before the light: the picture plus the detail
+// less a half (`ADDSIGNED`), each channel kept to 0 to 1, then lit as stage 0 lights. The diffuse
+// alpha weights the detail from no effect at zero to full effect at one, as the class detail's.
+// Preserve the base alpha for alpha testing instead of adding the detail's.
+float4 ps_addsigned_detail(VSOut i) : SV_TARGET
+{
+    float4 t0 = g_tex0.Sample(g_samp0, i.uv0);
+    float4 t1 = g_tex1.Sample(g_samp1, i.uv1);
+    float4 arg2 = diffuse_arg(i);
+    float3 added = saturate(t0.rgb + (t1.rgb - 0.5.xxx) * arg2.a);
+    float4 c = float4(added * arg2.rgb, (t0 * arg2).a);
+    alpha_test(c.a);
+    return finish(c, i.fog);
+}

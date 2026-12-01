@@ -156,6 +156,33 @@ pub fn dressed_surfaces(
     Ok(Some(surfaces))
 }
 
+/// The detail of each surface cell mesh `mesh` draws with in `look` (its own look with `None`),
+/// `surfaces` being those surfaces in its materials' order: each surface whose material has a
+/// detail picture, with the picture list and its scale across and down
+/// ([`crate::surface::detail_stage`]).
+#[must_use]
+pub fn surface_details(
+    wr: &WorldRecords,
+    ac2: &Ac2,
+    mesh: u32,
+    look: Option<&PartLook>,
+    surfaces: &[DataId],
+) -> Vec<(DataId, u32, [f32; 2])> {
+    let Some(cm) = wr.get::<CellMesh>(mesh) else {
+        return Vec::new();
+    };
+    cm.mesh
+        .materials
+        .iter()
+        .zip(surfaces)
+        .filter_map(|(mi, &surface)| {
+            let (template, modifiers) = crate::surface::made_ready(ac2, mi.0, cm.mesh.kind, look)?;
+            let (picture, scale) = crate::surface::detail_stage(&template, &modifiers)?;
+            Some((surface, picture, scale))
+        })
+        .collect()
+}
+
 /// An [`environment`] made but for its cells' trees, the slow part: [`Pending::build`] makes them
 /// from nothing but what it holds, so many can be built at once, and [`Built::store`] numbers and
 /// writes the environment after. Made, built and stored in turn, environments take the same ids as

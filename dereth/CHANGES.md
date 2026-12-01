@@ -20,6 +20,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Places with large pictures appear sooner after a portal.
 - Fixed a portal clicked while still arriving doing nothing.
 - New Dereth: AC2 dungeons lit as AC2 lit them.
+- New Dereth: walls and floors keep AC2's own detail textures.
 - Clients in the background now draw the remaster more cheaply.
 - Remaster: new Water reflections option.
 - Tank: changing a setting no longer stops the plugin.

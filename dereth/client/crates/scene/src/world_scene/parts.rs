@@ -707,6 +707,13 @@ pub(super) fn submit_static_vertices(
     if let Some(l) = lights {
         bind_lights(&mut world, l, batch.luminosity, false);
     }
+    let (detail, key_detail) = super::cells::own_or_class_detail(
+        gpu,
+        detail,
+        batch.own_detail,
+        &batch.key_detail,
+        &batch.key_own_detail,
+    );
     if let Some((slot, tiling)) = detail {
         gpu.bind_stage1_texture(slot);
         world.detail_params = [tiling, 1.0, 0.0, 0.0];
@@ -717,7 +724,7 @@ pub(super) fn submit_static_vertices(
         if force_alpha {
             &batch.key_force_alpha
         } else if detail.is_some() {
-            &batch.key_detail
+            key_detail
         } else {
             &batch.key
         },
@@ -1078,6 +1085,8 @@ pub(crate) fn build_meshes_with(
             key_material_alpha: r.key_material_alpha,
             key_force_alpha: r.key_force_alpha,
             key_detail: r.key_detail,
+            own_detail: r.own_detail,
+            key_own_detail: r.key_own_detail,
             alpha_ref: r.alpha_ref,
             texture: r.texture,
             sampler: r.sampler,

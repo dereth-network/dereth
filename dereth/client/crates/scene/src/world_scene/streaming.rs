@@ -256,6 +256,7 @@ impl SceneDraw {
             // `apply_detail_texturing` below, once `gpu` is reachable.
             detail: dereth_world_render::detail::DetailTexturing::new(),
             detail_textures: [None; 4],
+            surface_detail_textures: Vec::new(),
             blocks: BTreeMap::new(),
             pending: BTreeMap::new(),
             awaiting: BTreeMap::new(),
@@ -349,6 +350,8 @@ impl SceneDraw {
         // detail surfaces are generated at the preference's current value before anything is
         // drawn. The detail-texturing reset is reached for the
         // same reason.
+        scene.land.bake.surface_detail =
+            super::appearance::world_surface_detail(store).map(Arc::new);
         scene.apply_detail_texturing(store, gpu);
         // The landscape light tick, run once before anything is meshed.
         scene.apply_lighting(&mut ws);
@@ -1528,6 +1531,33 @@ impl SceneDraw {
                 self.detail_textures[cls.index()] = Some(slot);
             }
         }
+        // The world's own surface detail pictures, under the same option as the building and
+        // environment classes whose detail they take the place of, at the same texture scale
+        // (`CD-ac2-surface-detail`).
+        if on {
+            if let Some(record) = self.land.bake.surface_detail.clone() {
+                let textures = TextureStore::with_environment_texture_detail(
+                    store,
+                    self.cfg.render.environment_texture_detail,
+                );
+                let pictures: std::collections::BTreeSet<_> =
+                    record.entries.iter().map(|e| e.texture).collect();
+                for id in pictures {
+                    let (key, _) = combined_key(&textures, Some(id), None);
+                    let Ok(data) = textures.texture_data_shifted(id, false, None) else {
+                        continue;
+                    };
+                    let Ok(data) =
+                        dereth_render::texture::scale_surface(&data, self.land.bake.image_scale)
+                    else {
+                        continue;
+                    };
+                    if let Ok(slot) = gpu.upload_imgtex_keyed(key, &data) {
+                        self.surface_detail_textures.push(slot);
+                    }
+                }
+            }
+        }
     }
 
     /// The region the detail textures (all four classes) are read from, and its files
@@ -1586,6 +1616,10 @@ impl SceneDraw {
                 gpu.release_texture(s);
                 n += 1;
             }
+        }
+        for s in std::mem::take(&mut self.surface_detail_textures) {
+            gpu.release_texture(s);
+            n += 1;
         }
         n
     }

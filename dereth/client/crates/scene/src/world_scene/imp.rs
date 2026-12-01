@@ -1214,6 +1214,9 @@ struct StaticBatch {
     /// Used only by the **building** pass, because
     /// is the only static draw that installs one.
     key_detail: PipelineKey,
+    /// The batch surface's own detail and its signed-add state ([`ResolvedSurface::own_detail`]).
+    own_detail: Option<(dereth_render::TextureKey, f32)>,
+    key_own_detail: PipelineKey,
     /// [`Self::key`] with surface setup's force-alpha argument set: the second pass "Multiple
     /// Pass Alpha" gives a clip-mapped batch at the alpha flush. See
     /// [`PartMesh::key_force_alpha`].
@@ -1384,6 +1387,10 @@ pub struct SceneDraw {
     /// `0x0B` and installed as its texture map.
     /// Indexed by [`dereth_world_render::detail::DetailClass`].
     detail_textures: [Option<TextureSlot>; 4],
+    /// The device textures of the world's own surface detail pictures, each held while the
+    /// environment detail is on, so a surface naming one finds it by its key
+    /// (`CD-ac2-surface-detail`).
+    surface_detail_textures: Vec<TextureSlot>,
     /// The 3D viewport's rectangle, filled from the world-view panel
     /// element's own screen box. `None` is the whole back buffer.
     ///
@@ -1759,6 +1766,12 @@ pub(crate) struct PartMesh {
     /// [`Self::key_material_alpha`], both come out of one
     /// [`PipelineKey::state_from_surface`] call site and the draw picks.
     pub(crate) key_detail: PipelineKey,
+    /// The surface's own detail, when the world's surface detail names one for it
+    /// (`CD-ac2-surface-detail`): the picture's texture key and its tiling. Drawn in place of
+    /// the class's detail wherever that is installed and the picture is resident.
+    pub(crate) own_detail: Option<(dereth_render::TextureKey, f32)>,
+    /// [`Self::key_detail`] with the own detail's signed add in stage 1.
+    pub(crate) key_own_detail: PipelineKey,
     pub(crate) alpha_ref: u8,
     pub(crate) texture: Option<TextureSlot>,
     /// 0 = linear/wrap, 1 = linear/clamp — `Gpu::bind_texture`'s table.
@@ -3093,6 +3106,9 @@ pub(crate) struct BakeCache {
     /// How many surface resolves were left pending on the mip worker, ever. A bake compares it
     /// before and after to learn whether it has to be taken again.
     pub(crate) pending_surfaces: u64,
+    /// The world's surface detail, when its overlay carries one (`CD-ac2-surface-detail`): each
+    /// surface it names is resolved with its own detail.
+    pub(crate) surface_detail: Option<std::sync::Arc<dereth_assets::surface_detail::SurfaceDetail>>,
     /// How many surfaces were resolved to a provisional texture while their chain is built,
     /// ever. A bake compares it before and after to learn whether it is to be taken again once
     /// the chains are done.
@@ -3939,6 +3955,8 @@ impl<'a> ObjectBaker<'a> {
             let batch = StaticBatch {
                 key: pkey,
                 key_detail: resolved.key_detail,
+                own_detail: resolved.own_detail,
+                key_own_detail: resolved.key_own_detail,
                 key_force_alpha: resolved.key_force_alpha,
                 surface_type: resolved.surface_type,
                 building_pass: key.building_pass,
@@ -4330,6 +4348,12 @@ pub(crate) struct ResolvedSurface {
     /// depth write off — unless the surface was *already* blending without a test, in which
     /// case it is left alone, which is what spares an additive glow its `ONE / ONE`.
     pub(crate) key_material_alpha: PipelineKey,
+    /// The surface's own detail from the world's surface detail: the picture's texture key and its
+    /// tiling (`CD-ac2-surface-detail`).
+    pub(crate) own_detail: Option<(dereth_render::TextureKey, f32)>,
+    /// [`Self::key_detail`] with the own detail's signed add in stage 1: [`Self::key_detail`]
+    /// itself for a surface without one.
+    pub(crate) key_own_detail: PipelineKey,
     /// [`Self::key`] re-run with `SurfaceContext::detail_in_stage1` set, which
     /// is the subset draw's third surface setup argument: the same pipeline state
     /// with `StageOps::SINGLE_PASS_DETAIL` in place of `StageOps::BASE`. The draw picks,

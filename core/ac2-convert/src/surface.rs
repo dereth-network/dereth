@@ -112,6 +112,57 @@ pub fn diffuse_stage(template: &Material, modifiers: &[MaterialModifier]) -> (u3
     (picture, color)
 }
 
+/// The name of a material parameter that is its detail picture (a picture list, `0x40...`).
+pub const DETAIL_MAP: u32 = 3010;
+/// The names of a material parameter that is its detail picture's scale across and down: a
+/// waveform whose base is the scale.
+pub const DETAIL_SCALE: [u32; 2] = [1041, 1042];
+/// AC2's flat mid-gray detail picture, which changes nothing it is laid over.
+pub const NULL_DETAIL: u32 = 0x4000_0068;
+
+/// A material's detail as AC2 makes it ready: its picture list and its scale across and down over
+/// the diffuse picture, by the rule of [`diffuse_stage`] (the template's own parameters, then each
+/// modifier's, a modifier's taken only where the template has one of its name). `None` for a
+/// material with no detail picture, or only the flat one ([`NULL_DETAIL`]).
+pub fn detail_stage(
+    template: &Material,
+    modifiers: &[MaterialModifier],
+) -> Option<(u32, [f32; 2])> {
+    let named = |name: u32| {
+        template
+            .parameters
+            .parameters
+            .iter()
+            .any(|p| p.name == name)
+    };
+    // A waveform's base: its second word, after its kind.
+    let base = |data: &[u8]| -> Option<f32> {
+        data.get(4..8)
+            .and_then(|b| b.try_into().ok())
+            .map(f32::from_le_bytes)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let (mut picture, mut scale) = (0u32, [1.0f32; 2]);
+    for p in std::iter::once(&template.parameters)
+        .chain(modifiers)
+        .flat_map(|m| &m.parameters)
+    {
+        if !named(p.name) {
+            continue;
+        }
+        if p.name == DETAIL_MAP {
+            if let Some(t) = p.texture() {
+                picture = t.0;
+            }
+        } else if let Some(k) = DETAIL_SCALE.iter().position(|&n| n == p.name) {
+            if let Some(b) = base(&p.data) {
+                scale[k] = b;
+            }
+        }
+    }
+    (picture != 0 && picture != NULL_DETAIL).then_some((picture, scale))
+}
+
 /// Material `mi` of a mesh of kind `mesh_kind` as AC2 makes it ready with `look`'s changes: its
 /// template (the look's when it gives one) and its modifiers, the instance's own then the look's.
 /// `None` when the install lacks the instance or the template.

@@ -240,6 +240,12 @@ impl Shared {
         }
     }
 
+    /// The looks the dungeons' cells dress their meshes in, each made once: by mesh, appearance key
+    /// and strength, the surfaces in the mesh's materials' order.
+    pub fn looks(&self) -> &rooms::Looks {
+        &self.looks
+    }
+
     /// Each AC2 cell mesh made and its environment; a mesh that makes no cell is left out.
     pub fn environments(&self) -> impl Iterator<Item = (u32, &rooms::Room)> {
         self.environments

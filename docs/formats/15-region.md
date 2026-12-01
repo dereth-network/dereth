@@ -255,6 +255,35 @@ Then each dungeon, 44 bytes:
   0.14 times the reach squared, falling off as `1 / (1 + 10 (d / reach)^2)`, in place of the
   game's full intensity over `d`.
 
+### 5.6 A world's surface detail (`0x13000003`, this client's own)
+
+No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
+details the surfaces it names by it; every other surface, and every surface of a world without it,
+is detailed as the game details it, and a client that does not read it keeps it unread. It gives a
+building or dungeon surface its own detail picture, where the game has one per class. All values
+are little-endian.
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | id | `0x13000003`. |
+| 4 | version | 1. |
+| 4 | surfaces | The count of surfaces that follow. |
+
+Then each surface, 20 bytes, in ascending order of surface:
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | surface | The surface (`0x08`) it details. |
+| 4 | texture | The detail picture, a surface texture (`0x05`). |
+| 4 | tiling u | How many times the picture repeats across one repeat of the surface's own, a float. |
+| 4 | tiling v | The same, down. |
+| 4 | blend | 1: a signed add. No other value is defined. |
+
+- Only while environment detail textures are on, and only on a building's or a dungeon's
+  surface: the surface takes its own picture, at its own tiling, in place of its class's.
+- A signed add lays the picture on before the light: the surface's color plus the picture's less
+  a half, held between 0 and 1, then lit. A mid-gray picture leaves the surface as it is.
+
 ## 6. Ambient sound and scene tables
 
 The sound block is a count and that many entries, each a [sound table](21-sound-tables.md) id, a
