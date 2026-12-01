@@ -22,6 +22,8 @@ launch-content = []
 empyrean-common.workspace = true
 dereth-animation.workspace = true
 dereth-assets.workspace = true
+# Not ACE (V570): the world's own layer laid over its data overlay ([`managers::world_starts`]).
+dereth-dat.workspace = true
 dereth-physics.workspace = true
 dereth-protocol.workspace = true
 dereth-rules = { workspace = true, default-features = true }

@@ -82,6 +82,13 @@ pub trait DatSource: Send + Sync + fmt::Debug {
             self.describe(DatDatabaseType::Cell)
         ))
     }
+
+    /// Not ACE: the portal and cell files as they are on disk, with no overlay over them, each
+    /// with the file it is: what a layer laid over the world's overlay is made against. None for
+    /// files that are not on disk (a test's in-memory set).
+    fn base_files(&self) -> Vec<(dereth_dat::locate::ModernDat, DatFile)> {
+        Vec::new()
+    }
 }
 
 /// The retail dats from one directory.
@@ -253,6 +260,10 @@ impl DatSource for RealDats {
 
     fn overlay_world_key(&self) -> Option<String> {
         self.overlay_world.clone()
+    }
+
+    fn base_files(&self) -> Vec<(dereth_dat::locate::ModernDat, DatFile)> {
+        Self::base_files(self)
     }
 
     fn reopen(&self, overlay: Option<&Path>) -> Result<Arc<dyn DatSource>, String> {

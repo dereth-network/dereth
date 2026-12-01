@@ -124,6 +124,10 @@ pub struct World {
     /// Not ACE (V563): the world's land lies over its dungeons, so a dungeon is told by its
     /// cells, not by flat land (the world's `world.toml`, `dungeons_by_cells`). Off, ACE's test.
     pub dungeons_by_cells: bool,
+    /// Not ACE (V570): where the host lays the world's own layer over its data overlay (its
+    /// creation table, the AC1 dungeons it places things in), which a reload of the overlay lays
+    /// again; `None` for a world that lays none. The server sets it as it lays the layer at start.
+    pub served_layer: Option<crate::managers::world_starts::ServedLayer>,
 }
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
@@ -226,6 +230,7 @@ impl World {
             cast_potency: None,
             federation: crate::federation::FederationState::default(),
             dungeons_by_cells: false,
+            served_layer: None,
         }
     }
 }

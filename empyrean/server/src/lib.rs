@@ -37,4 +37,3 @@ pub mod status_endpoint;
 pub mod update;
 pub mod websocket;
 pub mod world_pack;
-pub mod world_starts;

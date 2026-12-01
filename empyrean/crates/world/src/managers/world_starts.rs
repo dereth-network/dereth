@@ -18,6 +18,10 @@
 //! every AC1 dungeon block in which the world places something, whose cells the land no longer
 //! holds and the base files do, the block's cells and its landblock information as the base files
 //! have them. A client that holds the land is sent those cells with the table, and nothing else.
+//!
+//! The world keeps where it lays them ([`ServedLayer`]), and a world builder's reload of the
+//! overlay (`reload-dat-overlay`) lays them again over the overlay read then ([`reopen_served`]),
+//! through the same [`served_overlay`] as start, in a folder of its own beside the one start wrote.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -207,6 +211,98 @@ pub fn served_overlay(
     }
     lay_over_folder(&bases, overlay, &laid, served).map_err(|e| e.to_string())?;
     Ok(Some((served.to_path_buf(), blocks)))
+}
+
+/// Not ACE (V570): where the host lays the world's own layer, and the overlay it lies over now: what
+/// a reload of the overlay lays it again from ([`reopen_served`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServedLayer {
+    /// The folder start lays the layer in ([`SERVED`], beside the configuration); a reload lays it
+    /// in a folder beside it numbered by the reload, since the world's files still read this one.
+    pub folder: PathBuf,
+    /// The data overlay the layer lies over now: the configured one, then each one reloaded.
+    pub overlay: PathBuf,
+    /// How many times the overlay has been read again.
+    pub reloads: u32,
+}
+
+impl ServedLayer {
+    /// The layer start lays in `folder` over `overlay`.
+    #[must_use]
+    pub fn new(folder: PathBuf, overlay: PathBuf) -> Self {
+        Self {
+            folder,
+            overlay,
+            reloads: 0,
+        }
+    }
+
+    /// The folder the `n`th reload lays the layer in: start's, numbered.
+    #[must_use]
+    pub fn reload_folder(&self, n: u32) -> PathBuf {
+        let name = self
+            .folder
+            .file_name()
+            .map_or_else(|| SERVED.into(), |n| n.to_string_lossy().into_owned());
+        self.folder.with_file_name(format!("{name}-{n}"))
+    }
+}
+
+/// The world's files (`dats`) opened again over the data overlay `overlay`, with the world's own
+/// layer laid over it as start lays it ([`served_overlay`], from the overlay's creation table, the
+/// world's points and placements, `content`, and the files' base files) in the next of `served`'s
+/// folders; `served` then lies over `overlay`. Files with no base files to lay against (a test's
+/// in-memory set) read `overlay` as it is.
+///
+/// # Errors
+/// The files cannot be opened again over `overlay` or over the layer, or the layer won't lay;
+/// `served` is then as it was.
+pub fn reopen_served(
+    dats: &empyrean_dat::DatManager,
+    content: &dyn WorldDatabase,
+    overlay: &Path,
+    served: &mut ServedLayer,
+) -> Result<Arc<empyrean_dat::DatManager>, String> {
+    let over = dats.reopen(Some(overlay))?;
+    let bases = over.cell_dat().source().base_files();
+    if bases.is_empty() {
+        return Ok(over);
+    }
+    let n = served.reloads + 1;
+    let folder = served.reload_folder(n);
+    let laid = served_overlay(
+        over.portal_dat().try_char_gen().map(|t| &**t),
+        content,
+        || Ok(bases),
+        overlay,
+        &folder,
+    )?;
+    let dats = match laid {
+        Some((dir, blocks)) => {
+            let dats = over.reopen(Some(&dir))?;
+            let named: Vec<String> = blocks.iter().map(|b| format!("{b:04X}")).collect();
+            log::info!(
+                "The world's own layer is laid again over {}, served from {}{}",
+                overlay.display(),
+                dir.display(),
+                if named.is_empty() {
+                    String::new()
+                } else {
+                    format!("; the AC1 dungeons served again: {}", named.join(", "))
+                }
+            );
+            dats
+        }
+        None => over,
+    };
+    served.overlay = overlay.to_path_buf();
+    served.reloads = n;
+    // The layer of the reload before last is read by nothing now, unless a landblock built from
+    // it still stands: left, then, for the next reload to clear.
+    if n >= 2 {
+        let _ = std::fs::remove_dir_all(served.reload_folder(n - 2));
+    }
+    Ok(dats)
 }
 
 #[cfg(test)]

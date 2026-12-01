@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - New characters are spread over a starting town's spots, as in retail.
 - Fixed dungeons a world brings back from AC1 not appearing on a hosted world.
+- Fixed live world edits dropping a world's starting towns and the AC1 dungeons it brings back.
 - Fetching a world now takes Dereth's own world releases by default.
 - Worlds can define their own loot pools, spells and mutations, starting from ACE's as rows.
 - New Dereth now uses the end-of-retail weapon skills, such as Heavy and Light Weapons.

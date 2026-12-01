@@ -33,7 +33,8 @@ use crate::network::game_messages::game_message::GameMessage;
 use crate::network::game_messages::game_message_opcode::GameMessageOpcode;
 
 /// Not ACE (V452): the world's files opened again, with the data overlay in `overlay` over them
-/// (the one over them now, read afresh, when `None`): the world and its physics read the new files
+/// (the one over them now, read afresh, when `None`), and the world's own layer laid over it again
+/// where the host lays one ([`crate::World::served_layer`], V570): the world and its physics read the new files
 /// from now on, and so do its patches when the overlay is patched into clients (listing every
 /// file's revision again takes a while; a world whose overlay is not patched keeps the base's
 /// lists, which do not change). A landblock already loaded keeps what it was built from until
@@ -42,7 +43,16 @@ use crate::network::game_messages::game_message_opcode::GameMessageOpcode;
 /// # Errors
 /// The files cannot be opened again, or the overlay is refused; the world keeps its files.
 pub fn reopen(w: &mut crate::World, overlay: Option<&Path>) -> Result<(), String> {
-    let dats = w.dats.reopen(overlay)?;
+    // Not ACE (V570): a world whose host lays its own layer over the overlay (its creation table,
+    // the AC1 dungeons it places things in) has it laid again over the overlay read now, the one
+    // named, else the one under it now, as start lays it.
+    let dats = match w.served_layer.as_mut() {
+        Some(served) => {
+            let over = overlay.map_or_else(|| served.overlay.clone(), Path::to_path_buf);
+            crate::managers::world_starts::reopen_served(&w.dats, &*w.content, &over, served)?
+        }
+        None => w.dats.reopen(overlay)?,
+    };
     crate::physics::phys_ext::use_dats(w, &dats);
     w.dats = Arc::clone(&dats);
     // The patches list the new files' revisions, when the overlay is patched into clients: by the

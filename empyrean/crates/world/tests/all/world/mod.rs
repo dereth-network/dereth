@@ -9,6 +9,7 @@ pub(crate) mod landblocks;
 pub(crate) mod object_store;
 pub(crate) mod performance;
 mod portal_storm;
+mod served_layer;
 pub(crate) mod server_properties;
 pub(crate) mod spawning;
 pub(crate) mod terrain;

@@ -54,6 +54,7 @@ use empyrean_world::managers::guid_manager;
 use empyrean_world::managers::server_manager;
 use empyrean_world::managers::server_performance_monitor;
 use empyrean_world::managers::world_manager::{self, NetDriver, WorldHost};
+use empyrean_world::managers::world_starts;
 use empyrean_world::managers::world_watch;
 use empyrean_world::managers::{player_manager, property_manager};
 use empyrean_world::network::managers::inbound_message_manager;
@@ -365,13 +366,19 @@ pub fn main(options: &Options) -> ExitCode {
     // laid over its data overlay in a folder of the host's own, and with it the AC1 dungeons the
     // world places things in that its land took off.
     let overlay = config.dat_overlay.path.trim();
+    let mut served_layer = None;
     let dats = if overlay.is_empty()
         || dat_directory::world_set(&config, &paths) != dereth_dat::ContainerEra::Modern
     {
         dats
     } else {
-        let served = paths.resolve(empyrean_server::world_starts::SERVED);
-        let laid = empyrean_server::world_starts::served_overlay(
+        let served = paths.resolve(world_starts::SERVED);
+        // The world keeps where its layer is laid, so a reload of the overlay lays it again.
+        served_layer = Some(world_starts::ServedLayer::new(
+            served.clone(),
+            paths.resolve(overlay),
+        ));
+        let laid = world_starts::served_overlay(
             dats.portal_dat().try_char_gen().map(|t| &**t),
             &*content,
             || {
@@ -487,6 +494,7 @@ pub fn main(options: &Options) -> ExitCode {
             .spawn(move || {
                 let mut world = new_world(&*clock, dats, content, &config, era, launched_at);
                 world.dungeons_by_cells = rules.dungeons_by_cells;
+                world.served_layer = served_layer;
                 let shutdown_initiated = world_thread_main(world, &*clock, &startup_rx);
                 loop_ended.store(true, Ordering::SeqCst);
                 let _ = world_ended.send(StopCause::WorldEnded);
@@ -1081,7 +1089,7 @@ fn open_dats(
         }
     }
     // Not ACE: the world's data overlay over the base files: as the host serves it, when it lays
-    // the world's creation table over it ([`empyrean_server::world_starts`]).
+    // the world's creation table over it ([`world_starts`]).
     if !overlay.is_empty() {
         let overlay = served.map_or_else(|| paths.resolve(overlay), std::path::Path::to_path_buf);
         source = source
