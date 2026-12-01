@@ -2184,11 +2184,15 @@ impl Region {
     }
 
     /// The drops off the region's ledges: from each clear stored place at a ledge's edge, the
-    /// clear place a body jumping off it lands on, more than a step below, a metre out. A
-    /// ledge is a place a body could step off: a metre of air beyond it at its height (no floor
+    /// clear place a body jumping off it lands on, more than a step below, a metre out or, where
+    /// the floor there cannot hold a body (at the foot of a wall), the first place of the same
+    /// floor further out that can, up to three metres, which a body carried on by its stride
+    /// reaches.
+    /// A ledge is a place a body could step off: a metre of air beyond it at its height (no floor
     /// within a step of it, nothing solid where the body would be), so a crack between two
-    /// floors, or a gap a stride crosses, is none. Between the ledge's height and the landing
-    /// there is no floor to catch the body first.
+    /// floors, or a gap a stride crosses, is none. The air goes on at the ledge's height out to
+    /// the landing, and between the ledge's height and the landing there is no floor to catch
+    /// the body first.
     pub(crate) fn ledge_drops(
         &self,
         solids: &SolidIndex,
@@ -2198,8 +2202,10 @@ impl Region {
     ) {
         /// Columns of air beyond a ledge: a metre.
         const AIR: i32 = 4;
-        /// The column the body lands in, out from the ledge: clear of the edge.
+        /// The first column the body may land in, out from the ledge: clear of the edge.
         const OUT: i32 = AIR;
+        /// The farthest: three metres.
+        const FAR: i32 = 3 * AIR;
         let agent = &config.agent;
         let clear = agent.radius + config.margin;
         let heights = agent.test_heights(config.step_allowance);
@@ -2211,33 +2217,54 @@ impl Region {
             }
             let (ix, iy, z) = self.column_and_z(i);
             'way: for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                // A metre of air beyond the edge at the ledge's height.
-                for k in 1..=AIR {
+                // Air beyond the edge at the ledge's height, a metre of it at least and on out to
+                // the landing: no floor within a step of it, nothing solid where the body would be.
+                let air = |k: i32, points: &mut Vec<Vec3>| -> bool {
                     let (nx, ny) = (ix + dx * k, iy + dy * k);
                     let near = self.column(nx, ny).any(|j| {
                         let zj = self.column_and_z(j).2;
                         zj >= z - self.steps.max_drop && zj <= z + agent.top_center
                     });
-                    if near {
-                        continue 'way;
-                    }
                     #[allow(clippy::cast_precision_loss)]
                     let (x, y) = (nx as f32 * s, ny as f32 * s);
                     points.clear();
                     points.extend(heights.iter().map(|h| Vec3::new(x, y, z + h)));
-                    if !solids.clear_of(&points, clear, |o| o == Owner::Shell) {
+                    !near && solids.clear_of(points, clear, |o| o == Owner::Shell)
+                };
+                for k in 1..=AIR {
+                    if !air(k, &mut points) {
                         continue 'way;
                     }
                 }
-                // The highest place below, a metre out, and it clear.
-                let (nx, ny) = (ix + dx * OUT, iy + dy * OUT);
-                let landing = self
-                    .column(nx, ny)
-                    .map(|j| (self.column_and_z(j).2, j))
-                    .filter(|&(zj, _)| zj < z - self.steps.max_drop)
-                    .max_by(|a, b| a.0.total_cmp(&b.0));
-                if let Some((_, j)) = landing.filter(|&(_, j)| self.is_clear(j)) {
-                    out.entry(i).or_default().push(j);
+                // The highest place below, a metre out, and it clear; or, where it cannot hold a
+                // body, the first column further out whose highest place below can, on the same
+                // floor (within a step of those passed over): the foot of a wall, a floor's edge.
+                let mut passed: Vec<f32> = Vec::new();
+                for k in OUT..=FAR {
+                    if k > AIR && !air(k, &mut points) {
+                        continue 'way;
+                    }
+                    let (nx, ny) = (ix + dx * k, iy + dy * k);
+                    let landing = self
+                        .column(nx, ny)
+                        .map(|j| (self.column_and_z(j).2, j))
+                        .filter(|&(zj, _)| zj < z - self.steps.max_drop)
+                        .max_by(|a, b| a.0.total_cmp(&b.0));
+                    match landing {
+                        Some((zl, j)) if self.is_clear(j) => {
+                            if passed
+                                .iter()
+                                .all(|&zp| (zp - zl).abs() <= self.steps.max_rise)
+                            {
+                                out.entry(i).or_default().push(j);
+                            }
+                            continue 'way;
+                        }
+                        // Nothing below to hold a body yet: on out.
+                        Some((zp, _)) => passed.push(zp),
+                        // Nothing below at all here: no landing.
+                        None => continue 'way,
+                    }
                 }
             }
         }
@@ -2273,6 +2300,17 @@ impl Region {
     #[must_use]
     pub fn drop_link_count(&self) -> usize {
         self.drop_links.len()
+    }
+
+    /// Every drop off the region's ledges its mesh holds: where a body stands at the edge and
+    /// where it lands, in the order the links are kept.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn drop_ends(&self) -> Vec<(Position, Position)> {
+        self.drop_links
+            .iter()
+            .map(|l| (self.position(l.from), self.position(l.to)))
+            .collect()
     }
 
     /// The drops off the region's ledges, by the place a body stands at: its mesh's links.

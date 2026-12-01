@@ -222,3 +222,41 @@ fn where_a_walk_reaches_no_drop_is_taken_or_looked_for() {
     );
     assert!(!asked, "no drop looked for where a walk reaches");
 }
+
+/// Behaviour: plugins.nav.a-way-only-a-drop-leads-on-is-taken-by-the-drop
+/// Where the floor a metre out below a ledge cannot hold a body (at the foot of the wall under
+/// it), the drop lands on the first place of that floor further out that can, as a body carried
+/// on by its stride does: in Colier Mine, ledges whose landing lies past the first metre, each
+/// leapt off by the body, which comes down on that floor, near where the drop was said to land.
+#[test]
+fn a_drop_whose_floor_at_the_walls_foot_holds_no_body_lands_further_out_on_that_floor() {
+    let mut d = dungeon(0x01AE);
+    let (cell, x, y, z) = ENTRANCE;
+    let ends = d
+        .nav
+        .region(at(cell, x, y, z).cell)
+        .expect("the mine")
+        .drop_ends();
+    let far: Vec<(Position, Position)> = ends
+        .into_iter()
+        .filter(|(stand, land)| {
+            let (a, b) = (stand.frame.origin, land.frame.origin);
+            ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt() > 1.2
+                && a.z - b.z <= survivable_drop(SPRINGY)
+        })
+        .collect();
+    assert!(
+        far.len() > 12,
+        "drops landing past the first metre below their ledge: {}",
+        far.len()
+    );
+    for (stand, land) in far.iter().take(12) {
+        let (across, rise) = crate::drive::jump_off(&mut d.world, &d.player, stand, land)
+            .expect("stands at the ledge");
+        assert!(
+            rise.abs() < 1.0 && across < 2.5,
+            "down on the floor, near where it was said to land: {across:.1} m across, {rise:.1} m \
+             up or down, off {stand:?} to {land:?}"
+        );
+    }
+}
