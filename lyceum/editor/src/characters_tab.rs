@@ -182,7 +182,8 @@ impl EditorApp {
     }
 
     /// The order the server makes the selected recipe's character from: its recipe at the
-    /// place's tier, its kit's items first, its heritage and gender by the creation table's ids.
+    /// place's tier, its kit's items (which the server leaves out where the world lacks them), its
+    /// heritage and gender by the creation table's ids.
     /// Worked out again only when the recipe, the place's tier, the server's weenies known or
     /// the world's edits change.
     ///
@@ -199,7 +200,7 @@ impl EditorApp {
         }
         let made = (|| {
             let mut order = self.characters.recipe.order(tier, |s| self.class_of(s))?;
-            order.items.splice(0..0, self.kit_items());
+            order.kit = self.kit_items();
             let (heritage, gender) = self.characters.body()?;
             order.heritage = Some(heritage);
             order.gender = Some(gender);
@@ -757,6 +758,9 @@ impl EditorApp {
                 }
                 self.characters.replace_asked = None;
                 self.characters.read_made();
+                if let Some(made) = self.characters.made.clone() {
+                    self.log_left_out(&made);
+                }
                 self.characters.message = self.say(if work.step == Step::Create {
                     "characters.created"
                 } else {
@@ -813,6 +817,9 @@ impl EditorApp {
                     .map_err(|e| e.to_string())
                     .and_then(|b| serde_json::from_slice::<Made>(&b).map_err(|e| e.to_string())),
             };
+            if let Ok(made) = &answer {
+                self.log_left_out(made);
+            }
             self.characters.preview.said = Some((order, answer));
             return;
         }

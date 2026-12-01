@@ -195,6 +195,7 @@ mod real {
             gear: Gear::Level,
             seed: 7,
             items: Vec::new(),
+            kit: Vec::new(),
             place_tier: None,
             slots: std::collections::BTreeMap::new(),
             extras: dereth_progression::Extras::default(),

@@ -236,6 +236,7 @@ mod real {
             gear: Gear::None,
             seed: 1,
             items: Vec::new(),
+            kit: Vec::new(),
             place_tier: None,
             slots: BTreeMap::new(),
             extras,

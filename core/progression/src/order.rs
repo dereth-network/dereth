@@ -35,6 +35,10 @@ pub struct Order {
     /// Items given as they are, by server class.
     #[serde(default)]
     pub items: Vec<Item>,
+    /// Items its kit gives, before `items`: each one the world has, given as they are; one whose
+    /// class the world lacks is left out rather than refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kit: Vec<Item>,
     /// The tier the creatures where it plays drop, which gear for its level is never below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place_tier: Option<u32>,
@@ -109,6 +113,9 @@ pub struct Made {
     pub burden: u64,
     #[serde(default)]
     pub capacity: u64,
+    /// The classes of the order's kit the world lacks, left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<u32>,
 }
 
 /// One item a server made.
@@ -172,6 +179,45 @@ mod tests {
     }
 
     #[test]
+    fn an_orders_kit_and_what_was_left_out_of_it_are_written_only_when_there_are_some() {
+        let plan = crate::Archetype::named("war-mage").unwrap().plan;
+        let mut o = Order {
+            version: ORDER_VERSION,
+            hash: "h".into(),
+            level: 20,
+            plan,
+            heritage: None,
+            gender: None,
+            gear: Gear::None,
+            seed: 0,
+            items: Vec::new(),
+            kit: Vec::new(),
+            place_tier: None,
+            slots: BTreeMap::new(),
+            extras: Extras::default(),
+        };
+        assert!(!serde_json::to_string(&o).unwrap().contains("kit"));
+        o.kit = vec![Item {
+            class: 687,
+            count: 50,
+        }];
+        let text = serde_json::to_string(&o).unwrap();
+        assert!(
+            text.contains(r#""kit":[{"class":687,"count":50}]"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Order>(&text).unwrap(), o);
+        let made = r#"{"version":1,"hash":"h","name":"","id":0,"level":20}"#;
+        let mut read: Made = serde_json::from_str(made).unwrap();
+        assert!(read.left_out.is_empty());
+        assert!(!serde_json::to_string(&read).unwrap().contains("left_out"));
+        read.left_out = vec![687];
+        let text = serde_json::to_string(&read).unwrap();
+        assert!(text.contains(r#""left_out":[687]"#), "{text}");
+        assert_eq!(serde_json::from_str::<Made>(&text).unwrap(), read);
+    }
+
+    #[test]
     fn an_order_names_its_slots_by_word_and_one_written_before_slots_still_reads() {
         let plan = crate::Archetype::named("melee-heavy").unwrap().plan;
         let mut o = Order {
@@ -184,6 +230,7 @@ mod tests {
             gear: Gear::Better,
             seed: 3,
             items: Vec::new(),
+            kit: Vec::new(),
             place_tier: Some(5),
             slots: BTreeMap::new(),
             extras: Extras::default(),

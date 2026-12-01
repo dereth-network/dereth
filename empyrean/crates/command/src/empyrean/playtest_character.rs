@@ -9,7 +9,8 @@
 //! the character is checked as the `verify-xp` and `verify-skill-credits` console commands check
 //! a player, without skipping administrators, and refused if anything fails. Its gear is loot of
 //! the tier it would hunt at (or the tier where it plays, when that is higher), each slot rolled
-//! on its own until it can wear and wield it, or filled with a chosen item. What it carries must
+//! on its own until it can wear and wield it, or filled with a chosen item. An item of its kit
+//! the world lacks is left out, and what the server says it made names it. What it carries must
 //! fit its packs and be no more than it could pick up. Beyond its build it can hold augmentations
 //! (their experience spent from its budget), luminance and auras, a summoning mastery, titles and
 //! solved quests; the titles and quests are on its character record, which every backup keeps and
@@ -566,7 +567,7 @@ pub fn read_order(input: &Path) -> Result<Order, String> {
     if order.version != ORDER_VERSION {
         return Err(format!("unsupported recipe version {}", order.version));
     }
-    if order.items.len() > 64 {
+    if order.items.len() + order.kit.len() > 64 {
         return Err("a recipe can carry at most 64 items".into());
     }
     Ok(order)
@@ -701,6 +702,7 @@ pub fn apply_recipe(
         worn,
         ammunition,
         carried,
+        left_out,
     } = given(w, &order, &built)?;
 
     // With no gear given, what it has it keeps; with gear, only the underclothes it wore.
@@ -747,6 +749,7 @@ pub fn apply_recipe(
         items: Vec::new(),
         burden: load.burden,
         capacity: load.capacity,
+        left_out,
     };
     let in_pack = u32::try_from(
         kept.iter()
@@ -789,6 +792,8 @@ struct Given {
     worn: Vec<gear::Worn>,
     ammunition: Option<WorldObject>,
     carried: Vec<WorldObject>,
+    /// The kit's classes the world lacks, left out.
+    left_out: Vec<u32>,
 }
 
 /// Roll and make what `order` gives a character built as `built`: an apply and a preview of the
@@ -820,7 +825,7 @@ fn given(w: &mut World, order: &Order, built: &Build) -> Result<Given, String> {
         },
     };
     let worn = gear::outfit(w, &who, order, tier)?;
-    let mut carried = pack::given(w, order)?;
+    let (mut carried, left_out) = pack::given(w, order)?;
     if order.gear == Gear::Starter {
         let mut starter = pack::starter(w, built);
         starter.append(&mut carried);
@@ -832,6 +837,7 @@ fn given(w: &mut World, order: &Order, built: &Build) -> Result<Given, String> {
         worn,
         ammunition,
         carried,
+        left_out,
     })
 }
 
@@ -869,6 +875,7 @@ pub fn preview(w: &mut World, input: &Path, result: &Path) -> Result<Made, Strin
         worn,
         ammunition,
         carried,
+        left_out,
     } = given(w, &order, &built)?;
     // A body holding what the build holds: the augmentations the load reads.
     let mut body = Biota::default();
@@ -902,6 +909,7 @@ pub fn preview(w: &mut World, input: &Path, result: &Path) -> Result<Made, Strin
         items: Vec::new(),
         burden: load.burden,
         capacity: load.capacity,
+        left_out,
     };
     with_tables(w, |t| {
         for x in &worn {

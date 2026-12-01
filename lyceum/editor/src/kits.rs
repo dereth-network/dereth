@@ -131,6 +131,23 @@ impl Recipe {
     }
 }
 
+/// What the editor logs of the items the server left out of a kit in `made` as the world lacks
+/// them: one line for each, by the name `name` knows it by, else its class.
+#[must_use]
+pub fn left_out_lines(
+    made: &dereth_progression::order::Made,
+    name: impl Fn(u32) -> Option<String>,
+) -> Vec<String> {
+    made.left_out
+        .iter()
+        .map(|class| {
+            let what =
+                name(*class).map_or_else(|| format!("class {class}"), |n| format!("{n} ({class})"));
+            format!("Kit item {what} left out: this world has no such item.")
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (tooling: the playtest character's kits)
@@ -197,5 +214,34 @@ mod tests {
                 .any(|i| i.class == 300),
             "a class the world lacks is left out"
         );
+    }
+
+    #[test]
+    fn each_kit_item_the_server_left_out_is_one_plain_line_by_its_name() {
+        let made = dereth_progression::order::Made {
+            version: 1,
+            hash: "h".into(),
+            name: String::new(),
+            id: 0,
+            level: 20,
+            tier: 0,
+            items: Vec::new(),
+            burden: 0,
+            capacity: 0,
+            left_out: vec![687, 690],
+        };
+        let lines = left_out_lines(&made, |c| (c == 687).then(|| "Gold Scarab".to_owned()));
+        assert_eq!(
+            lines,
+            [
+                "Kit item Gold Scarab (687) left out: this world has no such item.",
+                "Kit item class 690 left out: this world has no such item.",
+            ]
+        );
+        let none = dereth_progression::order::Made {
+            left_out: Vec::new(),
+            ..made
+        };
+        assert!(left_out_lines(&none, |_| None).is_empty());
     }
 }

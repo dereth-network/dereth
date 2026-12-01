@@ -226,6 +226,19 @@ impl EditorApp {
             .kit_items(|c| self.world_has(&c.to_string()))
     }
 
+    /// Log what the server left out of the selected recipe's kit in `made`, as the world lacks
+    /// it: one line for each item, by its name where the editor knows it.
+    pub(super) fn log_left_out(&mut self, made: &dereth_progression::order::Made) {
+        let lines = crate::kits::left_out_lines(made, |class| {
+            let w = class.to_string();
+            let name = self.written_name(&w);
+            (name != w).then_some(name)
+        });
+        for line in lines {
+            self.log_line(line);
+        }
+    }
+
     /// What the checks find of what the selected recipe's character wears and carries, worked out
     /// again when the recipe changes or more of the server's weenies are known.
     pub fn gear_findings(&mut self) -> Vec<Finding> {

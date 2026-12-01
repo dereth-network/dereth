@@ -469,6 +469,8 @@ impl Recipe {
             gear,
             seed: self.seed,
             items,
+            // The caller names them, from the kit (`EditorApp::character_order`).
+            kit: Vec::new(),
             place_tier,
             slots,
             extras: self.extras(),
@@ -808,6 +810,20 @@ impl Characters {
                 Err(e) => Shown::Refused(e),
             },
             (said, _) => Shown::Asking(said.as_ref().and_then(|(_, s)| s.as_ref().ok())),
+        }
+    }
+
+    /// Why the server would not make `order` in the world at `revision`, when it said so of that
+    /// order there: Play As refuses with it at once, as making the character would.
+    #[must_use]
+    pub fn refused(&self, order: &Order, revision: u64) -> Option<&str> {
+        let p = &self.preview;
+        if p.mark.is_some() || p.asked.as_ref() != Some(&(order.clone(), revision)) {
+            return None;
+        }
+        match &p.said {
+            Some((o, Err(why))) if o == order => Some(why),
+            _ => None,
         }
     }
 
@@ -1724,6 +1740,7 @@ mod tests {
             items: Vec::new(),
             burden: 0,
             capacity: 0,
+            left_out: Vec::new(),
         };
         std::fs::create_dir_all(c.made_path().parent().unwrap()).unwrap();
         std::fs::write(c.made_path(), serde_json::to_vec(&made).unwrap()).unwrap();
@@ -1756,6 +1773,7 @@ mod tests {
             items: Vec::new(),
             burden: 0,
             capacity: 0,
+            left_out: Vec::new(),
         });
         let note = c.export_note(symbols.clone());
         assert_eq!(note.hash, c.recipe.hash());
@@ -1798,6 +1816,7 @@ mod tests {
             }],
             burden: 0,
             capacity: 0,
+            left_out: Vec::new(),
         };
         let order = c.recipe.order(None, |_| None).unwrap();
         // No server: nothing to ask.
@@ -1828,6 +1847,40 @@ mod tests {
         assert_eq!(c.shown(Some(&rolled), true), Shown::Asking(Some(&shown)));
         c.preview.said = Some((rolled.clone(), Err("too heavy".into())));
         assert_eq!(c.shown(Some(&rolled), true), Shown::Refused("too heavy"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn play_as_refuses_at_once_an_order_the_server_refused_to_preview_in_the_world_as_it_is() {
+        let dir = scratch();
+        let mut c = Characters::open(&dir.join("world.toml"), |_| None);
+        let order = c.recipe.order(None, |_| None).unwrap();
+        let why = "the world has no class 99999";
+        assert_eq!(c.refused(&order, 3), None, "never asked");
+        c.preview.asked = Some((order.clone(), 3));
+        c.preview.mark = Some(10);
+        c.preview.said = Some((order.clone(), Err(why.into())));
+        assert_eq!(c.refused(&order, 3), None, "asked again, not answered yet");
+        c.preview.mark = None;
+        assert_eq!(c.refused(&order, 3), Some(why));
+        assert_eq!(c.refused(&order, 4), None, "the world changed since");
+        let mut other = order.clone();
+        other.level += 1;
+        assert_eq!(c.refused(&other, 3), None, "another order");
+        let made = Made {
+            version: 1,
+            hash: order.hash.clone(),
+            name: String::new(),
+            id: 0,
+            level: order.level,
+            tier: 0,
+            items: Vec::new(),
+            burden: 0,
+            capacity: 0,
+            left_out: Vec::new(),
+        };
+        c.preview.said = Some((order.clone(), Ok(made)));
+        assert_eq!(c.refused(&order, 3), None, "a preview it made");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -683,8 +683,14 @@ impl EditorApp {
             return if wait { self.wait_play() } else { Ok(None) };
         }
         self.characters.save()?;
-        // Play As: the character made again first when it is no longer its recipe's.
+        // Play As: the character made again first when it is no longer its recipe's; refused at
+        // once when the server already said it would not make it, rather than asked again.
         if self.characters.needs_making() {
+            if let Some(why) = self.preview_refusal() {
+                self.characters.error = Some(why.clone());
+                self.characters.message.clone_from(&why);
+                return Err(why);
+            }
             self.prepare_character(true)?;
             if let Some(work) = self.character_work.as_mut() {
                 work.extra = extra.to_vec();
@@ -719,6 +725,14 @@ impl EditorApp {
             return self.wait_play();
         }
         Ok(None)
+    }
+
+    /// Why the server would not make the order Play As would send now, when it said so of that
+    /// order in the world as it stands.
+    fn preview_refusal(&mut self) -> Option<String> {
+        let revision = self.live.as_ref()?.revision;
+        let order = self.character_order().ok()?;
+        self.characters.refused(&order, revision).map(str::to_owned)
     }
 
     /// Stop the playtest, or one waiting to start: the game logs off and shuts down, and the

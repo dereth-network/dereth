@@ -2806,6 +2806,16 @@ impl EditorApp {
         }
     }
 
+    /// Write `line` to the editor's log (and the program's), without showing it in the status
+    /// bar.
+    pub(super) fn log_line(&mut self, line: String) {
+        tracing::info!("{line}");
+        self.log.push(line);
+        if self.log.len() > LOG_LINES {
+            self.log.remove(0);
+        }
+    }
+
     /// The status bar's message, gone once what it says stops being true: a refusal to set a
     /// piece down once its ghost fits (or it is let go), the playtest starting once it is in the
     /// world, anything else at the next edit.

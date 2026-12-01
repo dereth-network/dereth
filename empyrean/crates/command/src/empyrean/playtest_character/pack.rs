@@ -47,16 +47,30 @@ fn made(w: &mut World, class: u32, count: u32) -> Result<Vec<WorldObject>, Strin
     Ok(out)
 }
 
-/// The items of `order` given as they are: each class made, a stackable one in stacks.
+/// The items of `order` given as they are, its kit's first: each class made, a stackable one in
+/// stacks. A kit's item whose class the world lacks is left out, logged, and named in what is
+/// answered second.
 ///
 /// # Errors
-/// A class the world lacks.
-pub fn given(w: &mut World, order: &Order) -> Result<Vec<WorldObject>, String> {
+/// A class the world lacks among the order's own items, or one that cannot be made.
+pub fn given(w: &mut World, order: &Order) -> Result<(Vec<WorldObject>, Vec<u32>), String> {
     let mut out = Vec::new();
+    let mut left_out = Vec::new();
+    for item in &order.kit {
+        if w.content.get_cached_weenie(item.class).is_none() {
+            log::info!(
+                "Kit item {} left out: this world has no such item.",
+                item.class
+            );
+            left_out.push(item.class);
+            continue;
+        }
+        out.extend(made(w, item.class, item.count)?);
+    }
     for item in &order.items {
         out.extend(made(w, item.class, item.count)?);
     }
-    Ok(out)
+    Ok((out, left_out))
 }
 
 /// What a new character with `built`'s skills and heritage is given, as character creation gives

@@ -251,6 +251,7 @@ fn a_new_character_is_refused_for_an_account_the_server_does_not_have() {
         gear: dereth_progression::order::Gear::None,
         seed: 1,
         items: Vec::new(),
+        kit: Vec::new(),
         place_tier: None,
         slots: std::collections::BTreeMap::new(),
         extras: dereth_progression::Extras::default(),
@@ -294,6 +295,7 @@ fn a_new_characters_name_is_held_to_the_clients_creation_limit() {
         gear: dereth_progression::order::Gear::None,
         seed: 1,
         items: Vec::new(),
+        kit: Vec::new(),
         place_tier: None,
         slots: std::collections::BTreeMap::new(),
         extras: dereth_progression::Extras::default(),
@@ -527,6 +529,72 @@ fn the_console_moves_and_buffs_only_a_character_in_the_world_whatever_its_access
     );
 }
 
+/// A kit's item whose class the world lacks is left out and named, and the rest of the kit given;
+/// an item the order names itself that the world lacks is refused.
+#[test]
+fn a_kit_item_the_world_lacks_is_left_out_and_named_but_an_item_of_the_orders_own_is_refused() {
+    use dereth_progression::order::{Gear, Item, Order, ORDER_VERSION};
+    use empyrean_command::empyrean::playtest_character::pack;
+    use empyrean_content::models::world::Weenie;
+    use empyrean_entity::enums::WeenieType;
+    const BREAD: u32 = 259;
+    const GOLD_SCARAB: u32 = 687;
+    let mut ts = empyrean_testkit::TestServer::new();
+    ts.world.content =
+        std::sync::Arc::new(empyrean_content::MemContent::new().weenie(Weenie::new(
+            BREAD,
+            "bread",
+            WeenieType::Generic,
+        )));
+    empyrean_world::managers::guid_manager::initialize(
+        &mut ts.world,
+        &mut empyrean_testkit::EmptyShard,
+    );
+    let mut order = Order {
+        version: ORDER_VERSION,
+        hash: "kit".into(),
+        level: 20,
+        plan: dereth_progression::Archetype::named("war-mage")
+            .unwrap()
+            .plan,
+        heritage: None,
+        gender: None,
+        gear: Gear::None,
+        seed: 1,
+        items: Vec::new(),
+        kit: vec![
+            Item {
+                class: GOLD_SCARAB,
+                count: 50,
+            },
+            Item {
+                class: BREAD,
+                count: 2,
+            },
+        ],
+        place_tier: None,
+        slots: std::collections::BTreeMap::new(),
+        extras: dereth_progression::Extras::default(),
+    };
+    let (given, left_out) = pack::given(&mut ts.world, &order).unwrap();
+    assert_eq!(left_out, [GOLD_SCARAB]);
+    assert_eq!(
+        given
+            .iter()
+            .map(|o| o.biota.weenie_class_id)
+            .collect::<Vec<_>>(),
+        [BREAD, BREAD]
+    );
+    order.items = vec![Item {
+        class: GOLD_SCARAB,
+        count: 1,
+    }];
+    assert_eq!(
+        pack::given(&mut ts.world, &order).unwrap_err(),
+        "the world has no class 687"
+    );
+}
+
 #[cfg(feature = "real-content")]
 mod real {
     use super::scratch;
@@ -624,6 +692,7 @@ mod real {
             gear: Gear::None,
             seed: 1,
             items: Vec::new(),
+            kit: Vec::new(),
             place_tier: None,
             slots: std::collections::BTreeMap::new(),
             extras: dereth_progression::Extras::default(),
