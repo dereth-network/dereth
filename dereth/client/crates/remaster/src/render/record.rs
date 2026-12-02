@@ -15,6 +15,10 @@ use super::scene::{Bucket, CULLED_BUCKETS, GROUP_BUCKETS, NONE};
 use super::{push_words, Pipelines, Renderer, Targets, BUCKET_CAPACITY};
 use crate::assets::MeshKey;
 
+/// The G-buffer pass's `lit_always` word for the glow layer: lit per vertex (bit 0), as the
+/// forward pass is, and its color left in display values whatever the frame's mode (bit 1).
+const LIT_IN_DISPLAY_VALUES: u32 = 3;
+
 /// What a recorded frame needs, as plain values: nothing in it borrows the renderer.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -90,6 +94,11 @@ pub struct Plan {
     forward_runs: Vec<(Pipeline, u32, u32)>,
     edge_runs_inside: Vec<(Pipeline, u32, u32)>,
     forward_runs_inside: Vec<(Pipeline, u32, u32)>,
+    /// The glow layer's runs, the outdoors' and the interior's, and its target when the frame
+    /// draws into it.
+    glow_runs: Vec<(Pipeline, u32, u32)>,
+    glow_runs_inside: Vec<(Pipeline, u32, u32)>,
+    glow: Option<super::glow::GlowPlan>,
     /// The outdoors' edges and blended surfaces as the device sorted them, where it sorts them:
     /// drawn in place of their runs.
     lists: Option<super::instances::DeviceLists>,
@@ -781,9 +790,25 @@ impl Renderer {
                 add(runs, *item, pipelines.forward[b][usize::from(two)], draws);
             }
         }
+        let mut glow_runs = [Vec::new(), Vec::new()];
+        for (runs, list) in glow_runs.iter_mut().zip([&drawn.glow, &drawn.glow_inside]) {
+            for (_, item) in list {
+                let two = draws.get(*item as usize).is_some_and(|d| d.two_sided);
+                add(runs, *item, pipelines.glow[usize::from(two)], draws);
+            }
+        }
         let [edge_runs, edge_runs_inside] = edge_runs;
         let [forward_runs, forward_runs_inside] = forward_runs;
+        let [glow_runs, glow_runs_inside] = glow_runs;
+        self.stats.last_glow_items =
+            u32::try_from(drawn.glow.len() + drawn.glow_inside.len()).unwrap_or(u32::MAX);
         bytes += put(&mut self.forward, &mut self.gfx, fwd)?;
+        let glow = if glow_runs.is_empty() && glow_runs_inside.is_empty() {
+            None
+        } else {
+            let (target, index) = self.glow.target(&mut self.gfx, targets.made)?;
+            Some(super::glow::GlowPlan { target, index })
+        };
         self.stats.frames += 1;
         self.stats.frame_bytes += bytes;
         self.stats.last_items = u32::try_from(visible.len()).unwrap_or(u32::MAX);
@@ -937,6 +962,9 @@ impl Renderer {
             forward_runs,
             edge_runs_inside,
             forward_runs_inside,
+            glow,
+            glow_runs,
+            glow_runs_inside,
             lists,
             detail: self.detail_push(),
             pixel: mode == super::light::LightMode::Pixel,
@@ -1461,6 +1489,32 @@ impl Plan {
         for (p, first, count) in runs {
             d.set_pipeline(*p)?;
             d.push(0, &self.gbuffer_push_seen(frame, 1, mask))?;
+            d.draw_indexed_indirect(
+                self.forward,
+                u64::from(*first) * u64::from(self.command_bytes),
+                *count,
+                self.command_bytes,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Draw the glow layer's `runs` of commands from the command buffer, lit per vertex and in
+    /// display values whatever the frame's mode, leaving alone the interior's pixels of the
+    /// material target `mask` (`NONE`: none).
+    fn draw_glow(
+        &self,
+        d: &mut dereth_gfx::Draw<'_>,
+        runs: &[(Pipeline, u32, u32)],
+        mask: u32,
+    ) -> Result<(), dereth_gfx::Error> {
+        d.bind_index_buffer(self.indices, 0, IndexType::U32)?;
+        for (p, first, count) in runs {
+            d.set_pipeline(*p)?;
+            d.push(
+                0,
+                &self.gbuffer_push_seen(self.frame, LIT_IN_DISPLAY_VALUES, mask),
+            )?;
             d.draw_indexed_indirect(
                 self.forward,
                 u64::from(*first) * u64::from(self.command_bytes),
@@ -2049,6 +2103,27 @@ impl Plan {
             )?;
         }
 
+        // 4b. The glow layer: the cards drawn apart, added into their own target against the
+        // depth the forward pass tested, which the composite adds to the finished frame.
+        if let Some(g) = &self.glow {
+            let mut touches = vec![
+                Touch::Buffer(self.forward, Use::Indirect),
+                Touch::Buffer(self.indices, Use::Index),
+            ];
+            if mask != NONE {
+                touches.push(Touch::Texture(t.material, Use::Sampled));
+            }
+            r.timestamp("glow layer");
+            g.record(r, full, outdoor_depth, true, &touches, |d| {
+                self.draw_glow(d, &self.glow_runs, mask)
+            })?;
+            if self.inside && !self.glow_runs_inside.is_empty() {
+                g.record(r, full, t.depth, false, &touches, |d| {
+                    self.draw_glow(d, &self.glow_runs_inside, NONE)
+                })?;
+            }
+        }
+
         // 11a. The lamps' halos, over everything the world drew.
         if let Some(lamps) = &self.lamps {
             super::lamps::LampsPass::record_halos(lamps, r, &t, self.frame)?;
@@ -2116,7 +2191,12 @@ impl Plan {
             (t.depth, t.index[4])
         };
 
-        // 5. The composite into the frame.
+        // 5. The composite into the frame, with the glow layer added.
+        let mut composite_reads = vec![
+            Touch::Texture(shown, Use::Sampled),
+            Touch::Texture(depth_kept, Use::Sampled),
+        ];
+        composite_reads.extend(self.glow.as_ref().map(super::glow::GlowPlan::read));
         r.timestamp("composite");
         r.raster(
             &RasterPass {
@@ -2130,10 +2210,7 @@ impl Plan {
                     clear: None,
                     write: true,
                 }),
-                touches: &[
-                    Touch::Texture(shown, Use::Sampled),
-                    Touch::Texture(depth_kept, Use::Sampled),
-                ],
+                touches: &composite_reads,
                 area: Some(self.area),
             },
             |d| {
@@ -2174,6 +2251,7 @@ impl Plan {
                         shown_floats[2].to_bits(),
                         shown_floats[3].to_bits(),
                         self.clamp,
+                        self.glow.as_ref().map_or(NONE, |g| g.index),
                     ]),
                 )?;
                 d.draw(3, 1, 0, 0);

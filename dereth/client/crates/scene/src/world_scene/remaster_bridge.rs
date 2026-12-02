@@ -1571,6 +1571,7 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
                     lit: draw.cfg.object_lighting,
                     lights,
                     count,
+                    glow: super::remaster_ac2_content::glows_apart(w.gfx),
                 }
             })
             .collect();

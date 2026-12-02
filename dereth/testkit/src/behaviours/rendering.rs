@@ -41,6 +41,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.converted-content.the-games-own-flames-draw-in-the-remaster-as-they-always-have",
+        says: "With the remaster on, with retail's light alone and with every box a player \
+               ticks, a town's candelabra's flames add nothing to the glow layer, and with \
+               retail's light they draw exactly as before, byte for byte, beside a converted \
+               land's copies of their cards that none of their emitters names.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-GLOW-RETAIL"),
+        station: "dereth-client::gpu::rendering::converted_content::glow::the_games_own_flames_draw_in_the_remaster_as_they_always_have_beside_a_converted_worlds_cards",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.converted-content.the-games-own-places-draw-as-they-always-have-whatever-a-converted-world-names",
         says: "A dungeon room with its lights, a training academy room, a mine and a town's \
                buildings draw exactly as before, byte for byte, with no converted world's records \
@@ -60,6 +71,18 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-AC2-REMASTER-RETAIL"),
         station: "dereth-client::gpu::rendering::converted_content::remaster::the_games_own_places_draw_in_the_remaster_as_they_always_have_whatever_a_converted_world_names_elsewhere",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-remaster-adds-a-worlds-own-glows-to-the-finished-frame",
+        says: "With the remaster on, the additive cards of a converted land's own effects are \
+               added to the finished frame in display values, after its linear light, bloom and \
+               smoothing, so a converted world's flames add as much light with every box a \
+               player ticks as with retail's light alone, in the same colors.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-glow-layer",
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-GLOW"),
+        station: "dereth-client::gpu::rendering::converted_content::glow::a_converted_worlds_flames_add_as_much_light_with_every_box_as_with_retails_light_alone",
         tier: Tier::Gpu,
     },
     behaviour! {

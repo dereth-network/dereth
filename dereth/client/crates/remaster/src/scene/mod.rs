@@ -856,6 +856,10 @@ pub struct ParticleDraw {
     /// Indoors, the lights it is lit by, as indices into [`RetailLight::lights`], and how many.
     pub lights: [u16; 8],
     pub count: u8,
+    /// Whether its additive surfaces are drawn in the glow layer: added to the finished frame in
+    /// display values, after the post passes, as the classic look adds them, so neither the
+    /// linear light nor the smoothing dims them. Its other surfaces are drawn as any card's.
+    pub glow: bool,
 }
 
 /// A part's translucency, diffusion and luminosity, as an animation or the server set them.

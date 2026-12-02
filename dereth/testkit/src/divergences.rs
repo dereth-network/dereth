@@ -501,6 +501,20 @@ pub static DIVERGENCES: &[Divergence] = &[
               than their walls.",
     },
     Divergence {
+        id: "CD-ac2-glow-layer",
+        title: "A converted world's glows keep their strength in the remaster",
+        change: "With the remaster on, the additive cards of a converted land's own effects (its \
+                 flames, sparks and glows) are added to the finished frame in display values, as \
+                 the classic look adds them, after the remaster's linear light, bloom and \
+                 smoothing, which would otherwise dim them: added in linear light, a glow over a \
+                 bright surface adds a fraction of what it adds in display values, and the \
+                 smoothing averages a flickering card away. The game's own effects, and a \
+                 world's own, are drawn by the remaster as before. The final client had no \
+                 remaster.",
+        why: "Flames and glows made to be added in display values, such as those built from \
+              Asheron's Call 2, keep the strength they were made with when the remaster is on.",
+    },
+    Divergence {
         id: "CD-ac2-particle-curves",
         title: "A world can shape its own particles' size and fade",
         change: "The particles of an emitter a world's overlay names in its particle curves take \

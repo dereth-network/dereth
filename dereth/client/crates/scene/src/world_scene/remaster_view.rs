@@ -644,6 +644,8 @@ pub struct RemasterCounts {
     pub items: u32,
     pub forward: u32,
     pub particle_items: u32,
+    /// The draw items its last frame added in the glow layer.
+    pub glow_items: u32,
     /// Whether the last frame drew water.
     pub water: bool,
     /// The size the last frame drew, and whether it drew the water's mirror, the grass's motion
@@ -708,6 +710,7 @@ impl SceneDraw {
             items: s.last_items,
             forward: s.last_forward,
             particle_items: s.last_particle_items,
+            glow_items: s.last_glow_items,
             water: s.last_water,
             drawn: s.last_drawn,
             mirrored: s.last_mirrored,

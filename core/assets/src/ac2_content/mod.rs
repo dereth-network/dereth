@@ -50,6 +50,14 @@ pub fn is_converted_setup(id: DataId) -> bool {
     dereth_dat::bands::props(0x02).is_some_and(|(first, _)| id.raw() >= first)
 }
 
+/// Whether graphics object `id` is one a converted land made (its props', creatures' or the rest
+/// of its bands, [`dereth_dat::bands`]), drawn as Asheron's Call 2 drew it; a retail graphics
+/// object or a world's own is the game's.
+#[must_use]
+pub fn is_converted_gfxobj(id: DataId) -> bool {
+    dereth_dat::bands::props(0x01).is_some_and(|(first, _)| id.raw() >= first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +105,20 @@ mod tests {
             0x0200_FFFF,
         ] {
             assert!(is_converted_setup(DataId(converted)), "{converted:#010X}");
+        }
+    }
+
+    /// Behaviour: rendering.converted-content.the-remaster-adds-a-worlds-own-glows-to-the-finished-frame
+    /// A graphics object says whose it is: retail's and a world's own are the game's (a retail
+    /// flame's card, retail's last, a world's first and last), a converted land's props, creatures
+    /// and the rest of its graphics objects are Asheron's Call 2's (its flames' cards).
+    #[test]
+    fn a_graphics_object_a_converted_land_made_is_told_from_the_games() {
+        for game in [0x0100_0F7C, 0x0100_4E59, 0x0100_4E5A, 0x0100_7FFF] {
+            assert!(!is_converted_gfxobj(DataId(game)), "{game:#010X}");
+        }
+        for converted in [0x0100_8000, 0x0100_B000, 0x0100_C2C4, 0x0100_FFFF] {
+            assert!(is_converted_gfxobj(DataId(converted)), "{converted:#010X}");
         }
     }
 }

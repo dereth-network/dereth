@@ -2,7 +2,8 @@
 // frame's own target within the world's rectangle, so the interface draws over it as it draws
 // over the ordinary world. An upscaler leaves the colors at the display's size and the depth at the
 // render size, which is read scaled. A frame drawn smaller than the display without one has its
-// colors read scaled too, and filtered.
+// colors read scaled too, and filtered. The glow layer, at the render size, is added to the colors
+// in display values, read as the depth is.
 import bindless;
 
 struct Push
@@ -25,6 +26,8 @@ struct Push
     float made_x;
     float made_y;
     uint sampler;
+    // The glow layer (~0 for none).
+    uint glow;
 };
 
 [[vk::push_constant]]
@@ -55,5 +58,10 @@ Out fs_main(float4 position : SV_Position)
     }
     int2 q = int2((float2(p) + 0.5) * float2(push.depth_x, push.depth_y));
     o.depth = textures[NonUniformResourceIndex(push.depth)].Load(int3(q, 0)).x;
+    if (push.glow != 0xFFFFFFFF)
+    {
+        float3 g = textures[NonUniformResourceIndex(push.glow)].Load(int3(q, 0)).rgb;
+        o.color.rgb = saturate(o.color.rgb + g);
+    }
     return o;
 }

@@ -368,3 +368,10 @@ public float4 blended(uint frame, float3 c, float fog, float alpha)
     float3 fogged = lerp(row(frame, FRAME_FOG_COLOR).rgb, c, fog);
     return float4(to_linear(max(fogged * gamma_scale(frame), 0.0)), alpha);
 }
+
+// [`blended`] in display values, clamped, as retail draws it, whatever the frame's mode.
+public float4 blended_displayed(uint frame, float3 c, float fog, float alpha)
+{
+    float3 fogged = lerp(row(frame, FRAME_FOG_COLOR).rgb, c, fog);
+    return float4(saturate(fogged * gamma_scale(frame)), alpha);
+}

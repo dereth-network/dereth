@@ -16,6 +16,13 @@ use dereth_world_render::lighting::RenderLight;
 
 use super::ac2_content::Ac2Content;
 
+/// Whether a card is a converted land's own (`CD-ac2-glow-layer`), whose additive surfaces the
+/// remaster adds to the finished frame in display values, as the classic look adds them, past its
+/// linear light and its smoothing. Every retail card, and a world's own, is drawn as any other.
+pub(crate) fn glows_apart(gfx: u32) -> bool {
+    dereth_assets::ac2_content::is_converted_gfxobj(DataId(gfx))
+}
+
 /// How a light of the pools lights what stands in its reach, where it is a light of a world's own
 /// dungeon, which the pools gave the dungeon's own falloff
 /// ([`dereth_world_render::ac2_content::dungeon_hardware_light`]): its diffuse and attenuation as

@@ -32,7 +32,9 @@ struct Push
     uint clamp;
     // The light set every room's walls take: every dynamic light.
     uint room_set;
-    // 1 to work the light out per vertex whatever the frame's mode: the forward pass.
+    // Bit 0 to work the light out per vertex whatever the frame's mode: the forward pass. Bit 1
+    // to leave a forward surface's color in display values whatever the frame's mode: the glow
+    // layer, which the composite adds to the finished frame.
     uint lit_always;
     // The detail textures, by their index in the table (~0 for none), and their tilings: the
     // buildings' and the rooms'.
@@ -508,7 +510,9 @@ float4 forward_color(Varyings in)
         discard;
     }
     float3 c = t.rgb * in.light.rgb;
-    float4 o = blended(push.frame, c, in.light.a, a);
+    float4 o = (push.lit_always & 2) != 0
+        ? blended_displayed(push.frame, c, in.light.a, a)
+        : blended(push.frame, c, in.light.a, a);
     // An additive surface adds its color whole, or weighted by its alpha or by one less it, as
     // retail's blend for it says.
     if ((m.y & 128) != 0)

@@ -19,6 +19,7 @@ pub mod drawn;
 pub mod far_pictures;
 pub mod forest;
 pub mod gi;
+mod glow;
 pub mod grade;
 pub mod grass;
 pub mod impostor;
@@ -90,6 +91,9 @@ struct Pipelines {
     /// The sky: opaque, blended, additive; each with front faces culled away, then both drawn.
     /// No depth: the sky is behind everything.
     sky: [[Pipeline; 2]; 3],
+    /// The glow layer's items, added in display values into its own target: front faces culled
+    /// away, then both drawn.
+    glow: [Pipeline; 2],
     composite: Pipeline,
     cull: Pipeline,
     /// The openings' depth stamps.
@@ -152,6 +156,8 @@ pub struct RenderStats {
     pub last_forward: u32,
     /// The particles' draw items of the last frame.
     pub last_particle_items: u32,
+    /// How many items the last frame drew in the glow layer.
+    pub last_glow_items: u32,
     /// Whether the last frame drew water.
     pub last_water: bool,
     /// The size the last frame drew, and whether it drew the water's mirror, the grass's motion
@@ -306,6 +312,8 @@ pub struct Renderer {
     /// item, and which of the two lists the device sorted instead: for the checks.
     blended: [Vec<u32>; 2],
     blended_sorted: [bool; 2],
+    /// The glow layer's target ([`glow`]).
+    glow: glow::GlowLayer,
     /// Whether the window is in the background ([`Self::set_background`]).
     background: bool,
 }
@@ -373,6 +381,28 @@ impl Pipelines {
             cull: Cull::None,
         })?;
         let scene = ScenePipelines::new(d, COLOR)?;
+        let mut glow = [ground; 2];
+        for (c, cull) in [Cull::Front, Cull::None].into_iter().enumerate() {
+            glow[c] = d.create_graphics_pipeline(&GraphicsDesc {
+                label: "remaster glow layer",
+                vertex: shader(Entry::GbufferVsMain),
+                fragment: Some(shader(Entry::GbufferFsForward)),
+                color: &[ColorTarget {
+                    format: glow::GLOW,
+                    blend: Some(Blend {
+                        src: Factor::One,
+                        dst: Factor::One,
+                    }),
+                    write_alpha: false,
+                }],
+                depth: Some(DepthState {
+                    format: DEPTH,
+                    compare: Some(Compare::LessEqual),
+                    write: false,
+                }),
+                cull,
+            })?;
+        }
         let composite = d.create_graphics_pipeline(&GraphicsDesc {
             label: "remaster composite",
             vertex: dereth_gfx_passes::shaders::fullscreen(),
@@ -435,6 +465,7 @@ impl Pipelines {
             edge_any: scene.edge_any,
             forward_any: scene.forward_any,
             sky: scene.sky,
+            glow,
             composite,
             cull,
             stamp,
@@ -782,6 +813,7 @@ impl Renderer {
             drawn_sizes: DrawnSizes::default(),
             blended: Default::default(),
             blended_sorted: [false; 2],
+            glow: glow::GlowLayer::default(),
             background: false,
         })
     }
@@ -1969,6 +2001,10 @@ pub(crate) struct Drawn {
     /// draws.
     pub edges: Vec<(f32, u32)>,
     pub edges_inside: Vec<(f32, u32)>,
+    /// The glow layer's items, far to near: the additive surfaces of the cards drawn apart
+    /// ([`crate::scene::ParticleDraw::glow`]).
+    pub glow: Vec<(f32, u32)>,
+    pub glow_inside: Vec<(f32, u32)>,
     /// The openings' triangles' corners, in the frame's space, when the viewer stands inside or
     /// looks in.
     pub stamps: Vec<[f32; 4]>,
@@ -2365,10 +2401,11 @@ impl Renderer {
                         ..scene::ItemDraw::default()
                     },
                 ));
-                if late {
-                    out.forward_inside.push((far, next, bucket));
-                } else {
-                    out.forward.push((far, next, bucket));
+                match (p.glow && bucket == Bucket::Additive, late) {
+                    (true, true) => out.glow_inside.push((far, next)),
+                    (true, false) => out.glow.push((far, next)),
+                    (false, true) => out.forward_inside.push((far, next, bucket)),
+                    (false, false) => out.forward.push((far, next, bucket)),
                 }
                 next += 1;
             }
@@ -2448,7 +2485,12 @@ impl Renderer {
         for list in [&mut out.forward, &mut out.forward_inside] {
             list.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         }
-        for list in [&mut out.edges, &mut out.edges_inside] {
+        for list in [
+            &mut out.edges,
+            &mut out.edges_inside,
+            &mut out.glow,
+            &mut out.glow_inside,
+        ] {
             list.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         }
         out
