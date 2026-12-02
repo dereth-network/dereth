@@ -483,8 +483,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         title: "A world can light its own dungeons",
         change: "In a dungeon a world's overlay names in its dungeon light, the indoor ambient \
                  is the dungeon's own color in place of the game's dim white; the \
-                 dungeon's own fog, when it has one, is drawn while the player is inside, \
-                 whatever the hour outside; the viewer carries no light, as in Asheron's Call \
+                 dungeon's own fog is drawn while the player is inside, whatever the hour \
+                 outside, and none for a dungeon whose record names none; the viewer carries no light, as in Asheron's Call \
                  2; and what stands in the dungeon is lit by each of its lights at the \
                  light's own strength (its intensity over 0.14 times its reach squared), falling \
                  off over one plus ten times the square of the distance over the reach, in place \

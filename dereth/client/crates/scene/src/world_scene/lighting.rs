@@ -427,13 +427,12 @@ impl SceneDraw {
                 false,
             );
         }
-        // A world's own dungeon is in its own fog, whatever the hour outside.
-        if let Some(fog) = ws
-            .viewer_cell()
-            .and_then(|c| self.ac2.dungeon_at(c.0))
-            .and_then(super::ac2_content::lighting::dungeon_fog)
-        {
-            return (fog, false);
+        // A world's own dungeon is in its own fog, or none, whatever the hour outside.
+        if let Some(look) = ws.viewer_cell().and_then(|c| self.ac2.dungeon_at(c.0)) {
+            return (
+                super::ac2_content::lighting::dungeon_fog(look, self.fog),
+                false,
+            );
         }
         let Some(group) = dereth_world_render::sky::drawn_day_group(
             self.sky_region.as_deref().unwrap_or(&self.land.region),

@@ -1,5 +1,5 @@
-//! A converted world's dungeons in their own light: the ambient, the fog and the viewer's light a
-//! dungeon the world's dungeon light names is drawn with
+//! A converted world's dungeons in their own light: the ambient, the fog (or none) and the viewer's
+//! light a dungeon the world's dungeon light names is drawn with
 //! ([`dereth_assets::ac2_content::dungeon_light`]). Every other dungeon is lit as the game lights it.
 
 use dereth_assets::ac2_content::dungeon_light::DungeonLook;
@@ -14,9 +14,22 @@ pub(crate) fn dungeon_ambient(look: &DungeonLook) -> [f32; 3] {
     look.ambient.map(|c| c * DUNGEON_AMBIENT_SCALE)
 }
 
-/// A dungeon's own fog, as the device's fog state: its color, and where it starts and is whole.
-/// `None` for a dungeon without one.
-pub(crate) fn dungeon_fog(look: &DungeonLook) -> Option<dereth_render::camera::FogParams> {
+/// The fog a dungeon the world names is drawn in while the player is inside, as the device's fog
+/// state: its own (its color, and where it starts and is whole), or, for a dungeon whose record
+/// names none, no fog at all, as Asheron's Call 2 draws such a dungeon; in place of the hour's
+/// fog, `hour`.
+pub(crate) fn dungeon_fog(
+    look: &DungeonLook,
+    hour: dereth_render::camera::FogParams,
+) -> dereth_render::camera::FogParams {
+    own_fog(look).unwrap_or(dereth_render::camera::FogParams {
+        enabled: false,
+        ..hour
+    })
+}
+
+/// A dungeon's own fog, as the device's fog state; `None` for a dungeon whose record names none.
+fn own_fog(look: &DungeonLook) -> Option<dereth_render::camera::FogParams> {
     let f = look.fog?;
     let byte = |c: f32| {
         // LINT-OK: clamped to 0..=255 before the cast.
@@ -86,12 +99,18 @@ mod tests {
         for (got, want) in ambient.iter().zip([0.08, 0.13, 0.21]) {
             assert!((got - want).abs() < 1e-6, "{ambient:?}");
         }
+        let hour = dereth_render::camera::FogParams {
+            color: 0xFFB4_9A91,
+            near: -94.0,
+            far: 949.0,
+            enabled: true,
+        };
         assert!(
-            dungeon_fog(vault).is_none(),
-            "a dungeon without fog has none"
+            !dungeon_fog(vault, hour).enabled,
+            "a dungeon whose record names no fog draws none, in place of the hour's"
         );
         let pens = content.dungeon_at(0xFD0A_0150).expect("the pens are named");
-        let fog = dungeon_fog(pens).unwrap();
+        let fog = dungeon_fog(pens, hour);
         assert!(fog.enabled);
         assert_eq!(fog.color, 0xFF66_6600);
         assert_eq!((fog.near, fog.far), (10.0, 110.0));

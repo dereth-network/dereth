@@ -11,6 +11,7 @@
 
 mod dungeon_light;
 mod falloff;
+mod fog;
 #[cfg(feature = "remaster")]
 mod remaster;
 mod room_light;

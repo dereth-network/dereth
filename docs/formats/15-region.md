@@ -263,8 +263,9 @@ Then each dungeon, 44 bytes:
 | 4 | far | Where the fog is whole, meters from the eye (0 without one). |
 
 - In one of its cells, the indoor ambient is the dungeon's own, in place of the game's white 0.2
-  (a room the world lights itself, 5.7, then doubles its lit color); the fog, when it has one, is
-  drawn in place of the hour's; and the viewer carries no light, where the game gives it 2.25.
+  (a room the world lights itself, 5.7, then doubles its lit color); the dungeon's own fog is
+  drawn in place of the hour's, and none for a dungeon that names none; and the viewer carries no
+  light, where the game gives it 2.25.
 - A dungeon's lights are written at an intensity of their own strength times 0.14 times the
   square of their reach. A room the world lights itself (5.7) takes its light from that record;
   any other room is lit by that intensity as the game lights any room. What stands in them

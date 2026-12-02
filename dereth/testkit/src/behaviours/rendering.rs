@@ -639,8 +639,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "rendering.lighting.a-worlds-dungeon-light-lights-its-own-dungeons",
         says: "In a dungeon a world's dungeon light names, the indoor ambient is the dungeon's \
-               own, in place of the game's white; the dungeon's fog, when it has \
-               one, is the fog drawn while the player is inside; and the viewer carries no light.",
+               own, in place of the game's white; the dungeon's own fog, or none where it names \
+               none, is the fog drawn while the player is inside; and the viewer carries no light.",
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT"),
