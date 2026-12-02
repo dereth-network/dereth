@@ -186,6 +186,7 @@ impl Default for BakeCache {
             geometry: HashMap::new(),
             surface_blends: HashMap::new(),
             surfaces: HashMap::new(),
+            provisional: HashMap::new(),
             links: HashMap::new(),
             by_slot: HashMap::new(),
             key_clip_map: HashMap::new(),
@@ -206,6 +207,7 @@ impl Default for BakeCache {
             surface_detail: None,
             room_light: None,
             provisional_surfaces: 0,
+            provisional_pictures: 0,
             environment_texture_detail:
                 dereth_client_runtime::render_prefs::RenderPreferences::default()
                     .environment_texture_detail,
@@ -353,6 +355,21 @@ impl BakeCache {
             }
             return Ok(Some(r));
         }
+        // Drawn by its provisional texture earlier in this bake: the same again, as a resolve of
+        // it would come out while its chain is still being built, and counted as one. Only a
+        // bake that leaves chains to the worker draws provisionally.
+        if let Some(r) = self
+            .provisional
+            .get(&key)
+            .copied()
+            .filter(|_| defer.is_some())
+        {
+            if let Some(slot) = r.texture {
+                *self.links.entry(slot.0).or_insert(0) += 1;
+            }
+            self.provisional_surfaces += 1;
+            return Ok(Some(r));
+        }
         // `image_scale` is at the moment
         // the device texture is created, and `built` is what actually went to the device.
         let mut built = None;
@@ -462,11 +479,19 @@ impl BakeCache {
                 }
             }
         }
-        // A provisional texture is resolved again on the next use: by then its chain may be done.
-        if !r.provisional {
+        // A provisional texture is resolved again by the next bake: by then its chain may be done.
+        if r.provisional {
+            self.provisional_pictures += 1;
+            self.provisional.insert(key, r);
+        } else {
             self.surfaces.insert(key, r);
         }
         Ok(Some(r))
+    }
+
+    /// A bake starts or ends: groups drawn provisionally by an earlier one are resolved anew.
+    pub(crate) fn forget_provisional(&mut self) {
+        self.provisional.clear();
     }
 
     /// Return one of the links [`Self::resolve`] handed out.
@@ -1000,10 +1025,10 @@ impl SceneDraw {
 
     /// A digest of every resident block's baked objects, for the tests that compare two bakes:
     /// each batch's surface, its vertices and which placement and level each run of them is,
-    /// each degrading placement's centre, and each interior cell's meshes, block by block. The
-    /// pictures' device slots are left out, since two devices number them as they come, and so
-    /// are the colors the static-light burn writes over a cell's vertices, which follow the lights
-    /// resident when the scene was last updated.
+    /// each degrading placement's centre, and each interior cell's meshes and statics, block by
+    /// block. The pictures' device slots are left out, since two devices number them as they
+    /// come, and so are the colors the static-light burn writes over a cell's vertices, which
+    /// follow the lights resident when the scene was last updated.
     #[must_use]
     pub fn baked_objects_digest(&self) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
@@ -1030,6 +1055,20 @@ impl SceneDraw {
             for c in &b.env_cells {
                 c.id.hash(&mut h);
                 c.own_light.hash(&mut h);
+                for batch in c.statics.iter().chain(&c.statics_blended) {
+                    batch.key.hash(&mut h);
+                    batch.texture.is_some().hash(&mut h);
+                    batch.surface_type.hash(&mut h);
+                    batch.alpha_ref.hash(&mut h);
+                    batch.vertices.hash(&mut h);
+                    for k in &batch.chunks {
+                        (k.placement, k.level, k.start, k.end, k.part).hash(&mut h);
+                    }
+                }
+                for p in &c.objects.parts {
+                    (p.object, p.setup, p.placement).hash(&mut h);
+                }
+                c.degrade.len().hash(&mut h);
                 for m in &c.meshes {
                     m.key.hash(&mut h);
                     m.texture.is_some().hash(&mut h);
@@ -1074,6 +1113,13 @@ impl SceneDraw {
     #[must_use]
     pub fn provisional_surfaces(&self) -> u64 {
         self.land.bake.provisional_surfaces
+    }
+
+    /// Of [`Self::provisional_surfaces`], how many read their picture and handed it to the
+    /// device; the rest took what their bake had resolved them to already.
+    #[must_use]
+    pub fn provisional_pictures(&self) -> u64 {
+        self.land.bake.provisional_pictures
     }
 
     /// Window slots [`Self::stream`] still owes geometry.

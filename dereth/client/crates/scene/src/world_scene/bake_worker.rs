@@ -501,14 +501,18 @@ impl RoomsWorker {
         Pool::start(
             "arrival rooms",
             1,
-            || (),
-            |job: RoomsJob, ()| {
+            BakeCache::default,
+            |job: RoomsJob, cache| {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 // LINT-OK: a block the window holds, both halves within 0..=0xFE. Not a float.
                 let block = ((job.block.0 as u16) << 8) | (job.block.1 as u16);
                 let cells = dereth_world_data::env_cells::EnvCellLoader::new()
                     .load_block(&job.from.store, block);
-                let rooms = ReadyRooms::of(&cells, job.from.room_light.clone());
+                let rooms = ReadyRooms::of(
+                    &cells,
+                    job.from.room_light.clone(),
+                    Some((&job.from.store, cache, job.from.knobs)),
+                );
                 (job.block, job.from, cells, rooms)
             },
         )
@@ -601,7 +605,6 @@ fn bake(
     let mut models: HashSet<DataId> = HashSet::new();
     let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
     let cells = cell_loader.load_block(&from.store, block);
-    let rooms = ReadyRooms::of(&cells, from.room_light.clone());
     // The same cells for the body's physics, which the frame would otherwise decode again: none
     // where the body's land holds them already.
     let physics_cells = job
@@ -645,14 +648,29 @@ fn bake(
         .into_iter()
         .filter(|s| !job.known.contains(s))
         .collect();
-    let textures = in_parallel(&wanted, picture_threads, |&s| {
-        pictures
-            .picture(&job.from, s, || prefetch(from, s))
-            .map(|t| (s, t))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
+    // The rooms are made ready on a thread of their own while the pictures are made.
+    let (textures, rooms) = std::thread::scope(|scope| {
+        let rooms = scope.spawn(|| {
+            crate::workers::lower_this_background_thread();
+            ReadyRooms::of(
+                &cells,
+                from.room_light.clone(),
+                Some((&from.store, &mut *cache, from.knobs)),
+            )
+        });
+        let textures: Vec<_> = in_parallel(&wanted, picture_threads, |&s| {
+            pictures
+                .picture(&job.from, s, || prefetch(from, s))
+                .map(|t| (s, t))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        let rooms = rooms
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (textures, rooms)
+    });
     Some(BakeDone {
         key: job.key,
         lb,

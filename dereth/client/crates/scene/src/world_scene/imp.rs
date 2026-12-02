@@ -3070,6 +3070,12 @@ pub(crate) struct BakeCache {
     /// texture once per landblock instead of once per session is what this stops.
     // ORDER-OK: as above.
     surfaces: HashMap<GroupKey, ResolvedSurface>,
+    /// What each group drawn by its provisional texture resolved to, for the rest of the bake
+    /// under way: its other groups take it again rather than decoding and uploading the picture
+    /// once more. Forgotten as each bake starts and ends ([`Self::forget_provisional`]), so the
+    /// next bake of the block, once the chains are done, resolves them anew.
+    // ORDER-OK: as above.
+    provisional: HashMap<GroupKey, ResolvedSurface>,
     /// **For the textures this memo owns:** how many live consumers hold
     /// each descriptor slot.
     ///
@@ -3155,6 +3161,9 @@ pub(crate) struct BakeCache {
     /// ever. A bake compares it before and after to learn whether it is to be taken again once
     /// the chains are done.
     pub(crate) provisional_surfaces: u64,
+    /// Of those, how many had their picture read and handed to the device, ever; the rest took
+    /// what their bake had resolved them to already ([`Self::provisional`]).
+    pub(crate) provisional_pictures: u64,
     /// `Render.EnvironmentTextureDetail` itself, for texture resolution's
     /// choice between a two-level `SurfaceTexture`'s high-res and original art through
     /// [`TextureStore::with_environment_texture_detail`].
@@ -4041,6 +4050,7 @@ impl<'a> ObjectBaker<'a> {
             placements: self.placements,
             instances: self.instances,
             spheres: self.spheres,
+            parts: self.parts,
             #[cfg(feature = "remaster")]
             placed: self.placed,
         }
@@ -4062,6 +4072,7 @@ impl<'a> ObjectBaker<'a> {
             placements,
             instances,
             spheres,
+            parts,
             #[cfg(feature = "remaster")]
             placed,
         } = assembly;
@@ -4071,6 +4082,7 @@ impl<'a> ObjectBaker<'a> {
             placements,
             instances,
             spheres,
+            parts,
             #[cfg(feature = "remaster")]
             placed,
             ..Self::new(store, cache, part_degrades, degrade_levels, billboards)
@@ -4090,6 +4102,8 @@ pub(super) struct BakerAssembly {
     /// [`ObjectBaker::finish`].
     // ORDER-OK: looked up by key only.
     spheres: HashMap<BatchKey, (Vec3, f32)>,
+    /// A cell's parts one by one, where the baker placed a cell's statics.
+    parts: Option<Vec<CellStaticPart>>,
     /// The objects placed, as they were placed, for the remaster.
     #[cfg(feature = "remaster")]
     placed: Vec<remaster_bridge::BakedPlacement>,

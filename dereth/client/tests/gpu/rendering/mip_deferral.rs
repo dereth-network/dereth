@@ -132,6 +132,14 @@ fn a_block_whose_chains_are_still_built_is_drawn_at_once_and_takes_them_when_don
         streamed.draw.provisional_surfaces() > 0 && holds_provisional(&gpu),
         "no picture waited on its chain, so this proves nothing"
     );
+    // A bake reads and hands over each provisional picture once, however many of its surfaces
+    // draw by it.
+    assert!(
+        streamed.draw.provisional_pictures() < streamed.draw.provisional_surfaces(),
+        "provisional pictures read {} times for {} surfaces",
+        streamed.draw.provisional_pictures(),
+        streamed.draw.provisional_surfaces()
+    );
     let first = streamed.census();
     assert!(
         first.scenery_objects + first.buildings + first.static_objects > 0,
@@ -154,6 +162,10 @@ fn a_block_whose_chains_are_still_built_is_drawn_at_once_and_takes_them_when_don
     assert!(
         !holds_provisional(&gpu),
         "a provisional texture outlived its chain"
+    );
+    assert_eq!(
+        streamed.draw.stats.bake_unowned_releases, 0,
+        "each provisional texture given back as often as it was taken"
     );
     let (s, digest) = (streamed.census(), streamed.draw.baked_objects_digest());
     streamed.release_textures(&mut gpu);

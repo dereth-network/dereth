@@ -27,6 +27,9 @@ pub(crate) fn own_falloff(l: &RenderLight) -> Option<OwnFalloff> {
     })
 }
 
+/// A room's own light as the remaster takes it ([`room_own_light`]).
+pub(crate) type RoomOwnLight = Option<Arc<OwnRoomLight>>;
+
 /// Room `cell`'s own light, where `record` names it: each of its own vertices (`vertices`, in the
 /// room's piece's own space) with the color the record gives it, black where it gives none.
 /// `None` for a room the record does not name, and in a world without it.
@@ -34,7 +37,7 @@ pub(crate) fn room_own_light(
     record: Option<&RoomLight>,
     cell: u32,
     vertices: &[dereth_assets::SwVertex],
-) -> Option<Arc<OwnRoomLight>> {
+) -> RoomOwnLight {
     let colors = record?.of(cell)?;
     Some(Arc::new(OwnRoomLight::new(
         vertices.iter().enumerate().map(|(i, v)| {

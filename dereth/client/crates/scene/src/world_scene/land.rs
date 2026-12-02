@@ -396,6 +396,10 @@ impl LandContext {
             cells,
             rooms,
         } = prepared;
+        self.bake.forget_provisional();
+        if let Some(look) = self.objects.as_mut() {
+            look.cache.forget_provisional();
+        }
         // The pictures decoded off the frame, for the surfaces resolved below, and their mip
         // chains for the mip worker.
         self.bake.prefetched.clear();
@@ -538,6 +542,10 @@ impl LandContext {
                 )
             });
         self.bake.prefetched.clear();
+        self.bake.forget_provisional();
+        if let Some(look) = self.objects.as_mut() {
+            look.cache.forget_provisional();
+        }
         let look_pending = self
             .objects
             .as_ref()
@@ -633,8 +641,14 @@ impl LandContext {
         }
         // Each cell's mesh made ready off the frame, where it was made for these cells in the
         // light the rooms are lit by now.
+        let knobs = ObjectKnobs {
+            part_degrades,
+            degrade_levels,
+            static_billboards,
+            lod_object_guard: false,
+        };
         let mut ready = rooms
-            .map(|r| r.for_cells(decoded.len(), self.bake.room_light.as_ref()))
+            .map(|r| r.for_cells(decoded.len(), self.bake.room_light.as_ref(), knobs))
             .unwrap_or_default();
         // The interior half of the house barrier and every cell's statics are the world
         // builder's (`interior_content`); this bake draws the cells and the statics.
@@ -708,8 +722,15 @@ impl LandContext {
             } else {
                 None
             };
-            let ready_room = ready.get_mut(i).and_then(Option::take);
+            let mut ready_room = ready.get_mut(i).and_then(Option::take);
             let lit = ready_room.as_ref().map(|r| r.lit);
+            // The room's own light and its statics, where they were made ready with its mesh.
+            #[cfg(feature = "remaster")]
+            let ready_own = ready_room.as_mut().map(|r| r.own.take());
+            let mut ready_statics = ready_room
+                .as_mut()
+                .and_then(|r| r.statics.take())
+                .filter(|r| r.defaults.len() == statics.len());
             let mut meshes = match (
                 &room,
                 self.objects.as_mut(),
@@ -837,18 +858,28 @@ impl LandContext {
                 .collect();
             // What setup creation starts on each piece: a piece whose setup names a default
             // animation is a live object drawn posed every frame, so it is not baked.
-            let defaults: Vec<crate::particles::StaticDefaults> = statics
-                .iter()
-                .map(|s| {
-                    *setup_defaults
-                        .entry(s.id)
-                        .or_insert_with(|| crate::particles::static_defaults(store, s.id))
-                })
-                .collect();
+            let defaults: Vec<crate::particles::StaticDefaults> = match ready_statics
+                .as_mut()
+                .map(|r| std::mem::take(&mut r.defaults))
+            {
+                Some(defaults) => defaults,
+                None => statics
+                    .iter()
+                    .map(|s| {
+                        *setup_defaults
+                            .entry(s.id)
+                            .or_insert_with(|| crate::particles::static_defaults(store, s.id))
+                    })
+                    .collect(),
+            };
             let piece_from_look = |s: &dereth_world_data::env_cells::CellStatic| {
                 from_look && self.objects.as_ref().is_some_and(|l| l.takes(s.id, false))
             };
             let looks: Vec<bool> = statics.iter().map(piece_from_look).collect();
+            // The world's pieces placed off the frame, where none is the look's.
+            let mut placed_ahead = ready_statics
+                .and_then(|r| r.assembly)
+                .filter(|_| looks.iter().all(|l| !l));
             for side_look in [false, true] {
                 let mine: Vec<(usize, &dereth_world_data::env_cells::CellStatic)> = statics
                     .iter()
@@ -866,20 +897,32 @@ impl LandContext {
                         (true, Some(look), Some(files)) => (files, &mut look.cache),
                         _ => (store, &mut self.bake),
                     };
-                let mut baker = ObjectBaker::new(
-                    draw_store,
-                    draw_cache,
-                    part_degrades,
-                    degrade_levels,
-                    static_billboards,
-                );
+                let ahead = placed_ahead.take().filter(|_| !side_look);
+                let placed = ahead.is_some();
+                let mut baker = match ahead {
+                    Some(assembly) => ObjectBaker::resume(
+                        draw_store,
+                        draw_cache,
+                        part_degrades,
+                        degrade_levels,
+                        static_billboards,
+                        assembly,
+                    ),
+                    None => ObjectBaker::new(
+                        draw_store,
+                        draw_cache,
+                        part_degrades,
+                        degrade_levels,
+                        static_billboards,
+                    ),
+                };
                 baker.from_look = side_look;
                 baker.defer = if self.defer_mips {
                     Some(&mut self.mip_worker)
                 } else {
                     None
                 };
-                for (i, s) in mine {
+                for (i, s) in mine.into_iter().filter(|_| !placed) {
                     // LINT-OK: an index into one cell's statics. Not a float.
                     #[allow(clippy::cast_possible_truncation)]
                     baker.add_cell_static(s.id, &s.frame, i as u32);
@@ -998,11 +1041,13 @@ impl LandContext {
                 remaster: super::remaster_bridge::RoomRecord::new(
                     &d.cell,
                     cell_placed,
-                    super::remaster_ac2_content::room_own_light(
-                        self.bake.room_light.as_deref(),
-                        d.id.0,
-                        &d.structure.vertex_array.vertices,
-                    ),
+                    ready_own.unwrap_or_else(|| {
+                        super::remaster_ac2_content::room_own_light(
+                            self.bake.room_light.as_deref(),
+                            d.id.0,
+                            &d.structure.vertex_array.vertices,
+                        )
+                    }),
                 ),
             });
             registered.push(elsewhere);
@@ -1079,32 +1124,62 @@ impl LandContext {
 /// A block's interior cells' meshes made ready off the frame ([`Self::of`]), as far as they are
 /// without the device: each cell's polygons triangulated against its own surface list, the
 /// vertices placed by its frame and written, and lit by the world's room light where it names the
-/// room. The frame finishes them ([`LandContext::bake_env_cells`]) into the meshes it would have
+/// room; and, where asked, the statics each cell bakes in placed and gathered by surface. The
+/// frame finishes them ([`LandContext::bake_env_cells`]) into the meshes and batches it would have
 /// made from the cells itself.
 #[derive(Debug)]
 pub(super) struct ReadyRooms {
     /// The room light they were lit by.
     light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    /// The switches the statics were placed with; `None` where they were not placed.
+    knobs: Option<ObjectKnobs>,
     /// Each cell's, in the order of the cells they were made from.
     rooms: Vec<ReadyRoom>,
 }
 
-/// One cell's mesh made ready: its groups, and whether the room light lit them.
+/// One cell's mesh made ready: its groups, and whether the room light lit them; the room's own
+/// light as the remaster takes it; and its statics placed.
 #[derive(Debug)]
 struct ReadyRoom {
     groups: Vec<ReadyGroup>,
     lit: bool,
+    #[cfg(feature = "remaster")]
+    own: super::remaster_ac2_content::RoomOwnLight,
+    statics: Option<ReadyStatics>,
+}
+
+/// A cell's statics placed off the frame: what setup creation starts on each, and the pieces
+/// that are baked in placed and gathered by surface, where there are any.
+struct ReadyStatics {
+    defaults: Vec<crate::particles::StaticDefaults>,
+    assembly: Option<BakerAssembly>,
+}
+
+impl std::fmt::Debug for ReadyStatics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadyStatics")
+            .field("defaults", &self.defaults.len())
+            .field("placed", &self.assembly.is_some())
+            .finish()
+    }
 }
 
 impl ReadyRooms {
-    /// `cells`' meshes made ready, lit by `light`.
+    /// `cells`' meshes made ready, lit by `light`; and, with `statics`, their statics placed
+    /// from those files through that cache with those switches, as the frame places them.
     pub(super) fn of(
         cells: &[dereth_world_data::env_cells::DecodedCell],
         light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+        mut statics: Option<(&RetailDatStore, &mut BakeCache, ObjectKnobs)>,
     ) -> Self {
+        let knobs = statics.as_ref().map(|(_, _, k)| *k);
+        let per_cell = statics.as_ref().map(|_| interior_content(cells, true).1);
+        // Per static id, read once per block, as the frame reads them.
+        let mut setup_defaults: HashMap<DataId, crate::particles::StaticDefaults> = HashMap::new();
         let rooms = cells
             .iter()
-            .map(|d| {
+            .enumerate()
+            .map(|(k, d)| {
                 let groups =
                     dereth_client_runtime::models::triangulate_cell(&d.structure, &d.cell.surfaces);
                 let mut groups: Vec<ReadyGroup> = groups
@@ -1118,18 +1193,45 @@ impl ReadyRooms {
                     &d.structure.vertex_array.vertices,
                     &d.cell.frame,
                 );
-                ReadyRoom { groups, lit }
+                let placed = match (statics.as_mut(), per_cell.as_ref()) {
+                    (Some((store, cache, knobs)), Some(per_cell)) => Some(ReadyStatics::of(
+                        store,
+                        cache,
+                        *knobs,
+                        &per_cell[k],
+                        &mut setup_defaults,
+                    )),
+                    _ => None,
+                };
+                ReadyRoom {
+                    groups,
+                    lit,
+                    #[cfg(feature = "remaster")]
+                    own: super::remaster_ac2_content::room_own_light(
+                        light.as_deref(),
+                        d.id.0,
+                        &d.structure.vertex_array.vertices,
+                    ),
+                    statics: placed,
+                }
             })
             .collect();
-        Self { light, rooms }
+        Self {
+            light,
+            knobs,
+            rooms,
+        }
     }
 
     /// Each of `cells` cells' mesh, where these were made for that many cells in `light`, the
     /// room light the rooms are lit by now; none, and every mesh made on the frame, otherwise.
+    /// Their statics only where they were placed with `knobs`, the switches the frame places
+    /// them with now.
     fn for_cells(
         self,
         cells: usize,
         light: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+        knobs: ObjectKnobs,
     ) -> Vec<Option<ReadyRoom>> {
         let same_light = match (self.light.as_ref(), light) {
             (None, None) => true,
@@ -1139,7 +1241,70 @@ impl ReadyRooms {
         if !same_light || self.rooms.len() != cells {
             return Vec::new();
         }
-        self.rooms.into_iter().map(Some).collect()
+        let same_knobs = self.knobs.is_some_and(|k| {
+            (k.part_degrades, k.degrade_levels, k.static_billboards)
+                == (
+                    knobs.part_degrades,
+                    knobs.degrade_levels,
+                    knobs.static_billboards,
+                )
+        });
+        self.rooms
+            .into_iter()
+            .map(|mut r| {
+                if !same_knobs {
+                    r.statics = None;
+                }
+                Some(r)
+            })
+            .collect()
+    }
+}
+
+impl ReadyStatics {
+    /// A cell's `statics` placed as [`LandContext::bake_env_cells`] places them, from `store`
+    /// through `cache` with `knobs`: what setup creation starts on each (read through
+    /// `setup_defaults`), and every piece not drawn posed every frame placed and gathered.
+    fn of(
+        store: &RetailDatStore,
+        cache: &mut BakeCache,
+        knobs: ObjectKnobs,
+        statics: &[dereth_world_data::env_cells::CellStatic],
+        setup_defaults: &mut HashMap<DataId, crate::particles::StaticDefaults>,
+    ) -> Self {
+        let defaults: Vec<crate::particles::StaticDefaults> = statics
+            .iter()
+            .map(|s| {
+                *setup_defaults
+                    .entry(s.id)
+                    .or_insert_with(|| crate::particles::static_defaults(store, s.id))
+            })
+            .collect();
+        let mine: Vec<(usize, &dereth_world_data::env_cells::CellStatic)> = statics
+            .iter()
+            .enumerate()
+            .zip(&defaults)
+            .filter(|(_, d)| !d.animation)
+            .map(|(s, _)| s)
+            .collect();
+        let assembly = (!mine.is_empty()).then(|| {
+            let mut baker = ObjectBaker::new(
+                store,
+                cache,
+                knobs.part_degrades,
+                knobs.degrade_levels,
+                knobs.static_billboards,
+            );
+            for (i, s) in mine {
+                // LINT-OK: an index into one cell's statics. Not a float.
+                #[allow(clippy::cast_possible_truncation)]
+                baker.add_cell_static(s.id, &s.frame, i as u32);
+            }
+            let mut assembly = baker.into_assembly();
+            assembly.work_out_spheres();
+            assembly
+        });
+        Self { defaults, assembly }
     }
 }
 
@@ -2143,13 +2308,28 @@ mod ready_rooms_tests {
     use super::*;
     use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
 
+    /// The switches statics are placed with here.
+    const KNOBS: ObjectKnobs = ObjectKnobs {
+        part_degrades: true,
+        degrade_levels: true,
+        static_billboards: false,
+        lod_object_guard: false,
+    };
+
     fn rooms(light: Option<&Arc<RoomLight>>, cells: usize) -> ReadyRooms {
         ReadyRooms {
             light: light.cloned(),
+            knobs: Some(KNOBS),
             rooms: (0..cells)
                 .map(|_| ReadyRoom {
                     groups: Vec::new(),
                     lit: true,
+                    #[cfg(feature = "remaster")]
+                    own: None,
+                    statics: Some(ReadyStatics {
+                        defaults: Vec::new(),
+                        assembly: None,
+                    }),
                 })
                 .collect(),
         }
@@ -2157,7 +2337,9 @@ mod ready_rooms_tests {
 
     /// Cell meshes made ready off the frame are taken for the cells they were made for, in the
     /// room light they were lit by; made in another room light, or none where there is one now,
-    /// or for another count of cells, none is taken and the frame makes every mesh itself.
+    /// or for another count of cells, none is taken and the frame makes every mesh itself. Their
+    /// statics are taken with them only where they were placed with the switches the frame places
+    /// them with now.
     #[test]
     fn ready_rooms_are_taken_only_for_their_own_cells_in_their_own_light() {
         let record = || {
@@ -2170,7 +2352,7 @@ mod ready_rooms_tests {
             )
         };
         let (light, other) = (record(), record());
-        let taken = |r: ReadyRooms, cells, now| r.for_cells(cells, now).len();
+        let taken = |r: ReadyRooms, cells, now| r.for_cells(cells, now, KNOBS).len();
         assert_eq!(taken(rooms(Some(&light), 3), 3, Some(&light)), 3);
         assert_eq!(taken(rooms(None, 3), 3, None), 3);
         assert_eq!(
@@ -2185,7 +2367,20 @@ mod ready_rooms_tests {
             0,
             "other cells"
         );
-        let all = rooms(Some(&light), 2).for_cells(2, Some(&light));
-        assert!(all.iter().all(|r| r.as_ref().is_some_and(|r| r.lit)));
+        let all = rooms(Some(&light), 2).for_cells(2, Some(&light), KNOBS);
+        assert!(all
+            .iter()
+            .all(|r| r.as_ref().is_some_and(|r| r.lit && r.statics.is_some())));
+        let other_knobs = ObjectKnobs {
+            static_billboards: true,
+            ..KNOBS
+        };
+        let rooms_only = rooms(Some(&light), 2).for_cells(2, Some(&light), other_knobs);
+        assert!(
+            rooms_only
+                .iter()
+                .all(|r| r.as_ref().is_some_and(|r| r.lit && r.statics.is_none())),
+            "placed with other switches, the statics are placed again"
+        );
     }
 }
