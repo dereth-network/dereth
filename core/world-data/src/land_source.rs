@@ -95,6 +95,9 @@ pub enum LandSourceError {
     BadHeightTable,
 }
 
+/// What a land source hands what it is done with to ([`DatLandSource::let_go_with`]).
+pub type LetGo = Box<dyn Fn(Box<dyn Send>) + Send + Sync>;
+
 /// The resident landblock set, read from `client_cell_1.dat` on demand.
 pub struct DatLandSource {
     store: Arc<RetailDatStore>,
@@ -148,6 +151,9 @@ pub struct DatLandSource {
     resupplied: std::sync::atomic::AtomicU64,
     /// How many blocks' cells were taken in made ready ([`Self::take_block_cells`]).
     taken: std::sync::atomic::AtomicU64,
+    /// Where the cells this source is done with go ([`Self::let_go_with`]); dropped in place
+    /// until one is given.
+    let_go: std::sync::OnceLock<LetGo>,
     /// The world's converted Asheron's Call 2 dungeon blocks, read from its dungeon light record
     /// when first asked; none in a world without the record, as every retail world is. A patch
     /// has them read again.
@@ -221,6 +227,7 @@ impl DatLandSource {
             missing: Mutex::new(std::collections::BTreeSet::new()),
             resupplied: std::sync::atomic::AtomicU64::new(0),
             taken: std::sync::atomic::AtomicU64::new(0),
+            let_go: std::sync::OnceLock::new(),
             patched: Mutex::new(None),
             converted: Mutex::new(None),
         })
@@ -382,12 +389,42 @@ impl DatLandSource {
                 return;
             }
         }
-        let decoded = match self.loader.lock() {
-            Ok(mut l) => l.load_block(&self.store(), block.0),
-            Err(_) => return,
+        // Decoded with the loader taken out of its lock, so that another thread taking cells in or
+        // loading a block meanwhile never waits on this decode: it finds a loader of its own there,
+        // and the two are put back together after.
+        let Ok(mut loader) = self.loader.lock().map(|mut l| std::mem::take(&mut *l)) else {
+            return;
         };
+        let decoded = loader.load_block(&self.store(), block.0);
+        if let Ok(mut l) = self.loader.lock() {
+            let meanwhile = std::mem::replace(&mut *l, loader);
+            l.absorb(meanwhile);
+        }
         // Counted by this source's own loader as it decoded.
         self.insert_cells(self.prepare_decoded_cells(block, &decoded, CellLoadStats::default()));
+        self.let_go(Box::new(decoded));
+    }
+
+    /// From here on, hand what this source is done with (the cells it decoded to load a block,
+    /// and cells made ready that it did not need) to `let_go`, rather than letting go of them in
+    /// place: a dungeon block's cells are many small pieces, and the caller may free them where it
+    /// likes. The first one given stands.
+    pub fn let_go_with(&self, let_go: LetGo) {
+        let _ = self.let_go.set(let_go);
+    }
+
+    /// Whether [`Self::let_go_with`] has been given somewhere to hand them.
+    #[must_use]
+    pub fn lets_go_elsewhere(&self) -> bool {
+        self.let_go.get().is_some()
+    }
+
+    /// Let go of `what`, through [`Self::let_go_with`]'s hook where one was given.
+    fn let_go(&self, what: Box<dyn Send>) {
+        match self.let_go.get() {
+            Some(f) => f(what),
+            None => drop(what),
+        }
     }
 
     /// [`Self::load_block_cells`]'s work on `block`'s cells short of taking them in: decoded from
@@ -479,15 +516,19 @@ impl DatLandSource {
     }
 
     /// Take in cells made ready ([`PreparedCells`]), as [`Self::load_block_cells`] would have
-    /// loaded them: nothing where the block's cells are in already. `false`, and nothing taken,
+    /// loaded them: nothing where the block's cells are in already, and the cells are let go of
+    /// ([`Self::let_go_with`]). `false`, and nothing taken,
     /// where they were prepared from files this source has since been given new ones for
     /// ([`Self::resupply`]); [`Self::load_block_cells`] then loads them from the new ones.
     pub fn take_block_cells(&self, prepared: PreparedCells) -> bool {
         if prepared.resupplied != self.resupplied.load(std::sync::atomic::Ordering::SeqCst) {
+            self.let_go(Box::new(prepared));
             return false;
         }
         if let Ok(mut done) = self.prefetched.lock() {
             if !done.insert(prepared.block.0) {
+                drop(done);
+                self.let_go(Box::new(prepared));
                 return true;
             }
         }

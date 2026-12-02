@@ -132,6 +132,18 @@ impl<J: ForBlock, R: Send + 'static> Pool<J, R> {
         state: impl Fn() -> S + Send + Clone + 'static,
         work: fn(J, &mut S) -> R,
     ) -> Option<Self> {
+        Self::start_at(name, threads, false, state, work)
+    }
+
+    /// [`Self::start`], the threads below the frame's priority when `background`
+    /// ([`crate::workers::lower_background_with`]).
+    fn start_at<S: 'static>(
+        name: &str,
+        threads: usize,
+        background: bool,
+        state: impl Fn() -> S + Send + Clone + 'static,
+        work: fn(J, &mut S) -> R,
+    ) -> Option<Self> {
         let shared = Arc::new((
             Mutex::new(Queue {
                 jobs: Vec::new(),
@@ -144,7 +156,13 @@ impl<J: ForBlock, R: Send + 'static> Pool<J, R> {
         let mut started = 0;
         for _ in 0..threads.max(1) {
             let (queue, send, state) = (Arc::clone(&shared), send.clone(), state.clone());
-            if crate::workers::spawn(name, move || run(&queue, &send, state, work)).is_err() {
+            let spawned = crate::workers::spawn(name, move || {
+                if background {
+                    crate::workers::lower_this_background_thread();
+                }
+                run(&queue, &send, state, work);
+            });
+            if spawned.is_err() {
                 break;
             }
             started += 1;
@@ -361,9 +379,10 @@ impl BakeWorker {
         let cores = cores();
         let bakes = threads.unwrap_or_else(|| pool_shape_for(cores).0);
         let picture_threads = picture_threads_for(cores, bakes);
-        Pool::start(
+        Pool::start_at(
             "landblock bakes",
             bakes,
+            true,
             move || (BakeCache::default(), Arc::clone(&pictures), picture_threads),
             |job: BakeJob, (cache, pictures, picture_threads)| {
                 (job.key.spec, bake(job, cache, pictures, *picture_threads))
@@ -441,6 +460,62 @@ impl CellWorker {
     }
 }
 
+/// A teleport's own block whose interior cells are read, and their meshes made ready, off the
+/// frame while the tunnel comes up ([`RoomsWorker`]).
+struct RoomsJob {
+    block: (i32, i32),
+    from: Arc<BakeFrom>,
+}
+
+impl ForBlock for RoomsJob {
+    fn block(&self) -> (i32, i32) {
+        self.block
+    }
+}
+
+/// A teleport's own block's interior cells read and their meshes made ready: the block, what they
+/// were made from, the cells and the meshes.
+pub(super) type RoomsMade = (
+    (i32, i32),
+    Arc<BakeFrom>,
+    Vec<dereth_world_data::env_cells::DecodedCell>,
+    ReadyRooms,
+);
+
+/// The thread that reads a teleport's own block's interior cells and makes their meshes ready
+/// ([`ReadyRooms`]) as the teleport lands, so that the block's bake on the frame, once the tunnel
+/// is up, takes them rather than making them itself: a dungeon's rooms are most of that bake. The
+/// same for the viewer's block baked again on the frame once the mip chains of the pictures it
+/// first drew provisionally are done.
+pub(super) struct RoomsWorker(Pool<RoomsJob, RoomsMade>);
+
+impl std::fmt::Debug for RoomsWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomsWorker").finish_non_exhaustive()
+    }
+}
+
+impl RoomsWorker {
+    /// Start the thread; `None` where it cannot be started, and the block makes its rooms itself.
+    pub(super) fn start() -> Option<Self> {
+        Pool::start(
+            "arrival rooms",
+            1,
+            || (),
+            |job: RoomsJob, ()| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                // LINT-OK: a block the window holds, both halves within 0..=0xFE. Not a float.
+                let block = ((job.block.0 as u16) << 8) | (job.block.1 as u16);
+                let cells = dereth_world_data::env_cells::EnvCellLoader::new()
+                    .load_block(&job.from.store, block);
+                let rooms = ReadyRooms::of(&cells, job.from.room_light.clone());
+                (job.block, job.from, cells, rooms)
+            },
+        )
+        .map(Self)
+    }
+}
+
 /// The thread that lets go of what the frame is done with, so that freeing it takes no share of
 /// the frame: a dungeon block's decoded cells are many small pieces, and freeing them on the frame
 /// takes tens of milliseconds. What it is given is dropped there as it comes, in order.
@@ -471,6 +546,16 @@ impl Discards {
         if let Err(mpsc::SendError(what)) = self.0.send(what) {
             drop(what);
         }
+    }
+
+    /// [`Self::discard`] for a land source to call ([`DatLandSource::let_go_with`]).
+    pub(super) fn hook(&self) -> dereth_world_data::land_source::LetGo {
+        let send = self.0.clone();
+        Box::new(move |what| {
+            if let Err(mpsc::SendError(what)) = send.send(what) {
+                drop(what);
+            }
+        })
     }
 }
 
@@ -517,10 +602,14 @@ fn bake(
     let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
     let cells = cell_loader.load_block(&from.store, block);
     let rooms = ReadyRooms::of(&cells, from.room_light.clone());
-    // The same cells for the body's physics, which the frame would otherwise decode again.
+    // The same cells for the body's physics, which the frame would otherwise decode again: none
+    // where the body's land holds them already.
     let physics_cells = job
         .land
         .as_ref()
+        .filter(|land| {
+            !dereth_physics::LandSource::landblock_resident(land.as_ref(), LandblockId(block))
+        })
         .map(|land| land.prepare_decoded_cells(LandblockId(block), &cells, cell_loader.stats));
     for d in &cells {
         surfaces.extend(d.cell.surfaces.iter().copied());
@@ -581,7 +670,7 @@ fn bake(
     })
 }
 
-/// `f` of each of `items`, in their order, made on up to `threads` threads at once, each taking
+/// `f` of each of `items`, in their order, made on up to `threads` background threads at once, each taking
 /// every `threads`-th item.
 fn in_parallel<T: Sync, R: Send>(
     items: &[T],
@@ -598,6 +687,7 @@ fn in_parallel<T: Sync, R: Send>(
         let runs: Vec<_> = (0..threads)
             .map(|t| {
                 scope.spawn(move || {
+                    crate::workers::lower_this_background_thread();
                     items
                         .iter()
                         .enumerate()
@@ -651,6 +741,18 @@ fn prefetch(from: &BakeFrom, surface: DataId) -> Option<PrefetchedTexture> {
     })
 }
 
+/// Whether `a` and `b` are the same room light, or both none.
+fn same_room_light(
+    a: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    b: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
 /// What a block's build does with its objects.
 pub(super) enum OffFrame {
     /// Baked off the frame: the build finishes them.
@@ -702,6 +804,90 @@ impl SceneDraw {
         worker.keep(viewer, |b| pending.contains_key(&b));
     }
 
+    /// Take what the rooms thread has made for the teleport's own block, `block`: `Some(true)`
+    /// when it is there for the bake to take, made from what the block would be baked from now
+    /// (`from`); `Some(false)` while it is being made; `None` when it was not asked for, or was
+    /// made from anything else, and the bake makes the rooms itself.
+    fn arrival_rooms(&mut self, block: (i32, i32), from: &Arc<BakeFrom>) -> Option<bool> {
+        if self.land.rooms_asked != Some(block) {
+            return None;
+        }
+        if let Some(worker) = self.land.rooms.as_ref() {
+            while let Ok(made) = worker.0.done.try_recv() {
+                if made.0 == block {
+                    self.land.rooms_made = Some(made);
+                }
+            }
+        }
+        let Some(made) = self.land.rooms_made.take() else {
+            return self.land.rooms.as_ref().map(|_| false);
+        };
+        self.land.rooms_asked = None;
+        if !Arc::ptr_eq(&made.1, from) {
+            return None;
+        }
+        self.land.arrival_rooms = Some(made);
+        self.land.rooms_taken += 1;
+        Some(true)
+    }
+
+    /// Ask the rooms thread to read a teleport's own block `block`'s cells and make their meshes
+    /// ready, from `from`, unless it has been asked already. Only while the landscape streams,
+    /// with no other era's look (which bakes the block on the frame from its own files).
+    pub(super) fn ask_arrival_rooms(&mut self, block: (i32, i32), from: Arc<BakeFrom>) {
+        if self.land.rooms_asked == Some(block)
+            || self.land.rooms_failed
+            || !self.land.rooms_wanted
+            || self.cfg.stream_budget.is_none()
+            || self.land.objects.is_some()
+        {
+            return;
+        }
+        if self.land.rooms.is_none() {
+            self.land.rooms = RoomsWorker::start();
+            self.land.rooms_failed = self.land.rooms.is_none();
+        }
+        if let Some(worker) = self.land.rooms.as_ref() {
+            worker.0.ask(RoomsJob { block, from }, block);
+            self.land.rooms_asked = Some(block);
+            self.land.rooms_made = None;
+        }
+    }
+
+    /// What bakes off the frame are made from now, where that is known without the files: the
+    /// last made, if nothing it was made for has changed since. `None` otherwise.
+    pub(super) fn current_bake_from(&self) -> Option<Arc<BakeFrom>> {
+        let land = &self.land;
+        let knobs = ObjectKnobs {
+            part_degrades: self.cfg.part_degrades,
+            degrade_levels: self.cfg.degrade_levels,
+            static_billboards: self.cfg.static_billboards,
+            lod_object_guard: self.cfg.lod_object_guard,
+        };
+        land.bake_from
+            .as_ref()
+            .filter(|f| {
+                f.epoch == land.bake_epoch
+                    && f.knobs == knobs
+                    && (f.pictures.0, f.pictures.1)
+                        == (land.bake.environment_texture_detail, land.bake.image_scale)
+                    && same_room_light(f.room_light.as_ref(), land.bake.room_light.as_ref())
+            })
+            .cloned()
+    }
+
+    /// Make a teleport's own block's rooms off the frame from here on, or not: on at first. Off,
+    /// the block makes them itself when it is baked.
+    pub fn make_arrival_rooms_off_frame(&mut self, on: bool) {
+        self.land.rooms_wanted = on;
+    }
+
+    /// How many teleports' own blocks took their rooms made off the frame.
+    #[must_use]
+    pub fn arrival_rooms_taken(&self) -> u64 {
+        self.land.rooms_taken
+    }
+
     /// What block `block`'s build, `work`, does with its objects. While the landscape streams
     /// over several frames, a build that bakes the block's objects with the world's own look
     /// takes them baked off the frame: ready when the threads have them for what the block would be
@@ -733,7 +919,21 @@ impl SceneDraw {
             && !self.tunnel_shown
             && self.cfg.stream_budget.is_some()
         {
+            // Its rooms are made meanwhile, off the frame, if they were not asked for as it landed.
+            if self.land.rooms_asked != Some(block) {
+                let from = self.bake_from(store, self.object_knobs(gpu));
+                self.ask_arrival_rooms(block, from);
+            }
             return OffFrame::Wait;
+        }
+        // Baked on the frame, it takes its rooms if they were made; behind the tunnel it waits
+        // for them while they are being made.
+        if viewers && (!self.world_hidden || self.tunnel_shown) && self.cfg.stream_budget.is_some()
+        {
+            let from = self.bake_from(store, self.object_knobs(gpu));
+            if self.arrival_rooms(block, &from) == Some(false) && self.world_hidden {
+                return OffFrame::Wait;
+            }
         }
         if self.cfg.stream_budget.is_none()
             || self.land.objects.is_some()
@@ -901,11 +1101,7 @@ impl SceneDraw {
             store.highres_granted(),
         );
         let room_light = land.bake.room_light.clone();
-        let same_light = |f: &BakeFrom| match (f.room_light.as_ref(), room_light.as_ref()) {
-            (None, None) => true,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        };
+        let same_light = |f: &BakeFrom| same_room_light(f.room_light.as_ref(), room_light.as_ref());
         if let Some(from) = land.bake_from.as_ref().filter(|f| {
             f.epoch == land.bake_epoch
                 && f.knobs == knobs
@@ -1066,6 +1262,64 @@ mod tests {
             decodes.load(Relaxed),
             3,
             "forgotten once no bake was under way"
+        );
+    }
+
+    /// The threads that lowered themselves through the host's call, in
+    /// [`background_threads_are_lowered_by_the_hosts_call`].
+    static LOWERED: Mutex<Vec<std::thread::ThreadId>> = Mutex::new(Vec::new());
+
+    fn lowered(id: std::thread::ThreadId) -> bool {
+        LOWERED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&id)
+    }
+
+    /// A job that says which thread made it.
+    struct Which((i32, i32));
+
+    impl ForBlock for Which {
+        fn block(&self) -> (i32, i32) {
+            self.0
+        }
+    }
+
+    /// The bake pool's threads, and the threads a bake makes its pictures on, lower themselves
+    /// through the host's call as they start; a pool that is not the background's does not, nor
+    /// does the thread that asks.
+    #[test]
+    fn background_threads_are_lowered_by_the_hosts_call() {
+        fn record() {
+            LOWERED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(std::thread::current().id());
+        }
+        crate::workers::lower_background_with(record);
+        let made_on = |background: bool| {
+            let pool = Pool::start_at(
+                "which",
+                1,
+                background,
+                || (),
+                |_: Which, ()| std::thread::current().id(),
+            )
+            .expect("the thread starts");
+            pool.ask(Which((0, 0)), (0, 0));
+            pool.done.recv().expect("the job is made")
+        };
+        assert!(lowered(made_on(true)), "a background pool's thread");
+        assert!(!lowered(made_on(false)), "another pool's thread");
+        let items: Vec<u32> = (0..8).collect();
+        let pictures = in_parallel(&items, 4, |_| std::thread::current().id());
+        assert!(
+            pictures.iter().all(|&id| lowered(id)),
+            "the picture threads"
+        );
+        assert!(
+            !lowered(std::thread::current().id()),
+            "the thread that asked"
         );
     }
 

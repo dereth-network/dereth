@@ -1,0 +1,21 @@
+[package]
+name = "dereth-priority"
+description = "Lowers the calling thread's scheduling priority, for the client's background work."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# NOT `[lints] workspace = true`, for the reason `dereth-clipboard`'s and `dereth-console`'s
+# manifests give: the workspace sets `unsafe_code = "forbid"`, which an inner `#[allow]` cannot
+# lift. `deny` here, with one `#[allow(unsafe_code)]` on each native module, is the narrowest scope
+# the language offers. Like `dereth-console`, this crate takes no dependencies: one or two
+# declarations of the system's own calls are all it needs.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+undocumented_unsafe_blocks = "warn"

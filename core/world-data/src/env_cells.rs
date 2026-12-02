@@ -111,6 +111,22 @@ impl EnvCellLoader {
         Self::default()
     }
 
+    /// Take in `other`'s counts and the environments it decoded, as if this loader had done its
+    /// work.
+    pub fn absorb(&mut self, other: Self) {
+        let (s, o) = (&mut self.stats, other.stats);
+        s.blocks += o.blocks;
+        s.loaded += o.loaded;
+        s.missing += o.missing;
+        s.undecodable += o.undecodable;
+        s.no_environment += o.no_environment;
+        s.released += o.released;
+        s.blocks_released += o.blocks_released;
+        for (id, environment) in other.environments {
+            self.environments.entry(id).or_insert(environment);
+        }
+    }
+
     /// pull the interior cells of one landblock.
     ///
     /// The ids are `blockId << 16 | (0x0100 + i)` for `i` in `0 .. num_cells` of the landblock info, which is the

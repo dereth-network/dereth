@@ -175,6 +175,81 @@ fn cells_made_ready_on_another_thread_are_the_cells_loaded_in_place() {
     );
 }
 
+/// Two loaders that each read some blocks, one taken into the other, hold what one loader that
+/// read them all holds: the same counts. Taken into it again, the environments it had are
+/// kept. Fixture: the training dungeon, Holtburg's buildings and two dungeons.
+///
+/// Behaviour: none (how the client counts its cell loads across threads, not a retail claim)
+#[test]
+fn loaders_put_together_count_what_one_loader_counts() {
+    let store = dereth_dat::testing::open_store().expect("the retail dats");
+    let (first, second) = ([0x8602_u16, 0xA9B4], [0x7F03_u16, 0x01D9]);
+    let mut one = EnvCellLoader::new();
+    let mut a = EnvCellLoader::new();
+    let mut b = EnvCellLoader::new();
+    let mut cells = (Vec::new(), Vec::new());
+    for &block in &first {
+        cells.0.extend(one.load_block(&store, block));
+        cells.1.extend(a.load_block(&store, block));
+    }
+    for &block in &second {
+        cells.0.extend(one.load_block(&store, block));
+        cells.1.extend(b.load_block(&store, block));
+    }
+    a.absorb(b);
+    assert!(one.stats.loaded > 0, "there are cells to count");
+    assert_eq!(a.stats, one.stats);
+    assert_eq!(cells.0.len(), cells.1.len());
+    // And what it decoded then is decoded as it was.
+    let again = a.load_block(&store, first[0]);
+    assert_eq!(
+        again.len(),
+        EnvCellLoader::new().load_block(&store, first[0]).len()
+    );
+}
+
+/// A land source told where to let go of what it is done with hands it there rather than letting
+/// go of it in place: the cells it decoded to load a block, and cells made ready for a block it
+/// held already. It holds what one that lets go in place holds. Fixture: the training dungeon and
+/// Holtburg's buildings.
+///
+/// Behaviour: none (where the client frees what it is done with, not a retail claim)
+#[test]
+fn a_land_source_lets_go_of_what_it_is_done_with_where_it_is_told() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let store = Arc::new(dereth_dat::testing::open_store().expect("the retail dats"));
+    let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+    let blocks = [0x8602_u16, 0xA9B4];
+    let in_place = DatLandSource::new(Arc::clone(&store), &region).expect("the land");
+    let told = DatLandSource::new(Arc::clone(&store), &region).expect("the land");
+    let handed = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&handed);
+    assert!(!told.lets_go_elsewhere());
+    told.let_go_with(Box::new(move |what| {
+        counted.fetch_add(1, SeqCst);
+        drop(what);
+    }));
+    assert!(told.lets_go_elsewhere());
+    for &block in &blocks {
+        in_place.load_block_cells(LandblockId(block));
+        told.load_block_cells(LandblockId(block));
+    }
+    assert_eq!(handed.load(SeqCst), 2, "each block's decoded cells, once");
+    told.load_block_cells(LandblockId(blocks[0]));
+    assert_eq!(
+        handed.load(SeqCst),
+        2,
+        "a block loaded already decodes nothing"
+    );
+    assert!(
+        told.take_block_cells(told.prepare_block_cells(LandblockId(blocks[0]))),
+        "cells of a block held already are taken as in"
+    );
+    assert_eq!(handed.load(SeqCst), 3, "and handed over");
+    assert!(in_place.resident_cells() > 0, "there are cells to compare");
+    assert_eq!(held(&told, &blocks), held(&in_place, &blocks));
+}
+
 /// An interior cell and its collision tree hold one list of the cell's polygons between them:
 /// every cell of the training dungeon and Holtburg that has a tree.
 ///

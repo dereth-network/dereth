@@ -129,6 +129,8 @@ members = [
     "dereth/client/crates/audio-out",
     "dereth/client/crates/clipboard",
     "dereth/client/crates/console",
+    # The client's background threads at a lower priority than the frame's.
+    "dereth/client/crates/priority",
     "dereth/client/crates/classic",
     "dereth/client/crates/classic-dat",
     "dereth/client/crates/classic-gdi",
@@ -283,6 +285,7 @@ dereth-audio-out = { path = "dereth/client/crates/audio-out" }
 dereth-canvas-gpu = { path = "dereth/client/crates/canvas-gpu" }
 dereth-clipboard = { path = "dereth/client/crates/clipboard" }
 dereth-console = { path = "dereth/client/crates/console" }
+dereth-priority = { path = "dereth/client/crates/priority" }
 dereth-corpus = { path = "tools/corpus" }
 dereth-dat = { path = "core/dat" }
 dereth-datfetch = { path = "core/datfetch" }

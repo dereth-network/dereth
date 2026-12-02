@@ -811,6 +811,10 @@ impl SceneDraw {
         let actions = ws.streamer.window.update_block(viewer);
         self.queue(ws, &actions);
         self.arriving = true;
+        // The destination's rooms are made off the frame from now, while the tunnel comes up.
+        if let Some(from) = self.current_bake_from() {
+            self.ask_arrival_rooms(viewer, from);
+        }
     }
 
     /// The frame's light pools and the env-cell burn-in. Both pools take only the light records

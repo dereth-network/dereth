@@ -838,6 +838,13 @@ impl SceneDraw {
                 self.awaiting.insert((bx, by), waiting);
                 self.pending.insert((bx, by), SlotWork::Full);
                 self.upgrading.insert((bx, by));
+                // The viewer's own block is baked again on the frame: its rooms are made off it
+                // meanwhile.
+                if ws.streamer.window.viewer_block() == Some((bx, by)) {
+                    if let Some(from) = self.current_bake_from() {
+                        self.ask_arrival_rooms((bx, by), from);
+                    }
+                }
             }
             (built, wants_objects)
         };

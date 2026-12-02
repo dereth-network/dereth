@@ -2904,6 +2904,19 @@ struct LandContext {
     /// `None` before it is first wanted, or where it could not be started.
     discards: Option<bake_worker::Discards>,
     discards_failed: bool,
+    /// The thread that makes a teleport's own block's rooms ready while the tunnel comes up;
+    /// `None` before it is first wanted, or where it could not be started.
+    rooms: Option<bake_worker::RoomsWorker>,
+    rooms_failed: bool,
+    /// The block it was asked for and has not handed over yet, and what it made for it.
+    rooms_asked: Option<(i32, i32)>,
+    rooms_made: Option<bake_worker::RoomsMade>,
+    /// What it made, for that block's bake on the frame to take ([`LandContext::bake`]).
+    arrival_rooms: Option<bake_worker::RoomsMade>,
+    /// Whether it is asked at all ([`SceneDraw::make_arrival_rooms_off_frame`]).
+    rooms_wanted: bool,
+    /// How many blocks took what it made.
+    rooms_taken: u64,
     /// The blocks asked of it and not yet taken.
     cells_asked: HashSet<(i32, i32)>,
     /// How many blocks' objects have been baked on the frame, and how many off it.

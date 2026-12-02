@@ -67,6 +67,8 @@ dereth-desktop.workspace = true
 dereth-scene.workspace = true
 dereth-ui.workspace = true
 dereth-console.workspace = true
+# The scene's background threads below the frame's priority: the host's own call.
+dereth-priority.workspace = true
 # The headless replay translates recorded host events and physical controls.
 dereth-input.workspace = true
 # Plugins: the host, the interface and the Luau engine (`src/plugins.rs`).

@@ -264,6 +264,7 @@ pub const HALVES_FORBIDDEN: &[&str] = &[
     "dereth-desktop",
     "dereth-clipboard",
     "dereth-console",
+    "dereth-priority",
 ];
 
 /// The crates whose paths the code of an application half must never name: `name::` anywhere, so

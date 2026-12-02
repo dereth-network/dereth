@@ -360,13 +360,18 @@ impl LandContext {
         let mut gathered = gather_objects(store, &mut self.bake, look, &placed, knobs);
         // Counted in this cache as they were gathered.
         gathered.parts_not_drawn = 0;
+        // A teleport's own block takes its cells and their meshes as the rooms thread made them.
+        let (cells, rooms) = match self.arrival_rooms.take() {
+            Some((block, _, cells, rooms)) if block == (bx, by) => (Some(cells), Some(rooms)),
+            _ => (None, None),
+        };
         let prepared = PreparedObjects {
             placed,
             gathered,
             objects_visual: self.objects.is_some(),
             textures: Vec::new(),
-            cells: None,
-            rooms: None,
+            cells,
+            rooms,
         };
         self.finish_objects(store, gpu, (lb, bx, by), prepared, cell_statics, knobs)
     }
@@ -1037,16 +1042,37 @@ impl LandContext {
     /// landscape streams, where freeing a dungeon's cells would otherwise take a share of the
     /// frame; here otherwise, or where that thread cannot be started.
     fn discard(&mut self, cells: Vec<dereth_world_data::env_cells::DecodedCell>) {
-        if !self.defer_mips || self.discards_failed {
+        if let Some(d) = self.discards() {
+            d.discard(Box::new(cells));
+        }
+    }
+
+    /// Have the body's land let go of what it is done with (the cells it decodes for a block, and
+    /// cells made ready that it already had) on the discards thread too, while the landscape
+    /// streams.
+    pub(super) fn land_lets_go_off_frame(
+        &mut self,
+        land: &dereth_world_data::land_source::DatLandSource,
+    ) {
+        if land.lets_go_elsewhere() {
             return;
+        }
+        if let Some(d) = self.discards() {
+            land.let_go_with(d.hook());
+        }
+    }
+
+    /// The discards thread while the landscape streams, started when first wanted; `None` when
+    /// it does not stream, or where the thread cannot be started.
+    fn discards(&mut self) -> Option<&bake_worker::Discards> {
+        if !self.defer_mips || self.discards_failed {
+            return None;
         }
         if self.discards.is_none() {
             self.discards = bake_worker::Discards::start();
             self.discards_failed = self.discards.is_none();
         }
-        if let Some(d) = self.discards.as_ref() {
-            d.discard(Box::new(cells));
-        }
+        self.discards.as_ref()
     }
 }
 

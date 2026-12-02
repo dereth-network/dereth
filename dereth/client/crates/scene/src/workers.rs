@@ -1,10 +1,32 @@
 //! The scene's worker threads, started through here so that a host can tell how many of them are
 //! running: the mip chains, the landblock bakes, the ground's pictures and vertices, and the far
 //! trees, of every scene in the process.
+//!
+//! The background ones among them (the landblock bakes and the threads they make pictures on) run
+//! below the frame's priority where the host says how ([`lower_background_with`]): the scene names
+//! no platform, and the host's own call does it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// The host's way of lowering the calling thread's priority, once it has given one.
+static LOWER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// From here on, call `lower` on each background worker as it starts, which lowers the calling
+/// thread's priority below the frame's. The first one given stands.
+pub fn lower_background_with(lower: fn()) {
+    let _ = LOWER.set(lower);
+}
+
+/// Lower the calling thread, a background worker's, as the host said to; nothing where it said
+/// nothing.
+#[cfg(gpu)]
+pub(crate) fn lower_this_background_thread() {
+    if let Some(lower) = LOWER.get() {
+        lower();
+    }
+}
 
 /// How many of the scenes' worker threads are running in this process: started, and not yet
 /// returned from their work.

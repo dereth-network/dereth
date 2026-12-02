@@ -432,18 +432,11 @@ fn teleport_coming() -> SessionEvent {
     }
 }
 
-/// Behaviour: none (when this client builds a teleport's own block, a scheduling choice inside
-/// the client, not a retail claim)
-///
-/// **A teleport's own block waits for the portal tunnel to be on the screen, and is then baked on
-/// the frame.** Holtburg streamed and settled, the server's `0xF751` and its teleport into Drudge
-/// Hideout arrive: the frame they land in starts the tunnel and bakes nothing on the frame, its
-/// own block among it, which holds the tunnel, and asks nothing of the threads; the next frame,
-/// the tunnel on the screen, bakes that block on the frame, and the tunnel is no longer held.
-#[test]
-fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
+/// Holtburg streamed until settled in an app of its own, the player standing in it: what a
+/// teleport into Drudge Hideout leaves from. Returns the app, how many blocks it baked on the
+/// frame, and how many of the viewer's blocks took rooms made off the frame.
+fn holtburg_streamed(rooms_off_frame: bool) -> (App, u64, u64) {
     let store = store();
-    let point = point_in(&store, DRUDGE_CELL).expect("the destination cell has a standable point");
     let mut app = app().expect("a headless app");
     app.probe_mut()
         .load_world(
@@ -454,6 +447,12 @@ fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
             },
         )
         .expect("the surface loads");
+    // Made off the frame unless told not to.
+    if !rooms_off_frame {
+        if let Some(world) = app.world_scene_mut() {
+            world.draw.make_arrival_rooms_off_frame(false);
+        }
+    }
     app.probe_mut()
         .objects_mut()
         .apply_event(&SessionEvent::PlayerCreated(PLAYER), LocalTime(0.0));
@@ -461,25 +460,38 @@ fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
         &create_player_at(SURFACE_CELL, Vec3::new(96.0, 96.0, 0.0)),
         LocalTime(0.0),
     );
+    settle_streaming(&mut app, "Holtburg");
+    let world = app.world_scene().expect("a world");
+    let (before, taken) = (
+        world.draw.objects_baked().0,
+        world.draw.arrival_rooms_taken(),
+    );
+    (app, before, taken)
+}
+
+/// Frames until nothing is left to build or take in.
+fn settle_streaming(app: &mut App, what: &str) {
     // A guard against a hang, not a measure: the threads finish in seconds.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
     let settled = |app: &App| {
         let world = app.world_scene().expect("a world");
         world.pending_slot_count() == 0 && world.draw.cells_waiting() == 0
     };
-    while !settled(&app) {
+    while !settled(app) {
         assert!(app.frame(), "the app's own frame loop ended early");
         assert!(
             std::time::Instant::now() < deadline,
-            "Holtburg never finished"
+            "{what} never finished"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let before = app.world_scene().expect("a world").draw.objects_baked().0;
+}
 
-    // The portal. The teleport state learns of the player only now, so that no login tunnel
-    // plays first; the `0xF751` then says a teleport is coming, and the move lands at the top of
-    // the next frame, before that frame's teleport animation starts the tunnel.
+/// The server's `0xF751` and its teleport into Drudge Hideout, landing at the top of the next
+/// frame. The teleport state learns of the player only now, so that no login tunnel plays first.
+fn portal_to_drudge_hideout(app: &mut App) {
+    let point =
+        point_in(&store(), DRUDGE_CELL).expect("the destination cell has a standable point");
     let teleport = server_teleport(DRUDGE_CELL, point, 1);
     app.probe_mut().teleport_mut().apply_events(&[
         SessionEvent::PlayerCreated(PLAYER),
@@ -489,6 +501,22 @@ fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
     app.probe_mut()
         .objects_mut()
         .apply_event(&teleport, LocalTime(1.0));
+}
+
+/// Behaviour: none (when this client builds a teleport's own block, a scheduling choice inside
+/// the client, not a retail claim)
+///
+/// **A teleport's own block waits for the portal tunnel to be on the screen and for its rooms,
+/// made off the frame as it lands, and is then baked on the frame.** Holtburg streamed and
+/// settled, the server's `0xF751` and its teleport into Drudge Hideout arrive: the frame they
+/// land in starts the tunnel and bakes nothing on the frame, its own block among it, which holds
+/// the tunnel, and asks nothing of the bake threads; once the tunnel is on the screen, that block
+/// waits, holding the tunnel, until its rooms are made, and is then baked on the frame with them,
+/// and the tunnel is no longer held.
+#[test]
+fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
+    let (mut app, before, taken) = holtburg_streamed(true);
+    portal_to_drudge_hideout(&mut app);
     assert!(app.frame());
     assert!(
         app.teleport().anim.state.is_tunnel(),
@@ -513,19 +541,72 @@ fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
     assert_eq!(
         world.draw.bakes_waiting(),
         0,
-        "nothing at the destination is asked of the threads before its own block is built"
+        "nothing at the destination is asked of the bake threads before its own block is built"
     );
 
-    // The next frame the tunnel has been on the screen.
-    assert!(app.frame());
+    // From the next frame the tunnel has been on the screen; the block waits for its rooms.
+    // A guard against a hang, not a measure: the rooms are made in well under a second.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        assert!(app.frame());
+        let world = app.world_scene().expect("a world");
+        if world.draw.objects_baked().0 > before {
+            break;
+        }
+        assert!(
+            world.loading_near_viewer(),
+            "while it waits for its rooms, the block holds the tunnel"
+        );
+        assert!(std::time::Instant::now() < deadline, "the rooms never came");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let world = app.world_scene().expect("a world");
     assert_eq!(
         world.draw.objects_baked().0,
         before + 1,
         "the teleport's own block is baked on the frame once the tunnel is on the screen"
     );
+    assert_eq!(
+        world.draw.arrival_rooms_taken(),
+        taken + 1,
+        "with the rooms made off the frame"
+    );
     assert!(
         !world.loading_near_viewer(),
         "in a dungeon, its own block built, nothing holds the tunnel"
+    );
+}
+
+/// Behaviour: none (an equivalence of two bake paths inside the client, not a retail claim)
+///
+/// **A teleport's own block baked with its rooms made off the frame is the block that makes them
+/// on it.** The same streamed teleport into Drudge Hideout twice, once with the rooms made off the
+/// frame as it lands and once without: settled, both windows hold the same baked objects and
+/// interior cells, byte for byte, and only the first took rooms made off the frame (once, or again
+/// where the block was baked again once its pictures' chains were done).
+#[test]
+fn a_teleports_own_block_baked_with_rooms_made_off_the_frame_is_the_block_that_makes_them() {
+    let mut digests = Vec::new();
+    for off_frame in [true, false] {
+        let (mut app, _, taken) = holtburg_streamed(off_frame);
+        portal_to_drudge_hideout(&mut app);
+        assert!(app.frame());
+        settle_streaming(&mut app, "Drudge Hideout");
+        let world = app.world_scene().expect("a world");
+        digests.push((
+            world.draw.arrival_rooms_taken() - taken,
+            world.draw.baked_objects_digest(),
+        ));
+    }
+    // Taken once, or twice where the block was baked again for its pictures' finished chains.
+    assert!(
+        digests[0].0 >= 1 && digests[1].0 == 0,
+        "rooms made off the frame were taken only where they were made: {} and {}",
+        digests[0].0,
+        digests[1].0
+    );
+    assert_eq!(
+        digests[0].1, digests[1].1,
+        "the windows' baked objects, byte for byte"
     );
 }

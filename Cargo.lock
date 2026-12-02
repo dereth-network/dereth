@@ -1735,6 +1735,7 @@ dependencies = [
  "dereth-plugin-lua",
  "dereth-plugin-wasm",
  "dereth-primitives",
+ "dereth-priority",
  "dereth-protocol",
  "dereth-render",
  "dereth-rules",
@@ -2340,6 +2341,10 @@ dependencies = [
  "pxfm",
  "thiserror 2.0.20",
 ]
+
+[[package]]
+name = "dereth-priority"
+version = "0.0.0"
 
 [[package]]
 name = "dereth-progression"

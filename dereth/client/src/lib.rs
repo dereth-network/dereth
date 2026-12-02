@@ -4,7 +4,8 @@
 //! **Depends on** the client shell (`dereth-client-shell`), scene (`dereth-scene`) and desktop
 //! host (`dereth-desktop`), with renderer backend selection (`dereth-render`), the UI
 //! (`dereth-ui`), host input replay (`dereth-input`), shared types (`dereth-primitives`) and
-//! console (`dereth-console`) and shared application state (`dereth-client-runtime`), and the plugin
+//! console (`dereth-console`) and shared application state (`dereth-client-runtime`), the
+//! background threads' priority (`dereth-priority`), and the plugin
 //! host and its engines (`dereth-plugin-api`, `dereth-plugin-host`, `dereth-plugin-lua`,
 //! `dereth-plugin-wasm`), the game data plugins read (`dereth-dat`) and the player's settings the
 //! plugin host follows (`dereth-client-contract`). On Linux, `dereth-launch` registers its desktop

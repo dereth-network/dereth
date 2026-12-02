@@ -192,6 +192,13 @@ impl SceneDraw {
             cell_worker_failed: false,
             discards: None,
             discards_failed: false,
+            rooms: None,
+            rooms_failed: false,
+            rooms_asked: None,
+            rooms_made: None,
+            arrival_rooms: None,
+            rooms_wanted: true,
+            rooms_taken: 0,
             cells_asked: HashSet::new(),
             objects_baked: (0, 0),
             pictures: None,
@@ -757,6 +764,9 @@ impl SceneDraw {
         // a scroll into blocks the dat does not carry), and gating the release on the arrival
         // queue would make the leak come back for exactly those frames.
         self.release_departed_blocks(gpu);
+        if let Some(c) = ws.character.as_ref() {
+            self.land.land_lets_go_off_frame(c.land());
+        }
         self.land.mip_worker.poll();
         self.convert_terrain(ws, store, gpu)?;
         self.take_bakes(ws);

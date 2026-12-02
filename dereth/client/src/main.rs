@@ -31,6 +31,11 @@ use dereth_desktop::crashlog;
 mod input_live;
 mod input_replay;
 
+/// Lower the calling thread, one of the scene's background workers, below the frame's priority.
+fn lower_background_thread() {
+    let _ = dereth_priority::lower_this_thread();
+}
+
 fn main() -> std::process::ExitCode {
     // Before *everything*, including the crash log's own `START` record and the stderr line below:
     // `std` resolves the standard handles when it writes, so the console has to exist by the first
@@ -51,6 +56,8 @@ fn main() -> std::process::ExitCode {
     }
     // Before anything else, so that a failure inside argument parsing is recorded too.
     crashlog::install::<Dereth>();
+    // The scene's background work (the landscape's bakes) runs below the frame's priority.
+    dereth_scene::workers::lower_background_with(lower_background_thread);
     match run() {
         Ok(()) => {
             crashlog::finished::<Dereth>(0, "ran to the end of main");
