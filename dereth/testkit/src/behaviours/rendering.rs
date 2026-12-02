@@ -263,6 +263,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.detail-textures.a-worlds-surface-detail-details-its-placed-objects",
+        says: "A placed object's surface a world's overlay gives its own detail is detailed by \
+               that picture at its own tiling, added to the surface before it is lit, while \
+               environment detail textures are on, though no object takes a class's detail; \
+               with them off it has no detail.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-surface-detail",
+        evidence: Evidence::Private("AC-EVID-AC2-SURFACE-DETAIL-OBJECTS"),
+        station: "dereth-client::gpu::rendering::converted_content::surface_detail::a_placed_objects_surface_the_world_details_takes_its_own_picture_only_with_the_option_on",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.detail-textures.the-preference-binds-a-second-stage-and-moves-pixels",
         says: "With building detail textures turned on, buildings are drawn with a second, \
                repeating detail texture layered over their own from the very next frame; turned \

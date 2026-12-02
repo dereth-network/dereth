@@ -159,7 +159,7 @@ pub fn dressed_surfaces(
 /// The detail of each surface cell mesh `mesh` draws with in `look` (its own look with `None`),
 /// `surfaces` being those surfaces in its materials' order: each surface whose material has a
 /// detail picture, with the picture list and its scale across and down
-/// ([`crate::surface::detail_stage`]).
+/// ([`crate::surface::detail_of`]).
 #[must_use]
 pub fn surface_details(
     wr: &WorldRecords,
@@ -176,8 +176,7 @@ pub fn surface_details(
         .iter()
         .zip(surfaces)
         .filter_map(|(mi, &surface)| {
-            let (template, modifiers) = crate::surface::made_ready(ac2, mi.0, cm.mesh.kind, look)?;
-            let (picture, scale) = crate::surface::detail_stage(&template, &modifiers)?;
+            let (picture, scale) = crate::surface::detail_of(ac2, mi.0, cm.mesh.kind, look)?;
             Some((surface, picture, scale))
         })
         .collect()

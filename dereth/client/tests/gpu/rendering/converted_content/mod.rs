@@ -46,7 +46,7 @@ pub(super) const ACADEMY: Place = Place::Dungeon(0x8602_01AD, None);
 /// Colier Mine's entrance room.
 pub(super) const MINE: Place = Place::Dungeon(0x01AE_032C, None);
 /// The Holtburg yard's landblock.
-const HOLTBURG: u16 = 0xA9B4;
+pub(super) const HOLTBURG: u16 = 0xA9B4;
 /// The world key the converted test worlds are written for.
 const CONVERTED_WORLD: &str = "a converted world";
 

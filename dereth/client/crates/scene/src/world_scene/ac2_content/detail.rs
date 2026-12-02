@@ -1,8 +1,10 @@
 //! A converted world's surfaces under their own detail pictures: a building's or a room's surface
 //! the world's surface detail names ([`dereth_assets::ac2_content::surface_detail`]) is detailed by
 //! its own picture at its own tiling, laid on by a signed add, in place of its class's picture
-//! multiplied over it. It follows Environment Detail Textures as the class's detail does: no
-//! detail of its own without the class's. Every other surface is detailed as the game details it.
+//! multiplied over it. A placed object's surface the world names is detailed by its own picture
+//! too, where the game details no object. It follows Environment Detail Textures as the class's
+//! detail does: no detail of its own without the building class's. Every other surface is detailed
+//! as the game details it.
 
 use super::super::*;
 use dereth_assets::ac2_content::surface_detail::SurfaceDetailEntry;
@@ -48,6 +50,32 @@ pub(crate) fn own_or_class_detail<'k>(
     match own.and_then(|(key, tiling)| Some((gpu.texture_slot_of(key)?, tiling))) {
         Some(own) => (Some(own), key_own),
         None => (Some(class), key_class),
+    }
+}
+
+/// The detail a baked static's subset is drawn with while `class` (the building class's detail
+/// picture and tiling) is installed: a building's shell's (`building`) as
+/// [`own_or_class_detail`] has it. The game details no other object, so another object's subset
+/// takes a detail only where the world names its surface: its own (`own`) with its signed-add
+/// state `key_own`, while its picture is resident and the building class's detail is on; else it
+/// is drawn without, by `key_class`'s plain draw.
+pub(crate) fn static_detail<'k>(
+    gpu: &Gpu,
+    building: bool,
+    class: Option<(TextureSlot, f32)>,
+    own: Option<(dereth_render::TextureKey, f32)>,
+    key_class: &'k PipelineKey,
+    key_own: &'k PipelineKey,
+) -> (Option<(TextureSlot, f32)>, &'k PipelineKey) {
+    if building {
+        return own_or_class_detail(gpu, class, own, key_class, key_own);
+    }
+    match (
+        class,
+        own.and_then(|(key, tiling)| Some((gpu.texture_slot_of(key)?, tiling))),
+    ) {
+        (Some(_), Some(own)) => (Some(own), key_own),
+        _ => (None, key_class),
     }
 }
 

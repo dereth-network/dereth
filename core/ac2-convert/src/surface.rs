@@ -119,15 +119,31 @@ pub const DETAIL_MAP: u32 = 3010;
 pub const DETAIL_SCALE: [u32; 2] = [1041, 1042];
 /// AC2's flat mid-gray detail picture, which changes nothing it is laid over.
 pub const NULL_DETAIL: u32 = 0x4000_0068;
+/// The field of a material parameter that writes a texture stage's picture: the parameter's
+/// fields are each its kind, its data type, the layer and the stage.
+pub const STAGE_TEXTURE_FIELD: u32 = 10;
 
 /// A material's detail as AC2 makes it ready: its picture list and its scale across and down over
 /// the diffuse picture, by the rule of [`diffuse_stage`] (the template's own parameters, then each
 /// modifier's, a modifier's taken only where the template has one of its name). `None` for a
-/// material with no detail picture, or only the flat one ([`NULL_DETAIL`]).
+/// material with no detail picture, or only the flat one ([`NULL_DETAIL`]), and for one whose
+/// template lays no detail picture into the layer AC2 draws ([`drawn_layer`]): AC2 draws such a
+/// material without its detail, whatever picture its instance names.
 pub fn detail_stage(
     template: &Material,
     modifiers: &[MaterialModifier],
 ) -> Option<(u32, [f32; 2])> {
+    let drawn = drawn_layer_index(template)?;
+    let laid = template.parameters.parameters.iter().any(|p| {
+        p.name == DETAIL_MAP
+            && p.fields.iter().any(|f| {
+                f.words[0] == STAGE_TEXTURE_FIELD
+                    && usize::try_from(f.words[2]).is_ok_and(|l| l == drawn)
+            })
+    });
+    if !laid {
+        return None;
+    }
     let named = |name: u32| {
         template
             .parameters
@@ -161,6 +177,20 @@ pub fn detail_stage(
         }
     }
     (picture != 0 && picture != NULL_DETAIL).then_some((picture, scale))
+}
+
+/// The detail material `mi` of a mesh of kind `mesh_kind` draws with as AC2 makes it ready with
+/// `look`'s changes ([`made_ready`], [`detail_stage`]): its picture list and its scale across and
+/// down. `None` where AC2 draws it without one, or the install lacks the instance or the template.
+#[must_use]
+pub fn detail_of(
+    ac2: &Ac2,
+    mi: u32,
+    mesh_kind: u32,
+    look: Option<&PartLook>,
+) -> Option<(u32, [f32; 2])> {
+    let (template, modifiers) = made_ready(ac2, mi, mesh_kind, look)?;
+    detail_stage(&template, &modifiers)
 }
 
 /// Material `mi` of a mesh of kind `mesh_kind` as AC2 makes it ready with `look`'s changes: its
@@ -282,12 +312,17 @@ pub const HIGH_DETAIL_DEVICE: u32 = 0x0020_0000 | 0x0004_0000 | 0x0008_0000;
 /// ([`HIGH_DETAIL_DEVICE`]): the first it keeps, else its first.
 #[must_use]
 pub fn drawn_layer(template: &Material) -> Option<&MaterialLayer> {
+    template.layers.get(drawn_layer_index(template)?)
+}
+
+/// The place of [`drawn_layer`] among the template's layers.
+fn drawn_layer_index(template: &Material) -> Option<usize> {
     let d = HIGH_DETAIL_DEVICE;
     template
         .layers
         .iter()
-        .find(|l| l.flags_set & d == l.flags_set && l.flags_clear & d == 0)
-        .or_else(|| template.layers.first())
+        .position(|l| l.flags_set & d == l.flags_set && l.flags_clear & d == 0)
+        .or_else(|| (!template.layers.is_empty()).then_some(0))
 }
 
 /// Whether a layer's pixel program text takes its alpha from a texture: an instruction writing
@@ -720,6 +755,57 @@ mod tests {
         bare.layers[0].stages[0].texture = auberean_primitives::DataId(0x4000_0111);
         let m = modifier(vec![picture(DIFFUSE_MAP, 0x4000_0222), color([0.0; 4])]);
         assert_eq!(shown_by(&bare, &[m]), Shown::Picture(0x4000_0111));
+    }
+
+    /// A waveform parameter `name` whose base is `base`.
+    fn wave(name: u32, base: f32) -> auberean_assets::material::MaterialParameter {
+        let mut data = vec![0u8; 44];
+        data[4..8].copy_from_slice(&base.to_le_bytes());
+        parameter(name, 1000, data)
+    }
+
+    /// A template as AC2's detailed walls' are: a simple layer, and the one drawn at high detail,
+    /// whose second stage the detail picture's parameter writes, at a scale of 10 across and down.
+    fn detailed() -> Material {
+        let mut t = template();
+        t.layers[0].flags_set = 0x0021_0000;
+        let mut high = t.layers[0].clone();
+        high.flags_set = 0x0024_0000;
+        t.layers.push(high);
+        let mut detail = picture(DETAIL_MAP, 0x4000_0094);
+        detail.fields = vec![auberean_assets::material::ParameterField {
+            words: [STAGE_TEXTURE_FIELD, 3000, 1, 1],
+        }];
+        t.parameters.parameters.push(detail);
+        t.parameters.parameters.push(wave(DETAIL_SCALE[0], 10.0));
+        t.parameters.parameters.push(wave(DETAIL_SCALE[1], 10.0));
+        t
+    }
+
+    #[test]
+    fn a_material_is_detailed_only_where_the_layer_ac2_draws_takes_its_detail_picture() {
+        let t = detailed();
+        assert_eq!(detail_stage(&t, &[]), Some((0x4000_0094, [10.0, 10.0])));
+        // An instance's modifier names another picture and scale; the flat picture details
+        // nothing.
+        let other = modifier(vec![
+            picture(DETAIL_MAP, 0x4000_0011),
+            wave(DETAIL_SCALE[0], 8.0),
+        ]);
+        assert_eq!(
+            detail_stage(&t, std::slice::from_ref(&other)),
+            Some((0x4000_0011, [8.0, 10.0]))
+        );
+        let flat = modifier(vec![picture(DETAIL_MAP, NULL_DETAIL)]);
+        assert_eq!(detail_stage(&t, &[flat]), None);
+        // A template whose detail parameter writes only a layer AC2 does not draw, or no stage at
+        // all, is drawn without a detail, whatever picture its instance names.
+        let mut low = detailed();
+        low.parameters.parameters[2].fields[0].words[2] = 0;
+        assert_eq!(detail_stage(&low, std::slice::from_ref(&other)), None);
+        let mut unwritten = detailed();
+        unwritten.parameters.parameters[2].fields.clear();
+        assert_eq!(detail_stage(&unwritten, &[other]), None);
     }
 
     #[test]

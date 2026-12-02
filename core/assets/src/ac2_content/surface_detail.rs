@@ -2,12 +2,13 @@
 //! carry beside the region (`docs/formats/15-region.md`, "A world's surface detail").
 //!
 //! The game details buildings and dungeons by class: one picture from the region for every
-//! building surface, one for every dungeon surface, multiplied over each at its tiling. A world
-//! whose surfaces were made with detail pictures of their own, such as those built from Asheron's
-//! Call 2, carries this record: for each such surface, its detail picture, the picture's tiling
-//! over the surface's own, and how it is blended. Where the record names a surface, that surface is
-//! detailed by its own picture in place of its class's, under the same option; a world without it,
-//! as every retail world is, details its surfaces as the game does.
+//! building surface, one for every dungeon surface, multiplied over each at its tiling, and no
+//! object at all. A world whose surfaces were made with detail pictures of their own, such as those
+//! built from Asheron's Call 2, carries this record: for each such surface, its detail picture, the
+//! picture's tiling over the surface's own, and how it is blended. Where the record names a
+//! surface, that surface is detailed by its own picture in place of its class's, or a placed
+//! object's where it had none, under the same option; a world without it, as every retail world
+//! is, details its surfaces as the game does.
 //!
 //! The record is not one of the game's: no retail file holds it. Its id ([`SURFACE_DETAIL`]) is in
 //! the regions' own range beside the sky tints and the dungeon light, so a world's overlay carries

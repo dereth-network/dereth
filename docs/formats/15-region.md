@@ -276,8 +276,8 @@ Then each dungeon, 44 bytes:
 No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
 details the surfaces it names by it; every other surface, and every surface of a world without it,
 is detailed as the game details it, and a client that does not read it keeps it unread. It gives a
-building or dungeon surface its own detail picture, where the game has one per class. All values
-are little-endian.
+building or dungeon surface its own detail picture, where the game has one per class, and a placed
+object's surface one, where the game details no object. All values are little-endian.
 
 | size | field | meaning |
 |---:|---|---|
@@ -295,8 +295,9 @@ Then each surface, 20 bytes, in ascending order of surface:
 | 4 | tiling v | The same, down. |
 | 4 | blend | 1: a signed add. No other value is defined. |
 
-- Only while environment detail textures are on, and only on a building's or a dungeon's
-  surface: the surface takes its own picture, at its own tiling, in place of its class's.
+- Only while environment detail textures are on: a building's or a dungeon's surface takes its
+  own picture, at its own tiling, in place of its class's; the surface of a placed object that
+  stands still, outdoors or in a room, takes its own picture, at its own tiling, where it had none.
 - A signed add lays the picture on before the light: the surface's color plus the picture's less
   a half, held between 0 and 1, then lit. A mid-gray picture leaves the surface as it is.
 

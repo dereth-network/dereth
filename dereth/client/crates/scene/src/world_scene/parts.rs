@@ -700,15 +700,17 @@ pub(super) fn submit_static_vertices(
     if let Some(slot) = batch.texture {
         gpu.bind_texture(slot, batch.sampler);
     }
-    let detail = if batch.building_pass { detail } else { None };
     // A baked static has no material clone: the current material is cleared,
     // Diffuse and Ambient from the (white) vertex, Emissive = the surface's luminosity.
     let mut world = *world;
     if let Some(l) = lights {
         bind_lights(&mut world, l, batch.luminosity, false);
     }
-    let (detail, key_detail) = super::ac2_content::detail::own_or_class_detail(
+    // Only a building's shell takes the building detail; another static takes only the detail a
+    // converted world names for its surface.
+    let (detail, key_detail) = super::ac2_content::detail::static_detail(
         gpu,
+        batch.building_pass,
         detail,
         batch.own_detail,
         &batch.key_detail,
@@ -719,8 +721,9 @@ pub(super) fn submit_static_vertices(
         world.detail_params = [tiling, 1.0, 0.0, 0.0];
     }
     gpu.draw_dynamic(
-        // A batch drawn with a detail surface installed is never queued for a second pass
-        // ([`static_multipass_member`]), so the two never meet.
+        // A building drawn with a detail surface installed is never queued for a second pass
+        // ([`static_multipass_member`]), so the two never meet; an object's own detail is left
+        // off the second pass it is queued for.
         if force_alpha {
             &batch.key_force_alpha
         } else if detail.is_some() {

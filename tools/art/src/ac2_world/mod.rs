@@ -175,7 +175,7 @@ pub const LAND_REVISION: u32 = 4;
 /// any change to what the converter makes there, whether or not the revision rises, and the
 /// converter says it beside its land format and revision (`pinned content <digest>`): a launcher
 /// whose converter says another pin than the one that built its land builds that land again.
-pub const PINNED_CONTENT: &str = "c316de16b6724d936d53667aaba039418de78f065261425deb744cb7c08adc78";
+pub const PINNED_CONTENT: &str = "9476b37ae4fc00002dcd91f1611b6f8312fbebc062f4bbc5ab036c3865871d73";
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -1358,8 +1358,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
         &mut art_records,
     )?;
     let looks_tsv = looks_table(&look_rows);
-    // Each building room's and dungeon cell's surface AC2 details with a picture of its own: the
-    // picture, as it is, and the record that names it for the surface.
+    // Each building room's, dungeon cell's and placed static's surface AC2 details with a picture
+    // of its own: the picture, as it is, and the record that names it for the surface.
     let surface_detail = surface_detail_record(
         &ac2_world,
         &ac2_art,
@@ -1368,19 +1368,32 @@ pub fn build(args: &Args) -> Result<u32, String> {
             .filter_map(|(&m, r)| Some((m, r.as_ref()?)))
             .chain(shared.environments()),
         room_looks.iter().chain(shared.looks()),
+        &statics.details,
         &mut pictures,
         &mut ids,
         &mut art_records,
     )?;
+    let pictures_of = |placed: bool| {
+        surface_detail
+            .entries
+            .iter()
+            .filter(|e| statics.details.contains_key(&e.surface.raw()) == placed)
+            .map(|e| e.texture)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     eprintln!(
-        "AC2's surface detail: {} building and dungeon surfaces detailed by {} pictures of their own",
+        "AC2's surface detail: {} surfaces detailed by {} pictures of their own: {} building and dungeon room surfaces by {}, {} placed statics' surfaces by {}",
         surface_detail.entries.len(),
         surface_detail
             .entries
             .iter()
             .map(|e| e.texture)
             .collect::<std::collections::BTreeSet<_>>()
-            .len()
+            .len(),
+        surface_detail.entries.len() - statics.details.len(),
+        pictures_of(false).len(),
+        statics.details.len(),
+        pictures_of(true).len(),
     );
     if !surface_detail.entries.is_empty() {
         art_records.add(
@@ -3610,13 +3623,12 @@ fn under_of<'a>(
 /// The table of the environment each AC2 cell mesh was made as, in the overlay folder.
 const ENVIRONMENTS: &str = "environments.tsv";
 
-/// `environments.tsv`: a line per AC2 cell mesh and what it was made for (a building's rooms, or
-/// the dungeons), with the environment made and the surfaces its cells name, in order. A mesh
-/// that makes no cell has no line.
-/// The surface detail of the cells made: for each surface the building rooms and dungeon cells
-/// draw with, in their meshes' own looks (`own`) and in every look a cell dresses a mesh in
-/// (`looks`), whose material AC2 details with a picture of its own, that picture (written as an
-/// image texture, as it is) and its scale, blended as AC2 blends it, by a signed add.
+/// The surface detail of the cells and statics made: for each surface the building rooms and
+/// dungeon cells draw with, in their meshes' own looks (`own`) and in every look a cell dresses a
+/// mesh in (`looks`), and each surface of the placed statics and the buildings' shells
+/// (`statics`, [`statics::Statics::details`]), whose material AC2 details with a picture of its
+/// own, that picture (written as an image texture, as it is) and its scale, blended as AC2 blends
+/// it, by a signed add.
 ///
 /// # Errors
 /// A picture that will not read.
@@ -3626,6 +3638,7 @@ fn surface_detail_record<'a>(
     ac2: &dereth_ac2_convert::source::Ac2,
     own: impl Iterator<Item = (u32, &'a rooms::Room)>,
     looks: impl Iterator<Item = (&'a (u32, u32, u32), &'a Vec<DataId>)>,
+    statics: &BTreeMap<u32, (u32, [f32; 2])>,
     pictures: &mut art::Pictures,
     ids: &mut art::Ids,
     out: &mut art::Records,
@@ -3633,7 +3646,7 @@ fn surface_detail_record<'a>(
     use dereth_assets::ac2_content::surface_detail::{
         DetailBlend, SurfaceDetail, SurfaceDetailEntry,
     };
-    let mut found: BTreeMap<u32, (u32, [f32; 2])> = BTreeMap::new();
+    let mut found: BTreeMap<u32, (u32, [f32; 2])> = statics.clone();
     let mut take =
         |mesh: u32, look: Option<&auberean_world::look::PartLook>, surfaces: &[DataId]| {
             for (surface, picture, scale) in
@@ -3693,6 +3706,9 @@ fn dungeon_look(
     })
 }
 
+/// `environments.tsv`: a line per AC2 cell mesh and what it was made for (a building's rooms, or
+/// the dungeons), with the environment made and the surfaces its cells name, in order. A mesh
+/// that makes no cell has no line.
 fn environments_table<'a>(
     rooms: &BTreeMap<u32, Option<rooms::Room>>,
     dungeons: impl Iterator<Item = (u32, &'a rooms::Room)>,

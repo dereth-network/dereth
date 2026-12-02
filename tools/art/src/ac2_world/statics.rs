@@ -167,6 +167,9 @@ pub struct Statics {
     /// The effects' pictures and empty part, which the objects in AC2's cells share
     /// ([`CellObjects::sharing`]).
     pub shared: effects::Shared,
+    /// The surfaces of the placed models and the buildings' shells that AC2 details: by surface,
+    /// its detail picture list and the picture's scale across and down ([`Model::details`]).
+    pub details: BTreeMap<u32, (u32, [f32; 2])>,
 }
 
 /// Where a placed static's collision stands: its model, scale and frame, its AC1 block and its
@@ -414,6 +417,9 @@ pub(crate) struct Model {
     /// Each material its meshes draw with: the AC2 material, the picture list it shows (0 for
     /// none), and how it is drawn ([`Shown`]'s ways).
     shown: std::collections::BTreeSet<(u32, u32, &'static str)>,
+    /// Each surface its parts draw with whose material AC2 details: the detail's picture list and
+    /// its scale across and down ([`dereth_ac2_convert::surface::detail_of`]).
+    details: BTreeMap<DataId, (u32, [f32; 2])>,
     /// How it was made ([`MADE_STILL`] and the others).
     made: &'static str,
     /// How far the pose it was made in stands from the idle's first frame, meters (a tree at
@@ -694,6 +700,7 @@ impl Model {
             hi,
             verts,
             shown: self.shown.clone(),
+            details: self.details.clone(),
             frames: None,
             collision: None,
             collision_part: None,
@@ -1067,6 +1074,7 @@ pub fn place_statics(
         solids: Vec::new(),
         collisions: BTreeMap::new(),
         shared: effects::Shared::default(),
+        details: BTreeMap::new(),
     };
     let mut left_of: BTreeMap<(u32, &'static str), usize> = BTreeMap::new();
     let mut models: BTreeMap<u32, Result<Model, &'static str>> = BTreeMap::new();
@@ -1491,6 +1499,10 @@ pub fn place_statics(
                 let _ = writeln!(st.surfaces_tsv, "{object:08X}\t{mi:08X}\t{list:08X}\t{way}");
             }
         }
+        // A placed model's surfaces, a building's shell's among them, are its own: no other
+        // model draws with them.
+        st.details
+            .extend(m.details.iter().map(|(s, &d)| (s.raw(), d)));
     }
     for ((object, s), (setup, placements)) in &setups {
         let Some(Ok(m)) = models.get(object) else {
@@ -2655,6 +2667,7 @@ fn make_still(
         physics: b.physics,
         kept: b.kept,
         shown: b.shown,
+        details: b.details,
         made,
         off,
         frames: None,
@@ -2829,6 +2842,7 @@ fn make_mover(
     let mut collision = Collision::default();
     let mut kept = 0.0f32;
     let mut shown = std::collections::BTreeSet::new();
+    let mut details = BTreeMap::new();
     for (i, only, at) in pieces {
         let Some((scale, _, _)) = split_rigid(&at[0]) else {
             return Ok(Err(MOVES_SCALING));
@@ -2932,6 +2946,7 @@ fn make_mover(
         triangles += b.triangles;
         physics += b.physics;
         shown.extend(b.shown);
+        details.extend(b.details);
     }
     if model_parts.is_empty() {
         return Ok(Err(DRAWS_NOTHING));
@@ -2956,6 +2971,7 @@ fn make_mover(
         physics,
         kept,
         shown,
+        details,
         made: MADE_MOVING,
         off: 0.0,
         frames: Some(anim),
@@ -3043,6 +3059,8 @@ struct Built {
     triangles: usize,
     physics: usize,
     shown: std::collections::BTreeSet<(u32, u32, &'static str)>,
+    /// Each surface made whose material AC2 details, with the detail ([`Model::details`]).
+    details: BTreeMap<DataId, (u32, [f32; 2])>,
 }
 
 /// The level a mesh draws at its most detailed: the one of the most triangles (the first of
@@ -3349,6 +3367,8 @@ fn build(
     );
     let mut surfaces = BTreeMap::new();
     let mut shown = std::collections::BTreeSet::new();
+    // Each surface made, and the detail AC2 draws its material with, if any.
+    let mut details: BTreeMap<DataId, Option<(u32, [f32; 2])>> = BTreeMap::new();
     let (mut triangles, mut physics) = (0, 0);
     // The meshes' collision, where they store it, and how far that is from where they are drawn.
     let mut collision = Collision::default();
@@ -3406,6 +3426,14 @@ fn build(
                     let Some((surface, both)) = made else {
                         continue;
                     };
+                    details.entry(surface).or_insert_with(|| {
+                        dereth_ac2_convert::surface::detail_of(
+                            ac2,
+                            mi.0,
+                            d.m.kind,
+                            d.look.as_deref(),
+                        )
+                    });
                     let s = piece.surface(surface);
                     for tri in f.indices.as_chunks::<3>().0 {
                         if !taken(tri) {
@@ -3574,6 +3602,10 @@ fn build(
         triangles,
         physics,
         shown,
+        details: details
+            .into_iter()
+            .filter_map(|(s, d)| Some((s, d?)))
+            .collect(),
     }))
 }
 
@@ -4645,6 +4677,7 @@ mod tests {
             physics: 2,
             kept: 0.0,
             shown: std::collections::BTreeSet::new(),
+            details: BTreeMap::new(),
             made: MADE_MOVING,
             off: 0.0,
             frames: Some(vec![
@@ -4804,6 +4837,7 @@ mod tests {
             physics: 2,
             kept: 0.0,
             shown: std::collections::BTreeSet::new(),
+            details: BTreeMap::new(),
             made: MADE_STILL,
             off: 0.0,
             frames: None,
@@ -4858,6 +4892,7 @@ mod tests {
             physics: 0,
             kept: 0.0,
             shown: std::collections::BTreeSet::new(),
+            details: BTreeMap::new(),
             made: MADE_STILL,
             off: 0.0,
             frames: None,
