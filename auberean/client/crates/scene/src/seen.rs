@@ -78,6 +78,8 @@ pub struct SeenBody {
     /// box in view, whether or not its parts were near enough to draw); none while no frame has.
     /// What the interface puts over it on the screen stands there.
     pub drawn_at: Option<(Vec3, f32)>,
+    /// The frame showed it: a press of the pointer may fall on it.
+    pub shown: bool,
 }
 
 impl SeenBody {
@@ -455,10 +457,11 @@ pub(crate) fn box_under_pointer(
     (on_screen && lo.0 <= max_x && min_x <= hi.0 && lo.1 <= max_y && min_y <= hi.1).then_some(depth)
 }
 
-/// The body a press of the pointer falls on in the world frame: of the bodies under it by their
-/// boxes, the nearest whose drawn triangles the ray from the camera meets; failing any, the one
-/// whose box reaches least deep. A press finds nothing on the bodies it may not fall on.
-// D2-10586, D2-10612, D2-10613, D2-10561, D2-06114
+/// The body a press of the pointer falls on in the world frame: of the bodies the frame showed
+/// under it by their boxes, the nearest whose drawn triangles the ray from the camera meets;
+/// failing any, the one whose box reaches least deep. A press finds nothing on the bodies it may
+/// not fall on, nor on one the frame did not show (behind the walls of another room).
+// D2-10586, D2-10612, D2-10613, D2-10561, D2-06114, D2-06220, D2-11042
 #[must_use]
 pub fn select(
     camera: &SeenCamera,
@@ -487,7 +490,7 @@ pub fn select(
         }
         let (Some(own), Some(body)) = (
             batches.get(range.clone()),
-            bodies.iter().find(|b| b.id == *id),
+            bodies.iter().find(|b| b.id == *id && b.shown),
         ) else {
             continue;
         };

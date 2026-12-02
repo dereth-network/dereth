@@ -7,6 +7,7 @@ not how it was done.
 
 ## Unreleased
 - Names over heads no longer show for things you have not seen yet.
+- Clicking no longer selects things hidden behind walls.
 
 ## 0.1.16 (2026-11-30)
 - No changes of its own; built with the latest shared code.

@@ -42,6 +42,7 @@ fn seen_with(at: Vec3) -> Seen {
             bounds: Some(BOUNDS),
             faded: false,
             drawn_at: None,
+            shown: true,
         }],
         hearing: None,
     }

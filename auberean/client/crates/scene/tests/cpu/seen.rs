@@ -4,7 +4,8 @@ use auberean_draw::cull::{box_cull, Frustum, Sight};
 use auberean_draw::scene::Cull;
 use auberean_primitives::Vec3;
 use auberean_scene::seen::{
-    body_shown, check_object_selection, selection_bounds, Seen, SeenBody, SeenCamera,
+    body_shown, check_object_selection, select, selection_bounds, Seen, SeenBody, SeenCamera,
+    Selectable,
 };
 
 fn camera() -> SeenCamera {
@@ -26,6 +27,7 @@ fn body_at(y: f32) -> SeenBody {
         bounds: None,
         faded: false,
         drawn_at: None,
+        shown: true,
     }
 }
 
@@ -186,4 +188,105 @@ fn a_body_is_drawn_when_the_frame_shows_its_cell_and_its_box() {
         body_shown(None, [cull(0x0106, ahead)], None),
         "a frame that draws everything"
     );
+}
+
+/// A wall two meters across standing `y` meters north of the camera, facing it.
+fn wall_at(y: f32) -> auberean_draw::scene::ObjectBatch {
+    use auberean_draw::material::{d3d, DrawLayer};
+    use auberean_draw::mesh::MeshVertex;
+    let corner = |x: f32, z: f32| MeshVertex {
+        position: [x, y, z],
+        ..MeshVertex::default()
+    };
+    auberean_draw::scene::ObjectBatch {
+        vertices: std::sync::Arc::new(vec![
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ]),
+        posed: None,
+        played: None,
+        indices: std::sync::Arc::new(vec![0, 1, 2, 0, 2, 3]),
+        transform: auberean_world::math::Mat4::IDENTITY,
+        layer: DrawLayer {
+            stages: Vec::new(),
+            source_blend: d3d::BLEND_ONE,
+            dest_blend: d3d::BLEND_ZERO,
+            depth_test: 4,
+            depth_write: true,
+            cull: d3d::CULL_NONE,
+            alpha_test: false,
+            alpha_ref: 0.0,
+            tests_alpha: false,
+            switches: 0,
+            ambient: auberean_world::color::Color::WHITE,
+            diffuse: auberean_world::color::Color::WHITE,
+            specular: auberean_world::color::Color::BLACK,
+            specular_power: 0.0,
+            pixel_program: None,
+            light_variants: Vec::new(),
+            motion: None,
+        },
+        tint: auberean_world::color::Color::WHITE,
+        points: auberean_draw::scene::PointLights::NONE,
+        mesh_type: 0,
+        shade: None,
+        outside: false,
+        cull: Cull::Never,
+        mesh: 0,
+        casts_volume: false,
+        caster: None,
+        seen_through: false,
+        kept_by: None,
+        anchor: None,
+        step: None,
+        visible: None,
+        block: None,
+        far: false,
+        ground: None,
+        lod: None,
+    }
+}
+
+/// A press falls only on a body the frame showed: of two bodies under the pointer, one behind the
+/// other, the nearer is chosen while the frame showed it, and the farther once the frame showed
+/// only that one (the nearer behind the walls of another room); with neither shown, none is.
+///
+/// Behaviour: desktop.world.a-press-falls-only-on-a-body-the-frame-showed
+#[test]
+fn a_press_falls_only_on_a_body_the_frame_showed() {
+    let batches = vec![wall_at(10.0), wall_at(20.0)];
+    let drawn = vec![(1, 0..1), (2, 1..2)];
+    let bodies = |near: bool, far: bool| {
+        vec![
+            SeenBody {
+                shown: near,
+                ..body_at(10.0)
+            },
+            SeenBody {
+                id: 2,
+                shown: far,
+                ..body_at(20.0)
+            },
+        ]
+    };
+    let press = |bodies: &[SeenBody]| {
+        select(
+            &camera(),
+            (800.0, 800.0),
+            (400.0, 400.0),
+            &batches,
+            &drawn,
+            bodies,
+            |_| Selectable::Yes,
+        )
+    };
+    assert_eq!(
+        press(&bodies(true, true)),
+        Some(1),
+        "the nearer, both shown"
+    );
+    assert_eq!(press(&bodies(false, true)), Some(2), "the one shown");
+    assert_eq!(press(&bodies(false, false)), None, "neither shown");
 }

@@ -3946,6 +3946,7 @@ impl<'w> Scene<'w> {
                     id,
                 ),
                 drawn_at: None,
+                shown: false,
             };
             if let Some(b) = built.frame.objects.get(range.clone()) {
                 body.bounds = seen::bounds_of(&body, b);
@@ -3990,6 +3991,7 @@ impl<'w> Scene<'w> {
             if shown {
                 self.drawn_at.insert(id, ((bx, by), at, heading));
             }
+            body.shown = shown;
             body.drawn_at = self.drawn_at.get(&id).map(|&((x, y), at, heading)| {
                 #[allow(clippy::cast_precision_loss)] // a block or two
                 let shift = |a: i32, b: i32| (a - b) as f32 * BLOCK_LENGTH;

@@ -3178,6 +3178,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "desktop.world.a-press-falls-only-on-a-body-the-frame-showed",
+        says: "A press of the pointer falls only on a body the frame showed: one behind the walls \
+               of another room is passed over, though under the pointer and nearer than what \
+               the frame showed there.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-WORLD-PICK-SHOWN"),
+        station: "auberean-scene::cpu::seen::a_press_falls_only_on_a_body_the_frame_showed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "desktop.world.a-press-finds-a-box-with-a-corner-on-the-screen",
         says: "A press finds a body by its box only when a corner of the box stands on the screen \
                and the box's square of clip space meets the pointer's: the pixel up and to the \
