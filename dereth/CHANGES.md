@@ -30,7 +30,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: AC2 dungeons lit as AC2 lit them.
 - New Dereth: rooms and dungeons lit by every one of AC2's own lights.
 - New Dereth: walls, floors, buildings and props keep AC2's own detail textures.
-- New Dereth: portal swirls, fires and other AC2 glows are no longer twice as bright.
+- New Dereth: torch flames and campfires burn tall and full, as in AC2.
 - Remaster: New Dereth's dungeons and buildings keep AC2's light and detail.
 - New Dereth: portal swirls, fires and other AC2 glows are drawn as bright and as large as in AC2.
 - Clients in the background now draw the remaster more cheaply.

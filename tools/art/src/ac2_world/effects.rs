@@ -7,10 +7,17 @@
 //! whose particles are born in a shape, sent along a cone, and sized, colored and faded by
 //! keyframes over their lives. AC1's emitter has fewer channels, so each is carried over as:
 //!
-//! - **where particles are born**: AC2's disc, ball or square as AC1's disc of the same reach;
+//! - **where particles are born**: AC2's disc or square as AC1's disc of the same reach, its ball
+//!   as a ball (AC1's births every way about the middle), and its line (a flame's tongue, born all
+//!   up its length) as copies of the emitter standing along it, each bearing its share;
+//! - **how often**: AC1 lets go of one particle a frame, and only once the time between births has
+//!   passed, so an emitter faster than every other frame is carried as copies sharing its births;
 //! - **how they move**: a cone about the upright as AC1's spreading emitter (a speed outward in a
 //!   random direction across, a speed up and a pull), any other way as a straight throw under the
 //!   pull; one that wanders by waveforms as AC1's swarm, its sway as the waveforms';
+//! - **shape**: AC1's quad keeps one shape where AC2 keys a particle's height apart from its width,
+//!   so it takes AC2's at the ages the particle shows (a flame's tall tongues), and its size at
+//!   each age is the one that fills AC2's area at that shape;
 //! - **size and fade**: AC1 grows and fades a particle in a straight line over its life, from its
 //!   size at birth to its size at death, and from an opacity at birth to one at death that give
 //!   AC2's light over the life and, as near as they can, AC2's light at birth and at death, so a
@@ -108,6 +115,19 @@ const MOTION_WAVEFORM: u32 = 2;
 const MOTION_REPULSE: u32 = 3;
 /// AC2's particle shapes that draw: a triangle and a quad.
 const DRAWN_SHAPES: [u32; 2] = [3, 4];
+/// AC2's birth shapes: a disc, a ball and a line.
+const DISC: u32 = 2;
+const BALL: u32 = 3;
+const LINE: u32 = 4;
+/// Births closer than this AC1 lets go of less often than AC2 does at sixty frames a second (it
+/// lets go of one a frame, and only once the time between births has passed), so such an emitter
+/// is carried as copies that share its births, each copy's this far apart or more.
+const TWO_FRAMES: f64 = 1.0 / 30.0;
+const SHARED_BIRTHS: f64 = 0.1;
+/// How far apart the copies carrying a line stand, meters at most.
+const LINE_STEP: f32 = 0.25;
+/// The most AC1 emitters one AC2 emitter is carried as.
+const MOST_COPIES: u32 = 8;
 /// AC2's system scale kind that scales it with its object.
 const SCALES_WITH_OBJECT: u32 = 2;
 /// Direct3D's texture operations that double and quadruple.
@@ -224,6 +244,26 @@ fn unit(v: Vec3) -> Option<Vec3> {
     (l > 1e-4).then(|| v.mul(1.0 / l))
 }
 
+/// A particle's height over its width where it shows: AC2's at each of `samples` (taken at even
+/// ages, each a size and a color), as `size` gives it, each counted by its alpha. `None` when it
+/// shows nowhere.
+fn aspect_shown(
+    samples: &[((f32, f32), [f32; 4])],
+    size: &dyn Fn((f32, f32)) -> (f32, f32),
+) -> Option<f32> {
+    let (sum, weight) = samples.iter().fold((0.0f64, 0.0f64), |(sum, weight), s| {
+        let (x, y) = size(s.0);
+        let w = f64::from(s.1[3].max(0.0));
+        if x <= 1e-6 || y <= 1e-6 || w <= 0.0 {
+            return (sum, weight);
+        }
+        (sum + w * f64::from(y / x), weight + w)
+    });
+    // LINT-OK: a shape's height to its width, a few at most.
+    #[allow(clippy::cast_possible_truncation)]
+    (weight > 1e-9).then(|| (sum / weight) as f32)
+}
+
 /// The straight line of a particle's width over its life, from birth (`0`) to death (`1`), nearest
 /// `samples` taken at even ages, each counted by its alpha: its width at birth and at death. With
 /// no alpha anywhere, the widths at birth and death themselves.
@@ -320,6 +360,23 @@ fn folded(c: [f32; 4], tint: [f32; 3], material: [f32; 4]) -> [f32; 4] {
     [c[0], c[1], c[2], a]
 }
 
+/// How many AC1 emitters carry an AC2 emitter whose births come `interval` seconds apart and
+/// that bears them along a line `line` meters long: one, but copies standing along a line a
+/// quarter meter or less apart, and enough copies sharing births closer than two frames apart
+/// that each copy's are a tenth of a second apart; at most [`MOST_COPIES`].
+fn copies(interval: f64, line: f32) -> u32 {
+    let by_rate = if interval < TWO_FRAMES {
+        (SHARED_BIRTHS / interval).ceil()
+    } else {
+        1.0
+    };
+    let by_line = f64::from(line / LINE_STEP).ceil();
+    // LINT-OK: a count of a few at most.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = by_rate.max(by_line).max(1.0) as u32;
+    n.min(MOST_COPIES)
+}
+
 /// One AC2 emitter as AC1 draws it: its emitter (without its model), the tint and size of the
 /// model its particles draw, where it stands, and what was lost.
 struct Carried {
@@ -329,7 +386,9 @@ struct Carried {
     tint: [f32; 3],
     /// The quad's side across and up, meters.
     quad: (f32, f32),
-    origin: Vec3,
+    /// Where each AC1 emitter carrying it stands, about the effect's own place: one, or copies
+    /// along a line or sharing its births ([`copies`]).
+    places: Vec<Vec3>,
     start: f64,
     lost: Vec<&'static str>,
     /// For the report: whether it rises, and its color.
@@ -375,28 +434,39 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     let samples: Vec<((f32, f32), [f32; 4])> =
         samples.into_iter().map(|(s, c)| (s, fold(c))).collect();
     let p_scale = mid(&e.particle_scale);
-    let size = |s: (f32, f32)| (s.0 * p_scale * size_k, s.1 * p_scale * size_k);
+    let keyed = |s: (f32, f32)| (s.0 * p_scale * size_k, s.1 * p_scale * size_k);
     let widest = samples
         .iter()
-        .map(|s| size(s.0))
+        .map(|s| keyed(s.0))
         .fold((0.0f32, 0.0f32), |a, s| (a.0.max(s.0), a.1.max(s.1)));
     if widest.0 <= 1e-4 || widest.1 <= 1e-4 {
         return None;
     }
+    // AC2 keys a particle's height apart from its width (a flame's tongues are tall while they
+    // show, and widen as they fade); AC1's quad keeps one shape. It takes AC2's where the particle
+    // shows, each age counted by how opaque it is then, and at each age the quad AC2's area
+    // would fill at that shape.
+    let aspect = aspect_shown(&samples, &keyed).unwrap_or(widest.1 / widest.0);
+    let size = |s: (f32, f32)| {
+        let (x, y) = keyed(s);
+        let area = x * y;
+        ((area / aspect).sqrt(), (area * aspect).sqrt())
+    };
     // AC1 grows a particle in a straight line over its life: the line nearest AC2's sizes where
     // the particle shows, each age counted by how opaque it is then.
     let (first, last) = size_line(&samples, &size);
     // The quad between the two sizes, so both scales stay in AC1's range.
-    let ends = (first.max(widest.0 * 0.01), last.max(widest.0 * 0.01));
+    let narrowest = widest.0.min(widest.1 / aspect) * 0.01;
+    let ends = (first.max(narrowest), last.max(narrowest));
     let side = (ends.0 * ends.1).sqrt();
-    let quad = (side, side * widest.1 / widest.0);
+    let quad = (side, side * aspect);
     let scale = |w: f32| (w / side).clamp(MIN_SCALE, MAX_SCALE);
     // AC1 fades a particle in a straight line over its life too.
     let (alpha_start, alpha_end) = fade_line(
         &samples,
         &size,
         (side * scale(ends.0), side * scale(ends.1)),
-        widest.1 / widest.0,
+        aspect,
     );
     let peak = samples.iter().map(|s| s.1[3]).fold(0.0f32, f32::max);
     if samples
@@ -475,9 +545,13 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         _ => (0.0, 0.0),
     };
     let max_offset = max_offset + swayed;
-    if e.shape == 3 {
-        lost.push("a ball's height");
-    }
+    // A ball's particles are born all about its middle, up and down too: AC1 bears them across
+    // the plane its direction is upright to, and every way with none.
+    let offset_dir = if e.shape == BALL {
+        Vec3::ZERO
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
     // How they move.
     let (motion, gravity, mass) = motion_at_birth(e);
     let pull = if gravity && matches!(motion, MOTION_PHYSICS | MOTION_REPULSE) {
@@ -523,7 +597,7 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
             SPREADING,
             still(Vec3::new(speed, 0.0, 0.0)),
             still(Vec3::new(0.0, 0.0, pull * 0.5)),
-            still(Vec3::new(1.0, 1.0, if e.shape == 2 { 0.0 } else { 1.0 })),
+            still(Vec3::new(1.0, 1.0, if e.shape == DISC { 0.0 } else { 1.0 })),
         )
     } else if dir.z.abs() >= UPRIGHT {
         // A cone about the upright: outward across at the cone's speed, up (or down) along it.
@@ -560,12 +634,34 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     if range(&e.streak).1 != 0.0 {
         lost.push("a streak");
     }
-    let birthrate = (f64::from(e.birth_rate) / blasts).max(SHORTEST_BIRTH);
+    let interval = (f64::from(e.birth_rate) / blasts).max(SHORTEST_BIRTH);
+    // AC2 bears a line's particles all along it, from its origin as far along its direction as
+    // its scale.
+    let line = (e.shape == LINE)
+        .then(|| {
+            unit(Vec3::new(
+                e.direction.x.base,
+                e.direction.y.base,
+                e.direction.z.base,
+            ))
+        })
+        .flatten()
+        .map(|d| d.mul(mid(&e.scale) * k))
+        .filter(|l| l.dot(*l) > 1e-6);
+    let n = copies(interval, line.map_or(0.0, |l| l.dot(l).sqrt()));
+    let birthrate = interval * f64::from(n);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let alive = ((f64::from(life_hi) / birthrate).ceil() as u32 + 1)
-        .min(e.max_particles.max(1))
+        .min(e.max_particles.div_ceil(n).max(1))
         .min(MOST_PARTICLES);
     let origin = Vec3::new(e.origin.x.base, e.origin.y.base, e.origin.z.base).mul(k);
+    #[allow(clippy::cast_precision_loss)]
+    let places = (0..n)
+        .map(|i| match line {
+            Some(l) => origin.add(l.mul((i as f32 + 0.5) / n as f32)),
+            None => origin,
+        })
+        .collect();
     let info = ParticleEmitterInfo {
         id: DataId(0),
         unknown_skipped: 0,
@@ -576,11 +672,11 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         birthrate,
         max_particles: i32::try_from(alive).unwrap_or(1),
         initial_particles: 0,
-        total_particles: i32::try_from(e.emission_limit).unwrap_or(0),
+        total_particles: i32::try_from(e.emission_limit.div_ceil(n)).unwrap_or(0),
         total_seconds: f64::from(e.time_limit.max(0.0)),
         lifespan: life,
         lifespan_rand: f64::from((life_hi - life_lo) * 0.5),
-        offset_dir: Vec3::new(0.0, 0.0, 1.0),
+        offset_dir,
         min_offset,
         max_offset,
         a: a.0,
@@ -604,7 +700,7 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         info,
         tint,
         quad,
-        origin,
+        places,
         start: f64::from(e.start_time.max(0.0)),
         lost,
         rises: a.0.z > 0.05 || (particle_type == SPREADING && b.0.z > 0.0),
@@ -1186,37 +1282,40 @@ pub fn effects_of(
                     ids,
                     out,
                 )?;
-                let id = ids.next(0x32);
-                let info = ParticleEmitterInfo {
-                    id,
-                    gfxobj_id: model,
-                    hw_gfxobj_id: model,
-                    ..c.info
-                };
-                out.add(
-                    id,
-                    info.encode_for(EraId::Eor)
-                        .map_err(|e| format!("{id:?}: {e}"))?,
-                );
-                curves.push(EmitterCurve {
-                    emitter: id,
-                    keys: c.curve,
-                });
-                let at = raised.add(c.origin);
-                reach = reach.max(at.dot(at).sqrt() + c.info.max_offset + c.quad.0);
-                steps.push(ScriptStep {
-                    start_time: c.start,
-                    hook: AnimHook {
-                        hook_type: 13,
-                        direction: 0,
-                        data: HookData::CreateParticle(HookCreateParticle {
-                            emitter_info_id: id,
-                            part_index: NO_PART,
-                            offset: Frame::new(at, Quat::IDENTITY),
-                            emitter_id: 0,
-                        }),
-                    },
-                });
+                for place in &c.places {
+                    let id = ids.next(0x32);
+                    let info = ParticleEmitterInfo {
+                        id,
+                        gfxobj_id: model,
+                        hw_gfxobj_id: model,
+                        ..c.info
+                    };
+                    out.add(
+                        id,
+                        info.encode_for(EraId::Eor)
+                            .map_err(|e| format!("{id:?}: {e}"))?,
+                    );
+                    curves.push(EmitterCurve {
+                        emitter: id,
+                        keys: c.curve.clone(),
+                    });
+                    let at = raised.add(*place);
+                    reach = reach.max(at.dot(at).sqrt() + c.info.max_offset + c.quad.0);
+                    steps.push(ScriptStep {
+                        start_time: c.start,
+                        hook: AnimHook {
+                            hook_type: 13,
+                            direction: 0,
+                            data: HookData::CreateParticle(HookCreateParticle {
+                                emitter_info_id: id,
+                                part_index: NO_PART,
+                                offset: Frame::new(at, Quat::IDENTITY),
+                                emitter_id: 0,
+                            }),
+                        },
+                    });
+                    emitters += 1;
+                }
                 lost.extend(c.lost);
                 let word = format!(
                     "{} {}{}",
@@ -1228,7 +1327,6 @@ pub fn effects_of(
                     if c.rises { ", rising" } else { "" }
                 );
                 *words.entry(word).or_default() += 1;
-                emitters += 1;
                 any = true;
             }
             systems += usize::from(any);
@@ -1556,6 +1654,115 @@ mod tests {
         assert!(i.final_trans > 0.99, "{}", i.final_trans);
         assert!(c.lost.is_empty(), "{:?}", c.lost);
         assert_eq!(color_word(c.tint), "orange");
+    }
+
+    /// AC2's torch flame (`0x470004BC`'s system): a particle born unseen and small, keyed three
+    /// times as tall as it is wide where it shows most (at a fifth of a second), and fading out as
+    /// it widens. The quad takes that tall shape, not the near-square one of its sizes at death
+    /// where it no longer shows, and at the key where it shows most it fills AC2's area.
+    #[test]
+    fn a_flame_keyed_tall_where_it_shows_is_drawn_tall() {
+        let mut e = flame();
+        e.lifespan = steady(0.8);
+        let tall = |time: f32, flags: u32, (x, y): (f32, f32), alpha: f32| {
+            let mut k = key(time, flags, x, alpha);
+            k.scale_y = y;
+            k
+        };
+        e.keyframes = vec![
+            tall(0.0, 0x3b8, (0.03, 0.03), 0.0),
+            tall(0.2, KEY_SCALE_TO | KEY_COLOR_TO, (0.2, 0.6), 0.15),
+            tall(0.789, KEY_SCALE_TO | KEY_COLOR_TO, (1.5, 2.0), 0.0),
+        ];
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        let aspect = c.quad.1 / c.quad.0;
+        assert!(aspect > 2.0 && aspect < 3.0, "{:?}: {aspect}", c.quad);
+        let shown = c
+            .curve
+            .iter()
+            .find(|k| (k.age - 0.2).abs() < 1e-6 && k.opacity > 0.1)
+            .expect("the key where it shows most");
+        let area = c.quad.0 * c.quad.1 * shown.scale * shown.scale;
+        assert!((area - 0.2 * 0.6).abs() < 1e-3, "{area}");
+        // One keyed as wide as it is tall stays square.
+        let c = carry(&flame(), 1.0, 1.0, &PLAIN).expect("it draws");
+        assert_eq!(c.quad.0, c.quad.1);
+    }
+
+    /// A ball's particles are born all about its middle, up and down as well as across: AC1's
+    /// emitter bears them every way when it names no upright. A disc's are born across it.
+    #[test]
+    fn a_balls_particles_are_born_all_about_its_middle_and_a_discs_across_it() {
+        let mut ball = flame();
+        ball.shape = BALL;
+        let c = carry(&ball, 1.0, 1.0, &PLAIN).expect("it draws");
+        assert_eq!(c.info.offset_dir, Vec3::ZERO);
+        assert_eq!((c.info.min_offset, c.info.max_offset), (0.0, 0.5));
+        assert!(c.lost.is_empty(), "{:?}", c.lost);
+        let c = carry(&flame(), 1.0, 1.0, &PLAIN).expect("it draws");
+        assert_eq!(c.info.offset_dir, Vec3::new(0.0, 0.0, 1.0));
+    }
+
+    /// AC2's torch flame bears one of its emitters' particles all up a line 1.4 m long, two every
+    /// 0.04 s. It is carried as six AC1 emitters standing up the line a sixth of it apart, each
+    /// bearing a sixth of its particles as often, as many alive in all; scaled with its object,
+    /// the line is too.
+    #[test]
+    fn a_line_is_carried_as_copies_standing_along_it_bearing_its_births_between_them() {
+        let mut e = flame();
+        e.shape = LINE;
+        e.scale = steady(1.4);
+        e.birth_rate = 0.04;
+        e.blast_count = 2;
+        e.lifespan = steady(0.8);
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        assert_eq!(c.places.len(), 6);
+        for (i, p) in c.places.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let up = 1.4 * (i as f32 + 0.5) / 6.0;
+            assert!(
+                p.x.abs() < 1e-6 && p.y.abs() < 1e-6 && (p.z - up).abs() < 1e-5,
+                "{p:?}"
+            );
+        }
+        assert!(
+            (c.info.birthrate - 0.12).abs() < 1e-6,
+            "{}",
+            c.info.birthrate
+        );
+        assert_eq!(c.info.max_particles, 8, "as many as live at once, and one");
+        assert_eq!((c.info.min_offset, c.info.max_offset), (0.0, 0.0));
+        // Twice as long, it stands as many as stand a quarter meter apart or nearer, at most eight.
+        let c = carry(&e, 2.0, 2.0, &PLAIN).expect("it draws");
+        assert_eq!(c.places.len(), 8);
+        assert!(
+            (c.places[7].z - 2.8 * 7.5 / 8.0).abs() < 1e-5,
+            "{:?}",
+            c.places[7]
+        );
+        // With no direction it bears them at its origin, as AC2 does.
+        e.direction.z = steady(0.0);
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        assert!(c.places.iter().all(|p| *p == Vec3::ZERO), "{:?}", c.places);
+    }
+
+    /// AC1 lets go of one particle a frame, once the time between births has passed: an emitter
+    /// bearing one every 60th of a second would bear one every other frame at sixty frames a
+    /// second. It is carried as copies standing at its origin, each bearing one every tenth of a
+    /// second; one born less often than every other frame is carried alone.
+    #[test]
+    fn an_emitter_faster_than_every_other_frame_is_carried_as_copies_sharing_its_births() {
+        let mut e = flame();
+        e.birth_rate = 1.0 / 60.0;
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        assert_eq!(c.places, vec![Vec3::ZERO; 6]);
+        assert!((c.info.birthrate - 0.1).abs() < 1e-6);
+        e.birth_rate = 0.04;
+        assert_eq!(
+            carry(&e, 1.0, 1.0, &PLAIN).expect("it draws").places.len(),
+            1
+        );
+        assert_eq!(copies(0.001, 0.0), MOST_COPIES);
     }
 
     /// A stage that doubles the color tints the picture with twice the particle's color, each
@@ -1887,8 +2094,8 @@ mod tests {
 
     /// The camp's fire, from this machine's AC2 install: an object whose meshes draw nothing and
     /// whose look plays an orange flame becomes a setup of one empty part that starts, at its
-    /// origin, an AC1 emitter of camera-facing quads added to the scene for each of the flame's
-    /// emitters.
+    /// origin, AC1 emitters of camera-facing quads added to the scene for each of the flame's
+    /// emitters: four each, sharing its births, one every fortieth of a second.
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
@@ -1905,8 +2112,8 @@ mod tests {
             .expect("a fire");
         assert_eq!(
             (made.systems, made.emitters),
-            (1, 2),
-            "the flame's two emitters"
+            (1, 8),
+            "the flame's two emitters, four AC1 emitters each"
         );
         let setup = Setup::decode_payload(made.setup, &out.0[&made.setup]).expect("a setup");
         assert_eq!(setup.parts.len(), 1, "one part to stand on");
@@ -1918,7 +2125,7 @@ mod tests {
         );
         let script = setup.default_script_id;
         let script = PhysicsScript::decode_payload(script, &out.0[&script]).expect("a script");
-        assert_eq!(script.script_data.len(), 2);
+        assert_eq!(script.script_data.len(), 8);
         let curves = ParticleCurves::decode(&out.0[&PARTICLE_CURVES]).expect("the world's curves");
         for step in &script.script_data {
             let HookData::CreateParticle(p) = &step.hook.data else {
