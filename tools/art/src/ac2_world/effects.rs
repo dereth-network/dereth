@@ -16,7 +16,9 @@
 //!   AC2's light over the life and, as near as they can, AC2's light at birth and at death, so a
 //!   glow whose particles AC2 fades in is as steady as AC2's;
 //! - **color**: AC1 has no particle color, so the picture is tinted with AC2's color where the
-//!   particle shows most, and drawn added to the scene or blended as AC2's material draws it.
+//!   particle shows most, times the material's own color and its stage's brightening, each texel
+//!   held within its whole as AC2's stage holds it, and drawn added to the scene or blended as
+//!   AC2's material draws it, at AC2's own opacity times the material's.
 //!
 //! What AC1's emitters cannot hold is left: a particle's turn, a streak, a fade in after birth,
 //! repulsors, and a system picked at random from several (the first is taken). A client that
@@ -32,6 +34,7 @@ use auberean_assets::common::Waveform;
 use auberean_assets::fx::FxNode;
 use auberean_assets::fx::{Emitter, Particles};
 use auberean_draw::effects::{node_for, object_effect_look, ObjectFxTable, RestRig, Rig};
+use auberean_draw::material::switch::MATERIAL_DIFFUSE;
 use auberean_draw::material::{d3d, draw_layers, instance_material, DEVICE_FLAGS};
 use auberean_draw::particles::next_keys;
 use auberean_primitives::Vec3 as Vec3A;
@@ -112,6 +115,8 @@ const OP_MODULATE_4X: u32 = 6;
 const OP_SELECT_1: u32 = 2;
 const OP_SELECT_2: u32 = 3;
 const ARG_TEXTURE: u32 = 2;
+/// The most a tint brightens a picture by: a quadrupling stage over a white material.
+const MAX_TINT: f32 = 4.0;
 
 /// What an effect-only object became: its AC1 setup, and a line for the report.
 #[derive(Clone, Debug)]
@@ -299,7 +304,8 @@ fn fade_line(
 /// model its particles draw, where it stands, and what was lost.
 struct Carried {
     info: ParticleEmitterInfo,
-    /// Red, green, blue the picture is multiplied by.
+    /// Red, green, blue the picture is multiplied by, each texel then held within its whole: above
+    /// one where the stage brightens past it.
     tint: [f32; 3],
     /// The quad's side across and up, meters.
     quad: (f32, f32),
@@ -373,18 +379,18 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     {
         lost.push("a fade in after birth");
     }
-    // The color where it shows most, brightened as the material's stage brightens it, as bright
-    // as a picture holds: past that its hue is kept, and a particle added to the scene is made
-    // as much more opaque instead, which adds the same light.
+    // The color where it shows most, times the material's own color and brightened as its stage
+    // brightens it: AC2's stage holds each texel within its whole, and so does the picture
+    // tinted with it. The opacity is AC2's, times the material's.
     let weight: f32 = samples.iter().map(|s| s.1[3]).sum();
-    let tint = [0, 1, 2]
-        .map(|c| samples.iter().map(|s| s.1[c] * s.1[3]).sum::<f32>() / weight * drawn.brighten);
-    let over = tint.iter().copied().fold(1.0f32, f32::max);
-    let tint = tint.map(|c| (c / over).clamp(0.0, 1.0));
-    let boost = if drawn.added { over } else { 1.0 };
+    let tint = [0, 1, 2].map(|c| {
+        samples.iter().map(|s| s.1[c] * s.1[3]).sum::<f32>() / weight
+            * drawn.color[c]
+            * drawn.brighten
+    });
     let (alpha_start, alpha_end) = (
-        (alpha_start * boost).clamp(0.0, 1.0),
-        (alpha_end * boost).clamp(0.0, 1.0),
+        (alpha_start * drawn.color[3]).clamp(0.0, 1.0),
+        (alpha_end * drawn.color[3]).clamp(0.0, 1.0),
     );
     // AC2's own size and opacity at each of its keys over the life, in AC1's scale and
     // opacity: a key that sets a value where the one before blended toward another is a step,
@@ -394,7 +400,7 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
         CurveKey {
             age,
             scale: size(s).0 / side,
-            opacity: (c[3] * boost).clamp(0.0, 1.0),
+            opacity: (c[3] * drawn.color[3]).clamp(0.0, 1.0),
         }
     };
     let mut ages: Vec<f32> = e
@@ -605,6 +611,9 @@ struct Drawn {
     picture: u32,
     /// What the stage multiplies the picture and the particle's color by.
     brighten: f32,
+    /// The material's own color and opacity, which the particle's are multiplied by (white when
+    /// the material leaves its color out).
+    color: [f32; 4],
     /// Added to the scene, else blended by its alpha.
     added: bool,
     /// Whether the picture's own alpha shows: else the particle's alpha alone does.
@@ -629,20 +638,27 @@ fn particle_material(wr: &WorldRecords, ps: &Particles) -> Option<Drawn> {
         OP_SELECT_2 => stage.alpha_arg2 == ARG_TEXTURE,
         _ => true,
     };
+    let d = layer.diffuse;
+    let color = if layer.switches & MATERIAL_DIFFUSE == 0 {
+        [1.0; 4]
+    } else {
+        [d.r, d.g, d.b, d.a].map(|v| v.clamp(0.0, 1.0))
+    };
     Some(Drawn {
         picture: stage.texture,
         brighten,
+        color,
         added: layer.dest_blend == d3d::BLEND_ONE,
         picture_alpha,
     })
 }
 
-/// What the effect objects share: the tinted pictures made (by picture list, tint and whether
-/// their alpha is kept, the image texture), the part every one of them has, and the surface a part
-/// a click finds draws with.
+/// What the effect objects share: the tinted pictures made (by picture list, tint in 255ths and
+/// whether their alpha is kept, the image texture), the part every one of them has, and the
+/// surface a part a click finds draws with.
 #[derive(Default)]
 pub struct Shared {
-    tinted: BTreeMap<(u32, [u8; 3], bool), DataId>,
+    tinted: BTreeMap<(u32, [u16; 3], bool), DataId>,
     empty: Option<DataId>,
     clear: Option<DataId>,
 }
@@ -827,8 +843,15 @@ fn picked_part(
     Ok(id)
 }
 
-/// Picture list `list` multiplied by `tint`, as an AC1 image texture: with its own alpha when
-/// `keep_alpha`, else opaque.
+/// A texel's channel `v` multiplied by a tint `c` in 255ths, held within its whole.
+fn tint_texel(v: u8, c: u16) -> u8 {
+    #[allow(clippy::cast_possible_truncation)] // held within 255 first
+    let t = ((u32::from(v) * u32::from(c) + 127) / 255).min(255) as u8;
+    t
+}
+
+/// Picture list `list` multiplied by `tint`, each texel held within its whole, as an AC1 image
+/// texture: with its own alpha when `keep_alpha`, else opaque.
 fn tinted(
     ac2: &Ac2,
     list: u32,
@@ -839,7 +862,7 @@ fn tinted(
     out: &mut Records,
 ) -> Option<DataId> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let key = tint.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let key = tint.map(|c| (c.clamp(0.0, MAX_TINT) * 255.0).round() as u16);
     if let Some(&id) = made.tinted.get(&(list, key, keep_alpha)) {
         return Some(id);
     }
@@ -848,10 +871,13 @@ fn tinted(
         .texels
         .chunks(4)
         .flat_map(|t| {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let m = |v: u8, c: u8| ((u16::from(v) * u16::from(c) + 127) / 255) as u8;
             let a = if keep_alpha { t[3] } else { 255 };
-            [m(t[2], key[2]), m(t[1], key[1]), m(t[0], key[0]), a]
+            [
+                tint_texel(t[2], key[2]),
+                tint_texel(t[1], key[1]),
+                tint_texel(t[0], key[0]),
+                a,
+            ]
         })
         .collect();
     let (rs_id, st_id) = (ids.next(0x06), ids.next(0x05));
@@ -1154,7 +1180,10 @@ pub fn effects_of(
                 lost.extend(c.lost);
                 let word = format!(
                     "{} {}{}",
-                    color_word(c.tint),
+                    color_word(
+                        c.tint
+                            .map(|v| v / c.tint.iter().copied().fold(1.0, f32::max))
+                    ),
                     if drawn.added { "glow" } else { "haze" },
                     if c.rises { ", rising" } else { "" }
                 );
@@ -1425,6 +1454,7 @@ mod tests {
     const PLAIN: Drawn = Drawn {
         picture: 0x4000_0001,
         brighten: 1.0,
+        color: [1.0; 4],
         added: true,
         picture_alpha: true,
     };
@@ -1488,11 +1518,11 @@ mod tests {
         assert_eq!(color_word(c.tint), "orange");
     }
 
-    /// A stage that doubles the color: a picture holds no more than its whole, so the hue is
-    /// kept and a particle added to the scene is twice as opaque, adding the same light; one
-    /// blended by its alpha keeps its opacity.
+    /// A stage that doubles the color tints the picture with twice the particle's color, each
+    /// texel held within its whole as the stage holds it, and keeps AC2's own opacity, added to
+    /// the scene or blended alike; a material of its own color and opacity multiplies both.
     #[test]
-    fn a_doubled_color_added_to_the_scene_is_carried_as_twice_the_opacity() {
+    fn a_doubled_stage_tints_the_picture_by_twice_the_color_and_keeps_ac2s_opacity() {
         // Its alpha runs from 0.3 to 0.
         let mut e = flame();
         e.keyframes[0] = key(0.0, 0x3b8, 0.1, 0.3);
@@ -1501,17 +1531,105 @@ mod tests {
             brighten: 2.0,
             ..PLAIN
         };
-        let c = carry(&ps.emitters[0], 1.0, 1.0, &doubled).expect("it draws");
-        assert_eq!(c.tint, [1.0, 0.5, 0.0], "the hue kept");
-        let opacity = 1.0 - c.info.start_trans;
-        assert!((opacity - 0.6).abs() < 0.02, "{opacity}");
-        let blended = Drawn {
-            added: false,
+        for d in [
+            doubled,
+            Drawn {
+                added: false,
+                ..doubled
+            },
+        ] {
+            let c = carry(&ps.emitters[0], 1.0, 1.0, &d).expect("it draws");
+            assert_eq!(c.tint, [2.0, 1.0, 0.0], "twice the color");
+            let opacity = 1.0 - c.info.start_trans;
+            assert!((opacity - 0.3).abs() < 0.02, "{opacity}");
+        }
+        let gray = Drawn {
+            color: [0.5, 0.5, 0.5, 0.5],
             ..doubled
         };
-        let c = carry(&ps.emitters[0], 1.0, 1.0, &blended).expect("it draws");
+        let c = carry(&ps.emitters[0], 1.0, 1.0, &gray).expect("it draws");
+        assert_eq!(
+            c.tint,
+            [1.0, 0.5, 0.0],
+            "the color, the gray undoing the doubling"
+        );
         let opacity = 1.0 - c.info.start_trans;
-        assert!((opacity - 0.3).abs() < 0.02, "{opacity}");
+        assert!((opacity - 0.15).abs() < 0.01, "{opacity}");
+        // A texel tinted past its whole stops at it.
+        assert_eq!(tint_texel(100, 510), 200);
+        assert_eq!(tint_texel(200, 510), 255);
+        assert_eq!(tint_texel(100, 255), 100);
+    }
+
+    /// The portals' glow, from this machine's AC2 install: its material is a half gray under a
+    /// doubling stage, so AC2 draws each texel as the picture times the particle's color, held
+    /// within its whole, at the particle's own opacity (0.7 at its brightest). The converted
+    /// glow's tint and picture, and its opacity at each of AC2's keys, are those.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_portal_glow_is_tinted_and_as_opaque_as_ac2_draws_it() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = crate::ac2_world::statics::world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let ps = wr.get::<Particles>(0x3900_00C9).expect("the purple glow");
+        let drawn = particle_material(&wr, &ps).expect("drawn");
+        assert_eq!((drawn.brighten, drawn.color), (2.0, [0.5, 0.5, 0.5, 1.0]));
+        let e = &ps.emitters[0];
+        let c = carry(e, 1.0, 1.0, &drawn).expect("it draws");
+        // AC2's stage: picture x (material color x particle color) x 2, held within one, at the
+        // particle's alpha times the material's; its color where it shows, weighted by its alpha.
+        let next = next_keys(&e.keyframes);
+        let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
+        for i in 0..=100 {
+            #[allow(clippy::cast_precision_loss)]
+            let (_, col) = look_at(e, &next, 2.0 * i as f32 / 100.0 * 0.999);
+            for (k, total) in sum.iter_mut().enumerate() {
+                *total += col[k] * col[3];
+            }
+            weight += col[3];
+        }
+        for (k, total) in sum.iter().enumerate() {
+            let ac2_tint = total / weight * 0.5 * 2.0;
+            assert!(
+                (c.tint[k] - ac2_tint).abs() < 0.02,
+                "{:?} against {ac2_tint}",
+                c.tint
+            );
+        }
+        let peak = c.curve.iter().map(|k| k.opacity).fold(0.0f32, f32::max);
+        assert!(
+            (peak - 0.7).abs() < 1e-3,
+            "AC2's own 0.7 at its brightest: {peak}"
+        );
+        let picture = ac2.largest_picture(drawn.picture).expect("its picture");
+        let (mut shared, mut ids, mut out) =
+            (Shared::default(), Ids::default(), Records::default());
+        let st = tinted(
+            &ac2,
+            drawn.picture,
+            c.tint,
+            false,
+            &mut shared,
+            &mut ids,
+            &mut out,
+        )
+        .expect("tinted");
+        let surface = SurfaceTexture::decode_payload(st, &out.0[&st]).expect("its texture");
+        let rs = surface.source_levels[0];
+        let texels = &out.0[&rs][0x18..];
+        for (t, ours) in picture.texels.chunks(4).zip(texels.chunks(4)).step_by(97) {
+            for (k, at) in [(0usize, 2usize), (1, 1), (2, 0)] {
+                let want = (f32::from(t[k]) * c.tint[k]).min(255.0);
+                assert!(
+                    (f32::from(ours[at]) - want).abs() <= 2.0,
+                    "texel {t:?} -> {ours:?}, tint {:?}",
+                    c.tint
+                );
+            }
+        }
     }
 
     #[test]
