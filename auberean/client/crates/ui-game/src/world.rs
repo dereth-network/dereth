@@ -144,6 +144,9 @@ pub struct Thing {
     pub groove: i8,
     /// Its name as written over its head and in its tooltip (with its quantity).
     pub name: String,
+    /// Its name as its repository answers it (`I have no name!` when it has none): what the
+    /// radar's tooltip names it by; `None` when not known.
+    pub repository_name: Option<String>,
     /// Its name as its scripts give it, as a string reference: the names over heads and the
     /// selection's give it to their text elements, which write it once the string tables it reads
     /// are at hand. `None` when the scripts gave none (`name` stands alone).

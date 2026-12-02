@@ -7,8 +7,9 @@
 //! its place scaled from the range to the radar's radius. The dial over it turns so its north
 //! points north. Every tick while it shows it draws again.
 //!
-//! The blip under the pointer (within four pixels) names its object in the radar's tooltip, and a
-//! press on the radar then selects it. The selection's blip has brackets around it.
+//! The blip under the pointer (within four pixels) names its object in the radar's tooltip, by its
+//! name as its repository answers it ("I have no name!" for one with none, whatever its scripts
+//! write over its head), and a press on the radar then selects it. The selection's blip has brackets around it.
 //!
 //! The place line under the dial reads "Inside" in a building or a dungeon, and outdoors the
 //! map coordinates (north or south, then east or west, to a tenth); its button shows and hides
@@ -436,7 +437,8 @@ impl Radar {
             let (dx, dy) = (mx - bx, my - by);
             if (dx * dx + dy * dy).cast_unsigned() <= 16 && self.last_under_mouse == 0 {
                 self.last_under_mouse = t.id;
-                tooltip.clone_from(&t.name);
+                // D2-00684
+                tooltip.clone_from(t.repository_name.as_ref().unwrap_or(&t.name));
             }
             // The selection as the scripts last said it.
             // D2-02019

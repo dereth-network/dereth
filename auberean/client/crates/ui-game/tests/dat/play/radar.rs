@@ -159,6 +159,31 @@ fn the_blip_under_the_pointer_names_and_selects_its_object() {
     );
 }
 
+/// The radar's tooltip names a blip by its object's name as its repository answers it, not as its
+/// scripts write it over its head: an object with no name of its own (its scripts writing their
+/// error message for it) is "I have no name!" there.
+///
+/// Behaviour: ui.radar.the-tooltip-names-a-blip-by-its-repository-name
+#[test]
+fn the_tooltip_names_a_blip_by_its_repository_name() {
+    let mut ui = Ui::new(records(), 1024, 768);
+    let mut p = play(&mut ui);
+    let mut t = 0.0;
+    let mut unnamed = blip(7, 10.0, 0.0, shape::FILL);
+    unnamed.name = "Error! Name_StringInfoStat missing".to_owned();
+    unnamed.repository_name = Some("I have no name!".to_owned());
+    let w = world(0.0, false, vec![unnamed]);
+    tick(&mut ui, &mut p, &mut t, &w);
+    let root = radar_of(&p).root.expect("the radar");
+    let (rx, ry) = ui.screen_origin(root).expect("placed");
+    ui.pointer_move(rx + 71 + 8, ry + 69 + 1);
+    tick(&mut ui, &mut p, &mut t, &w);
+    let base = ui
+        .element(Token::of("BaseField"))
+        .expect("the radar's base");
+    assert_eq!(ui.element_tooltip(base), Some("I have no name!"));
+}
+
 /// The place line reads "Inside" in a building and the map coordinates outdoors; the
 /// coordinates' button hides and shows it, its tooltip saying which, the option kept.
 ///

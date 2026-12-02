@@ -815,6 +815,9 @@ pub struct Thing {
     /// Its name as its scripts write it, and the reference they gave, when they gave one.
     pub name: Option<String>,
     pub name_ref: Option<TextRef>,
+    /// Its name as its repository answers it (`I have no name!` when it has none), written: what
+    /// the radar's tooltip names it by.
+    pub repository_name: Option<String>,
     /// The name its description carries, which shows when its scripts give none.
     pub own_name: TextRef,
     /// Its kind bits.

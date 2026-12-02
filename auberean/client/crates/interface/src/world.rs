@@ -116,6 +116,7 @@ impl Gather {
                 radar: f.radar,
                 groove: f.groove,
                 name,
+                repository_name: f.repository_name.clone(),
                 name_info: f.name_ref.as_ref().map(from_view),
                 faded: drawn.is_some_and(|b| b.faded),
                 body: drawn.map(|b| Body {

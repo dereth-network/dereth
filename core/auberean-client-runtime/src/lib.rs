@@ -3075,6 +3075,16 @@ impl Client {
         })
     }
 
+    /// An object's name as its repository answers it, written (`I have no name!` when it has
+    /// none): no number of it and no script's say; `None` when no scripts run.
+    // D2-00684
+    pub fn repository_name(&mut self, object: u64) -> Option<String> {
+        self.with_host(|h| {
+            let name = repository::name(h, object);
+            crate::text::from_script(&name).text(&mut h.text)
+        })
+    }
+
     /// An object's name as its scripts give it for a number of it, as a string reference, for a
     /// text element to write once the string tables it reads are at hand; `None` as for
     /// [`Self::object_name`].

@@ -8,6 +8,7 @@ not how it was done.
 ## Unreleased
 - Names over heads no longer show for things you have not seen yet.
 - Clicking no longer selects things hidden behind walls.
+- The radar's tooltip shows "I have no name!" for unnamed things, as in AC2.
 
 ## 0.1.16 (2026-11-30)
 - No changes of its own; built with the latest shared code.

@@ -142,6 +142,8 @@ const TEXT_KINDS: u32 = 25;
 struct Facts {
     name: Option<String>,
     name_ref: Option<auberean_text::StringInfo>,
+    /// Its name as its repository answers it, asked with the name.
+    repository_name: Option<String>,
     kind: u32,
     groove: i8,
     owner: Option<u64>,
@@ -798,6 +800,7 @@ impl Client {
                 let quantity = self.model.object(id).map_or(1, |o| quantity(&o.weenie));
                 f.name_ref = self.object_name_info(id, quantity);
                 f.name = f.name_ref.as_ref().and_then(|i| self.write_info(i));
+                f.repository_name = self.repository_name(id);
             }
             #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
             {
@@ -844,6 +847,7 @@ impl Client {
                 parent: o.parent.map(|(p, _)| p),
                 name: f.name.clone(),
                 name_ref: f.name_ref.as_ref().map(to_view),
+                repository_name: f.repository_name.clone(),
                 own_name: to_view(&from_wire(&o.weenie.name)),
                 kind: f.kind,
                 groove: f.groove,

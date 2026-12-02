@@ -2257,6 +2257,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "ui.radar.the-tooltip-names-a-blip-by-its-repository-name",
+        says: "The radar's tooltip names a blip by its object's name as its repository answers it, \
+               not as its scripts write it over its head: an object with no name of its own is \
+               \"I have no name!\" there.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-UI-RADAR-TOOLTIP-NAME"),
+        station: "auberean-ui-game::dat::play::radar::the_tooltip_names_a_blip_by_its_repository_name",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "ui.scrollbar.a-list-showing-all-its-rows-leaves-the-widget-long",
         says: "A list that comes to show all its rows disables its bar and leaves the widget as it \
                was laid out just before, long and showing; its rows laid out again, it stays; its \
