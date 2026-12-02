@@ -2896,6 +2896,10 @@ struct LandContext {
     /// body's physics; `None` before it is first wanted, or where it could not be started.
     cell_worker: Option<bake_worker::CellWorker>,
     cell_worker_failed: bool,
+    /// The thread that lets go of what the bakes are done with while the landscape streams;
+    /// `None` before it is first wanted, or where it could not be started.
+    discards: Option<bake_worker::Discards>,
+    discards_failed: bool,
     /// The blocks asked of it and not yet taken.
     cells_asked: HashSet<(i32, i32)>,
     /// How many blocks' objects have been baked on the frame, and how many off it.

@@ -190,6 +190,8 @@ impl SceneDraw {
             bakes_on_frame: HashSet::new(),
             cell_worker: None,
             cell_worker_failed: false,
+            discards: None,
+            discards_failed: false,
             cells_asked: HashSet::new(),
             objects_baked: (0, 0),
             pictures: None,

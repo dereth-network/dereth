@@ -1030,74 +1030,263 @@ pub(crate) fn build_meshes_with(
 ) -> Result<Vec<PartMesh>, RenderError> {
     let mut out = Vec::with_capacity(groups.len());
     for g in groups {
-        let appearance = cache.appearance_for(store, textures, g.surface, overrides);
-        let key = GroupKey {
+        let Some((r, alpha)) = resolve_group(
+            (store, cache, textures, gpu),
+            (g.surface, g.two_sided, g.tiled),
+            overrides,
+            defer.as_deref_mut(),
+        )?
+        else {
+            continue;
+        };
+        out.push(part_mesh(&r, g.surface, group_vertices(g, place, alpha)));
+    }
+    Ok(out)
+}
+
+/// A surface group's vertices written ahead of its surface ([`Self::of`]), on any thread: the
+/// vertices [`build_meshes_with`] writes, all but their alpha, which the surface gives when the
+/// group is finished ([`build_ready_meshes`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReadyGroup {
+    surface: Option<DataId>,
+    two_sided: bool,
+    tiled: bool,
+    /// The vertices, at full alpha.
+    pub(crate) vertices: Vec<u8>,
+}
+
+impl ReadyGroup {
+    /// `g`'s vertices, placed by `place` as [`build_meshes_with`] places them.
+    pub(crate) fn of(
+        g: &dereth_client_runtime::models::SurfaceGroup,
+        place: Option<&Frame>,
+    ) -> Self {
+        Self {
             surface: g.surface,
             two_sided: g.two_sided,
             tiled: g.tiled,
-            appearance,
-        };
-        let honour = cache.surface_translucency;
-        let r = match defer.as_deref_mut() {
-            Some(w) => match cache.resolve_with(store, textures, gpu, key, Some(w))? {
-                Some(r) => r,
-                None => continue,
-            },
-            None => cache.resolve(store, textures, gpu, key)?,
-        };
-        // Surface setup's `curr_alpha` is per **surface group**, which is exactly
-        // what `resolve` is keyed by, so the whole group's vertices take one word.
-        let diffuse = vertex_diffuse(if honour { r.vertex_alpha } else { 0xFF });
-        let mut vertices = Vec::with_capacity(g.vertices.len() * OBJECT_VERTEX_STRIDE);
-        let rot = place.map(|f| dereth_terrain::math::l2g(f.rotation));
-        for (i, (pt, u, v)) in g.vertices.iter().enumerate() {
-            let w = match place {
-                Some(f) => dereth_terrain::math::localtoglobal(f, *pt),
-                None => *pt,
-            };
-            vertices.extend_from_slice(&w.x.to_le_bytes());
-            vertices.extend_from_slice(&w.y.to_le_bytes());
-            vertices.extend_from_slice(&w.z.to_le_bytes());
-            // The normal (`D3DFVF_NORMAL`) the vertex copy
-            // copies into the `0x152` vertex; rotated with the folded frame exactly as the
-            // position is placed by it, so a cell baked flat keeps its normals in the same
-            // space as its positions. Missing normals (a `SurfaceGroup` built by a test
-            // without them) fall to zero, which the lighting reads as "faces nothing".
-            let n = g.normals.get(i).copied().unwrap_or(Vec3::ZERO);
-            let n = match rot {
-                Some(m) => dereth_terrain::math::localtoglobalvec(m, n),
-                None => n,
-            };
-            vertices.extend_from_slice(&n.x.to_le_bytes());
-            vertices.extend_from_slice(&n.y.to_le_bytes());
-            vertices.extend_from_slice(&n.z.to_le_bytes());
-            // White, at surface setup's vertex alpha. The RGB stays `0xFFFFFF` exactly as the
-            // client writes it (the vertex copy's `alpha << 0x18 | 0xffffff`): with
-            // the diffuse colour source set to the vertex, this white *is* the material the
-            // fixed-function lighting multiplies the lights into, and an
-            // env-cell mesh has the static-light burn overwrite it with
-            // the burned static light each frame the pool changes. The **alpha** is the
-            // surface's current alpha, not a literal.
-            vertices.extend_from_slice(&diffuse.to_le_bytes());
-            vertices.extend_from_slice(&u.to_le_bytes());
-            vertices.extend_from_slice(&v.to_le_bytes());
+            vertices: group_vertices(g, place, 0xFF),
         }
-        out.push(PartMesh {
-            key: r.key,
-            surface_type: r.surface_type,
-            key_material_alpha: r.key_material_alpha,
-            key_force_alpha: r.key_force_alpha,
-            key_detail: r.key_detail,
-            own_detail: r.own_detail,
-            key_own_detail: r.key_own_detail,
-            alpha_ref: r.alpha_ref,
-            texture: r.texture,
-            sampler: r.sampler,
-            subset_mask: r.subset_mask,
-            surface: g.surface,
-            luminosity: r.luminosity,
-            vertices,
-        });
+    }
+}
+
+/// [`build_meshes_with`] for groups whose vertices were written ahead ([`ReadyGroup`]), with no
+/// overrides: each group's surface resolved, and its vertices given the surface's alpha. The
+/// meshes are those [`build_meshes_with`] makes from the same groups.
+pub(crate) fn build_ready_meshes(
+    store: &RetailDatStore,
+    cache: &mut BakeCache,
+    textures: &TextureStore<'_>,
+    gpu: &mut Gpu,
+    groups: Vec<ReadyGroup>,
+    mut defer: Option<&mut crate::mip_worker::MipWorker>,
+) -> Result<Vec<PartMesh>, RenderError> {
+    let mut out = Vec::with_capacity(groups.len());
+    for g in groups {
+        let Some((r, alpha)) = resolve_group(
+            (store, cache, textures, gpu),
+            (g.surface, g.two_sided, g.tiled),
+            None,
+            defer.as_deref_mut(),
+        )?
+        else {
+            continue;
+        };
+        let mut vertices = g.vertices;
+        set_vertex_alpha(&mut vertices, alpha);
+        out.push(part_mesh(&r, g.surface, vertices));
     }
     Ok(out)
+}
+
+/// A group's surface (`surface`, two-sided, tiled) resolved as mesh building resolves it, and the
+/// alpha its vertices take; `None` while `defer` is still building the surface's mip chain.
+fn resolve_group(
+    (store, cache, textures, gpu): (&RetailDatStore, &mut BakeCache, &TextureStore<'_>, &mut Gpu),
+    (surface, two_sided, tiled): (Option<DataId>, bool, bool),
+    overrides: Option<&dereth_animation::parts::SurfaceOverrides>,
+    defer: Option<&mut crate::mip_worker::MipWorker>,
+) -> Result<Option<(ResolvedSurface, u8)>, RenderError> {
+    let appearance = cache.appearance_for(store, textures, surface, overrides);
+    let key = GroupKey {
+        surface,
+        two_sided,
+        tiled,
+        appearance,
+    };
+    let honour = cache.surface_translucency;
+    let r = match defer {
+        Some(w) => match cache.resolve_with(store, textures, gpu, key, Some(w))? {
+            Some(r) => r,
+            None => return Ok(None),
+        },
+        None => cache.resolve(store, textures, gpu, key)?,
+    };
+    // Surface setup's `curr_alpha` is per **surface group**, which is exactly
+    // what `resolve` is keyed by, so the whole group's vertices take one word.
+    Ok(Some((r, if honour { r.vertex_alpha } else { 0xFF })))
+}
+
+/// Give every vertex of `vertices` alpha `alpha`.
+fn set_vertex_alpha(vertices: &mut [u8], alpha: u8) {
+    if alpha == 0xFF {
+        return;
+    }
+    for v in vertices.as_chunks_mut::<OBJECT_VERTEX_STRIDE>().0 {
+        v[VERTEX_ALPHA_BYTE] = alpha;
+    }
+}
+
+/// Group `g`'s vertices at alpha `alpha`, placed by `place`.
+fn group_vertices(
+    g: &dereth_client_runtime::models::SurfaceGroup,
+    place: Option<&Frame>,
+    alpha: u8,
+) -> Vec<u8> {
+    let diffuse = vertex_diffuse(alpha);
+    let mut vertices = Vec::with_capacity(g.vertices.len() * OBJECT_VERTEX_STRIDE);
+    let rot = place.map(|f| dereth_terrain::math::l2g(f.rotation));
+    for (i, (pt, u, v)) in g.vertices.iter().enumerate() {
+        let w = match place {
+            Some(f) => dereth_terrain::math::localtoglobal(f, *pt),
+            None => *pt,
+        };
+        vertices.extend_from_slice(&w.x.to_le_bytes());
+        vertices.extend_from_slice(&w.y.to_le_bytes());
+        vertices.extend_from_slice(&w.z.to_le_bytes());
+        // The normal (`D3DFVF_NORMAL`) the vertex copy
+        // copies into the `0x152` vertex; rotated with the folded frame exactly as the
+        // position is placed by it, so a cell baked flat keeps its normals in the same
+        // space as its positions. Missing normals (a `SurfaceGroup` built by a test
+        // without them) fall to zero, which the lighting reads as "faces nothing".
+        let n = g.normals.get(i).copied().unwrap_or(Vec3::ZERO);
+        let n = match rot {
+            Some(m) => dereth_terrain::math::localtoglobalvec(m, n),
+            None => n,
+        };
+        vertices.extend_from_slice(&n.x.to_le_bytes());
+        vertices.extend_from_slice(&n.y.to_le_bytes());
+        vertices.extend_from_slice(&n.z.to_le_bytes());
+        // White, at surface setup's vertex alpha. The RGB stays `0xFFFFFF` exactly as the
+        // client writes it (the vertex copy's `alpha << 0x18 | 0xffffff`): with
+        // the diffuse colour source set to the vertex, this white *is* the material the
+        // fixed-function lighting multiplies the lights into, and an
+        // env-cell mesh has the static-light burn overwrite it with
+        // the burned static light each frame the pool changes. The **alpha** is the
+        // surface's current alpha, not a literal.
+        vertices.extend_from_slice(&diffuse.to_le_bytes());
+        vertices.extend_from_slice(&u.to_le_bytes());
+        vertices.extend_from_slice(&v.to_le_bytes());
+    }
+    vertices
+}
+
+/// The mesh of a group of `surface`, resolved to `r`, of `vertices`.
+fn part_mesh(r: &ResolvedSurface, surface: Option<DataId>, vertices: Vec<u8>) -> PartMesh {
+    PartMesh {
+        key: r.key,
+        surface_type: r.surface_type,
+        key_material_alpha: r.key_material_alpha,
+        key_force_alpha: r.key_force_alpha,
+        key_detail: r.key_detail,
+        own_detail: r.own_detail,
+        key_own_detail: r.key_own_detail,
+        alpha_ref: r.alpha_ref,
+        texture: r.texture,
+        sampler: r.sampler,
+        subset_mask: r.subset_mask,
+        surface,
+        luminosity: r.luminosity,
+        vertices,
+    }
+}
+
+#[cfg(test)]
+mod ready_group_tests {
+    //! Behaviour: none (two ways the client builds the same cell meshes, not a retail claim)
+    use super::*;
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
+
+    /// A cell's surface group whose vertices are written ahead, off the frame, and lit there by the
+    /// world's room light, is the group built and lit on the frame, byte for byte, at the alpha
+    /// its surface gives: full, half, or none, and in a room the record names or one it does not.
+    #[test]
+    fn a_group_written_ahead_and_lit_is_the_group_built_and_lit_on_the_frame() {
+        use dereth_assets::SwVertex;
+        let room: Vec<SwVertex> = [
+            (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
+            (Vec3::new(4.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
+            (Vec3::new(4.0, 3.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+        ]
+        .into_iter()
+        .zip(0..)
+        .map(|((position, normal), id)| SwVertex {
+            id,
+            position,
+            normal,
+            uvs: vec![(0.0, 0.0)],
+        })
+        .collect();
+        // Two triangles of the room's own vertices, and one corner it does not hold.
+        let corners = [0, 1, 2, 2, 1, 0];
+        let mut g = dereth_client_runtime::models::SurfaceGroup {
+            surface: Some(DataId(0x0800_0001)),
+            two_sided: false,
+            tiled: true,
+            vertices: corners
+                .iter()
+                .map(|&i: &usize| (room[i].position, 0.25, 0.75))
+                .collect(),
+            normals: corners.iter().map(|&i: &usize| room[i].normal).collect(),
+        };
+        g.vertices.push((Vec3::new(9.0, 9.0, 9.0), 1.0, 0.0));
+        g.normals.push(Vec3::new(0.0, 1.0, 0.0));
+        let frame = Frame::new(
+            Vec3::new(10.0, 20.0, 1.0),
+            dereth_primitives::Quat::new(
+                std::f32::consts::FRAC_1_SQRT_2,
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ),
+        );
+        let record = RoomLight::decode(&RoomLight::encode(&[RoomCell {
+            cell: 0xFEF1_0101,
+            colors: vec![[10, 20, 30], [40, 50, 60], [70, 80, 90]],
+        }]))
+        .expect("the record reads");
+        let light = |vertices: &mut Vec<u8>, cell: u32| {
+            super::super::ac2_content::room_light::light_room(
+                std::iter::once(vertices),
+                Some(&record),
+                cell,
+                &room,
+                &frame,
+            )
+        };
+        for cell in [0xFEF1_0101, 0xFEF1_0102] {
+            for alpha in [0xFF, 0x80, 0x00] {
+                let mut on_frame = group_vertices(&g, Some(&frame), alpha);
+                let lit = light(&mut on_frame, cell);
+                let mut ready = ReadyGroup::of(&g, Some(&frame));
+                assert_eq!(light(&mut ready.vertices, cell), lit);
+                set_vertex_alpha(&mut ready.vertices, alpha);
+                assert_eq!(
+                    (ready.surface, ready.two_sided, ready.tiled),
+                    (g.surface, g.two_sided, g.tiled)
+                );
+                assert_eq!(
+                    ready.vertices, on_frame,
+                    "room {cell:#010X} at alpha {alpha:#04X}"
+                );
+                let first = &on_frame[OBJECT_DIFFUSE_OFFSET..][..4];
+                if lit {
+                    assert_eq!(first, [30, 20, 10, alpha], "lit by its own color");
+                } else {
+                    assert_eq!(first, [0xFF, 0xFF, 0xFF, alpha], "left white for the burn");
+                }
+            }
+        }
+    }
 }

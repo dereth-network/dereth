@@ -993,8 +993,10 @@ impl SceneDraw {
 
     /// A digest of every resident block's baked objects, for the tests that compare two bakes:
     /// each batch's surface, its vertices and which placement and level each run of them is,
-    /// and each degrading placement's centre, block by block. The pictures' device slots are
-    /// left out, since two devices number them as they come.
+    /// each degrading placement's centre, and each interior cell's meshes, block by block. The
+    /// pictures' device slots are left out, since two devices number them as they come, and so
+    /// are the colors the static-light burn writes over a cell's vertices, which follow the lights
+    /// resident when the scene was last updated.
     #[must_use]
     pub fn baked_objects_digest(&self) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
@@ -1016,6 +1018,25 @@ impl SceneDraw {
             for p in &b.degrade {
                 for v in [p.centre.x, p.centre.y, p.centre.z, p.scale_z] {
                     v.to_bits().hash(&mut h);
+                }
+            }
+            for c in &b.env_cells {
+                c.id.hash(&mut h);
+                c.own_light.hash(&mut h);
+                for m in &c.meshes {
+                    m.key.hash(&mut h);
+                    m.texture.is_some().hash(&mut h);
+                    m.surface_type.hash(&mut h);
+                    m.surface.hash(&mut h);
+                    m.alpha_ref.hash(&mut h);
+                    for v in m.vertices.as_chunks::<OBJECT_VERTEX_STRIDE>().0 {
+                        if c.own_light {
+                            v.hash(&mut h);
+                        } else {
+                            v[..OBJECT_DIFFUSE_OFFSET].hash(&mut h);
+                            v[VERTEX_ALPHA_BYTE..].hash(&mut h);
+                        }
+                    }
                 }
             }
         }

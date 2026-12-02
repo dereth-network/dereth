@@ -4,8 +4,10 @@
 //! bake that needs no device is made on a thread of its own: the block's mesh, what stands on it
 //! ([`land::place_objects`]) and every placement's triangles gathered by surface
 //! ([`land::gather_objects`]), which together are most of a bake's time. A few threads bake at
-//! once ([`bake_threads`]), each block on one of them, so the blocks round a portal's arrival are
-//! baked side by side rather than one after another. The frame finishes them:
+//! once, each block on one of them, so the blocks round a portal's arrival are baked side by side
+//! rather than one after another; how many, and on how many threads each makes its pictures, the
+//! machine's size says, a share of it kept for the frame ([`pool_shape_for`]). The frame finishes
+//! them:
 //! the pictures and pipeline states the surfaces resolve to, the interior cells and the
 //! buildings' openings ([`LandContext::finish_objects`]). Both sides run the same functions as a
 //! bake on the frame does, so a block baked off the frame is the block baked on it; an offline run
@@ -15,6 +17,10 @@
 //! as texture resolution decodes them, with their compressed mip chains, and works out each
 //! surface's bounding sphere: the frame resolves the surfaces from those. Bakes under way at once
 //! share the pictures they decode ([`SharedPictures`]): neighboring blocks name many of the same.
+//!
+//! The bake makes the block's interior cells' meshes ready too, as far as they are without the
+//! device ([`land::ReadyRooms`]): triangulated, their vertices written and lit by the world's room
+//! light. The frame resolves their surfaces and takes them.
 //!
 //! With a body in the world, the bake also makes the block's interior cells ready for its
 //! physics from the same decode ([`DatLandSource::prepare_decoded_cells`]), and the frame takes
@@ -30,7 +36,7 @@ use std::sync::{mpsc, Condvar, Mutex, PoisonError};
 use dereth_primitives::LandblockId;
 use dereth_world_data::land_source::{DatLandSource, PreparedCells};
 
-use super::land::{self, ObjectKnobs, PreparedObjects};
+use super::land::{self, ObjectKnobs, PreparedObjects, ReadyRooms};
 use super::*;
 
 /// What every bake off the frame is made from: the files, the land's region and ground, and the
@@ -49,6 +55,8 @@ pub(super) struct BakeFrom {
     /// The texture detail and image scale the surfaces' pictures are decoded at, and whether
     /// the files held their high-resolution pictures.
     pub(super) pictures: (u32, dereth_render::texture::ImageScale, bool),
+    /// The world's room light, which lights the interior cells' meshes.
+    pub(super) room_light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
 }
 
 /// What a bake off the frame was made for: compared with what the frame would bake the block for
@@ -212,17 +220,45 @@ fn run<J: ForBlock, R, S>(
     }
 }
 
-/// How many blocks are baked at once off the frame on a machine of `cores` hardware threads: one
-/// for every four, and at least one, so a small machine bakes one at a time as before. At most
-/// four: each bake decodes its pictures on a few threads of its own, and the frame keeps cores of
-/// its own.
-fn bake_threads_for(cores: usize) -> usize {
-    (cores / 4).clamp(1, 4)
+/// How many threads one picture's mip chain may spread a level's encode across, its own thread
+/// included: the most the picture codecs take for one level.
+const PICTURE_SPREAD: usize = 4;
+
+/// How many of a machine's `cores` hardware threads the bakes leave alone: a quarter, and at
+/// least two. They are the frame's own thread, the device's, and the scene's other workers' (the
+/// mip chains, the ground's pictures, the interior cells).
+fn reserved_for(cores: usize) -> usize {
+    cores.div_ceil(4).max(2)
 }
 
-/// [`bake_threads_for`] this machine; one where it cannot say (a build with no threads).
-fn bake_threads() -> usize {
-    bake_threads_for(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+/// How many of the bakes' pictures are made at once on a machine of `cores` hardware threads,
+/// all the bakes together: as many as fill what the bakes may use, the threads [`reserved_for`]
+/// the frame kept back, each picture taken to spread over [`PICTURE_SPREAD`] threads. At least
+/// one.
+fn pictures_at_once(cores: usize) -> usize {
+    (cores.saturating_sub(reserved_for(cores)) / PICTURE_SPREAD).max(1)
+}
+
+/// How many blocks are baked at once off the frame on a machine of `cores` hardware threads, and
+/// on how many threads each makes its pictures: [`pictures_at_once`] shared out, a bake for
+/// every two of them and at most four, so that a portal's arrival bakes the blocks round it side
+/// by side where the machine has room and a dungeon block's many pictures still go a few at a
+/// time. A small machine bakes one block at a time, a picture at a time.
+fn pool_shape_for(cores: usize) -> (usize, usize) {
+    let pictures = pictures_at_once(cores);
+    let bakes = (pictures / 2).clamp(1, 4);
+    (bakes, picture_threads_for(cores, bakes))
+}
+
+/// How many threads each of `bakes` bakes makes its pictures on, on a machine of `cores` hardware
+/// threads: its share of [`pictures_at_once`], at least one.
+fn picture_threads_for(cores: usize, bakes: usize) -> usize {
+    (pictures_at_once(cores) / bakes.max(1)).max(1)
+}
+
+/// This machine's hardware threads; one where it cannot say (a build with no threads).
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
 }
 
 /// The most pictures [`SharedPictures`] keeps: past it they are forgotten, and decoded again where
@@ -317,15 +353,21 @@ impl std::fmt::Debug for BakeWorker {
 }
 
 impl BakeWorker {
-    /// Start [`bake_threads`] threads, or `threads` when given; `None` where not one can be
-    /// started, and blocks are baked on the frame.
+    /// Start as many threads as [`pool_shape_for`] this machine says, or `threads` when given,
+    /// each making its pictures on its share of the machine ([`picture_threads_for`]); `None`
+    /// where not one can be started, and blocks are baked on the frame.
     pub(super) fn start(threads: Option<usize>) -> Option<Self> {
         let pictures: Arc<SharedPictures<BakeFrom, PrefetchedTexture>> = Arc::default();
+        let cores = cores();
+        let bakes = threads.unwrap_or_else(|| pool_shape_for(cores).0);
+        let picture_threads = picture_threads_for(cores, bakes);
         Pool::start(
             "landblock bakes",
-            threads.unwrap_or_else(bake_threads),
-            move || (BakeCache::default(), Arc::clone(&pictures)),
-            |job: BakeJob, (cache, pictures)| (job.key.spec, bake(job, cache, pictures)),
+            bakes,
+            move || (BakeCache::default(), Arc::clone(&pictures), picture_threads),
+            |job: BakeJob, (cache, pictures, picture_threads)| {
+                (job.key.spec, bake(job, cache, pictures, *picture_threads))
+            },
         )
         .map(Self)
     }
@@ -399,13 +441,47 @@ impl CellWorker {
     }
 }
 
+/// The thread that lets go of what the frame is done with, so that freeing it takes no share of
+/// the frame: a dungeon block's decoded cells are many small pieces, and freeing them on the frame
+/// takes tens of milliseconds. What it is given is dropped there as it comes, in order.
+pub(super) struct Discards(mpsc::Sender<Box<dyn Send>>);
+
+impl std::fmt::Debug for Discards {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Discards").finish_non_exhaustive()
+    }
+}
+
+impl Discards {
+    /// Start the thread; `None` where it cannot be started, and what the frame is done with is
+    /// dropped on the frame.
+    pub(super) fn start() -> Option<Self> {
+        let (send, take) = mpsc::channel::<Box<dyn Send>>();
+        crate::workers::spawn("discards", move || {
+            for discarded in take {
+                drop(discarded);
+            }
+        })
+        .ok()?;
+        Some(Self(send))
+    }
+
+    /// Let go of `what` on the thread; here, where the thread has gone.
+    pub(super) fn discard(&self, what: Box<dyn Send>) {
+        if let Err(mpsc::SendError(what)) = self.0.send(what) {
+            drop(what);
+        }
+    }
+}
+
 /// `job`'s block baked as far as it is without the device, through `cache`, its pictures shared
-/// with the other bakes under way through `pictures`; `None` for a block whose record the files
-/// do not hold.
+/// with the other bakes under way through `pictures` and made `picture_threads` at a time; `None`
+/// for a block whose record the files do not hold.
 fn bake(
     job: BakeJob,
     cache: &mut BakeCache,
     pictures: &SharedPictures<BakeFrom, PrefetchedTexture>,
+    picture_threads: usize,
 ) -> Option<BakeDone> {
     let _underway = pictures.enter(&job.from);
     let from = &*job.from;
@@ -440,6 +516,7 @@ fn bake(
     let mut models: HashSet<DataId> = HashSet::new();
     let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
     let cells = cell_loader.load_block(&from.store, block);
+    let rooms = ReadyRooms::of(&cells, from.room_light.clone());
     // The same cells for the body's physics, which the frame would otherwise decode again.
     let physics_cells = job
         .land
@@ -479,7 +556,7 @@ fn bake(
         .into_iter()
         .filter(|s| !job.known.contains(s))
         .collect();
-    let textures = in_parallel(&wanted, picture_threads(), |&s| {
+    let textures = in_parallel(&wanted, picture_threads, |&s| {
         pictures
             .picture(&job.from, s, || prefetch(from, s))
             .map(|t| (s, t))
@@ -498,16 +575,10 @@ fn bake(
             objects_visual: false,
             textures,
             cells: Some(cells),
+            rooms: Some(rooms),
         },
         physics_cells,
     })
-}
-
-/// How many of a block's pictures are made at once off the frame. Each one's halvings already
-/// spread over up to four threads, so a few at a time fill the machine: a block of large pictures
-/// is drawn sooner, the frame keeping cores of its own.
-fn picture_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 8))
 }
 
 /// `f` of each of `items`, in their order, made on up to `threads` threads at once, each taking
@@ -829,11 +900,18 @@ impl SceneDraw {
             land.bake.image_scale,
             store.highres_granted(),
         );
-        if let Some(from) = land
-            .bake_from
-            .as_ref()
-            .filter(|f| f.epoch == land.bake_epoch && f.knobs == knobs && f.pictures == pictures)
-        {
+        let room_light = land.bake.room_light.clone();
+        let same_light = |f: &BakeFrom| match (f.room_light.as_ref(), room_light.as_ref()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if let Some(from) = land.bake_from.as_ref().filter(|f| {
+            f.epoch == land.bake_epoch
+                && f.knobs == knobs
+                && f.pictures == pictures
+                && same_light(f)
+        }) {
             return Arc::clone(from);
         }
         let from = Arc::new(BakeFrom {
@@ -845,6 +923,7 @@ impl SceneDraw {
             table: land.table.clone(),
             knobs,
             pictures,
+            room_light,
         });
         land.bake_from = Some(Arc::clone(&from));
         from
@@ -990,21 +1069,58 @@ mod tests {
         );
     }
 
-    /// A machine of fewer than eight hardware threads bakes one block at a time, keeping the
-    /// rest for the frame; a larger one bakes one for every four of its threads, at most four.
+    /// What the frame is done with is let go of on the discards thread, not on the frame.
     #[test]
-    fn a_small_machine_bakes_one_block_at_a_time_and_a_large_one_a_few() {
-        for (cores, threads) in [
-            (1, 1),
-            (2, 1),
-            (4, 1),
-            (7, 1),
-            (8, 2),
-            (12, 3),
-            (16, 4),
-            (64, 4),
-        ] {
-            assert_eq!(bake_threads_for(cores), threads, "{cores} hardware threads");
+    fn what_the_frame_discards_is_dropped_on_the_discards_thread() {
+        struct Tells(mpsc::Sender<Option<String>>);
+        impl Drop for Tells {
+            fn drop(&mut self) {
+                let _ = self
+                    .0
+                    .send(std::thread::current().name().map(str::to_owned));
+            }
         }
+        let discards = Discards::start().expect("the thread starts");
+        let (tell, told) = mpsc::channel();
+        discards.discard(Box::new(Tells(tell)));
+        // A guard against a hang, not a measure.
+        let dropped_on = told
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("it is dropped");
+        assert_eq!(dropped_on.as_deref(), Some("discards"));
+    }
+
+    /// The bake pool keeps a quarter of the machine, and at least two threads, for the frame:
+    /// its bakes' pictures, each spread over up to [`PICTURE_SPREAD`] threads, never take more
+    /// than the rest, past one bake of one picture at a time. A small machine bakes one block at a
+    /// time a picture at a time; a larger one a few side by side, at most four.
+    #[test]
+    fn the_bake_pool_leaves_the_frame_its_share_of_the_machine() {
+        for (cores, shape) in [
+            (1, (1, 1)),
+            (2, (1, 1)),
+            (4, (1, 1)),
+            (8, (1, 1)),
+            (12, (1, 2)),
+            (16, (1, 3)),
+            (24, (2, 2)),
+            (32, (3, 2)),
+            (64, (4, 3)),
+            (128, (4, 6)),
+        ] {
+            assert_eq!(pool_shape_for(cores), shape, "{cores} hardware threads");
+            let (bakes, pictures) = shape;
+            let kept = reserved_for(cores);
+            assert!(kept >= 2 && kept * 4 >= cores, "{cores}: {kept} kept");
+            assert!(
+                bakes * pictures == 1 || bakes * pictures * PICTURE_SPREAD <= cores - kept,
+                "{cores}: {bakes} bakes of {pictures} pictures leave {kept} threads"
+            );
+        }
+        // Told how many bakes, each takes its share, and one picture at a time past it.
+        assert_eq!(picture_threads_for(32, 1), 6);
+        assert_eq!(picture_threads_for(32, 4), 1);
+        assert_eq!(picture_threads_for(32, 9), 1);
+        assert_eq!(picture_threads_for(8, 0), 1);
     }
 }

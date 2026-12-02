@@ -366,6 +366,7 @@ impl LandContext {
             objects_visual: self.objects.is_some(),
             textures: Vec::new(),
             cells: None,
+            rooms: None,
         };
         self.finish_objects(store, gpu, (lb, bx, by), prepared, cell_statics, knobs)
     }
@@ -388,6 +389,7 @@ impl LandContext {
             objects_visual,
             textures,
             cells,
+            rooms,
         } = prepared;
         // The pictures decoded off the frame, for the surfaces resolved below, and their mip
         // chains for the mip worker.
@@ -501,7 +503,7 @@ impl LandContext {
         let (env_cells, cell_statics, cell_lights) = self.bake_env_cells(
             store,
             gpu,
-            (block, lb, cells),
+            (block, lb, cells, rooms),
             (shell_list, &shells),
             cell_statics,
             part_degrades,
@@ -572,7 +574,10 @@ impl LandContext {
     /// Build one block's interior cells for drawing, including each cell mesh.
     ///
     /// Each cell record's polygons are triangulated against the **cell's own**
-    /// surface list and composed into block-local space by the cell's placement frame.
+    /// surface list and composed into block-local space by the cell's placement frame. Where a
+    /// bake off the frame read the cells, it made their meshes ready as far as they are without
+    /// the device too ([`ReadyRooms`]), and they are finished here; while the landscape streams,
+    /// the cells are let go of on a thread of their own ([`bake_worker::Discards`]) once built.
     ///
     /// The second half of a cell is its static tables,
     /// pictures, stairs and fireplaces the cell bakes in. They are baked into per-cell batches
@@ -595,10 +600,11 @@ impl LandContext {
         &mut self,
         store: &RetailDatStore,
         gpu: &mut Gpu,
-        (block, lb, read): (
+        (block, lb, read, rooms): (
             u16,
             &CellLandblock,
             Option<Vec<dereth_world_data::env_cells::DecodedCell>>,
+            Option<ReadyRooms>,
         ),
         shells: (&[dereth_assets::world::BuildInfo], &[bool]),
         want_statics: bool,
@@ -620,6 +626,11 @@ impl LandContext {
         if decoded.is_empty() {
             return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
+        // Each cell's mesh made ready off the frame, where it was made for these cells in the
+        // light the rooms are lit by now.
+        let mut ready = rooms
+            .map(|r| r.for_cells(decoded.len(), self.bake.room_light.as_ref()))
+            .unwrap_or_default();
         // The interior half of the house barrier and every cell's statics are the world
         // builder's (`interior_content`); this bake draws the cells and the statics.
         let (interior_restrictions, per_cell_statics) = interior_content(&decoded, want_statics);
@@ -671,7 +682,7 @@ impl LandContext {
         // stands the same wall torch forty times.
         let mut setup_lights: HashMap<DataId, Vec<LightInfo>> = HashMap::new();
         let mut setup_defaults: HashMap<DataId, crate::particles::StaticDefaults> = HashMap::new();
-        for (d, statics) in decoded.iter().zip(per_cell_statics) {
+        for (i, (d, statics)) in decoded.iter().zip(per_cell_statics).enumerate() {
             // The vertices are emitted white here and `burn_static_lighting` writes
             // the static-light burn's colour over them once the pool is
             // known; `minimize_envcell_lighting` picks the dynamic lights at draw.
@@ -692,6 +703,8 @@ impl LandContext {
             } else {
                 None
             };
+            let ready_room = ready.get_mut(i).and_then(Option::take);
+            let lit = ready_room.as_ref().map(|r| r.lit);
             let mut meshes = match (
                 &room,
                 self.objects.as_mut(),
@@ -714,22 +727,27 @@ impl LandContext {
                         defer,
                     )
                 }
-                _ => {
-                    let groups = dereth_client_runtime::models::triangulate_cell(
-                        &d.structure,
-                        &d.cell.surfaces,
-                    );
-                    build_meshes_with(
-                        store,
-                        &mut self.bake,
-                        &textures,
-                        gpu,
-                        &groups,
-                        None,
-                        Some(&d.cell.frame),
-                        defer,
-                    )
-                }
+                _ => match ready_room {
+                    Some(r) => {
+                        build_ready_meshes(store, &mut self.bake, &textures, gpu, r.groups, defer)
+                    }
+                    None => {
+                        let groups = dereth_client_runtime::models::triangulate_cell(
+                            &d.structure,
+                            &d.cell.surfaces,
+                        );
+                        build_meshes_with(
+                            store,
+                            &mut self.bake,
+                            &textures,
+                            gpu,
+                            &groups,
+                            None,
+                            Some(&d.cell.frame),
+                            defer,
+                        )
+                    }
+                },
             }
             .map_err(|e| WorldError::Render(e.to_string()))?;
             let from_look = room.is_some();
@@ -944,15 +962,18 @@ impl LandContext {
                 }
             }
             all_statics.extend_from_slice(&statics);
-            // A converted world's room lit as its own lights bake it, in place of the burn.
+            // A converted world's room lit as its own lights bake it, in place of the burn: lit
+            // already where its mesh was made ready off the frame.
             let own_light = !from_look
-                && super::ac2_content::room_light::light_room(
-                    meshes.iter_mut().map(|m| &mut m.vertices),
-                    self.bake.room_light.as_deref(),
-                    d.id.0,
-                    &d.structure.vertex_array.vertices,
-                    &d.cell.frame,
-                );
+                && lit.unwrap_or_else(|| {
+                    super::ac2_content::room_light::light_room(
+                        meshes.iter_mut().map(|m| &mut m.vertices),
+                        self.bake.room_light.as_deref(),
+                        d.id.0,
+                        &d.structure.vertex_array.vertices,
+                        &d.cell.frame,
+                    )
+                });
             out.push(EnvCellDraw {
                 id: d.id,
                 frame: d.cell.frame,
@@ -999,7 +1020,92 @@ impl LandContext {
                 }
             }
         }
+        drop(source);
+        self.discard(decoded);
         Ok((out, all_statics, all_lights))
+    }
+
+    /// Let go of `cells`, which the frame is done with: on the discards thread while the
+    /// landscape streams, where freeing a dungeon's cells would otherwise take a share of the
+    /// frame; here otherwise, or where that thread cannot be started.
+    fn discard(&mut self, cells: Vec<dereth_world_data::env_cells::DecodedCell>) {
+        if !self.defer_mips || self.discards_failed {
+            return;
+        }
+        if self.discards.is_none() {
+            self.discards = bake_worker::Discards::start();
+            self.discards_failed = self.discards.is_none();
+        }
+        if let Some(d) = self.discards.as_ref() {
+            d.discard(Box::new(cells));
+        }
+    }
+}
+
+/// A block's interior cells' meshes made ready off the frame ([`Self::of`]), as far as they are
+/// without the device: each cell's polygons triangulated against its own surface list, the
+/// vertices placed by its frame and written, and lit by the world's room light where it names the
+/// room. The frame finishes them ([`LandContext::bake_env_cells`]) into the meshes it would have
+/// made from the cells itself.
+#[derive(Debug)]
+pub(super) struct ReadyRooms {
+    /// The room light they were lit by.
+    light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    /// Each cell's, in the order of the cells they were made from.
+    rooms: Vec<ReadyRoom>,
+}
+
+/// One cell's mesh made ready: its groups, and whether the room light lit them.
+#[derive(Debug)]
+struct ReadyRoom {
+    groups: Vec<ReadyGroup>,
+    lit: bool,
+}
+
+impl ReadyRooms {
+    /// `cells`' meshes made ready, lit by `light`.
+    pub(super) fn of(
+        cells: &[dereth_world_data::env_cells::DecodedCell],
+        light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    ) -> Self {
+        let rooms = cells
+            .iter()
+            .map(|d| {
+                let groups =
+                    dereth_client_runtime::models::triangulate_cell(&d.structure, &d.cell.surfaces);
+                let mut groups: Vec<ReadyGroup> = groups
+                    .iter()
+                    .map(|g| ReadyGroup::of(g, Some(&d.cell.frame)))
+                    .collect();
+                let lit = super::ac2_content::room_light::light_room(
+                    groups.iter_mut().map(|g| &mut g.vertices),
+                    light.as_deref(),
+                    d.id.0,
+                    &d.structure.vertex_array.vertices,
+                    &d.cell.frame,
+                );
+                ReadyRoom { groups, lit }
+            })
+            .collect();
+        Self { light, rooms }
+    }
+
+    /// Each of `cells` cells' mesh, where these were made for that many cells in `light`, the
+    /// room light the rooms are lit by now; none, and every mesh made on the frame, otherwise.
+    fn for_cells(
+        self,
+        cells: usize,
+        light: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    ) -> Vec<Option<ReadyRoom>> {
+        let same_light = match (self.light.as_ref(), light) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same_light || self.rooms.len() != cells {
+            return Vec::new();
+        }
+        self.rooms.into_iter().map(Some).collect()
     }
 }
 
@@ -1051,6 +1157,8 @@ pub(super) struct PreparedObjects {
     /// The block's indoor cells, read off the frame; `None` for a bake on the frame, which reads
     /// them itself.
     pub(super) cells: Option<Vec<dereth_world_data::env_cells::DecodedCell>>,
+    /// Their meshes, made ready off the frame with them.
+    pub(super) rooms: Option<ReadyRooms>,
 }
 
 /// What stands on block `(bx, by)` (record `lb`, `mesh` its full-detail mesh, the world's
@@ -1993,4 +2101,57 @@ fn cells_with_rooms(
         }
     }
     bits
+}
+
+#[cfg(test)]
+mod ready_rooms_tests {
+    //! Behaviour: none (when cell meshes made off the frame are taken; not a retail claim)
+    use super::*;
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
+
+    fn rooms(light: Option<&Arc<RoomLight>>, cells: usize) -> ReadyRooms {
+        ReadyRooms {
+            light: light.cloned(),
+            rooms: (0..cells)
+                .map(|_| ReadyRoom {
+                    groups: Vec::new(),
+                    lit: true,
+                })
+                .collect(),
+        }
+    }
+
+    /// Cell meshes made ready off the frame are taken for the cells they were made for, in the
+    /// room light they were lit by; made in another room light, or none where there is one now,
+    /// or for another count of cells, none is taken and the frame makes every mesh itself.
+    #[test]
+    fn ready_rooms_are_taken_only_for_their_own_cells_in_their_own_light() {
+        let record = || {
+            Arc::new(
+                RoomLight::decode(&RoomLight::encode(&[RoomCell {
+                    cell: 0xFEF1_0101,
+                    colors: vec![[1, 2, 3]],
+                }]))
+                .expect("the record reads"),
+            )
+        };
+        let (light, other) = (record(), record());
+        let taken = |r: ReadyRooms, cells, now| r.for_cells(cells, now).len();
+        assert_eq!(taken(rooms(Some(&light), 3), 3, Some(&light)), 3);
+        assert_eq!(taken(rooms(None, 3), 3, None), 3);
+        assert_eq!(
+            taken(rooms(Some(&light), 3), 3, Some(&other)),
+            0,
+            "another light"
+        );
+        assert_eq!(taken(rooms(None, 3), 3, Some(&light)), 0, "a light since");
+        assert_eq!(taken(rooms(Some(&light), 3), 3, None), 0, "no light since");
+        assert_eq!(
+            taken(rooms(Some(&light), 3), 4, Some(&light)),
+            0,
+            "other cells"
+        );
+        let all = rooms(Some(&light), 2).for_cells(2, Some(&light));
+        assert!(all.iter().all(|r| r.as_ref().is_some_and(|r| r.lit)));
+    }
 }
