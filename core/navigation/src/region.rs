@@ -20,7 +20,8 @@
 //!    crowds the space it occupies. A building's shell counts only for places outdoors: it stops
 //!    a body standing outside the building, and none in its rooms, which their own walls bound
 //!    (a room sunk below the ground the building stands on is inside the shell's footprint and
-//!    under its floor). Terrain too steep to stand on is never clear; terrain under
+//!    under its floor). Terrain too steep to stand on is never clear, nor terrain within the
+//!    body's radius and a margin of it ([`NavConfig::steep_margin`]); terrain under
 //!    wading-deep water is clear but costs more to cross, unless the route may not wade.
 //! 5. **Polygons.** The clear places are made into the navigation mesh: convex polygons, each
 //!    over places of one floor a body walks straight across, linked where a body steps from one
@@ -297,7 +298,7 @@ pub struct BuildReport {
     pub ground: usize,
     /// Of those, the clear ones.
     pub clear_ground: usize,
-    /// Terrain places too steep to stand on.
+    /// Terrain places too steep to stand on, or too near such terrain to stand at.
     pub steep_ground: usize,
     /// Terrain places under water the route leaves out: an all-water landblock, or wading
     /// water when the route may not wade.
@@ -357,6 +358,138 @@ fn set_bit(v: &mut [u64], i: u32) {
     if let Some(w) = v.get_mut((i >> 6) as usize) {
         *w |= 1 << (i & 63);
     }
+}
+
+/// Which of a landblock's terrain squares hold a triangle too steep to stand on, by square
+/// (`side_polygon_count * sx + sy`), and the squares' side in metres; `None` for a landblock not
+/// held.
+type SteepSquares = Option<(Arc<[bool]>, f32, u32)>;
+
+/// The landblock `(bx, by)`'s [`SteepSquares`], read off `lands` once and kept in `squares`.
+fn steep_squares_of(
+    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
+    squares: &mut HashMap<(i32, i32), SteepSquares>,
+    block: (i32, i32),
+) -> SteepSquares {
+    squares
+        .entry(block)
+        .or_insert_with(|| {
+            let land = lands.get(&block)?;
+            let n = land.side_polygon_count;
+            let steep: Arc<[bool]> = (0..n * n)
+                .map(|k| {
+                    land.square_polygons(k / n, k % n).is_some_and(|(a, b)| {
+                        a.plane.normal.z < FLOOR_Z || b.plane.normal.z < FLOOR_Z
+                    })
+                })
+                .collect();
+            #[allow(clippy::cast_precision_loss)]
+            Some((steep, BLOCK_LENGTH / n.max(1) as f32, n))
+        })
+        .clone()
+}
+
+/// Whether a terrain square within `reach` of column `ix, iy` (across) holds a triangle too steep to
+/// stand on: those at the corners of the square `reach` round it, which are all of them where a
+/// terrain square is wider than that; where it is not (or its landblock is not held), `true`, so
+/// the columns round are looked at one by one. `last` keeps the landblock looked at last.
+fn steep_square_near(
+    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
+    squares: &mut HashMap<(i32, i32), SteepSquares>,
+    last: &mut Option<((i32, i32), SteepSquares)>,
+    origin: (i32, i32),
+    s: f32,
+    (ix, iy): (i32, i32),
+    reach: f32,
+) -> bool {
+    #[allow(clippy::cast_precision_loss)]
+    let (gx, gy) = (
+        ix as f32 * s + origin.0 as f32 * BLOCK_LENGTH,
+        iy as f32 * s + origin.1 as f32 * BLOCK_LENGTH,
+    );
+    for (cx, cy) in [
+        (gx - reach, gy - reach),
+        (gx + reach, gy - reach),
+        (gx - reach, gy + reach),
+        (gx + reach, gy + reach),
+    ] {
+        let block = (
+            floor_to_i32(cx / BLOCK_LENGTH),
+            floor_to_i32(cy / BLOCK_LENGTH),
+        );
+        let known = match last {
+            Some((b, q)) if *b == block => q.clone(),
+            _ => {
+                let q = steep_squares_of(lands, squares, block);
+                *last = Some((block, q.clone()));
+                q
+            }
+        };
+        let Some((steep, side, n)) = known else {
+            return true;
+        };
+        if side <= 2.0 * reach {
+            return true;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let (lx, ly) = (
+            cx - block.0 as f32 * BLOCK_LENGTH,
+            cy - block.1 as f32 * BLOCK_LENGTH,
+        );
+        let square = |v: f32| {
+            u32::try_from(floor_to_i32(v / side))
+                .unwrap_or(0)
+                .min(n.saturating_sub(1))
+        };
+        if steep
+            .get((n * square(lx) + square(ly)) as usize)
+            .copied()
+            .unwrap_or(true)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the terrain at column `ix, iy` is too steep to stand on: read off `lands`, once a column
+/// of `g`, kept in `known` and `steep` by its index.
+fn steep_at(
+    g: &Ground,
+    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
+    (known, steep): (&mut [u64], &mut [u64]),
+    origin: (i32, i32),
+    s: f32,
+    (ix, iy): (i32, i32),
+) -> bool {
+    let of = || terrain_at(lands, origin, s, ix, iy).is_some_and(|t| t.normal_z < FLOOR_Z);
+    let Some(i) = g.index(ix, iy) else {
+        return of();
+    };
+    if !get_bit(known, i) {
+        set_bit(known, i);
+        if of() {
+            set_bit(steep, i);
+        }
+    }
+    get_bit(steep, i)
+}
+
+/// The columns round a column, as offsets, whose middles are within `reach` metres of its middle
+/// on a grid of `spacing`: itself left out.
+fn steep_reach(reach: f32, spacing: f32) -> Vec<(i32, i32)> {
+    let r = floor_to_i32(reach / spacing);
+    let mut out = Vec::new();
+    for dy in -r..=r {
+        for dx in -r..=r {
+            #[allow(clippy::cast_precision_loss)]
+            let d = ((dx * dx + dy * dy) as f32).sqrt() * spacing;
+            if (dx, dy) != (0, 0) && d <= reach {
+                out.push((dx, dy));
+            }
+        }
+    }
+    out
 }
 
 impl Ground {
@@ -835,6 +968,8 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
             config: self.config.clone(),
             origin: self.origin,
             window,
+            steep_lands: lands.clone(),
+            steep_squares: HashMap::new(),
             lands: Some(lands),
             solids: self.solids,
             floors: self.floors,
@@ -853,6 +988,7 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
             drops: None,
             fences: Vec::new(),
             bands: Vec::new(),
+            steep: None,
         }
     }
 }
@@ -904,6 +1040,15 @@ pub(crate) struct Finishing {
     /// The fenced land cells whose barriers the outdoor places are kept clear of, and their bands.
     fences: Vec<u32>,
     bands: Vec<FenceBand>,
+    /// Which terrain places are too steep to stand on, as far as asked while deciding the terrain's
+    /// clearance: whether each is known, and whether it is steep, by the ground's index.
+    steep: Option<(Vec<u64>, Vec<u64>)>,
+    /// The terrain a place's nearness to steep ground is read off: the region's own, and for a
+    /// landblock built by itself the eight round it, so a place along its edge keeps clear of a
+    /// steep slope just over it.
+    steep_lands: HashMap<(i32, i32), Arc<LandblockCollision>>,
+    /// Which terrain squares hold a triangle too steep to stand on, by landblock, as far as asked.
+    steep_squares: HashMap<(i32, i32), SteepSquares>,
 }
 
 /// The places a narrow gap between two floors leaves out. Where two floors a step apart in height
@@ -1185,6 +1330,13 @@ impl Finishing {
         let headroom = agent.top_center + agent.radius + config.margin;
         let mut points = Vec::with_capacity(heights.len());
         let origin = self.origin;
+        // The columns round a place within the body's radius and the steep margin of it.
+        let near = steep_reach(agent.radius + config.steep_margin, s);
+        let mut last_block = None;
+        let (mut known, mut steep) = self
+            .steep
+            .take()
+            .unwrap_or_else(|| (vec![0; g.clear.len()], vec![0; g.clear.len()]));
         let (tw, th) = ((g.w + TILE - 1) / TILE, (g.h + TILE - 1) / TILE);
         let tiles = usize::try_from(tw * th).unwrap_or(0);
         let done = loop {
@@ -1223,6 +1375,28 @@ impl Finishing {
                         continue;
                     }
                     if t.normal_z < FLOOR_Z {
+                        self.report.steep_ground += 1;
+                        continue;
+                    }
+                    let reach = agent.radius + config.steep_margin;
+                    if steep_square_near(
+                        &self.steep_lands,
+                        &mut self.steep_squares,
+                        &mut last_block,
+                        origin,
+                        s,
+                        (ix, iy),
+                        reach,
+                    ) && near.iter().any(|&(dx, dy)| {
+                        steep_at(
+                            &g,
+                            &self.steep_lands,
+                            (&mut known, &mut steep),
+                            origin,
+                            s,
+                            (ix + dx, iy + dy),
+                        )
+                    }) {
                         self.report.steep_ground += 1;
                         continue;
                     }
@@ -1276,6 +1450,9 @@ impl Finishing {
                 }
             }
         };
+        if !done {
+            self.steep = Some((known, steep));
+        }
         self.ground = Some(g);
         done
     }
@@ -1491,14 +1668,18 @@ impl Region {
         let land = source.landblock(id)?;
         let mut lands = HashMap::new();
         lands.insert((bx, by), land);
+        let mut round = Vec::new();
         let mut doors = Vec::new();
         for (nx, ny) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (bx + dx, by + dy))) {
             let Some(nid) = block_id(nx, ny) else {
                 continue;
             };
             let own = (nx, ny) == (bx, by);
-            if !own && source.landblock(nid).is_none() {
-                continue;
+            if !own {
+                let Some(l) = source.landblock(nid) else {
+                    continue;
+                };
+                round.push(((nx, ny), l));
             }
             b.solids_only = !own;
             for index in 1..=0x40_u32 {
@@ -1526,6 +1707,7 @@ impl Region {
             b.add_cell(g);
         }
         let mut f = b.finishing(Some(window), lands);
+        f.steep_lands.extend(round);
         f.fence_off(fences);
         Some(f)
     }

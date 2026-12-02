@@ -58,6 +58,7 @@ pub(crate) fn settings_key(config: &NavConfig) -> u64 {
         a.step_down,
         config.spacing,
         config.margin,
+        config.steep_margin,
         config.step_allowance,
         config.max_rise,
         config.max_drop,

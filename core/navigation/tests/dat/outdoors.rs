@@ -230,7 +230,9 @@ fn slopes_too_steep_to_stand_on_are_walked_round() {
     let pairs = {
         let region = d.nav.region(CellId(0xB5BF_0001)).expect("built");
         assert!(region.report().steep_ground > 0, "{:?}", region.report());
-        crossings(region, 0xB5BF, |p| p.steep, 4, 160)
+        // A slope and the band along its foot and its top kept clear of it.
+        let slope = |p: &Place| p.steep || (!p.clear && !p.water && !p.blocked_by_static);
+        crossings(region, 0xB5BF, slope, 4, 160)
     };
     assert!(
         !pairs.is_empty(),
@@ -263,6 +265,62 @@ fn slopes_too_steep_to_stand_on_are_walked_round() {
     assert!(
         balked >= 1,
         "no slope stopped a body walking straight at it"
+    );
+}
+
+/// Over the hills round `0xB5BF`, landblock edges included: no place a body may stand at is
+/// within its radius and a quarter of a metre (how far a body steered by its keys drifts off its
+/// line) of terrain too steep to stand on, so a route between
+/// places keeps that far from such slopes; and places near the slopes are left out for it, not
+/// only those on them.
+#[test]
+fn no_place_to_stand_is_within_a_bodys_radius_and_the_steep_margin_of_a_steep_slope() {
+    let mut d = outdoors(0xB5BF, 1);
+    let config = NavConfig::default();
+    // How far a body steered by its keys drifts off the straight line between a route's corners.
+    const DRIFT: f32 = 0.25;
+    let reach = config.agent.radius + DRIFT;
+    let s = config.spacing;
+    let from = ground(&d, 0xB4BE, 8.0, 8.0);
+    let to = ground(&d, 0xB6C0, 184.0, 184.0);
+    let region = d.nav.region_between(&from, &to).expect("built");
+    let ground_places: Vec<Place> = region
+        .places()
+        .map(|i| region.place(i))
+        .filter(|p| p.ground)
+        .collect();
+    let steep: std::collections::HashSet<(i32, i32)> = ground_places
+        .iter()
+        .filter(|p| p.steep)
+        .map(|p| (p.ix, p.iy))
+        .collect();
+    assert!(steep.len() > 1000, "the hills' slopes: {}", steep.len());
+    let r = dereth_primitives::num::floor_to_i32(reach / s);
+    let near = |p: &Place| {
+        (-r..=r).any(|dy| {
+            (-r..=r).any(|dx| {
+                dereth_primitives::num::math::hypotf(dx as f32, dy as f32) * s <= reach
+                    && steep.contains(&(p.ix + dx, p.iy + dy))
+            })
+        })
+    };
+    let too_near: Vec<(i32, i32)> = ground_places
+        .iter()
+        .filter(|p| p.clear && near(p))
+        .map(|p| (p.ix, p.iy))
+        .take(8)
+        .collect();
+    assert!(
+        too_near.is_empty(),
+        "places to stand at by a steep slope: {too_near:?}"
+    );
+    let kept_off = ground_places
+        .iter()
+        .filter(|p| !p.clear && !p.steep && !p.water && near(p))
+        .count();
+    assert!(
+        kept_off > 100,
+        "places kept off for the slopes' sake: {kept_off}"
     );
 }
 

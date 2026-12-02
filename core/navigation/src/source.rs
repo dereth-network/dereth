@@ -201,6 +201,12 @@ pub struct NavConfig {
     pub spacing: f32,
     /// Extra room kept between the body and anything solid, beyond its radius.
     pub margin: f32,
+    /// Room kept between a standing body's middle and terrain too steep to stand on, beyond its
+    /// radius. A body steered along a route by its keys drifts up to about a quarter of a metre
+    /// off the straight line between the route's corners, and a body that drifts onto the foot
+    /// of a slope too steep to stand on stops there; a route that keeps its radius and this much
+    /// from such terrain is walked past it.
+    pub steep_margin: f32,
     /// Solid geometry lower than this above the floor is treated as something the body steps over
     /// rather than walks into. Never more than the body's step-up height.
     pub step_allowance: f32,
@@ -241,6 +247,7 @@ impl NavConfig {
             agent,
             spacing: 0.25,
             margin: 0.07,
+            steep_margin: 0.25,
             step_allowance,
             max_rise,
             max_drop: max_rise,
