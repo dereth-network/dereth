@@ -611,7 +611,11 @@ impl<S: Shell> App<S> {
         let no_ui = !shell.has_ui();
         let stays_after_log_off = shell.stays_after_log_off();
         let runtime_enters = !shell.drives_scripted_entry();
-        let wanted = self.cfg.start_char.clone();
+        let wanted = if self.cfg.start_char.is_empty() {
+            self.cfg.create_char.clone()
+        } else {
+            self.cfg.start_char.clone()
+        };
 
         // The `--linger` deadline, checked before the batch so a run with no traffic still ends.
         if scripted && self.script == EnterWorldScript::Entering && self.cfg.linger > 0.0 {
@@ -1061,11 +1065,12 @@ impl<S: Shell> App<S> {
             && self.host_state.patch_finished;
         if let Some(set) = self.host_state.character_set.as_ref().filter(|_| ready) {
             // `-u`/`-user` names the character in the retail switch set and this build is the
-            // first thing to read it; without one, the first slot.
+            // first thing to read it. Nothing here makes a character, so `-r`/`-create`'s is
+            // entered when the account has it. A privileged account's characters are listed with
+            // a mark before the name, and are still the ones named. Without a name, or with one
+            // the account does not have, the first slot.
             let pick = set
-                .set
-                .iter()
-                .find(|c| !wanted.is_empty() && c.name.eq_ignore_ascii_case(&wanted))
+                .named(&wanted)
                 .or_else(|| set.set.first())
                 .map(|c| (c.id, c.name.clone()));
             let account = set.account.clone();

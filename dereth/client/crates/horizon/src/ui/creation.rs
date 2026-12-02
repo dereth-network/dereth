@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use dereth_chargen::{Attr, CharGenState, CreationEntry, CreationPolicy, CreationTables};
-use dereth_client_contract::pregame::CharGenAction;
+use dereth_client_contract::pregame::{names_character, CharGenAction};
 use dereth_client_contract::UiRequest;
 use dereth_rules::chargen::SkillAdvancementClass;
 
@@ -364,11 +364,11 @@ impl Creation {
             return false;
         };
         // A server may put a mark before a privileged account's names.
-        if let Some(c) = state.characters.iter().find(|c| {
-            c.id.0 != 0
-                && c.delete_seconds == 0
-                && c.name.trim_start_matches('+').eq_ignore_ascii_case(name)
-        }) {
+        if let Some(c) = state
+            .characters
+            .iter()
+            .find(|c| c.id.0 != 0 && c.delete_seconds == 0 && names_character(&c.name, name))
+        {
             out.requests
                 .push(UiRequest::CharGenAction(CharGenAction::LogOn(c.id)));
             self.sent_name = None;

@@ -147,8 +147,16 @@ impl<H: Host> Ui<'_, '_, H> {
         } else {
             self.cx.config().create_char.clone()
         };
-        let creating = !self.cx.config().create_char.is_empty();
         let create_char = self.cx.config().create_char.clone();
+        // `-r` makes its character only when the account has none of that name. One it has (a
+        // privileged account's is listed with a mark before its name) is entered, as `-u`'s is.
+        let held = self
+            .cx
+            .pregame()
+            .character_set
+            .as_ref()
+            .is_some_and(|set| set.named(&create_char).is_some());
+        let creating = !create_char.is_empty() && !held;
         let script = self.cx.entry_script();
         let mut pregame = self.front.pregame;
         let Some(shell) = self.front.ui.as_mut() else {
@@ -165,7 +173,8 @@ impl<H: Host> Ui<'_, '_, H> {
                     Some(s) if !s.roots().is_empty() => s.roots()[0],
                     _ => return,
                 };
-                // `-r`/`-create`: press *Create Character* (`0x100003A0`) rather than entering.
+                // `-r`/`-create`, for a character the account does not have: press *Create
+                // Character* (`0x100003A0`) rather than entering.
                 if creating && pregame == PregameDrive::Idle {
                     if let Some(h) = shell.ui.get_child_recursive(root, ElementId(0x1000_03A0)) {
                         tracing::info!(target: "dereth_client_shell::front_end", "pressing Create Character");
@@ -174,7 +183,7 @@ impl<H: Host> Ui<'_, '_, H> {
                     }
                     return;
                 }
-                // Otherwise pick the row `-u` named, or the first, and double-click it.
+                // Otherwise pick the row `-r` or `-u` named, or the first, and double-click it.
                 let row = {
                     use dereth_ui_screens::screens::pregame_host::PregameCall;
                     let Some(s) = shell.flow.current_mut() else {

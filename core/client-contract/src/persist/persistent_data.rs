@@ -34,6 +34,17 @@ pub struct CharacterSet {
     pub pre_ordered_throne_of_destiny: bool,
 }
 
+impl CharacterSet {
+    /// The live character `wanted` names, by [`crate::pregame::names_character`]: the name as
+    /// the list shows it, or without the mark a privileged account's names carry.
+    #[must_use]
+    pub fn named(&self, wanted: &str) -> Option<&CharacterIdentity> {
+        self.set
+            .iter()
+            .find(|c| crate::pregame::names_character(&c.name, wanted))
+    }
+}
+
 impl Default for CharacterSet {
     fn default() -> Self {
         Self {
@@ -113,5 +124,23 @@ mod tests {
             d.char_set.num_allowed_characters, 11,
             "the server overwrites the default"
         );
+    }
+
+    /// The set finds a privileged account's character by its own name, and not a longer one.
+    #[test]
+    fn a_set_finds_a_marked_character_by_its_own_name() {
+        let one = |id: u32, name: &str| CharacterIdentity {
+            id: ObjectId(id),
+            name: name.into(),
+            seconds_grace_period: 0,
+        };
+        let set = CharacterSet {
+            set: vec![one(1, "+Playtester2"), one(2, "+Playtester")],
+            ..CharacterSet::default()
+        };
+        assert_eq!(set.named("playtester").map(|c| c.id), Some(ObjectId(2)));
+        assert_eq!(set.named("Playtester2").map(|c| c.id), Some(ObjectId(1)));
+        assert_eq!(set.named("Playtest"), None);
+        assert_eq!(set.named(""), None);
     }
 }

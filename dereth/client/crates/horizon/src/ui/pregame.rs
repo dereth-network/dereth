@@ -7,7 +7,7 @@
 //! the switch between full screen and a window at their top right, where the host can make the
 //! window full screen; Alt and Enter switch it too.
 
-use dereth_client_contract::pregame::CharacterAction;
+use dereth_client_contract::pregame::{names_character, CharacterAction};
 use dereth_primitives::ObjectId;
 
 use crate::art::Family;
@@ -254,14 +254,12 @@ impl Pregame {
         }
         let wait = ctx.time - self.auto.at;
         // A character to make, when the account has none of that name: made as the Create
-        // button and the wizard's Create make one, with the wizard's first choices.
-        let make = options.create_character.as_deref().filter(|n| {
-            !state.characters.iter().any(|c| {
-                c.name.eq_ignore_ascii_case(n)
-                    || (options.immediate_entry
-                        && c.name.trim_start_matches('+').eq_ignore_ascii_case(n))
-            })
-        });
+        // button and the wizard's Create make one, with the wizard's first choices. A privileged
+        // account's character is listed with a mark before its name, and is still the one named.
+        let make = options
+            .create_character
+            .as_deref()
+            .filter(|n| !state.characters.iter().any(|c| names_character(&c.name, n)));
         if let (Some(name), 0, Screen::Lobby) = (make, self.auto.step, &*screen) {
             if (options.immediate_entry || wait > 1.5) && state.free_slot.is_some() {
                 if let Some((tables, texts)) = self.creation_for(state) {
@@ -294,11 +292,10 @@ impl Pregame {
                     .or(options.create_character.as_deref());
                 let index = wanted
                     .and_then(|n| {
-                        state.characters.iter().position(|c| {
-                            c.name.eq_ignore_ascii_case(n)
-                                || (options.immediate_entry
-                                    && c.name.trim_start_matches('+').eq_ignore_ascii_case(n))
-                        })
+                        state
+                            .characters
+                            .iter()
+                            .position(|c| names_character(&c.name, n))
                     })
                     .unwrap_or(0);
                 self.selected = index;
@@ -1179,6 +1176,18 @@ mod tests {
         immediate: bool,
         phase: crate::ui::game::ConnectPhase,
     ) -> (Vec<String>, Vec<ObjectId>) {
+        scripted_entry_named(characters, immediate, phase, None, Some("Builder"))
+    }
+
+    /// A scripted entry naming `start` to log in (`-u`) and `create` to make (`-r`): what it
+    /// sends over 600 frames, as [`scripted_entry_with_clock`].
+    fn scripted_entry_named(
+        characters: &[&str],
+        immediate: bool,
+        phase: crate::ui::game::ConnectPhase,
+        start: Option<&str>,
+        create: Option<&str>,
+    ) -> (Vec<String>, Vec<ObjectId>) {
         use dereth_client_contract::pregame::CharGenAction;
         use std::rc::Rc;
         let mut ui = crate::ui::HorizonUi::new(
@@ -1186,7 +1195,8 @@ mod tests {
             crate::options::HorizonOptions {
                 auto_login: true,
                 immediate_entry: immediate,
-                create_character: Some("Builder".into()),
+                start_character: start.map(str::to_owned),
+                create_character: create.map(str::to_owned),
                 ..crate::options::HorizonOptions::default()
             },
         );
@@ -1297,5 +1307,62 @@ mod tests {
             scripted_entry(&["Other", "builder"]),
             (vec![], vec![ObjectId(0x5000_0002)])
         );
+    }
+
+    /// A privileged account's character is listed with a mark before its name. Whether the run
+    /// is a playtest or not, the name to make finds it, so nothing is made a second time and it
+    /// is the one logged in, and the name to log in finds it rather than the list's first.
+    #[test]
+    fn a_scripted_entry_finds_a_privileged_accounts_marked_character_by_its_name() {
+        use crate::ui::game::ConnectPhase::Ready;
+        for immediate in [false, true] {
+            assert_eq!(
+                scripted_entry_named(
+                    &["Other", "+Builder"],
+                    immediate,
+                    Ready,
+                    None,
+                    Some("Builder")
+                ),
+                (vec![], vec![ObjectId(0x5000_0002)]),
+                "made again (playtest: {immediate})"
+            );
+            assert_eq!(
+                scripted_entry_named(
+                    &["Other", "+Builder"],
+                    immediate,
+                    Ready,
+                    Some("builder"),
+                    None
+                ),
+                (vec![], vec![ObjectId(0x5000_0002)]),
+                "logged in another (playtest: {immediate})"
+            );
+        }
+    }
+
+    /// Only the mark is set aside: a character whose name merely begins with the one named is
+    /// not it, so the named one is made, and a name to log in falls back to the list's first.
+    #[test]
+    fn a_scripted_entry_does_not_take_a_longer_name_for_the_one_named() {
+        use crate::ui::game::ConnectPhase::Ready;
+        for immediate in [false, true] {
+            assert_eq!(
+                scripted_entry_named(&["+Builder2"], immediate, Ready, None, Some("Builder")),
+                (vec!["Builder".to_owned()], vec![]),
+                "playtest: {immediate}"
+            );
+            assert_eq!(
+                scripted_entry_named(
+                    &["Other", "+Builder2"],
+                    immediate,
+                    Ready,
+                    Some("Builder"),
+                    None
+                ),
+                (vec![], vec![ObjectId(0x5000_0001)]),
+                "playtest: {immediate}"
+            );
+        }
     }
 }

@@ -1314,7 +1314,7 @@ impl Screen for CharacterManagementScreen {
         } else {
             self.rows
                 .iter()
-                .find(|r| !wanted.is_empty() && r.name.eq_ignore_ascii_case(wanted))
+                .find(|r| dereth_client_contract::pregame::names_character(&r.name, wanted))
                 .or_else(|| self.rows.iter().find(|r| !r.greyed_out))
                 .and_then(|r| r.element)
         };

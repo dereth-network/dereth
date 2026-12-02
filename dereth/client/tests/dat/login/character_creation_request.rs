@@ -1,7 +1,9 @@
 //! What the character-creation request carries and how a scripted run gets one sent: the slot is
 //! the selected character's index in the character set as the server sent it, and the scripted
 //! creation (`-create <name> --enter-world`) reaches the summary page before it names the character
-//! and presses Finish, so the request is actually made.
+//! and presses Finish, so the request is actually made. A scripted run naming a character the
+//! account has (`-create` or `-user`) enters it instead, by its listed name with or without the
+//! mark a privileged account's names carry.
 //! Fixture: the retail dats' screens and character-generation tables; a headless `App` with its UI
 //! up and no network, on a character screen holding a written character set.
 
@@ -22,8 +24,13 @@ use dereth_ui_screens::screens::charmgmt::CharacterManagementScreen;
 const NAMES: [&str; 3] = ["+Aldis", "+Aldwyne", "+Alba"];
 
 fn character_set() -> dereth_ui::persist::CharacterSet {
+    set_of(&NAMES)
+}
+
+/// A set holding `names` in the server's order, numbered from `0x50000001`.
+fn set_of(names: &[&str]) -> dereth_ui::persist::CharacterSet {
     dereth_ui::persist::CharacterSet {
-        set: NAMES
+        set: names
             .iter()
             .enumerate()
             .map(|(i, n)| dereth_ui::persist::CharacterIdentity {
@@ -40,6 +47,16 @@ fn character_set() -> dereth_ui::persist::CharacterSet {
 
 /// An offline headless `App` on the character screen. `create` is the `-create` switch.
 fn app_on_character_screen(create: &str) -> App {
+    app_on_character_screen_with(character_set(), "", create)
+}
+
+/// An offline headless `App` on a character screen holding `set`. `start` is the `-user` switch
+/// and `create` the `-create` switch; either one makes the run a scripted entry.
+fn app_on_character_screen_with(
+    set: dereth_ui::persist::CharacterSet,
+    start: &str,
+    create: &str,
+) -> App {
     assert!(
         dereth_dat::testing::have_dats(),
         "the retail dats are this file's oracle: none at {} -- set DERETH_TEST_DAT_DIR",
@@ -51,8 +68,9 @@ fn app_on_character_screen(create: &str) -> App {
         ui: true,
         world: false,
         character: false,
+        start_char: start.to_owned(),
         create_char: create.to_owned(),
-        enter_world: !create.is_empty(),
+        enter_world: !create.is_empty() || !start.is_empty(),
         preferences_file: std::env::temp_dir()
             .join("dereth-creation-request-not-created/prefs.ini"),
         dat_dir: client_dir(),
@@ -62,7 +80,7 @@ fn app_on_character_screen(create: &str) -> App {
         .expect("the headless app starts");
     app.start_shell().expect("the shell comes up");
     let host = app.probe_mut().host_state_mut();
-    host.character_set = Some(character_set());
+    host.character_set = Some(set);
     host.received_set = true;
     host.world_name = Some("ACEmulator".into());
     // The data-patch screen, the intro (skipped, as the player skips it) and the character screen.
@@ -189,6 +207,73 @@ fn a_scripted_creation_reaches_the_summary_page_and_sends_the_request() {
         if let Some(w) = current::<CharGenScreen>(&mut app) {
             if w.state.verification == CgVerification::Pending {
                 assert_eq!(w.state.name, "Seamtest");
+                sent = true;
+                break;
+            }
+        }
+    }
+    assert!(sent, "the scripted creation never made its request");
+}
+
+/// Frames until the scripted drive has either entered a character from the character screen (its
+/// id) or opened the creation wizard (`None`).
+fn scripted_pick(app: &mut App) -> Option<ObjectId> {
+    use dereth_ui_screens::screens::charmgmt::DialogContext;
+    for _ in 0..40 {
+        app.frame();
+        if app.ui().and_then(|u| u.flow.current_mode()) == Some(mode::CHAR_GEN) {
+            return None;
+        }
+        if let Some(s) = current::<CharacterManagementScreen>(app) {
+            if s.open_dialog == Some(DialogContext::EnteringWorld) {
+                return Some(s.selected_id);
+            }
+        }
+    }
+    panic!("the scripted drive neither entered a character nor opened the wizard");
+}
+
+/// Behaviour: none (tooling: the character a scripted run enters or makes)
+/// `-create Playtester --enter-world` on a privileged account, whose character the server lists as
+/// `+Playtester`: the drive enters that character rather than opening the wizard to make it again.
+///
+/// Falsified by a drive that presses Create Character whatever the list holds, and by one that
+/// matches the listed name only as it is spelled.
+#[test]
+fn a_scripted_creation_enters_the_marked_character_the_account_has_by_that_name() {
+    let mut app =
+        app_on_character_screen_with(set_of(&["+Aldwyne", "+Playtester"]), "", "Playtester");
+    assert_eq!(scripted_pick(&mut app), Some(ObjectId(0x5000_0002)));
+}
+
+/// Behaviour: none (tooling: the character a scripted run enters or makes)
+/// `-user Playtester --enter-world` on the same account enters `+Playtester`, not the list's first
+/// row (`+Aldwyne`).
+///
+/// Falsified by a pick that matches the listed name only as it is spelled, which falls back to the
+/// first row.
+#[test]
+fn a_scripted_entry_enters_the_marked_character_the_account_has_by_that_name() {
+    let mut app =
+        app_on_character_screen_with(set_of(&["+Aldwyne", "+Playtester"]), "Playtester", "");
+    assert_eq!(scripted_pick(&mut app), Some(ObjectId(0x5000_0002)));
+}
+
+/// Behaviour: none (tooling: the character a scripted run enters or makes)
+/// `-create Playtester --enter-world` on an account holding only `+Playtester2`: that is not the
+/// character named, so the wizard opens and the request it makes names `Playtester`.
+///
+/// Falsified by a match on the start of the name.
+#[test]
+fn a_scripted_creation_does_not_take_a_longer_name_for_the_one_named() {
+    let mut app = app_on_character_screen_with(set_of(&["+Playtester2"]), "", "Playtester");
+    assert_eq!(scripted_pick(&mut app), None, "the wizard opens");
+    let mut sent = false;
+    for _ in 0..40 {
+        app.frame();
+        if let Some(w) = current::<CharGenScreen>(&mut app) {
+            if w.state.verification == CgVerification::Pending {
+                assert_eq!(w.state.name, "Playtester");
                 sent = true;
                 break;
             }

@@ -234,9 +234,11 @@ pub struct Config {
     pub renderer_preference: Option<dereth_client_contract::RendererChoice>,
     /// The backend `--renderer` named, which wins over the preference for this run.
     pub renderer_argument: Option<dereth_client_contract::RendererChoice>,
-    /// `-u` / `-user`. Stored and never read; vestigial in this build.
+    /// `-u` / `-user`. Stored and never read by the retail client. Here, the character
+    /// `--enter-world` and `--playtest` enter.
     pub start_char: String,
-    /// `-r` / `-create`. As `start_char`.
+    /// `-r` / `-create`. As `start_char` in the retail client. Here, the character `--enter-world`
+    /// and `--playtest` make, or enter when the account has it already.
     pub create_char: String,
     /// `-glsticketdirect`, or the value `-glsticket` read out of the registry.
     pub gls_ticket: String,

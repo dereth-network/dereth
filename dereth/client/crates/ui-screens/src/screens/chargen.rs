@@ -2907,8 +2907,9 @@ impl CharGenScreen {
         // without it rather than dropping through to character select.
         for (i, c) in set.set.iter().enumerate() {
             let greyed = crate::screens::charmgmt::greyed_out_for(set, i) != 0;
-            let bare = c.name.strip_prefix('+').unwrap_or(&c.name);
-            if !greyed && c.id.0 != 0 && bare.eq_ignore_ascii_case(self.state.name.trim()) {
+            let named =
+                dereth_client_contract::pregame::names_character(&c.name, self.state.name.trim());
+            if !greyed && c.id.0 != 0 && named {
                 self.actions.push(CharGenAction::LogOn(c.id));
                 return None;
             }

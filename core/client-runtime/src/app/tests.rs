@@ -441,6 +441,106 @@ fn a_scripted_entry_with_no_interface_waits_for_the_data_files_to_be_updated() {
     );
 }
 
+/// The character a scripted entry with no interface (or the classic one, which leaves the entry to
+/// the runtime) enters on an account holding `names`, with `-u start` and `-r create`.
+fn entered_with_no_interface(names: &[&str], start: &str, create: &str) -> Option<String> {
+    use dereth_client_net::client_session::{DddEvent, SessionEvent};
+    use dereth_protocol::login::{CharacterIdentity, LoginCharacterSet};
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    let cfg = Config {
+        headless: true,
+        frames: None,
+        connect: false,
+        sound: false,
+        enter_world: true,
+        start_char: start.into(),
+        create_char: create.into(),
+        dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+        ..Config::default()
+    };
+    let mut app = App::<NullShell>::bring_up_with_store(
+        cfg,
+        Some(store),
+        |_| Ok(Platform::headless(64, 64)),
+        |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+    )
+    .expect("bring-up");
+    let net = crate::net::ClientNetwork::new("127.0.0.1", 9000, "admin", "password", 1)
+        .expect("an endpoint");
+    assert!(app.attach_replay_network(net).is_ok());
+    let mut shell = NullShell;
+    let set = LoginCharacterSet {
+        characters: names
+            .iter()
+            .zip(0x5000_0001u32..)
+            .map(|(name, gid)| CharacterIdentity {
+                gid: dereth_primitives::ObjectId(gid),
+                name: (*name).into(),
+                seconds_greyed_out: 0,
+            })
+            .collect(),
+        account: "admin".into(),
+        ..LoginCharacterSet::default()
+    };
+    app.process_logon_event_queue(
+        &mut shell,
+        vec![
+            SessionEvent::CharacterSet(Box::new(set)),
+            SessionEvent::Ddd(DddEvent::End),
+        ],
+    );
+    assert_eq!(app.script, EnterWorldScript::Entering);
+    app.host_state().entered_character.clone()
+}
+
+/// Behaviour: none (tooling: the character a scripted run enters).
+/// A privileged account's characters are listed with a mark before the name. With no interface to
+/// drive, `-u Builder` and `-r Builder` each enter `+Builder` rather than the list's first; nothing
+/// here makes a character, so `-r` enters the one the account has.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_scripted_entry_with_no_interface_enters_the_marked_character_of_the_name() {
+    let names = ["Other", "+Builder"];
+    assert_eq!(
+        entered_with_no_interface(&names, "builder", "").as_deref(),
+        Some("+Builder"),
+        "-u"
+    );
+    assert_eq!(
+        entered_with_no_interface(&names, "", "Builder").as_deref(),
+        Some("+Builder"),
+        "-r"
+    );
+}
+
+/// Behaviour: none (tooling: the character a scripted run enters).
+/// Only the mark is set aside: `+Builder2` is not `Builder`, so a run naming `Builder` enters the
+/// list's first, as it does for any name the account does not have.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_scripted_entry_with_no_interface_does_not_take_a_longer_name_for_the_one_named() {
+    let names = ["Other", "+Builder2"];
+    assert_eq!(
+        entered_with_no_interface(&names, "Builder", "").as_deref(),
+        Some("Other")
+    );
+    assert_eq!(
+        entered_with_no_interface(&names, "", "Builder").as_deref(),
+        Some("Other")
+    );
+}
+
 /// Behaviour: none (tooling: a playtest's entry, which a world builder's Play As and a playtest's
 /// own script start the client with).
 /// A playtest (`--playtest`) enters the world as `--enter-world` does and stays there: nothing logs

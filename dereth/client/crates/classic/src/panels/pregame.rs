@@ -1380,7 +1380,8 @@ impl Panel for Pregame {
                         .iter()
                         // A server may prefix a privileged account's names with `+`.
                         .find(|v| {
-                            v.id.0 != 0 && v.name.trim_start_matches('+').eq_ignore_ascii_case(name)
+                            v.id.0 != 0
+                                && dereth_client_contract::pregame::names_character(&v.name, name)
                         })
                     {
                         actions.push(PanelAction::Game(UiRequest::CharGenAction(

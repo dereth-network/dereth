@@ -14,8 +14,9 @@ use dereth_chargen::CharGenState;
 #[derive(Debug)]
 pub enum PregameCall {
     /// Character management: the row the driver double-clicks — the one named `wanted`
-    /// (case-insensitively; an empty name matches none), else the first live one — or `None`
-    /// when the list is empty or the row has no element.
+    /// ([`dereth_client_contract::pregame::names_character`]: case-insensitively, with or without
+    /// a privileged account's mark; an empty name matches none), else the first live one — or
+    /// `None` when the list is empty or the row has no element.
     PickCharacterRow {
         wanted: String,
         out: Option<ElemHandle>,

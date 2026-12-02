@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use dereth_client_sdk::actions::{Action, ActionId};
+use dereth_client_sdk::contract::pregame::names_character;
 use dereth_client_sdk::contract::{GameView, UiRequest};
 use dereth_client_sdk::net::client_session::SessionState;
 use dereth_client_sdk::primitives::{LocalTime, ObjectId};
@@ -844,7 +845,7 @@ impl<'a> Run<'a> {
                     .characters
                     .iter()
                     // An administrator's characters are listed with a leading `+`.
-                    .find(|c| c.name.trim_start_matches('+').eq_ignore_ascii_case(name))
+                    .find(|c| names_character(&c.name, name))
                     .map(|c| c.gid)
             })
         };
@@ -1078,7 +1079,7 @@ impl<'a> Run<'a> {
             n.characters()
                 .characters
                 .iter()
-                .find(|c| c.name.trim_start_matches('+').eq_ignore_ascii_case(name))
+                .find(|c| names_character(&c.name, name))
                 .map(|c| c.gid)
         });
         let Some(gid) = gid else {

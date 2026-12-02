@@ -184,6 +184,23 @@ pub enum DddEvent {
     PatchtimeEnd,
 }
 
+/// The mark a server puts before every listed name of a privileged account's characters (an
+/// administrator's, say). The character's own name, the one it was made with, has none.
+pub const PRIVILEGED_MARK: char = '+';
+
+/// Whether `wanted`, a character's name as the player or a run's switches give it, names the
+/// character the character list shows as `listed`: the same name ignoring ASCII case, with or
+/// without the [`PRIVILEGED_MARK`] before it. Nothing else is loosened: `Playtester` names neither
+/// `Playtester2` nor `+Playtester2`, and an empty name names nothing.
+#[must_use]
+pub fn names_character(listed: &str, wanted: &str) -> bool {
+    !wanted.is_empty()
+        && (listed.eq_ignore_ascii_case(wanted)
+            || listed
+                .strip_prefix(PRIVILEGED_MARK)
+                .is_some_and(|own| own.eq_ignore_ascii_case(wanted)))
+}
+
 /// A player-session operation the character-management screen asks for. The screen has no
 /// session; the host does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,4 +268,33 @@ pub struct CharGenResultData {
     pub start_area: u32,
     pub is_admin: i32,
     pub is_envoy: i32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A privileged account's character is listed with the mark and named without it; either
+    /// spelling names it, in any case.
+    #[test]
+    fn a_name_names_its_character_with_or_without_the_privileged_mark() {
+        assert!(names_character("+Playtester", "Playtester"));
+        assert!(names_character("+Playtester", "playtester"));
+        assert!(names_character("+Playtester", "+Playtester"));
+        assert!(names_character("Playtester", "PLAYTESTER"));
+    }
+
+    /// Only the mark is set aside: a longer name, a mark in the wrong place, two marks and an empty
+    /// name name nothing.
+    #[test]
+    fn a_name_does_not_name_a_character_whose_name_only_begins_with_it() {
+        assert!(!names_character("Playtester2", "Playtester"));
+        assert!(!names_character("+Playtester2", "Playtester"));
+        assert!(!names_character("Playtester", "Playtester2"));
+        assert!(!names_character("Play+tester", "Playtester"));
+        assert!(!names_character("++Playtester", "Playtester"));
+        assert!(!names_character("Playtester", "+Playtester"));
+        assert!(!names_character("+", ""));
+        assert!(!names_character("", ""));
+    }
 }
