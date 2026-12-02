@@ -11,6 +11,8 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.3.1 (2026-12-02)
 - Play As no longer logs your character out after an hour.
 - Fixed NPCs, portals and creatures missing from world repositories with several packs.
 - Fixed Play As being booted for incomplete data files on worlds with their own starting areas.
