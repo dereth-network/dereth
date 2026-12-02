@@ -3925,9 +3925,14 @@ impl<'w> Scene<'w> {
         // or the window is not known yet).
         // D2-11042
         #[allow(clippy::cast_precision_loss)]
-        let sight = self
-            .window
-            .and_then(|(w, h)| built.frame.sight(w as f32 / h.max(1) as f32));
+        let aspect = self.window.map(|(w, h)| w as f32 / h.max(1) as f32);
+        let sight = aspect.and_then(|a| built.frame.sight(a));
+        // With the camera on the land, the camera's own view: what stands on the land is drawn only
+        // when its box (twice its size) meets it, though the frame draws everything.
+        // D2-03646
+        let land_view = aspect
+            .filter(|_| built.frame.rooms.is_none())
+            .map(|a| auberean_draw::cull::Frustum::of_camera(&built.frame.camera, a));
         let was_seen = std::mem::take(&mut self.seen.bodies);
         let mut far_was = std::mem::take(&mut self.far_boxes);
         let alpha = self.ticker.alpha(now);
@@ -3987,7 +3992,16 @@ impl<'w> Scene<'w> {
             } else {
                 None
             };
-            let shown = seen::body_shown(sight.as_ref(), batches.iter().map(|b| b.cull), fills);
+            // What stands on the land seen from the land, but the player, which is always drawn.
+            let on_land = self
+                .others
+                .body(id)
+                .or_else(|| self.temporaries.get(id).map(|t| &t.body))
+                .is_some_and(|b| !is_interior(b.position.cell.0));
+            let shown = match land_view.as_ref().filter(|_| on_land) {
+                Some(v) => body.placed_box().is_none_or(|b| seen::box_in_view(v, b)),
+                None => seen::body_shown(sight.as_ref(), batches.iter().map(|b| b.cull), fills),
+            };
             if shown {
                 self.drawn_at.insert(id, ((bx, by), at, heading));
             }

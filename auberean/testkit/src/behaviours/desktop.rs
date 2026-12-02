@@ -3127,6 +3127,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "desktop.world.a-body-on-the-land-is-drawn-when-its-box-meets-the-view",
+        says: "With the camera on the land, a body standing on the land is drawn when its box, \
+               twice its size about its middle, meets the camera's view, though the frame draws \
+               everything; one out of view keeps the place it was last drawn at.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-WORLD-LAND-DRAWN"),
+        station: "auberean-scene::cpu::seen::a_body_on_the_land_is_drawn_when_its_box_meets_the_view",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "desktop.world.a-landblock-the-server-sends-is-made-into-the-land",
         says: "A landblock the files lack is asked of the server when the cells' rings reach it; \
                the one it sends is read by the world as the files' own and made into the land the \

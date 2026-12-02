@@ -4,8 +4,8 @@ use auberean_draw::cull::{box_cull, Frustum, Sight};
 use auberean_draw::scene::Cull;
 use auberean_primitives::Vec3;
 use auberean_scene::seen::{
-    body_shown, check_object_selection, select, selection_bounds, Seen, SeenBody, SeenCamera,
-    Selectable,
+    body_shown, box_in_view, check_object_selection, select, selection_bounds, Seen, SeenBody,
+    SeenCamera, Selectable,
 };
 
 fn camera() -> SeenCamera {
@@ -289,4 +289,38 @@ fn a_press_falls_only_on_a_body_the_frame_showed() {
     );
     assert_eq!(press(&bodies(false, true)), Some(2), "the one shown");
     assert_eq!(press(&bodies(false, false)), None, "neither shown");
+}
+
+/// With the camera on the land, a body standing on it is drawn when its box, twice its size about
+/// its middle, meets the camera's view: one ahead is, one just past the view's side whose doubled
+/// box still reaches into it is, and one behind the camera or far off to the side is not.
+///
+/// Behaviour: desktop.world.a-body-on-the-land-is-drawn-when-its-box-meets-the-view
+#[test]
+fn a_body_on_the_land_is_drawn_when_its_box_meets_the_view() {
+    let v = |x: f32, y: f32, z: f32| dereth_primitives::Vec3::new(x, y, z);
+    // The camera at the block's corner looking north, its view 90 degrees across and high: its
+    // sides run along x = y and x = -y.
+    let view = Frustum::camera(
+        v(0.0, 0.0, 1.0),
+        v(1.0, 0.0, 0.0),
+        v(0.0, 1.0, 0.0),
+        v(0.0, 0.0, 1.0),
+        90.0,
+        90.0,
+        0.1,
+    );
+    let at = |x: f32, y: f32| {
+        (
+            Vec3::new(x - 0.5, y - 0.5, 0.0),
+            Vec3::new(x + 0.5, y + 0.5, 2.0),
+        )
+    };
+    assert!(box_in_view(&view, at(0.0, 10.0)), "ahead");
+    assert!(
+        box_in_view(&view, at(11.2, 10.0)),
+        "past the side, its doubled box reaching in"
+    );
+    assert!(!box_in_view(&view, at(13.0, 10.0)), "farther past the side");
+    assert!(!box_in_view(&view, at(0.0, -10.0)), "behind the camera");
 }

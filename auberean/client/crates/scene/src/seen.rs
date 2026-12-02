@@ -254,6 +254,21 @@ pub fn body_shown(
     !draws && fills.is_none_or(|c| s.shows_cull(c))
 }
 
+/// Whether a box (from least to most corner, in the frame's places) twice its size about its
+/// middle meets `view`.
+// D2-03646, D2-13228, D2-10633
+#[must_use]
+pub fn box_in_view(view: &auberean_draw::cull::Frustum, (lo, hi): (Vec3, Vec3)) -> bool {
+    let twice = |l: f32, h: f32| (l + 0.5 * (l - h), h + 0.5 * (h - l));
+    let (lx, hx) = twice(lo.x, hi.x);
+    let (ly, hy) = twice(lo.y, hi.y);
+    let (lz, hz) = twice(lo.z, hi.z);
+    view.relation(
+        dereth_primitives::Vec3::new(lx, ly, lz),
+        dereth_primitives::Vec3::new(hx, hy, hz),
+    ) != auberean_draw::cull::Relation::Outside
+}
+
 /// The box a body's batches fill in its own frame.
 #[must_use]
 pub fn bounds_of(body: &SeenBody, batches: &[ObjectBatch]) -> Option<(Vec3, Vec3)> {
