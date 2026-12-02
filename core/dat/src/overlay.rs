@@ -303,29 +303,71 @@ pub fn world_hash(world_key: &str) -> [u8; 32] {
 /// built land ([`land_world`]).
 const LAND_WORD: &str = " land ";
 
-/// The name of the overlay of world `world_key` over its land number `land`: `<key> land <n>`.
-/// A client keeps a folder for each world name a server serves, so a server on another land is
-/// another folder to it, and the same land the same folder whoever built it.
+/// How many bytes of a land's content digest its world name carries ([`land_content_world`]),
+/// written as twice as many hex digits.
+const LAND_CONTENT_BYTES: usize = 8;
+
+/// The name of the overlay of world `world_key` over its land number `land`: `<key> land <n>`,
+/// as a land built before its name carried its content ([`land_content_world`]) is named.
 #[must_use]
 pub fn land_world(world_key: &str, land: u32) -> String {
     format!("{world_key}{LAND_WORD}{land}")
 }
 
+/// The name of the overlay of world `world_key` over its land number `land`, whose records'
+/// digest is `content`: `<key> land <n> <c>`, `<c>` the digest's first sixteen hex digits.
+///
+/// A client keeps a folder for each world name a server serves, and is sent only the iterations
+/// its folder lacks; every land over the same files holds the same iterations, whatever its
+/// records. So the name carries the content: a land built again with other records is another
+/// world to a client, whose folder for it starts empty, and the same land is the same folder
+/// whoever built it.
+#[must_use]
+pub fn land_content_world(world_key: &str, land: u32, content: &[u8; 32]) -> String {
+    format!(
+        "{} {}",
+        land_world(world_key, land),
+        hex(&content[..LAND_CONTENT_BYTES])
+    )
+}
+
 /// The world an overlay's name names, without the land it was made over: the world key of a
-/// [`land_world`] name, else the name itself.
+/// land's name ([`split_land`]), else the name itself.
 #[must_use]
 pub fn plain_world(name: &str) -> &str {
     split_land(name).map_or(name, |(key, _)| key)
 }
 
-/// The world key and the land number of a [`land_world`] name; `None` for any other name.
+/// The world key and the land number of a land's name ([`land_world`], [`land_content_world`]);
+/// `None` for any other name.
 #[must_use]
 pub fn split_land(name: &str) -> Option<(&str, u32)> {
-    let (key, land) = name.rsplit_once(LAND_WORD)?;
-    let land = (!land.is_empty() && land.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| land.parse().ok())
-        .flatten()?;
-    (!key.is_empty()).then_some((key, land))
+    parse_land(name).map(|(key, land, _)| (key, land))
+}
+
+/// The content a land's name carries, as its hex digits ([`land_content_world`]); `None` for a
+/// land named before its name carried its content, and for any other name.
+#[must_use]
+pub fn land_content(name: &str) -> Option<&str> {
+    parse_land(name).and_then(|(_, _, content)| content)
+}
+
+/// A land's name taken apart: its world key, its number, and its content when it carries one.
+fn parse_land(name: &str) -> Option<(&str, u32, Option<&str>)> {
+    let (key, rest) = name.rsplit_once(LAND_WORD)?;
+    let (number, content) = match rest.split_once(' ') {
+        Some((n, c)) => (n, Some(c)),
+        None => (rest, None),
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hex_digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if content.is_some_and(|c| c.len() != 2 * LAND_CONTENT_BYTES || !c.bytes().all(hex_digit)) {
+        return None;
+    }
+    let land = number.parse().ok()?;
+    (!key.is_empty()).then_some((key, land, content))
 }
 
 /// A file's layout as an overlay names its base: the SHA-256 of its header and of its whole
@@ -1539,16 +1581,53 @@ mod tests {
         assert_eq!(name, "empyrean-world-newdereth land 1001");
         assert_eq!(split_land(&name), Some(("empyrean-world-newdereth", 1001)));
         assert_eq!(plain_world(&name), "empyrean-world-newdereth");
+        assert_eq!(land_content(&name), None);
         for other in [
             "ac2-in-ac1",
             "a land 12x",
             "a land ",
             " land 4",
             "moon land -1",
+            "a land 12 6ebc3f0af0c06c4",
+            "a land 12 6EBC3F0AF0C06C4A",
+            "a land 12 6ebc3f0af0c06c4a ",
+            "a land  6ebc3f0af0c06c4a",
         ] {
             assert_eq!(split_land(other), None, "{other}");
+            assert_eq!(land_content(other), None, "{other}");
             assert_eq!(plain_world(other), other);
         }
+    }
+
+    /// Behaviour: none (tooling: a converted land's world name names its content)
+    /// Two lands of one number holding other records are two worlds, each in a folder of its own
+    /// at a client, and the same records are the same world: a client holding one is never told
+    /// it holds the other.
+    #[test]
+    fn two_lands_of_one_number_with_other_records_are_two_worlds_and_the_same_records_one() {
+        let one = crate::generations::digest([(0x1300_0000, b"region".as_slice())]);
+        let other = crate::generations::digest([(0x1300_0000, b"region!".as_slice())]);
+        let name = land_content_world("empyrean-world-newdereth", 4004, &one);
+        assert_eq!(
+            name,
+            format!("empyrean-world-newdereth land 4004 {}", &hex(&one)[..16])
+        );
+        assert_eq!(split_land(&name), Some(("empyrean-world-newdereth", 4004)));
+        assert_eq!(plain_world(&name), "empyrean-world-newdereth");
+        assert_eq!(land_content(&name), Some(&hex(&one)[..16]));
+        assert_eq!(
+            name,
+            land_content_world("empyrean-world-newdereth", 4004, &one),
+            "the same records, the same world"
+        );
+        let rebuilt = land_content_world("empyrean-world-newdereth", 4004, &other);
+        assert_ne!(name, rebuilt, "other records, another world");
+        assert_ne!(world_hash(&name), world_hash(&rebuilt));
+        assert_ne!(
+            name,
+            land_world("empyrean-world-newdereth", 4004),
+            "and not the land named by its number alone"
+        );
     }
 
     #[test]

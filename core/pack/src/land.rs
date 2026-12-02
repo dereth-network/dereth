@@ -12,10 +12,11 @@
 //!   they name, numbered in the world's recipe ledger (`[land] recipes`).
 //!
 //! A built land is numbered by the converter's own revision (any change to what it makes) and the
-//! recipe's generation ([`land_number`]): the same number on every machine for the same land, so a
-//! client that built the land itself and a server that did are on the same land exactly when their
-//! numbers agree. The land's overlay names its world by that number
-//! (`dereth_dat::overlay::land_world`), and the built land says all of it in its portal overlay's
+//! recipe's generation ([`land_number`]): the same number on every machine for the same land. The
+//! land's overlay names its world by that number and by what the land holds
+//! (`dereth_dat::overlay::land_content_world`), so a client that built the land itself and a server
+//! that did are on the same land exactly when their world names agree, and a land built again
+//! holding other content is another world. The built land says all of it in its portal overlay's
 //! [`LAND_RECORD`]; its named places are its [`PLACES_RECORD`]. A land built before those records
 //! said the same in two files beside its containers, [`BUILT`] and [`PLACES_FILE`], which are
 //! still read when the records are not there.
@@ -430,9 +431,10 @@ pub struct BuiltLand {
     pub recipe_generation: u32,
     /// Its number ([`land_number`]).
     pub land: u32,
-    /// The world its overlay names (`<key> land <n>`).
+    /// The world its overlay names (`<key> land <n> <c>`, or `<key> land <n>` for a land built
+    /// before its name carried its content).
     pub world: String,
-    /// The digest of the records it holds, as hex: for its notes, never compared.
+    /// The digest of the records it holds, as hex, whose first sixteen digits its world names.
     pub content: String,
 }
 

@@ -2070,8 +2070,9 @@ fn entry_date(time: Option<std::time::Duration>) -> u32 {
 
 /// Which side is behind, in the player's words, when a server's world is the land `world` and this
 /// computer built another land of the same world among `lands`: a later converter's land (the
-/// thousands of a land's number) is a newer Dereth's, and a later recipe a newer world's. `None`
-/// when no land of that world was built here.
+/// thousands of a land's number) is a newer Dereth's, and a later recipe a newer world's; a land
+/// of the same number holding other content was built by another build of Dereth, and which is
+/// newer can't be told. `None` when no land of that world was built here.
 #[must_use]
 pub fn land_hint(lands: &[PathBuf], world: &str) -> Option<String> {
     let (key, theirs) = dereth_dat::overlay::split_land(world)?;
@@ -2091,6 +2092,8 @@ pub fn land_hint(lands: &[PathBuf], world: &str) -> Option<String> {
             "This server's land was built by an older Dereth than yours: its host needs to update."
         } else if theirs > ours {
             "This server's world is newer than the copy on this computer: update the world in the Library and build its data set again."
+        } else if theirs == ours {
+            "This server's land was built by another build of Dereth than yours: one of you needs to update."
         } else {
             "This server's world is older than the copy on this computer: its host needs to update."
         }
@@ -2783,6 +2786,12 @@ mod tests {
             .unwrap()
             .contains("update the world in the Library"));
         assert!(hint(2002).unwrap().contains("host needs to update"));
+        // The same land's number holding other content: built by another build of Dereth.
+        let rebuilt = land_hint(
+            std::slice::from_ref(&built),
+            &dereth_dat::overlay::land_content_world("World", 2003, &[7; 32]),
+        );
+        assert!(rebuilt.unwrap().contains("another build of Dereth"));
         assert_eq!(
             land_hint(std::slice::from_ref(&built), "Another land 2003"),
             None

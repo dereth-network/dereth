@@ -58,6 +58,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed objects sometimes standing sunk into the floor after a teleport.
 - The radar and minimap no longer show things that aren't in the world.
 - Faster loading after a portal, especially at low texture detail.
+- New Dereth: an updated land now reaches players who already had the old one.
 
 ## 0.5.0 (2026-11-30)
 - Navigator: map spots and the destination belong to the character that picked them.

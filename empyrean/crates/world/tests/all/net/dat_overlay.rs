@@ -13,7 +13,8 @@
 //! world's name and asked again, once, so two worlds taking turns at one address each keep their
 //! data and going back to one sends nothing. A world on a built land asks a client that names no
 //! world too, so a client that built that land itself starts the world from it and is sent only
-//! what is served over the land. A Launch world on the October 31, 1999 portal file
+//! what is served over the land; a land built again with other content is another world, sent to a
+//! client that holds the land before. A Launch world on the October 31, 1999 portal file
 //! patches a client on the retail CD's portal file up to its own first, so clients on either end
 //! with the same data; with no overlay, it builds what that takes only when the first such client
 //! asks. A client a Launch world does not patch is told the files the world plays. A world whose
@@ -1162,7 +1163,10 @@ fn land_world(
     }
     w.add_iteration(revision, 0).expect("the land's iteration");
     if served {
-        w.put(DataId(ADDED.0 + 1), &[4; 32], 3, revision + 1, 0)
+        // Bytes that go uncompressed: a record compressed below 20 bytes is one the client
+        // refuses, and would be sent again at every login.
+        let record = dereth_dat::overlay::record_hash(b"served over the land");
+        w.put(DataId(ADDED.0 + 1), &record, 3, revision + 1, 0)
             .expect("put");
         w.add_iteration(revision + 1, 0).expect("the publish's");
     }
@@ -1271,6 +1275,86 @@ fn a_land_streamed_to_a_player_carries_what_land_it_is_and_its_places() {
         Ok(Some(PLACES.to_owned())),
         "its places"
     );
+}
+
+/// A land built again under the same number holding other content (a room's light, say) reaches
+/// a player who holds the land as it was. Every land over the same files holds the same
+/// iterations, so by iteration the player would hold it already; but the land's name names its
+/// content, so the player's folder is another world's, and the new land is sent whole into a
+/// folder of its own. Played again, it is sent nothing; and a player who built the new land
+/// itself is sent only what is served over it.
+#[test]
+fn a_land_built_again_with_other_content_reaches_a_player_who_holds_the_land_before() {
+    use dereth_client_runtime::world_overlay as wo;
+    let scratch = dereth_dat::testing::ScratchDir::new("empyrean-land-again").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let era = dereth_primitives::ContainerEra::Modern;
+    let land_of = |bytes: &[u8]| {
+        empyrean_dat::data_overlay::land_content_world(
+            "New World",
+            4004,
+            &dereth_dat::generations::digest([(ADDED.0, bytes)]),
+        )
+    };
+    // Each land's record as bytes that go uncompressed: a record compressed below 20 bytes is one
+    // the client refuses.
+    let (unlit, lit) = (
+        dereth_dat::overlay::record_hash(b"a room unlit"),
+        dereth_dat::overlay::record_hash(b"a room lit"),
+    );
+    let (before, after) = (land_of(&unlit), land_of(&lit));
+    assert_eq!(
+        empyrean_dat::data_overlay::split_land(&before),
+        empyrean_dat::data_overlay::split_land(&after),
+        "the same land's number"
+    );
+    let root = scratch.path().join("player");
+    let reads = |world: &str| {
+        let dir = OverlayDir::new(&wo::world_folder(&root, world)).expect("a folder");
+        base.clone()
+            .with_overlay(&dir, Some(world))
+            .expect("the world's own")
+            .read_portal(ADDED)
+            .expect("the land's record")
+    };
+
+    // The land as it was, which the player is sent whole.
+    let served = scratch.path().join("served-before");
+    land_world(&base, &served, &before, &unlit, true, Says::Records);
+    let turn = take_a_turn(&overlaid(&base_dir, &served, era), &base, &root);
+    assert_eq!(turn.records, 4, "{turn:?}");
+    assert_eq!(reads(&before), unlit);
+
+    // Built again with other content: the server names the new land, and the player is sent it.
+    let served = scratch.path().join("served-after");
+    land_world(&base, &served, &after, &lit, true, Says::Records);
+    let dats = overlaid(&base_dir, &served, era);
+    let turn = take_a_turn(&dats, &base, &root);
+    assert_eq!(turn.named.last(), Some(&after), "{turn:?}");
+    assert_eq!(
+        turn.records, 4,
+        "the land, what land it is and its places, and what is served over it: {turn:?}"
+    );
+    assert_eq!(reads(&after), lit, "the land as it is now");
+    assert_eq!(wo::last_world(&root).as_deref(), Some(after.as_str()));
+
+    // Played again: nothing.
+    let turn = take_a_turn(&dats, &base, &root);
+    assert_eq!(turn.records, 0, "{turn:?}");
+    assert_eq!(reads(&after), lit);
+
+    // A player who built the new land itself: what is served over it alone.
+    let built = scratch.path().join("built-after");
+    land_world(&base, &built, &after, &lit, false, Says::Records);
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &scratch.path().join("builder"),
+        &[built],
+        true,
+    );
+    assert_eq!(turn.records, 1, "{turn:?}");
 }
 
 /// Two worlds taking turns at one address, each one revision past the same base: the client keeps

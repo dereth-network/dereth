@@ -105,10 +105,11 @@ A world of source format 2 names its land by what makes it, not by its bytes: th
 rows need (`[land] land_format`) and its recipe, the converter's arguments and the files they name,
 numbered in its recipe ledger (`[land] recipes`). The converter builds the land only in the format
 the world names, numbers it by its own revision and the recipe's generation (land `revision × 1000 +
-recipe`), names its overlay's world by that number (`<world key> land <n>`), and says what land it is
-in a record of its portal overlay. Any host's build, and any player's, of the same recipe by a converter of the
-same revision is the same land, so a player who built it is sent only what the server serves over
-it. A new recipe is added to the ledger by its author's `--new-land` build.
+recipe`), names its overlay's world by that number and the first sixteen hex digits of what the
+land holds (`<world key> land <n> <c>`), and says what land it is in a record of its portal overlay.
+Any host's build, and any player's, of the same recipe by a converter of the same revision makes
+the same land, so a player who built it is sent only what the server serves over it; a land built
+again holding other content is another world, which a player holding the land before is sent. A new recipe is added to the ledger by its author's `--new-land` build.
 `newdereth-world --version` says the converter's land format and revision.
 [docs/formats/52-converted-land.md](../../docs/formats/52-converted-land.md) has the whole of it.
 

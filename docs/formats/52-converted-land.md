@@ -46,8 +46,8 @@ before every build:
 - **The revision** rises with any change to what the converter makes from the same installs and
   recipe, a change of look included. A test of the retail-data tier converts the test sets whole and
   pins the content it makes for the revision, so a change made without raising the revision fails it.
-  The same pin holds on every system: a land's number names its content only because the converter
-  makes the same bytes everywhere.
+  The same pin holds on every system, so a host and a player who built a land with the same
+  converter hold the same land.
 
 ## 3. The recipe
 
@@ -68,14 +68,23 @@ A land is numbered by the converter's revision and the recipe's generation:
 land = revision × 1000 + recipe generation
 ```
 
-Either rising raises it, and no two lands share one. Its overlay names its world by it:
-`<world key> land <n>` (`empyrean-world-newdereth land 1001`). That name is the overlay's world
-alone: a character, the world's listing, its places and everything else that names the world keep its
-key.
+Either rising raises it. Its overlay names its world by it and by
+what the land holds: `<world key> land <n> <c>`, `<c>` the first sixteen hex digits of the land's
+content digest (§4a) (`empyrean-world-newdereth land 1001 6ebc3f0af0c06c4a`). That name is the
+overlay's world alone: a character, the world's listing, its places and everything else that names
+the world keep its key.
 
 The converter writes the land in **one iteration** past its base files, and says what land it is
 in its portal overlay's land record (§4a): its format, the converter's revision, the recipe's digest
-and generation, its number, its world, and the digest of what it holds (for notes, never compared).
+and generation, its number, its world, and the digest of what it holds.
+
+Every land over the same base files holds that same one iteration, whatever it holds, and a client
+is sent only the iterations it lacks (§6). So the content is in the name: a land built again under
+the same number holding other content (a converter changed without its revision rising, or another
+system's converter making other bytes) is another world to a client, whose folder for it starts
+empty, and never one the client is told it already holds. A land built again holding the same
+content is the same world, whoever built it. A land built before its name carried its content is
+named `<world key> land <n>`, and is read as that land still.
 A land is its two containers, `overlay_cell.dat` and `overlay_portal.dat`, and the world's own files
 the converter writes beside them (its rules, its views behind character select, its placements and
 its reports for a world builder).
@@ -106,8 +115,8 @@ magic word and the version, 1; a record of another version is refused, never gue
 | recipe | `text` | the recipe's digest, hex (§3) |
 | recipe generation | `u32` | the recipe's generation in the world's recipe ledger (§3) |
 | land | `u32` | its number (§4) |
-| world | `text` | the world its overlay names: `<world key> land <n>` |
-| content | `text` | the digest of what it holds, hex: for notes, never compared |
+| world | `text` | the world its overlay names: `<world key> land <n> <c>` (§4) |
+| content | `text` | the digest of what it holds, hex, whose first sixteen digits its world names |
 
 The record names the content it is written with, so the content digest (and the pinned conversion
 of §2) is taken over every other record of the land.
@@ -132,8 +141,8 @@ from a land it built, holds them.
 record, and only when the portal overlay holds none reads the file. A folder a world builder made
 for a world that is not a converted land may still name its places in `places.tsv`.
 
-A host's land and a player's land are the same land exactly when their numbers agree, because the
-same converter makes the same bytes from the same installs and recipe.
+A host's land and a player's land are the same land exactly when their world names agree: the same
+number, and the same content.
 
 ## 4b. Whose ids are whose
 
@@ -196,15 +205,16 @@ world is the one used.
 4. The server compares iterations, as for any world:
    - **the same land:** the client lacks only the iterations of what is served over the land, and is
      sent those records alone, whatever `[dat_overlay] patching` says;
-   - **another land** (another converter's revision, or another recipe): another world's name to the
-     client, so its folder for it starts empty and it lacks the land too. With the server's
-     `[dat_overlay] patching` on, the whole land is sent; off, the client is refused, and tells the
-     player which side is behind (a land of a later revision is a newer Dereth's, a later recipe a
-     newer world's).
+   - **another land** (another converter's revision, another recipe, or other content): another
+     world's name to the client, so its folder for it starts empty and it lacks the land too. With
+     the server's `[dat_overlay] patching` on, the whole land is sent; off, the client is refused,
+     and tells the player which side is behind (a land of a later revision is a newer Dereth's, a
+     later recipe a newer world's, and other content under the same number another build of
+     Dereth's).
 
-**A land change** (the host updates Dereth or the world's recipe moves) is a new world name: every
-client takes the new land whole once, or its player's own build of it, and the old land's folder
-stays. **A downgrade** (a host going back to an earlier Dereth) is a world name the client may still
+**A land change** (the host updates Dereth, the world's recipe moves, or the land is built again
+holding other content) is a new world name: every client takes the new land whole once, or its
+player's own build of it, and the old land's folder stays. **A downgrade** (a host going back to an earlier Dereth) is a world name the client may still
 hold a folder for: it is played from that folder again. A client keeps the folders of a world's two
 lands it played last at each server, and lets the older go.
 
@@ -222,12 +232,15 @@ A world, `format_version = 2`, `[land] land_format = 1`, its recipe the first in
 a converter of revision 1:
 
 ```text
-land 1001, world "empyrean-world-newdereth land 1001"
+land 1001, world "empyrean-world-newdereth land 1001 6ebc3f0af0c06c4a"
 cell file iterations:   base 982, land 983
 portal file iterations: base 2072, land 2073
 first publish over it:  2074 (and 984 where it changes the cell file)
 ```
 
 A player who built the same land holds iterations up to 983 and 2073 in its folder for
-`empyrean-world-newdereth land 1001`, and is sent what the publish put in 984 and 2074. After the host
-updates to a converter of revision 2, the land is 2001: another world's name, sent whole once.
+`empyrean-world-newdereth land 1001 6ebc3f0af0c06c4a`, and is sent what the publish put in 984 and
+2074. After the host updates to a converter of revision 2, the land is 2001: another world's name,
+sent whole once. A land 1001 built again holding other records (a room's light added) is
+`empyrean-world-newdereth land 1001 <other digits>`: another world's name too, sent whole once to the
+player holding the land before, rather than never.

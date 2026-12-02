@@ -155,7 +155,8 @@ use dereth_scene::world_map::picture;
 use sha2::{Digest, Sha256};
 
 /// The world key the overlay is written for, for a world that names its land by its exact files
-/// (before source format 2); a world of format 2 names it by its land ([`Numbered::world`]).
+/// (before source format 2); a world of format 2 names it by its land and the land's content
+/// ([`Numbered::world`]).
 const WORLD_KEY: &str = "ac2-in-ac1";
 
 /// The land format this converter makes: what a world's rows depend on in the land (its cells'
@@ -369,13 +370,25 @@ pub struct FormatLand {
 }
 
 /// A land of a world of format 2, numbered: its recipe's generation, whether the recipe is new
-/// to the world's ledger, the land's number and the world its overlay names.
+/// to the world's ledger, the land's number and the world's key, which its overlay names with the
+/// number and the content ([`Self::world`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbered {
     pub recipe_generation: u32,
     pub new_recipe: bool,
     pub land: u32,
-    pub world: String,
+    pub key: String,
+}
+
+impl Numbered {
+    /// The world the land's overlay names once its content is known (`content`, the digest of
+    /// what it holds): its key, its number and its content
+    /// ([`dereth_dat::overlay::land_content_world`]), so a land built again with other content is
+    /// another world to a client that holds the one before, and is sent to it.
+    #[must_use]
+    pub fn world(&self, content: &[u8; 32]) -> String {
+        dereth_dat::overlay::land_content_world(&self.key, self.land, content)
+    }
 }
 
 /// The converter's version: a hash of its own code and tables, which decide what land it makes
@@ -696,7 +709,7 @@ pub fn number_land(l: &FormatLand, new_land: bool) -> Result<Numbered, String> {
         recipe_generation,
         new_recipe,
         land,
-        world: dereth_dat::overlay::land_world(&l.key, land),
+        key: l.key.clone(),
     })
 }
 
@@ -1004,10 +1017,13 @@ pub fn build(args: &Args) -> Result<u32, String> {
         .as_ref()
         .map(|l| number_land(l, args.new_land))
         .transpose()?;
-    let world_key: String = numbered
-        .as_ref()
-        .map_or_else(|| WORLD_KEY.to_owned(), |n| n.world.clone());
-    let world_key = world_key.as_str();
+    // The world a land of a world of format 2 names takes its content, known once its records are:
+    // until then (the ledges' trial walks) it goes by its number alone.
+    let numbered_key: String = numbered.as_ref().map_or_else(
+        || WORLD_KEY.to_owned(),
+        |n| dereth_dat::overlay::land_world(&n.key, n.land),
+    );
+    let world_key = numbered_key.as_str();
     let t0 = std::time::Instant::now();
     eprintln!("checking the inputs' SHA-256");
     step("inputs");
@@ -2555,9 +2571,14 @@ pub fn build(args: &Args) -> Result<u32, String> {
             ledger_path.display()
         );
     }
-    // A land of a world of format 2 is one iteration past the files': its number is its world's
-    // name, and whatever a server serves over it takes the iterations after.
+    // A land of a world of format 2 is one iteration past the files', as every land over them is:
+    // its number and its content are its world's name, so a client holding a land of other content
+    // holds another world, and whatever a server serves over it takes the iterations after.
     let count = if numbered.is_some() { 1 } else { generation };
+    let land_key: String = numbered
+        .as_ref()
+        .map_or_else(|| WORLD_KEY.to_owned(), |n| n.world(&content));
+    let world_key = land_key.as_str();
     let cell_iterations = crate::ac2_world::iteration::iterations(cell_rev, count);
     let portal_iterations = crate::ac2_world::iteration::iterations(portal_rev, count);
     let cell_iteration = *cell_iterations.last().unwrap_or(&cell_rev);
@@ -2623,7 +2644,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
             recipe: crate::ac2_world::iteration::hex(&l.recipe),
             recipe_generation: n.recipe_generation,
             land: n.land,
-            world: n.world.clone(),
+            world: land_key.clone(),
             content: hex.clone(),
         }),
         _ => None,
@@ -3231,7 +3252,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
                 crate::ac2_world::iteration::hex(&content),
                 n.land,
                 n.recipe_generation,
-                n.world
+                land_key
             );
         }
         None => {
@@ -4074,9 +4095,12 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
                 recipe_generation: 1,
                 new_recipe: true,
                 land: LAND_REVISION * 1000 + 1,
-                world: format!("a-world land {}", LAND_REVISION * 1000 + 1),
+                key: "a-world".into(),
             }
         );
+        assert!(n
+            .world(&[1; 32])
+            .starts_with(&format!("a-world land {} ", LAND_REVISION * 1000 + 1)));
         // Its recipe recorded, a later recipe is the next generation, and the first keeps its own.
         record_recipe(&land).expect("recorded");
         let later = FormatLand {
@@ -4091,6 +4115,44 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
         let n = number_land(&land, false).expect("held");
         assert_eq!((n.recipe_generation, n.new_recipe), (1, false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A land built again under the same number names another world when what it holds changed,
+    /// so a client holding the land before is sent the new one rather than told it has it; built
+    /// again holding the same, it names the same world. Every land over the same files holds the
+    /// same iterations, so the name is what tells them apart.
+    #[test]
+    fn a_land_built_again_with_other_content_names_another_world_and_with_the_same_the_same() {
+        let n = Numbered {
+            recipe_generation: 4,
+            new_recipe: false,
+            land: LAND_REVISION * 1000 + 4,
+            key: "a-world".into(),
+        };
+        let records = |light: &[u8]| -> [u8; 32] {
+            crate::ac2_world::iteration::digest([
+                (REGION_ID, b"the region".as_slice()),
+                (0x0D00_8001, light),
+            ])
+        };
+        let before = n.world(&records(b"no light"));
+        let again = n.world(&records(b"no light"));
+        let lit = n.world(&records(b"a room light"));
+        assert_eq!(before, again, "the same content, the same world");
+        assert_ne!(before, lit, "other content, another world");
+        for w in [&before, &lit] {
+            assert_eq!(
+                dereth_dat::overlay::split_land(w),
+                Some(("a-world", n.land)),
+                "{w}"
+            );
+            assert_eq!(dereth_dat::overlay::plain_world(w), "a-world");
+        }
+        // A client names the world it holds to a server by the name's hash.
+        assert_ne!(
+            dereth_dat::overlay::world_hash(&before),
+            dereth_dat::overlay::world_hash(&lit)
+        );
     }
 
     /// A build is taken only as the land the world pins, numbered as it pins it: other content,
