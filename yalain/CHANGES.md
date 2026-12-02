@@ -6,6 +6,8 @@ Add a line under **Unreleased** when a change lands that an operator or a player
 what they see, not how it was done.
 
 ## Unreleased
+
+## 0.10.0 (2026-12-02)
 - Serves world database v0.45.0.
 - Effects that grant perks, like Carenzi Friend and Orulaan's Fortitude, now work.
 - A pet can now blast what is around it as it is killed, where the world says so.
