@@ -343,6 +343,9 @@ pub struct CameraManager {
     velocities: VelocityWindow,
     /// When false the camera update returns the input position unchanged.
     pub enabled: bool,
+    /// The slope followed gentled, on converted land ([`crate::ac2_content::GentleSlope`]);
+    /// `None` follows it as the game does.
+    pub gentle_slope: Option<crate::ac2_content::GentleSlope>,
 }
 
 impl Default for CameraManager {
@@ -370,6 +373,7 @@ impl Default for CameraManager {
             last_update_time: 0.0,
             velocities: VelocityWindow::default(),
             enabled: true,
+            gentle_slope: None,
         }
     }
 }
@@ -527,7 +531,7 @@ impl CameraManager {
                 d = d.add(pivot_forward(self.direction));
             }
         } else {
-            d = d.add(self.slope_aligned_direction(pivot, &pivot_forward));
+            d = d.add(self.slope_aligned_direction(pivot, &pivot_forward, dtf));
         }
 
         let mut dir = d;
@@ -582,9 +586,12 @@ impl CameraManager {
         &mut self,
         pivot: &PivotState,
         pivot_forward: &dyn Fn(Vec3) -> Vec3,
+        dt: f32,
     ) -> Vec3 {
         let vavg = self.velocities.push(pivot.velocity);
-        let Some(proj) = slope_aligned_forward(pivot, vavg, pivot_forward) else {
+        let proj = slope_aligned_forward(pivot, vavg, pivot_forward)
+            .map(|p| crate::ac2_content::follow_slope(&mut self.gentle_slope, p, dt));
+        let Some(proj) = proj else {
             return if self.target_status & target::LOOK_IN_DIRECTION != 0 {
                 pivot_forward(self.direction)
             } else {
@@ -1874,6 +1881,9 @@ pub struct CameraControl {
     /// The body's velocity over its last few ticks, which the orbit camera's lean with the ground
     /// reads as the game camera's does.
     orbit_velocities: VelocityWindow,
+    /// The orbit camera's slope, gentled on converted land as the game camera's is
+    /// ([`crate::ac2_content::GentleSlope`]), or not.
+    orbit_gentle: Option<crate::ac2_content::GentleSlope>,
 }
 
 /// Counters for the log line and for the tests. Rebuild-only.
@@ -1933,6 +1943,7 @@ impl CameraControl {
             orbit_mouse_turn: None,
             orbit_last_heading: None,
             orbit_velocities: VelocityWindow::default(),
+            orbit_gentle: None,
         }
     }
 
@@ -1963,6 +1974,13 @@ impl CameraControl {
     pub fn set_stiffness_preference(&mut self, v: f32) {
         self.manager.camera_stiffness = v;
         self.set.set_stiffness(&mut self.manager, v);
+    }
+
+    /// Follow the slope gentled, as on converted land ([`crate::ac2_content::GentleSlope`]), or
+    /// as the game follows it.
+    pub fn set_gentle_slope(&mut self, gentle: bool) {
+        self.manager.gentle_slope = gentle.then(crate::ac2_content::GentleSlope::default);
+        self.orbit_gentle = gentle.then(crate::ac2_content::GentleSlope::default);
     }
 
     /// `Camera.AlignToSlope` written at run time: the registry stores the field and there is no
@@ -2377,6 +2395,7 @@ impl CameraControl {
         let at = self.orbit.raised_pivot(feet);
         self.orbit.ease(at, dt);
         let lean = self.orbit_lean(&pivot, heading, at);
+        let lean = crate::ac2_content::follow_slope(&mut self.orbit_gentle, lean, dt);
         self.orbit.ease_slope(lean, dt);
         let eye = self.orbit.leaned_eye(self.orbit.shown_eye(at), at, heading);
         self.sought = Position::new(pivot.position.cell, eye);

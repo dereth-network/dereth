@@ -520,6 +520,17 @@ pub static DIVERGENCES: &[Divergence] = &[
               a blue day, an orange dusk and a dark night with its own pictures.",
     },
     Divergence {
+        id: "CD-ac2-slope-camera",
+        title: "The camera does not bob over converted land",
+        change: "On a land laid on a grid finer than the game's, as a world converted from \
+                 Asheron's Call 2 is, the camera aligned to the slope leaves out the first 7 \
+                 degrees of the rise ahead and eases into the rest over about a second, so it \
+                 still looks up a hill but no longer pitches with every bump. On the game's own \
+                 land, as every retail world's is, it follows the slope as the final client did.",
+        why: "AC2's ground is bumpy at the scale of its 8 m squares, and the game's slope follow, \
+              made for land that runs flat for 24 m, bobbed the view with each one.",
+    },
+    Divergence {
         id: "CD-ac2-surface-detail",
         title: "A world can detail its own surfaces",
         change: "With Environment Detail Textures on, a building or dungeon surface a world's \

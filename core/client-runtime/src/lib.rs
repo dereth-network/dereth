@@ -93,6 +93,7 @@ pub mod flags;
 
 // The object / character / physics chain.
 
+pub mod ac2_content;
 pub mod between_ticks;
 /// The top of a body as it is drawn this frame, where an interface puts a name over it.
 pub mod body_top;

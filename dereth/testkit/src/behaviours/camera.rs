@@ -11,6 +11,27 @@ use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT};
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
     behaviour! {
+        id: "camera.converted-content.the-camera-does-not-bob-over-converted-lands-bumps",
+        says: "Running over converted land's bumps, 5 degrees up and down every 4 m, the camera \
+               keeps its pitch within a degree and moves it by at most a tenth of a degree a \
+               frame, where the game's slope follow swings it by several degrees.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-slope-camera",
+        evidence: Evidence::Private("AC-EVID-AC2-SLOPE-CAMERA"),
+        station: "dereth-client-runtime::lib::ac2_content::tests::the_camera_does_not_bob_over_converted_lands_bumps",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "camera.converted-content.the-games-own-land-follows-the-slope-as-it-always-has",
+        says: "On the game's own land the camera follows the slope as the game's does: over the \
+               same bumps its pitch is, every frame and to the bit, what it was before converted \
+               land had a camera of its own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-AC2-SLOPE-CAMERA-RETAIL"),
+        station: "dereth-client-runtime::lib::ac2_content::tests::the_games_own_land_follows_the_slope_as_it_always_has",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "camera.keys.the-alternate-camera-key-turns-the-arrows-into-camera-keys",
         says: "The arrow keys move and turn the character, but while the alternate camera key is \
                held they rotate the camera instead, and releasing it gives them back to movement.",

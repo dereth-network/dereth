@@ -1493,6 +1493,11 @@ impl Character {
             stats: CharacterStats::default(),
         };
         c.refresh_env();
+        // On converted land the camera follows the slope gentled.
+        c.camera
+            .set_gentle_slope(crate::ac2_content::gentles_the_slope(
+                &region.land_defs.land_grid(),
+            ));
         // Say which id the body was created with. Offline this is the only line there
         // will ever be; connected, `adopt_server_id` prints the second one a few frames later.
         tracing::info!(
