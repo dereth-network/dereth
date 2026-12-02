@@ -37,11 +37,23 @@ fn framed(d: &DddData) -> Vec<u8> {
 /// A stand-in that takes one connection, reads its hello, and hands the connection to `then`;
 /// the hello it read comes back on the channel.
 fn serve(then: impl FnOnce(TcpStream) + Send + 'static) -> (SocketAddr, mpsc::Receiver<[u8; 24]>) {
+    serve_ahead(Vec::new(), then)
+}
+
+/// [`serve`], with the stand-in sending `ahead` as soon as it takes the connection, before the
+/// hello, in one write so that the bytes reach the client together.
+fn serve_ahead(
+    ahead: Vec<u8>,
+    then: impl FnOnce(TcpStream) + Send + 'static,
+) -> (SocketAddr, mpsc::Receiver<[u8; 24]>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let (mut s, _) = l.accept().unwrap();
+        if s.write_all(&ahead).is_err() {
+            return;
+        }
         let mut hello = [0u8; 24];
         if s.read_exact(&mut hello).is_ok() {
             let _ = tx.send(hello);
@@ -51,11 +63,40 @@ fn serve(then: impl FnOnce(TcpStream) + Send + 'static) -> (SocketAddr, mpsc::Re
     (addr, rx)
 }
 
+/// A clock that stands still: a stream on it gives a record up only when one read waits out the
+/// whole of [`Limits::record`] with nothing coming.
+fn still() -> WorkClock {
+    WorkClock::new(|| Duration::ZERO)
+}
+
 fn open(addr: SocketAddr, limits: Limits) -> BulkDownload {
+    open_after(addr, limits, 0)
+}
+
+/// A stream from `addr` on a [still](still) clock that starts reading only once the first
+/// `ahead` bytes the stand-in sent have reached the client, so none of its reads of them waits
+/// for the stand-in's thread to be given a turn.
+fn open_after(addr: SocketAddr, limits: Limits, ahead: usize) -> BulkDownload {
     BulkDownload::start_with(
-        move || TcpStream::connect_timeout(&addr, limits.connect),
+        move || {
+            let s = TcpStream::connect_timeout(&addr, limits.connect)?;
+            if ahead > 0 {
+                s.set_read_timeout(Some(GUARD))?;
+                let mut came = vec![0u8; ahead];
+                let since = Instant::now();
+                while s.peek(&mut came)? < ahead {
+                    if since.elapsed() > GUARD {
+                        return Err(std::io::Error::other("the stand-in's bytes never came"));
+                    }
+                    std::thread::yield_now();
+                }
+                s.set_read_timeout(None)?;
+            }
+            Ok(s)
+        },
         TOKEN,
         limits,
+        still(),
     )
     .unwrap()
 }
@@ -73,8 +114,10 @@ fn all(d: &mut BulkDownload) -> (Vec<u32>, Result<(), String>) {
     (ids, d.ended().cloned().unwrap())
 }
 
-/// Limits for a stand-in that stalls: a record must come within a moment. The stand-in never
-/// sends it, so the outcome does not depend on how fast anything runs.
+/// Limits for a stand-in that stalls: a read that waits a moment with nothing coming gives the
+/// record up. On a [still](still) clock only such a read can, and what the stand-in does send
+/// has reached the client before the stream opens ([`open_after`]), so the only read that waits
+/// is the one for what never comes, and the outcome does not depend on how fast anything runs.
 fn impatient() -> Limits {
     Limits {
         record: Duration::from_millis(200),
@@ -104,9 +147,15 @@ fn a_stream_brings_every_record_in_order_after_its_hello_then_ends() {
 #[test]
 fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
     type Then = Box<dyn FnOnce(TcpStream) + Send>;
-    let cases: Vec<(&str, Then, Limits, Vec<u32>)> = vec![
+    /// A way: what the stand-in sends ahead of the hello, then after it, within which limits,
+    /// and the records that come before the failure.
+    type Way = (&'static str, Vec<u8>, Then, Limits, Vec<u32>);
+    let mut trickle = framed(&record(7, 3));
+    trickle.extend_from_slice(&framed(&record(8, 3))[..2]);
+    let cases: Vec<Way> = vec![
         (
             "cut part way",
+            Vec::new(),
             Box::new(|mut s| {
                 s.write_all(&framed(&record(7, 3))).unwrap();
                 s.write_all(&framed(&record(8, 3))).unwrap();
@@ -119,18 +168,21 @@ fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
         ),
         (
             "closed before its end",
+            Vec::new(),
             Box::new(|mut s| s.write_all(&framed(&record(7, 3))).unwrap()),
             Limits::default(),
             vec![7],
         ),
         (
             "closed at once (a wrong or used token, or a server past its cap)",
+            Vec::new(),
             Box::new(drop),
             Limits::default(),
             vec![],
         ),
         (
             "a record larger than the client takes",
+            Vec::new(),
             Box::new(|mut s| {
                 s.write_all(&framed(&record(7, 3))).unwrap();
                 s.write_all(&framed(&record(8, 5000))).unwrap();
@@ -143,6 +195,7 @@ fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
         ),
         (
             "a length its body does not fill",
+            Vec::new(),
             Box::new(|mut s| {
                 // A length of 3 is too short for any record's fields.
                 s.write_all(&3u32.to_le_bytes()).unwrap();
@@ -154,6 +207,7 @@ fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
         ),
         (
             "stalled, sending nothing",
+            Vec::new(),
             Box::new(|s| {
                 let mut s = s;
                 // Hold the connection open until the client gives up on it.
@@ -164,18 +218,20 @@ fn every_way_a_stream_can_fail_ends_it_as_failed_with_what_came_before() {
         ),
         (
             "trickling: a record's first bytes, then nothing",
-            Box::new(|mut s| {
-                s.write_all(&framed(&record(7, 3))).unwrap();
-                s.write_all(&framed(&record(8, 3))[..2]).unwrap();
+            // A whole record and the first bytes of the next, all at the client before it reads.
+            trickle,
+            Box::new(|s| {
+                let mut s = s;
                 let _ = s.read(&mut [0u8; 1]);
             }),
             impatient(),
             vec![7],
         ),
     ];
-    for (name, then, limits, came) in cases {
-        let (addr, _hello) = serve(then);
-        let mut d = open(addr, limits);
+    for (name, ahead, then, limits, came) in cases {
+        let sent = ahead.len();
+        let (addr, _hello) = serve_ahead(ahead, then);
+        let mut d = open_after(addr, limits, sent);
         let (ids, end) = all(&mut d);
         assert_eq!(ids, came, "{name}");
         assert!(end.is_err(), "{name}: {end:?}");
@@ -209,7 +265,7 @@ fn a_read_that_waits_out_its_timeout_ends_the_stream_as_stalled_on_every_system(
     for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
         let mut buf = [0u8; 4];
         let e =
-            read_by(&mut Silent(kind), &mut buf, Instant::now() + GUARD).expect_err("nothing came");
+            read_by(&mut Silent(kind), &mut buf, GUARD, &mut still()).expect_err("nothing came");
         assert_eq!(e.kind(), ErrorKind::TimedOut, "{kind:?}");
         assert_eq!(e.to_string(), STALLED, "{kind:?}");
     }
@@ -217,10 +273,54 @@ fn a_read_that_waits_out_its_timeout_ends_the_stream_as_stalled_on_every_system(
     let e = read_by(
         &mut Silent(ErrorKind::ConnectionReset),
         &mut [0u8; 4],
-        Instant::now() + GUARD,
+        GUARD,
+        &mut still(),
     )
     .expect_err("the connection was reset");
     assert_eq!(e.kind(), ErrorKind::ConnectionReset);
+}
+
+/// A source that brings a byte a read, each read a tenth of a second on `now`, and keeps the
+/// longest each read was told it may wait.
+struct Trickle {
+    now: Arc<AtomicU64>,
+    waits: Vec<Duration>,
+}
+
+impl Read for Trickle {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.now.fetch_add(100, Ordering::Relaxed);
+        buf[0] = 1;
+        Ok(1)
+    }
+}
+
+impl Timed for Trickle {
+    fn set_read_timeout(&mut self, wait: Duration) -> std::io::Result<()> {
+        self.waits.push(wait);
+        Ok(())
+    }
+}
+
+/// Behaviour: none (a record's time is counted on the stream's clock)
+/// A record whose bytes keep coming, but too slowly to make it whole in its time by the stream's
+/// clock, ends the stream as stalled; each read may wait only what is left of that time.
+#[test]
+fn a_record_that_keeps_coming_but_not_in_its_time_by_the_clock_ends_the_stream_as_stalled() {
+    let now = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&now);
+    let mut clock = WorkClock::new(move || Duration::from_millis(clock.load(Ordering::Relaxed)));
+    let mut r = Trickle {
+        now: Arc::clone(&now),
+        waits: Vec::new(),
+    };
+    let e = read_by(&mut r, &mut [0u8; 64], Duration::from_secs(1), &mut clock)
+        .expect_err("ten bytes in a second, of 64");
+    assert_eq!(e.to_string(), STALLED);
+    let waits: Vec<Duration> = (0..10)
+        .map(|i| Duration::from_millis(1000 - 100 * i))
+        .collect();
+    assert_eq!(r.waits, waits);
 }
 
 /// Behaviour: net.dat-patch.a-bulk-stream-nobody-answers-fails-so-the-patch-falls-back
@@ -240,6 +340,7 @@ fn a_stream_refused_or_blocked_fails_at_once() {
         || Err(std::io::Error::from(ErrorKind::TimedOut)),
         TOKEN,
         Limits::default(),
+        still(),
     )
     .unwrap();
     let (ids, end) = all(&mut d);

@@ -787,15 +787,21 @@ mod tests {
     /// the server-adjusted value.
     #[test]
     fn a_fixed_step_moves_only_the_simulated_clock() {
+        let wall = web_time::Instant::now();
         let clock = FixedStepClock::new(HEADLESS_STEP);
         let mut c = Timer::init();
         for i in 1..=5 {
             c.update_time(&clock);
             assert!((c.cur_time - HEADLESS_STEP * f64::from(i)).abs() < 1e-12);
         }
+        // However long the frames took: the local clock has moved no further than the wall clock
+        // (where the simulated one, a sixth of a second on, would have on any machine not
+        // stalled for that long).
+        let waited = wall.elapsed().as_secs_f64();
         assert!(
-            c.local_time < c.cur_time,
-            "five frames do not take a sixth of a second"
+            c.local_time <= waited,
+            "the local clock is the wall clock: {} s, after {waited} s",
+            c.local_time
         );
     }
 

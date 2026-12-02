@@ -238,8 +238,12 @@ impl FrameSpans {
 
     /// Close the step in progress, if any, and open `step`'s.
     pub fn step(&mut self, step: FrameStep) {
+        self.step_at(step, web_time::Instant::now());
+    }
+
+    /// [`Self::step`] at `now`.
+    fn step_at(&mut self, step: FrameStep, now: web_time::Instant) {
         self.step = None;
-        let now = web_time::Instant::now();
         // A part of a step ends with its step.
         self.subs
             .close(now.duration_since(self.began).as_secs_f64());
@@ -252,7 +256,12 @@ impl FrameSpans {
     /// Close the step in progress, and the seconds each step of the frame took, by its place in
     /// [`FrameStep::ORDER`].
     pub fn times(&mut self) -> [f32; STEPS] {
-        self.close(web_time::Instant::now());
+        self.times_at(web_time::Instant::now())
+    }
+
+    /// [`Self::times`] at `now`.
+    fn times_at(&mut self, now: web_time::Instant) -> [f32; STEPS] {
+        self.close(now);
         self.times
     }
 
@@ -298,12 +307,14 @@ mod tests {
     fn the_spans_time_each_step_in_its_own_place() {
         assert_eq!(FrameStep::ORDER.len(), STEPS);
         let mut s = FrameSpans::begin(1);
-        s.step(FrameStep::UiStep);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        s.step(FrameStep::DrawWorld);
-        let t = s.times();
-        assert!(t[FrameStep::UiStep.index()] >= 0.004, "{t:?}");
-        assert!(t[FrameStep::DrawWorld.index()] < 0.004, "{t:?}");
+        // Five milliseconds of the interface's step, then one of drawing the world.
+        let at = web_time::Instant::now();
+        let ms = std::time::Duration::from_millis;
+        s.step_at(FrameStep::UiStep, at);
+        s.step_at(FrameStep::DrawWorld, at + ms(5));
+        let t = s.times_at(at + ms(6));
+        assert_eq!(t[FrameStep::UiStep.index()], 0.005, "{t:?}");
+        assert_eq!(t[FrameStep::DrawWorld.index()], 0.001, "{t:?}");
         assert_eq!(t[FrameStep::PaceFrame.index()], 0.0);
     }
 

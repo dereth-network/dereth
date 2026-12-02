@@ -38,8 +38,9 @@ pub fn frame_share(
 /// (five minutes). Measured by [`App::patch_clock`](crate::app::App::patch_clock).
 pub const PATCH_START_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The clock a frame's share of the stream is measured by: the time since some fixed moment.
-/// The client's reads the machine's clock; a test's moves as the test says.
+/// The clock the stream's time is measured by, a frame's share of it and the time a record may
+/// take to come: the time since some fixed moment. The client's reads the machine's clock; a
+/// test's moves as the test says.
 pub struct WorkClock(Box<dyn FnMut() -> std::time::Duration + Send>);
 
 impl WorkClock {
@@ -107,6 +108,7 @@ mod stream {
 
     use dereth_protocol::admin::{DddData, BULK_MAGIC, BULK_VERSION};
 
+    use super::WorkClock;
     use crate::ddd::Decoded;
 
     /// How long a stream may take over each step, and how much it may hold, before it is given up
@@ -115,8 +117,8 @@ mod stream {
     pub struct Limits {
         /// To connect.
         pub connect: Duration,
-        /// To bring one whole record, its length and its body: a stream that stalls or trickles
-        /// fails here.
+        /// To bring one whole record, its length and its body, by the stream's clock: a stream
+        /// that stalls or trickles fails here.
         pub record: Duration,
         /// The bytes of records waiting for the frame loop at most, as they came and inflated; a
         /// record larger than this alone still goes.
@@ -238,10 +240,11 @@ mod stream {
                 move || TcpStream::connect_timeout(&addr, limits.connect),
                 token,
                 limits,
+                WorkClock::default(),
             )
         }
 
-        /// [`Self::start`] over the connection `dial` opens, within `limits`.
+        /// [`Self::start`] over the connection `dial` opens, within `limits` by `clock`.
         ///
         /// # Errors
         /// The thread cannot start.
@@ -249,6 +252,7 @@ mod stream {
             dial: impl FnOnce() -> std::io::Result<TcpStream> + Send + 'static,
             token: [u8; 16],
             limits: Limits,
+            mut clock: WorkClock,
         ) -> std::io::Result<Self> {
             let (tx, rx) = channel();
             let budget = Arc::new(Budget::default());
@@ -271,7 +275,7 @@ mod stream {
                         }
                         taken
                     };
-                    let end = match dial().and_then(|s| read(s, token, &limits, take)) {
+                    let end = match dial().and_then(|s| read(s, token, &limits, &mut clock, take)) {
                         Ok(()) => {
                             counted.all.store(true, Ordering::Release);
                             Msg::Done
@@ -489,11 +493,16 @@ mod stream {
         Error::new(ErrorKind::TimedOut, STALLED)
     }
 
-    /// Fill `buf` from `r` before `deadline`.
-    fn read_by(r: &mut impl Timed, buf: &mut [u8], deadline: Instant) -> std::io::Result<()> {
+    /// Fill `buf` from `r` before `deadline` by `clock`.
+    fn read_by(
+        r: &mut impl Timed,
+        buf: &mut [u8],
+        deadline: Duration,
+        clock: &mut WorkClock,
+    ) -> std::io::Result<()> {
         let mut at = 0;
         while at < buf.len() {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.saturating_sub(clock.now());
             if left.is_zero() {
                 return Err(stalled());
             }
@@ -517,11 +526,12 @@ mod stream {
     }
 
     /// Read the stream on `s`, handing each record to `take` until it answers false or the stream
-    /// ends with a length of 0.
+    /// ends with a length of 0; each record's time is measured by `clock`.
     fn read(
         mut s: TcpStream,
         token: [u8; 16],
         limits: &Limits,
+        clock: &mut WorkClock,
         mut take: impl FnMut(Box<DddData>) -> bool,
     ) -> std::io::Result<()> {
         s.set_write_timeout(Some(limits.record))?;
@@ -532,9 +542,9 @@ mod stream {
         s.write_all(&hello)?;
         let mut r = BufReader::with_capacity(1 << 20, s);
         loop {
-            let deadline = Instant::now() + limits.record;
+            let deadline = clock.now() + limits.record;
             let mut len = [0u8; 4];
-            read_by(&mut r, &mut len, deadline)?;
+            read_by(&mut r, &mut len, deadline, clock)?;
             let len = u32::from_le_bytes(len) as usize;
             if len == 0 {
                 return Ok(());
@@ -543,7 +553,7 @@ mod stream {
                 return Err(Error::new(ErrorKind::InvalidData, "a record too large"));
             }
             let mut body = vec![0u8; len];
-            read_by(&mut r, &mut body, deadline)?;
+            read_by(&mut r, &mut body, deadline, clock)?;
             let d = dereth_protocol::read_body::<DddData>(&body)
                 .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
             if !take(Box::new(d)) {

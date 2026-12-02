@@ -28,7 +28,11 @@ impl ReportGate {
     /// Whether a line may go out now. `true` also starts the next interval, so call it only when
     /// there is something to print.
     pub fn ready(&mut self) -> bool {
-        let now = Instant::now();
+        self.ready_at(Instant::now())
+    }
+
+    /// [`Self::ready`] at `now`.
+    fn ready_at(&mut self, now: Instant) -> bool {
         if self
             .last
             .is_some_and(|t| now.duration_since(t) < REPORT_INTERVAL)
@@ -47,9 +51,13 @@ mod tests {
     #[test]
     fn the_first_line_goes_out_and_the_next_waits_for_the_interval() {
         let mut g = ReportGate::default();
-        assert!(g.ready());
-        assert!(!g.ready());
-        g.last = Some(Instant::now() - REPORT_INTERVAL);
-        assert!(g.ready());
+        let at = Instant::now();
+        let ms = Duration::from_millis;
+        assert!(g.ready_at(at));
+        assert!(!g.ready_at(at + ms(1)));
+        assert!(!g.ready_at(at + REPORT_INTERVAL - ms(1)));
+        assert!(g.ready_at(at + REPORT_INTERVAL));
+        // The next interval starts from the line that went out.
+        assert!(!g.ready_at(at + REPORT_INTERVAL + ms(1)));
     }
 }
