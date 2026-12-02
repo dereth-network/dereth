@@ -1,11 +1,11 @@
 //! Tree pictures kept block-compressed: a picture drawn into a target of four bytes a texel,
 //! written on the device as BC7 blocks (`shaders/bc7.slang`) and copied into a page of them,
-//! which holds a quarter of the bytes. Where the device cannot, the pages keep four bytes a texel
-//! and are drawn into directly.
+//! which holds a quarter of the bytes, on Vulkan and Direct3D 12 alike. Where the device cannot
+//! sample BC7, the pages keep four bytes a texel and are drawn into directly.
 
 use dereth_gfx::{
-    Backend, Buffer, BufferDesc, BufferUsage, ComputeDesc, Device, Format, Location, Pipeline,
-    Recorder, Rect, Texture, Touch, Use,
+    Buffer, BufferDesc, BufferUsage, ComputeDesc, Device, Format, Location, Pipeline, Recorder,
+    Rect, Texture, Touch, Use,
 };
 
 use super::shader;
@@ -29,13 +29,13 @@ pub struct Packer {
 }
 
 impl Packer {
-    /// A packer on `gfx`, or `None` where the device does not sample BC7 or does not copy into
-    /// part of a texture from a buffer (Direct3D 12): its pages then keep four bytes a texel.
+    /// A packer on `gfx`, or `None` where the device does not sample BC7: its pages then keep
+    /// four bytes a texel.
     ///
     /// # Errors
     /// What the device refuses.
     pub fn new(gfx: &mut Device) -> Result<Option<Self>, dereth_gfx::Error> {
-        if gfx.backend() != Backend::Vulkan || !gfx.caps().block_compression {
+        if !gfx.caps().block_compression {
             return Ok(None);
         }
         let pipeline = gfx.create_compute_pipeline(&ComputeDesc {

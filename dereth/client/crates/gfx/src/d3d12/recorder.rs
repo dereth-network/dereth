@@ -956,6 +956,114 @@ impl Recorder<'_> {
         Ok(())
     }
 
+    /// Copy `src`'s bytes from `offset`, tightly packed, into `area` of `dst`'s first level, whole
+    /// blocks for a block-compressed texture: straight from `src` where its rows already lie at
+    /// the runtime's row pitch, otherwise through a buffer of that pitch, row by row.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] for an area outside the texture or not of whole blocks, or a handle
+    /// that is not live.
+    pub fn copy_buffer_to_texture(
+        &mut self,
+        src: Buffer,
+        offset: u64,
+        dst: Texture,
+        area: Rect,
+    ) -> Result<(), Error> {
+        let e = self.dev.texture(dst)?;
+        let (x, y) = (
+            u32::try_from(area.x).map_err(|_| Error::Invalid("a copy left of a texture".into()))?,
+            u32::try_from(area.y).map_err(|_| Error::Invalid("a copy above a texture".into()))?,
+        );
+        let block = if e.format.is_block() { 4 } else { 1 };
+        if x + area.width > e.width
+            || y + area.height > e.height
+            || !(x | y | area.width | area.height).is_multiple_of(block)
+        {
+            return Err(Error::Invalid(format!(
+                "a copy into {}x{} at {x},{y} of {}x{}",
+                area.width, area.height, e.width, e.height
+            )));
+        }
+        let (resource, format) = (e.resource.clone(), e.format);
+        self.touch(&[
+            Touch::Buffer(src, Use::TransferSrc),
+            Touch::Texture(dst, Use::TransferDst),
+        ])?;
+        let source = self.raw_buffer(src)?;
+        // A row of texels, or of blocks, and how many of them.
+        let (row_bytes, rows) = (
+            format.level_bytes(area.width, block),
+            u64::from(area.height / block),
+        );
+        let pitch = row_bytes.next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+        // SAFETY: a pure query on a live interface.
+        let texel_format = unsafe { resource.GetDesc() }.Format;
+        let placed = |buffer: &ID3D12Resource, at: u64| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a non-owning copy; the buffer outlives the call.
+            pResource: unsafe { std::mem::transmute_copy(buffer) },
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: at,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                        Format: texel_format,
+                        Width: area.width,
+                        Height: area.height,
+                        Depth: 1,
+                        RowPitch: u32::try_from(pitch).unwrap_or(u32::MAX),
+                    },
+                },
+            },
+        };
+        let to = D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a non-owning copy; the texture outlives the call.
+            pResource: unsafe { std::mem::transmute_copy(&resource) },
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
+        };
+        if pitch == row_bytes
+            && offset.is_multiple_of(u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT))
+        {
+            // SAFETY: the list is open; the buffer is a copy source, the texture a destination,
+            // and the area lies inside it.
+            unsafe {
+                self.list
+                    .CopyTextureRegion(&to, x, y, 0, &placed(&source, offset), None)
+            };
+            return Ok(());
+        }
+        // Row by row into a scratch buffer of the runtime's pitch, then from it.
+        let scratch = self.scratch(pitch * rows)?;
+        // SAFETY: the list is open; the scratch buffer is a fresh copy destination, then a copy
+        // source for the texture.
+        unsafe {
+            for r in 0..rows {
+                self.list.CopyBufferRegion(
+                    &scratch,
+                    r * pitch,
+                    &source,
+                    offset + r * row_bytes,
+                    row_bytes,
+                );
+            }
+            put(
+                &self.list,
+                &[transition(
+                    &scratch,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                )],
+            );
+            self.list
+                .CopyTextureRegion(&to, x, y, 0, &placed(&scratch, 0), None);
+        }
+        self.dev.defer(Garbage::Scratch(scratch));
+        Ok(())
+    }
+
     /// End and submit a recording of the device's own.
     ///
     /// # Errors

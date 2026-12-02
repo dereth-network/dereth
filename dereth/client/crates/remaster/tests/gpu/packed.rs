@@ -3,8 +3,8 @@
 //! then read from the page on the device texel for texel.
 
 use dereth_gfx::{
-    Backend, ColorAttachment, ColorTarget, Cull, Format, GraphicsDesc, Load, RasterPass, Rect,
-    Shader, TextureDesc, TextureUsage, Touch, Use,
+    ColorAttachment, ColorTarget, Cull, Format, GraphicsDesc, Load, RasterPass, Rect, Shader,
+    TextureDesc, TextureUsage, Touch, Use,
 };
 use dereth_remaster::render::pack::{Packer, PACKED};
 use dereth_remaster::shaders::{spirv, Entry};
@@ -63,7 +63,10 @@ fn shader(e: Entry) -> Shader<'static> {
 fn a_packed_row_of_tree_pictures_reads_back_within_a_few_levels() {
     let mut d = crate::hardware();
     let Some(packer) = Packer::new(&mut d).expect("the packer") else {
-        assert_ne!(d.backend(), Backend::Vulkan, "Vulkan packs the pictures");
+        assert!(
+            !d.caps().block_compression,
+            "a device that samples BC7 packs the pictures"
+        );
         return;
     };
     let source = row();
