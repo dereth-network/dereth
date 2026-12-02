@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.5.1 (2026-12-02)
 - Smoother frames while new areas load.
 - Fixed the Vulkan window sometimes not recovering after a resize.
 - Fixed -r and -u not finding an admin's existing character.
