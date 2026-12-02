@@ -6,6 +6,8 @@ Add a line under **Unreleased** when a change lands that a player would notice. 
 not how it was done.
 
 ## Unreleased
+
+## 0.1.17 (2026-12-02)
 - Names over heads no longer show for things you have not seen yet.
 - Clicking no longer selects things hidden behind walls.
 - The radar's tooltip shows "I have no name!" for unnamed things, as in AC2.
