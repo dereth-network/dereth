@@ -49,9 +49,11 @@
 //! not that land is refused, before the ledger changes, unless `--new-land` says it is a new one;
 //! the ledger then numbers it the next generation. The installs' files are checked by their
 //! SHA-256 and others refused, so every build from the same files is the same land. It says first
-//! which converter it is, `converter <version>` (a hash of its own code and tables; `--version`
-//! says it alone), then what it is doing a line at a time on the standard output, `step <what>`,
-//! and last `built <folder> <generation>`.
+//! which converter it is, `converter <version>` (a hash of its own code and tables), its land
+//! format and revision, `land format <f> revision <r>`, and the content it is pinned to make of
+//! the test sets, `pinned content <digest>` (`--version` says those three alone), then what it is
+//! doing a line at a time on the standard output, `step <what>`, and last
+//! `built <folder> <generation>`.
 //!
 //! `ac2-creature`: an Asheron's Call 2 creature as Asheron's Call's own records (its body, its
 //! animations, its motion table and its combat table), made from the Asheron's Call 2 install in
@@ -257,6 +259,7 @@ usage: {USAGE}"
                 dereth_art::ac2_world::LAND_FORMAT,
                 dereth_art::ac2_world::LAND_REVISION
             );
+            println!("pinned content {}", dereth_art::ac2_world::PINNED_CONTENT);
             ExitCode::SUCCESS
         }
         Some("newdereth-world") => match dereth_art::ac2_world::Args::parse_world(&args[1..]) {

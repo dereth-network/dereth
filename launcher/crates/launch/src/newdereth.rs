@@ -12,14 +12,16 @@
 //! folder of its own beside it and takes its place only once it is whole, so a build that fails
 //! leaves the set there as it was.
 //!
-//! **The tool's lines.** A build prints `converter <version>` first ([`converter_of`]), then
+//! **The tool's lines.** A build prints `converter <version>` first ([`converter_of`]), its land
+//! format and revision ([`land_of`]) and the content it is pinned to make ([`pinned_of`]), then
 //! `step <what>` a line as it goes and `built <dir> <generation>` at the end
 //! ([`crate::ac2_look::Line::read`] reads both); its `stats.txt` names the content it built
 //! ([`content_of_stats`]).
 //!
 //! **When it is built again** ([`Built::is_land_of`]): when it is not the land the world pins,
 //! its content digest and its files' hashes compared with the world's `[land]`, as Lyceum compares
-//! a land it is given.
+//! a land it is given; or, for a world that names its land by format, when this launcher's
+//! converter makes other land of that format ([`Built::wants_building`]).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -109,6 +111,38 @@ pub fn land_of(line: &str) -> Option<(u32, u32)> {
         return None;
     };
     Some((format, revision.parse().ok()?))
+}
+
+/// The content a converter is pinned to make of the test sets, from its line `pinned content
+/// <digest>` (after its land format and revision, and with `--version`), lower case; `None` for
+/// any other line. Two converters of one revision saying other pins make other land.
+#[must_use]
+pub fn pinned_of(line: &str) -> Option<String> {
+    let digest = line.trim().strip_prefix("pinned content ")?.trim();
+    (!digest.is_empty() && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| digest.to_ascii_lowercase())
+}
+
+/// What this launcher's converter makes, as it says with `--version`: its land format and
+/// revision, and the content it is pinned to make, when it says one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolLand {
+    pub format: u32,
+    pub revision: u32,
+    pub pinned: Option<String>,
+}
+
+impl ToolLand {
+    /// The converter's lines `text`; `None` when they say no land format and revision.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Self> {
+        let (format, revision) = text.lines().find_map(land_of)?;
+        Some(Self {
+            format,
+            revision,
+            pinned: text.lines().find_map(pinned_of),
+        })
+    }
 }
 
 /// A build the converter refused because the world needs another land format than it makes, as
@@ -418,6 +452,10 @@ pub struct Built {
     /// The converter's version, as it said it, for the page.
     #[serde(default)]
     pub converter: String,
+    /// The content the converter that built it is pinned to make ([`pinned_of`]); empty when it
+    /// said none.
+    #[serde(default)]
+    pub pinned: String,
     /// The steps its build took, which the next build's progress is measured against.
     #[serde(default)]
     pub steps: usize,
@@ -469,11 +507,14 @@ impl Built {
     }
 
     /// Whether the set is to be built again for the world `world`: it isn't a land the world can be
-    /// served on; or, for a world that names its land by format, this launcher's converter is of a
-    /// later revision than the one that made it (`tool`, its format and revision, when known), so
-    /// building again brings the land up to it and to the servers that run it.
+    /// served on; or, for a world that names its land by format, this launcher's converter (`tool`,
+    /// when known) makes other land of that format than the one that made it, so building again
+    /// brings the land up to it and to the servers that run it, and a server's land this
+    /// converter makes is never sent whole. Other land is a later revision, or the same revision
+    /// pinned to make other content (a converter that says no pin is judged by its revision
+    /// alone, and a set whose converter said none is built again by one that says one).
     #[must_use]
-    pub fn wants_building(&self, world: &Path, tool: Option<(u32, u32)>) -> bool {
+    pub fn wants_building(&self, world: &Path, tool: Option<&ToolLand>) -> bool {
         let pins_anything = std::fs::read_to_string(world)
             .is_ok_and(|text| !pins(&text).is_empty())
             || dereth_pack::land::read(world)
@@ -487,7 +528,13 @@ impl Built {
             return true;
         }
         match (&self.land, tool) {
-            (Some(l), Some((format, revision))) => format == l.format && revision > l.revision,
+            (Some(l), Some(t)) if t.format == l.format => {
+                t.revision > l.revision
+                    || (t.revision == l.revision
+                        && t.pinned
+                            .as_deref()
+                            .is_some_and(|p| !p.eq_ignore_ascii_case(&self.pinned)))
+            }
             _ => false,
         }
     }
@@ -690,6 +737,7 @@ mod tests {
             generation: 4,
             files,
             converter: "0123456789abcdef".into(),
+            pinned: String::new(),
             steps: 13,
             land: None,
         };
@@ -745,6 +793,7 @@ mod tests {
             generation: 1001,
             files: std::collections::BTreeMap::new(),
             converter: String::new(),
+            pinned: "c0".into(),
             steps: 13,
             land: Some(Land {
                 format: 1,
@@ -754,11 +803,16 @@ mod tests {
                 world: "w land 1001".into(),
             }),
         };
+        let tool = |revision| ToolLand {
+            format: 1,
+            revision,
+            pinned: Some("c0".into()),
+        };
         assert!(built.serves(&world));
-        assert!(!built.wants_building(&world, Some((1, 1))));
+        assert!(!built.wants_building(&world, Some(&tool(1))));
         assert!(!built.wants_building(&world, None));
         assert!(
-            built.wants_building(&world, Some((1, 2))),
+            built.wants_building(&world, Some(&tool(2))),
             "a later revision of the converter"
         );
         let other_format = Built {
@@ -781,6 +835,145 @@ mod tests {
         .expect("writes");
         assert!(!built.serves(&world), "another recipe");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A format 2 world's land, built by a converter of revision 1 pinned to make `pinned`.
+    fn built_at_revision_1(dir: &Path, pinned: &str) -> (PathBuf, Built) {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).expect("a folder");
+        let world = dir.join("world.toml");
+        std::fs::write(
+            &world,
+            "format_version = 2\nkey = 'w'\n[land]\nland_format = 1\nrecipes = 'r.tsv'\n",
+        )
+        .expect("writes");
+        let asked = dereth_pack::land::read(&world)
+            .expect("reads")
+            .expect("a land");
+        let built = Built {
+            overlay: dir.join("overlay"),
+            content: "aa".into(),
+            generation: 1001,
+            files: std::collections::BTreeMap::new(),
+            converter: "0123456789abcdef".into(),
+            pinned: pinned.into(),
+            steps: 13,
+            land: Some(Land {
+                format: 1,
+                revision: 1,
+                recipe: asked.recipe_hex(),
+                land: 1001,
+                world: "w land 1001 aaaaaaaaaaaaaaaa".into(),
+            }),
+        };
+        (world, built)
+    }
+
+    /// The launcher's converter, of land format 1, at `revision`, pinned to make `pinned`.
+    fn tool(revision: u32, pinned: Option<&str>) -> ToolLand {
+        ToolLand {
+            format: 1,
+            revision,
+            pinned: pinned.map(str::to_owned),
+        }
+    }
+
+    /// A converter of the set's revision pinned to make other content (re-pinned, its revision
+    /// left) makes other land than the set holds: the set is built again here, so a server's land
+    /// this converter makes is seeded from it, not sent whole.
+    #[test]
+    fn a_converter_of_the_same_revision_making_other_content_builds_the_land_again() {
+        let dir =
+            std::env::temp_dir().join(format!("dereth-newdereth-repin-{}", std::process::id()));
+        let (world, built) = built_at_revision_1(&dir, "c0");
+        let repinned = built.wants_building(&world, Some(&tool(1, Some("D1"))));
+        let unpinned = Built {
+            pinned: String::new(),
+            ..built.clone()
+        };
+        let said_none = unpinned.wants_building(&world, Some(&tool(1, Some("c0"))));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(repinned, "the same revision, other content: built again");
+        assert!(
+            said_none,
+            "a set whose converter said no pin can't be told to be this converter's: built again"
+        );
+    }
+
+    /// A converter that makes the content the set holds, or can't tell, leaves it: a server whose
+    /// land is other content than this converter makes sends it whole, as building can't make it.
+    #[test]
+    fn a_converter_making_the_content_the_set_holds_leaves_it_and_one_that_cant_make_new_content_too(
+    ) {
+        let dir =
+            std::env::temp_dir().join(format!("dereth-newdereth-same-{}", std::process::id()));
+        let (world, built) = built_at_revision_1(&dir, "c0");
+        let same = built.wants_building(&world, Some(&tool(1, Some("C0"))));
+        let no_pin = built.wants_building(&world, Some(&tool(1, None)));
+        let older = built.wants_building(
+            &world,
+            Some(&ToolLand {
+                revision: 0,
+                ..tool(1, Some("d1"))
+            }),
+        );
+        let other_format = built.wants_building(
+            &world,
+            Some(&ToolLand {
+                format: 2,
+                ..tool(1, Some("d1"))
+            }),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!same, "the same pin, whatever its case: the content held");
+        assert!(
+            !no_pin,
+            "a converter that says no pin: judged by its revision"
+        );
+        assert!(!older, "an earlier revision: left as it is");
+        assert!(!other_format, "another land format: left as it is");
+    }
+
+    /// A later revision builds the land again whatever its pin, as before pins were said.
+    #[test]
+    fn a_converter_of_a_later_revision_builds_the_land_again_whatever_its_pin() {
+        let dir =
+            std::env::temp_dir().join(format!("dereth-newdereth-later-{}", std::process::id()));
+        let (world, built) = built_at_revision_1(&dir, "c0");
+        let same_pin = built.wants_building(&world, Some(&tool(2, Some("c0"))));
+        let no_pin = built.wants_building(&world, Some(&tool(2, None)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(same_pin && no_pin);
+    }
+
+    /// The converter says its pin beside its land format and revision; the launcher reads both from
+    /// what it says with `--version`, and a converter that says no pin still says its land.
+    #[test]
+    fn a_converter_says_the_content_it_is_pinned_to_make_beside_its_land() {
+        assert_eq!(
+            pinned_of("pinned content C316DE16"),
+            Some("c316de16".into())
+        );
+        for other in [
+            "pinned content ",
+            "pinned content c3 16",
+            "pinned content xyz",
+            "land format 1 revision 4",
+        ] {
+            assert_eq!(pinned_of(other), None, "{other}");
+        }
+        assert_eq!(
+            ToolLand::read("converter 0123\nland format 1 revision 4\npinned content AB12\n"),
+            Some(tool(4, Some("ab12")))
+        );
+        assert_eq!(
+            ToolLand::read("converter 0123\nland format 1 revision 4\n"),
+            Some(tool(4, None))
+        );
+        assert_eq!(
+            ToolLand::read("converter 0123\npinned content ab12\n"),
+            None
+        );
     }
 
     #[test]

@@ -170,6 +170,12 @@ pub const LAND_FORMAT: u32 = 1;
 /// names its content exactly on every machine. The pinned conversion of the retail-data tier
 /// fails on a changed output whose revision did not rise.
 pub const LAND_REVISION: u32 = 4;
+/// The content this converter makes of the test sets (the whole default conversion of the
+/// retail-data tier's AC1 and AC2 files), pinned by that tier for [`LAND_REVISION`]. It moves with
+/// any change to what the converter makes there, whether or not the revision rises, and the
+/// converter says it beside its land format and revision (`pinned content <digest>`): a launcher
+/// whose converter says another pin than the one that built its land builds that land again.
+pub const PINNED_CONTENT: &str = "c316de16b6724d936d53667aaba039418de78f065261425deb744cb7c08adc78";
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -1010,6 +1016,7 @@ fn rounding_errors(w: &DenseWorld, t: &[f32; 256]) -> Vec<f32> {
 pub fn build(args: &Args) -> Result<u32, String> {
     println!("converter {CONVERTER}");
     println!("land format {LAND_FORMAT} revision {LAND_REVISION}");
+    println!("pinned content {PINNED_CONTENT}");
     // A world of format 2 asks for a land by format and recipe: numbered, or refused, before
     // anything is built.
     let numbered = args
@@ -4260,13 +4267,10 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     }
     /// The converter's revision and the content it makes of the test sets, pinned: a change to
     /// what the converter makes from the same installs is a new land, so it raises
-    /// [`LAND_REVISION`] and pins the content anew here. The same content on every machine is what
-    /// lets a land's number name it: pinned on Windows (x86_64), and the same pin must hold on
-    /// macOS (aarch64).
-    const PINNED: (u32, &str) = (
-        4,
-        "c316de16b6724d936d53667aaba039418de78f065261425deb744cb7c08adc78",
-    );
+    /// [`LAND_REVISION`] and pins the content anew in [`PINNED_CONTENT`]. The same content on every
+    /// machine is what lets a land's number name it: pinned on Windows (x86_64), and the same pin
+    /// must hold on macOS (aarch64).
+    const PINNED: (u32, &str) = (4, PINNED_CONTENT);
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and
     /// `AUBEREAN_TEST_DAT_DIR`'s AC2 files, whatever their hashes) makes the content [`PINNED`]

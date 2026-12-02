@@ -76,13 +76,14 @@ pub fn run_tool(
     crate::ac2_look::run_tool_logged(program, args, line, "The New Dereth data set", Some(log))
 }
 
-/// What a build said: the folder of data files it wrote, the steps it took and the converter's
-/// version.
+/// What a build said: the folder of data files it wrote, the steps it took, the converter's
+/// version and the content it is pinned to make (empty when it said none).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     pub overlay: PathBuf,
     pub steps: usize,
     pub converter: String,
+    pub pinned: String,
 }
 
 /// Run a build, telling `progress` each step in plain words against `of` (the steps a build is
@@ -100,12 +101,16 @@ pub fn build(
     let mut steps = 0;
     let mut built = None;
     let mut converter = String::new();
+    let mut pinned = String::new();
     let mut refused = None;
     let mut format_refused = None;
     let ran = run(tool, args, &mut |l| match Line::read(l) {
         Line::Other => {
             if let Some(v) = dereth_launch::newdereth::converter_of(l) {
                 converter = v;
+            }
+            if let Some(p) = dereth_launch::newdereth::pinned_of(l) {
+                pinned = p;
             }
             if let Some(r) = dereth_launch::newdereth::LandRefusal::of(l) {
                 refused = Some(r);
@@ -138,6 +143,7 @@ pub fn build(
             overlay,
             steps,
             converter,
+            pinned,
         })
         .ok_or_else(|| "The converter never said it wrote the New Dereth data set.".to_owned())
 }
@@ -243,6 +249,8 @@ mod tests {
             assert_eq!(args[0], "newdereth-world");
             for l in [
                 "converter 0123456789abcdef",
+                "land format 1 revision 4",
+                "pinned content C316DE16",
                 "step inputs",
                 "step lighting",
                 "built C:/a b/overlay 4",
@@ -266,7 +274,8 @@ mod tests {
             Ok(Said {
                 overlay: PathBuf::from("C:/a b/overlay"),
                 steps: 2,
-                converter: "0123456789abcdef".into()
+                converter: "0123456789abcdef".into(),
+                pinned: "c316de16".into()
             })
         );
         assert_eq!(

@@ -49,6 +49,12 @@ before every build:
   The same pin holds on every system, so a host and a player who built a land with the same
   converter hold the same land.
 
+The converter says the content it is pinned to make beside the two numbers (`pinned content
+<digest>`). The pin moves with what the converter makes even where the revision did not rise, so
+the launcher offers to build a player's land again when its converter is of a later revision than
+the one that built it, or of the same revision with another pin: the player's land is then the one every
+host with that converter holds, and a server on it sends only what it serves over it.
+
 ## 3. The recipe
 
 A land's recipe is its world's `converter_args`, in order, and the bytes of every file they name:

@@ -3231,10 +3231,14 @@ impl Backend {
             .map(|b| b.overlay.clone())
     }
 
-    /// The land format and revision this launcher's converter makes, as it says with `--version`,
-    /// asked once for each copy of the tool.
-    fn newdereth_tool_land(&self) -> Option<(u32, u32)> {
-        type Said = Option<(PathBuf, Option<std::time::SystemTime>, Option<(u32, u32)>)>;
+    /// The land format and revision this launcher's converter makes, and the content it is pinned
+    /// to make, as it says with `--version`, asked once for each copy of the tool.
+    fn newdereth_tool_land(&self) -> Option<dereth_launch::newdereth::ToolLand> {
+        type Said = Option<(
+            PathBuf,
+            Option<std::time::SystemTime>,
+            Option<dereth_launch::newdereth::ToolLand>,
+        )>;
         static SAID: Mutex<Said> = Mutex::new(None);
         let tool = self.art_tool()?;
         let modified = std::fs::metadata(&tool).and_then(|m| m.modified()).ok();
@@ -3243,7 +3247,7 @@ impl Backend {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((t, m, land)) = said.as_ref() {
             if *t == tool && *m == modified {
-                return *land;
+                return land.clone();
             }
         }
         let land = crate::components::command(&tool)
@@ -3252,11 +3256,9 @@ impl Backend {
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .find_map(dereth_launch::newdereth::land_of)
+                dereth_launch::newdereth::ToolLand::read(&String::from_utf8_lossy(&o.stdout))
             });
-        *said = Some((tool, modified, land));
+        *said = Some((tool, modified, land.clone()));
         land
     }
 
@@ -3271,13 +3273,13 @@ impl Backend {
         let world = self.newdereth_recipe();
         let built = self.newdereth_built();
         // Out of date when the newest release asks for a land the set is not, or this launcher's
-        // converter makes a later revision of the land it asks for.
+        // converter makes other land than the set holds: a later revision, or other content.
         let tool_land = built
             .and(world.as_ref())
             .and_then(|_| self.newdereth_tool_land());
         let stale = built
             .zip(world.as_deref())
-            .is_some_and(|(b, w)| b.wants_building(w, tool_land));
+            .is_some_and(|(b, w)| b.wants_building(w, tool_land.as_ref()));
         crate::newdereth::View {
             tool: self.art_tool().is_some(),
             ac2_ok: ac2
@@ -3408,6 +3410,7 @@ impl Backend {
                 generation,
                 files: crate::newdereth::land_files(&wrote)?,
                 converter: said.converter,
+                pinned: said.pinned,
                 steps: said.steps,
             };
             let record = serde_json::to_vec_pretty(&built).map_err(|e| e.to_string())?;
@@ -6066,6 +6069,7 @@ mod tests {
             generation: 4,
             files: std::collections::BTreeMap::new(),
             converter: String::new(),
+            pinned: String::new(),
             steps: 3,
             land: None,
         });

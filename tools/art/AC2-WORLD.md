@@ -41,7 +41,8 @@ dereth-art newdereth-world --world <checkout>/world.toml --dats <your AC1 instal
 
 It reads its options, the ledger and the files they name from the repository, and refuses a land
 that isn't the one the repository pins. On its standard output it says first which converter it
-is, `converter <version>` (`--version` says only that), then what it is doing a line at a time,
+is, `converter <version>`, its land format and revision and the content it is pinned to make
+(`--version` says only those), then what it is doing a line at a time,
 `step <what>`, and last `built <folder> <generation>`.
 
 It writes the overlay folder `ac2-world/overlay`:
@@ -110,7 +111,8 @@ land holds (`<world key> land <n> <c>`), and says what land it is in a record of
 Any host's build, and any player's, of the same recipe by a converter of the same revision makes
 the same land, so a player who built it is sent only what the server serves over it; a land built
 again holding other content is another world, which a player holding the land before is sent. A new recipe is added to the ledger by its author's `--new-land` build.
-`newdereth-world --version` says the converter's land format and revision.
+`newdereth-world --version` says the converter's land format and revision, and the content it is
+pinned to make of the test sets.
 [docs/formats/52-converted-land.md](../../docs/formats/52-converted-land.md) has the whole of it.
 
 ## Serve it
