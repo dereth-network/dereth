@@ -18,7 +18,9 @@
 //! - **color**: AC1 has no particle color, so the picture is tinted with AC2's color where the
 //!   particle shows most, times the material's own color and its stage's brightening, each texel
 //!   held within its whole as AC2's stage holds it, and drawn added to the scene or blended as
-//!   AC2's material draws it, at AC2's own opacity times the material's.
+//!   AC2's material draws it, at the material's opacity times one that gives AC2's light at each
+//!   age: a particle AC2 draws dim red when young and bright yellow when old is drawn fainter
+//!   young and stronger old in the one tint.
 //!
 //! What AC1's emitters cannot hold is left: a particle's turn, a streak, a fade in after birth,
 //! repulsors, and a system picked at random from several (the first is taken). A client that
@@ -300,6 +302,24 @@ fn fade_line(
     (a0 as f32, a1 as f32)
 }
 
+/// Rec. 709's share of red, green and blue in the light a color gives.
+const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+/// How many pieces the opacity between two of AC2's keys is followed in where it bends.
+const BENDS: u32 = 8;
+
+/// Color `c` (red, green, blue, alpha) drawn in tint `tint` through a material of color
+/// `material`: the alpha that gives as much light in the tint as `c` gives in its own color.
+fn folded(c: [f32; 4], tint: [f32; 3], material: [f32; 4]) -> [f32; 4] {
+    let light = |v: [f32; 3]| (0..3).map(|k| v[k] * material[k] * LUMA[k]).sum::<f32>();
+    let of_tint = light(tint);
+    let a = if of_tint > 1e-4 {
+        c[3] * light([c[0], c[1], c[2]]) / of_tint
+    } else {
+        c[3]
+    };
+    [c[0], c[1], c[2], a]
+}
+
 /// One AC2 emitter as AC1 draws it: its emitter (without its model), the tint and size of the
 /// model its particles draw, where it stands, and what was lost.
 struct Carried {
@@ -341,6 +361,19 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
             look_at(e, &next, age)
         })
         .collect();
+    #[allow(clippy::cast_precision_loss)]
+    let mean_alpha = samples.iter().map(|s| s.1[3]).sum::<f32>() / samples.len() as f32;
+    if mean_alpha <= 1e-3 {
+        return None;
+    }
+    // AC1 draws a particle in one tint, AC2 in a color that changes over its life: the tint is its
+    // color where it shows most, and each age's opacity carries the light of AC2's color then
+    // against the tint's, so a particle gives AC2's light at every age.
+    let weight: f32 = samples.iter().map(|s| s.1[3]).sum();
+    let color = [0, 1, 2].map(|c| samples.iter().map(|s| s.1[c] * s.1[3]).sum::<f32>() / weight);
+    let fold = |c: [f32; 4]| folded(c, color, drawn.color);
+    let samples: Vec<((f32, f32), [f32; 4])> =
+        samples.into_iter().map(|(s, c)| (s, fold(c))).collect();
     let p_scale = mid(&e.particle_scale);
     let size = |s: (f32, f32)| (s.0 * p_scale * size_k, s.1 * p_scale * size_k);
     let widest = samples
@@ -358,11 +391,6 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     let side = (ends.0 * ends.1).sqrt();
     let quad = (side, side * widest.1 / widest.0);
     let scale = |w: f32| (w / side).clamp(MIN_SCALE, MAX_SCALE);
-    #[allow(clippy::cast_precision_loss)]
-    let mean_alpha = samples.iter().map(|s| s.1[3]).sum::<f32>() / samples.len() as f32;
-    if mean_alpha <= 1e-3 {
-        return None;
-    }
     // AC1 fades a particle in a straight line over its life too.
     let (alpha_start, alpha_end) = fade_line(
         &samples,
@@ -381,22 +409,19 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     }
     // The color where it shows most, times the material's own color and brightened as its stage
     // brightens it: AC2's stage holds each texel within its whole, and so does the picture
-    // tinted with it. The opacity is AC2's, times the material's.
-    let weight: f32 = samples.iter().map(|s| s.1[3]).sum();
-    let tint = [0, 1, 2].map(|c| {
-        samples.iter().map(|s| s.1[c] * s.1[3]).sum::<f32>() / weight
-            * drawn.color[c]
-            * drawn.brighten
-    });
+    // tinted with it. The opacity carries AC2's light, times the material's.
+    let tint = [0, 1, 2].map(|c| color[c] * drawn.color[c] * drawn.brighten);
     let (alpha_start, alpha_end) = (
         (alpha_start * drawn.color[3]).clamp(0.0, 1.0),
         (alpha_end * drawn.color[3]).clamp(0.0, 1.0),
     );
     // AC2's own size and opacity at each of its keys over the life, in AC1's scale and
     // opacity: a key that sets a value where the one before blended toward another is a step,
-    // two keys at its age.
+    // two keys at its age. Where its color changes between two keys, the opacity carrying its
+    // light bends, and keys between follow it.
     let key_at = |age: f32| {
         let (s, c) = look_at(e, &next, age);
+        let c = fold(c);
         CurveKey {
             age,
             scale: size(s).0 / side,
@@ -412,9 +437,24 @@ fn carry(e: &Emitter, k: f32, size_k: f32, drawn: &Drawn) -> Option<Carried> {
     ages.sort_by(f32::total_cmp);
     ages.dedup();
     let mut curve = vec![key_at(0.0)];
+    let mut from_age = 0.0f32;
     for t in ages {
         let at = key_at(t);
         let before = key_at(t - 1e-4);
+        let from = curve[curve.len() - 1];
+        #[allow(clippy::cast_precision_loss)]
+        let between: Vec<CurveKey> = (1..BENDS)
+            .map(|i| key_at(from_age + (t - from_age) * i as f32 / BENDS as f32))
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let bends = between.iter().enumerate().any(|(i, k)| {
+            let f = (i + 1) as f32 / BENDS as f32;
+            (k.opacity - (from.opacity + (before.opacity - from.opacity) * f)).abs() > 1e-3
+        });
+        if bends {
+            curve.extend(between);
+        }
+        from_age = t;
         if (before.scale - at.scale).abs() * side > 1e-3
             || (before.opacity - at.opacity).abs() > 1e-3
         {
@@ -1563,8 +1603,9 @@ mod tests {
 
     /// The portals' glow, from this machine's AC2 install: its material is a half gray under a
     /// doubling stage, so AC2 draws each texel as the picture times the particle's color, held
-    /// within its whole, at the particle's own opacity (0.7 at its brightest). The converted
-    /// glow's tint and picture, and its opacity at each of AC2's keys, are those.
+    /// within its whole, at the particle's own opacity; its color runs from red through purple to
+    /// yellow. The converted glow's tint and picture are AC2's color where it shows, and its
+    /// opacity over the life gives AC2's light at every age.
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
@@ -1599,11 +1640,24 @@ mod tests {
                 c.tint
             );
         }
-        let peak = c.curve.iter().map(|k| k.opacity).fold(0.0f32, f32::max);
-        assert!(
-            (peak - 0.7).abs() < 1e-3,
-            "AC2's own 0.7 at its brightest: {peak}"
-        );
+        // AC2's light at each age (the particle's alpha times its color's, through the material and
+        // the stage), against the converted curve's opacity times the tint's: the same.
+        let light = |c: [f32; 3]| c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
+        let peak = (0..=40)
+            .map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let age = i as f32 * 0.05;
+                let (_, col) = look_at(e, &next, age);
+                let ac2 = col[3] * light([col[0], col[1], col[2]].map(|v| v * 0.5 * 2.0));
+                let ours = curve_opacity(&c.curve, age) * light(c.tint);
+                assert!(
+                    (ours - ac2).abs() < 0.01,
+                    "at {age} s: {ours} against AC2's {ac2}"
+                );
+                ac2
+            })
+            .fold(0.0f32, f32::max);
+        assert!(peak > 0.1, "{peak}");
         let picture = ac2.largest_picture(drawn.picture).expect("its picture");
         let (mut shared, mut ids, mut out) =
             (Shared::default(), Ids::default(), Records::default());
@@ -1759,6 +1813,54 @@ mod tests {
         let mut e = flame();
         e.birth_rate = 0.0;
         assert!(carry(&e, 1.0, 1.0, &PLAIN).is_none(), "born only by moving");
+    }
+
+    /// The opacity a curve gives at `age`: in a straight line between its keys about that age.
+    fn curve_opacity(curve: &[CurveKey], age: f32) -> f32 {
+        let i = curve.partition_point(|k| k.age <= age);
+        if i == 0 || i >= curve.len() {
+            return curve[i.min(curve.len() - 1)].opacity;
+        }
+        let (a, b) = (curve[i - 1], curve[i]);
+        a.opacity + (b.opacity - a.opacity) * (age - a.age) / (b.age - a.age)
+    }
+
+    /// A glow that turns from a dim red at birth to a bright yellow at death while its alpha
+    /// doubles: AC2 draws it ever brighter as it ages. AC1 draws it in one tint, so the opacity
+    /// carries the light: at every age the converted particle gives AC2's light (its opacity
+    /// times the tint's, against AC2's alpha times its color's), with keys between AC2's two
+    /// where the light bends, and in the line a client without curves draws it rises too.
+    #[test]
+    fn a_glow_that_turns_from_red_to_yellow_brightens_as_ac2_draws_it() {
+        let mut e = flame();
+        e.keyframes = vec![
+            key(0.0, 0x3b8, 1.0, 0.3),
+            key(2.0, KEY_SCALE_TO | KEY_COLOR_TO, 1.0, 0.6),
+        ];
+        e.keyframes[0].color.g = 0.0;
+        e.keyframes[1].color.g = 1.0;
+        let c = carry(&e, 1.0, 1.0, &PLAIN).expect("it draws");
+        let light = |c: [f32; 3]| c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
+        let next = next_keys(&e.keyframes);
+        for i in 0..=20 {
+            #[allow(clippy::cast_precision_loss)]
+            let age = i as f32 * 0.1 * 0.999;
+            let (_, col) = look_at(&e, &next, age);
+            let ac2 = col[3] * light([col[0], col[1], col[2]]);
+            let ours = curve_opacity(&c.curve, age) * light(c.tint);
+            assert!(
+                (ours - ac2).abs() < 0.005,
+                "at {age} s: {ours} against AC2's {ac2}: {:?}",
+                c.curve
+            );
+        }
+        assert!(c.curve.len() > 2, "keys between: {:?}", c.curve);
+        assert!(
+            c.info.final_trans < c.info.start_trans - 0.2,
+            "brighter at death than at birth: {} {}",
+            c.info.start_trans,
+            c.info.final_trans
+        );
     }
 
     #[test]
