@@ -74,6 +74,10 @@ pub struct SeenBody {
     pub bounds: Option<(Vec3, Vec3)>,
     /// Its animation has faded it out (its opacity under 0.0002): it is not to be seen.
     pub faded: bool,
+    /// Where it stood, and its heading, the last time a frame showed it (its cell shown and its
+    /// box in view, whether or not its parts were near enough to draw); none while no frame has.
+    /// What the interface puts over it on the screen stands there.
+    pub drawn_at: Option<(Vec3, f32)>,
 }
 
 impl SeenBody {
@@ -109,6 +113,19 @@ impl SeenBody {
     fn to_body_turned(&self, p: Vec3, (s, c): (f32, f32)) -> Vec3 {
         let d = math::sub(p, self.origin);
         Vec3::new(d.x * c - d.y * s, d.x * s + d.y * c, d.z)
+    }
+
+    /// The box from least to most corner that its drawn shape fills, in the block's places (about
+    /// the corners of its own box turned with it); none when nothing of it was drawn.
+    #[must_use]
+    pub fn placed_box(&self) -> Option<(Vec3, Vec3)> {
+        let c = self.corners(self.bounds?);
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in c {
+            widen(&mut lo, &mut hi, [p.x, p.y, p.z]);
+        }
+        let v = |[x, y, z]: [f32; 3]| Vec3::new(x, y, z);
+        Some((v(lo), v(hi)))
     }
 
     /// The eight corners of a box of the body's own frame, in the block's.
@@ -210,6 +227,29 @@ pub fn work_out_bodies(
     if weight >= WORTH_SHARING {
         auberean_draw::body::answer_ahead(asks);
     }
+}
+
+/// Whether a frame showing `sight` (none: it draws everything) shows a body: one with draws when
+/// one of them is shown (`drawn`, what culls each); one with nothing near enough to draw by
+/// `fills`, what culls the box it would fill, and whenever nothing culls it.
+// D2-11042, D2-06219
+#[must_use]
+pub fn body_shown(
+    sight: Option<&auberean_draw::cull::Sight>,
+    drawn: impl IntoIterator<Item = auberean_draw::scene::Cull>,
+    fills: Option<auberean_draw::scene::Cull>,
+) -> bool {
+    let Some(s) = sight else {
+        return true;
+    };
+    let mut draws = false;
+    for c in drawn {
+        if s.shows_cull(c) {
+            return true;
+        }
+        draws = true;
+    }
+    !draws && fills.is_none_or(|c| s.shows_cull(c))
 }
 
 /// The box a body's batches fill in its own frame.

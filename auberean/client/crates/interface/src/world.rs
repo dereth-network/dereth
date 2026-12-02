@@ -124,6 +124,7 @@ impl Gather {
                     bounds: b
                         .bounds
                         .map(|(lo, hi)| ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])),
+                    drawn_at: b.drawn_at.map(|(o, h)| ([o.x, o.y, o.z], h)),
                 }),
                 fellow: f.fellow,
                 attackable: f.attackable,

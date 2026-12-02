@@ -1540,6 +1540,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "ui.names.an-object-no-frame-has-drawn-has-no-name",
+        says: "An object no frame has drawn yet has no name over its head and no damage text over \
+               it, though on the radar, in range and before the camera (behind the walls of another \
+               room since it came); once a frame draws it its name stands over it, and what stands \
+               over an object stands where a frame last drew it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-UI-NAMES-DRAWN"),
+        station: "auberean-ui-game::dat::play::names::an_object_no_frame_has_drawn_has_no_name",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "ui.names.damage-text-fades-out-over-its-life",
         says: "A hit's damage text fades out over its life: whole as it begins, about half gone half way.",
         since: RETAIL,

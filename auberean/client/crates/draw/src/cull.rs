@@ -492,6 +492,14 @@ pub fn body_cull(cell: u32, touching: &[u32], batches: &[ObjectBatch]) -> Cull {
     if lo.x > hi.x {
         return Cull::Never;
     }
+    box_cull(cell, touching, lo, hi)
+}
+
+/// What culls a body standing in cell `cell` (a full id), touching `touching` too, that fills the
+/// box from `lo` to `hi` (in the frame's places): as [`body_cull`] for draws filling that box.
+// D2-03577, D2-03583, D2-03646
+#[must_use]
+pub fn box_cull(cell: u32, touching: &[u32], lo: Vec3, hi: Vec3) -> Cull {
     let twice = |l: f32, h: f32| (l + 0.5 * (l - h), h + 0.5 * (h - l));
     let (lx, hx) = twice(lo.x, hi.x);
     let (ly, hy) = twice(lo.y, hi.y);

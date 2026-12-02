@@ -1364,6 +1364,7 @@ impl<'w, H: Host> Shell<'w, H> {
                     .set_ground_marks(std::mem::take(&mut self.ground_marks), &|t| {
                         textures.get(t).cloned()
                     });
+                self.scene.window = Some(self.size);
                 self.scene.build_frames(now, phase == Phase::World);
             }
         }

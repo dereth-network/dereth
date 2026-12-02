@@ -1,7 +1,11 @@
 //! What a press of the pointer finds by a body's box.
 
+use auberean_draw::cull::{box_cull, Frustum, Sight};
+use auberean_draw::scene::Cull;
 use auberean_primitives::Vec3;
-use auberean_scene::seen::{check_object_selection, selection_bounds, Seen, SeenBody, SeenCamera};
+use auberean_scene::seen::{
+    body_shown, check_object_selection, selection_bounds, Seen, SeenBody, SeenCamera,
+};
 
 fn camera() -> SeenCamera {
     SeenCamera {
@@ -21,6 +25,7 @@ fn body_at(y: f32) -> SeenBody {
         heading: 0.0,
         bounds: None,
         faded: false,
+        drawn_at: None,
     }
 }
 
@@ -119,4 +124,66 @@ fn the_pointer_selects_the_pixel_up_and_to_the_left_of_it() {
     let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
     assert!(near(min_x, -0.03) && near(max_x, -0.01), "{min_x} {max_x}");
     assert!(near(min_y, -0.01) && near(max_y, 0.01), "{min_y} {max_y}");
+}
+
+/// A frame inside shows a body when one of its draws is shown: it stands in a cell the walk from
+/// the camera's cell reached, and its box (twice its size) meets a view that cell was entered by.
+/// One in a cell the walk never reached (behind the walls of another room) is not shown, though
+/// it stands before the camera and in its view; one past its visible distance, with nothing near
+/// enough to draw, is shown by the box it would fill. A frame that draws everything shows every
+/// body.
+///
+/// Behaviour: desktop.world.a-body-is-drawn-when-the-frame-shows-its-cell-and-its-box
+#[test]
+fn a_body_is_drawn_when_the_frame_shows_its_cell_and_its_box() {
+    let v = |x: f32, y: f32, z: f32| dereth_primitives::Vec3::new(x, y, z);
+    // The camera at the block's corner looking north, its view 90 degrees across and high.
+    let view = Frustum::camera(
+        v(0.0, 0.0, 1.0),
+        v(1.0, 0.0, 0.0),
+        v(0.0, 1.0, 0.0),
+        v(0.0, 0.0, 1.0),
+        90.0,
+        90.0,
+        0.1,
+    );
+    let mut sight = Sight {
+        block: Some((0x40, 0x40)),
+        ..Sight::default()
+    };
+    sight.drawn.insert(0x0105);
+    sight.entered.insert(0x0105, vec![view]);
+    let cell = |low: u32| 0x4040_0000 | low;
+    let ahead = (Vec3::new(-0.5, 9.5, 0.0), Vec3::new(0.5, 10.5, 2.0));
+    let behind = (Vec3::new(-0.5, -10.5, 0.0), Vec3::new(0.5, -9.5, 2.0));
+    let cull = |low: u32, (lo, hi): (Vec3, Vec3)| box_cull(cell(low), &[], lo, hi);
+    assert!(
+        body_shown(Some(&sight), [cull(0x0105, ahead)], None),
+        "in a cell reached, before the camera"
+    );
+    assert!(
+        !body_shown(Some(&sight), [cull(0x0105, behind)], None),
+        "in a cell reached, behind the camera"
+    );
+    assert!(
+        !body_shown(Some(&sight), [cull(0x0106, ahead)], None),
+        "before the camera in a cell the walk never reached"
+    );
+    assert!(
+        body_shown(Some(&sight), [cull(0x0106, ahead), Cull::Never], None),
+        "one of its draws shown"
+    );
+    assert!(
+        body_shown(Some(&sight), [], Some(cull(0x0105, ahead))),
+        "nothing near enough to draw, filling a box in view"
+    );
+    assert!(
+        !body_shown(Some(&sight), [], Some(cull(0x0106, ahead))),
+        "nothing near enough to draw, in a cell never reached"
+    );
+    assert!(body_shown(Some(&sight), [], None), "nothing to cull it by");
+    assert!(
+        body_shown(None, [cull(0x0106, ahead)], None),
+        "a frame that draws everything"
+    );
 }

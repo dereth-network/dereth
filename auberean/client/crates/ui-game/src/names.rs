@@ -4,23 +4,27 @@
 //! gives (white without one), with the selection's health and vigor meters under the name once
 //! the player's scripts send them. Four marks point out from the corners of the box the object
 //! fills on the screen; the name and the meters stand centered over the box. The box is the one
-//! the object's drawn shape fills, averaged over the last few frames so it does not shake as the
-//! object moves. Nothing is placed above the screen's top band or below its foot (what the
-//! toolbar covers), nor off its sides. When no corner of the box is on the screen an arrow on the
-//! screen's edge points the way to it (on a corner, between the two ways). An object farther
-//! than the greatest selection distance (400 meters) is no longer selected.
+//! the object's drawn shape fills where a frame last drew it (where it stands, while none has),
+//! averaged over the last few frames so it does not shake as the object moves. Nothing is placed
+//! above the screen's top band or below its foot (what the toolbar covers), nor off its sides.
+//! When no corner of the box is on the screen an arrow on the screen's edge points the way to it
+//! (on a corner, between the two ways). An object farther than the greatest selection distance
+//! (400 meters) is no longer selected.
 //!
 //! **Names over heads** (their key shows and hides them, kept in the player's options): every
 //! object the scripts put on the radar, within the radar's range on the ground, has its name over
-//! its box in its radar color; a name that would lie over another name (or the selection's marks)
-//! is moved off it the shortest way it may go, a number of times at most, and a name off the
-//! screen is not shown. A click on a name selects its object.
+//! its box in its radar color once a frame has drawn it. One no frame has drawn yet, such as one
+//! behind the walls of another room ever since it came, has none, though it is in range and before
+//! the camera. A name that would lie over another name (or the selection's marks) is moved off it
+//! the shortest way it may go, a number of times at most, and a name off the screen is not shown.
+//! A click on a name selects its object.
 //!
 //! **Damage text** (the scripts send it when a hit is shown): its text, in its color, over the
 //! struck object for its duration, rising three of its own heights over its life (above the
 //! selection's name, meters and marks when the object is the selection), moved off the other
-//! damage texts as names are moved off names; hidden in portal space, where it does not age, and
-//! for an object not in the world. It is drawn at its scale and fades out over its life.
+//! damage texts as names are moved off names; hidden in portal space, where it does not age, for
+//! an object not in the world, and, as a name is, for one no frame has drawn yet. It is drawn at
+//! its scale and fades out over its life.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -816,10 +820,10 @@ impl Names {
         }
     }
 
-    /// The box an object fills on the screen (clip square: x and y from -1 to 1), its recent
-    /// boxes averaged; and whether any corner of it is on the screen. `None` when it is not
-    /// drawn or the world has no camera yet.
-    // D2-02108, D2-13233, D2-06337, D2-13225, D2-08173, D2-08174, D2-08175
+    /// The box an object fills on the screen (clip square: x and y from -1 to 1) where a frame
+    /// last drew it (where it stands, when none has), its recent boxes averaged; and whether any
+    /// corner of it is on the screen. `None` when it is not drawn or the world has no camera yet.
+    // D2-02108, D2-13233, D2-06337, D2-13225, D2-08173, D2-08174, D2-08175, D2-06335
     fn object_to_window(
         world: &World,
         t: &Thing,
@@ -828,7 +832,11 @@ impl Names {
         aspect: f32,
     ) -> Option<([f32; 4], bool)> {
         let camera = world.camera?;
-        let body = t.body?;
+        let mut body = t.body?;
+        if let Some((origin, heading)) = body.drawn_at {
+            body.origin = origin;
+            body.heading = heading;
+        }
         let b = average_bounding_box(body.bounds?, history, keep);
         let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         let mut any = false;
@@ -852,7 +860,8 @@ impl Names {
 
     /// Where an object's name or text of `height` goes: centered over the middle of its box on the
     /// screen, standing on its top, kept on the screen and clear of its top band and its foot.
-    // D2-02111
+    /// None for an object no frame has drawn yet: it has no place on the screen.
+    // D2-02111, D2-06219
     fn calc_screen_position(
         &self,
         ui: &Ui,
@@ -861,6 +870,7 @@ impl Names {
         history: &mut VecDeque<Bounds>,
         height: i32,
     ) -> Option<(i32, i32)> {
+        t.body?.drawn_at?;
         let (w, h) = ui.display();
         #[allow(clippy::cast_precision_loss)]
         let aspect = w as f32 / h.max(1) as f32;

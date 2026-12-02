@@ -3115,6 +3115,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "desktop.world.a-body-is-drawn-when-the-frame-shows-its-cell-and-its-box",
+        says: "A frame inside shows a body when one of its draws is shown: its cell reached by the \
+               walk from the camera's cell and its box (twice its size) meeting a view that cell \
+               was entered by; one in a cell never reached is not shown, though before the camera. \
+               A body with nothing near enough to draw is shown by the box it would fill. A frame \
+               that draws everything shows every body.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-WORLD-BODY-DRAWN"),
+        station: "auberean-scene::cpu::seen::a_body_is_drawn_when_the_frame_shows_its_cell_and_its_box",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "desktop.world.a-landblock-the-server-sends-is-made-into-the-land",
         says: "A landblock the files lack is asked of the server when the cells' rings reach it; \
                the one it sends is read by the world as the files' own and made into the land the \

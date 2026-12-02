@@ -249,6 +249,12 @@ pub struct Scene<'w> {
     hover: auberean_draw::body::HoverFade,
     /// Where the pointer stands in the window, and the window's size, once known.
     pub pointer: Option<((f32, f32), (u32, u32))>,
+    /// The size of the window the world is drawn in, once known: what a frame shows is worked
+    /// out in its shape.
+    pub window: Option<(u32, u32)>,
+    /// Where each body stood, and its heading, the last time a frame showed it, in the places of
+    /// that frame's block.
+    drawn_at: HashMap<u64, ((i32, i32), auberean_primitives::Vec3, f32)>,
     /// The adaptive degrade's bias, with it on.
     adaptive_degrade: Option<f32>,
     /// How fast frames are being drawn.
@@ -870,6 +876,8 @@ impl<'w> Scene<'w> {
             weather: weather::Weather::default(),
             hover: auberean_draw::body::HoverFade::default(),
             pointer: None,
+            window: None,
+            drawn_at: HashMap::new(),
             adaptive_degrade: None,
             frame_rate: auberean_draw::quality::FrameRate::default(),
             volumes: auberean_draw::volume::VolumeMaker::default(),
@@ -3505,8 +3513,10 @@ impl<'w> Scene<'w> {
             &noted,
             self.object_shadows >= auberean_draw::volume::setting::VOLUMETRIC,
         );
-        // A body shows by the cells it touches, what is held by its holder's.
+        // A body shows by the cells it touches, what is held by its holder's. Each body culled is
+        // kept with the cell it stands in and those it touches.
         // D2-03577, D2-03583
+        let mut stands_in: HashMap<u64, (u32, Vec<u32>)> = HashMap::new();
         if built.frame.rooms.is_some() || !built.frame.look_in.is_empty() {
             let holders: HashMap<u64, u64> = self.held.holders().into_iter().collect();
             let inside = built.frame.rooms.is_some();
@@ -3542,6 +3552,7 @@ impl<'w> Scene<'w> {
                 for b in batches.iter_mut() {
                     b.cull = cull;
                 }
+                stands_in.insert(*id, (cell, touching));
             }
         }
         // With the option on, the player's body and what it holds turn see-through under the
@@ -3910,6 +3921,13 @@ impl<'w> Scene<'w> {
             near: camera.near,
         });
         self.seen.block = (bx, by);
+        // What the frame shows in the window's shape, as it is drawn (none when it draws everything,
+        // or the window is not known yet).
+        // D2-11042
+        #[allow(clippy::cast_precision_loss)]
+        let sight = self
+            .window
+            .and_then(|(w, h)| built.frame.sight(w as f32 / h.max(1) as f32));
         let was_seen = std::mem::take(&mut self.seen.bodies);
         let mut far_was = std::mem::take(&mut self.far_boxes);
         let alpha = self.ticker.alpha(now);
@@ -3927,6 +3945,7 @@ impl<'w> Scene<'w> {
                     &self.temporaries,
                     id,
                 ),
+                drawn_at: None,
             };
             if let Some(b) = built.frame.objects.get(range.clone()) {
                 body.bounds = seen::bounds_of(&body, b);
@@ -3952,6 +3971,33 @@ impl<'w> Scene<'w> {
                 });
                 self.far_boxes.insert(id, body.bounds);
             }
+            // A body the frame shows (its cell shown and its box in view; one with nothing of it
+            // near enough to draw by the box it would fill) is drawn where it stands now. What the
+            // interface puts over a body stands where it was last drawn, and over none not yet.
+            // D2-06219, D2-06335
+            let batches = built.frame.objects.get(range.clone()).unwrap_or_default();
+            let fills = if batches.is_empty() {
+                stands_in
+                    .get(&id)
+                    .zip(body.placed_box())
+                    .map(|((cell, touching), (lo, hi))| {
+                        auberean_draw::cull::box_cull(*cell, touching, lo, hi)
+                    })
+            } else {
+                None
+            };
+            let shown = seen::body_shown(sight.as_ref(), batches.iter().map(|b| b.cull), fills);
+            if shown {
+                self.drawn_at.insert(id, ((bx, by), at, heading));
+            }
+            body.drawn_at = self.drawn_at.get(&id).map(|&((x, y), at, heading)| {
+                #[allow(clippy::cast_precision_loss)] // a block or two
+                let shift = |a: i32, b: i32| (a - b) as f32 * BLOCK_LENGTH;
+                (
+                    auberean_primitives::Vec3::new(at.x + shift(x, bx), at.y + shift(y, by), at.z),
+                    heading,
+                )
+            });
             self.seen.bodies.push(body);
             self.drawn.push((id, range));
         }
@@ -3970,6 +4016,11 @@ impl<'w> Scene<'w> {
                 self.seen.bodies.push(body);
             }
         }
+        // A body keeps where it was last drawn while the client holds it, out of the world too.
+        let held: std::collections::HashSet<u64> = self.seen.bodies.iter().map(|b| b.id).collect();
+        let others = &self.others;
+        self.drawn_at
+            .retain(|id, _| held.contains(id) || others.entry(*id).is_some());
         // The effects the objects play: lit particles take the light the frame's objects do.
         let axes = auberean_draw::particles::leaned_camera_axes(heading, pitch, roll);
         let l = built.frame.light;

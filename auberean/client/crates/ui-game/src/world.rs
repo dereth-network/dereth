@@ -97,6 +97,9 @@ pub struct Body {
     pub origin: [f32; 3],
     pub heading: f32,
     pub bounds: Option<([f32; 3], [f32; 3])>,
+    /// Where it stood, and its heading, the last time a frame drew it (its cell shown and its box
+    /// in view); none while no frame has.
+    pub drawn_at: Option<([f32; 3], f32)>,
 }
 
 impl Body {

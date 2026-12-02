@@ -658,6 +658,7 @@ pub fn pick(
             heading: *heading,
             bounds: None,
             faded: false,
+            drawn_at: None,
         };
         let Some(depth) = crate::seen::render_box(&body, batches).and_then(|b| {
             crate::seen::box_under_pointer(body.corners(b), camera.near, project, bounds)

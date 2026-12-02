@@ -51,7 +51,8 @@ fn tick_clear(
     out
 }
 
-/// A body a meter wide and two tall standing at `(x, y)` of the block, on the radar in `color`.
+/// A body a meter wide and two tall standing at `(x, y)` of the block, on the radar in `color`, a
+/// frame having drawn it there.
 fn body_at(id: u64, x: f32, y: f32, color: [f32; 4]) -> Thing {
     Thing {
         id,
@@ -64,6 +65,7 @@ fn body_at(id: u64, x: f32, y: f32, color: [f32; 4]) -> Thing {
             origin: [x, y, 0.0],
             heading: 0.0,
             bounds: Some(([-0.5, -0.5, 0.0], [0.5, 0.5, 2.0])),
+            drawn_at: Some(([x, y, 0.0], 0.0)),
         }),
         ..Thing::default()
     }
@@ -392,6 +394,73 @@ fn names_over_heads_stand_clear_of_each_other() {
     assert!(names_of(&p).names().is_empty());
 }
 
+/// An object no frame has drawn yet has no name over its head and no damage text over it, though
+/// it is on the radar, in range and before the camera (behind the walls of another room since it
+/// came); once a frame draws it, its name stands over it. Its name, as its text and the
+/// selection's marks, stands where a frame last drew it, though it has moved since.
+///
+/// Behaviour: ui.names.an-object-no-frame-has-drawn-has-no-name
+#[test]
+fn an_object_no_frame_has_drawn_has_no_name() {
+    let mut ui = Ui::new(records(), 1024, 768);
+    let mut p = play(&mut ui);
+    let mut t = 0.0;
+    let mut hidden = body_at(7, -3.0, 10.0, [1.0; 4]);
+    if let Some(b) = &mut hidden.body {
+        b.drawn_at = None;
+    }
+    let mut w = world(vec![hidden, body_at(8, 3.0, 10.0, [1.0; 4])]);
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    ui.key(action::SHOW_NAMES, true);
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    ui.key(action::SHOW_NAMES, false);
+    tick(&mut ui, &mut p, &mut t, &w, &[hit(7, "12")]);
+    let shown = |ui: &Ui, p: &GamePlay| -> Vec<(u64, i32)> {
+        let n = names_of(p);
+        n.names()
+            .iter()
+            .filter(|x| ui.shown(x.element))
+            .map(|x| (x.object, rect(ui, Some(x.element)).x0))
+            .collect()
+    };
+    let named = shown(&ui, &p);
+    assert_eq!(
+        named.iter().map(|n| n.0).collect::<Vec<_>>(),
+        vec![8],
+        "only the one drawn: {named:?}"
+    );
+    let text = names_of(&p).damage()[0].element;
+    assert!(!ui.shown(text), "no damage text over it either");
+
+    // A frame draws it where it stands: its name stands over it.
+    if let Some(b) = &mut w.things[1].body {
+        b.drawn_at = Some(([-3.0, 10.0, 0.0], 0.0));
+    }
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    let named = shown(&ui, &p);
+    let at = named.iter().find(|n| n.0 == 7).map(|n| n.1);
+    assert!(
+        at.is_some_and(|x| x < 512),
+        "named, left of the middle: {named:?}"
+    );
+    assert!(ui.shown(text), "and its damage text shows");
+
+    // It walks on to the right, no frame drawing it since: its name stays where it was drawn.
+    if let Some(b) = &mut w.things[1].body {
+        b.origin = [6.0, 10.0, 0.0];
+    }
+    w.things[1].from_player = [6.0, 10.0, 0.0];
+    for _ in 0..4 {
+        tick(&mut ui, &mut p, &mut t, &w, &[]);
+    }
+    let named = shown(&ui, &p);
+    assert_eq!(
+        named.iter().find(|n| n.0 == 7).map(|n| n.1),
+        at,
+        "where it was last drawn: {named:?}"
+    );
+}
+
 /// A name over a head near the screen's side runs off the edge, cut there, not pushed back in.
 ///
 /// Behaviour: ui.names.a-name-at-the-screens-side-runs-off-it
@@ -680,6 +749,7 @@ fn damage_text_keeps_out_of_the_bands_along_the_screens_top_and_foot() {
         let mut body = body_at(7, 0.0, 3.0, [1.0; 4]);
         if let Some(b) = body.body.as_mut() {
             b.origin[2] = base;
+            b.drawn_at = Some((b.origin, b.heading));
             b.bounds = Some(([-0.5, -0.5, 0.0], [0.5, 0.5, tall]));
         }
         let w = world(vec![body]);
