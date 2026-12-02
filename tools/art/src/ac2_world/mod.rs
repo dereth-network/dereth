@@ -84,8 +84,10 @@
 //! model's material not drawn with its own picture: drawn in a plain color, from a smaller level,
 //! or not at all), `statics-made.tsv` (each placed model with weights or a behavior table, and how
 //! it was made: still, at rest, or moving), `statics-left.tsv` (each object whose placements are
-//! left out for what it is, and why), `statics-effects.tsv` (each object that plays effects,
+//! left out, and why), `statics-effects.tsv` (each object that plays effects,
 //! whether it draws anything of its own, and the AC1 emitters and lights they became),
+//! `cell-objects.tsv` (each object AC2's rooms' and dungeons' cells place, at each scale it is
+//! placed at: drawn, drawn playing an effect, an effect's particles alone, or left out and why),
 //! `ledges.tsv` (each placement with ledges AC1's bodies do not
 //! climb, and the land raised and ramps made for them), `ramps.tsv` (each ramp, and the walk
 //! along its foot before and after) and `sky.tsv` (each AC2 sky object of each day, and what it
@@ -1431,7 +1433,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         dungeons.iter().filter(|(v, _)| listed.contains(v)).count(),
     );
     let objects_line = format!(
-        "AC2's objects in its rooms and dungeons' cells: {} placed ({} drawing nothing but an effect's particles, {} drawn ones playing one too, {} with their effects' lights left out), {} left out {:?}",
+        "AC2's objects in its rooms and dungeons' cells: {} placed ({} drawing nothing but an effect's particles, {} drawn ones playing one too, {} with their effects' lights left out), {} left out {:?} (cell-objects.tsv)",
         shared.objects.placed,
         shared.objects.effects,
         shared.objects.playing,
@@ -1440,6 +1442,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         shared.objects.left,
     );
     eprintln!("{objects_line}");
+    let cell_objects_tsv = shared.objects.table();
     for x in 0..255usize {
         for y in 0..255usize {
             #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
@@ -3409,7 +3412,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
     let _ = writeln!(readme, "overlay/creatures.tsv: AC2's creatures, every look of each family, and the setup, motion table, combat table, texture swaps and creature type a world's weenie names for each.");
     let _ = writeln!(readme, "overlay/ground-names.tsv: each of the land's grounds, its terrain type and variant, and its AC2 name in words, for a world builder's terrain brush.");
     let _ = writeln!(readme, "The converted blocks hold none of AC1's buildings, its cells (its dungeons' among them), its statics or its house restrictions (ac1-removed.tsv).");
-    let _ = writeln!(readme, "Beside it: stats.txt, dungeons.tsv (AC1's dungeon blocks, their cells taken off), dungeons-ac2.tsv (each AC2 dungeon and the AC1 block it lies under), dungeon-cells.tsv (each AC2 dungeon cell's AC1 cell), dungeons-left.tsv (AC2's cells left out, and why), buildings-ac2.tsv (each AC2 building with rooms: where it stands, its rooms, those beyond its block, its first doorway), doorways-ac2.tsv (each doorway out to the land: where it stands, its floor, and how far its ground stood over the floor before and after it was lowered), ac1-removed.tsv, worst-loss.tsv, kinds.tsv, map-picture.png (the map window's picture 0x0600127D, also in the portal overlay), ground.tsv (each terrain slot's AC2 ground picture), road-maps.tsv (each road alpha map's AC2 mask), cover-kinds.tsv (each of AC2's cover kinds: what AC2 grows on it, and its samples), cover-setups.tsv (each AC1 setup the cover's scenes place: its AC2 object, lift and least slope); with the scenery layer, layer-kinds.tsv (each of the layer's kinds: its name, its AC2 scenery kind and its points) and layer-setups.tsv (each AC1 setup the layer draws an AC2 object with: its shape, how many AC2 grows, whether it collides).");
+    let _ = writeln!(readme, "Beside it: stats.txt, dungeons.tsv (AC1's dungeon blocks, their cells taken off), dungeons-ac2.tsv (each AC2 dungeon and the AC1 block it lies under), dungeon-cells.tsv (each AC2 dungeon cell's AC1 cell), dungeons-left.tsv (AC2's cells left out, and why), cell-objects.tsv (each AC2 object its rooms' and dungeons' cells place, at each scale: what it became, or why it was left out), buildings-ac2.tsv (each AC2 building with rooms: where it stands, its rooms, those beyond its block, its first doorway), doorways-ac2.tsv (each doorway out to the land: where it stands, its floor, and how far its ground stood over the floor before and after it was lowered), ac1-removed.tsv, worst-loss.tsv, kinds.tsv, map-picture.png (the map window's picture 0x0600127D, also in the portal overlay), ground.tsv (each terrain slot's AC2 ground picture), road-maps.tsv (each road alpha map's AC2 mask), cover-kinds.tsv (each of AC2's cover kinds: what AC2 grows on it, and its samples), cover-setups.tsv (each AC1 setup the cover's scenes place: its AC2 object, lift and least slope); with the scenery layer, layer-kinds.tsv (each of the layer's kinds: its name, its AC2 scenery kind and its points) and layer-setups.tsv (each AC1 setup the layer draws an AC2 object with: its shape, how many AC2 grows, whether it collides).");
     for (name, body) in [
         ("README.txt", &readme),
         ("stats.txt", &stats),
@@ -3430,6 +3433,7 @@ pub fn build(args: &Args) -> Result<u32, String> {
         ("statics-made.tsv", &statics.made_tsv),
         ("statics-left.tsv", &statics.left_tsv),
         ("statics-effects.tsv", &statics.effects_tsv),
+        ("cell-objects.tsv", &cell_objects_tsv),
         ("ledges.tsv", &climb.tsv),
         ("ramps.tsv", &climb.ramps_tsv),
         ("dungeons-ac2.tsv", &dungeons_tsv),

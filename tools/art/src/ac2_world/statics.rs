@@ -140,8 +140,8 @@ pub struct Statics {
     pub made: BTreeMap<&'static str, (usize, usize)>,
     /// A line per placed model that has weights or a behavior table, and how it was made.
     pub made_tsv: String,
-    /// A line per object whose placements are left out for what it is (it draws nothing, it
-    /// bends as it moves...), and how many.
+    /// A line per object and reason its placements are left out for (it draws nothing, it bends
+    /// as it moves, it stands on placeholder land...), and how many.
     pub left_tsv: String,
     /// The shapes each placed static's AC2 entity asks scenery to keep clear, in its own frame,
     /// by its AC1 object: the first entity of that object that asks for any.
@@ -751,6 +751,9 @@ fn milli(s: auberean_primitives::Vec3) -> [i32; 3] {
 /// forge's lamp. One that draws nothing else stands as a part that draws nothing
 /// ([`effects::played_setup`]). The effects' lights are left out: a cell takes its lights from
 /// the ones AC2 lists for its dungeon.
+///
+/// Every entity a cell lists is placed or left out with its reason, an entity of a kind no cell
+/// draws among them, and each object and scale is listed with what it became ([`Self::table`]).
 pub(crate) struct CellObjects {
     ids: Ids,
     models: BTreeMap<u32, Result<Model, &'static str>>,
@@ -771,7 +774,31 @@ pub(crate) struct CellObjects {
     pub(crate) effects: usize,
     pub(crate) playing: usize,
     pub(crate) lights_left: usize,
+    /// What each object became at each scale, and how many of its placements did.
+    became: BTreeMap<(ModelKey, Became), usize>,
 }
+
+/// What an object AC2 places in a cell became at one scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Became {
+    /// Drawn by its setup, and whether it plays an effect's particles too.
+    Drawn(DataId, bool),
+    /// Drawing nothing but an effect's particles, by its setup.
+    Particles(DataId),
+    /// Left out, and why.
+    Left(&'static str),
+}
+
+/// Why an entity a cell or a landblock lists is left out: AC2 draws none of its kind.
+pub const NOT_DRAWN_KIND: &str = "not a drawn kind";
+/// Why an entity a cell or a landblock lists is left out: it names no object or no place.
+pub const NO_PLACE: &str = "no object or no place";
+/// Why a landblock's static is left out: it stands on AC2's placeholder land, left out as sea.
+const ON_PLACEHOLDER: &str = "on placeholder land left out";
+/// Why a landblock's static is left out: the world's list leaves it out.
+const BY_THE_LIST: &str = "left out by the world's list";
+/// Why a landblock's static is left out: it stands outside AC1's world.
+const OUTSIDE_AC1: &str = "outside AC1's world";
 
 impl Default for CellObjects {
     fn default() -> Self {
@@ -831,7 +858,58 @@ impl CellObjects {
             effects: 0,
             playing: 0,
             lights_left: 0,
+            became: BTreeMap::new(),
         }
+    }
+
+    /// One placement of `key`, which became `became`.
+    fn count(&mut self, key: ModelKey, became: Became) {
+        match became {
+            Became::Left(why) => *self.left.entry(why).or_default() += 1,
+            Became::Drawn(_, plays) => {
+                self.placed += 1;
+                self.playing += usize::from(plays);
+            }
+            Became::Particles(_) => {
+                self.placed += 1;
+                self.effects += 1;
+            }
+        }
+        if !matches!(became, Became::Left(_)) {
+            self.lights_left += usize::from(self.lit.contains(&key));
+        }
+        *self.became.entry((key, became)).or_default() += 1;
+    }
+
+    /// What each object placed in a cell became at each scale, and how many of its placements
+    /// did, by object and scale.
+    pub(crate) fn became(&self) -> impl Iterator<Item = (ModelKey, Became, usize)> + '_ {
+        self.became.iter().map(|(&(k, b), &n)| (k, b, n))
+    }
+
+    /// `cell-objects.tsv`: each AC2 object the cells place and the scale it is placed at, what it
+    /// became (drawn, drawn playing an effect, an effect's particles alone, or left out and why),
+    /// its AC1 setup, whether its effects' lights are left out, and its placements.
+    #[must_use]
+    pub(crate) fn table(&self) -> String {
+        let mut s =
+            String::from("ac2_object\tscale_milli\tbecame\tac1_setup\tlights_left\tplacements\n");
+        for ((object, k), became, n) in self.became() {
+            let (what, setup) = match became {
+                Became::Drawn(setup, false) => ("drawn".to_owned(), Some(setup)),
+                Became::Drawn(setup, true) => ("drawn, playing an effect".to_owned(), Some(setup)),
+                Became::Particles(setup) => ("an effect's particles".to_owned(), Some(setup)),
+                Became::Left(why) => (format!("left out: {why}"), None),
+            };
+            let setup = setup.map_or_else(|| "-".to_owned(), |d| format!("{:08X}", d.0));
+            let lit = setup != "-" && self.lit.contains(&(object, k));
+            let _ = writeln!(
+                s,
+                "{object:08X}\t{},{},{}\t{what}\t{setup}\t{lit}\t{n}",
+                k[0], k[1], k[2]
+            );
+        }
+        s
     }
 
     /// The objects AC2 places in `cell`, as AC1 statics standing at `place` of their AC2 block
@@ -840,7 +918,8 @@ impl CellObjects {
     /// collide with but their doorways, so an object's collision comes with it. Each plays its
     /// effects' particles, their emitters and scripts numbered from `land_ids`. One that is not
     /// made, draws nothing and plays no particles, plays as a creature, or moves at an uneven
-    /// scale is left out ([`Self::left`]).
+    /// scale is left out ([`Self::left`]), as is an entity of a kind AC2 does not draw or one
+    /// that names no object or no place; each is listed with what it became ([`Self::table`]).
     ///
     /// # Errors
     /// A picture that will not read, or a record that will not encode.
@@ -858,10 +937,13 @@ impl CellObjects {
     ) -> Result<Vec<ObjectEntry>, String> {
         let mut placed = Vec::new();
         for e in cell.entities.iter().flat_map(|g| g.entities.iter()) {
+            let unit = [1000, 1000, 1000];
             if !e.kind.is_some_and(|k| DRAWN_KINDS.contains(&k)) {
+                self.count((e.object.unwrap_or(0), unit), Became::Left(NOT_DRAWN_KIND));
                 continue;
             }
             let (Some(object), Some(offset)) = (e.object, e.offset.as_ref()) else {
+                self.count((e.object.unwrap_or(0), unit), Became::Left(NO_PLACE));
                 continue;
             };
             if let std::collections::btree_map::Entry::Vacant(slot) = self.models.entry(object) {
@@ -919,11 +1001,9 @@ impl CellObjects {
                 match self.effect_setups[&key] {
                     Ok(setup) => {
                         placed.push(ObjectEntry { id: setup, frame });
-                        self.placed += 1;
-                        self.effects += 1;
-                        self.lights_left += usize::from(self.lit.contains(&key));
+                        self.count(key, Became::Particles(setup));
                     }
-                    Err(why) => *self.left.entry(why).or_default() += 1,
+                    Err(why) => self.count(key, Became::Left(why)),
                 }
                 continue;
             }
@@ -944,7 +1024,7 @@ impl CellObjects {
             let model = match model {
                 Ok(m) => m,
                 Err(why) => {
-                    *self.left.entry(why).or_default() += 1;
+                    self.count(key, Became::Left(why));
                     continue;
                 }
             };
@@ -973,9 +1053,7 @@ impl CellObjects {
                 }
             };
             placed.push(ObjectEntry { id: setup, frame });
-            self.placed += 1;
-            self.playing += usize::from(self.plays.contains(&key));
-            self.lights_left += usize::from(self.lit.contains(&key));
+            self.count(key, Became::Drawn(setup, self.plays.contains(&key)));
         }
         Ok(placed)
     }
@@ -1098,20 +1176,28 @@ pub fn place_statics(
             };
             for (index, e) in info.entities.entities.iter().enumerate() {
                 if !e.kind.is_some_and(|k| DRAWN_KINDS.contains(&k)) {
-                    skip(&mut st, "not a drawn kind");
+                    skip(&mut st, NOT_DRAWN_KIND);
+                    *left_of
+                        .entry((e.object.unwrap_or(0), NOT_DRAWN_KIND))
+                        .or_default() += 1;
                     continue;
                 }
                 let (Some(object), Some(offset)) = (e.object, e.offset.as_ref()) else {
-                    skip(&mut st, "no object or no place");
+                    skip(&mut st, NO_PLACE);
+                    *left_of
+                        .entry((e.object.unwrap_or(0), NO_PLACE))
+                        .or_default() += 1;
                     continue;
                 };
                 if skip_block(bx, by) {
-                    skip(&mut st, "on placeholder land left out");
+                    skip(&mut st, ON_PLACEHOLDER);
+                    *left_of.entry((object, ON_PLACEHOLDER)).or_default() += 1;
                     continue;
                 }
                 #[allow(clippy::cast_possible_truncation)]
                 if omitted.contains(&(((bx as u32) << 8) | by as u32, index)) {
-                    skip(&mut st, "left out by the world's list");
+                    skip(&mut st, BY_THE_LIST);
+                    *left_of.entry((object, BY_THE_LIST)).or_default() += 1;
                     continue;
                 }
                 let scale = e
@@ -1162,7 +1248,8 @@ pub fn place_statics(
                             by as f64 * AC2_BLOCK + f64::from(o.y),
                         );
                         let Some((block, (lx, ly))) = ac1_place(wx, wy) else {
-                            skip(&mut st, "outside AC1's world");
+                            skip(&mut st, OUTSIDE_AC1);
+                            *left_of.entry((object, OUTSIDE_AC1)).or_default() += 1;
                             continue;
                         };
                         // Its height waits on what it stands with.
@@ -1253,7 +1340,8 @@ pub fn place_statics(
                     by as f64 * AC2_BLOCK + f64::from(o.y),
                 );
                 let Some((block, (lx, ly))) = ac1_place(wx, wy) else {
-                    skip(&mut st, "outside AC1's world");
+                    skip(&mut st, OUTSIDE_AC1);
+                    *left_of.entry((object, OUTSIDE_AC1)).or_default() += 1;
                     continue;
                 };
                 let r = offset.frame.rotation;
@@ -4047,6 +4135,99 @@ mod tests {
         }
         let inside = Frame::new(Vec3::new(100.0, 50.0, 10.0), turn);
         assert!(copies_beyond((0x40, 0x40), inside, Vec3::new(1.0, 1.0, 1.0), &wall).is_empty());
+    }
+
+    /// Every entity a cell lists is placed or left out with its reason, and listed with what it
+    /// became at its own scale. AC2's Forge statue room (`07B80108`) places its statue
+    /// (`0x470002D3`) at 1.95 and 1.55, each its own setup at that scale, and the flame of its
+    /// torch (`0x470004BC`, which draws nothing of its own) four times as an effect's particles.
+    /// An entity of a kind AC2 draws none of, or one naming no place, is left out and listed.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn every_entity_a_cell_lists_is_placed_or_left_out_and_listed_with_what_it_became() {
+        let dir = auberean_dat::testing::require_target_install();
+        let wr = world_records(&dir).expect("the install");
+        let ac2 = Ac2::open(&dir).expect("the install");
+        let (mut ids, mut out, mut pictures) =
+            (Ids::default(), Records::default(), Pictures::default());
+        let mut cell = wr.cell(0x07, 0xB8, 0x0108).expect("the statue room");
+        let group = cell.entities.as_mut().expect("its objects");
+        let listed = group.entities.len();
+        assert_eq!(
+            listed, 6,
+            "the statue twice and its torch's flame four times"
+        );
+        // A class template's kind, which no cell draws.
+        let mut other_kind = group.entities[0].clone();
+        other_kind.kind = Some(0x4000_0002);
+        let mut nowhere = group.entities[0].clone();
+        nowhere.offset = None;
+        group.entities.extend([other_kind, nowhere]);
+        let mut objects = CellObjects::default();
+        let placed = objects
+            .of_cell(
+                &cell,
+                &|v| v,
+                &wr,
+                &ac2,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                1,
+            )
+            .expect("made");
+        assert_eq!(placed.len(), listed);
+        assert_eq!(objects.placed, listed);
+        assert_eq!(
+            objects.left,
+            BTreeMap::from([(NOT_DRAWN_KIND, 1), (NO_PLACE, 1)])
+        );
+        let became: Vec<(ModelKey, Became, usize)> = objects.became().collect();
+        assert_eq!(
+            became.iter().map(|r| r.2).sum::<usize>(),
+            listed + 2,
+            "{became:?}"
+        );
+        let drawn = |scale: i32| {
+            became.iter().find_map(|&(k, b, n)| match b {
+                Became::Drawn(setup, _) if k == (0x4700_02D3, [scale; 3]) && n == 1 => Some(setup),
+                _ => None,
+            })
+        };
+        for (scale, setup) in [1950, 1550].map(|s| (s, drawn(s).expect("the statue"))) {
+            let bytes = &out.0[&setup];
+            let s =
+                <Setup as dereth_assets::Decode>::decode_payload(setup, bytes).expect("a setup");
+            #[allow(clippy::cast_precision_loss)]
+            let k = scale as f32 / 1000.0;
+            let scales = s.default_scale.expect("scaled");
+            assert!(
+                scales
+                    .iter()
+                    .all(|v| (v.x - k).abs() < 1e-3 && (v.z - k).abs() < 1e-3),
+                "{scale}: {scales:?}"
+            );
+        }
+        assert!(
+            became.iter().any(|&(k, b, n)| k == (0x4700_04BC, [1000; 3])
+                && matches!(b, Became::Particles(_))
+                && n == 4),
+            "{became:?}"
+        );
+        let table = objects.table();
+        assert_eq!(table.lines().count(), 1 + became.len(), "{table}");
+        assert!(table.contains("470004BC\t1000,1000,1000\tan effect's particles\t"));
+        for why in [NOT_DRAWN_KIND, NO_PLACE] {
+            assert!(
+                table.contains(&format!(
+                    "470002D3\t1000,1000,1000\tleft out: {why}\t-\tfalse\t1"
+                )),
+                "{table}"
+            );
+        }
     }
 
     /// A drawn polygon is drawn as a fan of triangles from its first corner, the picture spread
