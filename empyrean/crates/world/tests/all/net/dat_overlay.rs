@@ -1,4 +1,4 @@
-//! Divergence: V437, V438, V520, V578
+//! Divergence: V437, V438, V520, V578, V595
 //! A world served as base data files with a data overlay over them: a client that keeps overlays
 //! (the overlay flag and its bases in `DDD_InterrogationResponseMessage`, `0xF7E6`) is sent the
 //! overlay manifest (`0xF7EC`), then a `DDD_BeginDDDMessage` (`0xF7E7`) whose revisions download
@@ -11,19 +11,21 @@
 //! whose world is otherwise never patched, a client that keeps overlays is patched too. A client
 //! keeping a folder for each world at an address that answers for another world is told this
 //! world's name and asked again, once, so two worlds taking turns at one address each keep their
-//! data and going back to one sends nothing. A world on a built land asks a client that names no
-//! world too, so a client that built that land itself starts the world from it and is sent only
-//! what is served over the land; a land built again with other content is another world, sent to a
-//! client that holds the land before. A Launch world on the October 31, 1999 portal file
-//! patches a client on the retail CD's portal file up to its own first, so clients on either end
-//! with the same data; with no overlay, it builds what that takes only when the first such client
-//! asks. A client a Launch world does not patch is told the files the world plays. A world whose
-//! overlay folder holds its own places document sends it whole to a client that names its maps by
-//! it, so a client the world patches names the world's towns and landmarks; a world without one,
-//! and a client that does not ask, are sent none.
+//! data and going back to one sends nothing. A record that compresses smaller than the client takes
+//! a compressed record goes uncompressed, an overlay's or one of a world's own files patching as
+//! ACE does, so a client stores it once and is not sent it again. A world on a built land asks a
+//! client that names no world too, so a client that built that land itself starts the world from
+//! it and is sent only what is served over the land; a land built again with other content is
+//! another world, sent to a client that holds the land before. A Launch world on the October 31,
+//! 1999 portal file patches a client on the retail CD's portal file up to its own first, so clients
+//! on either end with the same data; with no overlay, it builds what that takes only when the
+//! first such client asks. A client a Launch world does not patch is told the files the world
+//! plays. A world whose overlay folder holds its own places document sends it whole to a client
+//! that names its maps by it, so a client the world patches names the world's towns and
+//! landmarks; a world without one, and a client that does not ask, are sent none.
 //! Fixture: the retail dats (`DERETH_TEST_DAT_DIR`), the February 2005 dats
-//! (`DERETH_TEST_PRETOD_DAT_DIR`), the 1999 captures (`DERETH_TEST_DAT_CAPTURES_DIR`) and an
-//! overlay written in a scratch folder.
+//! (`DERETH_TEST_PRETOD_DAT_DIR`), the 1999 captures (`DERETH_TEST_DAT_CAPTURES_DIR`), an overlay
+//! written in a scratch folder, and a world's own files made in memory.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -1163,10 +1165,7 @@ fn land_world(
     }
     w.add_iteration(revision, 0).expect("the land's iteration");
     if served {
-        // Bytes that go uncompressed: a record compressed below 20 bytes is one the client
-        // refuses, and would be sent again at every login.
-        let record = dereth_dat::overlay::record_hash(b"served over the land");
-        w.put(DataId(ADDED.0 + 1), &record, 3, revision + 1, 0)
+        w.put(DataId(ADDED.0 + 1), &[4; 32], 3, revision + 1, 0)
             .expect("put");
         w.add_iteration(revision + 1, 0).expect("the publish's");
     }
@@ -1297,12 +1296,7 @@ fn a_land_built_again_with_other_content_reaches_a_player_who_holds_the_land_bef
             &dereth_dat::generations::digest([(ADDED.0, bytes)]),
         )
     };
-    // Each land's record as bytes that go uncompressed: a record compressed below 20 bytes is one
-    // the client refuses.
-    let (unlit, lit) = (
-        dereth_dat::overlay::record_hash(b"a room unlit"),
-        dereth_dat::overlay::record_hash(b"a room lit"),
-    );
+    let (unlit, lit) = ([5u8; 32], [6u8; 32]);
     let (before, after) = (land_of(&unlit), land_of(&lit));
     assert_eq!(
         empyrean_dat::data_overlay::split_land(&before),
@@ -1443,6 +1437,159 @@ fn two_worlds_taking_turns_at_one_address_each_keep_their_data_and_going_back_se
         2,
         "not asked a third time"
     );
+}
+
+/// A record that compresses, but to fewer bytes than the client takes a compressed record.
+fn tiny_record() -> [u8; 32] {
+    use empyrean_world::managers::ddd_manager;
+    let tiny = [4u8; 32];
+    let compressed = ddd_manager::compress(&tiny).len() + 4;
+    assert!(
+        compressed < tiny.len()
+            && compressed
+                < usize::try_from(ddd_manager::SMALLEST_COMPRESSED_RECORD).expect("small"),
+        "it compresses, to fewer bytes than the client takes: {compressed}"
+    );
+    tiny
+}
+
+/// A record of a world's overlay that compresses smaller than the client takes a compressed record
+/// goes uncompressed: a client stores it at its first login and is sent nothing at the next.
+#[test]
+fn a_tiny_record_is_stored_at_the_first_login_and_not_sent_again_at_the_next() {
+    use dereth_client_runtime::world_overlay as wo;
+    let scratch = dereth_dat::testing::ScratchDir::new("server-overlay-tiny").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let tiny = tiny_record();
+    let served = one_picture_world(&base, &scratch.path().join("served"), WORLD, &tiny);
+    let dats = overlaid(
+        &base_dir,
+        served.path(),
+        dereth_primitives::ContainerEra::Modern,
+    );
+    let root = scratch.path().join("player");
+    let reads = || {
+        let dir = OverlayDir::new(&wo::world_folder(&root, WORLD)).expect("the world's folder");
+        base.clone()
+            .with_overlay(&dir, Some(WORLD))
+            .expect("the world's own")
+            .read_portal(ADDED)
+    };
+
+    let turn = take_a_turn(&dats, &base, &root);
+    assert!(turn.records > 0, "{turn:?}");
+    assert_eq!(reads().ok().as_deref(), Some(&tiny[..]), "stored");
+    let turn = take_a_turn(&dats, &base, &root);
+    assert_eq!(turn.records, 0, "sent again: {turn:?}");
+    assert_eq!(reads().ok().as_deref(), Some(&tiny[..]));
+}
+
+/// One login, to a world on the files `dats` with no overlay that patches a client as ACE does
+/// (`[ddd] enable_dat_patching`), of a client whose folder `dir` lies over the files `base`: it
+/// answers as the retail client does, and what it is sent is written by the client's own patcher.
+/// Answers how many records it was sent.
+fn login_to_a_patching_world(
+    dats: &Arc<DatManager>,
+    base: &RetailDatStore,
+    dir: &OverlayDir,
+) -> usize {
+    use dereth_client_runtime::ddd::{DddPatcher, OverlayTarget};
+    use dereth_client_runtime::world_overlay as wo;
+    let store = wo::lay_folder(base.clone(), Some(dir), &Default::default()).0;
+    let answer = dereth_client_runtime::app::ddd_interrogation_response(&store, 0, false, None);
+    let mut config = empyrean_common::master_configuration::MasterConfiguration::default();
+    config.ddd.enable_dat_patching = true;
+    let mut ts = TestServer::with_config(Arc::clone(dats), config, |w| {
+        let d = Arc::clone(&w.dats);
+        crate::support::ddd_start::initialize(&mut w.ddd_manager, &d);
+    });
+    ts.auth()
+        .create_account(
+            "acct",
+            "pw",
+            AccessLevel::Player,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+        )
+        .expect("created");
+    let id = ts.connect("acct", "pw");
+    assert!(
+        ts.run_until(1.0, |ts| !ts.received::<DddInterrogation>(id).is_empty()),
+        "interrogation"
+    );
+    ts.send_message(id, NetQueue::ClientCache, &answer);
+    ts.run_until(2.0, |_| false);
+    assert!(
+        !ts.received_raw(id).iter().any(|m| m.opcode == 0xF7DC),
+        "booted"
+    );
+    let mut patcher = DddPatcher::new(Some(OverlayTarget::new(
+        dir.clone(),
+        base,
+        "127.0.0.1:9000",
+    )));
+    patcher.on_interrogation();
+    let Some(begin) = ts.received::<DddBeginDdd>(id).first().cloned() else {
+        return 0;
+    };
+    let expected: usize = begin
+        .revisions
+        .iter()
+        .map(|r| r.ids_to_download.len())
+        .sum();
+    ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() >= expected);
+    patcher.on_begin(&begin);
+    let data = ts.received::<DddData>(id);
+    for d in &data {
+        patcher.on_data(d);
+    }
+    patcher.on_end();
+    data.len()
+}
+
+/// A world on files of its own with no overlay, patching as ACE does: a record its files bring in
+/// an iteration the client lacks, which compresses smaller than the client takes a compressed
+/// record, goes uncompressed, so a client stores it at its first login and is sent nothing at the
+/// next.
+#[test]
+fn a_tiny_record_of_a_worlds_own_files_is_stored_and_not_sent_again_at_the_next_login() {
+    use dereth_client_runtime::world_overlay as wo;
+    use empyrean_dat::{DatDatabaseType, FakeDats};
+    let scratch = dereth_dat::testing::ScratchDir::new("server-own-files-tiny").expect("scratch");
+    let base = RetailDatStore::open_dir(&dereth_dat::testing::dat_dir()).expect("the retail dats");
+    let tiny = tiny_record();
+    // The client's files, and one iteration more in the portal file, which brings the record.
+    let count = |f: &DatFile| {
+        i32::try_from(dereth_dat::overlay::base_iterations(f).len()).expect("a count")
+    };
+    let next = revision(base.portal());
+    let dats = FakeDats::new()
+        .with_iteration(
+            DatDatabaseType::Portal,
+            i32::try_from(next).expect("an iteration"),
+        )
+        .with_iteration(DatDatabaseType::Cell, count(base.cell()))
+        .with_iteration(DatDatabaseType::Language, count(base.local()))
+        .with_raw(DatDatabaseType::Portal, ADDED.raw(), tiny.to_vec())
+        .with_file_iteration(DatDatabaseType::Portal, ADDED.raw(), next)
+        .build()
+        .expect("the world's files");
+    let dir = OverlayDir::new(&scratch.path().join("client")).expect("the client's folder");
+    let reads = || {
+        wo::lay_folder(base.clone(), Some(&dir), &Default::default())
+            .0
+            .read_portal(ADDED)
+            .ok()
+    };
+
+    assert_eq!(login_to_a_patching_world(&dats, &base, &dir), 1);
+    assert_eq!(reads().as_deref(), Some(&tiny[..]), "stored");
+    assert_eq!(
+        login_to_a_patching_world(&dats, &base, &dir),
+        0,
+        "sent again"
+    );
+    assert_eq!(reads().as_deref(), Some(&tiny[..]));
 }
 
 /// The 1999 files of the captures (`DERETH_TEST_DAT_CAPTURES_DIR`): the retail CD's folder (its

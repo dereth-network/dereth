@@ -99,7 +99,10 @@ container, an iteration, the ids to download and the ids to purge.
 
 A **data** message carries the container's type and id, the resource's type and id, the iteration, a
 compression byte, a version, a declared size and the payload. The declared size includes the version
-dword, which is the same convention the containers use.
+dword, which is the same convention the containers use. A compressed payload is the inflated length
+(a dword) then a zlib stream, and the client refuses one whose declared size is under 20 bytes (16
+bytes of payload): it stores nothing, and the retail client stops with an error. A record that
+compresses smaller than that has to go uncompressed.
 
 ### 5.2 The overlay extension (this client and Empyrean only)
 

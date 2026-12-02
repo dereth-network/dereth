@@ -25,6 +25,12 @@ const NEW_LINE: &str = "\r\n";
 /// of the HighRes DAT file: `BitConverter.ToInt32(Encoding.UTF8.GetBytes("HiFi"), 0)`.
 pub const HI_FI_STRING_AS_INT: i32 = i32::from_le_bytes(*b"HiFi");
 
+/// Not ACE (V595): the fewest bytes a compressed record can go as, its uncompressed size and its
+/// stream together. The client refuses a shorter one and stores nothing, so the patch holding it
+/// never completes and the record is sent again at every login; a retail client stops with an
+/// error.
+pub const SMALLEST_COMPRESSED_RECORD: i32 = 16;
+
 /// One `DatFileSizes` value: `(int UncompressedFileSize, int CompressedFileSize)`. A
 /// `compressed_file_size` of 0 means the file is sent uncompressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -230,7 +236,10 @@ pub fn init_iterations_of(
         }
         let compressed_dat_file = compressor.compress(&dat_file);
         let compressed_file_size = len_i32(&compressed_dat_file);
-        let use_compressed_file = compressed_file_size.wrapping_add(4) < uncompressed_file_size;
+        // DIVERGE (V595): a file goes compressed only when the client takes it so; ACE sends any
+        // file compressed that compresses smaller, however few bytes that leaves.
+        let use_compressed_file = compressed_file_size.wrapping_add(4) < uncompressed_file_size
+            && compressed_file_size.wrapping_add(4) >= SMALLEST_COMPRESSED_RECORD;
         let file_size_to_send = if use_compressed_file {
             compressed_file_size
         } else {
