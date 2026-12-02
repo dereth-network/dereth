@@ -701,6 +701,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               truthfully by a world.",
     },
     Divergence {
+        id: "CD-refused-arrival-stays-at-its-spot",
+        title: "A player put somewhere they cannot stand stays there and can walk out",
+        change: "When the player arrives from a teleport at a place where he cannot be put \
+                 down, such as partly inside a floor, the body stays at that place, standing, \
+                 and can walk out of it; his first move tells the server where he really is. \
+                 The final client moved nothing: the body stayed where it stood before the \
+                 teleport, or, when the place was not loaded yet, stayed frozen out of the world \
+                 once it was.",
+        why: "A bad teleport destination leaves the player somewhere they can walk away from, not \
+              back where he was or frozen out of the world.",
+    },
+    Divergence {
         id: "CD-report-commands",
         title: "Commands to copy a report of the view and record a performance capture",
         change: "/report (or @report) prints one line and puts it on the clipboard: where the \

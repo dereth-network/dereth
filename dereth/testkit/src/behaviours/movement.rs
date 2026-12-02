@@ -6,7 +6,7 @@
 
 // `behaviour!` is `#[macro_export]`ed by `mod.rs` above this module's declaration, so it is in
 // textual scope here and needs no import.
-use super::{Behaviour, Evidence, Tier, RETAIL};
+use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT};
 
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
@@ -457,6 +457,17 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-O371-STYLE"),
         station: "dereth-client::gpu::movement::local_motion_style::the_players_stance_follows_the_servers_current_style",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "movement.teleport.a-refused-arrival-stays-where-it-was-put-and-walks-out",
+        says: "A teleport to a place where the body cannot be put down, partly inside a floor, \
+               leaves the body exactly where it was sent, in that room, not back where it stood \
+               before; it stays there standing, and walking takes it out onto the floor.",
+        since: THIS_CLIENT,
+        divergence: "CD-refused-arrival-stays-at-its-spot",
+        evidence: Evidence::Private("AC-EVID-1565-REFUSED-ARRIVAL"),
+        station: "dereth-client::dat::movement::refused_arrival::a_refused_arrival_stays_where_it_was_put_and_walks_out",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "movement.teleport.an-accepted-teleport-cancels-the-approach-sticky-and-autorun",

@@ -1863,11 +1863,14 @@ impl Character {
             // The commit registered the body in the cells the placement found its spheres in.
             self.stats.teleports_committed += 1;
         } else {
-            // `CheckPositionInternal` answered 0, or the ten-deep transition pool was
-            // exhausted. The client discards this too — its player-teleport path ignores
-            // `SetPositionSimple`'s `SetPositionError` entirely — so the body keeps the position
-            // written above and the only record is this counter. That position has no cells
-            // yet, so the body is registered at it here.
+            // The placement was refused (nowhere it tried was clear), or the ten-deep
+            // transition pool was exhausted. **A deliberate divergence from retail** (client
+            // divergence CD-refused-arrival-stays-at-its-spot): retail moves nothing on a
+            // refusal, so its body stays where it stood before the teleport, or, when the
+            // destination was not loaded yet, stays out of every cell and frozen once it is.
+            // Here the body keeps the destination written above, is registered in its cells
+            // and stays live, so it can walk out, and its first move tells the server where it
+            // really is. The only record of the refusal is this counter.
             self.stats.teleports_uncommitted += 1;
             self.world.calc_cross_cells(self.handle, false);
         }
