@@ -204,6 +204,7 @@ impl Default for BakeCache {
             image_scale: dereth_render::texture::ImageScale::FullRes,
             pending_surfaces: 0,
             surface_detail: None,
+            room_light: None,
             provisional_surfaces: 0,
             environment_texture_detail:
                 dereth_client_runtime::render_prefs::RenderPreferences::default()

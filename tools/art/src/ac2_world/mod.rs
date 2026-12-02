@@ -2004,6 +2004,8 @@ pub fn build(args: &Args) -> Result<u32, String> {
         "ac2_block\tac1_block\tcorner_x\tcorner_y\tcorner_z\tcells\tfirst_cell\tlast_cell\tportals_closed\tlights\tlights_left\n",
     );
     let mut dungeon_cells_tsv = String::from("ac2_cell\tac1_cell\n");
+    // Each AC2 room, of a dungeon or a building, and the AC1 cell it became, for its own light.
+    let mut room_pairs: Vec<(u32, u32)> = Vec::new();
     // Each AC2 dungeon written and the AC1 block it went under, for their names.
     let mut placed_dungeons: Vec<(u16, u16)> = Vec::new();
     // Each dungeon's own ambient and fog, by the cells it was given.
@@ -2150,6 +2152,13 @@ pub fn build(args: &Args) -> Result<u32, String> {
                 let mut added = Vec::new();
                 for b in &with_rooms {
                     added.push((info.buildings.len(), b));
+                    // Each room's AC1 cell, numbered from the block's next, for its own light.
+                    let first = 0x0100 + info.num_cells;
+                    #[allow(clippy::cast_possible_truncation)] // LINT-OK: block indices, 0 to 254.
+                    let block_id = ((bx as u32) << 24) | ((by as u32) << 16);
+                    for (k, &ac2) in b.ac2_rooms.iter().enumerate() {
+                        room_pairs.push((ac2, block_id | (first + u32::try_from(k).unwrap_or(0))));
+                    }
                     for (rid, bytes) in rooms::add(&mut info, b) {
                         versions.push(1);
                         records.push((rid, bytes));
@@ -2188,6 +2197,16 @@ pub fn build(args: &Args) -> Result<u32, String> {
                             m.ac2.1,
                             first + u32::from(k)
                         );
+                        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+                        // LINT-OK: block coordinates, 0 to 254.
+                        room_pairs.push((
+                            ((m.ac2.0 as u32 & 0xFF) << 24)
+                                | ((m.ac2.1 as u32 & 0xFF) << 16)
+                                | u32::from(low),
+                            ((bx as u32 & 0xFF) << 24)
+                                | ((by as u32 & 0xFF) << 16)
+                                | (first + u32::from(k)),
+                        ));
                     }
                     if let Some(look) = dungeon_look(&ac2_world, m, (bx, by), first) {
                         dungeon_light.dungeons.push(look);
@@ -2273,6 +2292,22 @@ pub fn build(args: &Args) -> Result<u32, String> {
         art_records.add(
             dereth_assets::ac2_content::dungeon_light::DUNGEON_LIGHT,
             dungeon_light.encode(),
+        );
+    }
+    // The dungeons' and buildings' rooms lit as AC2 bakes their lights, each vertex's color.
+    let room_light = dereth_ac2_convert::room_light::bake(&ac2_world, &room_pairs);
+    let room_light_bytes = dereth_assets::ac2_content::room_light::RoomLight::encode(&room_light);
+    eprintln!(
+        "AC2's room light: {} of {} rooms, {} vertices, {} bytes packed",
+        room_light.len(),
+        room_pairs.len(),
+        room_light.iter().map(|c| c.colors.len()).sum::<usize>(),
+        room_light_bytes.len()
+    );
+    if !room_light.is_empty() {
+        art_records.add(
+            dereth_assets::ac2_content::room_light::ROOM_LIGHT,
+            room_light_bytes,
         );
     }
     // AC2's sky as AC1's, its models among the new records, and its tints beside the region.
@@ -2929,6 +2964,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             }
             _ if *id == dereth_assets::ac2_content::surface_detail::SURFACE_DETAIL => {
                 dereth_assets::ac2_content::surface_detail::SurfaceDetail::decode(bytes).map(|_| ())
+            }
+            _ if *id == dereth_assets::ac2_content::room_light::ROOM_LIGHT => {
+                dereth_assets::ac2_content::room_light::RoomLight::decode(bytes).map(|_| ())
             }
             _ if *id == dereth_assets::ac2_content::dungeon_light::DUNGEON_LIGHT => {
                 dereth_assets::ac2_content::dungeon_light::DungeonLight::decode(bytes).map(|_| ())
@@ -4165,7 +4203,7 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
     /// macOS (aarch64).
     const PINNED: (u32, &str) = (
         4,
-        "6ebc3f0af0c06c4a77a1a4101fa46b10b0a8d72ed09a574c8910affc5ac515bb",
+        "c316de16b6724d936d53667aaba039418de78f065261425deb744cb7c08adc78",
     );
 
     /// The whole default conversion of the test sets (`DERETH_TEST_DAT_DIR`'s AC1 files and

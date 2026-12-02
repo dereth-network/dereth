@@ -917,7 +917,7 @@ impl SceneDraw {
         for block in self.blocks.values_mut() {
             let origin = block.origin;
             for cell in &mut block.env_cells {
-                if cell.burned_count == Some(count) {
+                if cell.own_light || cell.burned_count == Some(count) {
                     continue;
                 }
                 burn_env_cell(cell, pools, origin);

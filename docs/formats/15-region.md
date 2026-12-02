@@ -203,7 +203,7 @@ region's own, and a new record takes the next one:
 | `0x13000001` | sky tints | 5.4 |
 | `0x13000002` | dungeon light | 5.5 |
 | `0x13000003` | surface detail | 5.6 |
-| `0x13000004` | room light | not yet written |
+| `0x13000004` | room light | 5.7 |
 | `0x13000005` | particle curves | [17, 3.4](17-scene-and-particles.md) |
 
 ### 5.4 A world's sky tints (`0x13000001`, this client's own)
@@ -299,6 +299,33 @@ Then each surface, 20 bytes, in ascending order of surface:
   surface: the surface takes its own picture, at its own tiling, in place of its class's.
 - A signed add lays the picture on before the light: the surface's color plus the picture's less
   a half, held between 0 and 1, then lit. A mid-gray picture leaves the surface as it is.
+
+### 5.7 A world's room light (`0x13000004`, this client's own)
+
+No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
+lights the rooms it names by it; every other room, and every room of a world without it, is lit as
+the game lights it. It gives a room the color of each of its vertices, baked from every light the
+room was made to be lit by, where the game burns in the nearest few lights about the player. All
+values are little-endian.
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | id | `0x13000004`. |
+| 4 | version | 1. |
+| 4 | rooms | The count of rooms that follow. |
+
+Then each room, in ascending order of cell:
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | cell | The room, a whole cell id. |
+| 4 | vertices | The count of its vertices the colors cover, the first of the room's own. |
+| 4 | packed | The length of the packed colors that follow; 0 for a room every vertex of which is black. |
+| packed | colors | Each vertex's red, green and blue byte, in the room's own vertex order, deflated. |
+
+- A room the record names takes each vertex's color as its static light, in place of the game's
+  burn; the ambient and the lights about it are added to it as the game adds them. A vertex past
+  the colors is black.
 
 ## 6. Ambient sound and scene tables
 

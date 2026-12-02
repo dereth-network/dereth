@@ -740,6 +740,9 @@ struct EnvCellDraw {
     degrade: Vec<DegradePlacement>,
     /// The parts of those statics one by one, and the other cells each is registered in.
     objects: Box<CellObjects>,
+    /// Whether a converted world's room light lit the meshes ([`ac2_content::room_light`]), so
+    /// the game's static-light burn leaves them be.
+    own_light: bool,
     /// The mesh's burned-static-lights marker: `None` until
     /// the static-light burn has written the static light into the
     /// meshes' vertex colours, then the static-light count it was burned at -- the cache key
@@ -3118,6 +3121,9 @@ pub(crate) struct BakeCache {
     /// surface it names is resolved with its own detail.
     pub(crate) surface_detail:
         Option<std::sync::Arc<dereth_assets::ac2_content::surface_detail::SurfaceDetail>>,
+    /// A converted world's rooms' own light, when its overlay carries it.
+    pub(crate) room_light:
+        Option<std::sync::Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
     /// How many surfaces were resolved to a provisional texture while their chain is built,
     /// ever. A bake compares it before and after to learn whether it is to be taken again once
     /// the chains are done.

@@ -1,7 +1,7 @@
 //! What the scene draws only for a world converted from Asheron's Call 2, so that its content looks
-//! as it was made to: its dungeons in their own light ([`lighting`]), its walls and floors under
-//! their own detail pictures ([`detail`]) and its sky in its own colors by the hour (read here,
-//! drawn by [`crate::sky`]).
+//! as it was made to: its dungeons in their own light ([`lighting`]), its rooms lit as their own
+//! lights bake them ([`room_light`]), its walls and floors under their own detail pictures
+//! ([`detail`]) and its sky in its own colors by the hour (read here, drawn by [`crate::sky`]).
 //!
 //! Each piece acts only where the world's own records ([`dereth_assets::ac2_content`]) name what it
 //! changes: a dungeon's cells, a surface, the sky. The game's own content never reaches it, and a
@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use dereth_assets::ac2_content::dungeon_light::{DungeonLight, DungeonLook};
+use dereth_assets::ac2_content::room_light::RoomLight;
 use dereth_assets::ac2_content::sky_tints::SkyTints;
 use dereth_assets::ac2_content::surface_detail::SurfaceDetail;
 use dereth_dat::RetailDatStore;
@@ -21,6 +22,8 @@ use dereth_primitives::DataId;
 pub(super) mod detail;
 #[path = "lighting.rs"]
 pub(super) mod lighting;
+#[path = "room_light.rs"]
+pub(super) mod room_light;
 
 /// A converted world's records, read once when its scene is made; every one `None` for a world
 /// without them.
@@ -32,13 +35,15 @@ pub(crate) struct Ac2Content {
     pub(crate) surface_detail: Option<Arc<SurfaceDetail>>,
     /// Its sky's colors by the hour.
     pub(crate) sky_tints: Option<SkyTints>,
+    /// Its rooms' own light, shared with the bake workers.
+    pub(crate) room_light: Option<Arc<RoomLight>>,
 }
 
 impl Ac2Content {
     /// The records the world `store` holds carries in its overlay. A record that does not read
     /// is left out, with a warning, and what it would change is drawn as the game draws it.
     pub(crate) fn load(store: &RetailDatStore) -> Self {
-        use dereth_assets::ac2_content::{DUNGEON_LIGHT, SKY_TINTS, SURFACE_DETAIL};
+        use dereth_assets::ac2_content::{DUNGEON_LIGHT, ROOM_LIGHT, SKY_TINTS, SURFACE_DETAIL};
         Self {
             dungeon_light: read(store, DUNGEON_LIGHT, "dungeon light", DungeonLight::decode),
             surface_detail: read(
@@ -49,6 +54,7 @@ impl Ac2Content {
             )
             .map(Arc::new),
             sky_tints: read(store, SKY_TINTS, "sky tints", SkyTints::decode),
+            room_light: read(store, ROOM_LIGHT, "room light", RoomLight::decode).map(Arc::new),
         }
     }
 

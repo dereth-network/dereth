@@ -246,6 +246,8 @@ pub struct Building {
     pub doorway: Option<(Vec3, Vec3)>,
     /// Its doorways out to the land (those AC2 leads outside, not into a cell left out).
     pub to_land: Vec<ToLand>,
+    /// The AC2 room each of [`Self::rooms`] was made of, a whole cell id, in their order.
+    pub ac2_rooms: Vec<u32>,
 }
 
 /// A doorway out to the land, landblock meters: its corners, the middle of its room's points, and
@@ -563,6 +565,8 @@ pub fn make(
                 floor: d.floor.into_iter().map(|t| t.map(in_block)).collect(),
             })
             .collect();
+        #[allow(clippy::cast_possible_truncation)] // LINT-OK: AC2 block indices, 0 to 254.
+        let block_id = ((shell.ac2.0 as u32) << 24) | ((shell.ac2.1 as u32) << 16);
         let mut b = Building {
             doorway,
             to_land,
@@ -570,6 +574,7 @@ pub fn make(
             block: shell.block,
             info,
             rooms: cells,
+            ac2_rooms: rooms.iter().map(|&low| block_id | u32::from(low)).collect(),
         };
         into_block_of_origin(&mut b);
         made.push(b);
@@ -1357,6 +1362,7 @@ mod tests {
             },
             rooms: Vec::new(),
             doorway: None,
+            ac2_rooms: Vec::new(),
             to_land: vec![ToLand {
                 corners: vec![
                     Vec3::new(47.0, 44.1, 29.0),
@@ -1438,6 +1444,7 @@ mod tests {
             rooms: vec![room],
             doorway: None,
             to_land: Vec::new(),
+            ac2_rooms: Vec::new(),
         };
         (b, dereth_assets::BspTree { nodes })
     }

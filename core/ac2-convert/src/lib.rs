@@ -20,5 +20,6 @@
 pub mod cell;
 pub mod light;
 pub mod records;
+pub mod room_light;
 pub mod source;
 pub mod surface;

@@ -590,6 +590,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-worlds-room-light-lights-its-own-rooms",
+        says: "A room a world's overlay names in its room light is lit by the colors the record \
+               gives its vertices, with the ambient and the lights about it added, in place of \
+               the game's burn of the nearest lights; a brighter record lights it brighter.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-room-light",
+        evidence: Evidence::Private("AC-EVID-AC2-ROOM-LIGHT"),
+        station: "dereth-client::gpu::rendering::converted_content::room_light::a_room_the_world_lights_takes_its_own_light_in_place_of_the_burn",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.lighting.interior-station-matches-the-retail-pair-region-by-region",
         says: "Standing at a fixed spot in a training academy room, the lit room the client draws \
                matches a retail screenshot from the same spot region by region: each lit surface's \

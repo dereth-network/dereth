@@ -508,6 +508,19 @@ pub static DIVERGENCES: &[Divergence] = &[
               Call 2, keep their steady look instead of flashing at every birth.",
     },
     Divergence {
+        id: "CD-ac2-room-light",
+        title: "A world can light its own rooms",
+        change: "A room a world's overlay names in its room light takes the color the record \
+                 gives each of its vertices, as Asheron's Call 2 baked every light its record \
+                 lists for them (each falling off over one plus ten times the square of the \
+                 distance over its reach, with no cut-off), in place of the burn of the nearest \
+                 static lights about the player; the ambient and the lights about it add to it as \
+                 before. Every other room, as every retail world's are, is burned as before. The \
+                 final client burned every room with its nearest lights alike.",
+        why: "Rooms made to be lit by every one of their lights, such as those built from \
+              Asheron's Call 2, keep their pools of light and their dark corners.",
+    },
+    Divergence {
         id: "CD-ac2-sky-tints",
         title: "A world can color its sky by the hour",
         change: "A world whose overlay carries sky tints gives each of its sky objects a color \

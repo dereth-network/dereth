@@ -354,6 +354,7 @@ impl SceneDraw {
         // drawn. The detail-texturing reset is reached for the
         // same reason.
         scene.land.bake.surface_detail = scene.ac2.surface_detail.clone();
+        scene.land.bake.room_light = scene.ac2.room_light.clone();
         scene.apply_detail_texturing(store, gpu);
         // The landscape light tick, run once before anything is meshed.
         scene.apply_lighting(&mut ws);

@@ -11,6 +11,7 @@
 
 mod dungeon_light;
 mod falloff;
+mod room_light;
 mod sky_tints;
 mod surface_detail;
 
@@ -94,6 +95,17 @@ pub(super) fn light_of(first: u32, last: u32) -> DungeonLight {
             fog: None,
         }],
     }
+}
+
+/// A room light's bytes naming `cells`, every vertex of each `color`.
+pub(super) fn room_light_of(cells: impl Iterator<Item = u32>, color: [u8; 3]) -> Vec<u8> {
+    let cells: Vec<_> = cells
+        .map(|cell| dereth_assets::ac2_content::room_light::RoomCell {
+            cell,
+            colors: vec![color; 4096],
+        })
+        .collect();
+    dereth_assets::ac2_content::room_light::RoomLight::encode(&cells)
 }
 
 /// A surface detail naming `surfaces`, each detailed by `texture` at tiling 10.
@@ -232,6 +244,10 @@ fn the_games_own_places_draw_as_they_always_have_whatever_a_converted_world_name
             (
                 dereth_assets::ac2_content::SURFACE_DETAIL,
                 detail_of(0x08FF_FF00..0x08FF_FF10, 0x0500_1786).encode(),
+            ),
+            (
+                dereth_assets::ac2_content::ROOM_LIGHT,
+                room_light_of(0x0123_0100..0x0123_0110, [200, 40, 40]),
             ),
         ],
     ));

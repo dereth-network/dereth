@@ -692,7 +692,7 @@ impl LandContext {
             } else {
                 None
             };
-            let meshes = match (
+            let mut meshes = match (
                 &room,
                 self.objects.as_mut(),
                 interiors.as_deref(),
@@ -944,6 +944,15 @@ impl LandContext {
                 }
             }
             all_statics.extend_from_slice(&statics);
+            // A converted world's room lit as its own lights bake it, in place of the burn.
+            let own_light = !from_look
+                && super::ac2_content::room_light::light_room(
+                    meshes.iter_mut().map(|m| &mut m.vertices),
+                    self.bake.room_light.as_deref(),
+                    d.id.0,
+                    &d.structure.vertex_array.vertices,
+                    &d.cell.frame,
+                );
             out.push(EnvCellDraw {
                 id: d.id,
                 frame: d.cell.frame,
@@ -957,6 +966,7 @@ impl LandContext {
                     parts: cell_parts,
                     ..CellObjects::default()
                 }),
+                own_light,
                 burned_count: None,
                 #[cfg(feature = "remaster")]
                 remaster: super::remaster_bridge::RoomRecord::new(&d.cell, cell_placed),

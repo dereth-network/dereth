@@ -116,6 +116,7 @@ fn check(surface: DataId, untextured: bool) {
         statics_blended: vec![],
         degrade: vec![],
         objects: Box::default(),
+        own_light: false,
         burned_count: None,
         #[cfg(feature = "remaster")]
         remaster: Default::default(),

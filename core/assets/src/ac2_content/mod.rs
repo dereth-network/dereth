@@ -17,6 +17,7 @@ use dereth_primitives::DataId;
 
 pub mod dungeon_light;
 pub mod particle_curves;
+pub mod room_light;
 pub mod sky_tints;
 pub mod surface_detail;
 
@@ -26,7 +27,7 @@ pub const SKY_TINTS: DataId = DataId(0x1300_0001);
 pub const DUNGEON_LIGHT: DataId = DataId(0x1300_0002);
 /// Surfaces' own detail pictures ([`surface_detail`]).
 pub const SURFACE_DETAIL: DataId = DataId(0x1300_0003);
-/// Rooms' own lights, each with the vertices it lights.
+/// Rooms' own light, each vertex's color as the room's lights leave it ([`room_light`]).
 pub const ROOM_LIGHT: DataId = DataId(0x1300_0004);
 /// Particles' own size and opacity over their lives ([`particle_curves`]).
 pub const PARTICLE_CURVES: DataId = DataId(0x1300_0005);

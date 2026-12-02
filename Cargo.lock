@@ -1592,6 +1592,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-dat",
  "dereth-primitives",
+ "miniz_oxide 0.8.9",
  "thiserror 2.0.20",
  "toml",
 ]
