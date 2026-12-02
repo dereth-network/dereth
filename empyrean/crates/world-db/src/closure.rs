@@ -16,6 +16,12 @@
 //! | a placement's cell, a weenie's positions, a generator row's or an emote action's cell | the cell's landblock (`LLLLFFFF`), and for a room (`LLLL0100` and up) the room | cell |
 //! | an encounter | its landblock | cell |
 //!
+//! **A world served on a converted land** (source format 2) names no iterations: its land is the
+//! AC1 files it was built over with the land's overlay laid over them. Given the overlay
+//! ([`Dats::with_land`]: the folder `lyceum publish` serves, which holds the world's own records
+//! too), a layer that names none of its files' iterations is checked against those files with the
+//! overlay over them, each AC1 file of the given ones that the overlay was made over.
+//!
 //! Only the records the world names are looked up; what those records name in turn is not
 //! followed. A record a layer's files lack is one line, the first thing that names it and how
 //! many more do. A layer whose files are unknown (it names no iteration of a file, or no folder
@@ -398,6 +404,8 @@ fn index(i: usize) -> u32 {
 #[derive(Clone, Debug, Default)]
 pub struct Dats {
     files: BTreeMap<(String, u32), PathBuf>,
+    /// The overlay of the land a world of source format 2 is served on.
+    land: Option<PathBuf>,
 }
 
 /// A file's name from what its header says: the data set, and for the portal its subset.
@@ -475,6 +483,15 @@ impl Dats {
         self.files.is_empty()
     }
 
+    /// These files with the overlay in folder `dir` laid over those it was made over: the land a
+    /// world of source format 2 is served on, which stands for the files of every layer that names
+    /// none of its own.
+    #[must_use]
+    pub fn with_land(mut self, dir: &Path) -> Self {
+        self.land = Some(dir.to_path_buf());
+        self
+    }
+
     /// The files given, as one line: each name and its iterations.
     #[must_use]
     pub fn summary(&self) -> String {
@@ -486,7 +503,12 @@ impl Dats {
             .iter()
             .map(|(name, ns)| format!("{name} {}", ns.join(", ")))
             .collect();
-        format!("data files: {}", parts.join("; "))
+        let land = self
+            .land
+            .as_ref()
+            .map(|l| format!("; the land's overlay {}", l.display()))
+            .unwrap_or_default();
+        format!("data files: {}{land}", parts.join("; "))
     }
 
     fn has(&self, name: &str, iteration: u32) -> bool {
@@ -494,30 +516,47 @@ impl Dats {
     }
 }
 
-/// A data file opened: its name and iteration, its records, and (a cell file) whether it is whole.
+/// A data file opened: its name and iteration, its records, (a cell file) whether it is whole,
+/// and whether a land's overlay lies over it.
 #[derive(Debug)]
 struct Opened {
     name: String,
     iteration: u32,
     dat: DatFile,
     whole: bool,
+    land: bool,
 }
 
 impl Opened {
     fn open(name: &str, iteration: u32, path: &Path) -> R<Self> {
         let dat = DatFile::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self::of(name, iteration, dat, false))
+    }
+
+    fn of(name: &str, iteration: u32, dat: DatFile, land: bool) -> Self {
         let whole = name != File::Cell.name()
             || dat
                 .iter_ids()
                 .filter(|i| i.raw() & 0xFFFF == 0xFFFF)
                 .count()
                 >= LANDBLOCKS;
-        Ok(Self {
+        Self {
             name: name.to_owned(),
             iteration,
             dat,
             whole,
-        })
+            land,
+        }
+    }
+
+    /// What a record it lacks is in none of: `portal file of iteration 2074`, or `portal file of
+    /// the land`.
+    fn which(&self) -> String {
+        if self.land {
+            format!("{} file of the land", self.name)
+        } else {
+            format!("{} file of iteration {}", self.name, self.iteration)
+        }
     }
 
     fn holds(&self, id: u32) -> bool {
@@ -528,12 +567,14 @@ impl Opened {
         self.dat.read(DataId(id)).ok()
     }
 
-    /// `name iteration`, and `(partial)` for a partial cell file.
+    /// `name iteration`, `(partial)` for a partial cell file, and `with the land` under a land's
+    /// overlay.
     fn label(&self) -> String {
+        let land = if self.land { " with the land" } else { "" };
         if self.whole {
-            format!("{} {}", self.name, self.iteration)
+            format!("{} {}{land}", self.name, self.iteration)
         } else {
-            format!("{} {} (partial)", self.name, self.iteration)
+            format!("{} {} (partial){land}", self.name, self.iteration)
         }
     }
 }
@@ -1057,6 +1098,8 @@ pub struct Checker {
     rooms: Rooms,
     portal: Option<Arc<Opened>>,
     cell: Option<Arc<Opened>>,
+    /// The land's files by name, once opened ([`Self::land_files`]).
+    land: Option<BTreeMap<String, Arc<Opened>>>,
 }
 
 impl Checker {
@@ -1083,9 +1126,59 @@ impl Checker {
         Ok(Some(f))
     }
 
+    /// The land's files, by name: of each, the given file of the highest iteration the land's
+    /// overlay was made over, with the overlay over it; of one the overlay doesn't hold, the given
+    /// file of the highest iteration. `None` when no land is given.
+    ///
+    /// # Errors
+    /// An overlay folder or a data file that doesn't read.
+    fn land_files(&mut self) -> R<Option<BTreeMap<String, Arc<Opened>>>> {
+        let Some(dir) = self.dats.land.clone() else {
+            return Ok(None);
+        };
+        if let Some(files) = &self.land {
+            return Ok(Some(files.clone()));
+        }
+        let overlay = dereth_dat::overlay::OverlayDir::new(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut out = BTreeMap::new();
+        for (name, target) in [
+            (File::Portal.name(), dereth_dat::ModernDat::Portal),
+            (File::Cell.name(), dereth_dat::ModernDat::Cell),
+            (HIGHRES, dereth_dat::ModernDat::HighRes),
+        ] {
+            let mut given: Vec<(u32, PathBuf)> = self
+                .dats
+                .files
+                .iter()
+                .filter(|((n, _), _)| n == name)
+                .map(|((_, i), p)| (*i, p.clone()))
+                .collect();
+            given.sort_by_key(|g| std::cmp::Reverse(g.0));
+            for (iteration, path) in given {
+                let dat = DatFile::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let opened = if overlay.holds(target) {
+                    // An overlay made over another file is refused: that file isn't the land's.
+                    match overlay.layer_over(target, &dat, None) {
+                        Ok(Some(layer)) => {
+                            Opened::of(name, iteration, dat.layered(Arc::new(layer)), true)
+                        }
+                        Ok(None) | Err(_) => continue,
+                    }
+                } else {
+                    Opened::of(name, iteration, dat, false)
+                };
+                out.insert(name.to_owned(), Arc::new(opened));
+                break;
+            }
+        }
+        self.land = Some(out.clone());
+        Ok(Some(out))
+    }
+
     /// The layer whose world names `named` and whose files are `iterations` (`portal`, `highres`
-    /// and `cell`): closure, said as [`Said`] says, and its rooms held to the files below's. A
-    /// snapshot's problems are its own.
+    /// and `cell`), or the land's where it names none and a land is given: closure, said as
+    /// [`Said`] says, and its rooms held to the files below's. A snapshot's problems are its own.
     ///
     /// # Errors
     /// A data file that doesn't read.
@@ -1129,37 +1222,68 @@ impl Checker {
     fn closure(&mut self, named: &Named, iterations: &BTreeMap<String, u32>) -> R<Closure> {
         let mut out = Closure::default();
         let wanted = |file: File| named.records.keys().any(|(f, _)| *f == file);
+        // Each file checked, with the high-resolution portal beside the portal.
+        let mut files: Vec<(File, Arc<Opened>, Option<Arc<Opened>>)> = Vec::new();
         if iterations.is_empty() {
-            out.skipped.push(
-                "closure not checked: the layer names none of its data files' iterations".into(),
-            );
-            return Ok(out);
-        }
-        for file in [File::Portal, File::Cell] {
-            let Some(&n) = iterations.get(file.name()) else {
-                if wanted(file) {
+            let Some(land) = self.land_files()? else {
+                out.skipped.push(
+                    "closure not checked: the layer names none of its data files' iterations"
+                        .into(),
+                );
+                return Ok(out);
+            };
+            for file in [File::Portal, File::Cell] {
+                let Some(f) = land.get(file.name()) else {
+                    if wanted(file) {
+                        out.skipped.push(format!(
+                            "closure of {file} records not checked: no {file} file among the data files given lies under the land"
+                        ));
+                    }
+                    match file {
+                        File::Portal => self.portal = None,
+                        File::Cell => self.cell = None,
+                    }
+                    continue;
+                };
+                let extra = match file {
+                    File::Portal => land.get(HIGHRES).cloned(),
+                    File::Cell => None,
+                };
+                files.push((file, f.clone(), extra));
+            }
+        } else {
+            for file in [File::Portal, File::Cell] {
+                let Some(&n) = iterations.get(file.name()) else {
+                    if wanted(file) {
+                        out.skipped.push(format!(
+                            "closure of {file} records not checked: the layer names no {file} iteration"
+                        ));
+                    }
+                    continue;
+                };
+                let Some(f) = self.file(file.name(), n)? else {
                     out.skipped.push(format!(
-                        "closure of {file} records not checked: the layer names no {file} iteration"
+                        "closure of {file} records not checked: no {file} file of iteration {n} among the data files given"
                     ));
-                }
-                continue;
-            };
-            let Some(f) = self.file(file.name(), n)? else {
-                out.skipped.push(format!(
-                    "closure of {file} records not checked: no {file} file of iteration {n} among the data files given"
-                ));
-                // The layer's own files aren't known: nothing below stands for them.
-                match file {
-                    File::Portal => self.portal = None,
-                    File::Cell => self.cell = None,
-                }
-                continue;
-            };
-            // The high-resolution portal's records are the portal's too, where the layer names it.
-            let extra = match (file, iterations.get(HIGHRES)) {
-                (File::Portal, Some(&h)) if self.dats.has(HIGHRES, h) => self.file(HIGHRES, h)?,
-                _ => None,
-            };
+                    // The layer's own files aren't known: nothing below stands for them.
+                    match file {
+                        File::Portal => self.portal = None,
+                        File::Cell => self.cell = None,
+                    }
+                    continue;
+                };
+                // The high-resolution portal's records are the portal's too, where the layer
+                // names it.
+                let extra = match (file, iterations.get(HIGHRES)) {
+                    (File::Portal, Some(&h)) if self.dats.has(HIGHRES, h) => {
+                        self.file(HIGHRES, h)?
+                    }
+                    _ => None,
+                };
+                files.push((file, f, extra));
+            }
+        }
+        for (file, f, extra) in files {
             out.checked.insert(file);
             let mut claims = Claims::default();
             let mut unknown = 0u32;
@@ -1189,14 +1313,13 @@ impl Checker {
                     m => format!(" and {m} more"),
                 };
                 let lb = id >> 16;
+                let which = f.which();
                 let lacks = match why {
-                    Why::NotHeld => format!("in no {file} file of iteration {n}"),
+                    Why::NotHeld => format!("in no {which}"),
                     Why::Unclaimed(c) => format!(
-                        "not among the {c} rooms landblock {lb:04X}'s info claims in the cell file of iteration {n}"
+                        "not among the {c} rooms landblock {lb:04X}'s info claims in the {which}"
                     ),
-                    Why::NoInfo => format!(
-                        "landblock {lb:04X} has no rooms in the cell file of iteration {n}"
-                    ),
+                    Why::NoInfo => format!("landblock {lb:04X} has no rooms in the {which}"),
                 };
                 out.missing.insert(
                     (file, *id),
@@ -1205,7 +1328,8 @@ impl Checker {
             }
             if unknown > 0 {
                 out.skipped.push(format!(
-                    "{unknown} cell records the partial cell file of iteration {n} can't say of: what the files below said of them stands"
+                    "{unknown} cell records the partial {} can't say of: what the files below said of them stands",
+                    f.which()
                 ));
             }
             match file {

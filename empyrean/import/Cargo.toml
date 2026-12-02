@@ -34,9 +34,15 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2-zli
 sha2.workspace = true
 # `world`: a world of layers, folded from its rows.
 empyrean-world-db.workspace = true
+# `world check --land`: each place the world sends a player tried as the server puts a player
+# there, on the land it is served on.
+empyrean-world.workspace = true
+dereth-physics.workspace = true
 empyrean-store.workspace = true
 
 [dev-dependencies]
+# `world check --land`'s tests: the retail dats, with `real-content`.
+dereth-dat = { workspace = true, features = ["test-support"] }
 # The row schema's items, made as the shared pack format makes them.
 # A release's manifest read back as a host reads it.
 dereth-world-release.workspace = true

@@ -22,7 +22,16 @@
 //!
 //! `--land` names the land a world of source format 2 is served on (the converter's overlay
 //! folder, whose portal overlay says what land it is): the check fails unless it is a land of
-//! the format the world names, made from the world's recipe, whatever converter made it.
+//! the format the world names, made from the world's recipe, whatever converter made it. With
+//! `--dats` (the AC1 files the land lies over), it also checks the world on that land:
+//! - every layer that names no data files of its own is checked for closure against the AC1
+//!   files with the land's overlay over them. Give it the folder `lyceum publish` serves, which
+//!   holds the world's own records over the land (the dungeons it brings back, say);
+//! - every place the world at its newest layer sends a player (each portal's destination, each
+//!   emote's teleport) is tried as the server puts a player there ([`standing`]): one where a
+//!   person can't be placed, stands buried in a floor, is slid or lifted out of something, or is
+//!   in no room is an error (a warning when nothing places what sends a player there), said with
+//!   the nearest place found where a person stands; one left in the air is a warning.
 //!
 //! `check` folds every layer and lists, layer by layer, what the fold found (conflicts, stale
 //! removals, changes that change nothing, edits a later layer hides), the references to nothing
@@ -329,18 +338,36 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     }
     let mut f = empyrean_world_db::world::open(&world, dumps.as_deref())?;
     if !dats.is_empty() {
-        let d = Dats::scan(&dats)?;
+        let mut d = Dats::scan(&dats)?;
+        if let Some(dir) = &land {
+            d = d.with_land(dir);
+        }
         if !json {
             println!("{}", d.summary());
         }
         f = f.with_dats(d);
     }
+    // The places the world at its newest layer sends a player, each tried on the land (over the
+    // AC1 files it lies over, so only with them given).
+    let standing = match &land {
+        Some(dir) if !dats.is_empty() => {
+            let c = content(&world, None, dumps.as_deref(), &[])?;
+            let files = land_files(&dats, dir)?;
+            Some(standing::check(&c, &files, Some(dir))?)
+        }
+        _ => None,
+    };
+    let standing_errors = standing.as_ref().map_or(0, |s| s.errors.len());
     if json {
         // One line of JSON for each thing said, then one of the counts.
-        let (said, layers, quiet, errors) = check_said(f);
+        let (mut said, layers, quiet, errors) = check_said(f);
+        if let Some(s) = &standing {
+            said.extend(standing_said(s));
+        }
         for s in &said {
             println!("{}", s.json());
         }
+        let errors = errors + standing_errors;
         println!(
             "{}",
             serde_json::json!({ "layers": layers, "quiet": quiet, "errors": errors })
@@ -351,7 +378,77 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     for l in &lines {
         println!("{l}");
     }
-    Ok(errors == 0)
+    if let Some(s) = &standing {
+        println!(
+            "standing: {} places the world sends a player tried, {} where a person stands",
+            s.tried, s.stands
+        );
+        for e in &s.errors {
+            println!("  error: {e}");
+        }
+        for w in &s.warnings {
+            println!("  warning: {w}");
+        }
+    }
+    Ok(errors + standing_errors == 0)
+}
+
+/// The folder among `dats` (and the folders below them) whose AC1 files the land in `land` was
+/// made over.
+fn land_files(dats: &[PathBuf], land: &Path) -> Result<PathBuf, String> {
+    fn under(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let holds = |f: dereth_dat::ModernDat| dir.join(f.file_name()).is_file();
+        if holds(dereth_dat::ModernDat::Portal) && holds(dereth_dat::ModernDat::Cell) {
+            out.push(dir.to_path_buf());
+        }
+        if depth == 0 {
+            return;
+        }
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut dirs: Vec<PathBuf> = read
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            under(&d, depth - 1, out);
+        }
+    }
+    let mut found = Vec::new();
+    for d in dats {
+        under(d, 4, &mut found);
+    }
+    let overlay = dereth_dat::overlay::OverlayDir::new(land).map_err(|e| e.to_string())?;
+    for dir in found {
+        let Ok(store) = dereth_dat::RetailDatStore::open_dir(&dir) else {
+            continue;
+        };
+        if store.with_overlay(&overlay, None).is_ok() {
+            return Ok(dir);
+        }
+    }
+    Err(format!(
+        "{}: no AC1 files among --dats that the land lies over",
+        land.display()
+    ))
+}
+
+/// The standing check's lines, as the check's own are said.
+fn standing_said(s: &standing::Said) -> Vec<Said> {
+    let one = |severity: &'static str, text: &String| Said {
+        layer: "standing".into(),
+        severity,
+        item: None,
+        at: None,
+        text: text.clone(),
+    };
+    s.errors
+        .iter()
+        .map(|e| one("error", e))
+        .chain(s.warnings.iter().map(|w| one("warning", w)))
+        .collect()
 }
 
 fn run_build(args: &[String]) -> Result<bool, String> {
@@ -439,6 +536,7 @@ pub fn run(args: &[String]) -> ExitCode {
 pub mod cutover;
 pub mod digest;
 pub mod release;
+pub mod standing;
 
 #[cfg(test)]
 mod tests;

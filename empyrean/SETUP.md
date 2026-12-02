@@ -936,6 +936,16 @@ world's own records, even with patching off; one on another land is sent the lan
 `patching = true`, and is refused, told which side is behind, with it off
 ([docs/formats/52-converted-land.md](../docs/formats/52-converted-land.md)).
 
+A world's author checks it on its land with the folder `lyceum publish` writes:
+
+```text
+empyrean-import world check --world world.toml --dats <AC1 install> --land <published>/overlay
+```
+
+Besides the world's own checks, it finds each record the world names that the land lacks, and tries
+every portal's destination as the server puts a player there: one inside something, under the
+ground, in no room or in the air is said with the nearest place a person stands.
+
 ## A world's own rules
 
 A world built from a world repository (`empyrean-import world build`) may carry rules of its own

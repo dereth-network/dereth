@@ -1266,6 +1266,81 @@ fn a_layer_naming_a_record_its_data_files_lack_fails_and_a_layer_whose_files_are
     assert!(e.contains("2000-01-dark-thaw: portal 0x06000001"), "{e}");
 }
 
+/// A world served on a land names no iterations: given the land's overlay, every layer is checked
+/// against the AC1 files it was made over with the overlay over them, the land's own records held
+/// and a record in neither named as missing from the land; without it, closure isn't checked.
+#[test]
+fn a_world_on_a_land_is_checked_against_the_files_under_it_with_the_land_over_them() {
+    use dereth_dat::container::{CELL_DATFILE, PORTAL_DATFILE};
+    use dereth_dat::overlay::{OverlayDir, OverlayWriter};
+    use dereth_dat::{DatFile, ModernDat};
+    use dereth_primitives::DataId;
+    let dir = Scratch::new("closure-land");
+    let path = world(
+        &dir.0,
+        &drawn(),
+        &[(
+            "1999-12-sudden-season",
+            Some(
+                "[[weenie]]\nclass = 12\ndid = { Icon = 0x06000009 }\n\n\
+                 [[weenie]]\nclass = 11\ndid = { Icon = 0x06000007 }\n",
+            ),
+        )],
+    );
+    append(
+        &dir.0.join("patches/1999-12-sudden-season/patch.toml"),
+        "status = \"written\"\n",
+    );
+    let dats = dir.0.join("dats");
+    dat(
+        &dats,
+        "client_portal.dat",
+        PORTAL_DATFILE,
+        1,
+        &[0x0200_0001, 0x0600_0001],
+    );
+    dat(&dats, "client_cell_1.dat", CELL_DATFILE, 1, &[0xA9B4_FFFF]);
+    // The land: an overlay over that portal holding the icon the patch names.
+    let land = dir.0.join("land");
+    std::fs::create_dir_all(&land).expect("a folder");
+    let base = DatFile::open(&dats.join(ModernDat::Portal.file_name())).expect("the portal");
+    let folder = OverlayDir::new(&land).expect("an overlay folder");
+    let mut w = OverlayWriter::open_or_create(
+        &folder.container(ModernDat::Portal),
+        &base,
+        "client_portal.dat",
+        "a land",
+        1,
+    )
+    .expect("the overlay");
+    w.save(&base, DataId(0x0600_0009), b"a record", 1, 2, 1)
+        .expect("the icon");
+    w.flush(1).expect("flushed");
+    drop(w);
+    let given = [dats.clone()];
+    let checks = empyrean_world_db::world::open(&path, None)
+        .expect("opened")
+        .with_dats(
+            empyrean_world_db::closure::Dats::scan(&given)
+                .expect("scanned")
+                .with_land(&land),
+        )
+        .check();
+    assert!(checks[0].errors().is_empty(), "{checks:?}");
+    assert!(checks[0].reports.is_empty(), "{:?}", checks[0].reports);
+    assert_eq!(
+        checks[1].errors(),
+        ["portal 0x06000007: in no portal file of the land (named by weenie 11 did.Icon)"]
+    );
+    // The same world without its land names files it can't check.
+    let checks = super::open(&path, None, &given).expect("opened").check();
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    assert_eq!(
+        checks[1].reports,
+        ["closure not checked: the layer names none of its data files' iterations"]
+    );
+}
+
 #[test]
 fn a_record_the_world_below_named_where_no_files_were_checked_is_a_warning_not_the_layers_error() {
     use dereth_dat::container::PORTAL_DATFILE;

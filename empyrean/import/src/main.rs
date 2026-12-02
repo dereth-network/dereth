@@ -7,9 +7,9 @@
 //! `spawns` on the entity enums (`empyrean-entity`), for `schema` on the treasure enums a
 //! world's own loot pools name (`empyrean-tables`), for `world` on a world's rows
 //! (`empyrean-world-db`), the fold's findings it reports (`dereth-pack`) and, for `world cutover`,
-//! a shard database's (`empyrean-store`), and for
-//! `fetch` on an HTTP client (`ureq`, over rustls), `zip` and `sha2`. **Used by** nothing: it is
-//! the `empyrean-import` binary.
+//! a shard database's (`empyrean-store`), for `world check --land` on the server's own placement
+//! of a body (`empyrean-world`, `dereth-physics`), and for `fetch` on an HTTP client (`ureq`,
+//! over rustls), `zip` and `sha2`. **Used by** nothing: it is the `empyrean-import` binary.
 //!
 //! **Must never** read the wall clock or overwrite the pack an overlay sits on: `--now` (default
 //! 2000-01-01 00:00:00) stands in for every timestamp MySQL or ACE would stamp, and is the only way
