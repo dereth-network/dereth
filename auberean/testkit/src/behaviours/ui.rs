@@ -1515,6 +1515,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "ui.names.a-selection-no-frame-has-drawn-has-only-the-arrow-at-the-foot",
+        says: "A selection no frame has drawn yet (behind the walls of another room since it came) \
+               has only the arrow, at the screen's foot pointing down, wherever it lies: no corner \
+               marks and no name; once a frame draws it, it is marked.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-UI-NAMES-UNDRAWN-ARROW"),
+        station: "auberean-ui-game::dat::play::names::a_selection_no_frame_has_drawn_has_only_the_arrow_at_the_foot",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "ui.names.an-arrow-points-to-a-selection-off-the-screen",
         says: "When no corner of the selection's box is on the screen, the corner marks hide and an arrow on the screen's edge points the way to it (behind the camera: at the foot, pointing down); a selection beyond the greatest selection distance (400 meters) is no longer selected.",
         since: RETAIL,

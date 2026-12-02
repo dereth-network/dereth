@@ -4,12 +4,14 @@
 //! gives (white without one), with the selection's health and vigor meters under the name once
 //! the player's scripts send them. Four marks point out from the corners of the box the object
 //! fills on the screen; the name and the meters stand centered over the box. The box is the one
-//! the object's drawn shape fills where a frame last drew it (where it stands, while none has),
-//! averaged over the last few frames so it does not shake as the object moves. Nothing is placed
-//! above the screen's top band or below its foot (what the toolbar covers), nor off its sides.
-//! When no corner of the box is on the screen an arrow on the screen's edge points the way to it
-//! (on a corner, between the two ways). An object farther than the greatest selection distance
-//! (400 meters) is no longer selected.
+//! the object's drawn shape fills where a frame last drew it, averaged over the last few frames so
+//! it does not shake as the object moves. Nothing is placed above the screen's top band or below
+//! its foot (what the toolbar covers), nor off its sides. When no corner of the box is on the
+//! screen an arrow on the screen's edge points the way to it (on a corner, between the two ways;
+//! at the foot pointing down when the box's middle is on the screen, as for one behind the
+//! camera). A selection no frame has drawn yet has that arrow at the foot alone, with no marks
+//! and no name, wherever it lies. An object farther than the greatest selection distance (400
+//! meters) is no longer selected.
 //!
 //! **Names over heads** (their key shows and hides them, kept in the player's options): every
 //! object the scripts put on the radar, within the radar's range on the ground, has its name over
@@ -821,8 +823,8 @@ impl Names {
     }
 
     /// The box an object fills on the screen (clip square: x and y from -1 to 1) where a frame
-    /// last drew it (where it stands, when none has), its recent boxes averaged; and whether any
-    /// corner of it is on the screen. `None` when it is not drawn or the world has no camera yet.
+    /// last drew it, its recent boxes averaged; and whether any corner of it is on the screen.
+    /// `None` when no frame has drawn it, nothing of it is drawn, or the world has no camera yet.
     // D2-02108, D2-13233, D2-06337, D2-13225, D2-08173, D2-08174, D2-08175, D2-06335
     fn object_to_window(
         world: &World,
@@ -833,10 +835,7 @@ impl Names {
     ) -> Option<([f32; 4], bool)> {
         let camera = world.camera?;
         let mut body = t.body?;
-        if let Some((origin, heading)) = body.drawn_at {
-            body.origin = origin;
-            body.heading = heading;
-        }
+        (body.origin, body.heading) = body.drawn_at?;
         let b = average_bounding_box(body.bounds?, history, keep);
         let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         let mut any = false;
@@ -978,9 +977,18 @@ impl Names {
         let (w, h) = ui.display();
         #[allow(clippy::cast_precision_loss)]
         let aspect = w as f32 / h.max(1) as f32;
-        let mut history = std::mem::take(&mut self.history);
-        let seen = Self::object_to_window(world, t, &mut history, self.average_frames, aspect);
-        self.history = history;
+        // A selection no frame has drawn yet has no box on the screen: the arrow alone stands for
+        // it, placed as for a box whose middle is on the screen though none of its corners is (at
+        // the foot, pointing down), whichever way the object lies.
+        // D2-02108, D2-06335
+        let seen = if t.body.is_some_and(|b| b.drawn_at.is_none()) {
+            Some(([0.0; 4], false))
+        } else {
+            let mut history = std::mem::take(&mut self.history);
+            let seen = Self::object_to_window(world, t, &mut history, self.average_frames, aspect);
+            self.history = history;
+            seen
+        };
         let Some((b, any)) = seen else { return };
         let name_h = if self.has_name {
             Self::size_of(ui, self.selection_name).1

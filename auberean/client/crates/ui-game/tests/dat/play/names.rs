@@ -300,6 +300,53 @@ fn an_arrow_points_to_a_selection_off_the_screen() {
     assert!(out.contains(&Request::SetSelection(0)), "{out:?}");
 }
 
+/// A selection no frame has drawn yet (out of view behind the walls of another room since it
+/// came) has only the arrow, at the screen's foot pointing down, wherever it lies, even before the
+/// camera and on the screen: no corner marks and no name. Once a frame draws it, it is marked.
+///
+/// Behaviour: ui.names.a-selection-no-frame-has-drawn-has-only-the-arrow-at-the-foot
+#[test]
+fn a_selection_no_frame_has_drawn_has_only_the_arrow_at_the_foot() {
+    let mut ui = Ui::new(records(), 1024, 768);
+    let mut p = play(&mut ui);
+    let mut t = 0.0;
+    // Ahead and to the left, well on the screen were it drawn.
+    let mut hidden = body_at(7, -4.0, 10.0, [1.0; 4]);
+    if let Some(b) = &mut hidden.body {
+        b.drawn_at = None;
+    }
+    let mut w = world(vec![hidden]);
+    w.selection = 7;
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    let n = names_of(&p);
+    let arrow = n.off_screen.expect("the arrow");
+    assert!(ui.shown(arrow), "the arrow");
+    assert!(!ui.shown(n.reticle[0].expect("a mark")), "no marks");
+    assert!(!ui.shown(n.selection_name.expect("the name")), "no name");
+    let turn = ui.node(arrow).map(|n| n.rotation);
+    let r = rect(&ui, Some(arrow));
+    assert_eq!(
+        (turn, r.y1 + 1),
+        (Some(270), 768 - 38),
+        "at the foot, pointing down"
+    );
+    assert!(
+        ((r.x0 + r.x1) / 2 - 512).abs() <= r.width(),
+        "in the middle across: {r:?}"
+    );
+
+    // A frame draws it where it stands: it is marked and named, the arrow gone.
+    if let Some(b) = &mut w.things[1].body {
+        b.drawn_at = Some(([-4.0, 10.0, 0.0], 0.0));
+    }
+    tick(&mut ui, &mut p, &mut t, &w, &[]);
+    let n = names_of(&p);
+    assert!(!ui.shown(arrow), "no arrow once drawn");
+    assert!(ui.shown(n.reticle[0].expect("a mark")), "marked");
+    assert!(ui.shown(n.selection_name.expect("the name")), "named");
+}
+
 /// Placed after the world moves on, the clock only asks for the marks to be placed: they stay
 /// where the last camera put them until the placing is made with the world whose camera this
 /// frame's is, and then stand where that camera sees the selection.
