@@ -976,6 +976,26 @@ impl Folding {
         content
     }
 
+    /// The world at layer `n` as folded, each field with the layer and the row that set it
+    /// (its place in [`Folding::ids`], and its pack and where it is written); the layers are
+    /// folded up to it, and spent. Nothing is checked.
+    ///
+    /// # Errors
+    /// A layer there isn't, and a checkpoint that can't be read.
+    pub fn resolved_at(mut self, n: usize) -> R<Resolved<Value>> {
+        if n >= self.len() {
+            return Err(format!("there is no layer {n}"));
+        }
+        let mut inputs = std::mem::take(&mut self.inputs);
+        inputs.truncate(n + 1);
+        let read = self.read();
+        let folded = resolve(read.layers(last_checkpoint(inputs)), n);
+        if let Some((_, why)) = read.failed.take() {
+            return Err(why);
+        }
+        Ok(folded.world)
+    }
+
     /// Every layer checked, in one fold that spends the layers: what folding found in it, what
     /// the world at it names but doesn't have that the world below it had, its loot, and (given
     /// data files, [`Folding::with_dats`]) the records it names that its files lack and the rooms

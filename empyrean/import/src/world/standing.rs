@@ -26,6 +26,10 @@
 //! stands, where one is found ([`suggest`]): straight over the spot, up to [`HIGHEST`] higher, else
 //! where the game slides the body. A destination only a portal nothing places leads to is a
 //! warning; the rest are errors.
+//!
+//! The report ([`report`]) lists every destination tried, those where a person stands too: each
+//! with every row that sends a player there, its verdict, and for one that isn't a place to stand,
+//! what the check says of it and the nearest place a person stands.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -68,17 +72,72 @@ const LIFTS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75];
 /// rests on still be over the destination, in meters.
 const OVERHEAD: f32 = 0.3;
 
+/// How a row sends a player to a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// A portal's destination.
+    Portal,
+    /// An emote's teleport.
+    Teleport,
+}
+
+impl Kind {
+    /// The report's word for it.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Portal => "portal",
+            Self::Teleport => "teleport",
+        }
+    }
+}
+
+/// A row that sends a player to a place: how, and the weenie whose row it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub kind: Kind,
+    pub class: u32,
+    pub name: String,
+    /// Whether anything places it: a portal a placement, a generator or an emote makes; an emote's
+    /// teleport always is.
+    pub placed: bool,
+}
+
+impl Sender {
+    /// As the check says it: `portal 2700000 "Portal to Arwic Vault"`, or
+    /// `weenie 4 "Guide"'s teleport`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self.kind {
+            Kind::Portal => format!("portal {} {:?}", self.class, self.name),
+            Kind::Teleport => format!("weenie {} {:?}'s teleport", self.class, self.name),
+        }
+    }
+}
+
 /// A place the world sends a player.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Destination {
     pub position: Position,
-    /// What sends a player there: `portal 2700000 "Portal to Arwic Vault"`, say.
-    pub by: String,
-    /// How many more send a player to the same place.
-    pub more: u32,
-    /// Whether anything places what sends a player there (a portal a placement, a generator or an
-    /// emote makes, or an emote's teleport).
-    pub placed: bool,
+    /// Every row that sends a player there, the first found first, once for each time it does.
+    pub senders: Vec<Sender>,
+}
+
+impl Destination {
+    /// Whether anything places what sends a player there.
+    #[must_use]
+    pub fn placed(&self) -> bool {
+        self.senders.iter().any(|s| s.placed)
+    }
+
+    /// What the check says sends a player there: the first, and how many more.
+    fn sent(&self) -> String {
+        let first = self.senders.first().map(Sender::text).unwrap_or_default();
+        match self.senders.len().saturating_sub(1) {
+            0 => format!("sent by {first}"),
+            m => format!("sent by {first} and {m} more"),
+        }
+    }
 }
 
 /// What became of a body put down at a destination.
@@ -106,20 +165,47 @@ impl Verdict {
     pub fn is_fault(self) -> bool {
         !matches!(self, Self::Stands | Self::Floats { .. })
     }
+
+    /// The report's word for it.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Stands => "stood",
+            Self::Floats { .. } => "in the air",
+            Self::Refused => "refused",
+            Self::Buried { .. } => "buried",
+            Self::Slid { .. } => "slid",
+            Self::Lifted { .. } => "lifted",
+            Self::Lost => "no room",
+        }
+    }
+}
+
+/// A destination tried: what became of a body put there, and for one that isn't a place to stand,
+/// what the check says of it and the places found to stand instead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tried {
+    pub destination: Destination,
+    pub verdict: Verdict,
+    /// How bad (`error` or `warning`) and the line the check says; none where a person stands.
+    pub said: Option<(&'static str, String)>,
+    /// The nearest place a person stands ([`suggest`]).
+    pub instead: Option<Position>,
+    /// For one the game slides the body out of, the place a person stands straight over it
+    /// ([`over`]).
+    pub over: Option<Position>,
 }
 
 /// What the check said: each destination that isn't a place to stand, said as an error or a
-/// warning; how many were tried and at how many a person stands; and each fault with the place
-/// found to stand instead.
+/// warning; how many were tried and at how many a person stands; and every destination tried.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Said {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub tried: usize,
     pub stands: usize,
-    /// Each fault: the destination, its verdict, the place found to stand instead ([`suggest`]),
-    /// and for one the game slides the body out of, the place found straight over it ([`over`]).
-    pub faults: Vec<(Destination, Verdict, Option<Position>, Option<Position>)>,
+    /// Every destination tried, in the order tried.
+    pub each: Vec<Tried>,
 }
 
 /// The name a weenie gives itself.
@@ -159,20 +245,16 @@ pub fn destinations(c: &WorldContent) -> Vec<Destination> {
         .collect();
     // Keyed by the place, to the bit: the same place said once.
     let mut by: BTreeMap<(u32, [u32; 3]), Destination> = BTreeMap::new();
-    let mut add = |pos: Position, what: String, placed: bool| {
+    let mut add = |pos: Position, sender: Sender| {
         let o = pos.frame.origin;
         let key = (pos.cell.0, [o.x.to_bits(), o.y.to_bits(), o.z.to_bits()]);
         by.entry(key)
-            .and_modify(|d| {
-                d.more += 1;
-                d.placed |= placed;
-            })
             .or_insert(Destination {
                 position: pos,
-                by: what,
-                more: 0,
-                placed,
-            });
+                senders: Vec::new(),
+            })
+            .senders
+            .push(sender);
     };
     let teleports = [EmoteType::TeleportTarget.0, EmoteType::TeleportSelf.0];
     for w in &c.weenies {
@@ -188,8 +270,12 @@ pub fn destinations(c: &WorldContent) -> Vec<Destination> {
                         Vec3::new(p.origin_x, p.origin_y, p.origin_z),
                         Quat::new(p.angles_w, p.angles_x, p.angles_y, p.angles_z),
                     ),
-                    format!("portal {} {:?}", w.class_id, name_of(w)),
-                    placed.contains(&w.class_id),
+                    Sender {
+                        kind: Kind::Portal,
+                        class: w.class_id,
+                        name: name_of(w),
+                        placed: placed.contains(&w.class_id),
+                    },
                 );
             }
         }
@@ -212,8 +298,12 @@ pub fn destinations(c: &WorldContent) -> Vec<Destination> {
                 );
                 add(
                     position(cell, Vec3::new(x, y, z), q),
-                    format!("weenie {} {:?}'s teleport", w.class_id, name_of(w)),
-                    true,
+                    Sender {
+                        kind: Kind::Teleport,
+                        class: w.class_id,
+                        name: name_of(w),
+                        placed: true,
+                    },
                 );
             }
         }
@@ -234,15 +324,21 @@ pub fn world_on(dats: &Path, land: Option<&Path>) -> Result<World, String> {
     }
     let manager = empyrean_dat::DatManager::initialize(Arc::new(real))
         .map_err(|e| format!("{}: {e:?}", dats.display()))?;
-    Ok(World::new(
+    Ok(world_of(manager))
+}
+
+/// The server's world over `dats`, at the start of its calendar.
+#[must_use]
+pub fn world_of(dats: Arc<empyrean_dat::DatManager>) -> World {
+    World::new(
         ClockSnapshot {
             portal_year_ticks: 0.0,
             unix_time: 0.0,
             utc: DotNetDateTime::new(2026, 1, 1),
             monotonic: Duration::ZERO,
         },
-        manager,
-    ))
+        dats,
+    )
 }
 
 /// The landblocks a body at `cell` may meet: its own, and for one on the land the eight round it.
@@ -492,33 +588,42 @@ pub fn place_text(pos: &Position) -> String {
 /// Files that don't open, or an overlay that isn't over them.
 pub fn check(c: &WorldContent, dats: &Path, land: Option<&Path>) -> Result<Said, String> {
     let mut w = world_on(dats, land)?;
+    Ok(check_in(&mut w, c))
+}
+
+/// Every destination of `c` tried in `w`, a landblock's at a time: the landblocks a body there may
+/// meet are loaded, and those no longer needed let go.
+pub fn check_in(w: &mut World, c: &WorldContent) -> Said {
     let mut all = destinations(c);
     all.sort_by_key(|d| (d.position.cell.0 >> 16, d.position.cell.0));
     let mut out = Said::default();
     let mut loaded: BTreeSet<u16> = BTreeSet::new();
     let mut guid = 0x7F00_0000u32;
-    for d in &all {
+    for d in all {
         let want: BTreeSet<u16> = blocks_round(d.position.cell.0).into_iter().collect();
         for lb in loaded.difference(&want).copied().collect::<Vec<_>>() {
-            phys_ext::unload_landblock(&mut w, lb);
+            phys_ext::unload_landblock(w, lb);
             loaded.remove(&lb);
         }
         for &lb in &want {
             if loaded.insert(lb) {
-                phys_ext::load_landblock(&mut w, lb);
+                phys_ext::load_landblock(w, lb);
             }
         }
         guid = guid.wrapping_add(2);
-        let v = verdict(&mut w, &d.position, guid);
+        let v = verdict(w, &d.position, guid);
         out.tried += 1;
         let place = place_text(&d.position);
-        let more = match d.more {
-            0 => String::new(),
-            m => format!(" and {m} more"),
-        };
-        let sent = format!("sent by {}{more}", d.by);
+        let sent = d.sent();
         if v == Verdict::Stands {
             out.stands += 1;
+            out.each.push(Tried {
+                destination: d,
+                verdict: v,
+                said: None,
+                instead: None,
+                over: None,
+            });
             continue;
         }
         if !v.is_fault() {
@@ -527,19 +632,26 @@ pub fn check(c: &WorldContent, dats: &Path, land: Option<&Path>) -> Result<Said,
                     || format!("no floor within {DEEPEST:.0} m"),
                     |b| format!("its floor {b:.2} m below"),
                 );
-                let instead = suggest(&mut w, &d.position, v, guid);
+                let instead = suggest(w, &d.position, v, guid);
                 let fix = instead
                     .as_ref()
                     .map(|s| format!("; a person stands at {}", place_text(s)))
                     .unwrap_or_default();
-                out.warnings.push(format!(
+                let line = format!(
                     "{place}: a person put there is in the air, {how}, and falls ({sent}){fix}"
-                ));
-                out.faults.push((d.clone(), v, instead, None));
+                );
+                out.warnings.push(line.clone());
+                out.each.push(Tried {
+                    destination: d,
+                    verdict: v,
+                    said: Some(("warning", line)),
+                    instead,
+                    over: None,
+                });
             }
             continue;
         }
-        let instead = suggest(&mut w, &d.position, v, guid);
+        let instead = suggest(w, &d.position, v, guid);
         // Refused by a hair: the spot is on its floor, the body's lowest sphere just into it.
         let hair = instead.as_ref().is_some_and(|s| {
             s.cell == d.position.cell && (s.frame.origin.z - d.position.frame.origin.z).abs() < 0.05
@@ -576,7 +688,7 @@ pub fn check(c: &WorldContent, dats: &Path, land: Option<&Path>) -> Result<Said,
         );
         // One the game slides out of something may have a top to stand on, straight over it.
         let above = match v {
-            Verdict::Slid { .. } => over(&mut w, &d.position, guid),
+            Verdict::Slid { .. } => over(w, &d.position, guid),
             _ => None,
         };
         let fix = match &above {
@@ -584,15 +696,134 @@ pub fn check(c: &WorldContent, dats: &Path, land: Option<&Path>) -> Result<Said,
             None => fix,
         };
         let line = format!("{place}: {what} ({sent}){fix}");
-        if d.placed {
-            out.errors.push(line);
+        let said = if d.placed() {
+            out.errors.push(line.clone());
+            ("error", line)
         } else {
-            out.warnings
-                .push(format!("{line}; nothing places what sends a player there"));
-        }
-        out.faults.push((d.clone(), v, instead, above));
+            let line = format!("{line}; nothing places what sends a player there");
+            out.warnings.push(line.clone());
+            ("warning", line)
+        };
+        out.each.push(Tried {
+            destination: d,
+            verdict: v,
+            said: Some(said),
+            instead,
+            over: above,
+        });
     }
-    Ok(out)
+    out
+}
+
+/// Where a row is written: the layer whose row set it (`base`, or a patch's id), and the pack and
+/// the place in its files; a row a snapshot brings (the base's own, a checkpoint's) has no pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub layer: String,
+    pub pack: Option<String>,
+    pub at: Option<dereth_pack::Loc>,
+}
+
+/// An `f32` as a number of JSON, written as its shortest decimal: a point reads as its row writes
+/// it.
+fn num(x: f32) -> serde_json::Value {
+    x.to_string()
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map_or(serde_json::Value::Null, serde_json::Value::Number)
+}
+
+fn point(p: Vec3) -> serde_json::Value {
+    serde_json::json!([num(p.x), num(p.y), num(p.z)])
+}
+
+/// A place as the report writes it: its cell, as the check says it, and its point.
+fn place_json(pos: &Position) -> serde_json::Value {
+    serde_json::json!({
+        "cell": format!("{:#010X}", pos.cell.0),
+        "at": point(pos.frame.origin),
+    })
+}
+
+/// Every destination tried, as `world check --report` writes it: `tried`, `stands`, `errors` and
+/// `warnings` (as the check counts them), and `destinations`, in the order tried, each with:
+/// - `cell` and `at`: the place;
+/// - `verdict`: `stood`, `in the air`, `refused`, `buried`, `slid`, `lifted` or `no room`, and `by`
+///   how far, in meters: slid out of something, lifted, the floor over a buried body's feet, or the
+///   floor under one in the air (`null`: none within [`DEEPEST`]); `to`, where one slid stands;
+/// - `rows`: every row that sends a player there, each its `kind` (`portal` or `teleport`), the
+///   weenie's `class` and `name`, whether anything places it (`placed`), and where it is written
+///   (`layer`, `pack`, `file` and `line`; a snapshot's row, its `layer` alone) when `written`
+///   knows;
+/// - for one that isn't a place to stand: `severity` (`error` or `warning`), `text` as the check
+///   says it, `stands_at`, the nearest place a person stands (`null`: none found), and for one
+///   slid, `over`, the place straight over it where a person stands, when found.
+#[must_use]
+pub fn report(s: &Said, written: &dyn Fn(&Sender) -> Option<Written>) -> serde_json::Value {
+    let destinations: Vec<serde_json::Value> = s
+        .each
+        .iter()
+        .map(|t| {
+            let pos = &t.destination.position;
+            let rows: Vec<serde_json::Value> = t
+                .destination
+                .senders
+                .iter()
+                .map(|r| {
+                    let mut o = serde_json::json!({
+                        "kind": r.kind.word(),
+                        "class": r.class,
+                        "name": r.name,
+                        "placed": r.placed,
+                    });
+                    if let Some(w) = written(r) {
+                        o["layer"] = w.layer.into();
+                        if let Some(pack) = w.pack {
+                            o["pack"] = pack.into();
+                        }
+                        if let Some(at) = w.at {
+                            o["file"] = at.file.display().to_string().into();
+                            o["line"] = at.line.into();
+                        }
+                    }
+                    o
+                })
+                .collect();
+            let mut d = place_json(pos);
+            d["verdict"] = t.verdict.word().into();
+            match t.verdict {
+                Verdict::Floats { by } => d["by"] = by.map_or(serde_json::Value::Null, num),
+                Verdict::Buried { floor } => d["by"] = num(floor - pos.frame.origin.z),
+                Verdict::Lifted { by } => d["by"] = num(by),
+                Verdict::Slid { by, to } => {
+                    d["by"] = num(by);
+                    d["to"] = point(to);
+                }
+                Verdict::Stands | Verdict::Refused | Verdict::Lost => {}
+            }
+            d["rows"] = rows.into();
+            if let Some((severity, text)) = &t.said {
+                d["severity"] = (*severity).into();
+                d["text"] = text.clone().into();
+                d["stands_at"] = t
+                    .instead
+                    .as_ref()
+                    .map_or(serde_json::Value::Null, place_json);
+            }
+            if let Some(o) = &t.over {
+                d["over"] = place_json(o);
+            }
+            d
+        })
+        .collect();
+    serde_json::json!({
+        "tried": s.tried,
+        "stands": s.stands,
+        "errors": s.errors.len(),
+        "warnings": s.warnings.len(),
+        "destinations": destinations,
+    })
 }
 
 #[cfg(test)]
@@ -659,11 +890,18 @@ mod tests {
                 .expect("listed")
         };
         let shared = at(0xA9B4_0001);
-        assert_eq!((shared.by.as_str(), shared.more), ("portal 1 \"\"", 1));
-        assert!(shared.placed, "portal 2 is placed, and leads there too");
-        assert!(!at(0x0007_0100).placed, "nothing places portal 3");
+        assert_eq!(shared.sent(), "sent by portal 1 \"\" and 1 more");
+        let classes: Vec<(Kind, u32, bool)> = shared
+            .senders
+            .iter()
+            .map(|s| (s.kind, s.class, s.placed))
+            .collect();
+        assert_eq!(classes, [(Kind::Portal, 1, false), (Kind::Portal, 2, true)]);
+        assert!(shared.placed(), "portal 2 is placed, and leads there too");
+        assert!(!at(0x0007_0100).placed(), "nothing places portal 3");
         let t = at(0x0007_0101);
-        assert!(t.placed && t.by.contains("teleport"), "{t:?}");
+        assert!(t.placed() && t.sent().contains("teleport"), "{t:?}");
+        assert_eq!((t.senders[0].kind, t.senders[0].class), (Kind::Teleport, 4));
         assert_eq!(t.position.frame.origin, Vec3::new(4.0, 5.0, 6.0));
     }
 
@@ -724,6 +962,58 @@ mod tests {
             let lift = s.frame.origin.z + 12.0;
             assert!(lift > 0.0 && lift < 0.05, "{s:?}");
             assert_eq!(verdict(&mut w, &s, 0x7F00_0010), Verdict::Stands);
+        }
+
+        /// A small world whose portals lead to those places, checked on the retail files: its
+        /// report lists every one, the one where a person stands too, each with its verdict.
+        #[test]
+        fn a_small_worlds_report_on_the_retail_files_lists_each_place_with_its_verdict() {
+            let ground = world_with(0xA8B4)
+                .physics
+                .terrain_height_at(&at(0xA8B4_0025, 100.0, 100.0, 0.0))
+                .expect("land");
+            let mut c = WorldContent::default();
+            for (class, z) in [(1, ground), (2, ground - 1.0), (3, ground + 6.0)] {
+                c.weenies
+                    .push(super::portal(class, 0xA8B4_0025, [100.0, 100.0, z]));
+            }
+            c.weenies
+                .push(super::portal(4, 0x8602_010E, [178.25, -246.75, -12.0]));
+            let s = check(&c, &dereth_dat::testing::dat_dir(), None).expect("checked");
+            let text = report(&s, &|_| None).to_string();
+            let r: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+            let verdicts: BTreeMap<u64, &str> = r["destinations"]
+                .as_array()
+                .expect("destinations")
+                .iter()
+                .map(|d| {
+                    (
+                        d["rows"][0]["class"].as_u64().expect("a class"),
+                        d["verdict"].as_str().expect("a verdict"),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                verdicts,
+                BTreeMap::from([
+                    (1, "stood"),
+                    (2, "lifted"),
+                    (3, "in the air"),
+                    (4, "refused")
+                ]),
+                "{text}"
+            );
+            let refused = &r["destinations"]
+                .as_array()
+                .expect("destinations")
+                .iter()
+                .find(|d| d["verdict"] == "refused")
+                .expect("refused");
+            assert_eq!(refused["severity"], "warning", "nothing places portal 4");
+            let z = refused["stands_at"]["at"][2]
+                .as_f64()
+                .expect("a place to stand");
+            assert!(z > -12.0 && z < -11.95, "a hair over the floor: {text}");
         }
     }
 }

@@ -2,7 +2,7 @@
 //! layer by layer, and built at any layer into Empyrean's pack and ACE's world SQL.
 //!
 //! ```text
-//! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]
+//! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder> [--report <file>]]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
@@ -32,6 +32,11 @@
 //!   person can't be placed, stands buried in a floor, is slid or lifted out of something, or is
 //!   in no room is an error (a warning when nothing places what sends a player there), said with
 //!   the nearest place found where a person stands; one left in the air is a warning.
+//!
+//! `--report` (with `--land` and `--dats`) also writes into the file every place tried, those where
+//! a person stands too, as one JSON document ([`standing::report`]): each with its verdict, the
+//! nearest place a person stands where it isn't one, and every row that sends a player there with
+//! the layer, pack, file and line it is written in. What the check prints is the same.
 //!
 //! `check` folds every layer and lists, layer by layer, what the fold found (conflicts, stale
 //! removals, changes that change nothing, edits a later layer hides), the references to nothing
@@ -293,6 +298,7 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     let mut dumps: Option<PathBuf> = None;
     let mut dats: Vec<PathBuf> = Vec::new();
     let mut land: Option<PathBuf> = None;
+    let mut report: Option<PathBuf> = None;
     let mut json = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -306,11 +312,18 @@ fn run_check(args: &[String]) -> Result<bool, String> {
             "--dumps" => dumps = Some(value()?.into()),
             "--dats" => dats.push(value()?.into()),
             "--land" => land = Some(PathBuf::from(value()?)),
+            "--report" => report = Some(PathBuf::from(value()?)),
             "--json" => json = true,
             _ => return Err(USAGE.into()),
         }
     }
     let world = world.ok_or(USAGE)?;
+    if report.is_some() && (land.is_none() || dats.is_empty()) {
+        return Err(
+            "--report lists the places the world sends a player as tried on its land: it needs --land and --dats"
+                .into(),
+        );
+    }
     // The land a world of format 2 is served on: of the format it names, from its recipe.
     if let Some(dir) = &land {
         let asked = dereth_pack::land::read(&world)?
@@ -357,6 +370,9 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         }
         _ => None,
     };
+    if let (Some(path), Some(s)) = (&report, &standing) {
+        write_report(path, &world, dumps.as_deref(), s)?;
+    }
     let standing_errors = standing.as_ref().map_or(0, |s| s.errors.len());
     if json {
         // One line of JSON for each thing said, then one of the counts.
@@ -435,6 +451,77 @@ fn land_files(dats: &[PathBuf], land: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// Where each row that sends a player to a place `s` tried is written, by how and its class: the
+/// row that set the field holding the place (a portal's destination, a weenie's emotes) in the
+/// world `world` names, at its newest layer.
+///
+/// # Errors
+/// A world that doesn't read.
+pub fn rows_written(
+    world: &Path,
+    dumps: Option<&Path>,
+    s: &standing::Said,
+) -> Result<std::collections::BTreeMap<(standing::Kind, u32), standing::Written>, String> {
+    use dereth_pack::fold::Origin;
+    use empyrean_entity::enums::PositionType;
+    use empyrean_world_db::names::{self, Kind as Names};
+    let f = empyrean_world_db::world::open(world, dumps)?;
+    let ids = f.ids.clone();
+    let folded = f.resolved_at(ids.len().saturating_sub(1))?;
+    let destination = |name: &str| {
+        name.strip_prefix("position.").is_some_and(|k| {
+            names::of(Names::Position).value(k).ok() == Some(i64::from(PositionType::Destination.0))
+        })
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for r in s.each.iter().flat_map(|t| &t.destination.senders) {
+        let Some(e) = folded.get(&format!("weenie {}", r.class)) else {
+            continue;
+        };
+        let field = match r.kind {
+            standing::Kind::Portal => e
+                .fields
+                .iter()
+                .find(|(name, _)| destination(name))
+                .map(|(_, f)| f),
+            standing::Kind::Teleport => e.fields.get("emote"),
+        };
+        let Some(field) = field else {
+            continue;
+        };
+        let (pack, at) = match &field.origin {
+            Origin::Pack(row) => (Some(row.pack.clone()), Some(row.at.clone())),
+            Origin::Snapshot => (None, None),
+        };
+        out.insert(
+            (r.kind, r.class),
+            standing::Written {
+                layer: ids.get(field.layer).cloned().unwrap_or_default(),
+                pack,
+                at,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// The standing check's report ([`standing::report`]) written to `path`, each row with where it is
+/// written ([`rows_written`]).
+///
+/// # Errors
+/// A world that doesn't read, or a file that can't be written.
+pub fn write_report(
+    path: &Path,
+    world: &Path,
+    dumps: Option<&Path>,
+    s: &standing::Said,
+) -> Result<(), String> {
+    let written = rows_written(world, dumps, s)?;
+    let r = standing::report(s, &|r| written.get(&(r.kind, r.class)).cloned());
+    let text = serde_json::to_string_pretty(&r).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The standing check's lines, as the check's own are said.
 fn standing_said(s: &standing::Said) -> Vec<Said> {
     let one = |severity: &'static str, text: &String| Said {
@@ -511,7 +598,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]...\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {

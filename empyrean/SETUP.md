@@ -946,6 +946,11 @@ Besides the world's own checks, it finds each record the world names that the la
 every portal's destination as the server puts a player there: one inside something, under the
 ground, in no room or in the air is said with the nearest place a person stands.
 
+With `--report <file>` it also writes every destination it tried into the file as JSON, those where
+a person stands too: each with its verdict (stood, slid, lifted, in the air, refused, buried or no
+room), the nearest place a person stands when it isn't one, and every row that sends a player there,
+with the patch, pack, file and line it is written in.
+
 ## A world's own rules
 
 A world built from a world repository (`empyrean-import world build`) may carry rules of its own

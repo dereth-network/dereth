@@ -1341,6 +1341,263 @@ fn a_world_on_a_land_is_checked_against_the_files_under_it_with_the_land_over_th
     );
 }
 
+/// The landblock [`flat_world`] makes, and its land's height.
+const FLAT: u16 = 0xA9B4;
+const GROUND: f32 = 20.0;
+
+/// A pillar: a sphere 2 m across resting on the ground.
+const PILLAR: u32 = 0x0200_0002;
+
+/// The server's world on `FakeDats`, landblock [`FLAT`] flat land at [`GROUND`], with a person's
+/// body (a sphere 1 m across on its base) and a pillar ([`PILLAR`]) standing at `pillar`.
+fn flat_world(pillar: [f32; 2]) -> empyrean_world::World {
+    use dereth_physics::geom::Sphere;
+    use dereth_physics::SetupGeometry;
+    use dereth_primitives::{CellId, Frame, LandblockId, Position, Quat, Vec3};
+    use empyrean_world::physics::phys_ext;
+    let mut w = super::standing::world_of(
+        empyrean_dat::FakeDats::new()
+            .build()
+            .expect("the fake files"),
+    );
+    phys_ext::use_land_source(
+        &mut w,
+        std::sync::Arc::new(empyrean_dat::physics::flat_land_source(
+            &[LandblockId(FLAT)],
+            10,
+        )),
+    );
+    phys_ext::load_landblock(&mut w, FLAT);
+    let sphere = |r: f32| SetupGeometry {
+        spheres: vec![Sphere::new(Vec3::new(0.0, 0.0, r), r)],
+        sorting_sphere: Sphere::new(Vec3::new(0.0, 0.0, r), 2.0 * r),
+        step_up_height: 0.3,
+        step_down_height: 0.3,
+        radius: r,
+        height: 2.0 * r,
+        ..SetupGeometry::default()
+    };
+    phys_ext::register_setup(&mut w, super::standing::BODY, sphere(0.5));
+    phys_ext::register_setup(&mut w, PILLAR, sphere(1.0));
+    let h = phys_ext::make_object(&mut w, PILLAR, 0x7000_0001, false);
+    let at = Position::new(
+        CellId(u32::from(FLAT) << 16 | land_cell(pillar)),
+        Frame::new(Vec3::new(pillar[0], pillar[1], GROUND), Quat::IDENTITY),
+    );
+    assert!(phys_ext::enter_world(&mut w, h, &at), "the pillar stands");
+    w
+}
+
+/// The land cell of a landblock a point is in.
+fn land_cell(at: [f32; 2]) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (x, y) = ((at[0] / 24.0) as u32, (at[1] / 24.0) as u32);
+    x * 8 + y + 1
+}
+
+/// The point `at` of landblock [`FLAT`]: its land cell and the point.
+fn on_flat(at: [f32; 3]) -> (u32, [f32; 3]) {
+    (u32::from(FLAT) << 16 | land_cell([at[0], at[1]]), at)
+}
+
+/// `world check --report` lists every place the world sends a player as tried on its land, those
+/// where a person stands too, in one JSON document: each with its verdict, the nearest place a
+/// person stands where it isn't one, and every row that sends a player there with where it is
+/// written; a row a patch changes is the patch's, its pack's and its file's, at its line.
+#[test]
+fn the_report_lists_every_destination_tried_with_its_verdict_and_the_rows_that_send_a_player_there()
+{
+    use empyrean_content::models::world::{WeeniePropertiesEmote, WeeniePropertiesEmoteAction};
+    use empyrean_entity::enums::EmoteType;
+    let dir = Scratch::new("standing-report");
+    let stood = on_flat([100.0, 100.0, GROUND]);
+    let under = on_flat([110.0, 100.0, GROUND - 1.0]);
+    let high = on_flat([100.0, 110.0, GROUND + 6.0]);
+    let pillar = [90.0, 100.0];
+    let in_pillar = on_flat([90.3, 100.0, GROUND]);
+    // The base: portal 20 (placed) sending its user somewhere the patch moves, and portal 21
+    // (placed by nothing) sending them where a person stands.
+    let mut base = sample();
+    base.weenies
+        .push(portal_to(20, 0xA9B4_0021, [12.0, 12.0, GROUND]));
+    base.weenies.push(portal_to(21, stood.0, stood.1));
+    base.landblock_instances
+        .push(placed(0x7A9B_4002, 20, 0xA9B4_0021, [20.0, 20.0, GROUND]));
+    empyrean_world_db::number(&mut base);
+    // The patch: portal 20 to where a person stands; a portal under the ground and one in the
+    // air; a weenie whose emote teleports a player into the pillar.
+    let mut own = WorldContent::default();
+    own.weenies.push(portal_to(1_000_002, under.0, under.1));
+    own.weenies.push(portal_to(1_000_003, high.0, high.1));
+    let mut guide = weenie(1_000_004, "guide");
+    guide.weenie_properties_emote = vec![WeeniePropertiesEmote {
+        category: 7,
+        probability: 1.0,
+        weenie_properties_emote_action: vec![WeeniePropertiesEmoteAction {
+            r#type: u32::try_from(EmoteType::TeleportTarget.0).expect("a type"),
+            obj_cell_id: Some(in_pillar.0),
+            origin_x: Some(in_pillar.1[0]),
+            origin_y: Some(in_pillar.1[1]),
+            origin_z: Some(in_pillar.1[2]),
+            angles_w: Some(1.0),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    own.weenies.push(guide);
+    empyrean_world_db::number(&mut own);
+    let moved = format!(
+        "[[weenie]]\nclass = 20\n\n[weenie.position]\nDestination = {{ cell = {:#010X}, at = [{:.1}, {:.1}, {:.1}], rotation = [1.0, 0.0, 0.0, 0.0] }}\n",
+        stood.0, stood.1[0], stood.1[1], stood.1[2]
+    );
+    let rows = [
+        moved,
+        rows_of(&own, "weenie/1000002.toml"),
+        rows_of(&own, "weenie/1000003.toml"),
+        rows_of(&own, "weenie/1000004.toml"),
+    ]
+    .join("\n");
+    // A later patch renames portal 20 and the guide: where they send a player is still the first
+    // patch's word.
+    let renamed = "[[weenie]]\nclass = 20\n\n[weenie.string]\nName = \"Field Portal\"\n\n\
+                   [[weenie]]\nclass = 1000004\n\n[weenie.string]\nName = \"Field Guide\"\n";
+    let path = world(
+        &dir.0,
+        &base,
+        &[
+            ("1999-12-sudden-season", Some(&rows)),
+            ("2000-01-dark-thaw", Some(renamed)),
+        ],
+    );
+    // The line each row of the patch begins at.
+    let line_of = |class: u32| {
+        let lines: Vec<&str> = rows.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| *l == format!("class = {class}"))
+            .expect("the row");
+        (0..at)
+            .rev()
+            .find(|&n| lines[n] == "[[weenie]]")
+            .expect("its header")
+            + 1
+    };
+
+    let c = content(&path, None, None, &[]).expect("the world");
+    let mut w = flat_world(pillar);
+    let said = super::standing::check_in(&mut w, &c);
+    let file = dir.0.join("report.json");
+    super::write_report(&file, &path, None, &said).expect("written");
+    let text = std::fs::read_to_string(&file).expect("the report");
+    let r: serde_json::Value = serde_json::from_str(&text).expect("one JSON document");
+
+    // Portals 20 and 21 send a player to one place: four places, each tried once.
+    let all = r["destinations"].as_array().expect("destinations");
+    assert_eq!(all.len(), 4, "{text}");
+    assert_eq!(
+        ["tried", "stands", "errors", "warnings"].map(|k| r[k].as_u64()),
+        [Some(4), Some(1), Some(1), Some(2)],
+        "{text}"
+    );
+    let near =
+        |v: &serde_json::Value, want: f64| v.as_f64().is_some_and(|got| (got - want).abs() < 0.01);
+    // A point as the report writes it: each number its shortest decimal, as a row writes it.
+    let point =
+        |p: [f32; 3]| serde_json::json!(p.map(|x| x.to_string().parse::<f64>().expect("a number")));
+    let at = |cell: u32, p: [f32; 3]| {
+        all.iter()
+            .find(|d| d["cell"] == format!("{cell:#010X}") && d["at"] == point(p))
+            .unwrap_or_else(|| panic!("{cell:#010X} {p:?} in {text}"))
+    };
+    assert_eq!(
+        at(in_pillar.0, in_pillar.1)["at"],
+        serde_json::json!([90.3, 100.0, 20.0])
+    );
+    let first = at(stood.0, stood.1);
+    assert_eq!(first["verdict"], "stood");
+    assert!(first.get("severity").is_none() && first.get("stands_at").is_none());
+    assert_eq!(
+        first["rows"],
+        serde_json::json!([
+            {
+                "kind": "portal", "class": 20, "name": "Field Portal", "placed": true,
+                "layer": "1999-12-sudden-season", "pack": "fixes", "file": "rows.toml",
+                "line": line_of(20),
+            },
+            { "kind": "portal", "class": 21, "name": "A portal-21", "placed": false, "layer": "base" },
+        ])
+    );
+    // On the ground over each: where a person stands.
+    let ground = |p: [f32; 3]| {
+        serde_json::json!({
+            "cell": format!("{:#010X}", on_flat(p).0),
+            "at": point([p[0], p[1], GROUND]),
+        })
+    };
+    let lifted = at(under.0, under.1);
+    assert_eq!(lifted["verdict"], "lifted");
+    assert!(near(&lifted["by"], 1.0), "{lifted}");
+    assert_eq!(
+        lifted["severity"], "warning",
+        "nothing places portal 1000002"
+    );
+    assert!(lifted["text"]
+        .as_str()
+        .is_some_and(|t| t.ends_with("; nothing places what sends a player there")));
+    assert_eq!(lifted["stands_at"], ground(under.1));
+    assert_eq!(lifted["rows"][0]["line"], line_of(1_000_002));
+    let air = at(high.0, high.1);
+    assert_eq!(air["verdict"], "in the air");
+    assert!(near(&air["by"], 6.0), "{air}");
+    assert_eq!(air["severity"], "warning");
+    assert_eq!(air["stands_at"], ground(high.1));
+    let slid = at(in_pillar.0, in_pillar.1);
+    assert_eq!(slid["verdict"], "slid");
+    assert!(near(&slid["by"], 1.5), "out of the pillar's side: {slid}");
+    assert_eq!(slid["to"], slid["stands_at"]["at"], "{slid}");
+    assert!(near(&slid["over"]["at"][2], 21.77), "on its top: {slid}");
+    assert_eq!(slid["severity"], "error", "a teleport is placed");
+    assert_eq!(
+        slid["rows"],
+        serde_json::json!([{
+            "kind": "teleport", "class": 1_000_004, "name": "Field Guide", "placed": true,
+            "layer": "1999-12-sudden-season", "pack": "fixes", "file": "rows.toml",
+            "line": line_of(1_000_004),
+        }])
+    );
+    // What the check says is the report's text, word for word.
+    let texts: Vec<&str> = all.iter().filter_map(|d| d["text"].as_str()).collect();
+    let said_lines: Vec<&str> = said
+        .errors
+        .iter()
+        .chain(&said.warnings)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(texts.len(), said_lines.len());
+    assert!(texts.iter().all(|t| said_lines.contains(t)), "{texts:?}");
+}
+
+/// `--report` lists the places tried on the world's land: without `--land` and `--dats` both, it
+/// is refused.
+#[test]
+fn a_report_without_the_land_and_its_files_is_refused() {
+    let dir = Scratch::new("standing-report-no-land");
+    let path = world(&dir.0, &sample(), &[]);
+    let report = dir.0.join("report.json");
+    for given in [&[][..], &["--dats", "dats"][..], &["--land", "land"][..]] {
+        let mut args = vec![
+            "--world".to_owned(),
+            path.display().to_string(),
+            "--report".to_owned(),
+            report.display().to_string(),
+        ];
+        args.extend(given.iter().map(|a| (*a).to_owned()));
+        let e = run_check(&args).expect_err("refused");
+        assert!(e.contains("needs --land and --dats"), "{given:?}: {e}");
+    }
+    assert!(!report.exists());
+}
+
 #[test]
 fn a_record_the_world_below_named_where_no_files_were_checked_is_a_warning_not_the_layers_error() {
     use dereth_dat::container::PORTAL_DATFILE;

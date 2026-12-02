@@ -29,6 +29,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed new characters getting stuck in portal space when their start spot was blocked.
 - A data patch too large to send now tells the player instead of leaving them waiting.
 - Fixed small world data records being sent again at every login.
+- World check can write every destination it tried, with its verdict, to a file.
 
 ## 0.4.0 (2026-11-30)
 - Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.
