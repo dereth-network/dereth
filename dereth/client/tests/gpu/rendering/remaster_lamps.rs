@@ -456,7 +456,7 @@ fn every_rooms_walls_are_as_bright_as_retail_looks_within_the_band() {
 
 /// How far a room's walls' mean brightness may be from Retail Look's, display levels: measured
 /// at the four indoor stations at 960 by 540, the farthest is 3.3 over, in a dungeon's corridor,
-/// and 6.0 under, in the doorway's house.
+/// and 4.8 under, in a dungeon's side room; the doorway's house is one of [`ACCEPTED_ROOMS`].
 const ROOM_BAND: f64 = 6.0;
 
 /// The rooms outside [`ROOM_BAND`], a station, a room by its cell and how far its walls may be
@@ -464,12 +464,15 @@ const ROOM_BAND: f64 = 6.0;
 /// with the light per pixel, soft and with no edge, draw darker than Retail Look's, and that is
 /// accepted. Measured at 960 by 540, 25.2, 9.6, 7.4 and 8.8 under (17.3 and under 6 in the house
 /// with retail's own light worked out at every pixel, which lit the hideout's floor 6.5 too bright
-/// and ringed each light where its light reached its most).
-const ACCEPTED_ROOMS: [(&str, u32, f64); 4] = [
+/// and ringed each light where its light reached its most). And the doorway's house, at the edge of
+/// the band: 5.97 under on Direct3D 12 and on Vulkan under Windows, 6.02 under on a Mac's Metal,
+/// whose arithmetic draws it a few hundredths darker.
+const ACCEPTED_ROOMS: [(&str, u32, f64); 5] = [
     ("indoor", 0xA9B4_0142, 26.0),
     ("indoor", 0xA9B4_0143, 10.0),
     ("indoor", 0xA9B4_0144, 9.0),
     ("dungeon", 0x019E_0111, 10.0),
+    ("doorway", 0xA9B4_0145, 6.5),
 ];
 
 /// How far the objects indoors' mean brightness may be from Retail Look's, display levels:
