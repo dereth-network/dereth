@@ -2,7 +2,8 @@
 //!
 //! A process may make only one event loop. On Windows the window and its loop live on a thread of
 //! their own, made on first use and kept until the process ends, so every test of the process
-//! draws into the same window; its handle is carried to the tests as the number it is. Elsewhere
+//! draws into the same window; its handle is carried to the tests as the number it is, and its
+//! thread gives it a new size when a test asks (`resize_invisible_window`). Elsewhere
 //! the window is made on the calling test's thread, which may happen once a process; on Linux it
 //! opens on the display the run inherits, so a machine with none runs it under Xvfb. A Mac makes an
 //! event loop only on the process's main thread, which no test runs on.
@@ -65,22 +66,33 @@ fn handles_of(invisible: &Invisible) -> WindowHandles {
     dereth_desktop::platform::window::window_handles(window).expect("window handles")
 }
 
-/// The process's invisible 800x600 window, made on a thread of its own on first use and kept until
-/// the process ends.
-///
-/// # Panics
-/// When the platform makes no event loop or window here.
+/// A new inner size asked of the window's thread, and where it answers with the size the window
+/// has then.
 #[cfg(windows)]
-pub fn invisible_window() -> WindowHandles {
+type ResizeRequest = (
+    PhysicalSize<u32>,
+    std::sync::mpsc::Sender<PhysicalSize<u32>>,
+);
+
+/// The process's window, made on its own thread: its handle and its module's, as numbers, and
+/// where that thread takes requests for a new size.
+#[cfg(windows)]
+struct WindowThread {
+    hwnd: isize,
+    hinstance: Option<isize>,
+    resize: std::sync::mpsc::Sender<ResizeRequest>,
+}
+
+/// The process's window thread, started on first use.
+#[cfg(windows)]
+fn window_thread() -> &'static WindowThread {
     use std::num::NonZeroIsize;
     use std::sync::OnceLock;
-    use winit::raw_window_handle::{
-        RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
-    };
-    // The window's handle and its module's, as numbers.
-    static WINDOW: OnceLock<(isize, Option<isize>)> = OnceLock::new();
-    let (hwnd, hinstance) = *WINDOW.get_or_init(|| {
+    use winit::raw_window_handle::RawWindowHandle;
+    static WINDOW: OnceLock<WindowThread> = OnceLock::new();
+    WINDOW.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (resize, requests) = std::sync::mpsc::channel::<ResizeRequest>();
         std::thread::spawn(move || {
             use winit::platform::pump_events::EventLoopExtPumpEvents as _;
             let (mut event_loop, mut invisible) = make();
@@ -92,10 +104,52 @@ pub fn invisible_window() -> WindowHandles {
             loop {
                 event_loop
                     .pump_app_events(Some(std::time::Duration::from_millis(50)), &mut invisible);
+                while let Ok((size, answer)) = requests.try_recv() {
+                    let window = invisible.0.as_ref().expect("the window");
+                    // On the window's own thread the new size is in place when this returns.
+                    let _ = window.request_inner_size(size);
+                    let _ = answer.send(window.inner_size());
+                }
             }
         });
-        rx.recv().expect("the window's thread made a window")
-    });
+        let (hwnd, hinstance) = rx.recv().expect("the window's thread made a window");
+        WindowThread {
+            hwnd,
+            hinstance,
+            resize,
+        }
+    })
+}
+
+/// Give the process's invisible window a new inner size, as a player dragging its edge would,
+/// without telling any device on it. Returns the size the window has then.
+///
+/// # Panics
+/// When the platform makes no event loop or window here.
+#[cfg(windows)]
+pub fn resize_invisible_window(width: u32, height: u32) -> (u32, u32) {
+    let (answer, answered) = std::sync::mpsc::channel();
+    window_thread()
+        .resize
+        .send((PhysicalSize::new(width, height), answer))
+        .expect("the window's thread takes requests");
+    let size = answered.recv().expect("the window's thread answers");
+    (size.width, size.height)
+}
+
+/// The process's invisible 800x600 window, made on a thread of its own on first use and kept until
+/// the process ends.
+///
+/// # Panics
+/// When the platform makes no event loop or window here.
+#[cfg(windows)]
+pub fn invisible_window() -> WindowHandles {
+    use std::num::NonZeroIsize;
+    use winit::raw_window_handle::{
+        RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
+    };
+    let thread = window_thread();
+    let (hwnd, hinstance) = (thread.hwnd, thread.hinstance);
     let mut window = Win32WindowHandle::new(NonZeroIsize::new(hwnd).expect("a window handle"));
     window.hinstance = hinstance.and_then(NonZeroIsize::new);
     WindowHandles {

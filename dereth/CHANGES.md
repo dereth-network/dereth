@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Smoother frames while new areas load.
+- Fixed the Vulkan window sometimes not recovering after a resize.
 - Fixed -r and -u not finding an admin's existing character.
 - Travel no longer gets stuck on steep slopes its route passed too close to.
 - Portals start their tunnel at once.

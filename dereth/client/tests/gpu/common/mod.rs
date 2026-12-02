@@ -33,6 +33,8 @@ pub use device::{dat_store, dats, remaster_backend, test_gpu};
 pub mod window;
 
 pub use window::invisible_window;
+#[cfg(windows)]
+pub use window::resize_invisible_window;
 
 /// Real application construction and input helpers.
 pub mod app;

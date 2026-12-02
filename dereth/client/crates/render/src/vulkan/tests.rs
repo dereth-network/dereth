@@ -4,6 +4,8 @@ use super::*;
 mod mipgen;
 #[path = "sampler_tests.rs"]
 mod sampler;
+#[path = "swap_chain_tests.rs"]
+mod swap_chain_book;
 
 /// A MoltenVK shipped with the program is looked for in the application bundle's `Frameworks`
 /// folder first, then beside the executable, before anything installed on the machine.

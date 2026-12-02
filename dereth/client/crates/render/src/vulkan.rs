@@ -67,6 +67,8 @@ use crate::RenderError;
 mod mipgen;
 mod samplers;
 mod shaders;
+/// The swap chain's book: when it is made again, and which chain a new one replaces.
+mod swap_chain;
 mod terrain_merge;
 mod terrain_splat;
 
@@ -273,6 +275,52 @@ struct Swapchain {
     render_finished: Vec<vk::Semaphore>,
 }
 
+/// The device as the swap chain's book sees it: chains made on the window's surface, acquired
+/// from and destroyed.
+struct ChainOnSurface<'a> {
+    gpu: &'a mut Gpu,
+    /// What an acquire signals once its image may be written. A make alone never acquires.
+    image_available: vk::Semaphore,
+}
+
+impl swap_chain::ChainDevice for ChainOnSurface<'_> {
+    type Chain = Swapchain;
+
+    fn make(&mut self, old: Option<&Swapchain>) -> Result<Option<Swapchain>, RenderError> {
+        self.gpu
+            .create_swapchain(old.map_or(vk::SwapchainKHR::null(), |s| s.handle))
+    }
+
+    fn acquire(&mut self, chain: &Swapchain) -> Result<swap_chain::Acquired, RenderError> {
+        let loader = self
+            .gpu
+            .swapchain_loader
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("no swapchain loader".into()))?;
+        // SAFETY: the chain and semaphore are live; the semaphore is unsignalled (its last wait
+        // was this slot's previous submission, which the ring wait retired, and an acquire that
+        // answers out of date signals nothing).
+        match unsafe {
+            loader.acquire_next_image(
+                chain.handle,
+                u64::MAX,
+                self.image_available,
+                vk::Fence::null(),
+            )
+        } {
+            Ok((index, suboptimal)) => Ok(swap_chain::Acquired::Image { index, suboptimal }),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(swap_chain::Acquired::OutOfDate),
+            Err(e) => Err(vk_error("vkAcquireNextImageKHR", e)),
+        }
+    }
+
+    fn destroy(&mut self, chain: Swapchain) -> Result<(), RenderError> {
+        self.gpu.wait_idle()?;
+        self.gpu.destroy_swapchain(chain);
+        Ok(())
+    }
+}
+
 /// Validation-layer output, collected so a failed pipeline can say *why*. Static because the
 /// messenger callback is a C function pointer with no `self`.
 static DEBUG_MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -288,7 +336,8 @@ pub struct Gpu {
     queue: vk::Queue,
     allocator: Option<Allocator>,
     swapchain_loader: Option<ash::khr::swapchain::Device>,
-    swapchain: Option<Swapchain>,
+    /// The window's swap chain, and what has to happen to it before the next acquire.
+    chain: swap_chain::ChainBook<Swapchain>,
     target: Target,
     depth_format: vk::Format,
     render_pass: vk::RenderPass,
@@ -931,7 +980,7 @@ impl Gpu {
             queue,
             allocator: Some(allocator),
             swapchain_loader,
-            swapchain: None,
+            chain: swap_chain::ChainBook::default(),
             target: Target {
                 color: Texture::null(),
                 depth: Texture::null(),
@@ -1004,7 +1053,7 @@ impl Gpu {
         };
         gpu.create_target()?;
         if gpu.surface.is_some() {
-            gpu.create_swapchain()?;
+            gpu.remake_swapchain()?;
         }
         gpu.create_samplers()?;
         Ok(gpu)
@@ -1683,27 +1732,31 @@ impl Gpu {
         vk::PresentModeKHR::FIFO
     }
 
-    /// (Re)create the swap chain at the surface's current extent, or the configured one where the
-    /// surface leaves it to the application (Wayland).
-    fn create_swapchain(&mut self) -> Result<(), RenderError> {
+    /// Make a swap chain at the surface's current extent, or the configured one where the surface
+    /// leaves it to the application (Wayland), replacing `old` unless it is null. `None` when the
+    /// surface has no extent (a minimized window): then nothing is made and `old` is untouched.
+    ///
+    /// Handing `old` over retires it whether or not the new chain is made; the caller destroys
+    /// it, and never hands it over again ([`swap_chain::ChainBook`]).
+    fn create_swapchain(
+        &mut self,
+        old: vk::SwapchainKHR,
+    ) -> Result<Option<Swapchain>, RenderError> {
         let (loader, surface) = self
             .surface
             .as_ref()
             .ok_or_else(|| RenderError::Device("no surface".into()))?;
-        let sc_loader = self
-            .swapchain_loader
-            .as_ref()
-            .ok_or_else(|| RenderError::Device("no swapchain loader".into()))?;
+        let surface = *surface;
         // SAFETY: pure queries on a live surface.
         let (caps, formats) = unsafe {
             (
                 vkr(
                     "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
-                    loader.get_physical_device_surface_capabilities(self.physical_device, *surface),
+                    loader.get_physical_device_surface_capabilities(self.physical_device, surface),
                 )?,
                 vkr(
                     "vkGetPhysicalDeviceSurfaceFormatsKHR",
-                    loader.get_physical_device_surface_formats(self.physical_device, *surface),
+                    loader.get_physical_device_surface_formats(self.physical_device, surface),
                 )?,
             )
         };
@@ -1724,21 +1777,24 @@ impl Gpu {
             caps.current_extent
         };
         if extent.width == 0 || extent.height == 0 {
-            return Err(RenderError::Device(
-                "the surface has a zero extent (minimised?)".into(),
-            ));
+            return Ok(None);
         }
+        if old != vk::SwapchainKHR::null() {
+            // Frames in flight may still write or show the old chain's images, and it is
+            // destroyed once this call returns.
+            self.wait_idle()?;
+        }
+        let sc_loader = self
+            .swapchain_loader
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("no swapchain loader".into()))?;
         let mut count = caps.min_image_count + 1;
         if caps.max_image_count > 0 {
             count = count.min(caps.max_image_count);
         }
         let present_mode = self.desired_present_mode();
-        let old = self
-            .swapchain
-            .as_ref()
-            .map_or(vk::SwapchainKHR::null(), |s| s.handle);
         let info = vk::SwapchainCreateInfoKHR::default()
-            .surface(*surface)
+            .surface(surface)
             .min_image_count(count)
             .image_format(format.format)
             .image_color_space(format.color_space)
@@ -1751,33 +1807,58 @@ impl Gpu {
             .present_mode(present_mode)
             .clipped(true)
             .old_swapchain(old);
-        // SAFETY: live locals; the old chain is retired below, after the new one exists.
+        // SAFETY: live locals; `old`, when not null, is the live chain the caller holds, never one
+        // retired already.
         let handle = vkr("vkCreateSwapchainKHR", unsafe {
             sc_loader.create_swapchain(&info, None)
         })?;
+        let mut made = Swapchain {
+            handle,
+            images: Vec::new(),
+            extent,
+            present_mode,
+            render_finished: Vec::new(),
+        };
+        if let Err(e) = self.fill_swapchain(&mut made) {
+            self.destroy_swapchain(made);
+            return Err(e);
+        }
+        Ok(Some(made))
+    }
+
+    /// Give a new chain its images and a semaphore for each.
+    fn fill_swapchain(&self, s: &mut Swapchain) -> Result<(), RenderError> {
+        let sc_loader = self
+            .swapchain_loader
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("no swapchain loader".into()))?;
         // SAFETY: a pure query on the new chain.
-        let images = vkr("vkGetSwapchainImagesKHR", unsafe {
-            sc_loader.get_swapchain_images(handle)
+        s.images = vkr("vkGetSwapchainImagesKHR", unsafe {
+            sc_loader.get_swapchain_images(s.handle)
         })?;
-        let mut render_finished = Vec::with_capacity(images.len());
-        for _ in &images {
+        s.render_finished.reserve(s.images.len());
+        for _ in 0..s.images.len() {
             // SAFETY: owned by the `Swapchain`.
-            render_finished.push(vkr("vkCreateSemaphore", unsafe {
+            s.render_finished.push(vkr("vkCreateSemaphore", unsafe {
                 self.device
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
             })?);
         }
-        let new = Swapchain {
-            handle,
-            images,
-            extent,
-            present_mode,
-            render_finished,
-        };
-        if let Some(old) = self.swapchain.replace(new) {
-            self.destroy_swapchain(old);
-        }
         Ok(())
+    }
+
+    /// Make the window's swap chain again now, at the surface's extent.
+    ///
+    /// # Errors
+    /// When the surface has no extent or the chain cannot be made; the next frame tries again.
+    fn remake_swapchain(&mut self) -> Result<(), RenderError> {
+        let mut book = std::mem::take(&mut self.chain);
+        let made = book.remake_now(&mut ChainOnSurface {
+            gpu: self,
+            image_available: vk::Semaphore::null(),
+        });
+        self.chain = book;
+        made
     }
 
     fn destroy_swapchain(&mut self, s: Swapchain) {
@@ -2428,11 +2509,18 @@ impl Gpu {
         ))
     }
 
-    /// The swap chain's present mode and its sync interval, or `offscreen`.
+    /// The swap chain's present mode and its sync interval, `offscreen` without a window, or
+    /// `no swap chain` while the window has none.
     #[must_use]
     pub fn present_mode(&self) -> String {
-        self.swapchain.as_ref().map_or_else(
-            || "offscreen".to_owned(),
+        self.chain.held().map_or_else(
+            || {
+                if self.surface.is_some() {
+                    "no swap chain".to_owned()
+                } else {
+                    "offscreen".to_owned()
+                }
+            },
             |s| {
                 format!(
                     "{:?}, sync interval {}",
@@ -2440,6 +2528,14 @@ impl Gpu {
                 )
             },
         )
+    }
+
+    /// The size of the swap chain's images, or `None` without one (offscreen, or while the window
+    /// has none). It follows the window's size when the window changes, whether or not the device
+    /// is told.
+    #[must_use]
+    pub fn swap_chain_extent(&self) -> Option<(u32, u32)> {
+        self.chain.held().map(|s| (s.extent.width, s.extent.height))
     }
 
     /// The interval actually in force at the last presentation.
@@ -2608,19 +2704,18 @@ impl Gpu {
         let mut wait_sems: Vec<vk::Semaphore> = Vec::new();
         let mut signal_sems: Vec<vk::Semaphore> = vec![self.timeline];
         let mut acquired: Option<u32> = None;
-        if self.swapchain.is_some() {
+        if self.surface.is_some() {
             if self
-                .swapchain
-                .as_ref()
+                .chain
+                .held()
                 .is_some_and(|s| s.present_mode != self.desired_present_mode())
             {
-                self.wait_idle()?;
-                self.create_swapchain()?;
+                self.chain.remake_before_next_acquire();
             }
             let image_available = self.frames[self.frame_index].image_available;
             acquired = self.acquire(image_available)?;
             if let Some(index) = acquired {
-                let sc = self.swapchain.as_ref().expect("checked above");
+                let sc = self.chain.held().expect("acquired from it");
                 let image = sc.images[index as usize];
                 let extent = sc.extent;
                 wait_sems.push(image_available);
@@ -2663,7 +2758,7 @@ impl Gpu {
         })?;
 
         if let Some(index) = acquired {
-            let sc = self.swapchain.as_ref().expect("acquired from it");
+            let sc = self.chain.held().expect("acquired from it");
             let (loader, handle, finished) = (
                 self.swapchain_loader
                     .as_ref()
@@ -2679,10 +2774,12 @@ impl Gpu {
                 .swapchains(&chains)
                 .image_indices(&indices);
             // SAFETY: the submission signalling `finished` was just queued.
-            match unsafe { loader.queue_present(self.queue, &present) } {
-                Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => {}
+            let answer = match unsafe { loader.queue_present(self.queue, &present) } {
+                Ok(suboptimal) => swap_chain::Presented::Shown { suboptimal },
+                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => swap_chain::Presented::OutOfDate,
                 Err(e) => return Err(vk_error("vkQueuePresentKHR", e)),
-            }
+            };
+            self.chain.presented(answer);
             self.last_present_sync_interval = Some(self.present_sync_interval);
         }
         {
@@ -2798,34 +2895,17 @@ impl Gpu {
         Ok(())
     }
 
-    /// Acquire the next swap-chain image, rebuilding the chain once if the surface changed.
-    /// `None` means this frame cannot be presented (the window is minimised); it is still drawn.
+    /// Acquire the next swap-chain image, making the chain again first where the surface changed
+    /// ([`swap_chain::ChainBook::acquire`]). `None` means this frame cannot be presented (the
+    /// window is minimized, or no chain could be made); it is still drawn.
     fn acquire(&mut self, image_available: vk::Semaphore) -> Result<Option<u32>, RenderError> {
-        for attempt in 0..2 {
-            let Some(sc) = self.swapchain.as_ref() else {
-                return Ok(None);
-            };
-            let loader = self
-                .swapchain_loader
-                .as_ref()
-                .expect("a swap chain has a loader");
-            // SAFETY: the chain and semaphore are live; the semaphore is unsignalled (its last
-            // wait was this slot's previous submission, which the ring wait retired).
-            match unsafe {
-                loader.acquire_next_image(sc.handle, u64::MAX, image_available, vk::Fence::null())
-            } {
-                Ok((index, _suboptimal)) => return Ok(Some(index)),
-                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) if attempt == 0 => {
-                    self.wait_idle()?;
-                    if self.create_swapchain().is_err() {
-                        return Ok(None);
-                    }
-                }
-                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(None),
-                Err(e) => return Err(vk_error("vkAcquireNextImageKHR", e)),
-            }
-        }
-        Ok(None)
+        let mut book = std::mem::take(&mut self.chain);
+        let acquired = book.acquire(&mut ChainOnSurface {
+            gpu: self,
+            image_available,
+        });
+        self.chain = book;
+        acquired
     }
 
     /// Blit the finished colour image into a swap-chain image and leave it presentable.
@@ -3397,7 +3477,7 @@ impl Gpu {
         self.config.height = height;
         self.create_target()?;
         if self.surface.is_some() {
-            self.create_swapchain()?;
+            self.remake_swapchain()?;
         }
         // The client's display-mode-change handler re-applies the gamma after every successful reset.
         let g = self.gamma;
@@ -3842,13 +3922,14 @@ impl Gpu {
         self.texture_book.usage(self.released_in_frame.len() as u32)
     }
 
-    /// Whether a frame's command buffer is open.
-    /// Whether the last frame found its window can't be seen.
+    /// Whether the last frame found its window can't be seen: the window had no extent (it is
+    /// minimized), so the frame was drawn and not presented.
     #[must_use]
     pub fn window_hidden(&self) -> bool {
-        false
+        self.chain.hidden()
     }
 
+    /// Whether a frame's command buffer is open.
     #[must_use]
     pub fn frame_open(&self) -> bool {
         self.frame_open
@@ -4175,7 +4256,7 @@ impl Drop for Gpu {
                 },
             );
             self.destroy_target(target);
-            if let Some(s) = self.swapchain.take() {
+            if let Some(s) = self.chain.take() {
                 self.destroy_swapchain(s);
             }
             let frames = std::mem::take(&mut self.frames);
