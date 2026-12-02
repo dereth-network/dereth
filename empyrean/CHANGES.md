@@ -23,6 +23,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth now uses the end-of-retail weapon skills, such as Heavy and Light Weapons.
 - Fixed a crash when a character held a contract the world doesn't have.
 - A change to a world pack's records, land edits or art now makes a new world release.
+- Fixed the log filling with "Unable to find" lines for empty scenery on a converted land.
 - Fixed land downloads stopping partway when a player's game is busy.
 - Very large worlds now send their data manifest to Dereth in parts.
 - Fixed new characters getting stuck in portal space when their start spot was blocked.

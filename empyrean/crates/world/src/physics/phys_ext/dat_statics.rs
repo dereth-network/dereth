@@ -381,8 +381,11 @@ pub fn scenery_layer(w: &World) -> Option<std::sync::Arc<dereth_terrain::layer::
         return layer.clone();
     }
     let portal = w.dats.portal_dat();
+    // Asked for only when the files hold it, so a world with no layer logs no missing record.
     let layer = portal
-        .get_reader_for_file(dereth_scenery::layer::HEAD)
+        .contains_file(dereth_scenery::layer::HEAD)
+        .then(|| portal.get_reader_for_file(dereth_scenery::layer::HEAD))
+        .flatten()
         .and_then(|head| match dereth_scenery::Layer::new(&head) {
             Ok(layer) => Some(Arc::new(dereth_terrain::layer::LandLayer::new(layer))),
             Err(e) => {
@@ -429,7 +432,13 @@ impl dereth_terrain::layer::LandSource for WorldLand<'_> {
 
     fn tile(&self, tx: u32, ty: u32) -> Option<dereth_scenery::Tile> {
         let id = dereth_scenery::layer::tile_record(tx, ty)?;
-        let bytes = self.w.dats.portal_dat().get_reader_for_file(id)?;
+        // A layer holds a tile only where something grows or stands in water: one it lacks is a
+        // tile of nothing, not a record gone missing, so it is not asked for (and not logged).
+        let portal = self.w.dats.portal_dat();
+        if !portal.contains_file(id) {
+            return None;
+        }
+        let bytes = portal.get_reader_for_file(id)?;
         dereth_scenery::Tile::decode(&bytes, self.squares).ok()
     }
 

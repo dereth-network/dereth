@@ -317,4 +317,28 @@ mod real_content {
             "stopped against the trunk (radius {r}): {gap} m short of its axis"
         );
     }
+
+    /// A layer holds a tile only where something grows: a block reaching into tiles the layer
+    /// lacks loads with no record logged as missing, and still grows the tile it has.
+    ///
+    /// Divergence: V583
+    #[test]
+    fn a_tile_the_layer_lacks_is_not_logged_as_a_missing_record() {
+        let (_scratch, overlay) = layered();
+        let mut w = server(&overlay);
+        let ((), lines) = crate::log_capture::capture_at(log::Level::Info, || {
+            phys_ext::load_landblock(&mut w, BLOCK);
+        });
+        let missing: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("Unable to find"))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(
+            phys_ext::landblock_dat_statics(&w, BLOCK)
+                .iter()
+                .any(|s| s.kind == DatStaticKind::Scenery && s.placement.id == DataId(TREE)),
+            "the tile it has grows"
+        );
+    }
 }
