@@ -46,6 +46,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: no more getting stuck in mid-air on dungeon ledges.
 - New Dereth: the camera no longer bobs over AC2's bumpy ground.
 - New Dereth: AC2's beams of light no longer draw as black columns.
+- New Dereth: dungeon portals can be clicked.
 - New Dereth: dungeons keep AC2's looks, such as the olthoi hives.
 - New Dereth: no more stretched textures on buildings and props.
 - New Dereth: no more walking through the Arwic Vault's stairs and some dungeon props.

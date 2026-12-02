@@ -57,8 +57,10 @@ use dereth_primitives::{DataId, EraId, Frame, Quat, Vec3};
 const PARTICLE_IMAGE_CATEGORY: u32 = 4;
 /// `A8R8G8B8`'s pixel format id.
 const PFID_A8R8G8B8: u32 = 21;
-/// AC1's surface bits: an image, blended by its alpha, added to the scene.
+/// AC1's surface bits: an image, cut out where its picture is clear, blended by its alpha, added to
+/// the scene.
 const SURFACE_IMAGE: u32 = 2;
+const SURFACE_CLIP_MAP: u32 = 4;
 const SURFACE_ALPHA: u32 = 0x100;
 const SURFACE_ADDITIVE: u32 = 0x1_0000;
 /// AC1's emitter kinds: births by the second; particles thrown along a local velocity under a
@@ -636,11 +638,13 @@ fn particle_material(wr: &WorldRecords, ps: &Particles) -> Option<Drawn> {
 }
 
 /// What the effect objects share: the tinted pictures made (by picture list, tint and whether
-/// their alpha is kept, the image texture), and the part every one of them has.
+/// their alpha is kept, the image texture), the part every one of them has, and the surface a part
+/// a click finds draws with.
 #[derive(Default)]
 pub struct Shared {
     tinted: BTreeMap<(u32, [u8; 3], bool), DataId>,
     empty: Option<DataId>,
+    clear: Option<DataId>,
 }
 
 /// The part an effect object stands on: a model with nothing in it. AC1 makes no object of a
@@ -672,6 +676,154 @@ fn empty_part(shared: &mut Shared, ids: &mut Ids, out: &mut Records) -> Result<D
             .map_err(|e| format!("{id:?}: {e}"))?,
     );
     shared.empty = Some(id);
+    Ok(id)
+}
+
+/// The box about the meshes AC2's drawable entity `object` is drawn with, in its own frame, whatever
+/// they draw (a portal's clear mesh among them); `None` for one with no mesh, or none with any
+/// size.
+fn mesh_box(wr: &WorldRecords, object: u32) -> Option<(Vec3, Vec3)> {
+    let parts = auberean_world::place::parts_of(
+        wr,
+        auberean_primitives::DataId(object),
+        &Mat4::IDENTITY,
+        Vec3A::new(1.0, 1.0, 1.0),
+    );
+    let (mut lo, mut hi) = (
+        Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+        Vec3::new(f32::MIN, f32::MIN, f32::MIN),
+    );
+    for p in &parts {
+        let Some(m) = wr.get::<auberean_assets::mesh::Mesh>(p.mesh.0) else {
+            continue;
+        };
+        let b = m.vertices.bounds;
+        for k in 0..8u32 {
+            let c = Vec3A::new(
+                if k & 1 == 0 { b.min.x } else { b.max.x },
+                if k & 2 == 0 { b.min.y } else { b.max.y },
+                if k & 4 == 0 { b.min.z } else { b.max.z },
+            );
+            let w = p.transform.point(c);
+            lo = Vec3::new(lo.x.min(w.x), lo.y.min(w.y), lo.z.min(w.z));
+            hi = Vec3::new(hi.x.max(w.x), hi.y.max(w.y), hi.z.max(w.z));
+        }
+    }
+    let size = hi.sub(lo);
+    (size.x > 0.0 && size.y >= 0.0 && size.z > 0.0).then_some((lo, hi))
+}
+
+/// The surface a part a click finds draws with: a picture clear in every texel, cut out, so
+/// nothing of it is ever seen.
+fn clear_surface(shared: &mut Shared, ids: &mut Ids, out: &mut Records) -> DataId {
+    if let Some(id) = shared.clear {
+        return id;
+    }
+    const SIDE: u32 = 4;
+    let (rs_id, st_id, surface_id) = (ids.next(0x06), ids.next(0x05), ids.next(0x08));
+    let bgra = vec![0u8; (SIDE * SIDE * 4) as usize];
+    let rs = RenderSurface {
+        id: rs_id,
+        data_category: PARTICLE_IMAGE_CATEGORY,
+        width: SIDE,
+        height: SIDE,
+        format: PFID_A8R8G8B8,
+        image_size: SIDE * SIDE * 4,
+        data_offset: 0x18,
+        default_palette_id: None,
+    };
+    out.add(rs_id, rs.encode(&bgra));
+    let st = SurfaceTexture {
+        id: st_id,
+        data_category: 0,
+        unknown_byte: 2,
+        source_levels: vec![rs_id],
+    };
+    out.add(st_id, st.encode());
+    let surface = Surface {
+        surface_type: SURFACE_CLIP_MAP,
+        orig_texture_id: Some(st_id),
+        orig_palette_id: Some(DataId(0)),
+        color_value: None,
+        translucency: 0.0,
+        luminosity: 0.0,
+        diffuse: 1.0,
+    };
+    out.add(surface_id, surface.encode());
+    shared.clear = Some(surface_id);
+    surface_id
+}
+
+/// A part a click finds and no one sees: the box from `lo` to `hi`, its six faces drawn from both
+/// sides with [`clear_surface`]. AC2 finds a body under the pointer by the triangles drawn for it,
+/// a clear mesh's among them (a portal is a clear mesh and its glow), and AC1 finds one by its
+/// parts' drawn polygons, so a look that draws nothing a player sees still needs drawn polygons to
+/// be found. It has nothing to collide with.
+fn picked_part(
+    lo: Vec3,
+    hi: Vec3,
+    shared: &mut Shared,
+    ids: &mut Ids,
+    out: &mut Records,
+) -> Result<DataId, String> {
+    let surface = clear_surface(shared, ids, out);
+    let corner = |k: u16| SwVertex {
+        id: i16::try_from(k).unwrap_or(0),
+        position: Vec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        ),
+        normal: Vec3::new(0.0, 0.0, 1.0),
+        uvs: vec![(0.0, 0.0)],
+    };
+    let va = VertexArray {
+        vertex_type: 1,
+        vertices: (0..8).map(corner).collect(),
+    };
+    // Each face's corners, by the bits of their x, y and z.
+    const FACES: [[u16; 4]; 6] = [
+        [0, 2, 6, 4],
+        [1, 5, 7, 3],
+        [0, 4, 5, 1],
+        [2, 3, 7, 6],
+        [0, 1, 3, 2],
+        [4, 6, 7, 5],
+    ];
+    let polygons: Vec<Polygon> = FACES
+        .iter()
+        .enumerate()
+        .map(|(n, f)| Polygon {
+            poly_id: i16::try_from(n).unwrap_or(0),
+            num_pts: 4,
+            stippling: 0,
+            sides_type: 1,
+            pos_surface: 0,
+            neg_surface: 0,
+            vertex_ids: f.to_vec(),
+            pos_uv_indices: Some(vec![0; 4]),
+            neg_uv_indices: Some(vec![0; 4]),
+        })
+        .collect();
+    let drawing = dereth_builder::bsp::drawing(&va, &polygons);
+    let id = ids.next(0x01);
+    let g = GfxObj {
+        id,
+        flags: 2,
+        surfaces: vec![surface],
+        vertex_array: va,
+        physics_polygons: Vec::new(),
+        physics_bsp: None,
+        sort_center: lo.add(hi).mul(0.5),
+        polygons,
+        drawing_bsp: Some(drawing),
+        did_degrade: None,
+    };
+    out.add(
+        id,
+        g.encode_for(EraId::Eor)
+            .map_err(|e| format!("{id:?}: {e}"))?,
+    );
     Ok(id)
 }
 
@@ -1100,8 +1252,9 @@ pub fn effect_setup(
 pub const ONLY_LIGHT: &str = "plays only light";
 
 /// AC2's `object`, which draws nothing of its own, as an AC1 setup that plays its effects'
-/// particles alone ([`effects_of`], [`played_setup`]): no light, and nothing to collide with. Or
-/// why not: it plays no effect, or only light.
+/// particles alone ([`effects_of`], [`played_setup`]): no light, and nothing to collide with, but
+/// a part a click finds about its meshes ([`picked_part`]), as AC2 finds the clear mesh it draws.
+/// Or why not: it plays no effect, or only light.
 ///
 /// # Errors
 /// A record that will not encode.
@@ -1123,7 +1276,12 @@ pub fn particle_setup(
         lights: BTreeMap::new(),
         ..played
     };
-    Ok(Ok(played_setup(particles, shared, ids, out)?.setup))
+    let picked = mesh_box(wr, object)
+        .map(|(lo, hi)| picked_part(lo, hi, shared, ids, out))
+        .transpose()?;
+    Ok(Ok(
+        played_setup_on(particles, picked, shared, ids, out)?.setup
+    ))
 }
 
 /// What `played` plays as an AC1 setup of one part that draws nothing: its default script starts
@@ -1137,12 +1295,26 @@ pub fn played_setup(
     ids: &mut Ids,
     out: &mut Records,
 ) -> Result<Made, String> {
+    played_setup_on(played, None, shared, ids, out)
+}
+
+/// [`played_setup`] on `part` (one no one sees) in place of the part that draws nothing.
+fn played_setup_on(
+    played: Played,
+    part: Option<DataId>,
+    shared: &mut Shared,
+    ids: &mut Ids,
+    out: &mut Records,
+) -> Result<Made, String> {
     let reach = played.reach;
     let sphere = Sphere {
         center: Vec3::new(0.0, 0.0, reach * 0.5),
         radius: reach,
     };
-    let part = empty_part(shared, ids, out)?;
+    let part = match part {
+        Some(p) => p,
+        None => empty_part(shared, ids, out)?,
+    };
     let setup_id = ids.next(0x02);
     let light_count = played.lights.len();
     let setup = Setup {

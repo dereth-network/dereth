@@ -5,8 +5,9 @@
 //! is a drawable entity, or a template whose look names one (AC2's shop door, say, a door that
 //! takes its user elsewhere). One whose look draws nothing but an effect (AC2's portals: a clear
 //! mesh and their glow) is made a setup that plays the effect's particles and has nothing to
-//! collide with ([`effects::particle_setup`]). `objects.tsv` beside the overlay says the setup
-//! each object became.
+//! collide with, on a part no one sees that a click finds, the box about its clear mesh
+//! ([`effects::particle_setup`]). `objects.tsv` beside the overlay says the setup each object
+//! became.
 //!
 //! The list is one AC2 object a line, in hexadecimal, then a note; `#` starts a comment. The ids
 //! follow the list's order, so a new object goes at its end.
@@ -215,16 +216,25 @@ mod tests {
     }
 
     /// AC2's portals draw a clear mesh and a glow. Listed, the quick exits' look is made a setup
-    /// that plays the glow's particles from a part that draws nothing, with no light and nothing
-    /// to collide with: not AC1's portal disk, and nothing to walk into.
+    /// that plays the glow's particles, with no light and nothing to collide with: not AC1's
+    /// portal disk, and nothing to walk into. Its part is the box about the clear mesh, drawn with
+    /// a picture clear in every texel and cut out, so no one sees it; and a click on the portal
+    /// finds it, as AC2 finds the clear mesh.
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
         ignore = "reads the AC2 install: --features retail-dats"
     )]
-    fn a_listed_portal_is_made_a_setup_that_plays_its_glow_alone() {
+    fn a_listed_portal_is_made_a_setup_that_plays_its_glow_and_a_click_finds() {
         use dereth_assets::hook::HookData;
-        use dereth_assets::{Decode, GfxObj, PhysicsScript, Setup};
+        use dereth_assets::{
+            Decode, GfxObj, PhysicsScript, RenderSurface, Setup, Surface, SurfaceTexture,
+        };
+        use dereth_client_runtime::pick_geometry::{
+            gfx_obj_under_selection_ray, MouseSelectData, PickCandidate, PickPolygon, Ray,
+        };
+        use dereth_primitives::shape::Plane;
+        use dereth_primitives::{ObjectId, Vec3};
         let dir = auberean_dat::testing::require_target_install();
         let wr = statics::world_records(&dir).expect("the install");
         let ac2 = Ac2::open(&dir).expect("the install");
@@ -241,10 +251,68 @@ mod tests {
                 setup.cylspheres.is_empty() && setup.spheres.is_empty(),
                 "{object:08X}"
             );
-            for part in &setup.parts {
-                let g = GfxObj::decode_payload(*part, &out.0[part]).expect("its part");
-                assert!(g.polygons.is_empty() && g.physics_polygons.is_empty());
+            assert_eq!(setup.parts.len(), 1, "{object:08X}");
+            let part = setup.parts[0];
+            let g = GfxObj::decode_payload(part, &out.0[&part]).expect("its part");
+            assert!(g.physics_polygons.is_empty(), "nothing to collide with");
+            // Drawn with a picture clear in every texel, cut out: nothing of it is seen.
+            assert_eq!(g.surfaces.len(), 1);
+            let surface =
+                Surface::decode_payload(g.surfaces[0], &out.0[&g.surfaces[0]]).expect("a surface");
+            assert_eq!(
+                surface.surface_type, 4,
+                "cut out where its picture is clear"
+            );
+            let texture = surface.orig_texture_id.expect("a picture");
+            let st = SurfaceTexture::decode_payload(texture, &out.0[&texture]).expect("a texture");
+            for level in &st.source_levels {
+                let bytes = &out.0[level];
+                let rs = RenderSurface::decode_payload(*level, bytes).expect("a picture");
+                let texels = &bytes[rs.data_offset..rs.data_offset + rs.image_size as usize];
+                assert!(texels.chunks(4).all(|t| t[3] == 0), "clear in every texel");
             }
+            // A click: a ray from a person's eyes five meters in front of the portal, at the
+            // middle of its box, finds it by its polygons.
+            let sphere = dereth_world_data::setup::drawing_sphere(&g).expect("a drawing sphere");
+            let polygons: Vec<PickPolygon> = g
+                .polygons
+                .iter()
+                .map(|p| {
+                    let v: Vec<Vec3> = p
+                        .vertex_ids
+                        .iter()
+                        .map(|&i| g.vertex_array.vertices[usize::from(i)].position)
+                        .collect();
+                    let plane = dereth_physics::geom::Polygon::new(v.clone()).plane;
+                    PickPolygon {
+                        plane: Plane {
+                            normal: plane.normal,
+                            d: plane.d,
+                        },
+                        vertices: v,
+                        sides_type: p.sides_type,
+                    }
+                })
+                .collect();
+            let candidate = PickCandidate {
+                physobj_id: ObjectId(0x7FE0_3A00),
+                physobj_index: 0,
+                drawing_sphere: (sphere.center, sphere.radius),
+                polygons: &polygons,
+                check_polys: true,
+            };
+            let middle = sphere.center;
+            let eye = Vec3::new(middle.x, middle.y - 5.0, middle.z);
+            let ray = Ray::for_part(eye, Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+            let mut d = MouseSelectData::default();
+            assert!(gfx_obj_under_selection_ray(&mut d, &ray, &candidate));
+            assert_eq!(d.result(), (ObjectId(0x7FE0_3A00), 0), "a polygon hit");
+            assert!(d.found_polygon);
+            // Looking away from it, nothing is found.
+            let away = Ray::for_part(eye, Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+            let mut d = MouseSelectData::default();
+            gfx_obj_under_selection_ray(&mut d, &away, &candidate);
+            assert!(!d.found_polygon, "behind the eye");
             let script = setup.default_script_id;
             let ps = PhysicsScript::decode_payload(script, &out.0[&script]).expect("its script");
             assert!(
