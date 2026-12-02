@@ -639,6 +639,13 @@ impl SceneDraw {
     /// viewer stands the camera and the body on that block at once. While the world is hidden (the
     /// portal tunnel, which holds while a block near the viewer waits), the viewer's own block
     /// bakes off the frame too, and the tunnel keeps moving.
+    ///
+    /// A teleport's own block is the exception. On the frame the teleport lands the world is hidden
+    /// with nothing in its place yet, and the block waits, neither baked nor asked for; once the
+    /// tunnel has been on the screen it is baked on the frame, as while the world is drawn, before
+    /// anything else at the destination is built or asked for ([`Self::stream`]). Baked off the
+    /// frame it would come seconds later where its pictures are many (a dungeon's), and the frame
+    /// would still finish it, so the tunnel would only hold the longer.
     pub(super) fn bake_off_frame(
         &mut self,
         ws: &WorldState,
@@ -647,13 +654,21 @@ impl SceneDraw {
         block: (i32, i32),
         work: SlotWork,
     ) -> OffFrame {
+        let viewers =
+            !self.cfg.viewer_block_off_frame && ws.streamer.window.viewer_block() == Some(block);
+        if viewers
+            && self.arriving
+            && self.world_hidden
+            && !self.tunnel_shown
+            && self.cfg.stream_budget.is_some()
+        {
+            return OffFrame::Wait;
+        }
         if self.cfg.stream_budget.is_none()
             || self.land.objects.is_some()
             || self.land.bakes_failed
             || self.land.bakes_on_frame.remove(&block)
-            || (!self.cfg.viewer_block_off_frame
-                && !self.world_hidden
-                && ws.streamer.window.viewer_block() == Some(block))
+            || (viewers && (!self.world_hidden || self.tunnel_shown))
         {
             return OffFrame::OnFrame;
         }
@@ -857,6 +872,12 @@ impl SceneDraw {
     #[must_use]
     pub fn cells_waiting(&self) -> usize {
         self.land.cells_asked.len()
+    }
+
+    /// How many blocks' objects are asked of the threads and not yet built.
+    #[must_use]
+    pub fn bakes_waiting(&self) -> usize {
+        self.land.bakes_asked.len() + self.land.bakes_done.len()
     }
 
     /// How many threads bake blocks' objects off the frame: none before the first block is

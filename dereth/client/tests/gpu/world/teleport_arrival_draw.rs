@@ -6,6 +6,8 @@
 //! path that relocates the player on portal travel; a later `Item_CreateObject 0xF745` for the
 //! player moves nothing, and `Effects_PlayerTeleport 0xF751` carries no position. Station: Drudge
 //! Hideout `0x019E_0114`, teleported into from Holtburg `0xA9B4_0021` and logged into directly.
+//! A teleport's own block waits for the portal tunnel to be on the screen and is then baked on the
+//! frame.
 //! Fixture: the retail dats; fails without them or a headless device.
 
 #![cfg(gpu)]
@@ -13,6 +15,7 @@
 use dereth_client::app::App;
 use dereth_client_net::client_session::SessionEvent;
 use dereth_client_runtime::config::Config;
+use dereth_client_runtime::present::Scene as _;
 use dereth_client_runtime::scene::SceneConfig;
 use dereth_dat::RetailDatStore;
 use dereth_primitives::{CellId, LandblockId, LocalTime, ObjectId, Vec3};
@@ -418,5 +421,111 @@ fn a_streamed_teleport_takes_its_cells_made_off_the_frame_and_holds_what_a_loade
     assert_eq!(
         streamed, loaded,
         "the physics' cells, streamed against built at once"
+    );
+}
+
+/// `Effects_PlayerTeleport 0xF751`: a teleport is coming. It carries a sequence and nothing else.
+fn teleport_coming() -> SessionEvent {
+    SessionEvent::WorldObject {
+        opcode: Opcode::EFFECTS_PLAYER_TELEPORT,
+        body: vec![1, 0],
+    }
+}
+
+/// Behaviour: none (when this client builds a teleport's own block, a scheduling choice inside
+/// the client, not a retail claim)
+///
+/// **A teleport's own block waits for the portal tunnel to be on the screen, and is then baked on
+/// the frame.** Holtburg streamed and settled, the server's `0xF751` and its teleport into Drudge
+/// Hideout arrive: the frame they land in starts the tunnel and bakes nothing on the frame, its
+/// own block among it, which holds the tunnel, and asks nothing of the threads; the next frame,
+/// the tunnel on the screen, bakes that block on the frame, and the tunnel is no longer held.
+#[test]
+fn a_teleports_own_block_waits_for_the_tunnel_and_is_then_baked_on_the_frame() {
+    let store = store();
+    let point = point_in(&store, DRUDGE_CELL).expect("the destination cell has a standable point");
+    let mut app = app().expect("a headless app");
+    app.probe_mut()
+        .load_world(
+            &store,
+            SceneConfig {
+                stream_budget: Some(std::time::Duration::from_millis(4)),
+                ..scene(SURFACE, None)
+            },
+        )
+        .expect("the surface loads");
+    app.probe_mut()
+        .objects_mut()
+        .apply_event(&SessionEvent::PlayerCreated(PLAYER), LocalTime(0.0));
+    app.probe_mut().objects_mut().apply_event(
+        &create_player_at(SURFACE_CELL, Vec3::new(96.0, 96.0, 0.0)),
+        LocalTime(0.0),
+    );
+    // A guard against a hang, not a measure: the threads finish in seconds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    let settled = |app: &App| {
+        let world = app.world_scene().expect("a world");
+        world.pending_slot_count() == 0 && world.draw.cells_waiting() == 0
+    };
+    while !settled(&app) {
+        assert!(app.frame(), "the app's own frame loop ended early");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Holtburg never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let before = app.world_scene().expect("a world").draw.objects_baked().0;
+
+    // The portal. The teleport state learns of the player only now, so that no login tunnel
+    // plays first; the `0xF751` then says a teleport is coming, and the move lands at the top of
+    // the next frame, before that frame's teleport animation starts the tunnel.
+    let teleport = server_teleport(DRUDGE_CELL, point, 1);
+    app.probe_mut().teleport_mut().apply_events(&[
+        SessionEvent::PlayerCreated(PLAYER),
+        teleport_coming(),
+        teleport.clone(),
+    ]);
+    app.probe_mut()
+        .objects_mut()
+        .apply_event(&teleport, LocalTime(1.0));
+    assert!(app.frame());
+    assert!(
+        app.teleport().anim.state.is_tunnel(),
+        "the frame the teleport lands starts the tunnel: {:?}",
+        app.teleport().anim.state
+    );
+    let world = app.world_scene().expect("a world");
+    assert_eq!(
+        world.character.as_ref().expect("a body").position().cell.0,
+        DRUDGE_CELL,
+        "the teleport moved the body"
+    );
+    assert_eq!(
+        world.draw.objects_baked().0,
+        before,
+        "nothing baked on the frame the teleport lands"
+    );
+    assert!(
+        world.loading_near_viewer(),
+        "the teleport's own block waits, and holds the tunnel"
+    );
+    assert_eq!(
+        world.draw.bakes_waiting(),
+        0,
+        "nothing at the destination is asked of the threads before its own block is built"
+    );
+
+    // The next frame the tunnel has been on the screen.
+    assert!(app.frame());
+    let world = app.world_scene().expect("a world");
+    assert_eq!(
+        world.draw.objects_baked().0,
+        before + 1,
+        "the teleport's own block is baked on the frame once the tunnel is on the screen"
+    );
+    assert!(
+        !world.loading_near_viewer(),
+        "in a dungeon, its own block built, nothing holds the tunnel"
     );
 }

@@ -8,7 +8,8 @@ impl<S: Shell> App<S> {
     /// Three things reach the rest of the client from here and nothing else does: the world stops
     /// being drawn, the projection's field-of-view distance is overridden, and
     /// the two portal sounds are played. Everything is a function of the teleport state; nothing
-    /// accumulates per frame.
+    /// accumulates per frame. (A teleport that releases the landscape hides the world as it lands,
+    /// in `player_teleport_use_time`; this step then says whether it stays hidden.)
     pub fn teleport_use_time(&mut self, shell: &S) {
         self.duties.teleport_ticked = true;
         let now = self.timer.cur_time;
@@ -68,8 +69,12 @@ impl<S: Shell> App<S> {
         let hidden = self.teleport.world_hidden() || credits;
         self.present
             .set_world_view_state(hidden, self.teleport.view_distance());
+        // The tunnel has been on the screen since the last frame when the last frame's step left
+        // it in portal space too.
+        let tunnel_shown = before.1.is_tunnel() && after.is_tunnel();
         if let Some(mut scene) = self.present.scene_mut(self.world.as_mut()) {
             scene.set_world_hidden(hidden);
+            scene.set_tunnel_shown(tunnel_shown);
         }
         // The client sends the character login-complete notification, which is `0x00A1` on the Weenie queue.
         //
@@ -314,6 +319,8 @@ impl<S: Shell> App<S> {
                 }
                 continue;
             };
+            // Whether this teleport released the landscape, which hides the world below.
+            let mut released = false;
             match event {
                 PlayerMotionDispatch::Movement(buf) => {
                     if world.character().is_some() {
@@ -379,6 +386,15 @@ impl<S: Shell> App<S> {
                         // the ordinary post-physics publication is later than this edge.
                         self.objects.publish_physics_cells(&character.world);
                         world.release_landscape_for_teleport(pos.cell.landblock());
+                        // Nothing of the world is drawn from here until the teleport animation
+                        // next decides whether it is hidden. The landscape has just been released
+                        // and nothing at the destination is loaded on the frame the teleport
+                        // lands, so there is nothing to draw the world from; that next tick starts
+                        // the portal tunnel, and the destination is built behind it. Hidden now,
+                        // the scene builds nothing at the destination on this frame: the player's
+                        // own block waits for the tunnel to be on the screen, and is built first.
+                        world.set_world_hidden(true);
+                        released = true;
                     }
                     world.world_mut().follow_character_now();
                     tracing::info!(
@@ -421,6 +437,10 @@ impl<S: Shell> App<S> {
             }
             // The view holds the presentation and the world state; hand both back first.
             drop(world);
+            if released {
+                self.present
+                    .set_world_view_state(true, self.teleport.view_distance());
+            }
             self.deliver_jump_power_bar_notices(shell);
         }
         for text in self.movement.take_notices() {

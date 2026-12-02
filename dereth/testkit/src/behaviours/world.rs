@@ -2315,6 +2315,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.teleport.nothing-is-drawn-or-built-on-the-frame-a-teleport-lands",
+        says: "On the frame a teleport to another place lands, the landscape is let go and nothing \
+               of the world is drawn or built at the destination; the portal tunnel starts on the \
+               next frame, and the destination is built behind it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1562-TELEPORT-FRAME"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_teleport_draws_no_world_from_the_frame_it_lands_until_the_tunnel_ends",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.the-tunnel-hides-the-world-and-leaves-the-hud",
         says: "While the portal tunnel is up the world is taken off the screen and the portal view \
                is drawn where it was, while every opaque part of the interface stays exactly as it \

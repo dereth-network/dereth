@@ -327,6 +327,8 @@ impl SceneDraw {
             frame_building_cells: std::cell::Cell::new(0),
             frame_costs: std::cell::Cell::new(FrameCosts::default()),
             world_hidden: false,
+            tunnel_shown: false,
+            arriving: false,
             degrade_stats_of: None,
             detail_from: DetailSource::World,
             sky: None,
@@ -768,6 +770,10 @@ impl SceneDraw {
         // The interior cells the bakes made ready for the body's physics, taken in below.
         let mut physics_cells = Vec::new();
         let started = web_time::Instant::now();
+        let viewer_block = ws.streamer.window.viewer_block();
+        if self.arriving && !viewer_block.is_some_and(|b| self.pending.contains_key(&b)) {
+            self.arriving = false;
+        }
         let mut order: Vec<((i32, i32), SlotWork)> =
             self.pending.iter().map(|(&b, &w)| (b, w)).collect();
         if self.cfg.stream_budget.is_some() {
@@ -780,6 +786,11 @@ impl SceneDraw {
             });
         }
         for (block, work) in order {
+            // A teleport's own block comes first: until it is built, nothing else at the
+            // destination is built or asked of the threads, so it is not built against them.
+            if self.arriving && self.cfg.stream_budget.is_some() && viewer_block != Some(block) {
+                continue;
+            }
             // At least one block per call, so a budget smaller than one block still makes
             // progress.
             if self
@@ -827,6 +838,9 @@ impl SceneDraw {
             touched.insert(block);
             physics_cells.extend(prepared.as_mut().and_then(|d| d.physics_cells.take()));
             self.build_slot(ws, store, gpu, xi, yi, work, prepared)?;
+            if viewer_block == Some(block) {
+                self.arriving = false;
+            }
         }
         // Load each touched block's interior cells on the **physics** side. It is
         // here rather than inside `env_cell` because `env_cell` is a pure decoder and

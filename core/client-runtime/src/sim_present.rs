@@ -41,6 +41,8 @@ struct SimWorld {
     residency: BlockResidency,
     /// Whether the application last said its world is hidden.
     hidden: bool,
+    /// Whether it last said the portal tunnel has been on the screen.
+    tunnel_shown: bool,
 }
 
 impl SimPresentation {
@@ -60,6 +62,13 @@ impl SimPresentation {
     #[must_use]
     pub fn world_hidden(&self) -> Option<bool> {
         self.world.as_ref().map(|w| w.hidden)
+    }
+
+    /// Whether the application last told the world's scene the portal tunnel has been on the
+    /// screen; `None` with no world.
+    #[must_use]
+    pub fn tunnel_shown(&self) -> Option<bool> {
+        self.world.as_ref().map(|w| w.tunnel_shown)
     }
 
     /// The device half, and what it was asked to do.
@@ -164,6 +173,7 @@ impl Presentation for SimPresentation {
             cfg,
             residency,
             hidden: false,
+            tunnel_shown: false,
         });
         Ok(())
     }
@@ -589,6 +599,10 @@ impl SceneMut for SimSceneMut<'_> {
 
     fn set_world_hidden(&mut self, hidden: bool) {
         self.sim.hidden = hidden;
+    }
+
+    fn set_tunnel_shown(&mut self, shown: bool) {
+        self.sim.tunnel_shown = shown;
     }
 
     fn update(

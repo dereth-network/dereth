@@ -1,0 +1,298 @@
+//! A teleport to another place as it lands in a frame: the server's `Effects_PlayerTeleport`
+//! (`0xF751`) and then its `Movement_PositionEvent` (`0xF748`) with a newer teleport stamp, handled
+//! in the frame's object step, after the step that runs the teleport animation. From that moment
+//! nothing of the world is drawn: the scene is told before the frame builds anything at the
+//! destination, so it builds it off the frame, and the portal tunnel the next frame starts keeps
+//! it hidden until the world fades back in.
+//! Fixture: the retail dats' Holtburg (landblock 0xA9B4), a body built with no device.
+
+use dereth_client_contract::teleport::TeleportAnimState;
+use dereth_client_net::client_session::SessionEvent;
+use dereth_primitives::{CellId, LocalTime, ObjectId, Vec3};
+use dereth_protocol::movement::{MovementPositionEvent, PositionPack};
+use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+use dereth_protocol::types::{physicsdesc, Origin, PositionWire};
+use dereth_protocol::Opcode;
+
+use super::*;
+use crate::sim_present::SimPresentation;
+
+const PLAYER: ObjectId = ObjectId(0x5000_0F30);
+/// Where the player stands before the portal: a land cell of Holtburg.
+const HOME: u32 = 0xA9B4_0021;
+/// Where the portal puts him: a land cell of a block well outside Holtburg's window.
+const AWAY: u32 = 0xC6A9_0001;
+
+/// `Item_CreateObject 0xF745` for the player at `cell`.
+fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
+    let mut p = ObjectCreatePayload {
+        id: PLAYER,
+        ..ObjectCreatePayload::default()
+    };
+    p.physicsdesc.bitfield |= physicsdesc::flags::SETUP | physicsdesc::flags::POSITION;
+    p.physicsdesc.setup_id = Some(0x0200_0001);
+    p.physicsdesc.position = Some(PositionWire {
+        objcell_id: cell,
+        frame: dereth_protocol::types::Frame {
+            origin: dereth_protocol::types::Vec3 {
+                x: origin.x,
+                y: origin.y,
+                z: origin.z,
+            },
+            orientation: dereth_protocol::types::Quat::default(),
+        },
+    });
+    p.physicsdesc.timestamps.instance = 1;
+    let body = dereth_protocol::write_blob(&ItemCreateObject(p)).expect("the create encodes");
+    SessionEvent::WorldObject {
+        opcode: Opcode::ITEM_CREATE_OBJECT,
+        body: body[4..].to_vec(),
+    }
+}
+
+/// `Effects_PlayerTeleport 0xF751`: a teleport is coming. It carries a sequence and nothing else.
+fn teleport_coming() -> SessionEvent {
+    SessionEvent::WorldObject {
+        opcode: Opcode::EFFECTS_PLAYER_TELEPORT,
+        body: vec![1, 0],
+    }
+}
+
+/// `Movement_PositionEvent 0xF748` about the player with its teleport stamp advanced: the move.
+fn teleport_to(cell: u32, origin: Vec3, teleport_ts: u16) -> SessionEvent {
+    let m = MovementPositionEvent {
+        id: PLAYER,
+        position: PositionPack {
+            flags: 0,
+            origin: Origin {
+                objcell_id: cell,
+                origin: dereth_protocol::types::Vec3 {
+                    x: origin.x,
+                    y: origin.y,
+                    z: origin.z,
+                },
+            },
+            orientation: dereth_protocol::types::Quat::default(),
+            velocity: None,
+            placement_id: None,
+            instance_timestamp: 1,
+            position_timestamp: teleport_ts,
+            teleport_timestamp: teleport_ts,
+            force_position_timestamp: 0,
+        },
+    };
+    let body = dereth_protocol::write_blob(&m).expect("the position event encodes");
+    SessionEvent::WorldObject {
+        opcode: Opcode::MOVEMENT_POSITION_EVENT,
+        body: body[4..].to_vec(),
+    }
+}
+
+/// One message as the frame's object step hands it on: to the object tables, to the teleport
+/// state, then the player's own teleport and movement tail.
+fn object_step(app: &mut App<NullShell>, shell: &mut NullShell, event: &SessionEvent) {
+    let now = LocalTime(app.timer.cur_time);
+    app.objects.apply_event(event, now);
+    app.teleport.apply_events(std::slice::from_ref(event));
+    app.player_teleport_use_time(shell);
+}
+
+fn sim(app: &App<NullShell>) -> &SimPresentation {
+    app.present
+        .as_any()
+        .downcast_ref::<SimPresentation>()
+        .expect("the sim presentation")
+}
+
+/// How many frames have drawn the world.
+fn world_drawn(app: &App<NullShell>) -> u64 {
+    sim(app).device().counts().world_drawn
+}
+
+/// A device-free `App` at 60 frames a second, logged in at Holtburg: the player has arrived, the
+/// login tunnel has played and the world is drawn again.
+fn logged_in() -> (App<NullShell>, NullShell) {
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    let mut app = App::<NullShell>::bring_up_with_store(
+        Config {
+            headless: true,
+            frames: None,
+            connect: false,
+            sound: false,
+            dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+            ..Config::default()
+        },
+        Some(store),
+        |_| {
+            let mut p = Platform::headless(64, 64);
+            p.clock = Box::new(crate::platform::clock::FixedStepClock::new(1.0 / 60.0));
+            Ok(p)
+        },
+        |_, _, _, _| Ok(Box::new(SimPresentation::new(64, 64))),
+    )
+    .expect("bring-up");
+    let mut shell = NullShell;
+    app.start_shell(&mut shell).expect("the shell starts");
+    app.load_static_scene(crate::scene::SceneConfig {
+        landblock: 0xA9B4,
+        character: true,
+        ..crate::scene::SceneConfig::default()
+    })
+    .expect("the world loads");
+    object_step(&mut app, &mut shell, &SessionEvent::PlayerCreated(PLAYER));
+    object_step(
+        &mut app,
+        &mut shell,
+        &create_player_at(HOME, Vec3::new(96.0, 96.0, 0.0)),
+    );
+    let mut frames = 0;
+    while !(app.teleport.anim.state == TeleportAnimState::Off
+        && app.teleport.tunnels_played == 1
+        && sim(&app).world_hidden() == Some(false))
+    {
+        assert!(app.frame(&mut shell));
+        frames += 1;
+        assert!(frames < 1200, "the login tunnel never ended");
+    }
+    (app, shell)
+}
+
+/// A portal, after a frame's teleport animation has run with no teleport coming: the server's
+/// two messages arrive in that frame's object step, and the body is moved.
+fn portal(app: &mut App<NullShell>, shell: &mut NullShell) {
+    object_step(app, shell, &teleport_coming());
+    object_step(
+        app,
+        shell,
+        &teleport_to(AWAY, Vec3::new(12.0, 12.0, 300.0), 1),
+    );
+    let ws = app.world.as_ref().expect("a world");
+    assert_eq!(
+        ws.character.as_ref().expect("a body").position().cell,
+        CellId(AWAY),
+        "the teleport moved the body"
+    );
+    assert_eq!(
+        ws.viewer_block(),
+        Some((0xC6, 0xA9)),
+        "the landscape was let go and its window stands at the destination"
+    );
+}
+
+/// Behaviour: world.teleport.nothing-is-drawn-or-built-on-the-frame-a-teleport-lands
+///
+/// **On the frame a teleport lands nothing of the world is drawn, and the scene is told before it
+/// builds anything at the destination; the next frame starts the tunnel, which keeps it so.**
+/// Logged in at Holtburg with the world drawn, the server's `0xF751` and `0xF748` arrive in one
+/// frame's object step, after that frame's teleport animation has run: the scene is told at once
+/// that the world is hidden, that frame draws no world, the next frame starts the tunnel, and no
+/// frame draws the world again until the tunnel has ended.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_teleport_draws_no_world_from_the_frame_it_lands_until_the_tunnel_ends() {
+    let (mut app, mut shell) = logged_in();
+    let drawn = world_drawn(&app);
+    assert!(app.frame(&mut shell));
+    assert_eq!(
+        world_drawn(&app),
+        drawn + 1,
+        "logged in, a frame draws the world"
+    );
+
+    let drawn = world_drawn(&app);
+    portal(&mut app, &mut shell);
+    assert_eq!(
+        sim(&app).world_hidden(),
+        Some(true),
+        "the scene is told the world is hidden before the frame builds the destination"
+    );
+    // The rest of that frame: the destination is streamed in and the world drawn.
+    app.stream_world();
+    assert!(app.probe_mut().draw_world_scene().is_ok());
+    assert_eq!(
+        world_drawn(&app),
+        drawn,
+        "the frame the teleport lands draws no world"
+    );
+
+    // The next frame's teleport animation starts the tunnel, and no frame draws the world until it
+    // has ended.
+    assert!(app.frame(&mut shell));
+    assert!(
+        app.teleport.anim.state.is_tunnel(),
+        "the next frame is in the tunnel: {:?}",
+        app.teleport.anim.state
+    );
+    assert_eq!(app.teleport.tunnels_played, 2);
+    let mut frames = 0;
+    while app.teleport.anim.state.is_tunnel() {
+        assert_eq!(
+            sim(&app).world_hidden(),
+            Some(true),
+            "the tunnel hides the world"
+        );
+        assert_eq!(world_drawn(&app), drawn, "no world drawn in the tunnel");
+        assert!(app.frame(&mut shell));
+        frames += 1;
+        assert!(frames < 1200, "the tunnel never ended");
+    }
+    assert!(app.frame(&mut shell));
+    assert!(
+        world_drawn(&app) > drawn,
+        "the world is drawn again once the tunnel has ended"
+    );
+}
+
+/// Behaviour: none (how this client's runtime tells its scene the tunnel is on the screen)
+///
+/// **The scene is told the portal tunnel has been on the screen from the frame after the tunnel's
+/// first, and until the world is shown again.** The same portal: the frame it lands and the
+/// tunnel's first frame say not yet; every frame after, while the tunnel lasts, says so; the frame
+/// the world is shown again says no more.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn the_scene_is_told_the_tunnel_has_been_shown_from_the_frame_after_its_first() {
+    let (mut app, mut shell) = logged_in();
+    assert!(app.frame(&mut shell));
+    assert_eq!(sim(&app).tunnel_shown(), Some(false), "no tunnel");
+    portal(&mut app, &mut shell);
+    assert_eq!(sim(&app).tunnel_shown(), Some(false), "the frame it lands");
+    assert!(app.frame(&mut shell));
+    assert!(app.teleport.anim.state.is_tunnel());
+    assert_eq!(
+        sim(&app).tunnel_shown(),
+        Some(false),
+        "the tunnel's first frame has not been on the screen yet"
+    );
+    let mut frames = 0;
+    loop {
+        assert!(app.frame(&mut shell));
+        if !app.teleport.anim.state.is_tunnel() {
+            break;
+        }
+        assert_eq!(
+            sim(&app).tunnel_shown(),
+            Some(true),
+            "the tunnel has been on the screen"
+        );
+        frames += 1;
+        assert!(frames < 1200, "the tunnel never ended");
+    }
+    assert!(frames > 0, "the tunnel lasted more than its first frame");
+    assert_eq!(
+        sim(&app).tunnel_shown(),
+        Some(false),
+        "the world is shown again"
+    );
+}

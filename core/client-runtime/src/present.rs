@@ -128,6 +128,13 @@ pub trait SceneMut: Scene {
     fn set_world_hidden(&mut self, hidden: bool) {
         let _ = hidden;
     }
+    /// Whether the portal tunnel has been on the screen since the last frame: pushed in once a
+    /// frame beside [`Self::set_world_hidden`]. While it has, the player has the tunnel to watch,
+    /// and a scene may build on the frame what it builds off it while the world is hidden with
+    /// nothing in its place.
+    fn set_tunnel_shown(&mut self, shown: bool) {
+        let _ = shown;
+    }
 
     // ---------------------------------------------------------------------------------------
     // writes
@@ -564,6 +571,9 @@ pub struct NullPresentationCounts {
     pub start_frame: u64,
     pub set_game_viewport: u64,
     pub draw_scene: u64,
+    /// How many of those draws were asked while the world was shown: a device draws no world
+    /// while it is hidden ([`Presentation::set_world_view_state`]).
+    pub world_drawn: u64,
     pub draw_ui: u64,
     pub end_frame: u64,
     pub skip_frame: u64,
@@ -598,6 +608,8 @@ pub struct NullPresentation {
     size: (u32, u32),
     texture_filtering: u32,
     counts: NullPresentationCounts,
+    /// Whether the application last said the world is hidden.
+    world_hidden: bool,
     ground_markers: Vec<dereth_client_contract::overlay::GroundMarker>,
     ground_marks: Vec<dereth_client_contract::overlay::GroundMark>,
     world_bands: Vec<dereth_client_contract::overlay::WorldBand>,
@@ -626,6 +638,7 @@ impl NullPresentation {
             size: (width, height),
             texture_filtering: 0,
             counts: NullPresentationCounts::default(),
+            world_hidden: false,
             ground_markers: Vec::new(),
             ground_marks: Vec::new(),
             world_bands: Vec::new(),
@@ -689,6 +702,9 @@ impl Presentation for NullPresentation {
         _world: Option<&crate::world_state::WorldState>,
     ) -> Result<(), PresentError> {
         self.counts.draw_scene += 1;
+        if !self.world_hidden {
+            self.counts.world_drawn += 1;
+        }
         Ok(())
     }
     fn end_frame(&mut self) -> Result<(), PresentError> {
@@ -933,7 +949,9 @@ impl Presentation for NullPresentation {
         self.counts.update_render_preferences += 1;
         Ok(crate::frame_events::RenderPrefWork::default())
     }
-    fn set_world_view_state(&mut self, _hidden: bool, _view_distance: Option<f32>) {}
+    fn set_world_view_state(&mut self, hidden: bool, _view_distance: Option<f32>) {
+        self.world_hidden = hidden;
+    }
 
     fn scene<'a>(
         &'a self,

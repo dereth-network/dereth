@@ -1666,6 +1666,12 @@ pub struct SceneDraw {
     /// own block may be built off the frame, and the remaster is handed the changes as they come
     /// rather than on the frame that next draws.
     pub(super) world_hidden: bool,
+    /// The portal tunnel has been on the screen since the last frame: the viewer's own block is
+    /// built on the frame again, as while the world is drawn.
+    pub(super) tunnel_shown: bool,
+    /// The landscape was let go for a teleport and the viewer's own block at the destination is
+    /// not built yet: while the world is hidden and the tunnel not yet on the screen, it waits.
+    pub(super) arriving: bool,
     /// The blocks, and the choice of levels each held, the degrade counters were last counted
     /// over ([`Self::refresh_degrade_stats`]): counted again only once they change.
     pub(super) degrade_stats_of: Option<(usize, u64)>,
@@ -5313,6 +5319,10 @@ macro_rules! impl_scene_writes {
 
             fn set_world_hidden(&mut self, hidden: bool) {
                 self.halves_mut().1.world_hidden = hidden;
+            }
+
+            fn set_tunnel_shown(&mut self, shown: bool) {
+                self.halves_mut().1.tunnel_shown = shown;
             }
 
             fn update(

@@ -769,7 +769,8 @@ impl SceneDraw {
     /// window at the position the accepted packet named.
     /// [`Self::stream`] performs the device-resource release and full arrivals later in this
     /// frame, after [`Self::sync_objects`] has run the queued
-    /// half.
+    /// half. The destination's own block waits for the portal tunnel while the world is hidden
+    /// (`bake_off_frame`).
     pub(crate) fn release_landscape_for_teleport(
         &mut self,
         ws: &mut WorldState,
@@ -794,6 +795,7 @@ impl SceneDraw {
         }
         let actions = ws.streamer.window.update_block(viewer);
         self.queue(ws, &actions);
+        self.arriving = true;
     }
 
     /// The frame's light pools and the env-cell burn-in. Both pools take only the light records

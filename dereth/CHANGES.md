@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - Fixed -r and -u not finding an admin's existing character.
 - Travel no longer gets stuck on steep slopes its route passed too close to.
+- Portals start their tunnel at once.
 - You can now send tells to NPCs, such as the Professors of Magic.
 - Tank: following another character no longer stops to turn at corners.
 - Fixed particles turning into white squares after switching the remaster off.
