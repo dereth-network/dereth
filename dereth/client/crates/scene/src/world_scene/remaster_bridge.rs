@@ -75,7 +75,8 @@ impl BakedPart {
 }
 
 /// What a room's draw does not keep of the room's record: the Environment piece its geometry
-/// comes from, its surfaces, whether it sees the outdoors, and its statics as they were placed.
+/// comes from, its surfaces, whether it sees the outdoors, its statics as they were placed, and
+/// its own light where a converted world's record gives it one.
 #[derive(Debug, Clone, Default)]
 pub(super) struct RoomRecord {
     environment: u32,
@@ -83,12 +84,14 @@ pub(super) struct RoomRecord {
     surfaces: Vec<u32>,
     seen_outside: bool,
     pub(super) placements: Vec<BakedPlacement>,
+    own_light: Option<std::sync::Arc<dereth_remaster::ac2_content::OwnRoomLight>>,
 }
 
 impl RoomRecord {
     pub(super) fn new(
         cell: &dereth_assets::world::EnvCell,
         placements: Vec<BakedPlacement>,
+        own_light: Option<std::sync::Arc<dereth_remaster::ac2_content::OwnRoomLight>>,
     ) -> Self {
         Self {
             environment: cell.environment.0,
@@ -96,6 +99,7 @@ impl RoomRecord {
             surfaces: cell.surfaces.iter().map(|s| s.0).collect(),
             seen_outside: cell.flags & 1 != 0,
             placements,
+            own_light,
         }
     }
 }
@@ -564,6 +568,7 @@ fn block_delta(
                     .iter()
                     .map(|p| placement(p, at))
                     .collect(),
+                own_light: c.remaster.own_light.clone(),
             }
         })
         .collect();
@@ -1219,6 +1224,7 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
         intensity: l.info.intensity,
         falloff: l.info.falloff,
         cone_angle: l.info.cone_angle,
+        own: super::remaster_ac2_content::own_falloff(l),
     };
     frame.light = rm::RetailLight {
         sun: v3(lighting.sunlight),
@@ -1246,6 +1252,10 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
             .map(pool_light)
             .collect(),
         statics: pools.statics.len(),
+        own_indoors: super::remaster_ac2_content::own_indoors(
+            &draw.ac2,
+            ws.viewer_cell().map(|c| c.0),
+        ),
     };
 
     // --- the sky --------------------------------------------------------------------------
@@ -1827,6 +1837,7 @@ fn outdoor_lamps(draw: &SceneDraw, ws: &WorldState) -> Vec<rm::Light> {
             intensity: info.intensity,
             falloff: info.falloff,
             cone_angle: info.cone_angle,
+            own: None,
         });
     };
     for o in ws.objects.values() {

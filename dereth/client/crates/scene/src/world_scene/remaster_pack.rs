@@ -766,6 +766,7 @@ impl PackAssets {
                     orm: m.metal_rough_image.map(picture_key),
                     normal_scale: m.normal_scale,
                     roughness: m.roughness,
+                    detail: None,
                 }),
         }
     }
@@ -782,6 +783,7 @@ impl PackAssets {
                 orm: Some(picture_key(MATERIAL_SURFACES + i)),
                 normal_scale: 1.0,
                 roughness: 1.0,
+                detail: None,
             },
         ))
     }

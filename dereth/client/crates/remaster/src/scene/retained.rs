@@ -256,6 +256,7 @@ mod tests {
                 seen_outside: false,
                 portals: Vec::new(),
                 placements: vec![placement(3, None)],
+                own_light: None,
             }],
             lights: Vec::new(),
             lamps: Vec::new(),

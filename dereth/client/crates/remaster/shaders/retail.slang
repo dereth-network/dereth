@@ -3,6 +3,7 @@
 // Everything here is in display values in [0, 1], as retail computes them per vertex.
 module retail;
 
+import ac2_content;
 import bindless;
 // The frame's rows, the light classes and the rows of a buffer, which every importer of this
 // module reads as its own.
@@ -46,9 +47,11 @@ float3 rgb_of(float3 hsv)
 
 // The fixed-function lights of light set `set` (at most eight indices into the light buffer),
 // at a point `p` with unit normal `n`: each point light's color times intensity times N.L over
-// distance inside its range, each directional one's times N.L.
+// distance inside its range, each directional one's times N.L. A converted world's own dungeon's
+// light falls off by its own attenuation instead (`ac2_content`'s `own_falloff_light`).
 // A light is four float4 rows in buffer `lights`: position and range, diffuse and type
-// (1 point, 2 spot, 3 directional), color, and intensity and falloff.
+// (1 point, 2 spot, 3 directional, 4 a point light with its own falloff), color, and intensity and
+// falloff.
 public float3 ff_lights(uint lights, uint sets, uint set, float3 p, float3 n)
 {
     uint4 head = row_u(sets, set * 3);
@@ -69,6 +72,10 @@ public float3 ff_lights(uint lights, uint sets, uint set, float3 p, float3 n)
             float3 L = -normalize(lp.xyz);
             sum += ld.rgb * max(dot(n, L), 0.0);
         }
+        else if (ld.w == OWN_FALLOFF)
+        {
+            sum += own_falloff_light(lights, l, p, n);
+        }
         else
         {
             float3 d = lp.xyz - p;
@@ -86,14 +93,15 @@ public float3 ff_lights(uint lights, uint sets, uint set, float3 p, float3 n)
 
 // The static lights burned into a room's walls at a point `p` with normal `n`: every static
 // light of the frame (the first `statics` of buffer `lights`), each channel capped at the light's
-// color, the sum clamped and truncated to a byte.
+// color, the sum clamped and truncated to a byte. A converted world's own dungeon's point light is
+// burned as retail's is.
 public float3 burn(uint lights, uint statics, float3 p, float3 n)
 {
     float3 c = float3(0.0, 0.0, 0.0);
     for (uint l = 0; l < statics; l++)
     {
         float4 ld = row(lights, l * 4 + 1);
-        if (ld.w != 1.0)
+        if (ld.w != 1.0 && ld.w != OWN_FALLOFF)
         {
             continue;
         }

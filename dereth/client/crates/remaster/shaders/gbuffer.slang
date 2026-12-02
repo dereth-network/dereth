@@ -6,7 +6,9 @@
 // lights burned in plus every dynamic light. With the light worked out per vertex
 // (`FRAME_SCREEN.y` 0) the light target holds it, interpolated as retail interpolates it; with
 // the light worked out per pixel (1) it holds what the resolve cannot know: the surface's own
-// glow.
+// glow. A converted world's room's walls take its own light in place of the burn, and its surfaces
+// their own detail (`ac2_content`).
+import ac2_content;
 import bindless;
 import intent;
 import lift;
@@ -41,14 +43,18 @@ struct Push
     // For the outdoor surfaces drawn over the frame when the viewer stands inside, the material
     // target, whose interior pixels they leave alone (~0 for none).
     uint interior_mask;
-    // The materials' maps: per entry the normal map, the roughness map (each ~0 for none) and the
-    // normal's strength.
+    // The materials' maps, two rows an entry: the normal map, the roughness map (each ~0 for
+    // none), the normal's strength and the roughness; then a converted world's surface's own
+    // detail picture (~0 for none) and its tiling.
     uint maps;
     // The weather's constants (~0 for none): what stands out in the rain is drawn wet.
     uint weather;
     // Where a draw's instances are several items of one mesh: each instance's item, from the
     // draw's first instance on (~0 where the first instance is the item itself).
     uint remap;
+    // The room light pool: a converted world's rooms' own light, a word for each vertex of each
+    // such room's piece.
+    uint room_light;
 };
 
 // A vertex's rows: its position and normal, its texture coordinates, then its tangent and, in
@@ -210,7 +216,17 @@ Varyings vs_main(uint vertex : SV_VertexID
     float3 emissive;
     if (it.class_ == CLASS_CELL)
     {
-        emissive = burn(push.lights, uint(row(push.frame, FRAME_SCREEN).w), p.xyz, N);
+        // A converted world's room takes the light its record gives each vertex in place of the
+        // burn.
+        uint own = own_light_at(push.instances, at);
+        if (own != 0)
+        {
+            emissive = own_room_light(push.room_light, own, vertex);
+        }
+        else
+        {
+            emissive = burn(push.lights, uint(row(push.frame, FRAME_SCREEN).w), p.xyz, N);
+        }
         sum = ff_lights(push.lights, push.sets, push.room_set, p.xyz, N);
     }
     else
@@ -262,7 +278,9 @@ Varyings vs_main(uint vertex : SV_VertexID
 
 // The surface's own color at `uv`: its texture, or white where it has none, under its detail
 // texture where it takes one: the detail's color plus its inverse alpha, faded out as the
-// vertex's alpha does.
+// vertex's alpha does. A converted world's surface with a detail of its own takes that in place
+// of its class's, while its class's is drawn: a room's walls' while the rooms' is, anything
+// else's while the buildings' is.
 float4 texel(Item it, uint4 m, float2 uv, float alpha)
 {
     float4 t = float4(1.0, 1.0, 1.0, 1.0);
@@ -270,6 +288,12 @@ float4 texel(Item it, uint4 m, float2 uv, float alpha)
     {
         uint s = (it.flags & ITEM_TILED) != 0 ? push.wrap : push.clamp;
         t = sample(m.x, s, uv);
+    }
+    uint class_detail = (it.flags & ITEM_ROOM) != 0 ? push.room_detail : push.building_detail;
+    if (own_detail(push.maps, asuint(row(push.materials, it.material * 2 + 1).w), push.wrap, uv,
+                   alpha, class_detail != 0xFFFFFFFF, t))
+    {
+        return t;
     }
     uint detail = 0xFFFFFFFF;
     float tiling = 1.0;
@@ -346,13 +370,14 @@ Targets fs_main(Varyings in)
         discard;
     }
     // The normal, bent by the material's normal map where it has one, and its roughness (1,
-    // the most, for retail's surfaces, which have no maps).
+    // the most, for retail's surfaces, which have no maps). A material's maps are two rows: its
+    // normal and roughness maps, then its own detail.
     float3 n = normalize(in.normal);
     float roughness = 1.0;
     uint maps = asuint(mf.w);
     if (maps != 0xFFFFFFFF)
     {
-        uint4 mp = row_u(push.maps, maps);
+        uint4 mp = row_u(push.maps, maps * 2);
         uint s = (it.flags & ITEM_TILED) != 0 ? push.wrap : push.clamp;
         if (mp.x != 0xFFFFFFFF)
         {

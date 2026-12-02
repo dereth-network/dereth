@@ -13,6 +13,7 @@
 //!
 //! | Module | What it owns |
 //! |---|---|
+//! | [`ac2_content`] | what only a world converted from Asheron's Call 2 draws: its rooms' own light, its dungeons' own falloff, its surfaces' own detail |
 //! | [`assets`] | the meshes, materials, textures and ground surfaces drawn with, decoded once and held while used |
 //! | [`look`] | the look: the adjustments laid over retail's light inputs, and where they come from |
 //! | [`hook`] | the remaster hooked into the Vulkan device, and where the scene's frames wait for it |
@@ -20,6 +21,7 @@
 //! | [`scene`] | the scene's changes and each frame's state as plain data, and the retained scene they build |
 //! | [`shaders`] | the shaders, compiled ahead of time and embedded: each entry point's blobs |
 
+pub mod ac2_content;
 pub mod assets;
 #[cfg(test)]
 mod counting_alloc;

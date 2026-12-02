@@ -2,6 +2,7 @@
 //! as it was made to: its dungeons in their own light ([`lighting`]), its rooms lit as their own
 //! lights bake them ([`room_light`]), its walls and floors under their own detail pictures
 //! ([`detail`]) and its sky in its own colors by the hour (read here, drawn by [`crate::sky`]).
+//! The remaster is handed the same records for its own drawing (`remaster_ac2_content`).
 //!
 //! Each piece acts only where the world's own records ([`dereth_assets::ac2_content`]) name what it
 //! changes: a dungeon's cells, a surface, the sky. The game's own content never reaches it, and a

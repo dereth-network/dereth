@@ -64,6 +64,9 @@ mod skinned;
 pub use remaster_assets::DatAssets;
 pub use skinned::SkinCosts;
 #[cfg(feature = "remaster")]
+#[path = "remaster_ac2_content.rs"]
+mod remaster_ac2_content;
+#[cfg(feature = "remaster")]
 #[path = "remaster_bridge.rs"]
 mod remaster_bridge;
 #[cfg(feature = "remaster")]

@@ -70,6 +70,8 @@ pub struct Plan {
     ground_splats: u32,
     /// The materials' maps.
     material_maps: u32,
+    /// A converted world's rooms' own light.
+    room_light: u32,
     /// The ground as a grid of patches, when it is drawn so.
     drawn_ground: Option<super::drawn::DrawnPlan>,
     ground_drawn: u32,
@@ -921,6 +923,7 @@ impl Renderer {
             ground_cells: self.scene.ground_cells.index,
             ground_splats: self.scene.splats.index,
             material_maps: self.scene.material_maps.index,
+            room_light: self.scene.room_light.index,
             drawn_ground,
             ground_drawn: self.ground_drawn.index,
             ground_groups,
@@ -1423,6 +1426,7 @@ impl Plan {
             self.material_maps,
             self.weather_table(),
             remap,
+            self.room_light,
         ])
     }
 

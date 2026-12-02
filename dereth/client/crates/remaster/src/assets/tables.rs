@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::terrain::Splat;
 use super::{
-    terrain, AssetKey, AssetSink, AssetSource, CellPieceKey, Material, MaterialKey, Mesh, MeshKey,
-    SurfaceRef, TerrainSurface, Texture, TextureKey, Use,
+    terrain, AssetKey, AssetSink, AssetSource, CellPieceKey, Material, MaterialKey, MaterialMaps,
+    Mesh, MeshKey, SurfaceRef, TerrainSurface, Texture, TextureKey, Use,
 };
 use crate::scene::{Block, BlockId, Object, ObjectKey, Placement, SceneDelta};
 
@@ -263,7 +263,7 @@ impl AssetTables {
             };
             let maps = maps
                 .iter()
-                .flat_map(|m| m.normal.iter().chain(m.orm.iter()))
+                .flat_map(MaterialMaps::pictures)
                 .map(|t| (t.clone(), false))
                 .collect::<Vec<_>>();
             for (t, clip) in texture.map(|t| (t, clip_map)).into_iter().chain(maps) {
@@ -683,10 +683,7 @@ impl AssetTables {
         if let Some(t) = texture {
             self.hold_texture(h, &t, clip_map, src);
         }
-        for t in maps
-            .iter()
-            .flat_map(|m| m.normal.iter().chain(m.orm.iter()))
-        {
+        for t in maps.iter().flat_map(MaterialMaps::pictures) {
             self.hold_texture(h, t, false, src);
         }
     }

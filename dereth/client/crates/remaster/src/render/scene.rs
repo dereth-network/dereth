@@ -164,7 +164,11 @@ impl Pooled {
     }
 
     /// A run of `len` elements, the pool grown to fit when it must.
-    fn take(&mut self, d: &mut Device, len: u32) -> Result<Range<u32>, dereth_gfx::Error> {
+    pub(crate) fn take(
+        &mut self,
+        d: &mut Device,
+        len: u32,
+    ) -> Result<Range<u32>, dereth_gfx::Error> {
         if let Some(r) = self.pool.take(len) {
             return Ok(r);
         }
@@ -187,7 +191,12 @@ impl Pooled {
     }
 
     /// Write `bytes` at element `at`.
-    fn write(&self, d: &mut Device, at: u32, bytes: &[u8]) -> Result<(), dereth_gfx::Error> {
+    pub(crate) fn write(
+        &self,
+        d: &mut Device,
+        at: u32,
+        bytes: &[u8],
+    ) -> Result<(), dereth_gfx::Error> {
         d.write_buffer(self.buffer, u64::from(at) * u64::from(self.stride), bytes)
     }
 }
@@ -215,7 +224,8 @@ pub struct MaterialGpu {
     pub alpha_test: bool,
     /// It is added onto what is behind it: retail's blend for it adds the destination whole.
     pub additive: bool,
-    /// Its maps' place in the maps table, when it has maps.
+    /// Its maps' place in the maps table, when it has maps: two rows each, its normal and
+    /// roughness maps, then its own detail ([`crate::ac2_content::own_detail_row`]).
     pub maps: Option<u32>,
     /// Its picture's place in the table (`NONE` when it has none or it is not held).
     pub picture: u32,
@@ -342,6 +352,9 @@ pub struct BlockGpu {
     pub levels: Vec<u8>,
     /// How many of its parts are ground cover ([`GpuScene::mark_cover`]).
     pub cover_parts: usize,
+    /// Its rooms' own light in the room light pool, for a converted world's rooms that have it
+    /// ([`crate::ac2_content::OwnRoomLight`]); empty for every retail block.
+    pub room_light: Range<u32>,
 }
 
 /// One object on the device.
@@ -361,8 +374,11 @@ pub struct GpuScene {
     pub items: Pooled,
     pub materials: Pooled,
     /// The materials' maps: a normal map, an occlusion-roughness-metalness map and the normal's
-    /// strength, for the materials that have them.
+    /// strength, then a converted world's surface's own detail, two rows a material that has any.
     pub material_maps: Pooled,
+    /// A converted world's rooms' own light: a word for each vertex of each such room's piece
+    /// ([`crate::ac2_content::OwnRoomLight::words`]).
+    pub room_light: Pooled,
     pub ground_vertices: Pooled,
     pub ground_cells: Pooled,
     /// The ground's splats, [`SPLAT_ROWS`] rows each, and each one's place by its key.
@@ -486,9 +502,10 @@ impl GpuScene {
                 d,
                 "remaster material maps",
                 1 << 8,
-                16,
+                32,
                 BufferUsage::default(),
             )?,
+            room_light: Pooled::new(d, "remaster room light", 1 << 10, 4, BufferUsage::default())?,
             ground_vertices: Pooled::new(
                 d,
                 "remaster ground",
@@ -593,6 +610,7 @@ impl GpuScene {
             &mut self.items,
             &mut self.materials,
             &mut self.material_maps,
+            &mut self.room_light,
             &mut self.ground_vertices,
             &mut self.ground_cells,
             &mut self.splats,
@@ -908,12 +926,14 @@ impl GpuScene {
         }
         let instances = self.instances.take(d, instance_count)?;
         let items = self.items.take(d, item_count)?;
+        let (room_light, own_light) = self.own_room_lights(d, tables, block)?;
         let mut gpu = BlockGpu {
             slot,
             generation: block.generation,
             instances: instances.clone(),
             items: items.clone(),
             levels: vec![0; block.degrades.len()],
+            room_light,
             ..BlockGpu::default()
         };
         let mut inst = instances.start;
@@ -1047,14 +1067,18 @@ impl GpuScene {
         for (k, room) in block.rooms.iter().enumerate() {
             let this = inst;
             inst += 1;
-            instance_rows.extend(Self::instance_bytes(
+            let mut row = Self::instance_bytes(
                 room.frame,
                 Vec3::ONE,
                 slot,
                 class::CELL,
                 gpu.rooms[k].key.min(ROOM_KEYS),
                 NONE,
-            ));
+            );
+            if let Some(at) = own_light.get(k).copied().flatten() {
+                crate::ac2_content::own_light_row(&mut row, at);
+            }
+            instance_rows.extend(row);
             let start = item;
             let key = MeshKey::CellPiece(crate::assets::CellPieceKey {
                 environment: room.environment,
@@ -1113,6 +1137,7 @@ impl GpuScene {
             self.static_generation += 1;
             self.instances.pool.give(b.instances);
             self.items.pool.give(b.items);
+            self.room_light.pool.give(b.room_light);
             if b.slot != NONE {
                 self.slots.give(b.slot..b.slot + 1);
             }
@@ -1148,7 +1173,7 @@ impl GpuScene {
     }
 
     /// Every pool.
-    fn pools(&self) -> [&Pooled; 9] {
+    fn pools(&self) -> [&Pooled; 10] {
         [
             &self.vertices,
             &self.indices,
@@ -1156,6 +1181,7 @@ impl GpuScene {
             &self.items,
             &self.materials,
             &self.material_maps,
+            &self.room_light,
             &self.ground_vertices,
             &self.ground_cells,
             &self.splats,
@@ -1801,12 +1827,16 @@ impl Sink<'_> {
                     k.and_then(|k| self.scene.textures.get(k))
                         .map_or(NONE, |(_, i)| *i)
                 };
-                let row = words(&[
+                let mut row = words(&[
                     tex(mp.normal.as_ref()),
                     tex(mp.orm.as_ref()),
                     mp.normal_scale.to_bits(),
                     mp.roughness.clamp(0.0, 1.0).to_bits(),
                 ]);
+                row.extend(words(&crate::ac2_content::own_detail_row(
+                    mp.detail.as_ref(),
+                    |k| tex(Some(k)),
+                )));
                 self.scene.material_maps.write(self.d, at, &row)?;
                 Some(at)
             }

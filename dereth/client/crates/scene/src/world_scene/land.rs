@@ -990,7 +990,15 @@ impl LandContext {
                 own_light,
                 burned_count: None,
                 #[cfg(feature = "remaster")]
-                remaster: super::remaster_bridge::RoomRecord::new(&d.cell, cell_placed),
+                remaster: super::remaster_bridge::RoomRecord::new(
+                    &d.cell,
+                    cell_placed,
+                    super::remaster_ac2_content::room_own_light(
+                        self.bake.room_light.as_deref(),
+                        d.id.0,
+                        &d.structure.vertex_array.vertices,
+                    ),
+                ),
             });
             registered.push(elsewhere);
         }

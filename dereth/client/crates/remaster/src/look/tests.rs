@@ -32,8 +32,10 @@ fn dusk() -> RetailLight {
             intensity: 100.0,
             falloff: 8.0,
             cone_angle: 0.0,
+            own: None,
         }],
         statics: 1,
+        own_indoors: false,
     }
 }
 

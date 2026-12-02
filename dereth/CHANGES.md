@@ -31,6 +31,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: rooms and dungeons lit by every one of AC2's own lights.
 - New Dereth: walls, floors, buildings and props keep AC2's own detail textures.
 - New Dereth: portal swirls, fires and other AC2 glows are no longer twice as bright.
+- Remaster: New Dereth's dungeons and buildings keep AC2's light and detail.
 - Clients in the background now draw the remaster more cheaply.
 - Remaster: new Water reflections option.
 - Tank: changing a setting no longer stops the plugin.

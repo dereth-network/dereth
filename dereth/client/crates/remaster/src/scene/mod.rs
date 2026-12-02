@@ -230,6 +230,10 @@ pub struct Room {
     pub portals: Vec<Portal>,
     /// Its statics, in the cell's order.
     pub placements: Vec<Placement>,
+    /// Its own light, where a converted world's record gives it one: its walls' baked light in
+    /// place of retail's burn ([`crate::ac2_content::OwnRoomLight`]). `None` for every retail
+    /// room.
+    pub own_light: Option<std::sync::Arc<crate::ac2_content::OwnRoomLight>>,
 }
 
 /// One opening of a cell.
@@ -768,6 +772,10 @@ pub struct RetailLight {
     pub lights: Vec<Light>,
     /// How many of [`Self::lights`] are static.
     pub statics: usize,
+    /// Whether the viewer stands in a converted world's own dungeon or room, which the world's
+    /// records light: the indoor lamps leave it to that light ([`crate::ac2_content::lamps_for`]).
+    /// Never, in a retail world.
+    pub own_indoors: bool,
 }
 
 /// The world's fog.
@@ -791,6 +799,9 @@ pub struct Light {
     pub intensity: f32,
     pub falloff: f32,
     pub cone_angle: f32,
+    /// How it lights what stands in its reach where it is a light of a converted world's own
+    /// dungeon ([`crate::ac2_content::OwnFalloff`]); `None` for every retail light.
+    pub own: Option<crate::ac2_content::OwnFalloff>,
 }
 
 /// One object of the sky.

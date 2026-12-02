@@ -1216,10 +1216,11 @@ impl LampsPass {
         {
             self.last = None;
         }
-        if !self.settings.any() {
+        let frame = inputs.frame;
+        let settings = crate::ac2_content::lamps_for(self.settings, frame);
+        if !settings.any() {
             return Ok(None);
         }
-        let frame = inputs.frame;
         // The flicker follows the scene's clock, so the same frames flicker alike however fast
         // they are drawn. A clock that went back (a new scene) starts it again.
         let from = match self.lit_from {
@@ -1231,7 +1232,7 @@ impl LampsPass {
         let (lamps, halos) = lamps_of(
             frame,
             &self.outdoor,
-            self.settings,
+            settings,
             &mut self.calibration,
             (frame.clock - from) as f32,
         );
@@ -1255,7 +1256,7 @@ impl LampsPass {
                 halos: &halos,
                 view,
                 rows: &[
-                    frame_rows(&view, frame, self.settings),
+                    frame_rows(&view, frame, settings),
                     room_rows(frame, &self.rooms, inputs.room_keys, &lamps),
                 ]
                 .concat(),
@@ -1540,6 +1541,7 @@ mod tests {
                 intensity: 100.0,
                 falloff: 4.0,
                 cone_angle: 0.0,
+                own: None,
             },
             Light {
                 kind: LightKind::Point,
@@ -1550,6 +1552,7 @@ mod tests {
                 intensity: 2.25,
                 falloff: 10.0,
                 cone_angle: 0.0,
+                own: None,
             },
         ];
         frame.light.statics = 1;
@@ -1672,6 +1675,7 @@ mod tests {
             intensity: 1.0,
             falloff: 5.0,
             cone_angle: 0.0,
+            own: None,
         }];
         let mut c = Calibration::default();
         let (lamps, halos) = lamps_of(&frame, &outdoor, OUTDOORS, &mut c, 0.0);
@@ -1733,6 +1737,7 @@ mod tests {
             intensity: 100.0,
             falloff: 5.0,
             cone_angle: 0.0,
+            own: None,
         }];
         let mut c = Calibration::default();
         let (lamps, _) = lamps_of(&frame, &outdoor, OUTDOORS, &mut c, 0.0);

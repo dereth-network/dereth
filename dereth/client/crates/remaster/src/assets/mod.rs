@@ -174,7 +174,8 @@ pub fn tangents(mesh: &Mesh) -> Vec<[f32; 4]> {
 
 /// The maps a material brings beyond its picture: a normal map (tangent space, its red and green
 /// the normal's first two components), and an occlusion, roughness and metalness map (its green
-/// the roughness). Retail's surfaces have none.
+/// the roughness); and a converted world's surface's own detail picture. Retail's surfaces have
+/// none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialMaps {
     pub normal: Option<TextureKey>,
@@ -184,6 +185,20 @@ pub struct MaterialMaps {
     /// The roughness the map's green is multiplied by, or where there is no map the roughness
     /// itself (glTF's roughness factor): 1 the roughest.
     pub roughness: f32,
+    /// The surface's own detail picture, where a converted world's record names one
+    /// ([`crate::ac2_content::OwnDetail`]).
+    pub detail: Option<crate::ac2_content::OwnDetail>,
+}
+
+impl MaterialMaps {
+    /// The pictures the maps draw with: the normal map's, the occlusion map's and the own
+    /// detail's, each where there is one.
+    pub fn pictures(&self) -> impl Iterator<Item = &TextureKey> {
+        self.normal
+            .iter()
+            .chain(self.orm.iter())
+            .chain(self.detail.iter().map(|d| &d.picture))
+    }
 }
 
 /// How a subset is described while a mesh is built: its surface and its two polygon flags.

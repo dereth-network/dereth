@@ -52,6 +52,64 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.converted-content.the-games-own-places-draw-in-the-remaster-as-they-always-have",
+        says: "With the remaster on, with retail's light alone and with every box a player \
+               ticks, a dungeon room with its lights, a training academy room, a mine and a \
+               town's buildings draw exactly as before, byte for byte, with no converted world's \
+               records and with records naming only other places.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-RETAIL"),
+        station: "dereth-client::gpu::rendering::converted_content::remaster::the_games_own_places_draw_in_the_remaster_as_they_always_have_whatever_a_converted_world_names_elsewhere",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-remaster-details-a-worlds-own-surface-by-its-own-picture",
+        says: "With the remaster on and Environment Detail Textures on, a surface a world's \
+               overlay names in its surface detail, a building's, a room's or a placed object's, \
+               is detailed by its own picture at its own tiling, added less a half before it is \
+               lit, in place of its class's detail; with the option off it takes no detail.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-surface-detail",
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-DETAIL"),
+        station: "dereth-client::gpu::rendering::converted_content::remaster::a_surface_the_world_details_takes_its_own_picture_in_the_remaster_only_with_the_option_on",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-remaster-gives-a-worlds-own-room-its-own-light",
+        says: "With the remaster on, a room a world's overlay names in its room light takes the \
+               colors the record gives its vertices as its walls' light, with the ambient and the \
+               moving lights added, in place of the burn of the nearest lights, with every box \
+               as with retail's light alone; a brighter record lights it brighter.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-room-light",
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-ROOM-LIGHT"),
+        station: "dereth-client::gpu::rendering::converted_content::remaster::a_room_the_world_lights_takes_its_own_light_in_the_remaster",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-remaster-leaves-a-worlds-own-dungeon-to-its-own-light",
+        says: "While the viewer stands in a dungeon a world's overlay lights or a room its room \
+               light names, the remaster's indoor lamps light nothing, leaving the dungeon to its \
+               own light; the outdoor lamps, and the indoor lamps anywhere else, are as asked.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-light",
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-LAMPS"),
+        station: "dereth-remaster::lib::ac2_content::tests::the_indoor_lamps_leave_a_worlds_own_dungeon_to_its_own_light",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.converted-content.the-remaster-lights-what-stands-in-a-worlds-own-dungeon-by-its-own-falloff",
+        says: "With the remaster on, in a dungeon a world's overlay lights, what stands in it is \
+               lit by each of the dungeon's lights at its own strength and falloff and the walls \
+               take the rooms' own light, so the remaster draws the dungeon as near the classic \
+               look as it draws the game's own dungeons.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-dungeon-light",
+        evidence: Evidence::Private("AC-EVID-AC2-REMASTER-FALLOFF"),
+        station: "dereth-client::gpu::rendering::converted_content::remaster::a_dungeon_the_world_lights_is_drawn_in_the_remaster_as_the_classic_look_draws_it",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.culling.an-object-outside-the-view-cone-is-not-drawn",
         says: "An object standing behind the camera is not drawn at all, so it cannot be drawn as \
                the highlighted selection either, while an object in front of the camera in the \

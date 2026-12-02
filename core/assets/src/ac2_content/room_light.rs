@@ -157,6 +157,12 @@ impl RoomLight {
         self.entries.is_empty()
     }
 
+    /// Whether the record names room `cell`.
+    #[must_use]
+    pub fn names(&self, cell: u32) -> bool {
+        self.entries.binary_search_by_key(&cell, |e| e.cell).is_ok()
+    }
+
     /// The colors of room `cell`'s vertices, unpacked, if the record names it; `None` too for
     /// colors that will not unpack to their count.
     #[must_use]
@@ -207,9 +213,11 @@ mod tests {
         let back = RoomLight::decode(&b).unwrap();
         assert_eq!(back.len(), 3);
         for c in cells() {
+            assert!(back.names(c.cell), "{:#010X}", c.cell);
             assert_eq!(back.of(c.cell), Some(c.colors), "{:#010X}", c.cell);
         }
         assert!(back.of(0xFEF1_0272).is_none());
+        assert!(!back.names(0xFEF1_0272));
         // A room all black is kept as its count alone, and a lit one packed smaller than its colors.
         let unpacked = 3 * (40 + 2 + 7);
         assert!(b.len() < 12 + 3 * 12 + unpacked, "{} bytes", b.len());

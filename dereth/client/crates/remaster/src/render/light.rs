@@ -272,7 +272,8 @@ pub fn air_drawn(mut rows: Rows, air: bool) -> Rows {
 }
 
 /// The light pools, four rows a light: where it is and its range, its diffuse and its type, its
-/// color, and its intensity and falloff for the static burn.
+/// color, and its intensity and falloff for the static burn; a converted world's dungeon's light
+/// with its own falloff in them too ([`crate::ac2_content::own_falloff_rows`]).
 #[must_use]
 pub fn light_rows(light: &RetailLight) -> Rows {
     let mut r = Rows::default();
@@ -282,15 +283,21 @@ pub fn light_rows(light: &RetailLight) -> Rows {
             LightKind::Spot => (l.position, 2.0),
             LightKind::Directional => (l.direction, 3.0),
         };
-        r.f([p.x, p.y, p.z, l.falloff * 1.5]);
-        r.f([
-            l.color[0] * l.intensity,
-            l.color[1] * l.intensity,
-            l.color[2] * l.intensity,
-            kind,
-        ]);
-        r.f([l.color[0], l.color[1], l.color[2], 0.0]);
-        r.f([l.intensity, l.falloff, 0.0, 0.0]);
+        let mut rows = [
+            [p.x, p.y, p.z, l.falloff * 1.5],
+            [
+                l.color[0] * l.intensity,
+                l.color[1] * l.intensity,
+                l.color[2] * l.intensity,
+                kind,
+            ],
+            [l.color[0], l.color[1], l.color[2], 0.0],
+            [l.intensity, l.falloff, 0.0, 0.0],
+        ];
+        crate::ac2_content::own_falloff_rows(l, &mut rows);
+        for row in rows {
+            r.f(row);
+        }
     }
     r
 }
@@ -385,6 +392,7 @@ mod tests {
             intensity: 2.0,
             falloff,
             cone_angle: 0.0,
+            own: None,
         }
     }
 

@@ -488,8 +488,9 @@ pub static DIVERGENCES: &[Divergence] = &[
                  for 2.25); and what stands in the dungeon is lit by each of its lights at the \
                  light's own strength (its intensity over 0.14 times its reach squared), falling \
                  off over one plus ten times the square of the distance over the reach, in place \
-                 of the full intensity over the distance. Every other dungeon, as every retail \
-                 world's are, is lit as before. The final client lit every dungeon alike.",
+                 of the full intensity over the distance. The remaster draws it in the same light, \
+                 and its indoor lamps leave it to that light. Every other dungeon, as every \
+                 retail world's are, is lit as before. The final client lit every dungeon alike.",
         why: "Dungeons made to be seen in their own light, such as those built from \
               Asheron's Call 2, keep their dark, their colors and their haze instead of the \
               game's bright even light, and the creatures and things in them are no brighter \
@@ -515,8 +516,9 @@ pub static DIVERGENCES: &[Divergence] = &[
                  lists for them (each falling off over one plus ten times the square of the \
                  distance over its reach, with no cut-off), in place of the burn of the nearest \
                  static lights about the player; the ambient and the lights about it add to it as \
-                 before. Every other room, as every retail world's are, is burned as before. The \
-                 final client burned every room with its nearest lights alike.",
+                 before; the remaster lights the room's walls with the same colors. Every other \
+                 room, as every retail world's are, is burned as before. The final client burned \
+                 every room with its nearest lights alike.",
         why: "Rooms made to be lit by every one of their lights, such as those built from \
               Asheron's Call 2, keep their pools of light and their dark corners.",
     },
@@ -550,7 +552,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                  overlay names in its surface detail is detailed by its own picture, at its own \
                  tiling, added to the surface (less a half) before it is lit, in place of the \
                  region's building or dungeon detail multiplied over it; a placed object's \
-                 surface it names is detailed by its own picture the same way. Every other \
+                 surface it names is detailed by its own picture the same way, in the classic look \
+                 and the remaster alike. Every other \
                  surface, as every retail world's are, is detailed as before. The final client \
                  detailed every building surface alike, every dungeon surface alike, and no \
                  object.",

@@ -66,6 +66,8 @@ pub struct DatAssets<'a> {
     pictures: Option<&'a RefCell<super::remaster_pictures::Pictures>>,
     /// The skinned bodies the files give, made once a setup; none while they are not drawn.
     bodies: Option<&'a RefCell<Bodies>>,
+    /// A converted world's surfaces' own detail pictures; none for a retail world.
+    surface_detail: Option<Arc<dereth_assets::ac2_content::surface_detail::SurfaceDetail>>,
 }
 
 /// The skinned bodies the files give, by setup, as the remaster draws them; `None` for a setup
@@ -101,6 +103,7 @@ impl<'a> DatAssets<'a> {
             pack: None,
             pictures: None,
             bodies: None,
+            surface_detail: None,
         }
     }
 
@@ -149,6 +152,7 @@ impl<'a> DatAssets<'a> {
         s.drawn = land.drawn;
         s.ground_store = land.ground_store.as_ref();
         s.merge_shift = land.merge.shift;
+        s.surface_detail.clone_from(&land.bake.surface_detail);
         s
     }
 
@@ -409,6 +413,12 @@ impl AssetSource for DatAssets<'_> {
             Some((picture, maps)) => (Some(picture), Some(maps)),
             None => (texture, None),
         };
+        // A converted world's surface's own detail picture.
+        let maps = super::remaster_ac2_content::own_detail(
+            self.surface_detail.as_deref(),
+            key.surface,
+            maps,
+        );
         let mut m = Material {
             kind: kind::Kind::Item,
             surface_type: state.r#type,

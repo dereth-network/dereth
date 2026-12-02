@@ -298,6 +298,7 @@ fn block(id: crate::scene::BlockId) -> Block {
             seen_outside: false,
             portals: Vec::new(),
             placements: vec![placement(vec![part(3, None)])],
+            own_light: None,
         }],
         lights: Vec::new(),
         lamps: Vec::new(),
