@@ -12,6 +12,7 @@ mod ac2_content;
 mod land;
 #[path = "lighting.rs"]
 mod lighting;
+pub use lighting::bind_lights;
 pub(crate) use lighting::*;
 #[path = "baking.rs"]
 mod baking;

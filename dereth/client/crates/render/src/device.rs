@@ -383,6 +383,9 @@ pub struct PerDrawConstants {
     /// `y` = 1 when stage 1 holds a detail texture, i.e. when the mesh subset draw
     /// decided to use detail. `y == 0` (the `Default`) is every draw without detail, and
     /// the pixel shader then never samples `t1`.
+    /// `z` = how much a converted world's room doubles its lit colour by
+    /// (`dereth_world_render::ac2_content::ROOM_LIGHT_SCALE`); 0 (the `Default`, every other
+    /// draw) leaves it as it is.
     pub detail_params: [f32; 4],
     /// **The normal transform under a per-axis scale.** Fixed-function lighting takes a normal
     /// through the inverse transpose of the world matrix. For a world matrix that is a rotation

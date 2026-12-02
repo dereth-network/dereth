@@ -482,15 +482,19 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "CD-ac2-dungeon-light",
         title: "A world can light its own dungeons",
         change: "In a dungeon a world's overlay names in its dungeon light, the indoor ambient \
-                 is the dungeon's own color, twice over, in place of the game's dim white; the \
+                 is the dungeon's own color in place of the game's dim white; the \
                  dungeon's own fog, when it has one, is drawn while the player is inside, \
-                 whatever the hour outside; the light the viewer carries is dimmer (1.0 \
-                 for 2.25); and what stands in the dungeon is lit by each of its lights at the \
+                 whatever the hour outside; the viewer carries no light, as in Asheron's Call \
+                 2; and what stands in the dungeon is lit by each of its lights at the \
                  light's own strength (its intensity over 0.14 times its reach squared), falling \
                  off over one plus ten times the square of the distance over the reach, in place \
-                 of the full intensity over the distance. The remaster draws it in the same light, \
-                 and its indoor lamps leave it to that light. Every other dungeon, as every \
-                 retail world's are, is lit as before. The final client lit every dungeon alike.",
+                 of the full intensity over the distance, as are the lights a converted land's own \
+                 things carry there; and the lit color of what stands in it is doubled, as Asheron's \
+                 Call 2 doubles it. The game's own lights there (an object, creature or spell of \
+                 the game's) light it as they light anything elsewhere. The remaster draws it in \
+                 the same light, doubled the same way, and its indoor lamps leave it to that light. Every other dungeon, \
+                 as every retail world's are, is lit as before. The final client lit every dungeon \
+                 alike.",
         why: "Dungeons made to be seen in their own light, such as those built from \
               Asheron's Call 2, keep their dark, their colors and their haze instead of the \
               game's bright even light, and the creatures and things in them are no brighter \
@@ -514,11 +518,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         change: "A room a world's overlay names in its room light takes the color the record \
                  gives each of its vertices, as Asheron's Call 2 baked every light its record \
                  lists for them (each falling off over one plus ten times the square of the \
-                 distance over its reach, with no cut-off), in place of the burn of the nearest \
+                 distance over its reach, with no cut-off) and shaded it by how squarely that \
+                 light meets the surface, in place of the burn of the nearest \
                  static lights about the player; the ambient and the lights about it add to it as \
-                 before; the remaster lights the room's walls with the same colors. Every other \
-                 room, as every retail world's are, is burned as before. The final client burned \
-                 every room with its nearest lights alike.",
+                 before, and the room's lit color is then doubled before its picture takes it, as \
+                 Asheron's Call 2's stages double theirs; the remaster lights the room's walls with \
+                 the same colors, doubled the same way. The game's own lights (an object, creature or spell of the \
+                 game's) add to the doubled color as they add to any room's, and fill it no brighter \
+                 than they fill any room. Every other room, as every retail world's are, is burned \
+                 and drawn as before. The final client burned every room with its nearest lights \
+                 alike and doubled none.",
         why: "Rooms made to be lit by every one of their lights, such as those built from \
               Asheron's Call 2, keep their pools of light and their dark corners.",
     },

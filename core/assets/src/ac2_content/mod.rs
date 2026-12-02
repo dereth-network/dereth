@@ -42,6 +42,14 @@ pub const RECORDS: [(DataId, &str); 5] = [
     (PARTICLE_CURVES, "particle curves"),
 ];
 
+/// Whether setup `id` is one a converted land made (its props', creatures' or the rest of its
+/// bands, [`dereth_dat::bands`]), whose lights are Asheron's Call 2's; a retail setup or a world's
+/// own is the game's.
+#[must_use]
+pub fn is_converted_setup(id: DataId) -> bool {
+    dereth_dat::bands::props(0x02).is_some_and(|(first, _)| id.raw() >= first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +70,33 @@ mod tests {
         for (id, what) in RECORDS {
             assert_eq!(id.raw() >> 24, 0x13, "{what} is outside the regions' range");
             assert!(id.raw() > 0x1300_0000, "{what} is the region's own id");
+        }
+    }
+
+    /// Behaviour: rendering.lighting.a-worlds-room-light-lights-its-own-rooms
+    /// A light's setup says whose it is: retail's and a world's own setups are the game's (the
+    /// lightning bolt, the purple portal, a world's first and last), a converted land's props,
+    /// creatures and the rest of its setups are Asheron's Call 2's (its quick-exit portal).
+    #[test]
+    fn a_setup_a_converted_land_made_is_told_from_the_games() {
+        for game in [
+            0x0200_15FD,
+            0x0200_01B3,
+            0x0200_1C56,
+            0x0200_1C57,
+            0x0200_5FFF,
+        ] {
+            assert!(!is_converted_setup(DataId(game)), "{game:#010X}");
+        }
+        for converted in [
+            0x0200_6000,
+            0x0200_AFFF,
+            0x0200_B000,
+            0x0200_BF03,
+            0x0200_C000,
+            0x0200_FFFF,
+        ] {
+            assert!(is_converted_setup(DataId(converted)), "{converted:#010X}");
         }
     }
 }

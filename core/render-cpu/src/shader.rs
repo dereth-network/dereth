@@ -60,6 +60,28 @@ const LIGHTING: &str = "    if (g_draw.lighting_params.x > 0.5) {
             }
         }
         let lit = saturate(Me + Ma * g_frame.ambient.rgb + Md * sum);
+        var shaded = lit;
+        let s = g_draw.detail_params.z;
+        if (s > 0.0) {
+            // A draw that doubles its light (s) takes the game's own lights (marked type + 8)
+            // as any other draw does: added once, saturating where they saturate, after the
+            // doubling. They are taken back out of the sum above and added apart.
+            var game = vec3<f32>(0.0);
+            for (var k: i32 = 0; k < 8; k = k + 1) {
+                let lp = g_draw.light_pos[k];
+                let ld = g_draw.light_diffuse[k];
+                if (k < n && ld.w >= 8.0) {
+                    let d = lp.xyz - P;
+                    let dist = length(d);
+                    if (dist < lp.w) {
+                        let L = d / max(dist, 1e-6);
+                        game = game + ld.rgb * max(dot(N, L), 0.0) / dist;
+                    }
+                }
+            }
+            let own = saturate(Me + Ma * g_frame.ambient.rgb + Md * (sum - game));
+            shaded = min(own + Md * game / s, max(own, vec3<f32>(1.0 / s)));
+        }
         // The alpha is the diffuse source's: the vertex's (the surface setup's current alpha) or,
         // with a material bound, the clone's `1 - translucency`, which is carried in the
         // texture factor's alpha byte and selects with draw_params.w.
@@ -70,7 +92,7 @@ const LIGHTING: &str = "    if (g_draw.lighting_params.x > 0.5) {
         let tint = mix(vec3<f32>(1.0), g_draw.texture_factor.rgb, g_draw.material_lighting.w);
         alpha = alpha * mix(1.0, g_draw.texture_factor.a,
             g_draw.material_lighting.w * (1.0 - g_draw.draw_params.w));
-        o.color = vec4<f32>(lit * tint, alpha);
+        o.color = vec4<f32>(shaded * tint, alpha);
     }
 ";
 

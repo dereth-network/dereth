@@ -14,6 +14,7 @@
 // pixel, so they are clamped with them.
 module intent;
 
+import ac2_content;
 import retail;
 
 // The row of the frame's constants that says how the scene's colors are drawn: x 1 linear and
@@ -59,6 +60,11 @@ public struct Terms
     public float3 sun;
     // The fixed-function lights' share: indoor objects' light sets, rooms' dynamic lights.
     public float3 lights;
+    // Whether its light is doubled, as a converted world's room's and what stands in its dungeon's
+    // are (`ac2_content`'s `doubled_light`), and the game's own lights' share of `lights`, which is
+    // added once.
+    public bool doubled;
+    public float3 game;
 };
 
 // What the modern passes say of a pixel.
@@ -252,10 +258,18 @@ public float3 compose(Terms t, Masks m)
         }
         if (t.cls == CLASS_CELL)
         {
+            if (t.doubled)
+            {
+                return doubled_light(saturate(t.burn + t.ambient + t.lights - t.game), t.game);
+            }
             return saturate(t.burn + t.ambient + t.lights);
         }
         if (t.cls == CLASS_INDOOR)
         {
+            if (t.doubled)
+            {
+                return doubled_light(saturate(t.emissive + t.ambient + t.lights - t.game), t.game);
+            }
             return saturate(t.emissive + t.ambient + t.lights);
         }
         return saturate(t.emissive + t.ambient + t.sun);
@@ -290,11 +304,25 @@ public float3 compose(Terms t, Masks m)
     {
         float3 own = t.emissive + t.ambient * m.ambient_visibility
                      + (t.burn + t.lights) * (1.0 - m.lamps_replace);
+        if (t.doubled)
+        {
+            float3 game = t.game * (1.0 - m.lamps_replace);
+            float3 lit = doubled_light(saturate(own - game), game);
+            return (lit + lamps_onto(own, m) + t.sun_color * facing + gi) * glow;
+        }
         return (saturate(own) + lamps_onto(own, m) + t.sun_color * facing + gi) * glow;
     }
     float3 own = t.emissive + t.ambient * m.ambient_visibility
                  + (t.burn + t.lights) * (1.0 - m.lamps_replace);
     float3 lamps = lamp_shoulder(own + m.lamps) - lamp_shoulder(own);
+    if (t.doubled)
+    {
+        // Its own light doubled, as far as twice the most a surface takes; what the modern
+        // passes add, no further than the doubled light or the most a surface takes.
+        float3 game = t.game * (1.0 - m.lamps_replace);
+        float3 lit = doubled_light(saturate(own - game), game);
+        return min((lit + lamps + t.sun_color * facing + gi) * glow, max(lit * glow, 1.0));
+    }
     return saturate((own + lamps + t.sun_color * facing + gi) * glow);
 }
 

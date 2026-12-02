@@ -802,7 +802,7 @@ mod imp {
                     } else {
                         lighting[0]
                     };
-                    crate::world_scene::bind_lights(&mut world, lights, emissive, false);
+                    crate::world_scene::bind_lights(&mut world, lights, emissive, false, 0.0);
                     if let Some(slot) = m.texture {
                         gpu.bind_texture(slot, m.sampler);
                     }

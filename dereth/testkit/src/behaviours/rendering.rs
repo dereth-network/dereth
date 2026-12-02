@@ -639,20 +639,21 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "rendering.lighting.a-worlds-dungeon-light-lights-its-own-dungeons",
         says: "In a dungeon a world's dungeon light names, the indoor ambient is the dungeon's \
-               own, twice over, in place of the game's white; the dungeon's fog, when it has \
-               one, is the fog drawn while the player is inside; and the viewer light is dimmer.",
+               own, in place of the game's white; the dungeon's fog, when it has \
+               one, is the fog drawn while the player is inside; and the viewer carries no light.",
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT"),
-        station: "dereth-scene::lib::world_scene::imp::ac2_content::lighting::tests::a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light",
+        station: "dereth-scene::lib::world_scene::imp::ac2_content::lighting::tests::a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_without_the_viewers_light",
         tier: Tier::Cpu,
     },
     behaviour! {
         id: "rendering.lighting.a-worlds-own-dungeon-lights-what-stands-in-it-by-its-own-falloff",
         says: "In a dungeon a world's overlay names in its dungeon light, creatures, players and \
                objects are lit by each of the dungeon's lights at its own strength, falling off \
-               over one plus ten times the square of the distance over its reach, so they are as \
-               bright as the walls around them; the walls keep the game's light.",
+               over one plus ten times the square of the distance over its reach, their lit color \
+               doubled, so they are as bright as the walls around them; the game's own lights \
+               there light them as they light anything elsewhere.",
         since: THIS_CLIENT,
         divergence: "CD-ac2-dungeon-light",
         evidence: Evidence::Private("AC-EVID-AC2-DUNGEON-LIGHT-OBJECTS"),

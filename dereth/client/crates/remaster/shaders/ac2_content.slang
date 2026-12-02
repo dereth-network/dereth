@@ -1,8 +1,9 @@
 // What the remaster draws only for a world converted from Asheron's Call 2 (`src/ac2_content.rs`):
 // its dungeons' lights falling off on what stands in them as they do there, its rooms' walls in
-// their own baked light, and its surfaces under their own detail pictures. Nothing here reaches a
-// retail world: none of its lights is of the fourth kind, none of its rooms' rows names a light
-// of its own, and none of its materials a detail of its own.
+// their own baked light, that light and what stands in its dungeons doubled, and its surfaces under
+// their own detail pictures. Nothing here reaches a retail world: none of its lights is of the
+// fourth kind, none of its rooms' rows names a light of its own, and none of its materials a
+// detail of its own.
 module ac2_content;
 
 import bindless;
@@ -11,6 +12,75 @@ import frame;
 // The kind a point light of a converted world's own dungeon is, after retail's point (1), spot
 // (2) and directional (3): it falls off by its own attenuation.
 public static const float OWN_FALLOFF = 4.0;
+
+// How much a converted world's room's light, and the light of what stands in its dungeon, is
+// multiplied by: Asheron's Call 2's room stages and object programs double their light.
+public static const float DOUBLED = 2.0;
+
+// In the material target's kind byte, the mark of a pixel whose light is doubled
+// (`doubled_light`): a converted world's room, or what stands in its dungeon.
+public static const uint KIND_DOUBLED = 0x80;
+
+// Whether light set `set` (of the sets in `sets`, its lights in `lights`) holds a converted world's
+// own dungeon's light: what it lights stands in that dungeon, and doubles its light.
+public bool set_doubles(uint lights, uint sets, uint set)
+{
+    uint count = row_u(sets, set * 3).x;
+    for (uint k = 0; k < 8; k++)
+    {
+        if (k >= count)
+        {
+            break;
+        }
+        uint l = row_u(sets, set * 3 + 1 + k / 4)[k % 4];
+        if (row(lights, l * 4 + 1).w == OWN_FALLOFF)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The game's own point and spot lights of light set `set` at a point `p` with unit normal `n`: each
+// one's color times intensity times N.L over distance inside its range, as retail lights with them.
+// Every light of the set but a converted world's own and the directional: the share a surface
+// whose light is doubled adds once, as any other surface does.
+public float3 game_lights(uint lights, uint sets, uint set, float3 p, float3 n)
+{
+    uint count = row_u(sets, set * 3).x;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    for (uint k = 0; k < 8; k++)
+    {
+        if (k >= count)
+        {
+            break;
+        }
+        uint l = row_u(sets, set * 3 + 1 + k / 4)[k % 4];
+        float4 lp = row(lights, l * 4);
+        float4 ld = row(lights, l * 4 + 1);
+        if (ld.w == 3.0 || ld.w == OWN_FALLOFF)
+        {
+            continue;
+        }
+        float3 d = lp.xyz - p;
+        float dist = length(d);
+        if (dist >= lp.w)
+        {
+            continue;
+        }
+        float3 L = d / max(dist, 1e-6);
+        sum += ld.rgb * max(dot(n, L), 0.0) * (1.0 / dist);
+    }
+    return sum;
+}
+
+// The light of a surface whose light is doubled, as Asheron's Call 2 doubles it: `own`, its light
+// but the game's own lights' share, saturated, doubled; and `game`, that share, added once and
+// filling it no brighter than it fills any surface.
+public float3 doubled_light(float3 own, float3 game)
+{
+    return min(DOUBLED * own + game, max(DOUBLED * own, float3(1.0, 1.0, 1.0)));
+}
 
 // The light at a point `p` with unit normal `n` of light `l` in the light pools `lights` (four
 // float4 rows a light), a point light of a converted world's own dungeon: its diffuse times N.L
@@ -43,8 +113,8 @@ public uint own_light_at(uint instances, uint at)
 // A converted world's room's own light at vertex `vertex` of the room's piece, its words from
 // `start` (one more than their place) in the room light pool `pool`: the vertex's color as the
 // world's record gives it, red in the lowest byte. It is the room's walls' baked light, in place of
-// retail's burn of the static lights about it. Where the room's own light is also to be doubled
-// and turned with the wall's facing, as Asheron's Call 2 lights its rooms, it is here.
+// retail's burn of the static lights about it; the record has already turned it with the wall's
+// facing, and the room's light is doubled where it is lit (`doubled_light`).
 public float3 own_room_light(uint pool, uint start, uint vertex)
 {
     uint w = buffers[NonUniformResourceIndex(pool)].Load((start - 1 + vertex) * 4);

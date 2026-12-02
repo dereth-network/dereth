@@ -114,6 +114,21 @@ struct Item
     uint class_;
 };
 
+// Whether item `it`'s light is doubled (`ac2_content`'s `doubled_light`): a converted world's room,
+// or what stands in its dungeon, lit by one of its lights.
+bool doubles_light(Item it)
+{
+    if (it.class_ == CLASS_CELL)
+    {
+        return own_light_at(push.instances, it.instance * INSTANCE_ROWS) != 0;
+    }
+    if (it.class_ == CLASS_INDOOR)
+    {
+        return set_doubles(push.lights, push.sets, it.set);
+    }
+    return false;
+}
+
 Item item_at(uint i)
 {
     uint4 a = row_u(push.items, i * 2);
@@ -214,6 +229,10 @@ Varyings vs_main(uint vertex : SV_VertexID
 
     float3 sum = float3(0.0, 0.0, 0.0);
     float3 emissive;
+    // A converted world's room and what stands in its dungeon double their light, but for the
+    // game's own lights' share of it, `game`.
+    bool doubles = false;
+    float3 game = float3(0.0, 0.0, 0.0);
     if (it.class_ == CLASS_CELL)
     {
         // A converted world's room takes the light its record gives each vertex in place of the
@@ -222,12 +241,17 @@ Varyings vs_main(uint vertex : SV_VertexID
         if (own != 0)
         {
             emissive = own_room_light(push.room_light, own, vertex);
+            doubles = true;
         }
         else
         {
             emissive = burn(push.lights, uint(row(push.frame, FRAME_SCREEN).w), p.xyz, N);
         }
         sum = ff_lights(push.lights, push.sets, push.room_set, p.xyz, N);
+        if (doubles)
+        {
+            game = game_lights(push.lights, push.sets, push.room_set, p.xyz, N);
+        }
     }
     else
     {
@@ -236,6 +260,11 @@ Varyings vs_main(uint vertex : SV_VertexID
         if (it.class_ == CLASS_INDOOR)
         {
             sum = ff_lights(push.lights, push.sets, it.set, p.xyz, N);
+            doubles = set_doubles(push.lights, push.sets, it.set);
+            if (doubles)
+            {
+                game = game_lights(push.lights, push.sets, it.set, p.xyz, N);
+            }
         }
         else if (it.class_ == CLASS_SUN || it.class_ == CLASS_SKY)
         {
@@ -245,6 +274,10 @@ Varyings vs_main(uint vertex : SV_VertexID
     float md = bound > 0.5 ? o.y : 1.0;
     float3 ambient = row(push.frame, FRAME_OBJECT_AMBIENT).rgb;
     float3 lit = saturate(emissive + ambient + md * sum);
+    if (doubles)
+    {
+        lit = doubled_light(saturate(emissive + ambient + md * (sum - game)), md * game);
+    }
 
     float4 eye = transform(push.frame, FRAME_VIEW, float4(p.xyz, 1.0));
     // The sky is fogged only while retail fogs the whole of it (its set carries that); every
@@ -406,7 +439,12 @@ Targets fs_main(Varyings in)
     // leaves bring in the length of their tangent's last value.
     bool leaf = it.class_ == CLASS_SUN && uint(mf.z) == KIND_FOLIAGE;
     uint deep = uint(saturate(abs(in.tangent.w) - 1.0) * 255.0 + 0.5);
-    o.material = material_bytes(it.class_, uint(mf.z), leaf ? deep : it.set);
+    uint kind = uint(mf.z);
+    if (doubles_light(it))
+    {
+        kind |= KIND_DOUBLED;
+    }
+    o.material = material_bytes(it.class_, kind, leaf ? deep : it.set);
     return o;
 }
 

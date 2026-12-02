@@ -199,7 +199,10 @@ fn finish(c: vec4<f32>, fog: f32) -> vec4<f32> {
 // it the unlit path stands: the vertex colour or the texture factor, then the material term.
 fn diffuse_arg(i: VsOut) -> vec4<f32> {
     if (g_draw.lighting_params.x > 0.5) {
-        return i.color;
+        // A converted world's room doubles its lit colour, as Asheron's Call 2's stages do
+        // (detail_params.z = 2); every other draw leaves it as it is (0, taken as 1).
+        let scale = select(1.0, g_draw.detail_params.z, g_draw.detail_params.z > 0.0);
+        return vec4<f32>(i.color.rgb * scale, i.color.a);
     }
     return material_diffuse(mix(i.color, g_draw.texture_factor, g_draw.draw_params.w));
 }

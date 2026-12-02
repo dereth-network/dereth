@@ -3,11 +3,13 @@
 //! ([`dereth_assets::ac2_content::dungeon_light`]). Every other dungeon is lit as the game lights it.
 
 use dereth_assets::ac2_content::dungeon_light::DungeonLook;
-use dereth_world_render::ac2_content::{DUNGEON_AMBIENT_SCALE, DUNGEON_VIEWER_LIGHT_INTENSITY};
+use dereth_world_render::ac2_content::{
+    DUNGEON_AMBIENT_SCALE, DUNGEON_VIEWER_LIGHT, DUNGEON_VIEWER_LIGHT_INTENSITY,
+};
 use dereth_world_render::lighting::{viewer_light, LightInfo};
 
-/// The ambient a dungeon the world names is lit by: its own, [`DUNGEON_AMBIENT_SCALE`] times over,
-/// in place of the game's white indoor ambient.
+/// The ambient a dungeon the world names is lit by: its own ([`DUNGEON_AMBIENT_SCALE`]), in place
+/// of the game's white indoor ambient.
 pub(crate) fn dungeon_ambient(look: &DungeonLook) -> [f32; 3] {
     look.ambient.map(|c| c * DUNGEON_AMBIENT_SCALE)
 }
@@ -32,10 +34,14 @@ pub(crate) fn dungeon_fog(look: &DungeonLook) -> Option<dereth_render::camera::F
 }
 
 /// The viewer light in a dungeon the world names: the game's, at
-/// [`DUNGEON_VIEWER_LIGHT_INTENSITY`].
+/// [`DUNGEON_VIEWER_LIGHT_INTENSITY`], or none ([`DUNGEON_VIEWER_LIGHT`]).
 pub(crate) fn dungeon_viewer_light(has_player: bool) -> LightInfo {
     LightInfo {
-        intensity: DUNGEON_VIEWER_LIGHT_INTENSITY,
+        intensity: if DUNGEON_VIEWER_LIGHT {
+            DUNGEON_VIEWER_LIGHT_INTENSITY
+        } else {
+            0.0
+        },
         ..viewer_light(has_player)
     }
 }
@@ -70,14 +76,14 @@ mod tests {
 
     /// Behaviour: rendering.lighting.a-worlds-dungeon-light-lights-its-own-dungeons
     #[test]
-    fn a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_and_a_dimmer_viewer_light() {
+    fn a_worlds_own_dungeon_is_lit_by_its_own_ambient_and_fog_without_the_viewers_light() {
         let content = super::super::Ac2Content {
             dungeon_light: Some(light()),
             ..Default::default()
         };
         let vault = content.dungeon_at(0xFE40_0120).expect("the vault is named");
         let ambient = dungeon_ambient(vault);
-        for (got, want) in ambient.iter().zip([0.16, 0.26, 0.42]) {
+        for (got, want) in ambient.iter().zip([0.08, 0.13, 0.21]) {
             assert!((got - want).abs() < 1e-6, "{ambient:?}");
         }
         assert!(
@@ -90,7 +96,14 @@ mod tests {
         assert_eq!(fog.color, 0xFF66_6600);
         assert_eq!((fog.near, fog.far), (10.0, 110.0));
         let viewer = dungeon_viewer_light(true);
-        assert_eq!(viewer.intensity, DUNGEON_VIEWER_LIGHT_INTENSITY);
+        assert_eq!(
+            viewer.intensity,
+            if DUNGEON_VIEWER_LIGHT {
+                DUNGEON_VIEWER_LIGHT_INTENSITY
+            } else {
+                0.0
+            }
+        );
         assert_eq!(
             viewer.falloff,
             viewer_light(true).falloff,

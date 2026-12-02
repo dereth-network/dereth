@@ -920,7 +920,13 @@ impl SceneDraw {
         // material of diffuse 1, emissive 0, and `lights` is `minimize_envcell_lighting`'s
         // dynamic set.
         if let Some(l) = lights {
-            bind_lights(&mut world, l, 0.0, true);
+            bind_lights(
+                &mut world,
+                l,
+                0.0,
+                true,
+                super::ac2_content::room_light::light_scale(cell.own_light),
+            );
             world.material_lighting = [0.0, 1.0, 1.0, 0.0];
         }
         for m in &cell.meshes {
@@ -955,6 +961,7 @@ impl SceneDraw {
                 gpu.bind_stage1_texture(slot);
                 world.detail_params = [tiling, 1.0, 0.0, 0.0];
             }
+            world.detail_params[2] = super::ac2_content::room_light::light_scale(cell.own_light);
             gpu.draw_dynamic(
                 if detail.is_some() { key_detail } else { &m.key },
                 &DrawConstants {

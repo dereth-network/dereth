@@ -175,7 +175,7 @@ pub const LAND_REVISION: u32 = 4;
 /// any change to what the converter makes there, whether or not the revision rises, and the
 /// converter says it beside its land format and revision (`pinned content <digest>`): a launcher
 /// whose converter says another pin than the one that built its land builds that land again.
-pub const PINNED_CONTENT: &str = "82979454f97e25d3d7f34c993e6ac2d2d9b4abf37cfc8f2a3619b7bf23ac84e6";
+pub const PINNED_CONTENT: &str = "fa3386fd68964482b8a39f1d124eb4ee5ecffa3c25cde3a620d89cfc03eb056c";
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.

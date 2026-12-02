@@ -9,6 +9,7 @@
 //   objects' ambient, objects indoors by their own light set, rooms by their baked burn of the
 //   static lights (interpolated, as retail bakes it) and every dynamic light; fogged by the
 //   pixel's own distance.
+import ac2_content;
 import atmosphere;
 import bindless;
 import fog;
@@ -102,6 +103,8 @@ float4 fs_pixel(float4 position : SV_Position) : SV_Target0
     t.sun_facing = 0.0;
     t.sun = float3(0.0, 0.0, 0.0);
     t.lights = float3(0.0, 0.0, 0.0);
+    t.doubled = (mat.y & KIND_DOUBLED) != 0;
+    t.game = float3(0.0, 0.0, 0.0);
     float3 sun = row(push.frame, FRAME_SUN).xyz;
     if (cls == CLASS_GROUND)
     {
@@ -125,6 +128,10 @@ float4 fs_pixel(float4 position : SV_Position) : SV_Target0
     else if (cls == CLASS_INDOOR)
     {
         t.lights = ff_lights(push.lights, push.sets, set, world, n);
+        if (t.doubled)
+        {
+            t.game = game_lights(push.lights, push.sets, set, world, n);
+        }
     }
     else if (cls == CLASS_CELL)
     {
@@ -133,6 +140,10 @@ float4 fs_pixel(float4 position : SV_Position) : SV_Target0
         t.burn = l.rgb;
         t.emissive = float3(0.0, 0.0, 0.0);
         t.lights = ff_lights(push.lights, push.sets, push.room_set, world, n);
+        if (t.doubled)
+        {
+            t.game = game_lights(push.lights, push.sets, push.room_set, world, n);
+        }
     }
     else
     {

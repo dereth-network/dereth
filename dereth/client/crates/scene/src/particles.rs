@@ -817,7 +817,7 @@ pub(crate) fn draw_one(
         } else {
             PARTICLE_MATERIAL_LIGHTING[0]
         };
-        crate::world_scene::bind_lights(&mut world, &r.lights, emissive, false);
+        crate::world_scene::bind_lights(&mut world, &r.lights, emissive, false, 0.0);
     }
     gpu.draw_dynamic(
         &key,

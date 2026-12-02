@@ -194,6 +194,33 @@ VSOut vs_main(VSIn i)
             }
         }
         float3 lit = saturate(Me + Ma * g_ambient.rgb + Md * sum);
+        float3 shaded = lit;
+        float s = g_detailParams.z;
+        if (s > 0.0)
+        {
+            // A draw that doubles its light (s) takes the game's own lights (marked type + 8)
+            // as any other draw does: added once, saturating where they saturate, after the
+            // doubling. They are taken back out of the sum above and added apart.
+            float3 game = float3(0.0, 0.0, 0.0);
+            [unroll]
+            for (int g = 0; g < 8; ++g)
+            {
+                float4 gp = g_lightPos[g];
+                float4 gd = g_lightDiffuse[g];
+                if (g < n && gd.w >= 8.0)
+                {
+                    float3 d = gp.xyz - P;
+                    float dist = length(d);
+                    if (dist < gp.w)
+                    {
+                        float3 L = d / max(dist, 1e-6);
+                        game += gd.rgb * max(dot(N, L), 0.0) / dist;
+                    }
+                }
+            }
+            float3 own = saturate(Me + Ma * g_ambient.rgb + Md * (sum - game));
+            shaded = min(own + Md * game / s, max(own, float3(1.0, 1.0, 1.0) / s));
+        }
         // Select vertex alpha or the bound material alpha carried in the texture factor.
         float alpha = lerp(i.color.a, g_textureFactor.a, g_drawParams.w);
         // A world's tint for a sky object (g_materialLighting.w = 1) rides in the texture factor:
@@ -201,7 +228,7 @@ VSOut vs_main(VSIn i)
         // alpha already carries it). Off, both factors are one and nothing changes.
         float3 tint = lerp(float3(1.0, 1.0, 1.0), g_textureFactor.rgb, g_materialLighting.w);
         alpha *= lerp(1.0, g_textureFactor.a, g_materialLighting.w * (1.0 - g_drawParams.w));
-        o.color = float4(lit * tint, alpha);
+        o.color = float4(shaded * tint, alpha);
     }
 #endif
     o.uv0 = i.uv0 + g_uvOffset.xy;
@@ -258,7 +285,10 @@ float4 diffuse_arg(VSOut i)
 {
     if (g_lightingParams.x > 0.5)
     {
-        return i.color;
+        // A converted world's room doubles its lit colour, as Asheron's Call 2's stages do
+        // (g_detailParams.z = 2); every other draw leaves it as it is (0, taken as 1).
+        float scale = g_detailParams.z > 0.0 ? g_detailParams.z : 1.0;
+        return float4(i.color.rgb * scale, i.color.a);
     }
     return material_diffuse(lerp(i.color, g_textureFactor, g_drawParams.w));
 }

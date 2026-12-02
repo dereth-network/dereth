@@ -508,6 +508,10 @@ pub struct D3dLight {
     pub attenuation: [f32; 3],
     pub theta: f32,
     pub phi: f32,
+    /// Whether the light is a converted world's own (its dungeon's, or one a setup its land made
+    /// carries), which takes a draw's doubling as Asheron's Call 2 does; every other light is the
+    /// game's, and lights a doubling draw as it lights any other.
+    pub converted: bool,
 }
 
 impl Default for D3dLight {
@@ -522,6 +526,7 @@ impl Default for D3dLight {
             attenuation: [0.0; 3],
             theta: 0.0,
             phi: 0.0,
+            converted: false,
         }
     }
 }

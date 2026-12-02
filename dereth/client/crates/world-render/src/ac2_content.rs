@@ -12,13 +12,26 @@ use dereth_primitives::{CellId, Frame, Vec3};
 
 use crate::lighting::{config_hardware_light, D3dLight, LightInfo, LightPools, LightType};
 
-/// How much of a world's own dungeon's ambient lights it: the ambient its dungeon light names,
-/// twice over, in place of [`INDOOR_AMBIENT_LEVEL`](crate::lighting::INDOOR_AMBIENT_LEVEL)'s
-/// white.
-pub const DUNGEON_AMBIENT_SCALE: f32 = 2.0;
+/// How much of a world's own dungeon's ambient lights it: the ambient its dungeon light names, as
+/// it names it, in place of [`INDOOR_AMBIENT_LEVEL`](crate::lighting::INDOOR_AMBIENT_LEVEL)'s
+/// white; the room's doubled light ([`ROOM_LIGHT_SCALE`]) doubles it as Asheron's Call 2 does.
+pub const DUNGEON_AMBIENT_SCALE: f32 = 1.0;
+/// How much a world's own room doubles its lit colour by before its picture takes it, as Asheron's
+/// Call 2's stages double theirs (`MODULATE2X`): the room's own light, the ambient and the lights
+/// about it, all together.
+pub const ROOM_LIGHT_SCALE: f32 = 2.0;
+
+/// How much a converted dungeon's lit color of what stands in it is multiplied by: Asheron's Call 2's
+/// object programs double their light (`2 × (light + ambient) × diffuse`), as its room stages do.
+pub const OBJECT_LIGHT_SCALE: f32 = 2.0;
+
 /// The viewer light's intensity in a world's own dungeon, in place of
-/// [`VIEWER_LIGHT_INTENSITY`](crate::lighting::VIEWER_LIGHT_INTENSITY).
+/// [`VIEWER_LIGHT_INTENSITY`](crate::lighting::VIEWER_LIGHT_INTENSITY), while
+/// [`DUNGEON_VIEWER_LIGHT`] keeps it.
 pub const DUNGEON_VIEWER_LIGHT_INTENSITY: f32 = 1.0;
+/// Whether a world's own dungeon keeps the light the viewer carries. Asheron's Call 2 has none;
+/// the game has one everywhere.
+pub const DUNGEON_VIEWER_LIGHT: bool = false;
 /// How sharply a world's own dungeon's light falls off on what stands in it: its strength over
 /// `1 + DUNGEON_LIGHT_FALLOFF (d / reach)^2`.
 pub const DUNGEON_LIGHT_FALLOFF: f32 = 10.0;
@@ -42,6 +55,7 @@ pub fn dungeon_hardware_light(info: &LightInfo) -> D3dLight {
         l.diffuse = info.color.map(|c| c * strength);
         l.attenuation = [1.0, 0.0, DUNGEON_LIGHT_FALLOFF / reach2];
         l.light_type = D3DLIGHT_DUNGEON_POINT;
+        l.converted = true;
     }
     l
 }
@@ -51,6 +65,26 @@ impl LightPools {
     /// [`Self::add_static_from`], but what stands in the dungeon is lit by
     /// [`dungeon_hardware_light`]. The rooms' own light, burned in from the same light, is the
     /// game's.
+    /// Add one dynamic light a converted land's setup carries
+    /// ([`dereth_assets::ac2_content::is_converted_setup`]) in a dungeon its world names: lit as
+    /// the dungeon's own lights are ([`dungeon_hardware_light`]), the converted world's own.
+    pub fn add_dungeon_dynamic_from(
+        &mut self,
+        info: &LightInfo,
+        cell_id: CellId,
+        frame: &Frame,
+        player_origin: Vec3,
+    ) {
+        self.add_from(
+            false,
+            info,
+            cell_id,
+            frame,
+            player_origin,
+            dungeon_hardware_light,
+        );
+    }
+
     pub fn add_dungeon_static_from(
         &mut self,
         info: &LightInfo,

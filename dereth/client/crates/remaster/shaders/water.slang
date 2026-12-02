@@ -558,6 +558,8 @@ float3 lit(uint cls, float3 n, float sun_reach, bool leaf, float3 to_eye)
     t.emissive = float3(0.0, 0.0, 0.0);
     t.burn = float3(0.0, 0.0, 0.0);
     t.lights = float3(0.0, 0.0, 0.0);
+    t.doubled = false;
+    t.game = float3(0.0, 0.0, 0.0);
     t.ambient = row(push.frame, FRAME_OBJECT_AMBIENT).rgb;
     t.sun_color = float3(0.0, 0.0, 0.0);
     t.sun_facing = 0.0;

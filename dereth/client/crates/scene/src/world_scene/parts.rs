@@ -704,7 +704,8 @@ pub(super) fn submit_static_vertices(
     // Diffuse and Ambient from the (white) vertex, Emissive = the surface's luminosity.
     let mut world = *world;
     if let Some(l) = lights {
-        bind_lights(&mut world, l, batch.luminosity, false);
+        let scale = super::ac2_content::room_light::object_light_scale(l);
+        bind_lights(&mut world, l, batch.luminosity, false, scale);
     }
     // Only a building's shell takes the building detail; another static takes only the detail a
     // converted world names for its surface.
@@ -718,7 +719,8 @@ pub(super) fn submit_static_vertices(
     );
     if let Some((slot, tiling)) = detail {
         gpu.bind_stage1_texture(slot);
-        world.detail_params = [tiling, 1.0, 0.0, 0.0];
+        // The lit color's scale ([`bind_lights`]) stays.
+        world.detail_params = [tiling, 1.0, world.detail_params[2], 0.0];
     }
     gpu.draw_dynamic(
         // A building drawn with a detail surface installed is never queued for a second pass
@@ -893,7 +895,8 @@ pub(super) fn submit_part_mesh(
         } else {
             clone
         };
-        bind_lights(&mut world, l, emissive, false);
+        let scale = super::ac2_content::room_light::object_light_scale(l);
+        bind_lights(&mut world, l, emissive, false, scale);
     }
     if let Some(slot) = m.texture {
         gpu.bind_texture(slot, m.sampler);

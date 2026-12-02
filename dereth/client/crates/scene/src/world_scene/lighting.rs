@@ -159,12 +159,16 @@ pub(super) fn burn_byte(c: f32) -> u8 {
 /// enabled slots' `D3DLIGHT9`s into the per-draw block, with `D3DRS_LIGHTING` on and the
 /// material's Emissive as the subset draw resolves it -- the surface's `luminosity`
 /// when positive, else what the bound material carries. `emissive_from_vertex`
-/// is the burned-in env-cell branch (emissive colour taken from the vertex).
-pub(crate) fn bind_lights(
+/// is the burned-in env-cell branch (emissive colour taken from the vertex). `scale` is the
+/// draw's lit-colour scale (0 for every draw of the game's own; a converted world's room or
+/// what stands in its dungeon doubles): in a draw that scales, the game's own lights are marked
+/// for the device to add apart, so they light it as they light any other draw.
+pub fn bind_lights(
     world: &mut PerDrawConstants,
     lights: &[D3dLight],
     emissive: f32,
     emissive_from_vertex: bool,
+    scale: f32,
 ) {
     let n = lights
         .len()
@@ -189,14 +193,26 @@ pub(crate) fn bind_lights(
         // LINT-OK: a three-valued enum. Not a float conversion of anything measured.
         #[allow(clippy::cast_precision_loss)]
         {
+            // In a draw that doubles its light (a converted world's, `scale`), the game's own
+            // point and spot lights are marked (type + 8) for the device to add apart, as any
+            // other draw adds them (a converted dungeon has no sun inside).
+            let apart = if scale > 0.0
+                && !l.converted
+                && l.light_type != dereth_world_render::lighting::D3DLIGHT_DIRECTIONAL
+            {
+                8.0
+            } else {
+                0.0
+            };
             world.light_diffuse[k] = [
                 l.diffuse[0],
                 l.diffuse[1],
                 l.diffuse[2],
-                l.light_type as f32,
+                l.light_type as f32 + apart,
             ];
         }
     }
+    world.detail_params[2] = scale;
 }
 
 pub(super) fn blend_override_channel(base: u8, target: u8, transition: f32) -> u8 {
@@ -872,7 +888,7 @@ impl SceneDraw {
                 player.origin,
             );
         }
-        for o in ws.objects.values() {
+        for (id, o) in &ws.objects {
             if !o.drawn {
                 continue;
             }
@@ -894,9 +910,25 @@ impl SceneDraw {
             let Some(setup) = driver.part_array.setup.as_ref() else {
                 continue;
             };
+            // A converted land's own light, in a dungeon its world names, lights as the
+            // dungeon's lights do; every other is the game's.
+            let converted = self.ac2.dungeon_at(pos.cell.0).is_some()
+                && self
+                    .object_draws
+                    .get(id)
+                    .is_some_and(|d| dereth_assets::ac2_content::is_converted_setup(d.setup));
             for info in setup_data_lights(setup) {
-                self.light_pools
-                    .add_dynamic_from(&info, pos.cell, &o.frame, player.origin);
+                if converted {
+                    self.light_pools.add_dungeon_dynamic_from(
+                        &info,
+                        pos.cell,
+                        &o.frame,
+                        player.origin,
+                    );
+                } else {
+                    self.light_pools
+                        .add_dynamic_from(&info, pos.cell, &o.frame, player.origin);
+                }
             }
         }
         if let Some(c) = ws.character.as_ref() {
@@ -906,8 +938,19 @@ impl SceneDraw {
             {
                 let frame = self.render_frame_of(ws, pos);
                 let driver = c.driver();
+                let converted = self.ac2.dungeon_at(pos.cell.0).is_some()
+                    && dereth_assets::ac2_content::is_converted_setup(c.setup_id());
                 if let Some(setup) = driver.part_array.setup.as_ref() {
                     for info in setup_data_lights(setup) {
+                        if converted {
+                            self.light_pools.add_dungeon_dynamic_from(
+                                &info,
+                                pos.cell,
+                                &frame,
+                                player.origin,
+                            );
+                            continue;
+                        }
                         self.light_pools
                             .add_dynamic_from(&info, pos.cell, &frame, player.origin);
                     }

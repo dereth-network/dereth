@@ -262,14 +262,19 @@ Then each dungeon, 44 bytes:
 | 4 | near | Where the fog starts, meters from the eye (0 without one). |
 | 4 | far | Where the fog is whole, meters from the eye (0 without one). |
 
-- In one of its cells, the indoor ambient is the dungeon's own, twice over, in place of the
-  game's white 0.2; the fog, when it has one, is drawn in place of the hour's; and the viewer's
-  own light is 1.0 in place of 2.25.
+- In one of its cells, the indoor ambient is the dungeon's own, in place of the game's white 0.2
+  (a room the world lights itself, 5.7, then doubles its lit color); the fog, when it has one, is
+  drawn in place of the hour's; and the viewer carries no light, where the game gives it 2.25.
 - A dungeon's lights are written at an intensity of their own strength times 0.14 times the
-  square of their reach. The rooms are lit by that intensity as the game lights any room; what
-  stands in them (creatures, players, objects) is lit by the strength, the intensity over
-  0.14 times the reach squared, falling off as `1 / (1 + 10 (d / reach)^2)`, in place of the
-  game's full intensity over `d`.
+  square of their reach. A room the world lights itself (5.7) takes its light from that record;
+  any other room is lit by that intensity as the game lights any room. What stands in them
+  (creatures, players, objects) is lit by the strength, the intensity over 0.14 times the reach
+  squared, falling off as `1 / (1 + 10 (d / reach)^2)`, in place of the game's full intensity
+  over `d`, and its lit color is doubled.
+- A light a converted land's own setup carries (a setup id from its props band up, in the id
+  bands of the land's records) lights a cell as the dungeon's lights do. A light any other setup
+  carries (the game's, or a world's own) lights a doubled room or object as it lights anything
+  elsewhere: added once to the doubled color, and saturating where it saturates.
 
 ### 5.6 A world's surface detail (`0x13000003`, this client's own)
 
@@ -324,9 +329,13 @@ Then each room, in ascending order of cell:
 | 4 | packed | The length of the packed colors that follow; 0 for a room every vertex of which is black. |
 | packed | colors | Each vertex's red, green and blue byte, in the room's own vertex order, deflated. |
 
+- Each color is the vertex's baked light, held to 0..1, times how squarely that light meets it:
+  twice the cosine between the vertex's normal and the way its lights lean, less one, held to
+  0..1, as the room's own shading takes it.
 - A room the record names takes each vertex's color as its static light, in place of the game's
-  burn; the ambient and the lights about it are added to it as the game adds them. A vertex past
-  the colors is black.
+  burn; the ambient and the lights about it are added to it as the game adds them, and the sum,
+  held to 1, is doubled before the room's pictures take it, as Asheron's Call 2's stages double
+  theirs. A vertex past the colors is black.
 
 ## 6. Ambient sound and scene tables
 

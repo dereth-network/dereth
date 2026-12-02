@@ -1437,7 +1437,7 @@ mod imp {
                             } else {
                                 clone
                             };
-                            crate::world_scene::bind_lights(&mut lit, &set, emissive, false);
+                            crate::world_scene::bind_lights(&mut lit, &set, emissive, false, 0.0);
                             gpu.draw_dynamic(
                                 key,
                                 &DrawConstants {

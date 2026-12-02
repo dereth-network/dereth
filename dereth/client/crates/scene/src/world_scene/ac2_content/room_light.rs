@@ -6,7 +6,33 @@
 use super::super::*;
 use dereth_assets::ac2_content::room_light::RoomLight;
 
+/// How much a room's draw doubles its lit colour by: a room its world lights itself
+/// ([`EnvCellDraw::own_light`]) doubles it as Asheron's Call 2's stages do; every other room
+/// leaves it as it is (0).
+pub(crate) fn light_scale(own_light: bool) -> f32 {
+    if own_light {
+        dereth_world_render::ac2_content::ROOM_LIGHT_SCALE
+    } else {
+        0.0
+    }
+}
+
 /// A vertex's place and normal as the room's meshes hold them, bit for bit.
+/// The scale an object's lit color takes ([`dereth_world_render::ac2_content::OBJECT_LIGHT_SCALE`])
+/// when what lights it is a converted world's dungeon (one of `lights` is a dungeon's own): Asheron's
+/// Call 2 doubles the light of what stands in a room as it doubles the room's. 0 (taken as 1) for
+/// every other draw.
+pub(crate) fn object_light_scale(lights: &[dereth_world_render::lighting::D3dLight]) -> f32 {
+    if lights
+        .iter()
+        .any(|l| l.light_type == dereth_world_render::ac2_content::D3DLIGHT_DUNGEON_POINT)
+    {
+        dereth_world_render::ac2_content::OBJECT_LIGHT_SCALE
+    } else {
+        0.0
+    }
+}
+
 type Place = ([u32; 3], [u32; 3]);
 
 /// Light room `cell` (its own vertices `vertices`, placed in the block by `frame`) from `record`, when the
@@ -52,6 +78,35 @@ pub(crate) fn light_room<'a>(
 mod tests {
     use super::*;
     use dereth_assets::ac2_content::room_light::RoomCell;
+
+    /// Behaviour: rendering.lighting.a-worlds-room-light-lights-its-own-rooms
+    /// Only a room its world lights itself doubles its lit color; every other room's draw leaves
+    /// it as it is.
+    #[test]
+    fn only_a_room_its_world_lights_doubles_its_light() {
+        assert_eq!(light_scale(true), 2.0);
+        assert_eq!(light_scale(false), 0.0);
+    }
+
+    /// Behaviour: rendering.lighting.a-worlds-own-dungeon-lights-what-stands-in-it-by-its-own-falloff
+    /// What stands in a converted dungeon, lit by its lights, doubles its lit color; an object
+    /// lit by the game's lights alone, or by none, leaves it as it is.
+    #[test]
+    fn only_what_a_converted_dungeon_lights_doubles_its_light() {
+        use dereth_world_render::ac2_content::dungeon_hardware_light;
+        use dereth_world_render::lighting::{config_hardware_light, LightInfo};
+        let point = LightInfo {
+            falloff: 6.0,
+            ..LightInfo::default()
+        };
+        assert_eq!(object_light_scale(&[]), 0.0);
+        assert_eq!(object_light_scale(&[config_hardware_light(&point)]), 0.0);
+        let mixed = [
+            config_hardware_light(&point),
+            dungeon_hardware_light(&point),
+        ];
+        assert_eq!(object_light_scale(&mixed), 2.0);
+    }
 
     /// Behaviour: rendering.lighting.a-worlds-room-light-lights-its-own-rooms
     /// A room the record names takes its vertices' own colors wherever the meshes hold them, by
