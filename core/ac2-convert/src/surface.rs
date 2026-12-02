@@ -1,6 +1,7 @@
 //! An AC2 material as an AC1 surface: how AC2 makes it ready (its template, the instance's and a
 //! look's modifiers), whether it is drawn with its picture, in a plain color or not at all, from
-//! one side or both, cut out or blended; and the surface and image texture that draw it so.
+//! one side or both, cut out, blended or added to the scene; and the surface and image texture
+//! that draw it so.
 
 use std::collections::BTreeMap;
 
@@ -29,6 +30,8 @@ pub const SURFACE_CLIP_MAP: u32 = 4;
 pub const SURFACE_SOLID: u32 = 1;
 /// Blended by the picture's alpha.
 pub const SURFACE_ALPHA: u32 = 0x100;
+/// Added to what is drawn behind it: a glow.
+pub const SURFACE_ADDITIVE: u32 = 0x1_0000;
 /// How AC2 draws one material of a static's mesh, as the converter keeps it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shown {
@@ -50,6 +53,7 @@ impl Shown {
     pub const UNREAD: &'static str = "a plain color: its picture's format is not converted";
     pub const CLEAR: &'static str = "not drawn: clear in AC2";
     pub const BLENDED: &'static str = "its picture, mostly clear, blended as AC2 blends it";
+    pub const ADDED: &'static str = "its picture, added to the scene as AC2 adds it";
 
     /// The way and its values, ordered, to key the surfaces made by.
     pub fn key(self) -> (u8, u32, [u32; 4]) {
@@ -68,13 +72,22 @@ pub type Made = (Option<(DataId, bool)>, u32, &'static str);
 
 /// What a surface is made once for: its AC2 material, how it is shown, whether it is drawn from
 /// both sides, whether AC2 blends it by its alpha untested, whether that alpha is its picture's,
-/// and whether AC2 tests it.
-pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool, bool, bool);
+/// whether AC2 tests it, and whether AC2 adds it to the scene.
+pub type MadeKey = (u32, (u8, u32, [u32; 4]), bool, bool, bool, bool, bool);
 
 /// AC2's kind for a material a mesh names directly rather than through an instance.
 pub const DIRECT_MATERIAL_KIND: u32 = 2;
 /// The source blend that blends by the source's alpha.
 pub const BLEND_SRC_ALPHA: u32 = 5;
+/// The destination blend that keeps what is behind whole: what is drawn is added to it.
+pub const BLEND_ONE: u32 = 2;
+
+/// Whether AC2 adds a material made ready from `template` to what is drawn behind it (a glow, a
+/// beam of light): the layer it draws first at its highest detail keeps the destination whole.
+#[must_use]
+pub fn adds(template: &Material) -> bool {
+    drawn_layer(template).is_some_and(|l| l.dest_blend == BLEND_ONE)
+}
 
 /// A material's diffuse stage as AC2 makes it ready: the picture list it shows (0 for none) and
 /// its color (red, green, blue, alpha). The template's first layer's first stage and its first
@@ -448,7 +461,9 @@ pub fn surface_of(
     let blends = ready.as_ref().is_some_and(|(t, m)| blends_untested(t, m));
     let alpha = ready.as_ref().is_none_or(|(t, _)| alpha_from_picture(t));
     let tested = ready.as_ref().is_some_and(|(t, m)| tests_alpha(t, m));
-    if let Some(s) = made.get(&(mi, how.key(), both, blends, alpha, tested)) {
+    let added = ready.as_ref().is_some_and(|(t, _)| adds(t));
+    let key = (mi, how.key(), both, blends, alpha, tested, added);
+    if let Some(s) = made.get(&key) {
         return Ok(*s);
     }
     let list = if let Shown::Picture(l) = how { l } else { 0 };
@@ -465,10 +480,7 @@ pub fn surface_of(
     };
     let (surface, cut) = match how {
         Shown::Clear => {
-            made.insert(
-                (mi, how.key(), both, blends, alpha, tested),
-                (None, list, way),
-            );
+            made.insert(key, (None, list, way));
             return Ok((None, list, way));
         }
         Shown::Picture(_) if readable => {
@@ -489,12 +501,19 @@ pub fn surface_of(
             if cut && blends && way == Shown::OWN_PICTURE {
                 way = Shown::BLENDED;
             }
+            // One AC2 adds to the scene is added here too, whatever its alpha: drawn whole, its
+            // dark texels would be a dark shape where AC2 shows a glow.
+            if added {
+                way = Shown::ADDED;
+            }
+            let cut = cut && !added;
             (
                 Surface {
-                    surface_type: match (cut, blends) {
-                        (true, true) => SURFACE_IMAGE | SURFACE_ALPHA,
-                        (true, false) => SURFACE_CLIP_MAP,
-                        (false, _) => SURFACE_IMAGE,
+                    surface_type: match (added, cut, blends) {
+                        (true, _, _) => SURFACE_IMAGE | SURFACE_ALPHA | SURFACE_ADDITIVE,
+                        (false, true, true) => SURFACE_IMAGE | SURFACE_ALPHA,
+                        (false, true, false) => SURFACE_CLIP_MAP,
+                        (false, false, _) => SURFACE_IMAGE,
                     },
                     orig_texture_id: Some(tex),
                     orig_palette_id: Some(DataId(0)),
@@ -513,19 +532,17 @@ pub fn surface_of(
     let id = ids.next_for(
         0x08,
         &format!(
-            "surface {mi:08X} {:?} {both} {blends}{}{}",
+            "surface {mi:08X} {:?} {both} {blends}{}{}{}",
             how.key(),
             if alpha { "" } else { " vertex alpha" },
-            if tested { " tested" } else { "" }
+            if tested { " tested" } else { "" },
+            if added { " added" } else { "" }
         ),
     );
     out.add(id, surface.encode());
     // A cut-out picture is drawn from each side, as is a material AC2 draws without culling.
     let sides = cut || both;
-    made.insert(
-        (mi, how.key(), both, blends, alpha, tested),
-        (Some((id, sides)), list, way),
-    );
+    made.insert(key, (Some((id, sides)), list, way));
     Ok((Some((id, sides)), list, way))
 }
 
@@ -706,6 +723,66 @@ mod tests {
         leaves.parameters.parameters.push(test);
         assert!(tests_alpha(&leaves, &[]));
         assert!(!program_alpha_from_texture(b"mov r0.rgb, t1"));
+    }
+
+    /// A glow (the beam over a vault's last portal): AC2 adds the material to what is drawn
+    /// behind it, by the layer it draws at high detail; one blended over what is behind it is not
+    /// added.
+    #[test]
+    fn a_material_whose_drawn_layer_keeps_what_is_behind_whole_is_added_to_the_scene() {
+        let mut t = template();
+        t.layers[0].dest_blend = 6;
+        assert!(!adds(&t), "blended over what is behind it");
+        t.layers[0].dest_blend = BLEND_ONE;
+        assert!(adds(&t));
+        // The layer drawn at high detail decides.
+        t.layers[0].flags_set = 0x0011_0000;
+        let mut high = t.layers[0].clone();
+        high.flags_set = 0x0024_0000;
+        high.dest_blend = 6;
+        t.layers.push(high);
+        assert!(!adds(&t));
+    }
+
+    /// The beam over the Arwic inner vault's last portal, a material of the vault's own room
+    /// mesh, is drawn added to the scene, as AC2 adds it; the vault's walls are not.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the AC2 install: --features retail-dats"
+    )]
+    fn the_inner_vaults_beam_is_added_to_the_scene_and_its_walls_are_not() {
+        use dereth_assets::Decode as _;
+        let dir = auberean_dat::testing::require_target_install();
+        let ac2 = Ac2::open(&dir).expect("opens");
+        let (mut pictures, mut out, mut made) =
+            (Pictures::default(), Records::default(), BTreeMap::new());
+        let mut ids = crate::records::Ids::block(0xC000, 0xCFFF);
+        let mut kind_of = |mi: u32| {
+            let (s, _, way) = surface_of(
+                &ac2,
+                mi,
+                2,
+                None,
+                &mut pictures,
+                &mut ids,
+                &mut out,
+                &mut made,
+            )
+            .expect("made");
+            let (id, _) = s.expect("drawn");
+            let surface = Surface::decode_payload(id, &out.0[&id]).expect("a surface");
+            (surface.surface_type, way)
+        };
+        assert_eq!(
+            kind_of(0x3100_03EF),
+            (
+                SURFACE_IMAGE | SURFACE_ALPHA | SURFACE_ADDITIVE,
+                Shown::ADDED
+            )
+        );
+        let (wall, _) = kind_of(0x3100_03EB);
+        assert_eq!(wall & SURFACE_ADDITIVE, 0, "{wall:#x}");
     }
 
     #[test]
