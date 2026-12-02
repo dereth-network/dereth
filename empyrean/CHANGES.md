@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.4.1 (2026-12-02)
 - Monsters move and turn more smoothly, as in retail.
 - Monsters swing at retail's speed.
 - New characters are spread over a starting town's spots, as in retail.
