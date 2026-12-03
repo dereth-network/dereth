@@ -2298,6 +2298,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.teleport.a-body-hidden-on-the-way-stays-unseen-until-it-fades-in",
+        says: "A body the server hides takes its hide whether or not it stands in a cell: the \
+               player, hidden for a portal trip while he waits out of the world for the cells at \
+               his destination, is fully see-through from the tunnel's end until the server \
+               unhides him, and then fades in from fully see-through; another body hidden while \
+               out of the world enters it unseen. The player stops at the teleport, before the \
+               tunnel starts.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1645-ARRIVAL-FADE"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_player_hidden_while_he_waits_for_his_cells_stays_unseen_until_he_fades_in",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.a-teleport-into-a-dungeon-draws-what-logging-in-there-draws",
         says: "A server teleport into a dungeon draws exactly what logging in at the same spot \
                draws: the body settles in the same cell, and the landblock window, the rooms \

@@ -723,7 +723,8 @@ pub fn apply_object_state(
     }
 }
 
-/// Hiding plays script type 118, unhiding 117, on the object.
+/// Hiding plays script type 118, unhiding 117, on the object, in a cell or not: a teleport's hide
+/// lands while the body waits out of the world for its destination.
 fn play_hidden_script(
     ws: &mut WorldState,
     counters: &mut ObjectCounters,
@@ -731,7 +732,7 @@ fn play_hidden_script(
     hidden: bool,
 ) -> bool {
     let script_type = if hidden { 118 } else { 117 };
-    let played = ws.play_own_script(id, script_type, 1.0);
+    let played = ws.play_hidden_script(id, script_type);
     counters.script(played);
     played
 }

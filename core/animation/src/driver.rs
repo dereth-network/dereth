@@ -986,6 +986,13 @@ impl MotionDriver {
         if !self.env.in_cell {
             return true;
         }
+        self.play_table_script(script_type, intensity)
+    }
+
+    /// Play a script by script type and modifier through the object's script table, whether or
+    /// not the object stands in a cell: the hidden setter queues its hide and unhide scripts
+    /// this way, so an object out of the world still takes them. No table is failure.
+    pub fn play_table_script(&mut self, script_type: u32, intensity: f32) -> bool {
         let Some(table_id) = self.script_table else {
             return false;
         };

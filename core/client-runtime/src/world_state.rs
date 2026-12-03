@@ -536,6 +536,30 @@ impl WorldState {
             .is_some_and(|script| self.play_script_type(id, script, intensity))
     }
 
+    /// An object's hide or unhide script, in the later numbering, played through its script
+    /// table whether or not the object stands in a cell, as the hidden setter queues it. A body
+    /// out of the world when the server hides it (the player waiting for the cells at his
+    /// destination, an object sent to a block this client has not loaded) is unseen from the
+    /// moment it enters until the unhide fades it in. Script effects the server sends keep their
+    /// cell test ([`Self::play_script_type`]).
+    pub fn play_hidden_script(&mut self, id: ObjectId, later: u32) -> bool {
+        let era = self
+            .anim_assets
+            .as_ref()
+            .map_or(dereth_primitives::ContainerEra::Modern, |a| a.store().era());
+        let Some(script) = dereth_world_data::effect_numbering::script_in_files(era, later) else {
+            return false;
+        };
+        if self.player_object == Some(id) {
+            if let Some(c) = self.character.as_ref() {
+                return c.driver_mut().play_table_script(script, 1.0);
+            }
+        }
+        self.objects
+            .get(&id)
+            .is_some_and(|o| o.sim.driver.borrow_mut().play_table_script(script, 1.0))
+    }
+
     /// Dispatch a script id — the scene half of the `0xF754` Effects_PlayScriptID message,
     /// which names the `PhysicsScript` outright and so consults no table.
     pub fn play_script_id(&mut self, id: ObjectId, script: DataId) -> bool {
