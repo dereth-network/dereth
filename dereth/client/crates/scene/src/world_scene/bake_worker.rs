@@ -1090,7 +1090,7 @@ impl SceneDraw {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             // LINT-OK: a block the window holds, both halves within 0..=0xFE. Not a float.
             let id = LandblockId(((block.0 as u16) << 8) | (block.1 as u16));
-            if self.has_its_statics(ws, block) {
+            if self.has_its_statics(block) {
                 land.load_built_block_cells(id);
             } else {
                 land.load_block_cells_before_statics(id);

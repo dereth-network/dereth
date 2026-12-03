@@ -15,6 +15,7 @@ mod landblock_streaming;
 mod placement_surface_clamp;
 mod portal_space_chat_line;
 mod portal_tunnel_view;
+mod portals_after_travel;
 mod scale_hook_seam;
 mod scripted_static_collision_body;
 mod streaming_slot_release;

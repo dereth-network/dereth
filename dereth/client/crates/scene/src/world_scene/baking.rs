@@ -928,13 +928,12 @@ impl SceneDraw {
     // sites; `recenter`'s one presentation act -- handing the window's `SlotAction`s to the
     // bake queue -- is done here, which is why it is the one that does not simply forward.
 
-    /// Whether the window holds `block` with its static objects, or holds it where it grows
-    /// none: only then may the server's objects enter it.
-    pub(super) fn has_its_statics(&self, ws: &WorldState, block: (i32, i32)) -> bool {
+    /// Whether the window holds `block` with its static objects: only then may the server's
+    /// objects enter it. A block it holds beyond the scenery radius grows none, and an object put
+    /// down there would stand on whatever lies under its missing statics and keep that spot when
+    /// they come.
+    pub(super) fn has_its_statics(&self, block: (i32, i32)) -> bool {
         self.blocks.get(&block).is_some_and(|b| b.baked)
-            || self
-                .slot_of_block(ws, block)
-                .is_none_or(|(xi, yi)| !self.wants_objects(ws, xi, yi))
     }
 
     pub(super) fn wants_objects(&self, ws: &WorldState, xi: u32, yi: u32) -> bool {

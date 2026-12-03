@@ -438,6 +438,19 @@ mod bench {
         /// `scale` supplies `PhysicsDesc.object_scale`, setting body size; a distant object needs
         /// it, because an unscaled body at a kilometre is two or three pixels.
         pub fn place(&mut self, at: Position, scale: f32, state: u32) {
+            // A kilometre out the block lies beyond the scenery radius, where the window grows no
+            // static objects and keeps every server object out of the block, as the game does for
+            // a block it holds at less than full detail. The bench stands the block whole, as one
+            // built with its static objects, so the body can exist there; the far rings grow
+            // nothing either way, so no drawn pixel changes.
+            if let Some(land) = self
+                .scene
+                .character
+                .as_ref()
+                .map(|c| std::sync::Arc::clone(c.land()))
+            {
+                land.load_built_block_cells(at.cell.landblock());
+            }
             self.instance += 1;
             let payload = dereth_protocol::objects::ObjectCreatePayload {
                 id: TARGET,

@@ -345,13 +345,20 @@ impl Bench {
         // rather than a variable it measures: this line leaves the drawn terrain radius exactly as
         // each arm sets it, and only lets the body exist. It is not a claim that a server would
         // send a create a kilometre away.
+        //
+        // The block is made resident **whole**, as one built with its static objects. A kilometre
+        // out it lies beyond the scenery radius in every arm, where the window grows no static
+        // objects, and the client keeps every server object out of a block whose static objects
+        // are not in, as the game does for a block it holds at less than full detail. That rule
+        // is not this test's subject either; the far rings grow nothing in any arm, so standing
+        // the block whole changes no drawn pixel and only lets the body exist there.
         if let Some(land) = self
             .scene
             .character
             .as_ref()
             .map(|c| std::sync::Arc::clone(c.land()))
         {
-            land.load_block_cells(at.cell.landblock());
+            land.load_built_block_cells(at.cell.landblock());
         }
         self.instance += 1;
         let payload = dereth_protocol::objects::ObjectCreatePayload {

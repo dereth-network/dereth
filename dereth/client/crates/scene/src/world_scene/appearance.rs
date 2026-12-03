@@ -132,7 +132,7 @@ impl SceneDraw {
         let resident: Vec<((i32, i32), bool)> = self
             .blocks
             .keys()
-            .map(|&b| (b, self.has_its_statics(ws, b)))
+            .map(|&b| (b, self.has_its_statics(b)))
             .collect();
         world_build::place_body(ws, character, resident);
         // For the same reason: the blocks already in the window were baked with no

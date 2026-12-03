@@ -1849,7 +1849,7 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics",
-        says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it.",
+        says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it. So does an object                the client still holds after a portal trip, while its block lies beyond the scenery                the client grows: back home, the portal stands on its dais.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1495-ARRIVAL-STATICS"),
         station: "dereth-client-runtime::lib::world_build::tests::an_object_sent_into_the_arrival_block_before_it_is_built_stands_on_its_statics",

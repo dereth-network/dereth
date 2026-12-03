@@ -127,8 +127,9 @@ pub struct DatLandSource {
     built: Mutex<std::collections::BTreeSet<u16>>,
     /// The resident blocks whose static objects are still to come: pulled for the local body's
     /// arrival before the window built them ([`Self::load_block_cells_ahead`]), or held by the
-    /// window while their objects are made ([`Self::load_block_cells_before_statics`]). Each
-    /// leaves the set when the window builds it with its statics, or releases it.
+    /// window without them, while they are made or where it grows none
+    /// ([`Self::load_block_cells_before_statics`]). Each leaves the set when the window builds it
+    /// with its statics, or releases it.
     ahead: Mutex<std::collections::BTreeSet<u16>>,
     /// **The run-time cache miss.** Cell-dat records this source asked for and the
     /// store did not have, as `(DbType, DataID)`.
@@ -346,8 +347,9 @@ impl DatLandSource {
         self.load_block_cells(block);
     }
 
-    /// [`Self::load_block_cells`] for a block the window holds while its static objects are still
-    /// being made: its cells are loaded ahead of them until the window builds it with them
+    /// [`Self::load_block_cells`] for a block the window holds without its static objects, while
+    /// they are still being made or where it grows none (beyond the scenery it grows): its cells
+    /// are loaded ahead of them until the window builds it with them
     /// ([`Self::load_built_block_cells`]) or releases it.
     pub fn load_block_cells_before_statics(&self, block: LandblockId) {
         if let Ok(mut built) = self.built.lock() {
@@ -359,9 +361,9 @@ impl DatLandSource {
         self.load_block_cells(block);
     }
 
-    /// [`Self::load_block_cells`] for the window building `block` with its static objects, or a
-    /// block it gives none: they get their bodies next, before any other object is placed, so
-    /// its cells are no longer loaded ahead of them.
+    /// [`Self::load_block_cells`] for the window building `block` with its static objects: they
+    /// get their bodies next, before any other object is placed, so its cells are no longer loaded
+    /// ahead of them.
     pub fn load_built_block_cells(&self, block: LandblockId) {
         self.load_block_cells(block);
         if let Ok(mut built) = self.built.lock() {

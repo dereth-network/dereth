@@ -859,7 +859,8 @@ impl SceneDraw {
         // must never load (see [`dereth_world_data::land_source`]); "the same path that loads landblocks"
         // is this one. A block built with its static objects gets their bodies just below,
         // before any other object is placed, so it is whole from here; one whose objects are
-        // still being made has its cells loaded ahead of them, and the server's objects wait.
+        // still being made, or one beyond the scenery radius that grows none, has its cells loaded
+        // ahead of them, and the server's objects wait.
         //
         // While the landscape streams, the cells are made ready off the frame instead: a block
         // baked off it brings them, and they are taken in here before its statics get their
@@ -880,7 +881,7 @@ impl SceneDraw {
                 if self.cells_off_frame(ws, &land, (bx, by), id) {
                     continue;
                 }
-                if self.has_its_statics(ws, (bx, by)) {
+                if self.has_its_statics((bx, by)) {
                     land.load_built_block_cells(id);
                 } else {
                     land.load_block_cells_before_statics(id);
