@@ -10,6 +10,11 @@
 //!   and whether it changed, so that the release must be fetched (`yalain world fetch`) before
 //!   the new program starts.
 //!
+//! The previous release is the last one players got, as Empyrean's is: the newest `yalain-v*`
+//! release GitHub lists as published ([`super::declaration::counting`]). The entries of versions
+//! tagged after it and never published are carried, and the world database is fetched when it
+//! differs from the one that release served.
+//!
 //! Declared by hand in `yalain/releases.toml`, in the form Empyrean's file has: the oldest version
 //! that can upgrade straight to the release, configuration keys removed or newly required, and
 //! notes. Every first, minor and major release has an entry; a **patch release has none, and
@@ -23,8 +28,12 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::declaration::{core_text, parse_entries_from, previous_tag_of, Entry};
+use super::declaration::{
+    config_json, core_text, counting, folded, folded_notes, kind_of, parse_entries_from, tags_of,
+    upgrades_from, Entry,
+};
 use super::version::{parse_release_version, YALAIN_TAG_PREFIX};
+use crate::release::published::Releases;
 
 /// The hand-written declarations.
 pub const RELEASES_FILE: &str = "yalain/releases.toml";
@@ -64,19 +73,20 @@ pub fn facts(read: &dyn Fn(&str) -> Result<String, String>) -> Result<Facts, Str
     })
 }
 
-/// The declaration of `version`, with `previous` the previous release and its facts (`None` for
-/// the first), `current` this tree's facts and `entries` the hand-written declarations. Every
-/// rule it breaks, when it breaks any.
+/// The declaration of `version`, with `previous` the previous release (the last one published)
+/// and its facts (`None` for the first), `current` this tree's facts, `entries` the hand-written
+/// declarations and `published` the versions players got. Every rule it breaks, when it breaks
+/// any.
 pub fn declare(
     version: &str,
     previous: Option<(&str, &Facts)>,
     current: &Facts,
     entries: &[Entry],
+    published: &[String],
 ) -> Result<Value, Vec<String>> {
     let core = parse_release_version(version).map_err(|e| vec![e])?;
     let core_s = core_text(core);
     let mut problems = Vec::new();
-    let entry = entries.iter().find(|e| e.version == core_s);
     let prev = match previous {
         Some((p, f)) => {
             let pc = parse_release_version(p).map_err(|e| vec![e])?;
@@ -89,12 +99,9 @@ pub fn declare(
         }
         None => None,
     };
-    let kind = match &prev {
-        None => "initial",
-        Some((pc, _)) if pc[0] != core[0] => "major",
-        Some((pc, _)) if pc[1] != core[1] => "minor",
-        Some(_) => "patch",
-    };
+    let previous_core = prev.as_ref().map(|(pc, _)| *pc);
+    let kind = kind_of(previous_core, core);
+    let folded = folded(entries, previous_core, core);
     let mut migrations = Vec::new();
     let mut fetch = false;
     if let Some((pc, pf)) = &prev {
@@ -110,89 +117,47 @@ pub fn declare(
         }
         fetch = pf.world_database != current.world_database;
     }
-    let config: Vec<Value> = entry
-        .map(|e| {
-            e.config
-                .iter()
-                .map(|c| {
-                    let mut v = json!({"key": c.key, "change": c.change});
-                    if !c.note.is_empty() {
-                        v["note"] = json!(c.note);
-                    }
-                    v
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let upgrades_from = match (kind, &prev, entry) {
-        ("patch", Some((pc, _)), e) => {
-            if e.is_some() {
-                problems.push(format!(
-                    "{core_s} is a patch release, which declares nothing: remove its entry from {RELEASES_FILE}"
-                ));
-            }
-            if !migrations.is_empty() {
-                problems.push(format!(
-                    "{core_s} is a patch release, but its database migrates ({} -> {})",
-                    prev.as_ref().map_or(0, |p| p.1.store),
-                    current.store
-                ));
-            }
-            if let Some((_, pf)) = &prev {
-                if fetch && !world_patch(&pf.world_database, &current.world_database) {
-                    problems.push(format!(
-                        "{core_s} is a patch release, but its world database goes from {} to {}, \
-                         which is not a patch of the world database: that needs a minor release",
-                        pf.world_database, current.world_database
-                    ));
-                }
-            }
-            // Whatever could upgrade straight to the previous release still can.
-            entries
-                .iter()
-                .filter_map(|e| parse_release_version(&e.version).ok().map(|v| (v, e)))
-                .filter(|(v, _)| v <= pc)
-                .max_by_key(|(v, _)| *v)
-                .map_or_else(|| core_text(*pc), |(_, e)| e.upgrades_from.clone())
-        }
-        (_, _, None) => {
+    let config: Vec<Value> = folded
+        .iter()
+        .flat_map(|e| e.config.iter())
+        .map(config_json)
+        .collect();
+    if let (Some((_, pf)), "patch") = (&prev, kind) {
+        if !migrations.is_empty() {
             problems.push(format!(
-                "{RELEASES_FILE} has no [[release]] for {core_s}: a {kind} release declares the oldest version that can upgrade straight to it"
+                "{core_s} is a patch release, but its database migrates ({} -> {})",
+                pf.store, current.store
             ));
-            String::new()
         }
-        (_, None, Some(e)) => {
-            if e.upgrades_from != core_s {
-                problems.push(format!(
-                    "{core_s} is the first release, so nothing earlier upgrades to it: upgrades_from = \"{core_s}\""
-                ));
-            }
-            e.upgrades_from.clone()
+        if fetch && !world_patch(&pf.world_database, &current.world_database) {
+            problems.push(format!(
+                "{core_s} is a patch release, but its world database goes from {} to {}, \
+                 which is not a patch of the world database: that needs a minor release",
+                pf.world_database, current.world_database
+            ));
         }
-        (_, Some((pc, _)), Some(e)) => {
-            if parse_release_version(&e.upgrades_from).is_ok_and(|f| f > *pc) {
-                problems.push(format!(
-                    "{core_s}'s upgrades_from {} is newer than the previous release {}, which could then not upgrade to it",
-                    e.upgrades_from,
-                    core_text(*pc)
-                ));
-            }
-            e.upgrades_from.clone()
-        }
-    };
+    }
+    let upgrades_from = upgrades_from(
+        core,
+        previous_core,
+        entries,
+        published,
+        RELEASES_FILE,
+        &mut problems,
+    );
     if !problems.is_empty() {
         return Err(problems);
     }
     Ok(json!({
         "kind": kind,
-        "previous": prev.as_ref().map(|(pc, _)| core_text(*pc)),
+        "previous": previous_core.map(core_text),
         "upgrades_from": upgrades_from,
         "databases": {"store": current.store},
         "migrations": migrations,
         "world_database": current.world_database,
         "world_database_fetch": fetch,
         "config": config,
-        "notes": entry.map(|e| e.notes.clone()).unwrap_or_default(),
+        "notes": folded_notes(&folded),
     }))
 }
 
@@ -206,29 +171,32 @@ fn world_patch(from: &str, to: &str) -> bool {
     }
 }
 
-/// The declaration of `version` for the tree at `ws`, as the module documentation describes.
-pub fn for_release(ws: &Path, version: &str) -> Result<Value, String> {
-    let tags: Vec<String> = super::git(ws, &["tag", "--list", &format!("{YALAIN_TAG_PREFIX}*")])?
-        .lines()
-        .map(|l| l.trim().to_owned())
-        .collect();
+/// The declaration of `version` for the tree at `ws`, as the module documentation describes,
+/// `releases` saying which releases were published.
+pub fn for_release(ws: &Path, version: &str, releases: &mut dyn Releases) -> Result<Value, String> {
+    let tags = tags_of(ws, YALAIN_TAG_PREFIX)?;
+    let counting = counting(YALAIN_TAG_PREFIX, &tags, version, releases)?;
+    if let Some(note) = &counting.note {
+        eprintln!("note: {note}");
+    }
     let read_tree =
         |p: &str| std::fs::read_to_string(ws.join(p)).map_err(|e| format!("reading {p}: {e}"));
     let current = facts(&read_tree)?;
     let entries = parse_entries_from(&read_tree(RELEASES_FILE)?, RELEASES_FILE)?;
-    let previous = match previous_tag_of(YALAIN_TAG_PREFIX, &tags, version)? {
+    let previous = match &counting.previous {
         Some(p) => {
             let tag = format!("{YALAIN_TAG_PREFIX}{p}");
             let read_tag = |path: &str| super::git(ws, &["show", &format!("{tag}:{path}")]);
-            Some((p, facts(&read_tag)?))
+            Some((p.as_str(), facts(&read_tag)?))
         }
         None => None,
     };
     declare(
         version,
-        previous.as_ref().map(|(p, f)| (p.as_str(), f)),
+        previous.as_ref().map(|(p, f)| (*p, f)),
         &current,
         &entries,
+        &counting.published,
     )
     .map_err(|problems| {
         format!(

@@ -2,15 +2,15 @@
 #
 # `cargo xtask package empyrean` writes it, with what the code says, into the release's
 # release.json, where the server's updater (`empyrean-server update`, `server.update`) reads it
-# before it installs anything. From the code, at this release and at the previous release's tag:
-# the shard and authentication schema versions (and so the migrations between the two), the
-# world.pack format and record schema (and so whether the pack must be rebuilt), and the
-# configuration keys renamed in this release (toml_config's RENAMED). Declared here, because the
-# code cannot say it:
+# before it installs anything. From the code, at this release and at the previous release's tag
+# (the last release published): the shard and authentication schema versions (and so the
+# migrations between the two), the world.pack format and record schema (and so whether the pack
+# must be rebuilt), and the configuration keys renamed since the previous release (toml_config's
+# RENAMED). Declared here, because the code cannot say it:
 #
 #   version        the release, MAJOR.MINOR.PATCH (its pre-releases carry the same declaration)
-#   upgrades_from  the oldest version that can upgrade straight to it; the previous release or
-#                  older, and for the first release the release itself
+#   upgrades_from  the oldest version that can upgrade straight to it; the last release published
+#                  before it or older, and for the first release the release itself
 #   config         keys it removes or newly requires, each
 #                  { key = "server.some_key", change = "removed" | "required", note = "..." }
 #                  (a server only installs a release that requires a key by hand)
@@ -19,6 +19,11 @@
 # Every first, minor and major release has an entry. A patch release has none: it declares
 # nothing, and the packaging refuses a patch release that migrates a database, changes world.pack
 # or renames a configuration key. Entries are never removed.
+#
+# A release counts from the last release published on GitHub. A version tagged after it and never
+# published brought players nothing, so the next release carries that version's entry (its config
+# and notes, and its upgrades_from when it is the newest entry), and a patch release inherits the
+# upgrades_from of the newest entry before it.
 
 [[release]]
 version = "0.1.0"

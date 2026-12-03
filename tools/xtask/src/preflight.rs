@@ -334,7 +334,12 @@ fn read_repo(root: &Path, releases: &mut dyn Releases) -> Result<Repo, String> {
     );
     bumps.insert(Product::Hub, plan::hub_bump(schema_main, schema_now));
     let patch = plan::next_version(&versions[&Product::Empyrean], Bump::Patch)?;
-    let refusal = crate::package::declaration::for_release(root, &patch).err();
+    let refusal = crate::package::declaration::for_release(
+        root,
+        &patch,
+        &mut published::Fixed(Ok(list.clone())),
+    )
+    .err();
     bumps.insert(Product::Empyrean, plan::empyrean_bump(refusal.as_deref()));
     bumps.insert(Product::Ace, (Bump::Patch, "the mod's changes".to_owned()));
     bumps.insert(Product::Launcher, plan::launcher_bump());
@@ -344,7 +349,12 @@ fn read_repo(root: &Path, releases: &mut dyn Releases) -> Result<Repo, String> {
         bumps.insert(product, plan::auberean_game_bump(product));
     }
     let patch = plan::next_version(&versions[&Product::Yalain], Bump::Patch)?;
-    let refusal = crate::package::yalain_declaration::for_release(root, &patch).err();
+    let refusal = crate::package::yalain_declaration::for_release(
+        root,
+        &patch,
+        &mut published::Fixed(Ok(list.clone())),
+    )
+    .err();
     bumps.insert(Product::Yalain, plan::yalain_bump(refusal.as_deref()));
     for (product, moves) in &moved {
         if let Some((_, why)) = bumps.get_mut(product) {

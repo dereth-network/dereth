@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+- Servers still on 0.9.0 can update straight to this release.
+
 ## 0.10.1 (2026-12-03)
 - Dying far from a lifestone, never bound, now sends you to your start point.
 - Serves world database v0.45.0.

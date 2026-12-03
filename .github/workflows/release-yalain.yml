@@ -205,6 +205,10 @@ jobs:
       # Scans every archive again and writes MANIFEST.txt, release.json and SHA256SUMS over them.
       - name: cargo xtask package yalain --gather
         run: cargo xtask package yalain --gather dist
+        env:
+          # Read only: the upgrade declaration counts from the last published release, which
+          # GitHub's list says.
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: release-yalain-${{ needs.version.outputs.version }}

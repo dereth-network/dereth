@@ -7,8 +7,8 @@
 //!   the migrations between the previous release and this one;
 //! - the `world.pack` container format and record schema `empyrean-content` reads, and whether the
 //!   pack must be rebuilt since the previous release;
-//! - the configuration keys this release renames (`toml_config::RENAMED` entries whose `since` is
-//!   this version).
+//! - the configuration keys renamed since the previous release (`toml_config::RENAMED` entries
+//!   whose `since` is a version after it, up to this one).
 //!
 //! Declared by hand in `empyrean/releases.toml`, for what the code cannot say: the oldest version
 //! that can upgrade straight to the release, configuration keys removed or newly required, and
@@ -16,15 +16,23 @@
 //! changes none of the above**: a patch release with an entry, a migration, a pack change or a
 //! renamed key is refused.
 //!
-//! The previous release is the newest `empyrean-v*` tag (not a pre-release) older than this
-//! version's `MAJOR.MINOR.PATCH`; a pre-release carries the declaration of the release it
-//! precedes.
+//! **The previous release is the last one players got:** the newest `empyrean-v*` release GitHub
+//! lists as published, not a pre-release, older than this version's `MAJOR.MINOR.PATCH`
+//! ([`counting`]); a pre-release carries the declaration of the release it precedes. A version
+//! tagged after it whose draft was never published brought players nothing, so the release carries
+//! that version's entry too: its configuration changes and notes, oldest first, and its
+//! `upgrades_from` when it is the newest entry. The kind, the migrations and the pack rebuild are
+//! measured from the previous release. An `upgrades_from` newer than the release published before
+//! the entry that declares it is refused: no server on that release could upgrade straight to this
+//! one. When GitHub's list can't be read, the previous release is the newest release tag, as though
+//! every tagged release had been published, and a note says so.
 
 use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::version::{parse_release_version, TAG_PREFIX};
+use super::version::{is_prerelease, parse_release_version, TAG_PREFIX};
+use crate::release::published::{self, Releases};
 
 /// The hand-written declarations.
 pub const RELEASES_FILE: &str = "empyrean/releases.toml";
@@ -221,19 +229,185 @@ pub(crate) fn core_text(v: [u64; 3]) -> String {
     format!("{}.{}.{}", v[0], v[1], v[2])
 }
 
-/// The declaration of `version`, with `previous` the previous release and its facts (`None` for
-/// the first), `current` this tree's facts and `entries` the hand-written declarations. Every
-/// rule it breaks, when it breaks any.
+/// Whether version `v` counts toward a release `core` counted from `previous`: a version after
+/// `previous`, up to `core`; for the first release (`previous` `None`), `core` itself.
+fn counts_toward(v: [u64; 3], previous: Option<[u64; 3]>, core: [u64; 3]) -> bool {
+    match previous {
+        Some(p) => p < v && v <= core,
+        None => v == core,
+    }
+}
+
+/// The entries a release `core` counted from `previous` carries, oldest first: its own, and those
+/// of the versions after `previous` that players never got.
+pub(crate) fn folded(entries: &[Entry], previous: Option<[u64; 3]>, core: [u64; 3]) -> Vec<&Entry> {
+    let mut out: Vec<([u64; 3], &Entry)> = entries
+        .iter()
+        .filter_map(|e| parse_release_version(&e.version).ok().map(|v| (v, e)))
+        .filter(|(v, _)| counts_toward(*v, previous, core))
+        .collect();
+    out.sort_by_key(|(v, _)| *v);
+    out.into_iter().map(|(_, e)| e).collect()
+}
+
+/// A configuration change as `release.json` lists it.
+pub(crate) fn config_json(c: &ConfigEntry) -> Value {
+    let mut v = json!({"key": c.key, "change": c.change});
+    if !c.note.is_empty() {
+        v["note"] = json!(c.note);
+    }
+    v
+}
+
+/// The notes of `folded`, oldest first, a paragraph each.
+pub(crate) fn folded_notes(folded: &[&Entry]) -> String {
+    folded
+        .iter()
+        .map(|e| e.notes.trim())
+        .filter(|n| !n.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The newest of `published` older than `v`.
+fn published_before(published: &[String], v: [u64; 3]) -> Option<[u64; 3]> {
+    published
+        .iter()
+        .filter_map(|p| parse_release_version(p).ok())
+        .filter(|p| *p < v)
+        .max()
+}
+
+/// What release `core` is, counted from `previous` (`None`: the first).
+pub(crate) fn kind_of(previous: Option<[u64; 3]>, core: [u64; 3]) -> &'static str {
+    match previous {
+        None => "initial",
+        Some(pc) if pc[0] != core[0] => "major",
+        Some(pc) if pc[1] != core[1] => "minor",
+        Some(_) => "patch",
+    }
+}
+
+/// The oldest version that can upgrade straight to release `core` counted from `previous` (`None`:
+/// the first), as `entries` declare it, `published` the versions players got and `file` the
+/// declarations' file. What is wrong with it goes to `problems`, and so does an entry the release
+/// carries ([`folded`]) of a patch of the previous release.
+pub(crate) fn upgrades_from(
+    core: [u64; 3],
+    previous: Option<[u64; 3]>,
+    entries: &[Entry],
+    published: &[String],
+    file: &str,
+    problems: &mut Vec<String>,
+) -> String {
+    let core_s = core_text(core);
+    let kind = kind_of(previous, core);
+    let missing = |since: &str| {
+        format!(
+            "{file} has no [[release]] for {core_s}{since}: a {kind} release declares the oldest version that can upgrade straight to it (and any configuration keys it removes or requires)"
+        )
+    };
+    // A patch of the previous release declares nothing, whether it was published or not.
+    let (patches, folded): (Vec<&Entry>, Vec<&Entry>) =
+        folded(entries, previous, core).into_iter().partition(|e| {
+            previous.is_some_and(|pc| {
+                parse_release_version(&e.version).is_ok_and(|v| v[..2] == pc[..2])
+            })
+        });
+    for e in patches {
+        problems.push(if e.version == core_s {
+            format!(
+                "{core_s} is a patch release, which declares nothing: remove its entry from {file}"
+            )
+        } else {
+            format!(
+                "{} is a patch of the previous release {}, which declares nothing: remove its entry from {file}",
+                e.version,
+                core_text(previous.unwrap_or_default())
+            )
+        });
+    }
+    match (kind, previous) {
+        ("patch", Some(pc)) => {
+            // Inherited: whatever could upgrade straight to the previous release still can.
+            let Some((v, e)) = entries
+                .iter()
+                .filter_map(|e| parse_release_version(&e.version).ok().map(|v| (v, e)))
+                .filter(|(v, _)| *v <= pc)
+                .max_by_key(|(v, _)| *v)
+            else {
+                return core_text(pc);
+            };
+            // Unless the entry it inherits shut out the release players had before it.
+            if let Some(before) = published_before(published, v) {
+                if parse_release_version(&e.upgrades_from).is_ok_and(|f| f > before) {
+                    let before = core_text(before);
+                    problems.push(format!(
+                        "{core_s} inherits upgrades_from {} from {}, newer than {before}, the last release published before {}, which could then never upgrade straight to {core_s}: declare upgrades_from = \"{before}\" or older for {} in {file}",
+                        e.upgrades_from, e.version, e.version, e.version
+                    ));
+                }
+            }
+            e.upgrades_from.clone()
+        }
+        (_, None) => match folded.last() {
+            None => {
+                problems.push(missing(""));
+                String::new()
+            }
+            Some(e) => {
+                if e.upgrades_from != core_s {
+                    problems.push(format!(
+                        "{core_s} is the first release, so nothing earlier upgrades to it: upgrades_from = \"{core_s}\""
+                    ));
+                }
+                e.upgrades_from.clone()
+            }
+        },
+        (_, Some(previous)) => {
+            let pc = core_text(previous);
+            match folded.last() {
+                None => {
+                    problems.push(missing(&format!(
+                        " or a version after the previous release {pc}"
+                    )));
+                    String::new()
+                }
+                Some(e) => {
+                    if parse_release_version(&e.upgrades_from).is_ok_and(|f| f > previous) {
+                        problems.push(if e.version == core_s {
+                            format!(
+                                "{core_s}'s upgrades_from {} is newer than the previous release {pc}, which could then not upgrade straight to it: declare upgrades_from = \"{pc}\" or older in {file}",
+                                e.upgrades_from
+                            )
+                        } else {
+                            format!(
+                                "{core_s} carries upgrades_from {} from {} (never published), newer than the previous release {pc}, which could then not upgrade straight to {core_s}: declare upgrades_from = \"{pc}\" or older for {} in {file}",
+                                e.upgrades_from, e.version, e.version
+                            )
+                        });
+                    }
+                    e.upgrades_from.clone()
+                }
+            }
+        }
+    }
+}
+
+/// The declaration of `version`, with `previous` the previous release (the last one published)
+/// and its facts (`None` for the first), `current` this tree's facts, `entries` the hand-written
+/// declarations and `published` the versions players got. Every rule it breaks, when it breaks
+/// any.
 pub fn declare(
     version: &str,
     previous: Option<(&str, &Facts)>,
     current: &Facts,
     entries: &[Entry],
+    published: &[String],
 ) -> Result<Value, Vec<String>> {
     let core = parse_release_version(version).map_err(|e| vec![e])?;
     let core_s = core_text(core);
     let mut problems = Vec::new();
-    let entry = entries.iter().find(|e| e.version == core_s);
     let prev = match previous {
         Some((p, f)) => {
             let pc = parse_release_version(p).map_err(|e| vec![e])?;
@@ -246,12 +420,9 @@ pub fn declare(
         }
         None => None,
     };
-    let kind = match &prev {
-        None => "initial",
-        Some((pc, _)) if pc[0] != core[0] => "major",
-        Some((pc, _)) if pc[1] != core[1] => "minor",
-        Some(_) => "patch",
-    };
+    let previous_core = prev.as_ref().map(|(pc, _)| *pc);
+    let kind = kind_of(previous_core, core);
+    let folded = folded(entries, previous_core, core);
 
     let mut migrations = Vec::new();
     let mut pack_rebuild = false;
@@ -275,111 +446,78 @@ pub fn declare(
     let mut config: Vec<Value> = current
         .renamed
         .iter()
-        .filter(|r| r.since == core_s)
+        .filter(|r| {
+            parse_release_version(&r.since)
+                .is_ok_and(|since| counts_toward(since, previous_core, core))
+        })
         .map(|r| json!({"key": r.old, "change": "renamed", "to": r.new}))
         .collect();
     let renames = config.len();
-    if let Some(e) = entry {
-        config.extend(e.config.iter().map(|c| {
-            let mut v = json!({"key": c.key, "change": c.change});
-            if !c.note.is_empty() {
-                v["note"] = json!(c.note);
-            }
-            v
-        }));
-    }
+    config.extend(folded.iter().flat_map(|e| e.config.iter()).map(config_json));
 
-    let upgrades_from = match (kind, &prev, entry) {
-        ("patch", Some((pc, _)), e) => {
-            if e.is_some() {
-                problems.push(format!(
-                    "{core_s} is a patch release, which declares nothing: remove its entry from {RELEASES_FILE}"
-                ));
-            }
-            if !migrations.is_empty() {
-                problems.push(format!(
-                    "{core_s} is a patch release, but its databases migrate: {}",
-                    migrations
-                        .iter()
-                        .map(|m| format!(
-                            "{} {} -> {}",
-                            m["database"].as_str().unwrap_or(""),
-                            m["from"],
-                            m["to"]
-                        ))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if pack_rebuild {
-                problems.push(format!(
-                    "{core_s} is a patch release, but world.pack changes (format/schema {}/{} -> {}/{})",
-                    prev.as_ref().map_or(0, |p| p.1.pack_format),
-                    prev.as_ref().map_or(0, |p| p.1.pack_schema),
-                    current.pack_format,
-                    current.pack_schema
-                ));
-            }
-            if renames > 0 {
-                problems.push(format!(
-                    "{core_s} is a patch release, but it renames configuration keys (RENAMED since {core_s})"
-                ));
-            }
-            // Inherited: whatever could upgrade straight to the previous release still can.
-            entries
-                .iter()
-                .filter_map(|e| parse_release_version(&e.version).ok().map(|v| (v, e)))
-                .filter(|(v, _)| v <= pc)
-                .max_by_key(|(v, _)| *v)
-                .map_or_else(|| core_text(*pc), |(_, e)| e.upgrades_from.clone())
-        }
-        (_, _, None) => {
+    if kind == "patch" {
+        if !migrations.is_empty() {
             problems.push(format!(
-                "{RELEASES_FILE} has no [[release]] for {core_s}: a {kind} release declares the oldest version that can upgrade straight to it (and any configuration keys it removes or requires)"
+                "{core_s} is a patch release, but its databases migrate: {}",
+                migrations
+                    .iter()
+                    .map(|m| format!(
+                        "{} {} -> {}",
+                        m["database"].as_str().unwrap_or(""),
+                        m["from"],
+                        m["to"]
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
-            String::new()
         }
-        (_, None, Some(e)) => {
-            if e.upgrades_from != core_s {
-                problems.push(format!(
-                    "{core_s} is the first release, so nothing earlier upgrades to it: upgrades_from = \"{core_s}\""
-                ));
-            }
-            e.upgrades_from.clone()
+        if pack_rebuild {
+            problems.push(format!(
+                "{core_s} is a patch release, but world.pack changes (format/schema {}/{} -> {}/{})",
+                prev.as_ref().map_or(0, |p| p.1.pack_format),
+                prev.as_ref().map_or(0, |p| p.1.pack_schema),
+                current.pack_format,
+                current.pack_schema
+            ));
         }
-        (_, Some((pc, _)), Some(e)) => {
-            if parse_release_version(&e.upgrades_from).is_ok_and(|f| f > *pc) {
-                problems.push(format!(
-                    "{core_s}'s upgrades_from {} is newer than the previous release {}, which could then not upgrade to it",
-                    e.upgrades_from,
-                    core_text(*pc)
-                ));
-            }
-            e.upgrades_from.clone()
+        if renames > 0 {
+            problems.push(format!(
+                "{core_s} is a patch release, but it renames configuration keys (RENAMED since {core_s})"
+            ));
         }
-    };
+    }
+    let upgrades_from = upgrades_from(
+        core,
+        previous_core,
+        entries,
+        published,
+        RELEASES_FILE,
+        &mut problems,
+    );
     if !problems.is_empty() {
         return Err(problems);
     }
     Ok(json!({
         "kind": kind,
-        "previous": prev.as_ref().map(|(pc, _)| core_text(*pc)),
+        "previous": previous_core.map(core_text),
         "upgrades_from": upgrades_from,
         "databases": {"shard": current.shard, "auth": current.auth},
         "world_pack": {"format": current.pack_format, "schema": current.pack_schema},
         "migrations": migrations,
         "world_pack_rebuild": pack_rebuild,
         "config": config,
-        "notes": entry.map(|e| e.notes.clone()).unwrap_or_default(),
+        "notes": folded_notes(&folded),
     }))
 }
 
 /// The newest release tag among `tags` (not a pre-release) older than `version`'s core.
+#[cfg(test)]
 pub fn previous_tag(tags: &[String], version: &str) -> Result<Option<String>, String> {
     previous_tag_of(TAG_PREFIX, tags, version)
 }
 
-/// [`previous_tag`] for the product whose tags begin with `prefix`.
+/// The version of the newest release tag among `tags` beginning with `prefix` (not a pre-release)
+/// older than `version`'s core: the previous release when GitHub's list can't be read.
 pub fn previous_tag_of(
     prefix: &str,
     tags: &[String],
@@ -417,29 +555,116 @@ pub fn shipping_as(tree: &str, entries: &[Entry]) -> Result<String, String> {
         .map_or_else(|| tree.to_owned(), |(_, e)| e.version.clone()))
 }
 
-/// The declaration of `version` for the tree at `ws`, as the module documentation describes.
-pub fn for_release(ws: &Path, version: &str) -> Result<Value, String> {
-    let tags: Vec<String> = super::git(ws, &["tag", "--list", "empyrean-v*"])?
+/// Where a release's upgrade declaration counts from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counting {
+    /// The previous release: the last one published before it (`None`: none was).
+    pub previous: Option<String>,
+    /// The versions players got, oldest first: the published final releases.
+    pub published: Vec<String>,
+    /// Why it counts from the newest release tag instead, when it does.
+    pub note: Option<String>,
+}
+
+/// Where release `version` of the product whose tags begin with `prefix` counts from, `tags` its
+/// tags here and `releases` GitHub's list: the newest published final release older than it. When
+/// that list can't be read, or names no release of the product older than it while one is tagged
+/// here (not the product's repository), the newest release tag older than it, every release tag
+/// taken as published, with a note saying so.
+///
+/// # Errors
+/// When `version` is not a release version.
+pub fn counting(
+    prefix: &str,
+    tags: &[String],
+    version: &str,
+    releases: &mut dyn Releases,
+) -> Result<Counting, String> {
+    let tagged = previous_tag_of(prefix, tags, version)?;
+    let by_tags = |why: String| {
+        let mut published: Vec<String> = tags
+            .iter()
+            .filter_map(|t| published::version_of(t, prefix))
+            .filter(|v| !is_prerelease(v))
+            .map(str::to_owned)
+            .collect();
+        published.sort_by_key(|v| parse_release_version(v).unwrap_or_default());
+        published.dedup();
+        let from = tagged.as_ref().map_or_else(
+            || "nothing, as no release is tagged here before it".to_owned(),
+            |p| format!("{prefix}{p}, the newest release tagged here"),
+        );
+        Counting {
+            previous: tagged.clone(),
+            published,
+            note: Some(format!(
+                "{why}\nThe upgrade declaration of {prefix}{version} counts from {from}, as though every tagged release had been published."
+            )),
+        }
+    };
+    let list = match releases.list() {
+        Ok(list) => list,
+        Err(e) => return Ok(by_tags(e)),
+    };
+    let previous = published::last_published(&list, prefix, Some(version));
+    if previous.is_none() {
+        if let Some(t) = &tagged {
+            return Ok(by_tags(format!(
+                "GitHub lists no published {prefix} release older than {version}, but {prefix}{t} is tagged here: is it the right repository?"
+            )));
+        }
+    }
+    let mut published: Vec<String> = list
+        .iter()
+        .filter(|r| r.published_final())
+        .filter_map(|r| published::version_of(&r.tag, prefix))
+        .filter(|v| !is_prerelease(v))
+        .map(str::to_owned)
+        .collect();
+    published.sort_by_key(|v| parse_release_version(v).unwrap_or_default());
+    published.dedup();
+    Ok(Counting {
+        previous,
+        published,
+        note: None,
+    })
+}
+
+/// The tags here that begin with `prefix`.
+pub(crate) fn tags_of(ws: &Path, prefix: &str) -> Result<Vec<String>, String> {
+    Ok(super::git(ws, &["tag", "--list", &format!("{prefix}*")])?
         .lines()
         .map(|l| l.trim().to_owned())
-        .collect();
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+/// The declaration of `version` for the tree at `ws`, as the module documentation describes,
+/// `releases` saying which releases were published.
+pub fn for_release(ws: &Path, version: &str, releases: &mut dyn Releases) -> Result<Value, String> {
+    let tags = tags_of(ws, TAG_PREFIX)?;
+    let counting = counting(TAG_PREFIX, &tags, version, releases)?;
+    if let Some(note) = &counting.note {
+        eprintln!("note: {note}");
+    }
     let read_tree =
         |p: &str| std::fs::read_to_string(ws.join(p)).map_err(|e| format!("reading {p}: {e}"));
     let current = facts(&read_tree)?;
     let entries = parse_entries(&read_tree(RELEASES_FILE)?)?;
-    let previous = match previous_tag(&tags, version)? {
+    let previous = match &counting.previous {
         Some(p) => {
             let tag = format!("{TAG_PREFIX}{p}");
             let read_tag = |path: &str| super::git(ws, &["show", &format!("{tag}:{path}")]);
-            Some((p, facts(&read_tag)?))
+            Some((p.as_str(), facts(&read_tag)?))
         }
         None => None,
     };
     declare(
         version,
-        previous.as_ref().map(|(p, f)| (p.as_str(), f)),
+        previous.as_ref().map(|(p, f)| (*p, f)),
         &current,
         &entries,
+        &counting.published,
     )
     .map_err(|problems| {
         format!(

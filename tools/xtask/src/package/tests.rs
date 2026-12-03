@@ -1306,7 +1306,7 @@ fn the_trees_facts_are_its_migrations_and_pack_versions() {
 
 /// The release the tree ships as declares cleanly against the tree's `releases.toml`: its own
 /// version, or, between a change that needs a minor release and the release that takes it, the
-/// release the change declared.
+/// release the change declared. GitHub is not asked, so it counts from the newest tag here.
 #[test]
 fn the_trees_version_has_a_declaration() {
     let ws = workspace_root();
@@ -1315,7 +1315,8 @@ fn the_trees_version_has_a_declaration() {
         &std::fs::read_to_string(ws.join(declaration::RELEASES_FILE)).expect("releases.toml"),
     );
     let v = declaration::shipping_as(&tree, &list).expect("a release version");
-    let d = declaration::for_release(&ws, &v).expect("declared");
+    let mut offline = crate::release::published::Fixed(Err("GitHub is not asked in tests".into()));
+    let d = declaration::for_release(&ws, &v, &mut offline).expect("declared");
     assert!(
         d["upgrades_from"].as_str().is_some_and(|s| !s.is_empty()),
         "{d}"
@@ -1369,7 +1370,8 @@ fn facts_are_read_from_the_code_as_it_is_written() {
 fn a_patch_release_must_declare_nothing() {
     let list = entries(FIRST_AND_MINOR);
     let same = upgrade_facts(2, 1);
-    let d = declaration::declare("0.2.1", Some(("0.2.0", &same)), &same, &list).expect("clean");
+    let d =
+        declaration::declare("0.2.1", Some(("0.2.0", &same)), &same, &list, &[]).expect("clean");
     assert_eq!(d["kind"], "patch");
     assert_eq!(d["upgrades_from"], "0.1.0", "inherited from 0.2.0");
     assert_eq!(d["migrations"].as_array().map(Vec::len), Some(0));
@@ -1380,7 +1382,8 @@ fn a_patch_release_must_declare_nothing() {
     let with_entry = entries(&format!(
         "{FIRST_AND_MINOR}\n[[release]]\nversion = \"0.2.1\"\nupgrades_from = \"0.2.0\"\n"
     ));
-    let e = declaration::declare("0.2.1", Some(("0.2.0", &same)), &same, &with_entry).unwrap_err();
+    let e =
+        declaration::declare("0.2.1", Some(("0.2.0", &same)), &same, &with_entry, &[]).unwrap_err();
     assert!(e[0].contains("declares nothing"), "{e:?}");
     // A migration, a pack change and a rename, each refused.
     let mut changed = upgrade_facts(3, 2);
@@ -1389,8 +1392,8 @@ fn a_patch_release_must_declare_nothing() {
         new: "server.b".into(),
         since: "0.2.1".into(),
     });
-    let e =
-        declaration::declare("0.2.1-rc.1", Some(("0.2.0", &same)), &changed, &list).unwrap_err();
+    let e = declaration::declare("0.2.1-rc.1", Some(("0.2.0", &same)), &changed, &list, &[])
+        .unwrap_err();
     assert_eq!(e.len(), 3, "{e:?}");
     assert!(e[0].contains("shard 2 -> 3"), "{e:?}");
     assert!(e[1].contains("world.pack changes"), "{e:?}");
@@ -1414,7 +1417,8 @@ fn a_minor_release_declares_the_oldest_version_that_upgrades_to_it() {
         new: "server.newer".into(),
         since: "0.1.0".into(),
     });
-    let d = declaration::declare("0.2.0", Some(("0.1.0", &old)), &new, &list).expect("declared");
+    let d =
+        declaration::declare("0.2.0", Some(("0.1.0", &old)), &new, &list, &[]).expect("declared");
     assert_eq!(d["kind"], "minor");
     assert_eq!(d["previous"], "0.1.0");
     assert_eq!(d["upgrades_from"], "0.1.0");
@@ -1432,14 +1436,14 @@ fn a_minor_release_declares_the_oldest_version_that_upgrades_to_it() {
     );
 
     // No entry.
-    let e = declaration::declare("0.3.0", Some(("0.2.0", &new)), &new, &list).unwrap_err();
+    let e = declaration::declare("0.3.0", Some(("0.2.0", &new)), &new, &list, &[]).unwrap_err();
     assert!(e[0].contains("no [[release]] for 0.3.0"), "{e:?}");
     // Newer than the previous release: the previous release could not upgrade to it.
     let skip = entries("[[release]]\nversion = \"0.4.0\"\nupgrades_from = \"0.3.0\"\n");
-    let e = declaration::declare("0.4.0", Some(("0.2.0", &new)), &new, &skip).unwrap_err();
+    let e = declaration::declare("0.4.0", Some(("0.2.0", &new)), &new, &skip, &[]).unwrap_err();
     assert!(e[0].contains("newer than the previous release"), "{e:?}");
     // A schema going backwards.
-    let e = declaration::declare("0.2.0", Some(("0.1.0", &new)), &old, &list).unwrap_err();
+    let e = declaration::declare("0.2.0", Some(("0.1.0", &new)), &old, &list, &[]).unwrap_err();
     assert!(e.iter().any(|p| p.contains("went back")), "{e:?}");
 }
 
@@ -1466,11 +1470,12 @@ fn an_empyrean_tree_ships_as_its_version_or_the_release_a_pack_change_declared()
         "0.4.0"
     );
     let (old, new) = (upgrade_facts(3, 2), upgrade_facts(3, 3));
-    let d =
-        declaration::declare("0.4.0", Some(("0.3.16", &old)), &new, &changed).expect("declared");
+    let d = declaration::declare("0.4.0", Some(("0.3.16", &old)), &new, &changed, &[])
+        .expect("declared");
     assert_eq!(d["kind"], "minor");
     assert_eq!(d["world_pack_rebuild"], true);
-    let e = declaration::declare("0.3.17", Some(("0.3.16", &old)), &new, &changed).unwrap_err();
+    let e =
+        declaration::declare("0.3.17", Some(("0.3.16", &old)), &new, &changed, &[]).unwrap_err();
     assert!(e.iter().any(|p| p.contains("world.pack changes")), "{e:?}");
 }
 
@@ -1478,11 +1483,12 @@ fn an_empyrean_tree_ships_as_its_version_or_the_release_a_pack_change_declared()
 #[test]
 fn the_first_release_upgrades_from_itself() {
     let f = upgrade_facts(1, 1);
-    let d = declaration::declare("0.1.0", None, &f, &entries(FIRST_AND_MINOR)).expect("declared");
+    let d =
+        declaration::declare("0.1.0", None, &f, &entries(FIRST_AND_MINOR), &[]).expect("declared");
     assert_eq!(d["kind"], "initial");
     assert_eq!(d["previous"], serde_json::Value::Null);
     let wrong = entries("[[release]]\nversion = \"0.1.0\"\nupgrades_from = \"0.0.9\"\n");
-    assert!(declaration::declare("0.1.0", None, &f, &wrong).is_err());
+    assert!(declaration::declare("0.1.0", None, &f, &wrong, &[]).is_err());
 }
 
 /// The previous release is the newest release tag older than the version, pre-releases not
@@ -1511,6 +1517,221 @@ fn the_previous_release_is_the_newest_older_release_tag() {
         Some("0.2.0".into())
     );
     assert_eq!(declaration::previous_tag(&tags, "0.1.0").unwrap(), None);
+}
+
+/// Release tags, as `git tag --list` gives them.
+pub(super) fn tag_list(tags: &[&str]) -> Vec<String> {
+    tags.iter().map(|t| (*t).to_owned()).collect()
+}
+
+/// GitHub's list of releases: each tag published, or a draft.
+pub(super) fn github(releases: &[(&str, bool)]) -> crate::release::published::Fixed {
+    crate::release::published::Fixed(Ok(releases
+        .iter()
+        .zip(1..)
+        .map(|((tag, draft), id)| crate::release::published::Listed {
+            id,
+            tag: (*tag).to_owned(),
+            draft: *draft,
+            prerelease: false,
+        })
+        .collect()))
+}
+
+/// **A release counts from the last release players got, and carries what they never got**: with
+/// 0.3.19 published and 0.4.0 and 0.4.1 tagged but never published (0.4.1's draft still listed),
+/// 0.4.2 is a minor release from 0.3.19, its migration and pack rebuild measured from 0.3.19, and it
+/// carries 0.4.0's entry (upgrades_from, configuration change and notes) and the key 0.4.0
+/// renamed. The patch after the published 0.4.2 counts from it and inherits 0.4.0's upgrades_from.
+/// Two entries never published are both carried, notes oldest first, the newer's upgrades_from.
+#[test]
+fn an_empyrean_release_counts_from_the_last_published_release_and_carries_the_versions_never_published(
+) {
+    let tags = tag_list(&[
+        "empyrean-v0.3.18",
+        "empyrean-v0.3.19",
+        "empyrean-v0.4.0",
+        "empyrean-v0.4.1",
+        "yalain-v0.10.1",
+    ]);
+    let mut list = github(&[
+        ("empyrean-v0.3.18", false),
+        ("empyrean-v0.3.19", false),
+        ("empyrean-v0.4.1", true),
+        ("yalain-v0.10.1", false),
+    ]);
+    let counted = declaration::counting("empyrean-v", &tags, "0.4.2", &mut list).expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.3.19"));
+    assert_eq!(counted.published, ["0.3.18", "0.3.19"]);
+    assert_eq!(counted.note, None);
+
+    let list = entries(
+        "[[release]]\nversion = \"0.3.0\"\nupgrades_from = \"0.1.2\"\n\n\
+         [[release]]\nversion = \"0.4.0\"\nupgrades_from = \"0.1.2\"\n\
+         config = [{ key = \"server.update_window\", change = \"required\" }]\n\
+         notes = \"Set server.update to minor to take it by itself.\"\n",
+    );
+    let at_0_3_19 = upgrade_facts(3, 2);
+    let mut now = upgrade_facts(4, 3);
+    now.renamed.push(Renamed {
+        old: "server.a".into(),
+        new: "server.b".into(),
+        since: "0.4.0".into(),
+    });
+    let d = declaration::declare(
+        "0.4.2",
+        Some(("0.3.19", &at_0_3_19)),
+        &now,
+        &list,
+        &counted.published,
+    )
+    .expect("declared");
+    assert_eq!(d["kind"], "minor");
+    assert_eq!(d["previous"], "0.3.19");
+    assert_eq!(d["upgrades_from"], "0.1.2");
+    assert_eq!(
+        d["migrations"],
+        serde_json::json!([{"database": "shard", "from": 3, "to": 4}])
+    );
+    assert_eq!(d["world_pack_rebuild"], true);
+    assert_eq!(
+        d["config"],
+        serde_json::json!([
+            {"key": "server.a", "change": "renamed", "to": "server.b"},
+            {"key": "server.update_window", "change": "required"}
+        ])
+    );
+    assert_eq!(
+        d["notes"],
+        "Set server.update to minor to take it by itself."
+    );
+
+    // 0.4.2 published: the next patch counts from it, and declares nothing of its own.
+    let tags = tag_list(&["empyrean-v0.3.19", "empyrean-v0.4.1", "empyrean-v0.4.2"]);
+    let mut published = github(&[("empyrean-v0.3.19", false), ("empyrean-v0.4.2", false)]);
+    let counted =
+        declaration::counting("empyrean-v", &tags, "0.4.3", &mut published).expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.4.2"));
+    let d = declaration::declare(
+        "0.4.3",
+        Some(("0.4.2", &now)),
+        &now,
+        &list,
+        &counted.published,
+    )
+    .expect("declared");
+    assert_eq!(
+        (d["kind"].as_str(), d["previous"].as_str()),
+        (Some("patch"), Some("0.4.2"))
+    );
+    assert_eq!(d["upgrades_from"], "0.1.2", "inherited from 0.4.0");
+    assert_eq!(d["notes"], "");
+    assert_eq!(d["config"], serde_json::json!([]));
+
+    // Two minor releases never published: both entries are carried.
+    let two = entries(
+        "[[release]]\nversion = \"0.3.0\"\nupgrades_from = \"0.2.2\"\n\
+         config = [{ key = \"server.gone\", change = \"removed\" }]\nnotes = \"First.\"\n\n\
+         [[release]]\nversion = \"0.4.0\"\nupgrades_from = \"0.2.0\"\nnotes = \"Second.\"\n",
+    );
+    let same = upgrade_facts(3, 2);
+    let d = declaration::declare(
+        "0.4.1",
+        Some(("0.2.2", &same)),
+        &same,
+        &two,
+        &["0.2.0".to_owned(), "0.2.2".to_owned()],
+    )
+    .expect("declared");
+    assert_eq!(
+        (d["kind"].as_str(), d["upgrades_from"].as_str()),
+        (Some("minor"), Some("0.2.0"))
+    );
+    assert_eq!(d["notes"], "First.\n\nSecond.");
+    assert_eq!(d["config"][0]["key"], "server.gone");
+}
+
+/// **An upgrades_from newer than the last release players got is refused, naming the version to
+/// declare**: with 0.3.17 published and 0.3.18 and 0.3.19 tagged but never published, 0.4.0
+/// declaring upgrades_from 0.3.19 is refused (no published server could upgrade straight to it),
+/// and so is 0.4.1 carrying it; declared from 0.3.17, it declares.
+#[test]
+fn an_upgrades_from_newer_than_the_last_published_release_is_refused_naming_the_version_to_declare()
+{
+    let tags = tag_list(&["empyrean-v0.3.17", "empyrean-v0.3.18", "empyrean-v0.3.19"]);
+    let mut list = github(&[("empyrean-v0.3.17", false)]);
+    let counted = declaration::counting("empyrean-v", &tags, "0.4.0", &mut list).expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.3.17"));
+    let f = upgrade_facts(3, 2);
+    let declared = |text: &str, version: &str| {
+        declaration::declare(
+            version,
+            Some(("0.3.17", &f)),
+            &f,
+            &entries(text),
+            &counted.published,
+        )
+    };
+    let wrong = "[[release]]\nversion = \"0.4.0\"\nupgrades_from = \"0.3.19\"\n";
+    let e = declared(wrong, "0.4.0").unwrap_err();
+    assert!(
+        e[0].contains("newer than the previous release 0.3.17")
+            && e[0].contains("declare upgrades_from = \"0.3.17\" or older"),
+        "{e:?}"
+    );
+    let e = declared(wrong, "0.4.1").unwrap_err();
+    assert!(
+        e[0].contains("carries upgrades_from 0.3.19 from 0.4.0 (never published)")
+            && e[0].contains("declare upgrades_from = \"0.3.17\" or older for 0.4.0"),
+        "{e:?}"
+    );
+    let right = "[[release]]\nversion = \"0.4.0\"\nupgrades_from = \"0.3.17\"\n";
+    assert_eq!(
+        declared(right, "0.4.1").expect("declared")["upgrades_from"],
+        "0.3.17"
+    );
+}
+
+/// **When GitHub's list can't be read, a declaration counts from the newest release tag, as though
+/// every tagged release had been published, and says so**; so it does when the list names no
+/// release of the product while one is tagged here. A product with neither has its first release.
+#[test]
+fn without_github_s_list_a_declaration_counts_from_the_newest_tag_and_says_so() {
+    let tags = tag_list(&[
+        "empyrean-v0.3.19",
+        "empyrean-v0.4.0",
+        "empyrean-v0.4.1",
+        "empyrean-v0.4.2-rc.1",
+    ]);
+    let mut offline = crate::release::published::Fixed(Err(
+        "GitHub's list of releases could not be read: offline".to_owned(),
+    ));
+    let counted =
+        declaration::counting("empyrean-v", &tags, "0.4.2", &mut offline).expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.4.1"));
+    assert_eq!(counted.published, ["0.3.19", "0.4.0", "0.4.1"]);
+    let note = counted.note.expect("a note");
+    assert!(
+        note.contains("offline")
+            && note.contains("counts from empyrean-v0.4.1")
+            && note.contains("as though every tagged release had been published"),
+        "{note}"
+    );
+
+    let mut elsewhere = github(&[("yalain-v0.10.1", false)]);
+    let counted =
+        declaration::counting("empyrean-v", &tags, "0.4.2", &mut elsewhere).expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.4.1"));
+    assert!(
+        counted
+            .note
+            .is_some_and(|n| n.contains("is it the right repository")),
+        "a list without the product's releases is not believed"
+    );
+
+    let counted =
+        declaration::counting("empyrean-v", &[], "0.1.0", &mut github(&[])).expect("counted");
+    assert_eq!((counted.previous, counted.note), (None, None));
 }
 
 /// `releases.toml` is read strictly: unknown keys, pre-release entries, an `upgrades_from` newer

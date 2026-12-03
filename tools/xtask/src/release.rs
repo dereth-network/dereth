@@ -669,10 +669,17 @@ fn run(
         Some(tag) => println!("=== {name} counts from {tag}, the last release players got"),
         None => println!("=== {name} has never been published: this is its first release"),
     }
-    // The upgrade declaration (`empyrean/releases.toml` and the code) is checked before anything
-    // changes: a patch release that declares anything is refused here.
-    if product == Product::Empyrean {
-        package::declaration::for_release(&ws, requested)?;
+    // The upgrade declaration (`empyrean/releases.toml`, `yalain/releases.toml` and the code) is
+    // checked before anything changes, counted from the same list of published releases: a patch
+    // release that declares anything is refused here.
+    match product {
+        Product::Empyrean => {
+            package::declaration::for_release(&ws, requested, &mut *counted.releases)?;
+        }
+        Product::Yalain => {
+            package::yalain_declaration::for_release(&ws, requested, &mut *counted.releases)?;
+        }
+        _ => {}
     }
     // A Lyceum release's notes are mostly its highlights, and so are Asheron's Call 2's products',
     // so a release without them is refused here, before anything changes; Dereth's and Empyrean's

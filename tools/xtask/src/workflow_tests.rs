@@ -555,3 +555,26 @@ fn a_release_workflow_writes_notes_from_the_last_published_release() {
         }
     }
 }
+
+/// **A server release's upgrade declaration counts from the last release players got**: the step of
+/// Empyrean's and Yalain's workflows that writes `release.json` gives `cargo xtask package --gather`
+/// the run's token, read only, to read GitHub's list of releases.
+#[test]
+fn a_server_release_s_upgrade_declaration_is_written_with_github_s_list_of_releases() {
+    for name in ["empyrean", "yalain"] {
+        let file = format!(".github/workflows/release-{name}.yml");
+        let workflow = read(&file);
+        let gather = job(&workflow, "gather");
+        let step = gather
+            .split(&format!("- name: cargo xtask package {name} --gather\n"))
+            .nth(1)
+            .and_then(|s| s.split("\n      - ").next())
+            .unwrap_or_else(|| panic!("{file}: the gather step"));
+        assert!(
+            step.contains(&format!("run: cargo xtask package {name} --gather dist")),
+            "{file}"
+        );
+        assert!(step.contains("GITHUB_TOKEN: ${{ github.token }}"), "{file}");
+        assert!(!gather.contains("contents: write"), "{file}: read only");
+    }
+}

@@ -217,7 +217,11 @@ pub fn build_packages(
     let version = Product::Yalain.version(ws)?;
     version::parse_release_version(&version)?;
     // A release whose upgrade declaration is refused is refused before anything is built.
-    super::yalain_declaration::for_release(ws, &version)?;
+    super::yalain_declaration::for_release(
+        ws,
+        &version,
+        crate::release::published::at_source(SOURCE_URL_ENV).as_mut(),
+    )?;
     // Everything a host lacks is said before anything is built.
     let host = super::host();
     let mut plans = Vec::new();
@@ -504,7 +508,11 @@ pub(crate) fn write_index(
         "source_url": facts.source_url,
         "prerelease": version::is_prerelease(version),
         "assets": assets,
-        "upgrade": super::yalain_declaration::for_release(ws, version)?,
+        "upgrade": super::yalain_declaration::for_release(
+            ws,
+            version,
+            crate::release::published::at_url(&facts.source_url).as_mut(),
+        )?,
     });
     let mut json = serde_json::to_string_pretty(&release).map_err(|e| e.to_string())?;
     json.push('\n');

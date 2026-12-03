@@ -9,6 +9,11 @@
 //! or `GITHUB_TOKEN` is set. When GitHub can't be asked they refuse rather than guess, unless
 //! `--since <tag>` names the release to count from.
 //!
+//! Empyrean's and Yalain's upgrade declarations count from it too
+//! ([`crate::package::declaration::counting`]), in `cargo xtask release` and in `cargo xtask
+//! package`, which writes them into `release.json`; there, when GitHub can't be asked, they count
+//! from the newest release tag and say so.
+//!
 //! `cargo xtask stale-drafts <tag>` is what each release workflow runs once it has made the draft
 //! of `<tag>`: it prints the product's older drafts ([`stale_drafts`]), which the workflow deletes.
 //! Their tags stay.
@@ -74,13 +79,39 @@ impl GitHubReleases {
             .ok()
             .filter(|u| !u.trim().is_empty())
             .unwrap_or_else(|| crate::package::DEFAULT_SOURCE_URL.to_owned());
+        Self::from_url(&url).map_err(|_| format!("{var} is {url}, not a GitHub repository"))
+    }
+
+    /// The releases of the repository at `url` (`https://github.com/<owner>/<name>`).
+    ///
+    /// # Errors
+    /// When `url` is not a GitHub repository's.
+    pub fn from_url(url: &str) -> Result<Self, String> {
         let repo = url
             .trim()
             .trim_end_matches('/')
             .strip_prefix("https://github.com/")
             .filter(|r| r.split('/').count() == 2)
-            .ok_or_else(|| format!("{var} is {url}, not a GitHub repository"))?;
+            .ok_or_else(|| format!("{url} is not a GitHub repository"))?;
         Ok(Self::new(repo))
+    }
+}
+
+/// The releases of the repository at `url` as [`GitHubReleases`] reads them, or, when `url` is not
+/// a GitHub repository's, a list that can't be read and says why.
+pub fn at_url(url: &str) -> Box<dyn Releases> {
+    match GitHubReleases::from_url(url) {
+        Ok(r) => Box::new(r),
+        Err(e) => Box::new(Fixed(Err(e))),
+    }
+}
+
+/// [`at_url`] for the repository the environment variable `var` names as the release files'
+/// source, else the public repository.
+pub fn at_source(var: &str) -> Box<dyn Releases> {
+    match GitHubReleases::from_source_env(var) {
+        Ok(r) => Box::new(r),
+        Err(e) => Box::new(Fixed(Err(e))),
     }
 }
 

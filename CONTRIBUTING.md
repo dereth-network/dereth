@@ -187,6 +187,10 @@ published brought players nothing, so:
   when other lines say what changed. Lyceum's and Asheron's Call 2's releases count the folded
   lines as their highlights.
 - **All changes** lists every commit since the last published release's tag.
+- **Upgrade declaration.** Empyrean's and Yalain's `release.json` measure their `upgrade` block
+  from it too: its `previous` and `kind`, migrations and world data, and the `releases.toml`
+  entries of the versions never published since, folded in. An `upgrades_from` no published
+  release could take is refused. Without GitHub's list it counts from the newest tag, and says so.
 - **What ships.** `preflight` and `ship` release such a product even when the branch did not
   change it, at the next patch past its newest tag (a tag is never used twice). The plan says why,
   e.g. `not published since 0.5.11 (0.5.12, 0.5.13 and 0.5.14 never were)`. The launcher is

@@ -237,7 +237,8 @@ fn facts(store: i64, world: &str) -> Facts {
 /// The release the tree ships as declares cleanly against the tree's `releases.toml`, and the
 /// tree's facts are read from the code: the database's schema version and the world database it
 /// pins. Between a world database bump and the release that takes it, that is the release the
-/// bump declared, not the tree's own version.
+/// bump declared, not the tree's own version. GitHub is not asked, so it counts from the newest
+/// tag here.
 #[test]
 fn the_trees_yalain_version_has_a_declaration() {
     let ws = workspace_root();
@@ -250,7 +251,8 @@ fn the_trees_yalain_version_has_a_declaration() {
     )
     .expect("entries");
     let v = super::declaration::shipping_as(&tree, &entries).expect("a release version");
-    let d = declaration::for_release(&ws, &v).expect("declared");
+    let mut offline = crate::release::published::Fixed(Err("GitHub is not asked in tests".into()));
+    let d = declaration::for_release(&ws, &v, &mut offline).expect("declared");
     assert!(
         d["upgrades_from"].as_str().is_some_and(|s| !s.is_empty()),
         "{d}"
@@ -314,6 +316,7 @@ fn a_yalain_tree_ships_as_its_version_or_the_release_a_world_bump_declared() {
         Some(("0.6.1", &shipped_facts)),
         &bumped_facts,
         &bumped,
+        &[],
     )
     .expect("declared");
     assert_eq!(d["kind"], "minor");
@@ -323,6 +326,7 @@ fn a_yalain_tree_ships_as_its_version_or_the_release_a_world_bump_declared() {
         Some(("0.6.1", &shipped_facts)),
         &bumped_facts,
         &bumped,
+        &[],
     )
     .expect_err("a patch that moves the world database a minor version is refused");
     assert!(
@@ -360,6 +364,7 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
         Some(("0.1.3", &old)),
         &facts(3, "v0.22.0"),
         &entries,
+        &[],
     )
     .expect("declared");
     assert_eq!(d["kind"], "minor");
@@ -379,6 +384,7 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
         Some(("0.1.3", &old)),
         &facts(2, "v0.21.1"),
         &entries,
+        &[],
     )
     .expect("a patch with a patch of the world database");
     assert_eq!(
@@ -394,7 +400,8 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
             "0.1.4",
             Some(("0.1.3", &old)),
             &facts(2, "v0.22.0"),
-            &entries
+            &entries,
+            &[]
         )
         .is_err(),
         "a patch with a minor release of the world database"
@@ -404,7 +411,8 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
             "0.1.4",
             Some(("0.1.3", &old)),
             &facts(3, "v0.21.0"),
-            &entries
+            &entries,
+            &[]
         )
         .is_err(),
         "a patch that migrates"
@@ -414,7 +422,8 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
             "0.2.1",
             Some(("0.2.0", &old)),
             &facts(2, "v0.21.0"),
-            &entries
+            &entries,
+            &[]
         )
         .is_err(),
         "a patch with an entry"
@@ -424,14 +433,156 @@ fn a_yalain_release_declares_its_migration_and_world_database() {
             "0.3.0",
             Some(("0.2.0", &old)),
             &facts(2, "v0.21.0"),
-            &entries
+            &entries,
+            &[]
         )
         .is_err(),
         "a minor release without an entry"
     );
-    let first = declaration::declare("0.1.0", None, &facts(2, "v0.21.0"), &entries).expect("first");
+    let first =
+        declaration::declare("0.1.0", None, &facts(2, "v0.21.0"), &entries, &[]).expect("first");
     assert_eq!(
         (first["kind"].as_str(), first["previous"].is_null()),
         (Some("initial"), true)
+    );
+}
+
+/// Yalain's releases from 0.8.1 to 0.10.0, as `releases.toml` declares them, 0.10.0 upgrading from
+/// `from`.
+fn yalain_entries(from: &str) -> Vec<super::declaration::Entry> {
+    parse_entries_from(
+        &format!(
+            "[[release]]\nversion = \"0.9.0\"\nupgrades_from = \"0.8.1\"\n\
+             notes = \"Serves world database v0.44.0.\"\n\n\
+             [[release]]\nversion = \"0.10.0\"\nupgrades_from = \"{from}\"\n\
+             config = [{{ key = \"server.motd\", change = \"removed\" }}]\n\
+             notes = \"Serves world database v0.45.0: fetch it.\"\n"
+        ),
+        "releases.toml",
+    )
+    .expect("entries")
+}
+
+/// Yalain's tags up to `newest` (0.10.0 or 0.10.1), with another product's.
+fn yalain_tags(newest: &str) -> Vec<String> {
+    let mut out: Vec<String> = ["0.8.1", "0.9.0", "0.9.1", "0.9.2", "0.10.0", "0.10.1"]
+        .iter()
+        .filter(|v| newest == "0.10.1" || **v != "0.10.1")
+        .map(|v| format!("yalain-v{v}"))
+        .collect();
+    out.push("empyrean-v0.4.2".to_owned());
+    out
+}
+
+/// **A Yalain release counts from the last release players got**: with 0.9.0 published (serving
+/// world database v0.44.0) and 0.9.1, 0.9.2 and 0.10.0 tagged but never published, 0.10.1 is a
+/// minor release from 0.9.0 that fetches world database v0.45.0, carrying 0.10.0's upgrades_from,
+/// configuration change and notes. Once 0.10.1 is published, the patch after it counts from it,
+/// fetches nothing and inherits 0.10.0's upgrades_from, so a world on 0.9.0 can take it.
+#[test]
+fn a_yalain_release_counts_from_the_last_published_release_and_fetches_what_it_did_not_serve() {
+    let mut list = super::tests::github(&[
+        ("yalain-v0.8.1", false),
+        ("yalain-v0.9.0", false),
+        ("empyrean-v0.4.2", false),
+    ]);
+    let counted =
+        super::declaration::counting("yalain-v", &yalain_tags("0.10.0"), "0.10.1", &mut list)
+            .expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.9.0"));
+    let entries = yalain_entries("0.9.0");
+    let d = declaration::declare(
+        "0.10.1",
+        Some(("0.9.0", &facts(4, "v0.44.0"))),
+        &facts(4, "v0.45.0"),
+        &entries,
+        &counted.published,
+    )
+    .expect("declared");
+    assert_eq!(d["kind"], "minor");
+    assert_eq!(d["previous"], "0.9.0");
+    assert_eq!(d["upgrades_from"], "0.9.0");
+    assert_eq!(d["migrations"], serde_json::json!([]));
+    assert_eq!(d["world_database"], "v0.45.0");
+    assert_eq!(d["world_database_fetch"], true);
+    assert_eq!(
+        d["config"],
+        serde_json::json!([{"key": "server.motd", "change": "removed"}])
+    );
+    assert_eq!(d["notes"], "Serves world database v0.45.0: fetch it.");
+
+    let mut list = super::tests::github(&[
+        ("yalain-v0.8.1", false),
+        ("yalain-v0.9.0", false),
+        ("yalain-v0.10.1", false),
+    ]);
+    let counted =
+        super::declaration::counting("yalain-v", &yalain_tags("0.10.1"), "0.10.2", &mut list)
+            .expect("counted");
+    assert_eq!(counted.previous.as_deref(), Some("0.10.1"));
+    let now = facts(4, "v0.45.0");
+    let d = declaration::declare(
+        "0.10.2",
+        Some(("0.10.1", &now)),
+        &now,
+        &entries,
+        &counted.published,
+    )
+    .expect("declared");
+    assert_eq!(
+        (d["kind"].as_str(), d["previous"].as_str()),
+        (Some("patch"), Some("0.10.1"))
+    );
+    assert_eq!(d["upgrades_from"], "0.9.0", "inherited from 0.10.0");
+    assert_eq!(d["world_database_fetch"], false);
+    assert_eq!(d["notes"], "");
+}
+
+/// **A Yalain release no published server could take is refused, naming the version to
+/// declare**: 0.10.1 carrying 0.10.0's upgrades_from 0.9.2, which was never published, from 0.9.0;
+/// and, once 0.10.1 is published, the patch after it, which inherits it: a world on 0.9.0 could
+/// never upgrade straight to either.
+#[test]
+fn a_yalain_release_whose_upgrades_from_no_published_release_reaches_is_refused() {
+    let entries = yalain_entries("0.9.2");
+    let mut list = super::tests::github(&[("yalain-v0.8.1", false), ("yalain-v0.9.0", false)]);
+    let counted =
+        super::declaration::counting("yalain-v", &yalain_tags("0.10.0"), "0.10.1", &mut list)
+            .expect("counted");
+    let e = declaration::declare(
+        "0.10.1",
+        Some(("0.9.0", &facts(4, "v0.44.0"))),
+        &facts(4, "v0.45.0"),
+        &entries,
+        &counted.published,
+    )
+    .expect_err("refused");
+    assert!(
+        e[0].contains("upgrades_from 0.9.2 from 0.10.0")
+            && e[0].contains("declare upgrades_from = \"0.9.0\" or older for 0.10.0"),
+        "{e:?}"
+    );
+
+    let mut list = super::tests::github(&[
+        ("yalain-v0.8.1", false),
+        ("yalain-v0.9.0", false),
+        ("yalain-v0.10.1", false),
+    ]);
+    let counted =
+        super::declaration::counting("yalain-v", &yalain_tags("0.10.1"), "0.10.2", &mut list)
+            .expect("counted");
+    let now = facts(4, "v0.45.0");
+    let e = declaration::declare(
+        "0.10.2",
+        Some(("0.10.1", &now)),
+        &now,
+        &entries,
+        &counted.published,
+    )
+    .expect_err("refused");
+    assert!(
+        e[0].contains("inherits upgrades_from 0.9.2 from 0.10.0")
+            && e[0].contains("declare upgrades_from = \"0.9.0\" or older for 0.10.0"),
+        "{e:?}"
     );
 }

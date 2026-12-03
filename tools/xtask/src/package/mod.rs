@@ -525,7 +525,11 @@ pub fn build_packages(
 ) -> Result<PathBuf, String> {
     let version = version::empyrean_version(ws)?;
     // A release whose upgrade declaration is refused is refused before anything is built.
-    declaration::for_release(ws, &version)?;
+    declaration::for_release(
+        ws,
+        &version,
+        crate::release::published::at_source("EMPYREAN_BUILD_SOURCE_URL").as_mut(),
+    )?;
     // Everything a host lacks is said before anything is built.
     let mut plans = Vec::new();
     let mut refusals = Vec::new();
@@ -935,7 +939,11 @@ pub(crate) fn write_index(
         "source_url": facts.source_url,
         "prerelease": version::is_prerelease(version),
         "assets": assets,
-        "upgrade": declaration::for_release(ws, version)?,
+        "upgrade": declaration::for_release(
+            ws,
+            version,
+            crate::release::published::at_url(&facts.source_url).as_mut(),
+        )?,
     });
     let mut json = serde_json::to_string_pretty(&release).map_err(|e| e.to_string())?;
     json.push('\n');

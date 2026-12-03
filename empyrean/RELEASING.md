@@ -84,14 +84,14 @@ Every release's `release.json` carries an `upgrade` object, which the server's u
 
 | Field | What | From |
 |---|---|---|
-| `kind` | `initial`, `patch`, `minor` or `major`, against the previous release | the tags |
-| `previous` | the previous release: the newest `empyrean-v*` tag, not a pre-release, older than this version | the tags |
+| `kind` | `initial`, `patch`, `minor` or `major`, against the previous release | GitHub's list of releases |
+| `previous` | the previous release, the last one players got: the newest `empyrean-v*` release GitHub lists as published, not a draft or a pre-release, older than this version | GitHub's list of releases |
 | `upgrades_from` | the oldest version that can upgrade straight to this one | `empyrean/releases.toml` |
 | `databases` | the shard and authentication schema versions (the store's migration lists) | the code |
 | `world_pack` | the pack format and record schema the server reads | the code |
 | `migrations` | each schema that changed since the previous release, from and to | the code, here and at the previous tag |
 | `world_pack_rebuild` | whether the pack format or record schema changed since the previous release | the code, here and at the previous tag |
-| `config` | keys renamed (`toml_config::RENAMED` entries whose `since` is this version), removed or newly required | the code and `empyrean/releases.toml` |
+| `config` | keys renamed (`toml_config::RENAMED` entries whose `since` is a version after the previous release, up to this one), removed or newly required | the code and `empyrean/releases.toml` |
 | `notes` | anything else an operator should read first | `empyrean/releases.toml` |
 
 `empyrean/releases.toml` declares what the code cannot say, one `[[release]]` per first, minor
@@ -102,6 +102,14 @@ format or record schema, or renames a configuration key. A minor or major releas
 and its `upgrades_from` may not be newer than the previous release; the first release upgrades
 from itself only. So a change that needs a migration, a new pack or a configuration change goes
 out as a minor release, with its entry.
+
+A version tagged after the previous release whose draft was never published brought players
+nothing, so the release carries its entry: its configuration changes and notes, oldest first, and
+the newest entry's `upgrades_from`. A patch release inherits the `upgrades_from` of the newest entry
+before it. Either way, an `upgrades_from` newer than the last release published before the entry
+that declares it is refused, naming the version to declare: no server on that release could upgrade
+straight to this one. When GitHub's list can't be read, the previous release is the newest tag, as
+though every tagged release had been published, and the packaging says so.
 
 | Target | Built on | How | Runs on |
 |---|---|---|---|
