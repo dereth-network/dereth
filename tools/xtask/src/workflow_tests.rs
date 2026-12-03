@@ -107,6 +107,40 @@ fn a_failure_of_sccache_or_its_cache_service_leaves_the_build_running_without_it
     }
 }
 
+/// **Only a push that releases what CI passed skips public CI's jobs**: every job but the one that
+/// decides waits for it and runs unless it said to skip, so a decision that failed or never came
+/// runs them; the deciding job only reads, and tests its script before it decides.
+#[test]
+fn every_public_ci_job_runs_unless_the_release_only_job_said_to_skip() {
+    let ci = read(".github/workflows/ci.yml");
+    let jobs = ci.split_once("\njobs:\n").expect("a jobs table").1;
+    let names: Vec<&str> = jobs
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.trim().starts_with('#'))
+        .filter_map(|l| l.trim().strip_suffix(':'))
+        .collect();
+    assert_eq!(names, ["release-only", "tier0", "rules", "network", "web"]);
+    for name in &names[1..] {
+        let job = job(&ci, name);
+        assert!(job.contains("\n    needs: release-only\n"), "{name}");
+        assert!(
+            job.contains(
+                "\n    if: ${{ !cancelled() && needs.release-only.outputs.skip != 'true' }}\n"
+            ),
+            "{name}"
+        );
+    }
+    let decide = job(&ci, "release-only");
+    assert!(decide.contains("permissions:\n      contents: read\n      actions: read\n"));
+    assert!(!decide.contains("write"));
+    let tests = decide.find("test_release_only.py").expect("its tests");
+    let run = decide
+        .find("python3 -I -B .github/workflows/release-only.py")
+        .expect("the decision");
+    assert!(tests < run);
+    assert!(decide.contains("skip: ${{ steps.decide.outputs.skip }}"));
+}
+
 /// **The forge's own machines run all of it**: every part of tier 0 but the tests, which run as
 /// `ci no-data`; the docs on every system, since public CI's cover only Linux; on `landed` alone.
 #[test]
@@ -315,6 +349,10 @@ fn the_build_tools_are_pinned_programs_checked_before_use() {
     let mut using = 0;
     for entry in std::fs::read_dir(&workflows).unwrap() {
         let path = entry.unwrap().path();
+        // The workflows alone: the folder also holds a workflow's own scripts and their caches.
+        if path.extension().is_none_or(|e| e != "yml") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).unwrap();
         let name = path.display().to_string();
         assert!(

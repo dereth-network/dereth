@@ -17,12 +17,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether this push only releases what CI has passed already: a push of main whose tree differs
+  # from the preflight branch's head commit, on which this workflow passed, only in what a release
+  # changes: version lines, change logs and Empyrean's new upgrade fixture. Then every job below is
+  # skipped. Anything else, and anything it can't read or decide, runs them (release-only.py says
+  # exactly what it compares). It only reads: the checkout, the preflight commit fetched into it,
+  # and GitHub's API.
+  release-only:
+    name: release-only push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Its tests
+        run: python3 -I -B -m unittest discover -s .github/workflows -p "test_release_only.py"
+      - name: Decide
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I -B .github/workflows/release-only.py
+
   # The build, the tests and clippy, on every system: each compiles code the others do not. The
   # rules and the docs read the same source everywhere and run once, in `rules`. Each part is a step
   # of its own, so its time can be read from the run's steps, and each runs whatever the one before
   # it did: one run reports everything that is wrong.
   tier0:
     name: tier0 (${{ matrix.os }})
+    needs: release-only
+    # Runs unless the push only releases what CI passed, and also when that job failed.
+    if: ${{ !cancelled() && needs.release-only.outputs.skip != 'true' }}
     strategy:
       # Every platform reports, even when another fails.
       fail-fast: false
@@ -125,6 +158,9 @@ jobs:
   # system compiles are not checked here: .forgejo/workflows/landed.yml checks them on each system.
   rules:
     name: rules and docs
+    needs: release-only
+    # Runs unless the push only releases what CI passed, and also when that job failed.
+    if: ${{ !cancelled() && needs.release-only.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -198,6 +234,9 @@ jobs:
   # own Harmony. Windows also checks the mod's text rules against Windows' own conversion.
   network:
     name: network (${{ matrix.os }})
+    needs: release-only
+    # Runs unless the push only releases what CI passed, and also when that job failed.
+    if: ${{ !cancelled() && needs.release-only.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -266,6 +305,9 @@ jobs:
   # any, and nothing here reads any.
   web:
     name: web (wasm32)
+    needs: release-only
+    # Runs unless the push only releases what CI passed, and also when that job failed.
+    if: ${{ !cancelled() && needs.release-only.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:

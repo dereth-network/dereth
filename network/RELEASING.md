@@ -187,8 +187,10 @@ cargo xtask preflight finish                  # the final builds in the dev worl
   tags `dereth-web-v<version>` on Dereth's release commit, which drafts the web client's release
   ([`dereth/web/DEPLOY.md`](../dereth/web/DEPLOY.md#releases)); it refuses before anything moves if
   that tag is there already and it did not make it. Each release goes out in one atomic push of
-  `main` and its tags, Dereth's with the web client's. The workflows then draft the releases; you
-  publish them. Each release is recorded once it is pushed, so a `ship` that stopped partway
+  `main` and its tags, Dereth's with the web client's. CI skips its jobs on those pushes, since
+  they change only versions, change logs and Empyrean's new upgrade fixture since the commit it
+  passed on (`.github/workflows/release-only.py`); anything more runs them. The workflows then draft the
+  releases; you publish them. Each release is recorded once it is pushed, so a `ship` that stopped partway
   carries on from the next one when run again, as long as nothing but its own release commits is
   on `main` since; a release whose tags it made before it stopped is not cut again, and is pushed
   only if the remote does not have it yet. Once `main` has moved, it does not ask CI again.
