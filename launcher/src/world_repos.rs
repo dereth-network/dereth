@@ -147,9 +147,70 @@ pub struct Fetched {
     pub release: Option<String>,
     pub commit: String,
     pub files: BTreeMap<String, String>,
+    /// Each file's size and modified time (nanoseconds since 1970) once fetched, in the order of
+    /// `files` ([`Self::stats_by_path`]); a file whose size and time are these is taken to be as
+    /// fetched without reading it. A marker from before the launcher recorded them has none, and
+    /// its files are all read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<Stat>,
+}
+
+/// A file's size and modified time (nanoseconds since 1970), as a fetch records them.
+pub type Stat = [u64; 2];
+
+/// What a fetch records of a file whose time it couldn't say: no file's, so it is always read.
+const NO_STAT: Stat = [u64::MAX, u64::MAX];
+
+/// What `m` says of a file's size and modified time; `None` when it gives no time it can say.
+fn stat_of(m: &std::fs::Metadata) -> Option<Stat> {
+    let t = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some([m.len(), u64::try_from(t.as_nanos()).ok()?])
+}
+
+/// The size and modified time of each of `files` in folder `dir`, read over the computer's cores;
+/// a file whose time can't be said is left out, to be read whenever it is checked.
+fn stats_of(
+    dir: &Path,
+    files: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Stat>, String> {
+    let paths: Vec<&String> = files.keys().collect();
+    let read = on_every(&paths, &|p: &&String| {
+        Ok(std::fs::metadata(dir.join(p.as_str()))
+            .ok()
+            .and_then(|m| stat_of(&m))
+            .map(|s| ((*p).clone(), s)))
+    })?;
+    Ok(read.into_iter().flatten().collect())
 }
 
 impl Fetched {
+    /// Each file's recorded size and modified time, by its path; none when the record has not one
+    /// for each file.
+    #[must_use]
+    pub fn stats_by_path(&self) -> BTreeMap<&str, Stat> {
+        if self.stats.len() != self.files.len() {
+            return BTreeMap::new();
+        }
+        self.files
+            .keys()
+            .map(String::as_str)
+            .zip(self.stats.iter().copied())
+            .collect()
+    }
+
+    /// `stats` (each file's size and modified time, by its path) in the order of the files, as
+    /// the record keeps them.
+    fn stats_in_order(&self, stats: &BTreeMap<String, Stat>) -> Vec<Stat> {
+        self.files
+            .keys()
+            .map(|p| stats.get(p).copied().unwrap_or(NO_STAT))
+            .collect()
+    }
+
     /// Its release alone, as the page shows it under the world's name (`v0.1.0`), or its branch's
     /// commit while the repository has no release (`main at 0123456789`).
     #[must_use]
@@ -687,10 +748,16 @@ fn slashed(rel: &Path) -> String {
         .join("/")
 }
 
-/// Every file under `dir` but the marker, by its path there, with its SHA-256, read over the
-/// computer's cores, telling `progress` how many are done.
-fn hashes(dir: &Path, progress: &mut Progress) -> Result<BTreeMap<String, String>, String> {
-    let mut paths = Vec::new();
+/// Every file under `dir` but the marker, by its path there, with its SHA-256 and its size and
+/// modified time, read over the computer's cores, telling `progress` how many are done. A file
+/// whose size and time are as `known` records them (a fetch's marker) is not read: its hash is
+/// the one recorded. A file changed so that both stayed the same, its size too, is missed.
+fn hashes(
+    dir: &Path,
+    known: Option<&Fetched>,
+    progress: &mut Progress,
+) -> Result<BTreeMap<String, (String, Option<Stat>)>, String> {
+    let mut paths: Vec<(PathBuf, Option<Stat>)> = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
@@ -709,17 +776,33 @@ fn hashes(dir: &Path, progress: &mut Progress) -> Result<BTreeMap<String, String
             if folder {
                 stack.push(p);
             } else if p.strip_prefix(dir).unwrap_or(&p) != Path::new(MARKER) {
-                paths.push(p);
+                // The listing gives a file's size and time too, on some systems for nothing.
+                let meta = if kind.is_symlink() {
+                    std::fs::metadata(&p).ok()
+                } else {
+                    e.metadata().ok()
+                };
+                paths.push((p, meta.as_ref().and_then(stat_of)));
             }
         }
     }
     let total = paths.len() as u64;
     progress(Step::Checking { done: 0, total });
+    let recorded_stats = known.map(Fetched::stats_by_path).unwrap_or_default();
     let mut out = BTreeMap::new();
     for part in paths.chunks(BATCH) {
-        let hashed = on_every(part, &|p: &PathBuf| {
-            let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            Ok((slashed(p.strip_prefix(dir).unwrap_or(p)), hex(&bytes)))
+        let hashed = on_every(part, &|(p, stat): &(PathBuf, Option<Stat>)| {
+            let rel = slashed(p.strip_prefix(dir).unwrap_or(p));
+            let recorded = known.and_then(|f| {
+                (stat.is_some() && recorded_stats.get(rel.as_str()) == stat.as_ref())
+                    .then(|| f.files.get(&rel))
+                    .flatten()
+            });
+            let hash = match recorded {
+                Some(h) => h.clone(),
+                None => hex(&std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?),
+            };
+            Ok((rel, (hash, *stat)))
         })?;
         out.extend(hashed);
         progress(Step::Checking {
@@ -730,21 +813,32 @@ fn hashes(dir: &Path, progress: &mut Progress) -> Result<BTreeMap<String, String
     Ok(out)
 }
 
-/// The files of fetched folder `dir` that are not as fetched: changed, added or taken away. Tells
-/// `progress` how many are checked.
+/// The files of fetched folder `dir` that are not as fetched: changed, added or taken away, and
+/// each file's size and modified time now. Tells `progress` how many are checked. Unless `full`,
+/// a file whose size and time are as fetched is taken to be so ([`hashes`]); a marker that
+/// records none has every file read.
 ///
 /// # Errors
 /// A folder that won't read.
-fn changes(dir: &Path, f: &Fetched, progress: &mut Progress) -> Result<Vec<String>, String> {
-    let now = hashes(dir, progress)?;
+fn changes(
+    dir: &Path,
+    f: &Fetched,
+    full: bool,
+    progress: &mut Progress,
+) -> Result<(Vec<String>, BTreeMap<String, Stat>), String> {
+    let now = hashes(dir, (!full).then_some(f), progress)?;
     let mut out: Vec<String> = now
         .iter()
-        .filter(|(p, h)| f.files.get(*p) != Some(*h))
+        .filter(|(p, (h, _))| f.files.get(*p) != Some(h))
         .map(|(p, _)| p.clone())
         .collect();
     out.extend(f.files.keys().filter(|p| !now.contains_key(*p)).cloned());
     out.sort();
-    Ok(out)
+    let stats = now
+        .into_iter()
+        .filter_map(|(p, (_, s))| Some((p, s?)))
+        .collect();
+    Ok((out, stats))
 }
 
 /// Commit `commit` of `remote` (release `release`'s, when it is one) unpacked into `dir`, made
@@ -787,14 +881,17 @@ fn take(
             (written, total),
             progress,
         )?;
-        let marker = Fetched {
+        let stats = stats_of(&staging, &files)?;
+        let mut marker = Fetched {
             source: remote.source(),
             branch: branch.to_owned(),
             release: release.map(str::to_owned),
             commit: commit.to_owned(),
             files,
+            stats: Vec::new(),
         };
-        let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
+        marker.stats = marker.stats_in_order(&stats);
+        let text = serde_json::to_string(&marker).map_err(|e| e.to_string())?;
         std::fs::write(staging.join(MARKER), text).map_err(|e| e.to_string())?;
         if dir.exists() {
             std::fs::rename(dir, &old).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1060,7 +1157,9 @@ pub enum Updated {
 /// branch's newest commit), telling `progress` each step as it goes. While any of its files is not
 /// as fetched, it is left as it is and answered with them (the inner `Err`), unless `overwrite`,
 /// once the player has said those changes may go: then the newest release replaces it, even one at
-/// that release already. Its files are read once.
+/// that release already. Its files are read once, and only those whose size or modified time is
+/// not as fetched, unless `full_check` or the folder's record predates those ([`changes`]); a
+/// record without them, of a folder found as fetched, gets them.
 ///
 /// # Errors
 /// A folder that wasn't fetched, the remote's errors, and a release that doesn't check.
@@ -1068,25 +1167,29 @@ pub fn update(
     remote: &dyn Remote,
     dir: &Path,
     overwrite: bool,
+    full_check: bool,
     progress: &mut Progress,
 ) -> Result<Result<Updated, Vec<String>>, String> {
     recover(dir)?;
     let f =
         fetched(dir).ok_or_else(|| format!("{} was not fetched by the launcher", dir.display()))?;
-    let changed = changes(dir, &f, progress)?;
+    let (changed, stats) = changes(dir, &f, full_check, progress)?;
     if !changed.is_empty() && !overwrite {
         return Ok(Err(changed));
     }
     progress(Step::Looking);
     let (release, commit) = newest(remote, &f.branch)?;
     if commit == f.commit && changed.is_empty() {
-        // The same files, now a release's: only the record says so.
-        if release != f.release {
+        // The same files, now a release's, or as they were with their sizes and times now: only
+        // the record says so.
+        let stats = f.stats_in_order(&stats);
+        if release != f.release || stats != f.stats {
             let marker = Fetched {
                 release: release.clone(),
+                stats,
                 ..f
             };
-            let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string(&marker).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string())?;
         }
         return Ok(Ok(Updated::Current { commit, release }));
@@ -1129,13 +1232,13 @@ mod tests {
     /// [`super::update`] of a folder the player has not said may lose its changes: one with any is
     /// refused, naming them.
     fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
-        super::update(remote, dir, false, &mut |_| {})?
+        super::update(remote, dir, false, false, &mut |_| {})?
             .map_err(|changed| format!("changed here: {}", changed.join(", ")))
     }
 
     /// [`super::update`] over the player's own changes.
     fn update_overwriting(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
-        super::update(remote, dir, true, &mut |_| {})?
+        super::update(remote, dir, true, false, &mut |_| {})?
             .map_err(|changed| format!("changed here: {}", changed.join(", ")))
     }
 
@@ -1316,8 +1419,9 @@ mod tests {
         assert_eq!(f.release, None);
         assert_eq!(f.version(), "main at 0000000000");
         assert_eq!(f.files.len(), 2);
-        assert!(changes(&home.join("New Dereth"), &f, &mut |_| {})
+        assert!(changes(&home.join("New Dereth"), &f, true, &mut |_| {})
             .unwrap()
+            .0
             .is_empty());
         let listed = crate::components::list_worlds(Some(&home), &[]);
         assert!(
@@ -1466,7 +1570,8 @@ mod tests {
         remote.commit(files("two"));
         remote.release("v0.2.0");
         let mut told = Told::default();
-        let updated = super::update(&remote, dir, false, &mut |s| told.steps.push(s)).unwrap();
+        let updated =
+            super::update(&remote, dir, false, false, &mut |s| told.steps.push(s)).unwrap();
         assert!(matches!(updated, Ok(Updated::Moved { .. })), "{updated:?}");
         assert_eq!(
             told.kinds(),
@@ -1492,7 +1597,7 @@ mod tests {
 
         // Current already: it checks and looks, and goes no further.
         let mut told = Told::default();
-        super::update(&remote, dir, false, &mut |s| told.steps.push(s))
+        super::update(&remote, dir, false, false, &mut |s| told.steps.push(s))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -1505,7 +1610,7 @@ mod tests {
         remote.commit(files("three"));
         remote.release("v0.3.0");
         let mut told = Told::default();
-        let held = super::update(&remote, dir, false, &mut |s| told.steps.push(s)).unwrap();
+        let held = super::update(&remote, dir, false, false, &mut |s| told.steps.push(s)).unwrap();
         assert_eq!(held, Err(vec!["base/emergence/pack.toml".to_owned()]));
         assert_eq!(told.kinds(), ["Checking your files"]);
         let _ = std::fs::remove_dir_all(&home);
@@ -1562,7 +1667,7 @@ mod tests {
             ("base/untouched/deep/b.toml", "[[weenie]]\nclass = 6\n"),
         ]);
         let mut told = Vec::new();
-        let updated = super::update(&remote, dir, false, &mut |s| told.push(s)).unwrap();
+        let updated = super::update(&remote, dir, false, false, &mut |s| told.push(s)).unwrap();
         assert!(matches!(updated, Ok(Updated::Moved { .. })), "{updated:?}");
 
         let em = dir.join("base/emergence");
@@ -1647,6 +1752,117 @@ mod tests {
                 ("world.toml".to_owned(), 1),
             ]
         );
+    }
+
+    /// [`super::update`] with the check that reads every file.
+    fn update_checking_all(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
+        super::update(remote, dir, false, true, &mut |_| {})?
+            .map_err(|changed| format!("changed here: {}", changed.join(", ")))
+    }
+
+    /// `p` written with `text`, its modified time put back as it was.
+    fn write_keeping_time(p: &Path, text: &str) {
+        let was = std::fs::metadata(p).unwrap().modified().unwrap();
+        std::fs::write(p, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(was)
+            .unwrap();
+    }
+
+    /// A fetch records each file's size and modified time, and a file touched since (its time
+    /// moved, its bytes as they were) is still found as fetched; the record takes its new time.
+    #[test]
+    fn a_file_touched_but_unchanged_is_found_as_fetched() {
+        let home = home("stats-touched");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        let f = fetched(dir).unwrap();
+        assert_eq!(
+            f.stats_by_path().into_keys().collect::<Vec<_>>(),
+            f.files.keys().map(String::as_str).collect::<Vec<_>>(),
+            "every file's size and time"
+        );
+        let pack = dir.join("base/emergence/pack.toml");
+        set_long_ago(&pack);
+        assert!(matches!(
+            update(&remote, dir).unwrap(),
+            Updated::Current { .. }
+        ));
+        let now = fetched(dir).unwrap().stats_by_path()["base/emergence/pack.toml"];
+        assert_eq!(
+            now,
+            stat_of(&std::fs::metadata(&pack).unwrap()).unwrap(),
+            "the record takes the new time"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A file changed with its modified time put back is found by its size when that changed. The
+    /// check's limit: one changed to the same size with its time put back is missed, and only the
+    /// check that reads every file finds it.
+    #[test]
+    fn a_file_changed_with_its_time_put_back_is_found_by_its_size_or_a_full_check() {
+        let home = home("stats-kept-time");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        let pack = dir.join("base/emergence/pack.toml");
+
+        write_keeping_time(&pack, "three");
+        let refused = update(&remote, dir).unwrap_err();
+        assert!(refused.contains("base/emergence/pack.toml"), "{refused}");
+
+        write_keeping_time(&pack, "two");
+        assert!(
+            matches!(update(&remote, dir).unwrap(), Updated::Current { .. }),
+            "missed: its size and time are as fetched"
+        );
+        let refused = update_checking_all(&remote, dir).unwrap_err();
+        assert!(refused.contains("base/emergence/pack.toml"), "{refused}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A folder fetched before the launcher recorded sizes and times has every file read, so a
+    /// change no size or time shows is found; one found as fetched has its record given them.
+    #[test]
+    fn a_record_without_sizes_and_times_has_every_file_read_and_then_gets_them() {
+        let home = home("stats-old-marker");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        let old_marker = |dir: &Path| {
+            let f = Fetched {
+                stats: Vec::new(),
+                ..fetched(dir).unwrap()
+            };
+            let text = serde_json::to_string(&f).unwrap();
+            assert!(!text.contains("stats"), "as an older launcher wrote it");
+            std::fs::write(dir.join(MARKER), text).unwrap();
+        };
+
+        old_marker(dir);
+        let pack = dir.join("base/emergence/pack.toml");
+        write_keeping_time(&pack, "two");
+        let refused = update(&remote, dir).unwrap_err();
+        assert!(refused.contains("base/emergence/pack.toml"), "{refused}");
+
+        write_keeping_time(&pack, "one");
+        old_marker(dir);
+        assert!(matches!(
+            update(&remote, dir).unwrap(),
+            Updated::Current { .. }
+        ));
+        let f = fetched(dir).unwrap();
+        assert_eq!(
+            f.stats_by_path().len(),
+            f.files.len(),
+            "the record has them now"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A file the player changed is written again from the release they said may replace it, even
@@ -1777,7 +1993,11 @@ mod tests {
         );
         assert!(told.rising("Unpacking"));
         let mut told = Told::default();
-        let hashed = hashes(&into, &mut |s| told.steps.push(s)).unwrap();
+        let hashed: BTreeMap<String, String> = hashes(&into, None, &mut |s| told.steps.push(s))
+            .unwrap()
+            .into_iter()
+            .map(|(p, (h, _))| (p, h))
+            .collect();
         assert_eq!(hashed, files, "read back as written");
         let n = files.len() as u64;
         assert_eq!(
@@ -1862,7 +2082,7 @@ mod tests {
         assert!(!dir.join("base/emergence/extra.toml").exists());
         let f = fetched(dir).unwrap();
         assert_eq!(f.release.as_deref(), Some("v0.2.0"));
-        assert!(changes(dir, &f, &mut |_| {}).unwrap().is_empty());
+        assert!(changes(dir, &f, true, &mut |_| {}).unwrap().0.is_empty());
 
         // At the newest release already, yes still puts the release's files back.
         std::fs::write(dir.join("base/emergence/pack.toml"), "mine again").unwrap();

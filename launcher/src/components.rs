@@ -1981,7 +1981,7 @@ pub async fn update_world_repository(
             repo: offered.repo,
         };
         let mut said = |step| world_at(&working, &key, step);
-        let updated = world_repos::update(&remote, &dir, overwrite, &mut said);
+        let updated = world_repos::update(&remote, &dir, overwrite, false, &mut said);
         world_done(&working);
         updated
     })
