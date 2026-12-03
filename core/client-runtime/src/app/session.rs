@@ -2048,6 +2048,7 @@ pub(super) fn adopt_store_into(
     holders.hud.era.own_places = crate::hud::tables::own_places(&fresh);
     holders.hud.era.own_map_picture = crate::hud::tables::own_map_picture(&fresh);
     holders.hud.reload_names(&fresh);
+    holders.hud.reload_contract_table(&fresh);
     *holders.store = fresh;
     *holders.generation += 1;
 }

@@ -465,7 +465,7 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
     let mem = MemContent::new().quest(quest(1, "F16QuestA"));
     let (bytes, _) = mem
         .content()
-        .to_pack_keyed([7; 16], Some(&keys), None)
+        .to_pack_keyed([7; 16], Some(&keys), None, &[])
         .expect("pack");
     std::fs::write(&*path, &bytes).expect("write pack");
     let (content, status) = world_pack::open_world_database(&path);
@@ -678,7 +678,7 @@ fn new_dereth_pack(name: &str, starts_at: Option<&str>) -> TempPath {
         starts_at: s.to_owned(),
     });
     let (bytes, _) = content
-        .to_pack_keyed([7; 16], None, calendar.as_ref())
+        .to_pack_keyed([7; 16], None, calendar.as_ref(), &[])
         .expect("pack");
     std::fs::write(&*path, &bytes).expect("write pack");
     path

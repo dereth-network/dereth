@@ -54,7 +54,7 @@ Each layer:
 | `written` | bool | Whether its rows are written: the base, a checkpoint, a patch whose `patch.toml` says `status = "written"`. Only written layers are packed. |
 | `digest` | string | *Added.* The layer's digest (section 3): what it is made of, the same whatever builds it. |
 | `version` | string | *Added.* The version of the release its digest or its pack last changed in. |
-| `pack` | object or null | Where its world is packed: `release` (the tag holding it), `asset` (its file name there), `sha256`, `size` (bytes) and `sql` (its two SQL files' names); *added*, `min_empyrean`, the version of the Empyrean whose import tool made the pack, the oldest a host serves it on; *added*, `min_yalain`, for a world released as one archive (section 7), the oldest Yalain that serves it. Each minimum is a string, `<major>.<minor>.<patch>` with an optional pre-release suffix, and either may be absent. Null when no written layer has its world. |
+| `pack` | object or null | Where its world is packed: `release` (the tag holding it), `asset` (its file name there), `sha256`, `size` (bytes) and `sql` (its two SQL files' names); *added*, `min_empyrean`, the version of the Empyrean whose import tool made the pack, the oldest a host serves it on; *added*, `min_yalain`, for a world released as one archive (section 7), the oldest Yalain that serves it; *added*, `table_rows`, the SHA-256 of the world's own table rows the pack carries (the rows of the game's tables in its packs' `records/`, such as `[[contract]]`, which the server lays over its land and serves), absent when it carries none. Each minimum is a string, `<major>.<minor>.<patch>` with an optional pre-release suffix, and either may be absent. Null when no written layer has its world. |
 
 A host compares what it serves with a release as section 5 says. `dataset_id` and a pack's `sha256`
 depend on the builder as well as the rows. Fetching a layer is downloading the one asset its `pack`
@@ -151,7 +151,7 @@ A release's version moves by one rule from the release before (the first is `0.1
 |---|---|
 | the world's `format_version` grew | major (`1.4.2` to `2.0.0`) |
 | a layer added, taken away, renamed or moved, or newly written or unwritten | minor (`1.4.2` to `1.5.0`) |
-| any other layer's digest, or the land's | patch (`1.4.2` to `1.4.3`) |
+| any other layer's digest, or the land's; or a written layer's pack comes to carry other table rows (`table_rows`) | patch (`1.4.2` to `1.4.3`) |
 | nothing | no release |
 
 A layer keeps the version it had while its digest and its pack stand, and takes the release's when

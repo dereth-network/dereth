@@ -36,6 +36,7 @@ pub mod ac2_content;
 pub mod art_pack;
 pub mod audio;
 pub mod common;
+pub mod contract_rows;
 pub mod dbobj;
 pub mod encode;
 pub mod error;

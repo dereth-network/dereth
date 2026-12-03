@@ -936,6 +936,12 @@ world's own records, even with patching off; one on another land is sent the lan
 `patching = true`, and is refused, told which side is behind, with it off
 ([docs/formats/52-converted-land.md](../docs/formats/52-converted-land.md)).
 
+A world served from its `world.pack` over a land needs no publish for what the pack says of the
+world's own data: the server makes it at start and lays it over the land in `served-overlay`, beside
+the configuration file, and sends it to players with the rest. That is the character-creation list
+of the world's starting towns, the game's tables as the world's own table rows change them (today
+its contracts, so its quests show in the Journal), and the AC1 dungeons the world places things in.
+
 A world's author checks it on its land with the folder `lyceum publish` writes:
 
 ```text

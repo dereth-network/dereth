@@ -1,6 +1,7 @@
 //! A world built while its patch was still arriving is built again from the patched files once the
-//! patch ends: what it read of the patched records before is let go. An update exchange that
-//! changed nothing, as a retail world's does, leaves the world standing as it was.
+//! patch ends: what it read of the patched records before is let go, the journal's contract table
+//! among them. An update exchange that changed nothing, as a retail world's does, leaves the world
+//! standing as it was.
 
 use std::sync::Arc;
 
@@ -148,4 +149,115 @@ fn an_update_exchange_that_changed_nothing_leaves_the_world_standing() {
     assert!(app.world.is_some(), "the world stands");
     assert!(app.pending_scene.is_none(), "nothing is built again");
     assert_eq!(heights(&app), before);
+}
+
+/// The contract table's record.
+const CONTRACTS: DataId = DataId(0x0E00_001D);
+
+/// Patch portal record `id` to `bytes` through the data-patch path, and end the patch as
+/// `DDD_EndDDD` does.
+fn patch_portal(app: &mut App<NullShell>, id: DataId, bytes: &[u8]) {
+    let iteration = app.store.portal().entry(id).map_or(0, |e| e.iteration) + 1;
+    let m = DddData {
+        dat_file_type: 0,
+        dat_file_id: 1,
+        resource_type: 0,
+        resource_id: id.raw(),
+        iteration,
+        compressed: 0,
+        version: 1,
+        data_size: u32::try_from(bytes.len()).expect("small") + 4,
+        data: bytes.to_vec(),
+    };
+    let (outcome, _) = app.ddd.on_data(&m);
+    assert!(outcome.wrote(), "the patch is written: {outcome:?}");
+    app.ddd_invalidation = Some(app.ddd.on_end());
+    app.invalidate_after_ddd();
+}
+
+/// The contracts the journal lists, by id and name.
+fn journal(app: &App<NullShell>) -> Vec<(u32, String)> {
+    use dereth_client_contract::GameView as _;
+    crate::hud::HudView {
+        hud: &app.hud,
+        world: &app.objects.world,
+    }
+    .contracts()
+    .into_iter()
+    .map(|c| (c.contract_id, c.name))
+    .collect()
+}
+
+/// A contract table the server patches in as the player logs in (a world's own contracts over the
+/// files') is the one the journal reads once the patch ends: a contract the files lack is listed by
+/// its name, beside the files' own.
+/// Behaviour: net.dat-patch.every-view-reads-the-patched-records
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_contract_table_patched_in_at_login_is_the_one_the_journal_reads() {
+    use dereth_assets::contract_rows::ContractRow;
+    use dereth_assets::Decode as _;
+    use dereth_protocol::social::{ContractTracker, SocialSendClientContractTracker};
+    let overlay =
+        dereth_dat::testing::ScratchDir::new("patch-contracts").expect("a scratch folder");
+    let mut app = in_the_world(overlay.path());
+    // The tables are read as the client starts, before it connects.
+    let store = Arc::clone(&app.store);
+    app.hud.load_tables(&store, &app.objects.world);
+    // The files' own table, and the world's served over it: a contract of its own added.
+    let files = app
+        .store
+        .portal()
+        .read(CONTRACTS)
+        .expect("the contract table");
+    let mut served = dereth_assets::tables::ContractTable::decode_payload(CONTRACTS, &files)
+        .expect("the contract table reads");
+    let first = *served
+        .contracts
+        .keys()
+        .next()
+        .expect("a contract of the files'");
+    assert!(!served.contracts.contains_key(&2701));
+    let rows = ContractRow::read_file(
+        "[[contract]]\nid = 2701\nname = \"The Arwic Obelisks\"\nnpc_start = \"Selwen the Explorer\"\n",
+    )
+    .expect("the world's row");
+    served
+        .apply_all(&rows, &|_, _, _| None)
+        .expect("the row applies");
+    let files_name = served.contracts[&first].strings[0].clone();
+    // The server's trackers: the world's contract and one of the files'.
+    for id in [2701, first] {
+        let _ = app.objects.world.recv_contract_tracker(
+            &SocialSendClientContractTracker {
+                tracker: ContractTracker {
+                    version: 1,
+                    contract_id: id,
+                    contract_stage: 2,
+                    time_when_done: 0.0,
+                    time_when_repeats: 0.0,
+                },
+                delete_contract: 0,
+                set_as_display_contract: 0,
+            },
+            dereth_primitives::ServerTime(0.0),
+        );
+    }
+    assert_eq!(
+        journal(&app),
+        [(first, files_name.clone())],
+        "the files' table has no 2701 to list"
+    );
+
+    patch_portal(&mut app, CONTRACTS, &served.encode());
+    let mut listed = journal(&app);
+    listed.sort();
+    assert_eq!(
+        listed,
+        [(first, files_name), (2701, "The Arwic Obelisks".to_owned())],
+        "the patched table is read again"
+    );
 }

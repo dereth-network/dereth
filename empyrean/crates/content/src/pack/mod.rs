@@ -117,4 +117,8 @@ tables! {
     /// A world's own mutation scripts ([`crate::loot_pools::LootMutation`]), keyed by name;
     /// declared only by a world that has them.
     LOOT_MUTATION = 29, "loot_mutation";
+    /// A world's own table rows ([`crate::world_tables::TableRows`]), one record for each
+    /// records file that writes any, keyed from 1 in the order its layers and their packs write
+    /// them; declared only by a world that has them.
+    TABLE_ROWS = 30, "table_rows";
 }

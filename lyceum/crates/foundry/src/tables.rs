@@ -99,13 +99,16 @@
 
 use std::collections::BTreeMap;
 
+use dereth_assets::contract_rows::{
+    ContractRow as SharedContractRow, Place, PLACE_FIELDS, STRING_FIELDS,
+};
 use dereth_assets::tables::{
-    CharGen, CharGenTemplate, Contract, ContractTable, EnumMapper, SkillBase, SkillFormula,
-    SkillTable, SpellTable, StarterArea, XpTable,
+    CharGen, CharGenTemplate, ContractTable, EnumMapper, SkillBase, SkillFormula, SkillTable,
+    SpellTable, StarterArea, XpTable,
 };
 use dereth_assets::Decode;
 use dereth_pack::provenance::Provenance;
-use dereth_primitives::{CellId, DataId, EraId, Frame, Position, Vec3};
+use dereth_primitives::{DataId, EraId, Position};
 use serde::Deserialize;
 
 use crate::conflict::{self, Claim, Item, Override, Settled};
@@ -1177,23 +1180,8 @@ fn creature_types(
 // contracts
 // ---------------------------------------------------------------------------------------------
 
-/// The strings of a contract, by the row's names, in the order the record keeps them.
-const CONTRACT_STRINGS: [&str; 11] = [
-    "name",
-    "description",
-    "progress",
-    "npc-start",
-    "npc-end",
-    "stamped",
-    "started",
-    "finished",
-    "counter",
-    "timer",
-    "repeat",
-];
-
 impl ContractRow {
-    /// The row's string for each of [`CONTRACT_STRINGS`].
+    /// The row's string for each of [`STRING_FIELDS`].
     fn strings(&self) -> [Option<&String>; 11] {
         [
             self.name.as_ref(),
@@ -1210,26 +1198,44 @@ impl ContractRow {
         ]
     }
 
-    /// The row's place for each of the contract's three: who starts it, who ends it, and where.
-    fn places(&self) -> [(&'static str, Option<&AreaPlaceRow>); 3] {
+    /// The row's place for each of [`PLACE_FIELDS`]: who starts it, who ends it, and where.
+    fn places(&self) -> [Option<&AreaPlaceRow>; 3] {
         [
-            ("npc-start-at", self.npc_start_at.as_ref()),
-            ("npc-end-at", self.npc_end_at.as_ref()),
-            ("area-at", self.area_at.as_ref()),
+            self.npc_start_at.as_ref(),
+            self.npc_end_at.as_ref(),
+            self.area_at.as_ref(),
         ]
+    }
+
+    /// The row as a server reads it too ([`dereth_assets::contract_rows`]).
+    ///
+    /// # Errors
+    /// A place that is not `[x, y, z]` with numbers, `z` perhaps `"ground"`.
+    pub fn shared(&self) -> Result<SharedContractRow, String> {
+        let mut row = SharedContractRow {
+            id: self.id,
+            remove: self.remove,
+            ..SharedContractRow::default()
+        };
+        for (to, s) in row.strings.iter_mut().zip(self.strings()) {
+            *to = s.cloned();
+        }
+        for (to, p) in row.places.iter_mut().zip(self.places()) {
+            if let Some(p) = p {
+                *to = Some(p.place()?);
+            }
+        }
+        Ok(row)
     }
 }
 
-/// A contract a world adds: empty strings, and no places.
-fn new_contract(id: u32) -> Contract {
-    let nowhere = Position::new(CellId(0), Frame::default());
-    Contract {
-        version: 0,
-        contract_id: id,
-        strings: Default::default(),
-        location_npc_start: nowhere,
-        location_npc_end: nowhere,
-        location_quest_area: nowhere,
+impl AreaPlaceRow {
+    /// The place as a contract row's ([`Place`]).
+    ///
+    /// # Errors
+    /// `at` that is not `[x, y, z]` with numbers, `z` perhaps `"ground"`.
+    pub fn place(&self) -> Result<Place, String> {
+        Place::new(self.cell, &self.at, self.heading)
     }
 }
 
@@ -1253,22 +1259,8 @@ fn contracts(
         read(below, era, CONTRACTS, "contract table", first)?;
     let mut sets = Vec::new();
     for (pack, at, r) in &rows {
-        if r.id == 0 {
-            return Err(Error::source(at, "a contract's number is 1 or more"));
-        }
-        let known = t.contracts.contains_key(&r.id);
-        if !known && r.remove {
-            return Err(Error::source(
-                at,
-                format!("the files have no contract {} to take out", r.id),
-            ));
-        }
-        if !known && !r.remove && r.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
-            return Err(Error::source(
-                at,
-                format!("contract {} is new: it needs a name", r.id),
-            ));
-        }
+        let shared = r.shared().map_err(|e| Error::source(at, e))?;
+        shared.check(&t).map_err(|e| Error::source(at, e))?;
         let mut set = |field: &str, value: String| {
             sets.push(Set {
                 item: format!("contract {} {field}", r.id),
@@ -1278,12 +1270,12 @@ fn contracts(
                 row: *r,
             });
         };
-        for (field, v) in CONTRACT_STRINGS.iter().zip(r.strings()) {
+        for (field, v) in STRING_FIELDS.iter().zip(r.strings()) {
             if let Some(v) = v {
                 set(field, format!("{v:?}"));
             }
         }
-        for (field, p) in r.places() {
+        for (field, p) in PLACE_FIELDS.iter().zip(r.places()) {
             if let Some(p) = p {
                 set(field, format!("{:?} {:?} {}", p.cell, p.at, p.heading));
             }
@@ -1299,28 +1291,26 @@ fn contracts(
         .filter(|(item, _, _)| item.ends_with(" remove"))
         .map(|(_, r, _)| r.id)
         .collect();
+    let ground = |cell: u32, x: f32, y: f32| below.ground(cell, x, y);
     for (item, r, at) in won {
         if gone.contains(&r.id) {
             continue;
         }
-        let c = t
-            .contracts
-            .entry(r.id)
-            .or_insert_with(|| new_contract(r.id));
+        // The field that won, alone, as a row of its own.
         let field = item.rsplit(' ').next().unwrap_or_default();
-        if let Some(i) = CONTRACT_STRINGS.iter().position(|f| *f == field) {
-            c.strings[i].clone_from(r.strings()[i].expect("set"));
-            continue;
-        }
-        let Some((_, Some(p))) = r.places().into_iter().find(|(f, _)| *f == field) else {
-            continue;
+        let whole = r.shared().map_err(|e| Error::source(at, e))?;
+        let mut one = SharedContractRow {
+            id: r.id,
+            ..SharedContractRow::default()
         };
-        let place = places(std::slice::from_ref(p), below, at)?.remove(0);
-        match field {
-            "npc-start-at" => c.location_npc_start = place,
-            "npc-end-at" => c.location_npc_end = place,
-            _ => c.location_quest_area = place,
+        if let Some(i) = STRING_FIELDS.iter().position(|f| *f == field) {
+            one.strings[i].clone_from(&whole.strings[i]);
+        } else if let Some(i) = PLACE_FIELDS.iter().position(|f| *f == field) {
+            one.places[i] = whole.places[i];
+        } else {
+            continue;
         }
+        t.apply(&one, &ground).map_err(|e| Error::source(at, e))?;
     }
     t.contracts.retain(|k, _| !gone.contains(k));
     let bytes = written(first, CONTRACTS, "contract table", t.encode_for(era))?;
@@ -1365,40 +1355,12 @@ fn skill_id(skills: Option<&SkillTable>, name: &str, at: &Loc) -> Result<u32, Er
 
 /// A starter area's places, as positions.
 fn places(rows: &[AreaPlaceRow], below: &dyn Below, at: &Loc) -> Result<Vec<Position>, Error> {
+    let ground = |cell: u32, x: f32, y: f32| below.ground(cell, x, y);
     rows.iter()
         .map(|p| {
-            let num = |v: &toml::Value| match v {
-                #[allow(clippy::cast_possible_truncation)]
-                toml::Value::Float(f) => Some(*f as f32),
-                #[allow(clippy::cast_precision_loss)]
-                toml::Value::Integer(i) => Some(*i as f32),
-                _ => None,
-            };
-            let [x, y, z] = p.at.as_slice() else {
-                return Err(Error::source(
-                    at,
-                    "a place is [x, y, z]: landblock meters, z a height or \"ground\"",
-                ));
-            };
-            let (Some(x), Some(y)) = (num(x), num(y)) else {
-                return Err(Error::source(at, "a place's x and y are numbers"));
-            };
-            let z = match z {
-                toml::Value::String(s) if s == "ground" => {
-                    below.ground(p.cell, x, y).ok_or_else(|| {
-                        Error::source(at, format!("cell {:#010X} has no ground under it", p.cell))
-                    })?
-                }
-                v => num(v)
-                    .ok_or_else(|| Error::source(at, "a place's z is a number or \"ground\""))?,
-            };
-            Ok(Position::new(
-                CellId(p.cell),
-                Frame {
-                    origin: Vec3::new(x, y, z),
-                    rotation: crate::compile::heading_quat(p.heading),
-                },
-            ))
+            p.place()
+                .and_then(|p| p.position(&ground))
+                .map_err(|e| Error::source(at, e))
         })
         .collect()
 }

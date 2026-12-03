@@ -516,6 +516,11 @@ impl WorldDatabaseWithEntityCache {
     pub fn get_grouped_treasure(&self, data_id: u32) -> Option<GroupedTreasureDeath> {
         self.base.get_grouped_treasure(data_id)
     }
+    /// Not ACE (V596): the world's own table rows, in the order its layers write them; none
+    /// for a world without them.
+    pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
+        self.base.get_world_table_rows()
+    }
     /// Not ACE: the world's own loot pools, by kind and tier; none for a world without them.
     pub fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool> {
         self.base.get_loot_pools()

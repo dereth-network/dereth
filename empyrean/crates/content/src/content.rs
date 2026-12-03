@@ -319,6 +319,9 @@ world_database_api! {
     fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>>;
     fn get_world_keys(&self) -> Option<Arc<empyrean_common::world_keys::WorldKeys>>;
     fn get_world_calendar(&self) -> Option<Arc<empyrean_common::calendar::WorldCalendar>>;
+    /// Not ACE (V596): the world's own table rows, in the order its layers write them
+    /// ([`crate::world_tables`]).
+    fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows>;
     /// Not ACE: the world's own loot pools, by kind and tier ([`crate::loot_pools`]).
     fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool>;
     /// Not ACE: the world's own kind mixes, by group and number ([`crate::loot_pools`]).
@@ -358,6 +361,9 @@ world_database_api! {
 #[derive(Debug, Default)]
 pub struct MemContent {
     content: WorldContent,
+    /// Not ACE (V596): the world's own table rows, carried beside its rows as a world of
+    /// layers carries them.
+    table_rows: Vec<crate::world_tables::TableRows>,
     db: OnceLock<WorldDatabaseWithEntityCache>,
 }
 
@@ -432,8 +438,18 @@ impl MemContent {
     pub fn from_content(content: WorldContent) -> Self {
         Self {
             content,
+            table_rows: Vec::new(),
             db: OnceLock::new(),
         }
+    }
+
+    /// Not ACE (V596): one records file's table rows of the world's own, after those added
+    /// before.
+    #[must_use]
+    pub fn table_rows(mut self, rows: crate::world_tables::TableRows) -> Self {
+        self.table_rows.push(rows);
+        self.db = OnceLock::new();
+        self
     }
 
     #[must_use]
@@ -449,7 +465,7 @@ impl MemContent {
         self.db.get_or_init(|| {
             let (bytes, _) = self
                 .content
-                .to_pack([0; 16])
+                .to_pack_keyed([0; 16], None, None, &self.table_rows)
                 .unwrap_or_else(|e| panic!("MemContent: {e}"));
             WorldDatabaseWithEntityCache::new(
                 Pack::from_bytes(bytes).expect("a pack the writer just laid out"),

@@ -60,16 +60,7 @@ impl Hud {
         // three positions. A miss empties the tab and is reported rather than fatal, like the
         // three above.
         if self.contract_table.is_none() {
-            match store
-                .read(CONTRACT_TABLE)
-                .map_err(|e| e.to_string())
-                .and_then(|b| {
-                    dereth_assets::tables::ContractTable::decode_payload(CONTRACT_TABLE, &b)
-                        .map_err(|e| e.to_string())
-                }) {
-                Ok(t) => self.contract_table = Some(t),
-                Err(e) => tracing::warn!("ContractTable {CONTRACT_TABLE:?}: {e}"),
-            }
+            self.reload_contract_table(store);
         }
         // The component tracker's two dat hops.
         // The enum lookup is `(3, 0x10000001, 0x28)` — a mapping whose forward direction is
@@ -254,6 +245,24 @@ impl Hud {
                 Ok(t) => *slot = Some(t),
                 Err(e) => tracing::warn!("{what} {id:?}: {e}"),
             }
+        }
+    }
+
+    /// The contract table read again from a reopened `store`: a world's server patches in its own
+    /// contracts as the player logs in, after the table was first read. Kept as it was when the
+    /// store's will not read.
+    pub fn reload_contract_table(&mut self, store: &dereth_dat::RetailDatStore) {
+        use dereth_assets::Decode;
+        use dereth_primitives::AssetSource as _;
+        match store
+            .read(CONTRACT_TABLE)
+            .map_err(|e| e.to_string())
+            .and_then(|b| {
+                dereth_assets::tables::ContractTable::decode_payload(CONTRACT_TABLE, &b)
+                    .map_err(|e| e.to_string())
+            }) {
+            Ok(t) => self.contract_table = Some(t),
+            Err(e) => tracing::warn!("ContractTable {CONTRACT_TABLE:?}: {e}"),
         }
     }
 

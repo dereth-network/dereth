@@ -1,15 +1,18 @@
-//! Divergence: V570
+//! Divergence: V570, V596
 //! A world whose host lays its own layer over its data overlay (its creation table listing the
-//! world's starting areas, and the AC1 dungeons it places things in that its land took off) has it
-//! laid again when a world builder reads the overlay again, as start lays it.
-//! Fixture: synthetic base files holding an AC1 dungeon and a creation table, two lands over them
-//! that take the dungeon off, and a world with a starting area of its own and a placement in the
-//! dungeon.
+//! world's starting areas, the contract table its own contract rows make, and the AC1 dungeons it
+//! places things in that its land took off) has it laid again when a world builder reads the
+//! overlay again, as start lays it.
+//! Fixture: synthetic base files holding an AC1 dungeon, a creation table and a contract table,
+//! two lands over them that take the dungeon off, and a world with a starting area of its own, a
+//! placement in the dungeon and contract rows of its own in two layers.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use dereth_assets::contract_rows::new_contract;
+use dereth_assets::tables::ContractTable;
 use dereth_assets::world::LandblockInfo;
 use dereth_dat::container::{CELL_DATFILE, LOCAL_DATFILE, PORTAL_DATFILE};
 use dereth_dat::locate::ModernDat;
@@ -20,6 +23,7 @@ use dereth_primitives::DataId;
 use empyrean_common::clock::ClockSnapshot;
 use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_content::models::world::{LandblockInstance, PointsOfInterest, Weenie};
+use empyrean_content::world_tables::TableRows;
 use empyrean_content::MemContent;
 use empyrean_dat::{DatDatabaseType, DatManager, RealDats};
 use empyrean_entity::enums::{PositionType, WeenieType};
@@ -34,6 +38,22 @@ const START: &str = "Start: Hollow Keep";
 const START_WEENIE: u32 = 2_000_001;
 /// What the world places in the dungeon.
 const PLACED: u32 = 2_000_002;
+
+/// The contract table's record.
+const CONTRACTS: DataId = DataId(0x0E00_001D);
+
+/// The files' contract table: contract 7, the Rat Hunt.
+fn contract_table() -> Vec<u8> {
+    let mut rats = new_contract(7);
+    rats.strings[0] = "Rat Hunt".into();
+    rats.strings[1] = "Kill rats.".into();
+    ContractTable {
+        id: CONTRACTS,
+        buckets: 32,
+        contracts: [(7, rats)].into_iter().collect(),
+    }
+    .encode()
+}
 
 fn room(n: u32) -> DataId {
     DataId((u32::from(DUNGEON) << 16) | (0x0100 + n))
@@ -76,10 +96,13 @@ fn base_files(dir: &Path) -> PathBuf {
         0x400,
         PORTAL_DATFILE,
         0,
-        &[(
-            CREATION_TABLE,
-            empyrean_dat::fake::sample::char_gen().encode(),
-        )],
+        &[
+            (
+                CREATION_TABLE,
+                empyrean_dat::fake::sample::char_gen().encode(),
+            ),
+            (CONTRACTS, contract_table()),
+        ],
     );
     make(
         ModernDat::Cell.file_name(),
@@ -122,9 +145,35 @@ fn land(base: &Path, overlay: &Path, mark: &[u8]) {
     w.flush(0).expect("written");
 }
 
-/// The world: its starting area, and a placement in the dungeon's room one.
+/// The world: its starting area, a placement in the dungeon's room one, and contract rows of its
+/// own in two layers: the first adds contract 2701 and gives the Rat Hunt a giver, the second
+/// changes 2701's description.
 fn content() -> MemContent {
     MemContent::new()
+        .table_rows(TableRows {
+            layer: "2026-12-emergence".into(),
+            file: "patches/2026-12-emergence/packs/emergence/records/contracts.toml".into(),
+            rows: r#"
+                [[contract]]
+                id = 2701
+                name = "The Arwic Obelisks"
+                description = "Find the three obelisks."
+                npc_start = "Selwen the Explorer"
+                npc_start_at = { cell = 0x629A0031, at = [158.94, 3.725, 96.716] }
+                started = "QuestObeliskSearchArwic"
+                finished = "QuestObeliskSearchArwicDone"
+
+                [[contract]]
+                id = 7
+                npc_start = "Rat Catcher"
+            "#
+            .into(),
+        })
+        .table_rows(TableRows {
+            layer: "2027-01-new-dereth-tier".into(),
+            file: "patches/2027-01-new-dereth-tier/packs/tier/records/contracts.toml".into(),
+            rows: "[[contract]]\nid = 2701\ndescription = \"Touch the three obelisks.\"\n".into(),
+        })
         .weenie(
             Weenie::new(START_WEENIE, "hollowkeepstart", WeenieType::Portal).with_position(
                 PositionType::Destination,
@@ -183,6 +232,7 @@ fn started(dir: &Path, base: &Path, land_a: &Path) -> World {
     .expect("the files over the land");
     let (laid, blocks) = served_overlay(
         over.portal_dat().try_char_gen().map(|t| &**t),
+        over.portal_dat().try_contract_table().map(|t| &**t),
         &content,
         || Ok(bases),
         land_a,
@@ -261,4 +311,52 @@ fn a_reload_of_the_overlay_keeps_the_dungeon_the_world_uses_and_its_start_list()
         .source()
         .read(DatDatabaseType::Cell, 0xA9B4_0100);
     assert_eq!(edit.as_deref(), Some(&b"the land as edited"[..]));
+}
+
+/// The contract `id` of the world's files, as they are read.
+fn contract(dats: &DatManager, id: u32) -> Option<dereth_assets::tables::Contract> {
+    dats.portal_dat()
+        .try_contract_table()
+        .and_then(|t| t.contracts.get(&id).cloned())
+}
+
+/// A world whose packs add contracts serves a contract table with them over its land's: each of
+/// its rows applied in the order its layers write them, the later layer's field standing, the
+/// land's own contracts kept; a reload of the overlay lays it again.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_contracts_are_served_over_its_lands_table_in_layer_order() {
+    let scratch =
+        dereth_dat::testing::ScratchDir::new("served-contracts").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |dats: &DatManager| {
+        let added = contract(dats, 2701).expect("the world's own contract is served");
+        assert_eq!(added.contract_id, 2701);
+        assert_eq!(added.strings[0], "The Arwic Obelisks");
+        assert_eq!(
+            added.strings[1], "Touch the three obelisks.",
+            "the later layer's description"
+        );
+        assert_eq!(added.strings[3], "Selwen the Explorer");
+        assert_eq!(added.strings[6], "QuestObeliskSearchArwic");
+        assert_eq!(added.location_npc_start.cell.0, 0x629A_0031);
+        let rats = contract(dats, 7).expect("the land's own contract is kept");
+        assert_eq!(
+            (
+                rats.strings[0].as_str(),
+                rats.strings[1].as_str(),
+                rats.strings[3].as_str()
+            ),
+            ("Rat Hunt", "Kill rats.", "Rat Catcher")
+        );
+    };
+    check(&w.dats);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w.dats);
 }

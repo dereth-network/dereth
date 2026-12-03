@@ -19,6 +19,9 @@ pub enum PackError {
     /// Not ACE: the world's calendar doesn't read.
     #[error("invalid world calendar: {0}")]
     InvalidCalendar(String),
+    /// Not ACE: a world's own table rows don't read.
+    #[error("invalid world table rows: {0}")]
+    InvalidTableRows(String),
     /// Not ACE: a world's own loot pool or kind mix doesn't read.
     #[error("invalid loot pools: {0}")]
     InvalidLootPools(String),

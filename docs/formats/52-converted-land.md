@@ -196,6 +196,14 @@ A host publishes into the same folder each time. A new folder numbers its publis
 client that held a later publish of the same land is refused as holding newer files, until the host
 publishes into its old folder or past the count that client holds.
 
+A host that serves a world's release (its `world.pack` over the land it built, with no publish) has
+the server make the world's records the pack speaks for and lay them over the land, in a folder of
+its own (`served-overlay`) as the land's next iteration: the creation table listing the world's
+starting areas, the game's tables with the world's own table rows applied over the land's in the
+order its layers write them (today the contract table, with its `[[contract]]` rows), and the AC1
+dungeons the world places things in. These are the
+records `lyceum publish` writes for the same world, so a player is sent the same either way.
+
 ## 6. Joining
 
 A client keeps a folder for each world each server serves. A player's launcher hands the Dereth

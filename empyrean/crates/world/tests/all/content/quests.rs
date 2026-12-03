@@ -227,6 +227,11 @@ fn char_gen() -> CharGen {
 }
 
 fn dats() -> Arc<empyrean_dat::DatManager> {
+    dats_with(contract_table())
+}
+
+/// The synthetic files, their contract table `contracts`.
+fn dats_with(contracts: ContractTable) -> Arc<empyrean_dat::DatManager> {
     let titles = EnumMapper {
         id: DataId(pc::ENUM_MAPPER_CHARACTER_TITLE_FILE_ID),
         base_emp_did: DataId(0),
@@ -250,7 +255,7 @@ fn dats() -> Arc<empyrean_dat::DatManager> {
         )],
     };
     empyrean_testkit::dats::with_stat_tables(FakeDats::new())
-        .with_portal(file_id::CONTRACT_TABLE, contract_table())
+        .with_portal(file_id::CONTRACT_TABLE, contracts)
         .with_char_gen(char_gen())
         .with_portal(
             0x0F00_0001,
@@ -277,13 +282,18 @@ use empyrean_testkit::EmptyShard;
 /// A world on synthetic content with ACE's default server properties, one session S whose
 /// player is PLAYER (with an empty Character), a non-player creature CHICKEN and a creature RAT.
 pub(crate) fn world() -> World {
+    world_over(dats())
+}
+
+/// [`world`] over the files `dats`.
+fn world_over(dats: Arc<empyrean_dat::DatManager>) -> World {
     let now = ClockSnapshot {
         portal_year_ticks: 1000.0,
         unix_time: T0,
         utc: DotNetDateTime::new(2026, 1, 1),
         monotonic: Duration::ZERO,
     };
-    let mut w = World::new(now, dats());
+    let mut w = World::new(now, dats);
     w.content = Arc::new(content());
     guid_manager::initialize(&mut w, &mut EmptyShard);
     pm::install_shard_config(&mut w, pm::shard_config_handle(Box::new(MemShard::new())));
@@ -1130,6 +1140,76 @@ fn a_contract_the_world_lacks_is_abandoned_without_a_tracker_sent() {
     );
     assert!(take_sent().is_empty());
     assert_eq!(character(&w).get_contracts_ids(), [7]);
+}
+
+/// The world's own contract rows, as New Dereth's Selwen hands hers out: contract 2701, followed
+/// by the quest flags she stamps.
+fn selwens_rows() -> Vec<empyrean_content::world_tables::TableRows> {
+    vec![empyrean_content::world_tables::TableRows {
+        layer: "2026-12-emergence".into(),
+        file: "patches/2026-12-emergence/packs/emergence/records/contracts.toml".into(),
+        rows: r#"
+            [[contract]]
+            id = 2701
+            name = "The Arwic Obelisks"
+            npc_start = "Selwen the Explorer"
+            started = "QuestObeliskSearchArwic"
+            finished = "QuestObeliskSearchArwicDone"
+        "#
+        .into(),
+    }]
+}
+
+/// A contract a world adds with a row of its own is in the contract table the server serves, so
+/// the NPC that hands it out (its quest flag stamped, then `AddContract`) has it taken on and its
+/// tracker sent, in progress; over the files' own table alone the same `AddContract` is refused
+/// and sends nothing.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_contract_is_sent_as_a_tracker_when_its_npc_hands_it_out() {
+    let hand_out = |w: &mut World| {
+        start_capture();
+        qm::stamp(w, &mut me(), "QuestObeliskSearchArwic");
+        let added = cm::add(w, player(), 2701);
+        (added, take_sent())
+    };
+
+    // The files' own table: the world's contract is not there to take on.
+    let (added, sent) = hand_out(&mut world());
+    assert!(!added);
+    assert!(
+        !kinds(&sent).contains(&CONTRACT_TRACKER),
+        "{:?}",
+        kinds(&sent)
+    );
+
+    // The table the world serves: the files' with the world's rows over them.
+    let served = empyrean_world::managers::world_starts::served_contracts(
+        &contract_table(),
+        &selwens_rows(),
+        &|_, _, _| None,
+    )
+    .expect("the rows apply")
+    .expect("the world's table is another");
+    let table = <ContractTable as dereth_assets::Decode>::decode_payload(
+        DataId(file_id::CONTRACT_TABLE),
+        &served,
+    )
+    .expect("the served table reads");
+    assert!(
+        table.contracts.contains_key(&7),
+        "the files' own contracts are kept"
+    );
+    let mut w = world_over(dats_with(table));
+    let (added, sent) = hand_out(&mut w);
+    assert!(added);
+    assert_eq!(kinds(&sent), [CONTRACT_TRACKER]);
+    assert_eq!(
+        tracker(&sent[0].2),
+        (2701, 2, 0.0, 0.0, 0),
+        "contract 2701, InProgress, not deleted"
+    );
+    assert!(cm::has_contract(&w, player(), 2701));
 }
 
 // ------------------------------------------------------------------ Player_Character

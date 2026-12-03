@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Fixed portals going missing or standing off their pedestals after portal travel.
+- Fixed a world's own contracts missing from the journal.
 
 ## 0.5.1 (2026-12-02)
 - Smoother frames while new areas load.

@@ -137,6 +137,7 @@ fn fields_of(t: TableId, key: u64, p: &Pack) -> Result<Fields, PackError> {
         TableId::RULES => one::<empyrean_common::world_rules::WorldRules>(p, t, key),
         TableId::WORLD_KEYS => one::<empyrean_common::world_keys::WorldKeys>(p, t, key),
         TableId::CALENDAR => one::<empyrean_common::calendar::WorldCalendar>(p, t, key),
+        TableId::TABLE_ROWS => one::<crate::world_tables::TableRows>(p, t, key),
         TableId::LOOT_POOL => one::<crate::loot_pools::LootPool>(p, t, key),
         TableId::LOOT_MIX => one::<crate::loot_pools::LootMix>(p, t, key),
         TableId::LOOT_SPELLS => one::<crate::loot_pools::LootSpells>(p, t, key),

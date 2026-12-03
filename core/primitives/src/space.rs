@@ -69,6 +69,16 @@ impl Quat {
     pub const fn new(w: f32, x: f32, y: f32, z: f32) -> Self {
         Self { w, x, y, z }
     }
+
+    /// The turn about up that faces a heading, in degrees clockwise from north (+y, which a model
+    /// faces unturned).
+    #[must_use]
+    pub fn from_heading(degrees: f32) -> Self {
+        let half = -degrees.to_radians() / 2.0;
+        let (cos, sin) = (crate::num::math::cosf(half), crate::num::math::sinf(half));
+        // Adding zero writes no turn as +0.0 rather than -0.0.
+        Self::new(cos + 0.0, 0.0, 0.0, sin + 0.0)
+    }
 }
 
 /// An origin plus a rotation. This is the 28-byte record the dat files store, in that field order.

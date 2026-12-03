@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Fixed a world's own contracts never showing in the journal.
 
 ## 0.4.1 (2026-12-02)
 - Monsters move and turn more smoothly, as in retail.

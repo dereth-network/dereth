@@ -1727,13 +1727,7 @@ pub fn copies(grid: &LandGrid, gx: u32, gy: u32) -> Vec<(u16, usize, usize)> {
 /// which a model faces unturned.
 #[must_use]
 pub fn heading_quat(degrees: f32) -> Quat {
-    let half = -degrees.to_radians() / 2.0;
-    // Adding zero writes no turn as +0.0 rather than -0.0.
-    let (cos, sin) = (
-        dereth_primitives::num::math::cosf(half),
-        dereth_primitives::num::math::sinf(half),
-    );
-    Quat::new(cos + 0.0, 0.0, 0.0, sin + 0.0)
+    Quat::from_heading(degrees)
 }
 
 /// What a pack does to one of a landblock's own cells: reshapes it, or takes it away.
@@ -1754,28 +1748,9 @@ pub fn quat_of(r: Rotation) -> Quat {
 
 /// The ground's height at landblock-local `(x, y)`: the plane of the terrain triangle under it,
 /// as the client and the server split the square, on the region's land grid.
+#[must_use]
 pub fn ground(lb: &CellLandblock, region: &Region, landblock: u16, x: f32, y: f32) -> f32 {
-    use dereth_terrain::land::mesh::{generate_landblock, plane_set_height, Direction};
-    let (bx, by) = (i32::from(landblock >> 8), i32::from(landblock & 0xFF));
-    let mesh = generate_landblock(lb, region, bx, by, 1, Direction::InViewerBlock);
-    let squares = mesh.squares_per_side();
-    let span = LandGrid::DEFAULT.block_length() / f32::from(u16::try_from(squares).unwrap_or(8));
-    let last = i32::try_from(squares).unwrap_or(8) - 1;
-    let square = |v: f32| dereth_primitives::num::to_i32((v / span).floor()).clamp(0, last);
-    let (i, j) = (square(x), square(y));
-    let (iu, ju) = (
-        usize::try_from(i).unwrap_or(0),
-        usize::try_from(j).unwrap_or(0),
-    );
-    #[allow(clippy::cast_precision_loss)]
-    let (dx, dy) = (x - i as f32 * span, y - j as f32 * span);
-    let cut = mesh.sw_to_ne_cut[iu * squares + ju];
-    let (a, b) = mesh.cell_polygons(iu, ju);
-    // With the south-west to north-east cut the first triangle is the south-east half; with the
-    // other cut it is the south-west half.
-    let first = if cut { dx >= dy } else { dx + dy <= span };
-    let p = if first { a } else { b };
-    plane_set_height(&p.plane, x, y).unwrap_or(0.0)
+    dereth_terrain::land::mesh::ground_height(lb, region, landblock, x, y)
 }
 
 fn frame_at(place: Place, rotation: Quat, ground_z: &dyn Fn(f32, f32) -> f32) -> Frame {

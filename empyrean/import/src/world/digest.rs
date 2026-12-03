@@ -81,6 +81,9 @@ pub struct LayerInputs {
     pub id: String,
     pub written: bool,
     pub digest: String,
+    /// The digest of the world's own table rows up to the layer, which its pack carries
+    /// ([`super::table_rows_digest`]); `None` when there are none.
+    pub table_rows: Option<String>,
 }
 
 /// The land a world's files pin: the digest of its recipe, and the content and generation its
@@ -167,6 +170,7 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
                 || def.is_checkpoint()
                 || def.patch.as_ref().is_some_and(|p| p.written),
             digest: digest.clone(),
+            table_rows: super::table_rows_digest(&super::table_rows_of(world, Some(&def.id))?),
         });
         below = Some(digest);
     }

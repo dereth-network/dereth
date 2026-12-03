@@ -1,5 +1,6 @@
-//! Not ACE (V570): the creation table a world with its own starting areas serves its clients, and
-//! the AC1 dungeons a world places things in that its land took off.
+//! Not ACE (V570, V596): the creation table a world with its own starting areas serves its
+//! clients, the contract table its own contract rows make, and the AC1 dungeons a world places
+//! things in that its land took off.
 //!
 //! A world with its own starting areas (its points of interest `Start: <area>`) lists them in the
 //! creation table its clients see, one starter area each at its point, so the area a player picks
@@ -19,6 +20,14 @@
 //! holds and the base files do, the block's cells and its landblock information as the base files
 //! have them. A client that holds the land is sent those cells with the table, and nothing else.
 //!
+//! Not ACE (V596): a world whose packs add contracts (`[[contract]]` rows, which the Journal shows a
+//! quest by) carries the rows in its pack, and only a world builder's publish writes the contract table
+//! they make into an overlay. So the server makes it, in the same folder ([`served_contracts`]):
+//! the overlay's own table with the world's rows applied over it in the order its layers write
+//! them, as a world builder compiles them (`dereth_assets::contract_rows`). A character's tracker
+//! for one of the world's own contracts is then sent, and a client that holds the land is sent the
+//! table with the rest.
+//!
 //! The world keeps where it lays them ([`ServedLayer`]), and a world builder's reload of the
 //! overlay (`reload-dat-overlay`) lays them again over the overlay read then ([`reopen_served`]),
 //! through the same [`served_overlay`] as start, in a folder of its own beside the one start wrote.
@@ -31,7 +40,10 @@ use dereth_assets::world::LandblockInfo;
 use dereth_assets::Decode as _;
 use dereth_dat::overlay::OverlayDir;
 
-use dereth_assets::tables::CharGen;
+use dereth_assets::contract_rows::{ContractRow, CONTRACT_TABLE as CONTRACTS};
+use dereth_assets::region::Region;
+use dereth_assets::tables::{CharGen, ContractTable};
+use dereth_assets::world::CellLandblock;
 use dereth_dat::locate::ModernDat;
 use dereth_dat::revise::{lay_over_folder, Laid};
 use dereth_dat::DatFile;
@@ -111,6 +123,45 @@ pub fn lay(
     .map_err(|e| e.to_string())
 }
 
+/// The contract table the world serves over `table`, its files', encoded: each of `rows`, the
+/// world's own contract rows, applied over it in order, a place's height `"ground"` from `ground`
+/// (the cell, x and y). `None` when the world has no rows, or `table` already is what they make.
+///
+/// # Errors
+/// A row that doesn't read or doesn't apply, said with the file that writes it.
+pub fn served_contracts(
+    table: &ContractTable,
+    rows: &[empyrean_content::world_tables::TableRows],
+    ground: &dyn Fn(u32, f32, f32) -> Option<f32>,
+) -> Result<Option<Vec<u8>>, String> {
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut made = table.clone();
+    for r in rows {
+        ContractRow::read_file(&r.rows)
+            .and_then(|rows| made.apply_all(&rows, ground))
+            .map_err(|e| format!("{}: {e}", r.item()))?;
+    }
+    Ok((made != *table).then(|| made.encode()))
+}
+
+/// The ground's height under landblock meters `x`, `y` of outdoor cell `cell`, on the land the
+/// files `cell_file` and `portal_file` hold; `None` indoors, or where they have no such landblock.
+fn ground_in(cell_file: &DatFile, portal_file: &DatFile, cell: u32, x: f32, y: f32) -> Option<f32> {
+    if cell & 0xFFFF >= 0x0100 {
+        return None;
+    }
+    let id = DataId((cell & 0xFFFF_0000) | 0xFFFF);
+    let land = CellLandblock::decode_payload(id, &cell_file.read(id).ok()?).ok()?;
+    let region_id = DataId(0x1300_0000);
+    let region = Region::decode_payload(region_id, &portal_file.read(region_id).ok()?).ok()?;
+    let landblock = u16::try_from(cell >> 16).ok()?;
+    Some(dereth_terrain::land::mesh::ground_height(
+        &land, &region, landblock, x, y,
+    ))
+}
+
 /// The cells the world's placements stand in, by landblock.
 #[must_use]
 pub fn placed_cells(content: &dyn WorldDatabase) -> BTreeMap<u16, BTreeSet<u32>> {
@@ -175,13 +226,16 @@ pub fn dungeon_records(
 /// Where the server is to read its world's data overlay from, given the world it serves: the
 /// overlay `overlay` with what the world serves over it laid in `served`, when there is any (its
 /// creation table, when the world has its own starting areas and the overlay's table, `table`, is
-/// another; the AC1 dungeons its placements stand in that the land took off, [`dungeon_records`]);
-/// `None` to read `overlay` as it is. Answers the folder and the dungeon blocks brought back.
+/// another; its contract table, when it has contract rows of its own that make the overlay's,
+/// `contracts`, another ([`served_contracts`]); the AC1 dungeons its placements stand in that the
+/// land took off, [`dungeon_records`]); `None` to read `overlay` as it is. Answers the folder and
+/// the dungeon blocks brought back.
 ///
 /// # Errors
-/// As [`lay`], and an overlay that won't open.
+/// As [`lay`], an overlay that won't open, and contract rows that don't apply.
 pub fn served_overlay(
     table: Option<&CharGen>,
+    contracts: Option<&ContractTable>,
     content: &dyn WorldDatabase,
     bases: impl FnOnce() -> Result<Vec<(ModernDat, DatFile)>, String>,
     overlay: &Path,
@@ -196,12 +250,34 @@ pub fn served_overlay(
             payload,
         });
     }
+    // Each base file with the land over it, as the server reads it.
+    let land = |kind: ModernDat| -> Result<Option<DatFile>, String> {
+        let Some((_, base)) = bases.iter().find(|(t, _)| *t == kind) else {
+            return Ok(None);
+        };
+        let layer = OverlayDir::new(overlay)
+            .and_then(|d| d.layer_over(kind, base, None))
+            .map_err(|e| format!("{}: {e}", overlay.display()))?;
+        Ok(Some(layer.map_or_else(
+            || base.base(),
+            |l| base.layered(Arc::new(l)),
+        )))
+    };
+    let rows = content.get_world_table_rows();
+    if let (Some(table), false) = (contracts, rows.is_empty()) {
+        let (cell, portal) = (land(ModernDat::Cell)?, land(ModernDat::Portal)?);
+        let ground = |c: u32, x: f32, y: f32| ground_in(cell.as_ref()?, portal.as_ref()?, c, x, y);
+        if let Some(payload) = served_contracts(table, &rows, &ground)? {
+            laid.push(Laid {
+                target: ModernDat::Portal,
+                id: DataId(CONTRACTS),
+                payload,
+            });
+        }
+    }
     let mut blocks = Vec::new();
     if let Some((_, base)) = bases.iter().find(|(t, _)| *t == ModernDat::Cell) {
-        let land = OverlayDir::new(overlay)
-            .and_then(|d| d.layer_over(ModernDat::Cell, base, None))
-            .map_err(|e| format!("{}: {e}", overlay.display()))?;
-        let served_cell = land.map_or_else(|| base.base(), |l| base.layered(Arc::new(l)));
+        let served_cell = land(ModernDat::Cell)?.unwrap_or_else(|| base.base());
         let (records, brought) = dungeon_records(&placed_cells(content), &served_cell, base);
         laid.extend(records);
         blocks = brought;
@@ -272,6 +348,7 @@ pub fn reopen_served(
     let folder = served.reload_folder(n);
     let laid = served_overlay(
         over.portal_dat().try_char_gen().map(|t| &**t),
+        over.portal_dat().try_contract_table().map(|t| &**t),
         content,
         || Ok(bases),
         overlay,

@@ -75,8 +75,8 @@ use super::digest::{Inputs, Land};
 
 /// The manifest's format: 2 gives each layer its era. The fields added since (`version`,
 /// `previous`, `format_version`, `builder`, `land`, a layer's `digest` and `version`, and a pack's
-/// `min_empyrean`) are left out of older manifests, and a reader that doesn't know them passes
-/// them over.
+/// `min_empyrean` and `table_rows`) are left out of older manifests, and a reader that doesn't know
+/// them passes them over.
 pub const FORMAT: u64 = 2;
 
 /// Where a world's pack is: the release holding it, its asset, its SHA-256 and size, its SQL, and
@@ -91,6 +91,10 @@ pub struct PackRef {
     /// The version of the Empyrean whose import tool made the pack ([`EMPYREAN`]); `None` in a
     /// manifest made before packs had one.
     pub min_empyrean: Option<String>,
+    /// The SHA-256 of the world's own table rows the pack carries
+    /// ([`super::table_rows_digest`]); `None` when it carries none, as no pack did before packs
+    /// carried them.
+    pub table_rows: Option<String>,
 }
 
 /// The version of the Empyrean this import tool is part of: the oldest that serves a pack it makes,
@@ -167,6 +171,9 @@ impl Manifest {
                         if let Some(v) = &p.min_empyrean {
                             o["min_empyrean"] = v.clone().into();
                         }
+                        if let Some(v) = &p.table_rows {
+                            o["table_rows"] = v.clone().into();
+                        }
                         o
                     }),
                 });
@@ -235,6 +242,7 @@ impl Manifest {
                         })
                         .unwrap_or_default(),
                     min_empyrean: opt(p, "min_empyrean"),
+                    table_rows: opt(p, "table_rows"),
                 }),
             };
             layers.push(Layer {
@@ -306,7 +314,14 @@ impl Shape {
             layers: i
                 .layers
                 .iter()
-                .map(|l| (l.id.clone(), l.written, Some(l.digest.clone())))
+                .map(|l| {
+                    let rows = l.table_rows.as_deref().filter(|_| l.written);
+                    (
+                        l.id.clone(),
+                        l.written,
+                        Some(with_table_rows(&l.digest, rows)),
+                    )
+                })
                 .collect(),
             land: i.land.as_ref().map(|l| l.digest.clone()),
         }
@@ -321,10 +336,27 @@ impl Shape {
             layers: m
                 .layers
                 .iter()
-                .map(|l| (l.id.clone(), l.written, l.digest.clone()))
+                .map(|l| {
+                    let rows = l.pack.as_ref().and_then(|p| p.table_rows.as_deref());
+                    (
+                        l.id.clone(),
+                        l.written,
+                        l.digest.as_deref().map(|d| with_table_rows(d, rows)),
+                    )
+                })
                 .collect(),
             land: m.land.as_ref().map(|l| l.digest.clone()),
         }
+    }
+}
+
+/// What the version rule compares of a written layer: its files' digest, and the digest of the
+/// world's own table rows its pack carries when it carries any. A pack that comes to carry the
+/// rows its files already had (an import that newly reads them) is a change of its own.
+fn with_table_rows(digest: &str, table_rows: Option<&str>) -> String {
+    match table_rows {
+        None => digest.to_owned(),
+        Some(c) => format!("{digest} table rows {c}"),
     }
 }
 
@@ -548,7 +580,8 @@ pub struct ReleaseOf<'a> {
 
 /// A world's release: every layer folded and checked once, the packs of the written layers whose
 /// worlds aren't packed already written into `out`, and the manifest. `open` reads the world's
-/// layers afresh (once for the fold, then once for each pack); `calendar_at` is when the world's
+/// layers afresh (once for the fold, then once for each pack); `table_rows_at` is the world's own
+/// table rows up to a layer ([`super::table_rows_of`]); `calendar_at` is when the world's
 /// calendar starts, for a layer played in an era ([`super::calendar_of`]); `of` says which world and
 /// release it is, and what came before.
 ///
@@ -562,6 +595,7 @@ pub fn release(
     calendar_at: &dyn Fn(
         empyrean_common::era::EraId,
     ) -> Result<Option<empyrean_common::calendar::WorldCalendar>, String>,
+    table_rows_at: &dyn Fn(&str) -> Result<Vec<empyrean_content::world_tables::TableRows>, String>,
     of: &ReleaseOf<'_>,
     out: &Path,
 ) -> Result<Manifest, String> {
@@ -612,20 +646,20 @@ pub fn release(
     {
         return Err("the world's files name other layers than its fold has".into());
     }
-    // Every world packed already, by its dataset id: the previous release's, then this one's.
+    // Every world packed already, by its dataset id and the table rows its pack carries: the
+    // previous release's, then this one's.
     let mut packed: BTreeMap<String, PackRef> = BTreeMap::new();
     if let Some(p) = previous {
         for l in &p.layers {
             if let Some(pack) = &l.pack {
                 packed
-                    .entry(l.dataset_id.clone())
+                    .entry(pack_key(&l.dataset_id, pack.table_rows.as_deref()))
                     .or_insert_with(|| pack.clone());
             }
         }
     }
-    // The one fold: each layer's dataset id, and the written layers whose worlds need a pack.
+    // The one fold: each layer's dataset id.
     let mut datasets: Vec<Option<(String, &'static str)>> = vec![None; ids.len()];
-    let mut to_pack: BTreeMap<String, usize> = BTreeMap::new();
     let mut failure: Option<String> = None;
     let checks = folding.check_each(&mut |n, c| {
         if failure.is_some() {
@@ -633,13 +667,7 @@ pub fn release(
         }
         let era = c.era.name();
         match dataset_of_world(c) {
-            Ok((dataset, _)) => {
-                let id = hex(&dataset);
-                if written.get(n).copied().unwrap_or(false) && !packed.contains_key(&id) {
-                    to_pack.entry(id.clone()).or_insert(n);
-                }
-                datasets[n] = Some((id, era));
-            }
+            Ok((dataset, _)) => datasets[n] = Some((hex(&dataset), era)),
             Err(e) => failure = Some(format!("{}: {e}", ids[n])),
         }
     });
@@ -662,8 +690,31 @@ pub fn release(
     }
     // One pack serves every layer of its world, so those layers must carry the same keys.
     let keys = layer_keys(&ids, &datasets, keys_at)?;
+    // Each layer's world, a layer that changes nothing having the world below it, and the world's
+    // own table rows up to it, which its pack carries too.
+    let mut worlds: Vec<(String, &'static str)> = Vec::with_capacity(ids.len());
+    for (n, id) in ids.iter().enumerate() {
+        let world = datasets[n]
+            .clone()
+            .or_else(|| worlds.last().cloned())
+            .ok_or_else(|| format!("{id}: no world"))?;
+        worlds.push(world);
+    }
+    let rows: Vec<Vec<empyrean_content::world_tables::TableRows>> = ids
+        .iter()
+        .map(|id| table_rows_at(id))
+        .collect::<Result<_, _>>()?;
+    let key_of = |n: usize| pack_key(&worlds[n].0, super::table_rows_digest(&rows[n]).as_deref());
+    // The written layers whose worlds need a pack.
+    let mut to_pack: BTreeMap<String, usize> = BTreeMap::new();
+    for n in 0..ids.len() {
+        if written.get(n).copied().unwrap_or(false) && !packed.contains_key(&key_of(n)) {
+            to_pack.entry(key_of(n)).or_insert(n);
+        }
+    }
     // Each pack, its layer's world folded again on its own.
-    for (id, &n) in &to_pack {
+    for (key, &n) in &to_pack {
+        let id = &worlds[n].0;
         let c = open()?.checked_content_at(n)?;
         let (dataset, c) = dataset_of_world(c).map_err(|e| format!("{}: {e}", ids[n]))?;
         if hex(&dataset) != *id {
@@ -679,21 +730,17 @@ pub fn release(
             dataset,
             keys[n].as_ref(),
             calendar.as_ref(),
+            &rows[n],
             &ids[n],
             release,
             out,
         )?;
-        packed.insert(id.clone(), p);
+        packed.insert(key.clone(), p);
     }
     let mut layers = Vec::with_capacity(ids.len());
-    let mut below: Option<(String, &'static str)> = None;
     for (n, id) in ids.iter().enumerate() {
-        // A layer that changes nothing has the world below it.
-        let (dataset, era) = datasets[n]
-            .clone()
-            .or_else(|| below.clone())
-            .ok_or_else(|| format!("{id}: no world"))?;
-        let pack = packed.get(&dataset).cloned();
+        let (dataset, era) = worlds[n].clone();
+        let pack = packed.get(&key_of(n)).cloned();
         let digest = of.inputs.layers[n].digest.clone();
         // It keeps the version it had while neither its files nor its pack changed.
         let kept = previous.and_then(|p| {
@@ -715,7 +762,6 @@ pub fn release(
             digest: Some(digest),
             version: Some(kept.unwrap_or_else(|| version.to_owned())),
         });
-        below = Some((dataset, era));
     }
     let manifest = Manifest {
         world: key.to_owned(),
@@ -794,18 +840,29 @@ fn dataset_of_world(
     Ok((dataset_of(&files), c))
 }
 
+/// What a pack is known by among a release's: the dataset id of its world, and the digest of the
+/// world's own table rows it carries, when it carries any.
+fn pack_key(dataset: &str, table_rows: Option<&str>) -> String {
+    match table_rows {
+        None => dataset.to_owned(),
+        Some(c) => format!("{dataset} table rows {c}"),
+    }
+}
+
 /// Layer `layer`'s pack and its world SQL written into `out`, for release `release`.
+#[allow(clippy::too_many_arguments)]
 fn pack_layer(
     c: &empyrean_content::WorldContent,
     dataset: [u8; 16],
     keys: Option<&empyrean_common::world_keys::WorldKeys>,
     calendar: Option<&empyrean_common::calendar::WorldCalendar>,
+    table_rows: &[empyrean_content::world_tables::TableRows],
     layer: &str,
     release: &str,
     out: &Path,
 ) -> Result<PackRef, String> {
     let (bytes, _) = c
-        .to_pack_keyed(dataset, keys, calendar)
+        .to_pack_keyed(dataset, keys, calendar, table_rows)
         .map_err(|e| format!("{layer}: {e}"))?;
     let asset = format!("{layer}.pack");
     write(out, &asset, &bytes)?;
@@ -826,6 +883,7 @@ fn pack_layer(
         size,
         sql,
         min_empyrean: Some(EMPYREAN.to_owned()),
+        table_rows: super::table_rows_digest(table_rows),
     })
 }
 
@@ -1001,11 +1059,13 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let open = || super::open(&world, dumps.as_deref(), &dats);
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
     let calendar_at = |era| super::calendar_of(&world, era);
+    let table_rows_at = |layer: &str| super::table_rows_of(&world, Some(layer));
     let tag = format!("v{version}");
     let m = release(
         &open,
         &keys_at,
         &calendar_at,
+        &table_rows_at,
         &ReleaseOf {
             key: &key,
             release: &tag,

@@ -255,6 +255,19 @@ impl Pack {
                 "the calendar is one record, key 1".into(),
             ));
         }
+        // Not ACE: a world's own table rows each read, keyed from 1 in order.
+        for (n, (key, _)) in result
+            .all::<crate::world_tables::TableRows>(TableId::TABLE_ROWS)?
+            .into_iter()
+            .enumerate()
+        {
+            if key != n as u64 + 1 {
+                return Err(PackError::InvalidTableRows(format!(
+                    "rows under key {key}, not {}",
+                    n + 1
+                )));
+            }
+        }
         // Not ACE: a world's own loot pools and mixes each read, under their own keys.
         for (key, pool) in result.all::<crate::loot_pools::LootPool>(TableId::LOOT_POOL)? {
             if key != pool.key() {

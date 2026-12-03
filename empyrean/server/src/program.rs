@@ -363,8 +363,9 @@ pub fn main(options: &Options) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // Not ACE (V570): a world with its own starting areas serves a creation table that lists them,
-    // laid over its data overlay in a folder of the host's own, and with it the AC1 dungeons the
-    // world places things in that its land took off.
+    // laid over its data overlay in a folder of the host's own, and with it the contract table its
+    // own contract rows make (V596) and the AC1 dungeons the world places things in that its land
+    // took off.
     let overlay = config.dat_overlay.path.trim();
     let mut served_layer = None;
     let dats = if overlay.is_empty()
@@ -380,6 +381,7 @@ pub fn main(options: &Options) -> ExitCode {
         ));
         let laid = world_starts::served_overlay(
             dats.portal_dat().try_char_gen().map(|t| &**t),
+            dats.portal_dat().try_contract_table().map(|t| &**t),
             &*content,
             || {
                 let dir = dat_directory::configured_dat_directory(&config, &paths);

@@ -2085,6 +2085,7 @@ fn released(
         &open,
         &keys_at,
         &|_| Ok(None),
+        &|l: &str| super::table_rows_of(path, Some(l)),
         &release_of(&inputs, release, previous),
         out,
     )
@@ -2800,6 +2801,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
                 id: id.clone(),
                 written,
                 digest: format!("digest of {id}"),
+                table_rows: None,
             })
             .collect(),
         land: None,
@@ -2808,6 +2810,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
         &open,
         &|_| Ok(None),
         &|_| Ok(None),
+        &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &dir.0,
     )
@@ -3040,6 +3043,7 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
         &open,
         &only_darkness,
         &|_| Ok(None),
+        &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &out,
     )
@@ -3056,6 +3060,7 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
         &open,
         &from_shadows,
         &|_| Ok(None),
+        &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &out,
     )
@@ -4049,6 +4054,7 @@ fn a_format_2_worlds_release_carries_the_lands_recipe() {
             &open,
             &keys_at,
             &|_| Ok(None),
+            &|_| Ok(Vec::new()),
             &super::release::ReleaseOf {
                 recipe: Some(recipe),
                 ..release_of(&inputs, "v0.1.0", None)
@@ -4183,4 +4189,172 @@ fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
     assert_eq!(original.count(TableId::LOOT_MUTATION), 1);
     let found = differences(&original, &pack_from_sql(&c)).expect("compared");
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// A world whose two written patches each add contract rows in their pack's `records/`: the first
+/// adds contract 2701, the second changes its description.
+fn world_with_contracts(dir: &Path) -> PathBuf {
+    let path = world(
+        dir,
+        &sample(),
+        &[
+            (
+                "2000-01-first",
+                Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+            ),
+            (
+                "2000-02-second",
+                Some("[[weenie]]\nclass = 12\nint = { Value = 9 }\n"),
+            ),
+        ],
+    );
+    let records = |id: &str, text: &str| {
+        let p = dir.join("patches").join(id).join("packs/fixes/records");
+        std::fs::create_dir_all(&p).expect("records folder");
+        std::fs::write(p.join("contracts.toml"), text).expect("contracts");
+        append(
+            &dir.join("patches").join(id).join("patch.toml"),
+            "status = \"written\"\n",
+        );
+    };
+    records(
+        "2000-01-first",
+        "[[contract]]\nid = 2701\nname = \"The Arwic Obelisks\"\nstarted = \"QuestObeliskSearchArwic\"\nprov = { from = \"authored\", by = \"an-author\" }\n\n[[skill]]\nskill = \"Axe\"\n",
+    );
+    records(
+        "2000-02-second",
+        "[[contract]]\nid = 2701\ndescription = \"Touch the three obelisks.\"\n",
+    );
+    path
+}
+
+/// A world's contract rows (`[[contract]]` in its packs' `records/`) ride in the pack built at a
+/// layer: each records file that writes any, its contract rows alone, in the order of the layers up
+/// to it. Rows that don't read, and two files of one layer setting a contract's field otherwise,
+/// are refused, naming the files.
+#[test]
+fn a_worlds_table_rows_ride_in_its_pack_in_layer_order() {
+    use dereth_assets::contract_rows::ContractRow;
+    use empyrean_content::pack::TableId;
+    use empyrean_content::world_tables::TableRows;
+    let dir = Scratch::new("contract-rows");
+    let path = world_with_contracts(&dir.0);
+    let layers = |rows: &[TableRows]| {
+        rows.iter()
+            .map(|r| (r.layer.clone(), r.file.clone()))
+            .collect::<Vec<_>>()
+    };
+    let first = super::table_rows_of(&path, Some("2000-01-first")).expect("the rows");
+    assert_eq!(
+        layers(&first),
+        [(
+            "2000-01-first".to_owned(),
+            "patches/2000-01-first/packs/fixes/records/contracts.toml".to_owned()
+        )]
+    );
+    let read = ContractRow::read_file(&first[0].rows).expect("the rows read back");
+    assert_eq!(read.len(), 1, "the skill row is another table's");
+    assert_eq!(read[0].strings[0].as_deref(), Some("The Arwic Obelisks"));
+    let all = super::table_rows_of(&path, None).expect("the rows");
+    assert_eq!(
+        all.iter().map(|r| r.layer.as_str()).collect::<Vec<_>>(),
+        ["2000-01-first", "2000-02-second"]
+    );
+
+    let c = content(&path, None, None, &[]).expect("the world");
+    let bytes = super::pack_keyed(&c, None, None, &all).expect("the pack");
+    let p = Pack::from_bytes(bytes).expect("it reads");
+    let carried: Vec<TableRows> = p
+        .all::<TableRows>(TableId::TABLE_ROWS)
+        .expect("the rows")
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect();
+    assert_eq!(carried, all);
+    let plain = Pack::from_bytes(super::pack_keyed(&c, None, None, &[]).expect("the pack"))
+        .expect("it reads");
+    assert_eq!(plain.count(TableId::TABLE_ROWS), 0, "none without rows");
+
+    // A second file of the second layer naming the description otherwise, then a row that
+    // doesn't read: refused.
+    let second = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        second.join("more.toml"),
+        "[[contract]]\nid = 2701\ndescription = \"Another.\"\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(
+        e.contains("2000-02-second")
+            && e.contains("records/contracts.toml")
+            && e.contains("records/more.toml")
+            && e.contains("contract 2701 description"),
+        "{e}"
+    );
+    std::fs::write(
+        second.join("more.toml"),
+        "[[contract]]\nid = 2701\nnam = \"x\"\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(
+        e.contains("records/more.toml") && e.contains("\"nam\""),
+        "{e}"
+    );
+    assert!(!super::run_check(&["--world".into(), path.display().to_string()]).expect("checked"));
+}
+
+/// A release's packs carry the world's contract rows and its manifest names them by digest; a
+/// release after one whose packs didn't carry the rows its files already had (an import that
+/// didn't read them) is the next patch, its written layers packed again with the rows; one after
+/// that, with nothing changed, has nothing to release.
+#[test]
+fn a_pack_that_comes_to_carry_its_table_rows_is_released_again() {
+    let dir = Scratch::new("release-contracts");
+    let path = world_with_contracts(&dir.0);
+    let inputs = super::digest::inputs_of(&path).expect("digests");
+    let open = || super::open(&path, None, &[]);
+    // Released by an import that didn't carry the rows.
+    let old = super::release::release(
+        &open,
+        &|_| Ok(None),
+        &|_| Ok(None),
+        &|_| Ok(Vec::new()),
+        &release_of(&inputs, "v0.1.0", None),
+        &dir.0.join("v0.1.0"),
+    )
+    .expect("released");
+    assert!(old
+        .layers
+        .iter()
+        .all(|l| l.pack.as_ref().is_none_or(|p| p.table_rows.is_none())));
+
+    let m = released(&path, "v0.1.1", Some(&old), &dir.0.join("v0.1.1")).expect("released");
+    let pack = |n: usize| m.layers[n].pack.clone().expect("a pack");
+    assert_eq!(
+        pack(0).release,
+        "v0.1.0",
+        "the base carries no rows: its pack stands"
+    );
+    assert_eq!(pack(0).table_rows, None);
+    for n in [1, 2] {
+        let rows = super::table_rows_of(&path, Some(&m.layers[n].id)).expect("rows");
+        assert_eq!(pack(n).release, "v0.1.1", "{}", m.layers[n].id);
+        assert_eq!(pack(n).table_rows, super::table_rows_digest(&rows));
+        assert_eq!(m.layers[n].version.as_deref(), Some("0.1.1"));
+        let p = Pack::open(&dir.0.join("v0.1.1").join(&pack(n).asset)).expect("the pack");
+        assert_eq!(
+            p.count(empyrean_content::pack::TableId::TABLE_ROWS),
+            u32::try_from(n).expect("small"),
+            "the rows of the layers up to it"
+        );
+    }
+    assert_ne!(pack(1).table_rows, pack(2).table_rows);
+    let text = std::fs::read_to_string(dir.0.join("v0.1.1/manifest.json")).expect("manifest");
+    assert_eq!(super::release::Manifest::parse(&text).expect("reads"), m);
+    let host = dereth_world_release::Manifest::parse(&text).expect("a host reads it");
+    assert_eq!(host.layers.len(), m.layers.len());
+
+    let e = released(&path, "v0.1.2", Some(&m), &dir.0.join("v0.1.2")).expect_err("refused");
+    assert!(e.contains("nothing changed"), "{e}");
 }

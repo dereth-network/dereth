@@ -58,10 +58,14 @@
 //! `build` folds the world up to `--layer` (the last, when left out), checks the layers up to it as
 //! `check` does and refuses on any error, numbers it by rule and writes its pack, the same bytes
 //! for the same rows. A world whose era's calendar starts at its launch carries when it starts in
-//! its pack ([`calendar_of`]), so a server serving it needs no `[era] launched_at`. `--sql` also
-//! writes `world.sql` and `empyrean.sql` into the folder ([`crate::world_sql`]). Loaded into an
-//! empty database, in that order, they are the world; `empyrean-import --sql <an empty file>
-//! --patches world.sql --patches empyrean.sql` builds the same pack from them.
+//! its pack ([`calendar_of`]), so a server serving it needs no `[era] launched_at`. A world whose
+//! packs change the game's tables (today: `[[contract]]` rows in their `records/`) carries those
+//! table rows in its pack ([`table_rows_of`]), and the server lays the tables they make over its own
+//! and serves them; `check` refuses rows that don't read. `--sql` also writes `world.sql` and `empyrean.sql`
+//! into the folder ([`crate::world_sql`]). Loaded into an empty database, in that order, they are
+//! the world; `empyrean-import --sql <an empty file> --patches world.sql --patches empyrean.sql`
+//! builds the same pack from them, but for what isn't a row of its database (its keys, calendar
+//! and table rows).
 //!
 //! `release` makes a release of the world: the packs of its written layers and a manifest of every
 //! layer, numbered by the version rule ([`release`]). `plan` says, without folding anything, the
@@ -80,6 +84,7 @@ use empyrean_common::calendar::WorldCalendar;
 use empyrean_common::era::{EraExt as _, EraId};
 use empyrean_common::world_keys::WorldKeys;
 use empyrean_content::pack::Pack;
+use empyrean_content::world_tables::TableRows;
 use empyrean_content::WorldContent;
 use empyrean_world_db::closure::Dats;
 use empyrean_world_db::compare::dataset_of;
@@ -123,15 +128,15 @@ pub fn open(world: &Path, dumps: Option<&Path>, dats: &[PathBuf]) -> Result<Fold
     Ok(f.with_dats(Dats::scan(dats)?))
 }
 
-/// The world's pack with no keys and no calendar.
+/// The world's pack with no keys, no calendar and no table rows.
 #[cfg(test)]
 pub fn pack_of(c: &WorldContent) -> Result<Vec<u8>, String> {
-    pack_keyed(c, None, None)
+    pack_keyed(c, None, None, &[])
 }
 
 /// The world's pack, its dataset id from its rows, carrying `keys`, the keys its newest checkpoint
-/// gives its dump's placements (none when it re-keys none), and `calendar`, when its calendar
-/// starts ([`calendar_of`]).
+/// gives its dump's placements (none when it re-keys none), `calendar`, when its calendar starts
+/// ([`calendar_of`]), and `table_rows`, its own table rows ([`table_rows_of`]).
 ///
 /// # Errors
 /// Content the pack refuses.
@@ -139,11 +144,138 @@ pub fn pack_keyed(
     c: &WorldContent,
     keys: Option<&WorldKeys>,
     calendar: Option<&WorldCalendar>,
+    table_rows: &[TableRows],
 ) -> Result<Vec<u8>, String> {
     let files = empyrean_world_db::write(c, default_stamp())?;
-    c.to_pack_keyed(dataset_of(&files), keys, calendar)
+    c.to_pack_keyed(dataset_of(&files), keys, calendar, table_rows)
         .map(|(bytes, _)| bytes)
         .map_err(|e| e.to_string())
+}
+
+/// Not ACE (V596): the world's own table rows up to layer `layer` (its id; the last when `None`):
+/// the rows of the game's tables in its packs' records files (`records/*.toml`), today the
+/// `[[contract]]` rows, each file that writes any, in the order its layers, their packs and the
+/// files' names put them. A server lays the tables they make over its own and serves them, as a
+/// world builder compiles them.
+///
+/// # Errors
+/// A world that doesn't read, a layer it doesn't have, a records file that doesn't, a contract
+/// row that doesn't read, and two packs of one layer that set one field of a contract otherwise.
+pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>, String> {
+    use dereth_assets::contract_rows::ContractRow;
+    use dereth_pack::lineage::Lineage;
+    let lineage = Lineage::read_world_file::<empyrean_world_db::world::Ac1World>(
+        &dereth_pack::store::DiskStore,
+        world,
+    )
+    .map_err(|e| e.to_string())?;
+    let n = match layer {
+        None => lineage.layers.len().saturating_sub(1),
+        Some(id) => lineage
+            .layers
+            .iter()
+            .position(|l| l.id == id)
+            .ok_or_else(|| format!("{}: no layer {id}", world.display()))?,
+    };
+    let root = world.parent().unwrap_or(Path::new("."));
+    let mut out = Vec::new();
+    for l in lineage.layers.iter().take(n + 1) {
+        // Each field of each contract the layer's packs set, with the file that sets it.
+        let mut set: std::collections::BTreeMap<(u32, String), (String, String)> =
+            std::collections::BTreeMap::new();
+        for pack in &l.packs {
+            let dir = pack.join("records");
+            let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+                Ok(d) => d
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "toml"))
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            files.sort();
+            for path in files {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let rows = ContractRow::read_file(&text).map_err(|e| format!("{name}: {e}"))?;
+                if rows.is_empty() {
+                    continue;
+                }
+                for r in &rows {
+                    for (field, value) in contract_fields(r) {
+                        let at = (r.id, field.to_owned());
+                        match set.get(&at) {
+                            Some((was, by)) if *was != value && by.as_str() != name => {
+                                return Err(format!(
+                                    "{}: {by} and {name} set contract {} {field} otherwise",
+                                    l.id, r.id
+                                ));
+                            }
+                            _ => {
+                                set.insert(at, (value, name.clone()));
+                            }
+                        }
+                    }
+                }
+                let file: toml::Table = text.parse().map_err(|e| format!("{name}: {e}"))?;
+                let only: toml::Table = file
+                    .get("contract")
+                    .map(|c| ("contract".to_owned(), c.clone()))
+                    .into_iter()
+                    .collect();
+                out.push(TableRows {
+                    layer: l.id.clone(),
+                    file: name,
+                    rows: toml::to_string(&only).map_err(|e| e.to_string())?,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Each field a contract row sets, by name, with what it sets it to.
+fn contract_fields(r: &dereth_assets::contract_rows::ContractRow) -> Vec<(&'static str, String)> {
+    use dereth_assets::contract_rows::{PLACE_FIELDS, STRING_FIELDS};
+    let mut out = Vec::new();
+    for (f, s) in STRING_FIELDS.iter().zip(&r.strings) {
+        if let Some(s) = s {
+            out.push((*f, format!("{s:?}")));
+        }
+    }
+    for (f, p) in PLACE_FIELDS.iter().zip(&r.places) {
+        if let Some(p) = p {
+            out.push((*f, format!("{p:?}")));
+        }
+    }
+    if r.remove {
+        out.push(("remove", "true".to_owned()));
+    }
+    out
+}
+
+/// The SHA-256 of a world's table rows, which names them in its release's manifest; `None` for a
+/// world without them.
+#[must_use]
+pub fn table_rows_digest(rows: &[TableRows]) -> Option<String> {
+    use sha2::{Digest as _, Sha256};
+    if rows.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_vec(rows).expect("table rows serialize");
+    Some(
+        Sha256::digest(&json)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
 }
 
 /// When the world `world` (its `world.toml`) starts its calendar, for a layer played in `era`:
@@ -373,12 +505,24 @@ fn run_check(args: &[String]) -> Result<bool, String> {
     if let (Some(path), Some(s)) = (&report, &standing) {
         write_report(path, &world, dumps.as_deref(), s)?;
     }
-    let standing_errors = standing.as_ref().map_or(0, |s| s.errors.len());
+    // The world's own table rows read, and apply nowhere twice otherwise.
+    let contracts = table_rows_of(&world, None).err();
+    let standing_errors =
+        standing.as_ref().map_or(0, |s| s.errors.len()) + usize::from(contracts.is_some());
     if json {
         // One line of JSON for each thing said, then one of the counts.
         let (mut said, layers, quiet, errors) = check_said(f);
         if let Some(s) = &standing {
             said.extend(standing_said(s));
+        }
+        if let Some(e) = &contracts {
+            said.push(Said {
+                layer: String::new(),
+                severity: "error",
+                item: None,
+                at: None,
+                text: format!("contracts: {e}"),
+            });
         }
         for s in &said {
             println!("{}", s.json());
@@ -405,6 +549,9 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         for w in &s.warnings {
             println!("  warning: {w}");
         }
+    }
+    if let Some(e) = &contracts {
+        println!("contracts: error: {e}");
     }
     Ok(errors + standing_errors == 0)
 }
@@ -576,7 +723,8 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     };
     let keys = cutover::keys_at(&world, &at)?.and_then(|(_, k)| k);
     let calendar = calendar_of(&world, c.era)?;
-    let bytes = pack_keyed(&c, keys.as_ref(), calendar.as_ref())?;
+    let table_rows = table_rows_of(&world, Some(&at))?;
+    let bytes = pack_keyed(&c, keys.as_ref(), calendar.as_ref(), &table_rows)?;
     std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     let p = Pack::from_bytes(bytes).map_err(|e| e.to_string())?;
     let hash: String = p

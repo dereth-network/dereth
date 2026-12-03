@@ -214,7 +214,9 @@ repeat = "beetle_hunt_wait"
 ```
 
 A contract shows in a character's Journal once an NPC gives it with an `AddContract` emote (its
-number in `stat`); the server works out its stage from the player's quest flags.
+number in `stat`); the server works out its stage from the player's quest flags. A world released
+from a world repository carries its table rows in its `world.pack` too, and a server serving
+that pack lays the same table over its land, so the contracts reach players without a publish.
 
 The other fields each row can set are listed in the Foundry's `tables` module. A build refuses a row
 the table can't take: a skill or spell the table doesn't have, a level with no experience, a curve

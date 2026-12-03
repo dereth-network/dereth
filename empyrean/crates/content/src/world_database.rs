@@ -538,6 +538,11 @@ impl WorldDatabaseBase {
     pub fn get_world_calendar(&self) -> Option<empyrean_common::calendar::WorldCalendar> {
         self.get(TableId::CALENDAR, 1)
     }
+    /// Not ACE (V596): the world's own table rows, in the order its layers write them; none
+    /// for a world without them.
+    pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
+        self.all(TableId::TABLE_ROWS)
+    }
     /// Not ACE: the world's own loot pools, by kind and tier; none for a world without them.
     pub fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool> {
         self.all(TableId::LOOT_POOL)
