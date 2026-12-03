@@ -65,9 +65,6 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Plugins: windows can offer a pip that rolls them up to their title bar.
 - Fixed objects sometimes standing sunk into the floor after a teleport.
 - The radar and minimap no longer show things that aren't in the world.
-- Plugins: windows can offer a pip that rolls them up to their title bar.
-- Fixed objects sometimes standing sunk into the floor after a teleport.
-- The radar and minimap no longer show things that aren't in the world.
 - Faster loading after a portal, especially at low texture detail.
 - New Dereth: an updated land now reaches players who already had the old one.
 
