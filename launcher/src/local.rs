@@ -1594,30 +1594,66 @@ mod tests {
         let (folder, other) = (temp.path().join("component"), temp.path().join("other"));
         std::fs::create_dir_all(folder.join("1.0.0")).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        // A program that waits until it is stopped, copied into the folder.
-        let (system, args): (&str, &[&str]) = if cfg!(windows) {
-            (r"C:\Windows\System32\PING.EXE", &["-n", "600", "127.0.0.1"])
+        // A program that waits until it is stopped, copied into the folder: on Windows the
+        // system's `PING.EXE`; elsewhere this test program itself, running only the test below
+        // that waits (macOS stops a copy of one of its own programs, such as `/bin/sleep`, as it
+        // starts, so it is found running for a moment or not at all).
+        let this = std::env::current_exe().unwrap();
+        let (system, args): (&Path, &[&str]) = if cfg!(windows) {
+            (
+                Path::new(r"C:\Windows\System32\PING.EXE"),
+                &["-n", "600", "127.0.0.1"],
+            )
         } else {
-            ("/bin/sleep", &["600"])
+            (
+                &this,
+                &[
+                    "--exact",
+                    "local::tests::waits_until_stopped",
+                    "--ignored",
+                    "--test-threads=1",
+                ],
+            )
         };
-        let program = folder
-            .join("1.0.0")
-            .join(Path::new(system).file_name().unwrap());
+        let program = folder.join("1.0.0").join(system.file_name().unwrap());
         std::fs::copy(system, &program).unwrap();
         assert!(!runs_from(&folder), "nothing started yet");
+        // Whether `seen` holds before a minute has gone: a started program shows in the system's
+        // list once it is running its own file, and an ended one leaves it, each in its own time.
+        // The minute only stops a hang.
+        let comes = |seen: &dyn Fn() -> bool| {
+            let guard = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !seen() {
+                if std::time::Instant::now() > guard {
+                    return false;
+                }
+                std::thread::yield_now();
+            }
+            true
+        };
         let mut child = crate::spawn::command(&program)
             .args(args)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let found = runs_from(&folder);
+        let found = comes(&|| runs_from(&folder));
         let elsewhere = runs_from(&other);
         let _ = child.kill();
         let _ = child.wait();
         assert!(found, "running from the folder");
         assert!(!elsewhere, "nothing runs from the other folder");
-        assert!(!runs_from(&folder), "exited");
+        assert!(comes(&|| !runs_from(&folder)), "exited");
         assert!(!runs_from(&temp.path().join("missing")));
+    }
+
+    /// Not a test of its own: the program the test above runs from a folder, which waits until it
+    /// is stopped.
+    #[test]
+    #[ignore = "run only by a_program_running_from_a_folder_is_found_until_it_exits, which stops it"]
+    fn waits_until_stopped() {
+        loop {
+            std::thread::park();
+        }
     }
 
     struct Fake(Vec<Running>);
