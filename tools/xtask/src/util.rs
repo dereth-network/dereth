@@ -437,18 +437,13 @@ pub fn world_database_shortfall() -> Vec<String> {
         Some(dir) => {
             for db in dereth_world_places::eras::ALL {
                 let era = db.era.name();
-                let there = if db.pinned() {
-                    dir.join(db.sql_name(db.tag)).is_file()
-                } else {
-                    std::fs::read_dir(&dir).is_ok_and(|entries| {
-                        entries.flatten().any(|e| {
-                            e.file_name().to_str().is_some_and(|n| {
-                                n.starts_with(db.asset_prefix) && n.ends_with(".sql")
-                            })
-                        })
-                    })
-                };
-                if !there {
+                let names: Vec<String> = std::fs::read_dir(&dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect();
+                if db.kept_name(names.iter().map(String::as_str)).is_none() {
                     let name = if db.pinned() {
                         db.sql_name(db.tag)
                     } else {

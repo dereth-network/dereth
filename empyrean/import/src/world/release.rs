@@ -9,9 +9,11 @@
 //! release), and each layer's world known by its dataset id: a layer that changes nothing has the
 //! world below it. A layer whose rows are written (the base, a checkpoint, a patch whose
 //! `patch.toml` says `status = "written"`) has a pack, `<layer>.pack`, beside its world SQL,
-//! `<layer>.world.sql` and `<layer>.empyrean.sql`; but a world already packed, by an earlier layer
-//! of this release or in the release `--previous` describes, isn't packed again, and its layers
-//! name that pack. A world no written layer has is named by its dataset id alone.
+//! `<layer>.world.sql` and `<layer>.empyrean.sql`, and the world SQL zipped,
+//! `<layer>.world.sql.zip`; but a world already packed, by an earlier layer of this release or in
+//! the release `--previous` describes, isn't packed again, and its layers name that pack. A pack an
+//! earlier release made before releases zipped the world SQL has its world SQL zipped in this one.
+//! A world no written layer has is named by its dataset id alone.
 //!
 //! `manifest.json` names every layer, in order:
 //!
@@ -29,7 +31,9 @@
 //!     { "id": "base", "dataset_id": "…", "era": "launch", "written": true,
 //!       "digest": "…", "version": "0.1.0",
 //!       "pack": { "release": "v0.1.0", "asset": "base.pack", "sha256": "…", "size": 116000000,
-//!                 "sql": ["base.world.sql", "base.empyrean.sql"], "min_empyrean": "0.3.19" } },
+//!                 "sql": ["base.world.sql", "base.empyrean.sql"], "min_empyrean": "0.3.19",
+//!                 "world_sql": { "release": "v0.1.0", "asset": "base.world.sql.zip",
+//!                                "sha256": "…", "size": 44000000 } } },
 //!     { "id": "1999-12-sudden-season", "dataset_id": "…", "era": "launch", "written": false,
 //!       "digest": "…", "version": "0.2.0",
 //!       "pack": { "release": "v0.1.0", "asset": "base.pack", … } },
@@ -44,7 +48,11 @@
 //! its files and its packs' ([`super::digest`]), the same whatever builds it; its `version` is the
 //! release its digest or its pack last changed in; a pack's `min_empyrean` is the version of the
 //! Empyrean whose import tool made it ([`EMPYREAN`]), the oldest a host may serve it on, and a
-//! host on an older one waits for its server's update. `land`, for a world whose land is built by a
+//! host on an older one waits for its server's update. A pack's `world_sql` is its world SQL
+//! zipped, for what reads the world and not the pack (a launcher's map places): the release
+//! holding the zip, which may be later than the pack's, and the SHA-256 and size of the SQL it
+//! holds, which is the same whatever builds it (the zip's own bytes depend on the compressor, so
+//! the manifest names the SQL, and a reader checks the SQL it unzips). `land`, for a world whose land is built by a
 //! converter, is `{ "digest", "content_sha256", "generation", "recipe" }`: the digest of its recipe
 //! (the converter's pins and the files they name), what the recipe builds, and, for a world that
 //! names its land by format and recipe, the release's own copy of the recipe
@@ -53,8 +61,9 @@
 //!
 //! **The version** moves by one rule, from the release before (`--previous`; none: `0.1.0`):
 //! the world's `format_version` grew, the major number; a layer added, taken away, renamed, moved
-//! or newly written or unwritten, the minor; any other layer's digest or the land's changed, the
-//! patch. When nothing did there is nothing to release, and `--version next` says so. A release
+//! or newly written or unwritten, the minor; any other layer's digest or the land's changed, or a
+//! pack's world SQL newly zipped, the patch (a pack zipped anew moves no layer's version). When
+//! nothing did there is nothing to release, and `--version next` says so. A release
 //! whose version isn't the rule's, or with a layer whose pack or digest changed but whose version
 //! didn't, is refused. `plan` says what the next release would be without folding anything.
 //!
@@ -75,7 +84,7 @@ use super::digest::{Inputs, Land};
 
 /// The manifest's format: 2 gives each layer its era. The fields added since (`version`,
 /// `previous`, `format_version`, `builder`, `land`, a layer's `digest` and `version`, and a pack's
-/// `min_empyrean` and `table_rows`) are left out of older manifests, and a reader that doesn't know
+/// `min_empyrean`, `table_rows` and `world_sql`) are left out of older manifests, and a reader that doesn't know
 /// them passes them over.
 pub const FORMAT: u64 = 2;
 
@@ -95,6 +104,18 @@ pub struct PackRef {
     /// ([`super::table_rows_digest`]); `None` when it carries none, as no pack did before packs
     /// carried them.
     pub table_rows: Option<String>,
+    /// Its world SQL zipped; `None` in a manifest made before releases zipped it.
+    pub world_sql: Option<WorldSqlRef>,
+}
+
+/// A pack's world SQL, zipped: the release holding the zip, its asset, and the SHA-256 and size of
+/// the SQL it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldSqlRef {
+    pub release: String,
+    pub asset: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 /// The version of the Empyrean this import tool is part of: the oldest that serves a pack it makes,
@@ -174,6 +195,14 @@ impl Manifest {
                         if let Some(v) = &p.table_rows {
                             o["table_rows"] = v.clone().into();
                         }
+                        if let Some(z) = &p.world_sql {
+                            o["world_sql"] = json!({
+                                "release": z.release,
+                                "asset": z.asset,
+                                "sha256": z.sha256,
+                                "size": z.size,
+                            });
+                        }
                         o
                     }),
                 });
@@ -243,6 +272,18 @@ impl Manifest {
                         .unwrap_or_default(),
                     min_empyrean: opt(p, "min_empyrean"),
                     table_rows: opt(p, "table_rows"),
+                    world_sql: match &p["world_sql"] {
+                        Value::Object(_) => {
+                            let z = &p["world_sql"];
+                            Some(WorldSqlRef {
+                                release: s(z, "release")?,
+                                asset: s(z, "asset")?,
+                                sha256: s(z, "sha256")?,
+                                size: z["size"].as_u64().ok_or("no world SQL size")?,
+                            })
+                        }
+                        _ => None,
+                    },
                 }),
             };
             layers.push(Layer {
@@ -297,12 +338,15 @@ pub fn version_numbers(v: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// What the version rule reads of a world, from its files or a manifest: its format, and each
-/// layer's id, whether it is written and its digest; and its land's digest.
+/// layer's id, whether it is written and its digest; its land's digest; and whether every pack's
+/// world SQL is zipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
     pub format_version: u64,
     pub layers: Vec<(String, bool, Option<String>)>,
     pub land: Option<String>,
+    /// Every pack's world SQL is zipped: always, for a world this builder releases from its files.
+    pub sql_zipped: bool,
 }
 
 impl Shape {
@@ -324,6 +368,7 @@ impl Shape {
                 })
                 .collect(),
             land: i.land.as_ref().map(|l| l.digest.clone()),
+            sql_zipped: true,
         }
     }
 
@@ -346,6 +391,11 @@ impl Shape {
                 })
                 .collect(),
             land: m.land.as_ref().map(|l| l.digest.clone()),
+            sql_zipped: m
+                .layers
+                .iter()
+                .filter_map(|l| l.pack.as_ref())
+                .all(|p| p.world_sql.is_some()),
         }
     }
 }
@@ -369,7 +419,7 @@ pub enum Change {
     Major(String),
     /// Its layers changed: one added, taken away, renamed, moved, or written or unwritten.
     Minor(String),
-    /// A layer's files, or the land's, changed.
+    /// A layer's files, or the land's, changed, or the packs' world SQL was newly zipped.
     Patch(String),
 }
 
@@ -432,7 +482,8 @@ pub fn change(previous: Option<&Shape>, now: &Shape) -> Result<Option<Change>, S
         .map(|(_, b)| &b.0)
         .collect();
     let land = p.land != now.land;
-    if changed.is_empty() && !land {
+    let zipped = !p.sql_zipped && now.sql_zipped;
+    if changed.is_empty() && !land && !zipped {
         return Ok(None);
     }
     let mut why = Vec::new();
@@ -441,6 +492,9 @@ pub fn change(previous: Option<&Shape>, now: &Shape) -> Result<Option<Change>, S
     }
     if land {
         why.push("the land's recipe changed".to_owned());
+    }
+    if zipped {
+        why.push("the packs' world SQL zipped".to_owned());
     }
     Ok(Some(Change::Patch(why.join("; "))))
 }
@@ -737,6 +791,32 @@ pub fn release(
         )?;
         packed.insert(key.clone(), p);
     }
+    // A pack an earlier release made before releases zipped the world SQL: its world SQL zipped
+    // in this release, from its layer's world folded again on its own.
+    let mut unzipped: BTreeMap<String, usize> = BTreeMap::new();
+    for n in 0..ids.len() {
+        let key = key_of(n);
+        if packed.get(&key).is_some_and(|p| p.world_sql.is_none()) {
+            unzipped.entry(key).or_insert(n);
+        }
+    }
+    for (key, &n) in &unzipped {
+        let c = open()?.checked_content_at(n)?;
+        let (dataset, c) = dataset_of_world(c).map_err(|e| format!("{}: {e}", ids[n]))?;
+        if hex(&dataset) != worlds[n].0 {
+            return Err(format!(
+                "{}: its world folded on its own is dataset {}, not the fold's {}",
+                ids[n],
+                hex(&dataset),
+                worlds[n].0
+            ));
+        }
+        let s = crate::world_sql::write(&c)?;
+        let zipped = zip_world_sql(&ids[n], &s.world, release, out)?;
+        if let Some(p) = packed.get_mut(key) {
+            p.world_sql = Some(zipped);
+        }
+    }
     let mut layers = Vec::with_capacity(ids.len());
     for (n, id) in ids.iter().enumerate() {
         let (dataset, era) = worlds[n].clone();
@@ -876,6 +956,7 @@ fn pack_layer(
         write(out, &name, text.as_bytes())?;
         sql.push(name);
     }
+    let world_sql = zip_world_sql(layer, &s.world, release, out)?;
     Ok(PackRef {
         release: release.to_owned(),
         asset,
@@ -884,6 +965,32 @@ fn pack_layer(
         sql,
         min_empyrean: Some(EMPYREAN.to_owned()),
         table_rows: super::table_rows_digest(table_rows),
+        world_sql: Some(world_sql),
+    })
+}
+
+/// Layer `layer`'s world SQL `sql` zipped into `out` as `<layer>.world.sql.zip`, its one file
+/// `<layer>.world.sql`, for release `release`. The zip's file carries no time of its own.
+fn zip_world_sql(layer: &str, sql: &str, release: &str, out: &Path) -> Result<WorldSqlRef, String> {
+    use std::io::Write as _;
+    let asset = format!("{layer}.world.sql.zip");
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default())
+        .large_file(sql.len() >= 1 << 32);
+    let zipped = zip
+        .start_file(format!("{layer}.world.sql"), options)
+        .and_then(|()| zip.write_all(sql.as_bytes()).map_err(Into::into))
+        .and_then(|()| zip.finish())
+        .map_err(|e| format!("{asset}: {e}"))?
+        .into_inner();
+    write(out, &asset, &zipped)?;
+    Ok(WorldSqlRef {
+        release: release.to_owned(),
+        asset,
+        sha256: hex(&Sha256::digest(sql.as_bytes())),
+        size: u64::try_from(sql.len()).unwrap_or(u64::MAX),
     })
 }
 

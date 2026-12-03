@@ -1014,6 +1014,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-primitives",
  "dereth-world-places",
+ "dereth-world-release",
  "serde_json",
  "sha2",
  "zip 8.6.0",

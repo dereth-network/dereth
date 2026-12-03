@@ -51,38 +51,25 @@ fn databases() -> PathBuf {
     found.expect("no world-database folder: set DERETH_TEST_WORLD_DATABASES")
 }
 
-/// The era's database in `dir`: the pinned release's, or the newest Launch one kept there.
+/// The era's database in `dir`: the copy of it kept there (the newest release of its layer's
+/// world SQL, else its fallback's pinned release).
 fn database(dir: &Path, era: EraId) -> PathBuf {
     let db = EraDatabase::of(era);
-    if db.pinned() {
-        let p = dir.join(db.sql_name(db.tag));
-        assert!(
-            p.is_file(),
-            "{} is not there: dereth-places fetch --era {}",
-            p.display(),
-            era.name()
-        );
-        return p;
-    }
-    let mut kept: Vec<PathBuf> = std::fs::read_dir(dir)
+    let names: Vec<String> = std::fs::read_dir(dir)
         .expect("the world-database folder")
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(db.asset_prefix) && n.ends_with(".sql"))
-        })
+        .filter_map(|e| e.file_name().into_string().ok())
         .collect();
-    kept.sort();
-    kept.pop().unwrap_or_else(|| {
-        panic!(
-            "no {} database in {}: dereth-places fetch --era {}",
-            era.name(),
-            dir.display(),
-            era.name()
-        )
-    })
+    db.kept_name(names.iter().map(String::as_str))
+        .map(|n| dir.join(n))
+        .unwrap_or_else(|| {
+            panic!(
+                "no {} database in {}: dereth-places fetch --era {}",
+                era.name(),
+                dir.display(),
+                era.name()
+            )
+        })
 }
 
 /// An era's portals and places, as a launcher builds them for a world of that era.
@@ -94,8 +81,23 @@ struct Package {
 fn package(era: EraId) -> Package {
     let path = database(&databases(), era);
     let file = std::fs::File::open(&path).expect("the database");
-    let content = dereth_world_places::sql::read(std::io::BufReader::with_capacity(1 << 20, file))
-        .expect("the database reads");
+    let read = |r: &mut dyn std::io::Read| {
+        dereth_world_places::sql::read(std::io::BufReader::with_capacity(1 << 20, r))
+            .expect("the database reads")
+    };
+    // A layer's world SQL is kept zipped, as its release holds it.
+    let content = if path.extension().is_some_and(|e| e == "zip") {
+        let mut zip = zip::ZipArchive::new(file).expect("a zip");
+        let name = zip
+            .file_names()
+            .find(|n| n.ends_with(".world.sql"))
+            .map(str::to_owned)
+            .expect("its world SQL");
+        let mut entry = zip.by_name(&name).expect("its world SQL");
+        read(&mut entry)
+    } else {
+        read(&mut { file })
+    };
     let docs = WorldPlaces::of(&content).documents("Dereth", Source::Hint);
     Package {
         portals: PortalStore::from_text(&docs.portals).expect("the portal table reads"),

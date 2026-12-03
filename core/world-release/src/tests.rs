@@ -131,6 +131,24 @@ fn a_manifest_reads_with_and_without_the_fields_added_within_its_format() {
          "pack":{"release":"v0.1.0","asset":"base.pack","sha256":"bb","size":1,"sql":[]}}]}"#;
     let old = Manifest::parse(old).unwrap();
     assert_eq!(old.layers[0].digest, None);
+    assert_eq!(old.layers[0].pack.as_ref().unwrap().world_sql, None);
+    // A pack's world SQL zipped, in a later release than the pack's, read in lowercase.
+    let zipped = Manifest::parse(
+        r#"{"format":2,"world":"w","release":"v0.1.1","layers":[
+        {"id":"base","dataset_id":"00","era":"eor","written":true,
+         "pack":{"release":"v0.1.0","asset":"base.pack","sha256":"bb","size":1,"sql":[],
+                 "world_sql":{"release":"v0.1.1","asset":"base.world.sql.zip","sha256":"DD","size":7}}}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        zipped.layers[0].pack.as_ref().unwrap().world_sql,
+        Some(Box::new(crate::WorldSql {
+            release: "v0.1.1".into(),
+            asset: "base.world.sql.zip".into(),
+            sha256: "dd".into(),
+            size: 7
+        }))
+    );
     assert_eq!(old.changed_in(&old.layers[0]), "v0.1.0");
     assert!(Manifest::parse(r#"{"format":1,"world":"w","release":"v1.0.0","layers":[]}"#).is_err());
     assert!(m.layer("2027-01-nothing").is_err());

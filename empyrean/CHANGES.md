@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - A world's own skills, spells, experience, creature types and character creation now reach players from its release.
 - Fetching a Dereth world takes its newest release.
 - `fetch --world ac1999` is retired: Launch is empyrean-world's base.
+- World releases now include each layer's world SQL, zipped.
 
 ## 0.4.2 (2026-12-03)
 - New Dereth servers take any land of the world's format, not one exact build.

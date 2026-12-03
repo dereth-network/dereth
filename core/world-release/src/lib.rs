@@ -55,6 +55,20 @@ pub struct Pack {
     pub min_empyrean: Option<String>,
     /// The oldest Yalain that serves it, when the release says.
     pub min_yalain: Option<String>,
+    /// Its world SQL zipped, when the release says: what reads the world and not the pack (a
+    /// launcher's map places) downloads this.
+    pub world_sql: Option<Box<WorldSql>>,
+}
+
+/// A pack's world SQL, zipped: the release holding the zip, which may be later than the pack's, its
+/// file name there, and the SHA-256 and size of the SQL it holds (the zip's own bytes depend on
+/// the compressor that made it, so a reader checks the SQL it unzips).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldSql {
+    pub release: String,
+    pub asset: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 /// One layer of a release.
@@ -137,6 +151,18 @@ impl Manifest {
                     size: p["size"].as_u64().ok_or("no size")?,
                     min_empyrean: opt(p, "min_empyrean"),
                     min_yalain: opt(p, "min_yalain"),
+                    world_sql: match &p["world_sql"] {
+                        Value::Object(_) => {
+                            let z = &p["world_sql"];
+                            Some(Box::new(WorldSql {
+                                release: s(z, "release")?,
+                                asset: s(z, "asset")?,
+                                sha256: s(z, "sha256")?.to_ascii_lowercase(),
+                                size: z["size"].as_u64().ok_or("no world SQL size")?,
+                            }))
+                        }
+                        _ => None,
+                    },
                 }),
             };
             layers.push(Layer {

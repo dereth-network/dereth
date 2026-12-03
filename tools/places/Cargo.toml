@@ -27,6 +27,8 @@ cli = ["dep:ureq"]
 [dependencies]
 # The documents, the dump reader and where each era's database is published.
 dereth-world-places.workspace = true
+# A world release's manifest, which names each layer's world SQL zipped.
+dereth-world-release.workspace = true
 dereth-primitives.workspace = true
 # Fetching a release over HTTPS (rustls with its ring provider and the web's root certificates).
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }

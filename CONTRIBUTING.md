@@ -104,7 +104,8 @@ The tests of the older eras read four more, also with no default unless noted:
   Navigator's acceptance per era (`dereth-navigation`'s `eras` target, a harness of the `physics`
   gate) builds each era's places from, with `DERETH_TEST_PRETOD_DAT_DIR` and the `1999-10-09`
   capture for the older eras' data files. Default: the per-user world-database cache Empyrean's
-  import shares. Fetch them once (about 310 MB):
+  import shares. Fetch them once (about 60 MB of `empyrean-world`'s zips; 310 MB of the pinned
+  databases while its releases don't zip them):
   `cargo run -p dereth-places -- fetch --era eor`, then `--era infiltration` and `--era launch`.
   Without any of them, `ci tier1` reports the `physics` gate NO-ORACLE, naming each one missing.
 

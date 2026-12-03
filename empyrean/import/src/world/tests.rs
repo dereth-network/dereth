@@ -2184,10 +2184,12 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
             "2000-02-shadows.empyrean.sql",
             "2000-02-shadows.pack",
             "2000-02-shadows.world.sql",
+            "2000-02-shadows.world.sql.zip",
             "SHA256SUMS",
             "base.empyrean.sql",
             "base.pack",
             "base.world.sql",
+            "base.world.sql.zip",
             "manifest.json",
         ]
     );
@@ -2232,7 +2234,7 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
         assert_eq!(super::release::hex(&header), m.layers[n].dataset_id);
     }
     let sums = std::fs::read_to_string(first.join("SHA256SUMS")).expect("sums");
-    assert_eq!(sums.lines().count(), 7, "{sums}");
+    assert_eq!(sums.lines().count(), 9, "{sums}");
     // The next release: the last patch is written with rows of its own. Only its world is new.
     std::fs::write(
         patch("2000-03-darkness"),
@@ -2277,6 +2279,7 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
             "2000-03-darkness.empyrean.sql",
             "2000-03-darkness.pack",
             "2000-03-darkness.world.sql",
+            "2000-03-darkness.world.sql.zip",
             "SHA256SUMS",
             "manifest.json",
         ]
@@ -3883,13 +3886,14 @@ fn shape(format: u64, layers: &[(&str, bool, &str)], land: Option<&str>) -> supe
             .map(|(id, w, d)| ((*id).to_owned(), *w, Some((*d).to_owned())))
             .collect(),
         land: land.map(str::to_owned),
+        sql_zipped: true,
     }
 }
 
 /// The version moves by one rule: the first release is 0.1.0; a grown format moves the major
 /// number; a layer added, taken away, moved, or newly written or unwritten moves the minor; any
-/// other change of a layer's digest or the land's moves the patch; nothing changed is nothing to
-/// release; a format that went back is refused.
+/// other change of a layer's digest or the land's, or the packs' world SQL newly zipped, moves the
+/// patch; nothing changed is nothing to release; a format that went back is refused.
 #[test]
 fn the_version_moves_by_one_rule() {
     use super::release::{change, next_version, Change};
@@ -3964,8 +3968,92 @@ fn the_version_moves_by_one_rule() {
         Some("1.4.3"),
         "the land's recipe"
     );
+    // A release before the packs' world SQL was zipped, and the same world zipped now.
+    let unzipped = super::release::Shape {
+        sql_zipped: false,
+        ..was.clone()
+    };
+    let zipped = change(Some(&unzipped), &was).expect("a change");
+    assert_eq!(
+        zipped
+            .as_ref()
+            .map(|c| next_version(Some(&m("v1.4.2")), c).expect("numbered"))
+            .as_deref(),
+        Some("1.4.3")
+    );
+    assert!(zipped.expect("a change").to_string().contains("zipped"));
+    assert_eq!(change(Some(&was), &unzipped).expect("no change"), None);
     let e = change(Some(&shape(2, &[], None)), &shape(1, &[], None)).expect_err("refused");
     assert!(e.contains("went back"), "{e}");
+}
+
+/// Each pack's world SQL is zipped beside it, and the manifest names the zip with the SHA-256 and
+/// size of the SQL it holds. A release made before releases zipped it is followed by one that zips
+/// the packs it names and packs nothing: a patch that moves no layer's version, its packs staying
+/// in the release that made them.
+#[test]
+fn each_packs_world_sql_is_zipped_and_a_release_before_zips_is_followed_by_one_zipping_them() {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let dir = Scratch::new("release-zips");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[(
+            "1999-12-sudden-season",
+            Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+        )],
+    );
+    keyed(&path);
+    let root = dir.0.join("releases");
+    let m1 = released(&path, "v0.1.0", None, &root.join("v0.1.0")).expect("released");
+    let pack = m1.layers[0].pack.clone().expect("the base is packed");
+    let z = pack.world_sql.clone().expect("its world SQL zipped");
+    assert_eq!(
+        (z.release.as_str(), z.asset.as_str()),
+        ("v0.1.0", "base.world.sql.zip")
+    );
+    let sql = std::fs::read(root.join("v0.1.0/base.world.sql")).expect("written");
+    let unzipped = |release: &str| {
+        let file = std::fs::File::open(root.join(release).join("base.world.sql.zip")).expect("zip");
+        let mut zip = zip::ZipArchive::new(file).expect("a zip");
+        let mut out = Vec::new();
+        zip.by_name("base.world.sql")
+            .expect("its one file")
+            .read_to_end(&mut out)
+            .expect("read");
+        out
+    };
+    assert_eq!(unzipped("v0.1.0"), sql);
+    assert_eq!(z.sha256, super::release::hex(&sha2::Sha256::digest(&sql)));
+    assert_eq!(z.size, sql.len() as u64);
+    let e = released(&path, "v0.1.1", Some(&m1), &dir.0.join("none")).expect_err("refused");
+    assert!(e.contains("nothing changed"), "{e}");
+
+    // The same release as a builder that didn't zip made it.
+    let mut before = m1.clone();
+    for l in &mut before.layers {
+        if let Some(p) = &mut l.pack {
+            p.world_sql = None;
+        }
+    }
+    let m2 = released(&path, "v0.1.1", Some(&before), &root.join("v0.1.1")).expect("zipped");
+    let base = &m2.layers[0];
+    let p2 = base.pack.as_ref().expect("packed");
+    assert_eq!((p2.release.as_str(), &p2.sha256), ("v0.1.0", &pack.sha256));
+    let z2 = p2.world_sql.as_ref().expect("zipped now");
+    assert_eq!((z2.release.as_str(), &z2.sha256), ("v0.1.1", &z.sha256));
+    assert_eq!(unzipped("v0.1.1"), sql);
+    for (was, now) in m1.layers.iter().zip(&m2.layers) {
+        assert_eq!(m1.layer_version(was), m2.layer_version(now), "{}", now.id);
+    }
+    assert!(super::release::version_faults(Some(&before), &m2).is_empty());
+    let mut files: Vec<String> = std::fs::read_dir(root.join("v0.1.1"))
+        .expect("read")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["SHA256SUMS", "base.world.sql.zip", "manifest.json"]);
 }
 
 /// The release follows the rule: a version that isn't the rule's, and a release with nothing

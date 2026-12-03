@@ -22,6 +22,8 @@ dereth-assets.workspace = true
 dereth-world-data.workspace = true
 # The outdoor tests place scenery and landblock statics the way the client does.
 dereth-client-runtime.workspace = true
+# The eras tests read a layer's world SQL as its release zips it.
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [features]
 # Tier switch only: no code is gated on it. It selects the `dat` test binary, whose

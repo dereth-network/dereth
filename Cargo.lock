@@ -2126,6 +2126,7 @@ dependencies = [
  "dereth-world-data",
  "dereth-world-places",
  "thiserror 2.0.20",
+ "zip",
 ]
 
 [[package]]
@@ -2224,6 +2225,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-primitives",
  "dereth-world-places",
+ "dereth-world-release",
  "serde_json",
  "sha2",
  "ureq",

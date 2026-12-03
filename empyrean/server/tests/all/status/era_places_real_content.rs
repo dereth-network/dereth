@@ -20,44 +20,50 @@ use empyrean_common::world_release;
 use empyrean_content::WorldDatabase;
 use empyrean_server::portal_table;
 
-/// The era's database: `var`, else the release the era names in the per-user cache (the newest
-/// one there for an era that follows its newest).
+/// The era's database: `var`, else the copy of it the per-user cache keeps (the newest release of
+/// its layer's world SQL kept, else its fallback's pinned release).
 fn database(db: &EraDatabase, var: &str) -> PathBuf {
     if let Some(p) = std::env::var_os(var).filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
     }
     let dir = world_release::cache_dir().unwrap_or_default();
-    let found = if db.pinned() {
-        Some(dir.join(db.sql_name(db.tag))).filter(|p| p.is_file())
-    } else {
-        let mut sql: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(db.asset_prefix) && n.ends_with(".sql"))
-            })
-            .collect();
-        sql.sort();
-        sql.pop()
-    };
-    found.unwrap_or_else(|| {
-        panic!(
-            "the {} era's world database is not in {} ({var}; `cargo run -p dereth-places -- fetch --era {}` keeps it there)",
-            db.era.name(),
-            dir.display(),
-            db.era.name()
-        )
-    })
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    db.kept_name(names.iter().map(String::as_str))
+        .map(|n| dir.join(n))
+        .unwrap_or_else(|| {
+            panic!(
+                "the {} era's world database is not in {} ({var}; `cargo run -p dereth-places -- fetch --era {}` keeps it there)",
+                db.era.name(),
+                dir.display(),
+                db.era.name()
+            )
+        })
 }
 
+/// The world database at `path`: a dump, or a layer's world SQL zipped as a release holds it.
 fn read(path: &PathBuf) -> WorldContent {
     let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    sql::read(std::io::BufReader::with_capacity(1 << 20, file))
-        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let read = |r: &mut dyn std::io::Read| {
+        sql::read(std::io::BufReader::with_capacity(1 << 20, r))
+            .unwrap_or_else(|e| panic!("{}", at(&e)))
+    };
+    if path.extension().is_some_and(|e| e == "zip") {
+        let mut zip = zip::ZipArchive::new(file).unwrap_or_else(|e| panic!("{}", at(&e)));
+        let name = zip
+            .file_names()
+            .find(|n| n.ends_with(".world.sql"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| panic!("{}", at(&"no world SQL")));
+        let mut entry = zip.by_name(&name).unwrap_or_else(|e| panic!("{}", at(&e)));
+        return read(&mut entry);
+    }
+    read(&mut { file })
 }
 
 fn portal_line<'a>(table: &'a str, wcid: u32, from: &str) -> Vec<&'a str> {
@@ -236,15 +242,24 @@ fn each_eras_database_gives_its_portals_what_they_ask_and_its_towns() {
     }
 }
 
-/// Each era's places come from the world a server hosts for it: Infiltration's and the end of
-/// retail's from the dump `empyrean-world`'s checkpoint is converted from, the very release and zip
-/// the import tool pins for it, and Launch's from the base layer's world SQL in the `empyrean-world`
-/// release the tests read.
+/// Each era's places come from the world a server hosts for it: the layer of `empyrean-world` the
+/// import tool fetches for the era. Until a release zips a layer's world SQL, Infiltration's and
+/// the end of retail's come from the dump `empyrean-world`'s checkpoint is converted from, the very
+/// release and zip the import tool pins for it, and Launch's from the base layer's world SQL in the
+/// `empyrean-world` release the tests read.
 #[test]
 fn each_eras_database_is_the_world_the_import_tool_fetches_for_it() {
     for (db, line) in [
-        (&eras::EOR, &world_release::PATCHES),
-        (&eras::INFILTRATION, &world_release::SIXTEEN_PY),
+        (&eras::LAUNCH, &world_release::DERETH_LAUNCH),
+        (&eras::INFILTRATION, &world_release::DERETH_INFILTRATION),
+        (&eras::EOR, &world_release::DERETH_EOR),
+    ] {
+        assert_eq!(db.repository, line.repository);
+        assert_eq!(db.layer, line.layer);
+    }
+    for (db, line) in [
+        (&eras::EOR_DUMP, &world_release::PATCHES),
+        (&eras::INFILTRATION_DUMP, &world_release::SIXTEEN_PY),
     ] {
         assert_eq!(db.era, line.era);
         assert_eq!(db.repository, line.repository);
@@ -256,7 +271,8 @@ fn each_eras_database_is_the_world_the_import_tool_fetches_for_it() {
     }
     let line = &world_release::DERETH_LAUNCH;
     let tested = empyrean_common::test_paths::tested_release(line).expect("a tested release");
-    let launch = &eras::LAUNCH;
+    let launch = &eras::LAUNCH_SQL;
+    assert_eq!(eras::LAUNCH.fallback, Some(launch));
     assert_eq!(launch.era, empyrean_common::era::EraId::Launch);
     assert_eq!(launch.repository, line.repository);
     assert_eq!(launch.tag, tested.tag);
