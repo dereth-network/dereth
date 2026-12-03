@@ -636,6 +636,8 @@ pub struct Gpu {
     probe_pass: Option<probes::ProbePass>,
 
     frame_open: bool,
+    /// Refuses a draw, viewport or depth clear outside an open frame.
+    outside_frame: crate::frame_guard::OutsideFrame,
     /// The last frame found the window can't be seen.
     window_hidden: bool,
     /// Bumped once per presented frame.
@@ -883,6 +885,7 @@ impl Gpu {
             probe_pass: None,
             upload_high_water: 0,
             frame_open: false,
+            outside_frame: crate::frame_guard::OutsideFrame::default(),
             window_hidden: false,
             frame_stamp: 0,
             portal_stamps: 0,
@@ -1430,13 +1433,19 @@ impl Gpu {
         per_draw: &PerDrawConstants,
         vertices: &[u8],
     ) -> Result<(), RenderError> {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a draw")
+        {
+            return Ok(());
+        }
         let stride = key.vertex_format.stride();
         if stride == 0 || !vertices.len().is_multiple_of(stride as usize) {
             return Err(RenderError::Device(
                 "vertex data is not a whole number of vertices".into(),
             ));
         }
-        if vertices.is_empty() || !self.frame_open {
+        if vertices.is_empty() {
             return Ok(());
         }
         let pipeline = self.pipeline_state(key)?;
@@ -1562,6 +1571,12 @@ impl Gpu {
         clip: &[[f32; 4]],
         mask: u8,
     ) -> Result<(), RenderError> {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a portal stamp")
+        {
+            return Ok(());
+        }
         if clip.len() < 3 {
             return Ok(());
         }
@@ -1664,6 +1679,12 @@ impl Gpu {
 
     /// Draw into `v`, clamped to the back buffer, until the next viewport.
     pub fn set_viewport(&self, v: Viewport) {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a viewport")
+        {
+            return;
+        }
         let v = crate::camera::clamp_viewport(v, self.size.0, self.size.1);
         if v.width == 0 || v.height == 0 {
             return;
@@ -1682,6 +1703,12 @@ impl Gpu {
 
     /// Set depth to the far plane over `v`, leaving colour alone.
     pub fn clear_depth(&self, v: Viewport) {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a depth clear")
+        {
+            return;
+        }
         let v = crate::camera::clamp_viewport(v, self.size.0, self.size.1);
         if v.width == 0 || v.height == 0 {
             return;
@@ -2415,6 +2442,89 @@ pub(super) mod tests {
             fog: false,
             lighting: false,
         }
+    }
+
+    /// A draw, a portal stamp, a landscape draw, a viewport and a depth clear handed to the device
+    /// outside an open frame are refused, before the first frame and after one ends: a debug build
+    /// stops at the call, and a release build records nothing and counts it. Recording them anyway
+    /// writes into a command buffer that is not recording.
+    #[test]
+    fn work_outside_an_open_frame_is_refused() {
+        let Some(mut gpu) = device(16, 16) else {
+            return;
+        };
+        let refuse_all = |gpu: &mut Gpu| {
+            let (calls, stamps) = (gpu.draw_calls, gpu.portal_stamps);
+            let refused = gpu.outside_frame.refused();
+            let per_frame = PerFrameConstants::default();
+            let vertices = quad(0.0, 0.0, 16.0, 16.0, 0.5, 0xFFFF_0000);
+            crate::frame_guard::expect_refused("a draw", || {
+                gpu.draw_dynamic(
+                    &screen_key(ZFunc::Always),
+                    &crate::DrawConstants::default(),
+                    &per_frame,
+                    &PerDrawConstants::identity(),
+                    &vertices,
+                )
+                .expect("a refused draw is not an error")
+            });
+            let poly = [
+                [-0.5, -0.5, 0.5, 1.0],
+                [0.5, -0.5, 0.5, 1.0],
+                [0.5, 0.5, 0.5, 1.0],
+            ];
+            crate::frame_guard::expect_refused("a portal stamp", || {
+                gpu.draw_portal_poly(&per_frame, &poly, crate::pso::portal_stamp_mask::BUILDING)
+                    .expect("a refused stamp is not an error")
+            });
+            let splat = crate::device::TerrainSplat {
+                base: None,
+                base_tiling: 1,
+                overlays: Vec::new(),
+            };
+            crate::frame_guard::expect_refused("a landscape draw", || {
+                gpu.draw_terrain_splat(
+                    &screen_key(ZFunc::Always),
+                    &splat,
+                    &per_frame,
+                    &PerDrawConstants::identity(),
+                    &vertices,
+                )
+                .expect("a refused landscape draw is not an error")
+            });
+            let whole = crate::camera::Viewport {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            };
+            crate::frame_guard::expect_refused("a viewport", || gpu.set_viewport(whole));
+            crate::frame_guard::expect_refused("a depth clear", || gpu.clear_depth(whole));
+            assert_eq!(gpu.draw_calls, calls, "nothing was drawn");
+            assert_eq!(gpu.portal_stamps, stamps, "no stamp was counted");
+            if !cfg!(debug_assertions) {
+                assert_eq!(gpu.outside_frame.refused(), refused + 5);
+            }
+        };
+
+        refuse_all(&mut gpu);
+        let before = gpu.draw_calls;
+        gpu.begin_frame().expect("begin");
+        gpu.draw_dynamic(
+            &screen_key(ZFunc::Always),
+            &crate::DrawConstants::default(),
+            &PerFrameConstants::default(),
+            &PerDrawConstants::identity(),
+            &quad(0.0, 0.0, 16.0, 16.0, 0.5, 0xFFFF_0000),
+        )
+        .expect("a draw inside the frame");
+        assert_eq!(
+            gpu.draw_calls,
+            before + 1,
+            "inside the frame the draw is recorded"
+        );
+        gpu.end_frame().expect("end");
+        refuse_all(&mut gpu);
     }
 
     /// A client that is not drawing frames (its window minimized) still streams the world: the

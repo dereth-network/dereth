@@ -901,3 +901,88 @@ fn the_constant_block_holds_both_structs_aligned() {
     assert_eq!(std::mem::size_of::<PerDrawConstants>() % 16, 0);
     assert_eq!(CONSTANT_BLOCK_BYTES, 256 + 432);
 }
+
+/// A draw, a portal stamp, a landscape draw, a viewport and a depth clear handed to the device
+/// outside an open frame are refused, before the first frame and after one ends: a debug build
+/// stops at the call, and a release build records nothing and counts it. Recording them anyway
+/// writes into a command buffer that is not recording.
+#[test]
+fn work_outside_an_open_frame_is_refused() {
+    crate::device_thread::run(move || {
+        let Some(mut gpu) = test_device(16, 16) else {
+            return;
+        };
+        let refuse_all = |gpu: &mut Gpu| {
+            let (calls, stamps) = (gpu.draw_calls, gpu.portal_stamps);
+            let refused = gpu.outside_frame.refused();
+            let per_frame = identity_frame();
+            let vertices = quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, 0xFFFF_0000);
+            crate::frame_guard::expect_refused("a draw", || {
+                gpu.draw_dynamic(
+                    &opaque_key(),
+                    &crate::DrawConstants::default(),
+                    &per_frame,
+                    &PerDrawConstants::identity(),
+                    &vertices,
+                )
+                .expect("a refused draw is not an error")
+            });
+            let poly = [
+                [-0.5, -0.5, 0.5, 1.0],
+                [0.5, -0.5, 0.5, 1.0],
+                [0.5, 0.5, 0.5, 1.0],
+            ];
+            crate::frame_guard::expect_refused("a portal stamp", || {
+                gpu.draw_portal_poly(&per_frame, &poly, crate::pso::portal_stamp_mask::BUILDING)
+                    .expect("a refused stamp is not an error")
+            });
+            let splat = crate::device::TerrainSplat {
+                base: None,
+                base_tiling: 1,
+                overlays: Vec::new(),
+            };
+            crate::frame_guard::expect_refused("a landscape draw", || {
+                gpu.draw_terrain_splat(
+                    &opaque_key(),
+                    &splat,
+                    &per_frame,
+                    &PerDrawConstants::identity(),
+                    &vertices,
+                )
+                .expect("a refused landscape draw is not an error")
+            });
+            let whole = crate::camera::Viewport {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            };
+            crate::frame_guard::expect_refused("a viewport", || gpu.set_viewport(whole));
+            crate::frame_guard::expect_refused("a depth clear", || gpu.clear_depth(whole));
+            assert_eq!(gpu.draw_calls, calls, "nothing was drawn");
+            assert_eq!(gpu.portal_stamps, stamps, "no stamp was counted");
+            if !cfg!(debug_assertions) {
+                assert_eq!(gpu.outside_frame.refused(), refused + 5);
+            }
+        };
+
+        refuse_all(&mut gpu);
+        let before = gpu.draw_calls;
+        gpu.begin_frame().expect("begin");
+        gpu.draw_dynamic(
+            &opaque_key(),
+            &crate::DrawConstants::default(),
+            &identity_frame(),
+            &PerDrawConstants::identity(),
+            &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, 0xFFFF_0000),
+        )
+        .expect("a draw inside the frame");
+        assert_eq!(
+            gpu.draw_calls,
+            before + 1,
+            "inside the frame the draw is recorded"
+        );
+        gpu.end_frame().expect("end");
+        refuse_all(&mut gpu);
+    });
+}

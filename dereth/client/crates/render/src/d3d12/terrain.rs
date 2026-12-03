@@ -707,6 +707,12 @@ impl Gpu {
         per_draw: &PerDrawConstants,
         vertices: &[u8],
     ) -> Result<(), RenderError> {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a landscape draw")
+        {
+            return Ok(());
+        }
         let stride = key.vertex_format.stride();
         if stride == 0 || !vertices.len().is_multiple_of(stride as usize) {
             return Err(RenderError::Device(

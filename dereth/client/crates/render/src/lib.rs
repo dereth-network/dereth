@@ -46,6 +46,10 @@ pub mod d3d12;
 
 pub mod window_proc;
 
+/// The refusal of a draw, viewport or depth clear handed to a device outside an open frame.
+#[cfg(gpu)]
+mod frame_guard;
+
 /// The one thread a test process does its device work on ([`device_thread::run`]): its own
 /// tests', and those of the crates that test with a device.
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
