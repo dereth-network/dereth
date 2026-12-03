@@ -405,6 +405,7 @@ impl Gpu {
     /// # Errors
     /// More overlays than the shader takes, a texture slot that is not live, a device with too
     /// few bind groups, or whole vertices missing.
+    #[track_caller]
     pub fn draw_terrain_splat(
         &mut self,
         key: &PipelineKey,

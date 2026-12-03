@@ -24,6 +24,9 @@ impl OutsideFrame {
     /// Whether `what` may be recorded now: only inside an open frame. `frame_stamp` names the
     /// stretch a refusal happens in; it changes when a frame ends.
     ///
+    /// The refusal names the code that drew. Every function between it and this one carries
+    /// `#[track_caller]`, so the location this sees is the first caller outside the device.
+    ///
     /// # Panics
     /// In a debug build, when no frame is open.
     #[track_caller]
@@ -31,24 +34,25 @@ impl OutsideFrame {
         if frame_open {
             return true;
         }
+        let at = std::panic::Location::caller();
         debug_assert!(
             frame_open,
-            "{what} outside an open frame: nothing is recording until begin_frame"
+            "{what} outside an open frame at {at}: nothing is recording until begin_frame"
         );
-        self.refuse(frame_stamp, what);
+        self.refuse(frame_stamp, what, at);
         false
     }
 
-    /// Count a refused call, and log it when it is the first since the last frame ended.
-    /// Returns whether it logged.
-    fn refuse(&self, frame_stamp: u64, what: &str) -> bool {
+    /// Count a refused call made at `at`, and log it when it is the first since the last frame
+    /// ended. Returns whether it logged.
+    fn refuse(&self, frame_stamp: u64, what: &str, at: &std::panic::Location<'_>) -> bool {
         self.refused.set(self.refused.get() + 1);
         if self.logged.replace(Some(frame_stamp)) == Some(frame_stamp) {
             return false;
         }
         tracing::error!(
-            "{what} outside an open frame was skipped: nothing is recording until begin_frame \
-             ({} refused so far)",
+            "{what} outside an open frame at {at} was skipped: nothing is recording until \
+             begin_frame ({} refused so far)",
             self.refused.get()
         );
         true
@@ -63,8 +67,9 @@ impl OutsideFrame {
 
 /// Test builds: run `call`, which hands a device `what` outside an open frame, and check it was
 /// refused the way this build refuses it: a debug build panics naming it, a release build returns.
+/// The debug build's message is returned.
 #[cfg(test)]
-pub(crate) fn expect_refused<R>(what: &str, call: impl FnOnce() -> R) {
+pub(crate) fn expect_refused<R>(what: &str, call: impl FnOnce() -> R) -> Option<String> {
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call));
     if cfg!(debug_assertions) {
         let Err(panic) = r else {
@@ -79,11 +84,13 @@ pub(crate) fn expect_refused<R>(what: &str, call: impl FnOnce() -> R) {
             message.contains(&format!("{what} outside an open frame")),
             "{message}"
         );
+        Some(message.to_owned())
     } else {
         assert!(
             r.is_ok(),
             "a release build skips {what} outside an open frame"
         );
+        None
     }
 }
 
@@ -121,14 +128,15 @@ mod tests {
     #[test]
     fn one_error_is_logged_for_each_stretch_between_frames() {
         let guard = OutsideFrame::default();
-        assert!(guard.refuse(3, "a draw"), "the first refusal logs");
+        let here = std::panic::Location::caller();
+        assert!(guard.refuse(3, "a draw", here), "the first refusal logs");
         assert!(
-            !guard.refuse(3, "a draw"),
+            !guard.refuse(3, "a draw", here),
             "a second one in the same stretch does not"
         );
-        assert!(!guard.refuse(3, "a viewport"));
+        assert!(!guard.refuse(3, "a viewport", here));
         assert!(
-            guard.refuse(4, "a draw"),
+            guard.refuse(4, "a draw", here),
             "after the next frame it logs again"
         );
         assert_eq!(guard.refused(), 4);

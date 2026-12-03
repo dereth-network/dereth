@@ -3226,6 +3226,7 @@ impl Gpu {
     ///
     /// # Errors
     /// Any failure from the driver.
+    #[track_caller]
     pub fn draw_dynamic(
         &mut self,
         key: &PipelineKey,
@@ -3379,6 +3380,7 @@ impl Gpu {
     ///
     /// # Errors
     /// Any failure from the driver, including a full descriptor budget on the first call.
+    #[track_caller]
     pub fn draw_portal_poly(
         &mut self,
         per_frame: &PerFrameConstants,
@@ -4110,6 +4112,7 @@ impl Gpu {
     /// The rectangle is clamped to the target the way the client's viewport setter clamps it
     /// ([`crate::camera::clamp_viewport`]); an empty one draws nothing rather than tripping the
     /// driver.
+    #[track_caller]
     pub fn set_viewport(&self, v: crate::camera::Viewport) {
         if !self
             .outside_frame
@@ -4159,6 +4162,7 @@ impl Gpu {
     }
 
     /// [`Self::set_viewport`] back to the whole render target, which is what `begin_frame` left.
+    #[track_caller]
     pub fn reset_viewport(&self) {
         self.set_viewport(crate::camera::Viewport {
             x: 0,
@@ -4173,6 +4177,7 @@ impl Gpu {
     /// The engine's clear flags are not D3D's: bit 1 is the colour target, bit 2 the
     /// stencil and **bit 4 the depth buffer**, so clearing with flag 4
     /// clears `D3DCLEAR_ZBUFFER` and leaves the colour already in the rectangle alone.
+    #[track_caller]
     pub fn clear_depth(&self, v: crate::camera::Viewport) {
         if !self
             .outside_frame

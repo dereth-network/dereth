@@ -1425,6 +1425,7 @@ impl Gpu {
     ///
     /// # Errors
     /// Vertex data that is not whole vertices, or a pipeline the device will not build.
+    #[track_caller]
     pub fn draw_dynamic(
         &mut self,
         key: &PipelineKey,
@@ -1565,6 +1566,7 @@ impl Gpu {
     ///
     /// # Errors
     /// As [`Self::draw_dynamic`].
+    #[track_caller]
     pub fn draw_portal_poly(
         &mut self,
         per_frame: &PerFrameConstants,
@@ -1678,6 +1680,7 @@ impl Gpu {
     }
 
     /// Draw into `v`, clamped to the back buffer, until the next viewport.
+    #[track_caller]
     pub fn set_viewport(&self, v: Viewport) {
         if !self
             .outside_frame
@@ -1692,6 +1695,7 @@ impl Gpu {
         self.commands.borrow_mut().push(Cmd::Viewport(v));
     }
 
+    #[track_caller]
     pub fn reset_viewport(&self) {
         self.set_viewport(Viewport {
             x: 0,
@@ -1702,6 +1706,7 @@ impl Gpu {
     }
 
     /// Set depth to the far plane over `v`, leaving colour alone.
+    #[track_caller]
     pub fn clear_depth(&self, v: Viewport) {
         if !self
             .outside_frame

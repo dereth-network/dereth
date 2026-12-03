@@ -50,6 +50,11 @@ pub mod window_proc;
 #[cfg(gpu)]
 mod frame_guard;
 
+/// A refused draw names the code that drew it, through the device's public face.
+#[cfg(all(test, gpu))]
+#[path = "tests/refused_draw_location.rs"]
+mod refused_draw_location;
+
 /// The one thread a test process does its device work on ([`device_thread::run`]): its own
 /// tests', and those of the crates that test with a device.
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]

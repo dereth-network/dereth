@@ -887,6 +887,7 @@ impl Gpu {
 
     /// # Errors
     /// The backend's own.
+    #[track_caller]
     pub fn draw_dynamic(
         &mut self,
         key: &PipelineKey,
@@ -902,6 +903,7 @@ impl Gpu {
     ///
     /// # Errors
     /// The backend's own.
+    #[track_caller]
     pub fn draw_portal_poly(
         &mut self,
         per_frame: &PerFrameConstants,
@@ -931,11 +933,13 @@ impl Gpu {
         dispatch!(self, g => g.build_whole_catalogue())
     }
 
+    #[track_caller]
     pub fn set_viewport(&self, v: crate::camera::Viewport) {
         let v = self.inset().map_or(v, |region| region.place(v));
         dispatch!(self, g => g.set_viewport(v));
     }
 
+    #[track_caller]
     pub fn reset_viewport(&self) {
         match self.inset() {
             Some(region) => dispatch!(self, g => g.set_viewport(region.rect)),
@@ -943,6 +947,7 @@ impl Gpu {
         }
     }
 
+    #[track_caller]
     pub fn clear_depth(&self, v: crate::camera::Viewport) {
         let v = self.inset().map_or(v, |region| region.place(v));
         dispatch!(self, g => g.clear_depth(v));
@@ -1044,6 +1049,7 @@ impl Gpu {
     ///
     /// # Errors
     /// The backend's own, or unsupported.
+    #[track_caller]
     pub fn draw_terrain_splat(
         &mut self,
         key: &PipelineKey,

@@ -699,6 +699,7 @@ impl Gpu {
     ///
     /// # Errors
     /// More overlays than the shader takes, a texture slot that is not live, or a device failure.
+    #[track_caller]
     pub fn draw_terrain_splat(
         &mut self,
         key: &PipelineKey,
