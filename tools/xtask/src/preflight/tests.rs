@@ -747,6 +747,16 @@ fn repo(products: &[Product]) -> Repo {
         )]
         .into_iter()
         .collect(),
+        published: [
+            (Product::Hub, "0.2.1"),
+            (Product::Ace, "0.1.2"),
+            (Product::Empyrean, "0.3.1"),
+            (Product::Dereth, "0.4.3"),
+            (Product::Lyceum, "0.1.0"),
+        ]
+        .into_iter()
+        .map(|(p, v)| (p, v.to_owned()))
+        .collect(),
     }
 }
 
@@ -5725,4 +5735,85 @@ fn a_release_only_of_the_crates_a_product_is_built_from_needs_no_highlights_writ
     let mut m = with_lyceum();
     let e = preflight(&mut m, &[Product::Hub, Product::Lyceum], &["vm"]).expect_err("refused");
     assert!(e.contains("lyceum/CHANGES.md"), "{e}");
+}
+
+/// A product with versions tagged since its last published release, never published, is named
+/// with them, oldest first; one whose newest tag was published has none; a product tagged here
+/// that GitHub lists no published release of is refused, not taken for a first release.
+#[test]
+fn a_product_tagged_since_its_last_published_release_names_what_was_never_published() {
+    use crate::release::published::Listed;
+    let tags = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let release = |id: u64, tag: &str, draft: bool| Listed {
+        id,
+        tag: tag.to_owned(),
+        draft,
+        prerelease: false,
+    };
+    let list = [
+        release(1, "athenaeum-v0.1.12", false),
+        release(2, "athenaeum-v0.1.13", true),
+        release(3, "network-hub-v0.3.11", false),
+        release(4, "network-ace-v0.1.5", false),
+    ];
+    assert_eq!(
+        super::published_state(
+            Product::Athenaeum,
+            &tags(&[
+                "athenaeum-v0.1.11",
+                "athenaeum-v0.1.12",
+                "athenaeum-v0.1.13"
+            ]),
+            &list
+        ),
+        Ok((Some("0.1.12".to_owned()), tags(&["0.1.13"])))
+    );
+    // The hub's tags are its own: the mod's do not make it unpublished.
+    assert_eq!(
+        super::published_state(
+            Product::Hub,
+            &tags(&["network-hub-v0.3.10", "network-hub-v0.3.11"]),
+            &list
+        ),
+        Ok((Some("0.3.11".to_owned()), Vec::new()))
+    );
+    assert!(super::published_state(Product::Lyceum, &tags(&["lyceum-v0.3.2"]), &list).is_err());
+    assert_eq!(
+        plan::unpublished_why(Some("0.5.11"), &tags(&["0.5.12", "0.5.13", "0.5.14"])),
+        "not published since 0.5.11 (0.5.12, 0.5.13 and 0.5.14 never were)"
+    );
+    assert_eq!(
+        plan::unpublished_why(Some("0.1.12"), &tags(&["0.1.13"])),
+        "not published since 0.1.12 (0.1.13 never was)"
+    );
+}
+
+/// A product released because it was never published since its last release takes the next patch
+/// past its newest tag, for the reason it is released, beside the products the branch changed.
+#[test]
+fn a_product_never_published_since_is_released_at_the_next_patch_past_its_newest_tag() {
+    let mut r = repo(&[Product::Empyrean]);
+    r.products.insert(Product::Athenaeum);
+    r.versions.insert(Product::Athenaeum, "0.1.13".to_owned());
+    r.published.insert(Product::Athenaeum, "0.1.12".to_owned());
+    r.bumps.insert(
+        Product::Athenaeum,
+        (
+            Bump::Patch,
+            plan::unpublished_why(Some("0.1.12"), &["0.1.13".to_owned()]),
+        ),
+    );
+    let mut stamped = BTreeMap::new();
+    let releases = super::releases(&r, &mut stamped).expect("releases");
+    let athenaeum = releases
+        .iter()
+        .find(|x| x.product == Product::Athenaeum)
+        .expect("released");
+    assert_eq!(athenaeum.version, "0.1.14");
+    assert_eq!(athenaeum.candidate, "0.1.14-rc.1");
+    assert_eq!(
+        athenaeum.why,
+        "not published since 0.1.12 (0.1.13 never was)"
+    );
+    assert!(releases.iter().any(|x| x.product == Product::Empyrean));
 }

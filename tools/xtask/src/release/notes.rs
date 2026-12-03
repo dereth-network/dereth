@@ -1,6 +1,13 @@
 //! A release's notes: the curated highlights of the product's `CHANGES.md`, then every commit
 //! since the previous release that changed what the product ships, grouped under a few headings.
 //!
+//! **The previous release is the last one players got**: the product's newest published final
+//! release, as GitHub lists them ([`published`]), never a draft or a pre-release. A version tagged
+//! after it whose draft was never published brought players nothing, so its section of
+//! `CHANGES.md` is this release's too ([`highlights`]; a final release folds those sections into
+//! its own, [`fold`]) and its commits are listed again. When GitHub can't be asked, the notes are
+//! refused unless `--since <tag>` names the release to count from.
+//!
 //! `main` gets one commit per finished piece of work and its subject says what the product now
 //! does, so the subjects are the changelog. A commit counts when it changes something the release
 //! ships, and is neither a test nor a document:
@@ -35,6 +42,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::published::{self, Releases};
 use crate::package::version::Product;
 use crate::package::{self, git, version};
 
@@ -866,6 +874,211 @@ pub fn fill_unreleased(changes: &str, line: &str) -> Option<String> {
     Some(out)
 }
 
+/// One `## ` section of `CHANGES.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Section<'a> {
+    /// The heading's first word: `Unreleased`, or a version.
+    name: &'a str,
+    /// The heading line and every line up to the next heading, as the file has them.
+    text: String,
+    /// The lines under the heading, trimmed.
+    body: String,
+}
+
+/// `changes` as the text before its first section, and its sections in order.
+fn sections(changes: &str) -> (String, Vec<Section<'_>>) {
+    let mut before = String::new();
+    let mut out: Vec<Section<'_>> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    for line in changes.split_inclusive('\n') {
+        if let Some(h) = heading(line.trim_end_matches(['\r', '\n'])) {
+            out.push(Section {
+                name: h.split_whitespace().next().unwrap_or_default(),
+                text: line.to_owned(),
+                body: String::new(),
+            });
+            bodies.push(String::new());
+            continue;
+        }
+        match (out.last_mut(), bodies.last_mut()) {
+            (Some(s), Some(b)) => {
+                s.text.push_str(line);
+                b.push_str(line);
+            }
+            _ => before.push_str(line),
+        }
+    }
+    for (s, b) in out.iter_mut().zip(bodies) {
+        s.body = b.trim().to_owned();
+    }
+    (before, out)
+}
+
+/// The sections of versions after `after` (every version when `None`: no release was published)
+/// and not after `upto` (when given), oldest first.
+fn sections_between<'s, 'a>(
+    all: &'s [Section<'a>],
+    after: Option<&str>,
+    upto: Option<&str>,
+) -> Vec<&'s Section<'a>> {
+    use super::published::{compare, older};
+    let mut out: Vec<&Section<'a>> = all
+        .iter()
+        .filter(|s| s.name != UNRELEASED && compare(s.name, s.name).is_some())
+        .filter(|s| after.is_none_or(|a| older(a, s.name)))
+        .filter(|s| upto.is_none_or(|u| !older(u, s.name)))
+        .collect();
+    out.sort_by(|a, b| compare(a.name, b.name).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+/// Whether `line` starts a list item.
+fn starts_item(line: &str) -> bool {
+    line.starts_with("- ") || line.starts_with("* ")
+}
+
+/// Several sections' lines as one section's, in order: a list item (with the lines it wraps onto)
+/// written again word for word is dropped, and so is the line a release with no changes of its own
+/// gets ([`super::DEPENDENCY_ONLY`]) when other lines say what changed. Nothing else is changed. One
+/// section's lines are its own, as they are.
+fn merge(bodies: &[&str]) -> String {
+    if let [one] = bodies {
+        return one.trim().to_owned();
+    }
+    let mut entries: Vec<String> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for body in bodies {
+        let lines: Vec<&str> = body.trim().lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let start = i;
+            i += 1;
+            if starts_item(lines[start]) {
+                while i < lines.len()
+                    && !lines[i].trim().is_empty()
+                    && !starts_item(lines[i])
+                    && !lines[i].starts_with('#')
+                {
+                    i += 1;
+                }
+            }
+            let entry = lines[start..i].join("\n");
+            if entry.trim().is_empty() {
+                entries.push(String::new());
+            } else if !starts_item(lines[start]) || seen.insert(entry.clone()) {
+                entries.push(entry);
+            }
+        }
+    }
+    let dependency_only = format!("- {}", super::DEPENDENCY_ONLY);
+    if entries
+        .iter()
+        .any(|e| !e.is_empty() && *e != dependency_only)
+    {
+        entries.retain(|e| *e != dependency_only);
+    }
+    // No blank line at either end, nor two together.
+    let mut out: Vec<String> = Vec::new();
+    for e in entries {
+        if e.is_empty() && out.last().is_none_or(String::is_empty) {
+            continue;
+        }
+        out.push(e);
+    }
+    while out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// The highlights of release `version` (the next release when `None`), counted from the release
+/// players got last, `after` (`None` when none was ever published): every section between them,
+/// oldest first, ending with `version`'s own when the file has one and with the Unreleased section
+/// when it has not. `None` when none of those sections is there.
+pub fn highlights(changes: &str, after: Option<&str>, version: Option<&str>) -> Option<String> {
+    let (_, all) = sections(changes);
+    let own = version.and_then(|v| all.iter().find(|s| s.name == v));
+    let mut bodies: Vec<&str> = sections_between(&all, after, version)
+        .into_iter()
+        .map(|s| s.body.as_str())
+        .collect();
+    if own.is_none() {
+        if let Some(u) = all.iter().find(|s| s.name == UNRELEASED) {
+            bodies.push(&u.body);
+        }
+    }
+    (!bodies.is_empty()).then(|| merge(&bodies))
+}
+
+/// `CHANGES.md` made ready for final release `version`, dated `date`, when the release players got
+/// last is `after` (`None` when none was ever published): the section of every version after it,
+/// none of which was published, oldest first, then the Unreleased section, become `version`'s, under
+/// a new empty Unreleased section, and their headings go. With none to fold in, the Unreleased
+/// section alone becomes `version`'s ([`stamp`]). Also answers the versions folded in, oldest first.
+///
+/// # Errors
+/// When the file has a section for `version` already, or no Unreleased section.
+pub fn fold(
+    changes: &str,
+    after: Option<&str>,
+    version: &str,
+    date: &str,
+) -> Result<(String, Vec<String>), String> {
+    let (before, all) = sections(changes);
+    let dead: Vec<&Section<'_>> = sections_between(&all, after, Some(version))
+        .into_iter()
+        .filter(|s| s.name != version)
+        .collect();
+    if dead.is_empty() {
+        return stamp(changes, version, date).map(|text| (text, Vec::new()));
+    }
+    if section(changes, version).is_some() {
+        return Err(format!("CHANGES.md already has a section for {version}"));
+    }
+    let Some(unreleased) = all.iter().find(|s| s.name == UNRELEASED) else {
+        return Err(format!("CHANGES.md has no `## {UNRELEASED}` section"));
+    };
+    let mut bodies: Vec<&str> = dead.iter().map(|s| s.body.as_str()).collect();
+    bodies.push(&unreleased.body);
+    let merged = merge(&bodies);
+    let mut out = before;
+    let mut stamped = false;
+    for s in &all {
+        if dead.iter().any(|d| std::ptr::eq(*d, s)) {
+            continue;
+        }
+        if !stamped && s.name == UNRELEASED {
+            out.push_str(&format!("## {UNRELEASED}\n\n## {version} ({date})\n"));
+            if !merged.is_empty() {
+                out.push_str(&merged);
+                out.push('\n');
+            }
+            out.push('\n');
+            stamped = true;
+        } else {
+            out.push_str(&s.text);
+        }
+    }
+    let mut out = out.trim_end().to_owned();
+    out.push('\n');
+    Ok((out, dead.iter().map(|s| s.name.to_owned()).collect()))
+}
+
+/// What a release says of the versions `folded` into `version` ([`fold`]): `0.4.25, 0.5.0 and
+/// 0.5.1 were never published; their notes go into 0.5.2.` `None` when there were none.
+pub fn folded_said(folded: &[String], version: &str) -> Option<String> {
+    match folded {
+        [] => None,
+        [one] => Some(format!(
+            "{one} was never published; its notes go into {version}."
+        )),
+        [rest @ .., last] => Some(format!(
+            "{} and {last} were never published; their notes go into {version}.",
+            rest.join(", ")
+        )),
+    }
+}
+
 /// `CHANGES.md` with its Unreleased section turned into release `version`'s, dated `date`, and a
 /// new empty Unreleased section above it.
 pub fn stamp(changes: &str, version: &str, date: &str) -> Result<String, String> {
@@ -996,21 +1209,17 @@ pub fn render_first(product: Product, highlights: Option<&str>) -> String {
     out
 }
 
-/// `product`'s final release tags other than `own`: the releases a release's notes can count
-/// from. None means the release is the product's first.
-fn earlier_final_tags(
-    ws: &Path,
-    product: Product,
-    own: Option<&str>,
-) -> Result<Vec<String>, String> {
-    let prefix = product.tag_prefix();
-    Ok(git(ws, &["tag", "--list", &format!("{prefix}*")])?
-        .lines()
-        .map(str::trim)
-        .filter(|t| !t.is_empty() && Some(*t) != own)
-        .filter(|t| !t[prefix.len()..].contains('-'))
-        .map(str::to_owned)
-        .collect())
+/// `product`'s release tags here.
+pub fn local_tags(ws: &Path, product: Product) -> Result<Vec<String>, String> {
+    Ok(git(
+        ws,
+        &["tag", "--list", &format!("{}*", product.tag_prefix())],
+    )?
+    .lines()
+    .map(str::trim)
+    .filter(|t| !t.is_empty())
+    .map(str::to_owned)
+    .collect())
 }
 
 /// Whether a unified diff (`git show -U0`) changes nothing but comments: every added or removed
@@ -1107,12 +1316,13 @@ fn commits(ws: &Path, product: Product, range: &str) -> Result<Vec<Commit>, Stri
 /// What `release-notes` was asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Request {
-    /// The previous release's tag; by default the product's newest final (not pre-release) tag
-    /// (`dereth-v*`, `empyrean-v*`) before the notes' end.
+    /// The tag of the release the notes count from; by default the product's newest published
+    /// final release older than `version`, as GitHub lists them ([`published::base`]).
     pub since: Option<String>,
     /// The release the notes are for: when its tag exists, the tag ends the range and
-    /// `CHANGES.md` is read as the tag has it; its section is the highlights when there is one,
-    /// the Unreleased section otherwise.
+    /// `CHANGES.md` is read as the tag has it. The highlights are every section after the release
+    /// they count from, up to this release's own, or up to the Unreleased section when it has
+    /// none ([`highlights`]).
     pub version: Option<String>,
     /// Where to write the notes instead of printing them.
     pub out: Option<PathBuf>,
@@ -1122,8 +1332,26 @@ pub struct Request {
     pub source_url: Option<String>,
 }
 
-/// `product`'s notes for `request`, read from the repository at `ws`.
-pub fn notes(ws: &Path, product: Product, request: &Request) -> Result<String, String> {
+/// The variable naming the repository `product`'s release files come from, as its builds read it.
+pub fn source_env(product: Product) -> &'static str {
+    match product {
+        Product::Dereth | Product::Launcher => package::dereth::SOURCE_URL_ENV,
+        Product::Empyrean => "EMPYREAN_BUILD_SOURCE_URL",
+        Product::Lyceum => package::lyceum::SOURCE_URL_ENV,
+        Product::Auberean => package::auberean::SOURCE_URL_ENV,
+        Product::Yalain => package::yalain::SOURCE_URL_ENV,
+        Product::Athenaeum => package::athenaeum::SPEC.source_url_env,
+    }
+}
+
+/// `product`'s notes for `request`, read from the repository at `ws`; `releases` says which
+/// releases were published, unless `request.since` names the one to count from.
+pub fn notes(
+    ws: &Path,
+    product: Product,
+    request: &Request,
+    releases: &mut dyn Releases,
+) -> Result<String, String> {
     let changes_file = changes_file(product);
     let tag = request
         .version
@@ -1146,34 +1374,24 @@ pub fn notes(ws: &Path, product: Product, request: &Request) -> Result<String, S
         .is_ok()
     });
     let end = tagged.unwrap_or("HEAD");
-    let since = match &request.since {
-        Some(s) => Some(s.clone()),
-        None => match git(
-            ws,
-            &[
-                "describe",
-                "--tags",
-                "--abbrev=0",
-                "--match",
-                &format!("{}*", product.tag_prefix()),
-                // A pre-release's tag carries a hyphen after the version: the notes of a final
-                // release cover everything since the previous final one.
-                "--exclude",
-                &format!("{}*-*", product.tag_prefix()),
-                &format!("{end}^"),
-            ],
-        ) {
-            Ok(previous) => Some(previous),
-            // The product's first release: there is nothing to count from.
-            Err(_) if earlier_final_tags(ws, product, tag.as_deref())?.is_empty() => None,
-            Err(e) => {
-                return Err(format!(
-                    "no earlier final {}* tag; name one with --since ({e})",
-                    product.tag_prefix()
-                ))
-            }
-        },
-    };
+    let base = published::base(
+        product.tag_prefix(),
+        request.since.as_deref(),
+        request.version.as_deref(),
+        &local_tags(ws, product)?,
+        releases,
+    )?;
+    // The release counted from is one the notes' end comes after: anything else (a tag on another
+    // branch, or not here at all) would list the wrong commits.
+    if let Some(since) = &base.tag {
+        let reached = git(ws, &["merge-base", "--is-ancestor", since, end]).is_ok();
+        if !reached {
+            return Err(format!(
+                "{since}, the release the notes count from, is not here or not before {end}: \
+                 fetch the tags (`git fetch --tags`), or name another with --since"
+            ));
+        }
+    }
     // A tagged release's highlights are the file as the tag has it (empty when it has none);
     // otherwise the working tree's.
     let changes = match tagged {
@@ -1181,27 +1399,19 @@ pub fn notes(ws: &Path, product: Product, request: &Request) -> Result<String, S
         None => std::fs::read_to_string(ws.join(changes_file))
             .map_err(|e| format!("reading {changes_file}: {e}"))?,
     };
-    let highlights = request
-        .version
-        .as_deref()
-        .and_then(|v| section(&changes, v))
-        .or_else(|| section(&changes, UNRELEASED));
-    let Some(since) = since else {
+    let highlights = highlights(
+        &changes,
+        base.version.as_deref(),
+        request.version.as_deref(),
+    );
+    let Some(since) = base.tag else {
         return Ok(render_first(product, highlights.as_deref()));
     };
     let commits = commits(ws, product, &format!("{since}..{end}"))?;
-    let source_env = match product {
-        Product::Dereth | Product::Launcher => package::dereth::SOURCE_URL_ENV,
-        Product::Empyrean => "EMPYREAN_BUILD_SOURCE_URL",
-        Product::Lyceum => package::lyceum::SOURCE_URL_ENV,
-        Product::Auberean => package::auberean::SOURCE_URL_ENV,
-        Product::Yalain => package::yalain::SOURCE_URL_ENV,
-        Product::Athenaeum => package::athenaeum::SPEC.source_url_env,
-    };
     let source = request
         .source_url
         .clone()
-        .or_else(|| std::env::var(source_env).ok())
+        .or_else(|| std::env::var(source_env(product)).ok())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| package::DEFAULT_SOURCE_URL.to_owned());
     let compare = format!(
@@ -1251,7 +1461,9 @@ pub fn release_notes(args: &[String]) -> i32 {
         }
     };
     let ws = crate::util::workspace_root();
-    let text = match notes(&ws, product, &request) {
+    let text = match published::GitHubReleases::from_source_env(source_env(product))
+        .and_then(|mut releases| notes(&ws, product, &request, &mut releases))
+    {
         Ok(t) => t,
         Err(e) => {
             eprintln!("release-notes: {e}");

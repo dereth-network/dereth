@@ -1,10 +1,12 @@
 //! `cargo xtask preflight` and `cargo xtask ship`: the branch being released tried on the owner's
 //! own dev setup before anything is pushed, then shipped in one command.
 //!
-//! - **`preflight`** (on the branch checked out): works out which products it changed since `main` and the
-//!   release each takes, and why; checks that what the builds need here and what the setup file
-//!   names are there, before anything is built or stopped; builds each in a temporary worktree of
-//!   the commit, stamped `<next version>-rc.N` (Dereth's as the web client); runs the dev hub on a
+//! - **`preflight`** (on the branch checked out): works out which products it changed since `main`,
+//!   and which have a version tagged since their last published release (a draft never published:
+//!   players got none of it), and the release each takes, and why; checks that what the builds
+//!   need here and what the setup file names are there, before anything is built or stopped;
+//!   builds each in a temporary worktree of the commit, stamped `<next version>-rc.N` (Dereth's as
+//!   the web client); runs the dev hub on a
 //!   copy of the real hub's registry, backed up over ssh, migrated by the candidate and defanged
 //!   (no Discord mirror, no sign-in, no person's link but the dev hub's admins'), behind its
 //!   tunnel, and waits for it to answer; and for each dev world stops it, backs it up, installs
@@ -20,9 +22,10 @@
 //! - **`ship`**: CI waited for on exactly the preflighted commit, and refused when a check failed
 //!   (`--skip-checks` does not ask, `--allow-failing` ships despite failures, `--local-tier0` runs
 //!   tier 0 here too); `main` fast-forwarded to it (refused when the branch has moved since), and
-//!   each changed product released and pushed, as `cargo xtask release` does it, in this process;
-//!   with Dereth, the web client's release tagged on Dereth's. A ship that stopped carries on from
-//!   the next release.
+//!   each product the preflight named released and pushed, as `cargo xtask release` does it, in
+//!   this process, each counting from its last published release (GitHub's list, read once before
+//!   anything moves); with Dereth, the web client's release tagged on Dereth's. A ship that stopped
+//!   carries on from the next release.
 //! - **`preflight finish`**: the final builds of what was released, from `main`, installed in the
 //!   dev worlds, each pointed back at the hub it named, and the dev hub stopped; after a ship that
 //!   stopped partway, what it did not release is named, and its worlds keep their candidates.
@@ -54,6 +57,7 @@ use machine::{Machine, Real};
 use plan::{Bump, Product};
 use steps::{Ledger, Release, Stage, Wanted};
 
+use crate::release::published::{self, GitHubReleases, Releases};
 use crate::util::workspace_root;
 
 const USAGE: &str = "\
@@ -77,16 +81,21 @@ pub struct Repo {
     pub branch: String,
     pub commit: String,
     pub dirty: Vec<String>,
-    /// The products the branch changed since `main`.
+    /// The products to release: those the branch changed since `main`, and those with a version
+    /// tagged since their last published release, which players never got.
     pub products: BTreeSet<Product>,
-    /// Of those that need highlights, the ones whose own folder changed since their last release
-    /// (tests aside); the rest change only through crates they are built from, and their
+    /// Of those that need highlights, the ones whose own folder changed since their last published
+    /// release (tests aside); the rest change only through crates they are built from, and their
     /// highlights are written for them ([`crate::release::own_changed`]).
     pub own: BTreeSet<Product>,
-    /// Each product's version in the tree now.
+    /// Each product's version now: the tree's, or its newest tag's when that is newer, since a tag
+    /// is never used twice.
     pub versions: BTreeMap<Product, String>,
     /// Each product's release and why.
     pub bumps: BTreeMap<Product, (Bump, String)>,
+    /// Each product's last published final release, as GitHub lists them; none for a product
+    /// never published.
+    pub published: BTreeMap<Product, String>,
 }
 
 /// The releases a preflight of `repo` works on, each stamped as its next candidate in `stamped`.
@@ -177,8 +186,46 @@ fn built(root: &Path) -> Result<plan::Built, String> {
     }
 }
 
-/// The repository as a preflight reads it.
-fn read_repo(root: &Path) -> Result<Repo, String> {
+/// `product`'s tag prefix, its own or the network's.
+fn tag_prefix(product: Product) -> &'static str {
+    let name = product.command_name();
+    crate::package::version::Product::from_command_name(name)
+        .map(crate::package::version::Product::tag_prefix)
+        .or_else(|| crate::release::network::Part::from_command_name(name).map(|p| p.tag_prefix()))
+        .unwrap_or_default()
+}
+
+/// What GitHub's list of releases (`list`) says of `product` beside its tags here (`tags`): its
+/// last published final release, and each version tagged since that was never published, oldest
+/// first.
+///
+/// # Errors
+/// When GitHub lists no published release of a product tagged here ([`published::base`]).
+pub fn published_state(
+    product: Product,
+    tags: &[String],
+    list: &[published::Listed],
+) -> Result<(Option<String>, Vec<String>), String> {
+    let prefix = tag_prefix(product);
+    let base = published::base(
+        prefix,
+        None,
+        None,
+        tags,
+        &mut published::Fixed(Ok(list.to_vec())),
+    )?;
+    let never = published::never_published(tags, list, prefix, base.version.as_deref());
+    Ok((base.version, never))
+}
+
+/// The repository as a preflight reads it; `releases` says which releases were published.
+fn read_repo(root: &Path, releases: &mut dyn Releases) -> Result<Repo, String> {
+    let list = releases.list().map_err(|e| {
+        format!(
+            "{e}\nA preflight releases what was never published, which only GitHub knows: try \
+             again"
+        )
+    })?;
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let commit = git(root, &["rev-parse", "HEAD"])?;
     let dirty = crate::package::uncommitted(root)?;
@@ -199,7 +246,8 @@ fn read_repo(root: &Path) -> Result<Repo, String> {
         },
         &built.dev_only,
     )?;
-    let products = plan::products_of(&changed, &built.packages, &built.depends, &moved);
+    let mut products = plan::products_of(&changed, &built.packages, &built.depends, &moved);
+    let changed_since_main = products.clone();
     let web_alone = plan::web_alone(&changed, &built.packages, &built.depends, &moved);
     let mut versions = BTreeMap::new();
     versions.insert(
@@ -239,13 +287,41 @@ fn read_repo(root: &Path) -> Result<Repo, String> {
     ] {
         versions.insert(product, released.version(root)?);
     }
+    // Each product's last published release, and what was tagged since and never published: that
+    // product is released too, at the next version past its newest tag.
+    let mut published = BTreeMap::new();
+    let mut never = BTreeMap::new();
+    for p in Product::ALL {
+        let prefix = tag_prefix(p);
+        let tags: Vec<String> = git(root, &["tag", "--list", &format!("{prefix}*")])?
+            .lines()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let (last, unpublished) = published_state(p, &tags, &list)?;
+        let newest =
+            published::newest(tags.iter().filter_map(|t| published::version_of(t, prefix)));
+        if let (Some(newest), Some(now)) = (newest, versions.get_mut(&p)) {
+            if published::older(now, newest) {
+                *now = newest.to_owned();
+            }
+        }
+        if let Some(last) = last {
+            published.insert(p, last);
+        }
+        if !unpublished.is_empty() {
+            products.insert(p);
+            never.insert(p, unpublished);
+        }
+    }
     let mut own = BTreeSet::new();
     for p in &products {
         let Some(released) = crate::package::version::Product::from_command_name(p.command_name())
         else {
             continue;
         };
-        if crate::release::own_changed(root, released, &versions[p])? {
+        if crate::release::own_changed(root, released, published.get(p).map(String::as_str))? {
             own.insert(*p);
         }
     }
@@ -276,6 +352,19 @@ fn read_repo(root: &Path) -> Result<Repo, String> {
             why.push_str(&plan::moves_why(moves));
         }
     }
+    // Why a product that was never published since is released: that alone, when the branch did
+    // not change it and its release is a patch.
+    for (product, versions) in &never {
+        let said = plan::unpublished_why(published.get(product).map(String::as_str), versions);
+        let entry = bumps
+            .entry(*product)
+            .or_insert((Bump::Patch, String::new()));
+        entry.1 = if changed_since_main.contains(product) || entry.0 == Bump::Minor {
+            format!("{}; {said}", entry.1)
+        } else {
+            said
+        };
+    }
     Ok(Repo {
         branch,
         commit,
@@ -284,6 +373,7 @@ fn read_repo(root: &Path) -> Result<Repo, String> {
         own,
         versions,
         bumps,
+        published,
     })
 }
 
@@ -426,7 +516,7 @@ fn run_args(args: &[String]) -> Result<(), String> {
     let opts = parse_run(args)?;
     let (cfg, _) = load_config()?;
     let root = workspace_root();
-    let repo = read_repo(&root)?;
+    let repo = read_repo(&root, &mut GitHubReleases::new(&cfg.github_repo))?;
     if opts.dry_run {
         run(&mut machine::DryRun(Real), &cfg, &root, &repo, &opts)
     } else {
@@ -485,7 +575,8 @@ pub fn run(
         }
         let file = crate::release::notes::changes_file(released);
         let text = m.read(&root.join(file))?;
-        crate::release::check_highlights(file, &text, &r.version)?;
+        let published = repo.published.get(&r.product).map(String::as_str);
+        crate::release::check_highlights(file, &text, published, &r.version)?;
     }
     // The hub is always built: the dev hub runs it, changed or not.
     let mut versions: BTreeMap<Product, String> = releases
@@ -517,6 +608,10 @@ pub fn run(
             r.candidate,
             r.why
         );
+        // What its release will fold into its change log's new section.
+        if let Some(said) = folding(m, root, repo, r) {
+            println!("    {said}");
+        }
     }
     // The mirror carries the commit to GitHub, where CI runs on it while the candidates build and
     // the worlds are tried: `ship` waits for it.
@@ -594,6 +689,18 @@ pub fn run(
     };
     print!("\n{}{links}", steps::summary(cfg, &ledger));
     Ok(())
+}
+
+/// What `r`'s release will say it folds into its change log's new section
+/// ([`crate::release::notes::fold`]), when it folds anything.
+fn folding(m: &mut dyn Machine, root: &Path, repo: &Repo, r: &Release) -> Option<String> {
+    let released = crate::package::version::Product::from_command_name(r.product.command_name())?;
+    let text = m
+        .read(&root.join(crate::release::notes::changes_file(released)))
+        .ok()?;
+    let published = repo.published.get(&r.product).map(String::as_str);
+    let (_, folded) = crate::release::notes::fold(&text, published, &r.version, "").ok()?;
+    crate::release::notes::folded_said(&folded, &r.version)
 }
 
 /// The client and the launcher built from this checkout (on Windows with the retail AC2 client's
@@ -935,6 +1042,16 @@ pub fn ship_command(args: &[String]) -> i32 {
             .map(PathBuf::from)
             .or_else(|| cfg.release_ace_dir());
         let remote = cfg.remote.clone();
+        // The list of published releases each release counts from, read once, before CI is waited
+        // for: GitHub not answering stops the ship before anything moves, and the waiting cannot
+        // spend the calls the releases need.
+        let mut releases = GitHubReleases::new(&cfg.github_repo);
+        releases.list().map_err(|e| {
+            format!(
+                "{e}\nEach release counts from the last one players got, which only GitHub \
+                 knows: nothing is shipped; try again"
+            )
+        })?;
         // Each release cut here, as `cargo xtask release` cuts it: never by starting cargo, whose
         // build of this program could not replace it while it runs. The releases leave tier 0
         // out: CI ran it on the commit `ship` ships, and `--local-tier0` runs it here once.
@@ -946,6 +1063,7 @@ pub fn ship_command(args: &[String]) -> i32 {
                 &remote,
                 ace.as_deref(),
                 false,
+                &mut releases,
             )
         };
         let mut tier0 = |log: &Path| tier0_logged(&root, log);

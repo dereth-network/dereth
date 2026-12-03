@@ -1184,6 +1184,83 @@ fn drafts_changes_nothing_in_a_dry_run_and_only_what_is_named() {
     assert!(!draft_flag(&fake, "empyrean-v0.4.0").0);
 }
 
+/// A draft older than another release of its product was abandoned: with no tags named it is
+/// skipped and the newer one published; a newer pre-release does not hold back a final release, and
+/// a draft older than a published release is skipped too.
+#[test]
+fn drafts_skips_a_draft_older_than_a_newer_release_of_its_product() {
+    let mut fake = FakeGitHub::with_tag("dereth-v0.5.2");
+    for tag in [
+        "dereth-v0.5.1",
+        "dereth-v0.5.2-rc.1",
+        "dereth-v0.5.2",
+        "dereth-web-v0.5.1",
+        "empyrean-v0.4.1",
+        "empyrean-v0.4.2",
+        "lyceum-v0.3.2",
+        "yalain-v0.10.1",
+        "yalain-v0.11.0-rc.1",
+    ] {
+        whole_draft(&mut fake, tag);
+    }
+    // Lyceum's newer release is already published.
+    whole_draft(&mut fake, "lyceum-v0.3.3");
+    fake.releases
+        .iter_mut()
+        .find(|r| r.tag == "lyceum-v0.3.3")
+        .expect("lyceum")
+        .draft = false;
+    let mut gh = GitHub::new(&mut fake, REPO, true);
+    drafts::pass(&mut gh, &[], true).expect("published");
+    for tag in [
+        "dereth-v0.5.2",
+        "dereth-web-v0.5.1",
+        "empyrean-v0.4.2",
+        "yalain-v0.10.1",
+        "yalain-v0.11.0-rc.1",
+    ] {
+        assert!(!draft_flag(&fake, tag).0, "{tag} is published");
+    }
+    for tag in [
+        "dereth-v0.5.1",
+        "dereth-v0.5.2-rc.1",
+        "empyrean-v0.4.1",
+        "lyceum-v0.3.2",
+    ] {
+        assert!(draft_flag(&fake, tag).0, "{tag} stays a draft");
+    }
+    let mut gh = GitHub::new(&mut fake, REPO, false);
+    let releases = gh.releases().expect("listed");
+    assert_eq!(
+        drafts::newer_release(&releases, "dereth-v0.5.1").as_deref(),
+        Some("dereth-v0.5.2")
+    );
+    assert_eq!(drafts::newer_release(&releases, "dereth-v0.5.2"), None);
+    assert_eq!(drafts::newer_release(&releases, "yalain-v0.10.1"), None);
+}
+
+/// A tag named that is a draft older than another release of its product is refused, and nothing
+/// is published, not even the other tags named.
+#[test]
+fn drafts_refuses_a_named_draft_older_than_a_newer_release_of_its_product() {
+    let mut fake = FakeGitHub::with_tag("empyrean-v0.4.2");
+    for tag in ["empyrean-v0.4.1", "empyrean-v0.4.2", "athenaeum-v0.1.14"] {
+        whole_draft(&mut fake, tag);
+    }
+    let mut gh = GitHub::new(&mut fake, REPO, true);
+    let named = ["athenaeum-v0.1.14".to_owned(), "empyrean-v0.4.1".to_owned()];
+    let e = drafts::pass(&mut gh, &named, true).expect_err("refused");
+    assert!(
+        e.contains("empyrean-v0.4.1 is older than empyrean-v0.4.2"),
+        "{e}"
+    );
+    assert!(fake.writes.is_empty(), "{:?}", fake.writes);
+    let mut gh = GitHub::new(&mut fake, REPO, true);
+    drafts::pass(&mut gh, &["empyrean-v0.4.2".to_owned()], true).expect("the newer one");
+    assert!(!draft_flag(&fake, "empyrean-v0.4.2").0);
+    assert!(draft_flag(&fake, "empyrean-v0.4.1").0);
+}
+
 /// --wait stays until a tag's draft appears and is published.
 #[test]
 fn drafts_wait_stays_until_the_tag_is_drafted_and_published() {

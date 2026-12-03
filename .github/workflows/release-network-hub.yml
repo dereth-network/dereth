@@ -11,6 +11,11 @@ name: Release Dereth Network Hub
 # network/hub/Cargo.toml's, which the tag must name (`cargo xtask release network-hub <version>`
 # sets it and makes the tag; network/RELEASING.md). The CI workflow runs the hub's tests and the ACE
 # mod's harness on every push.
+#
+# The notes list the commits since the last release players got: the newest published network-hub-v
+# release, never a draft or a pre-release. Once this release's draft is made, the job old-drafts
+# deletes the older network-hub-v drafts, which were never published: their changes are listed here
+# again, and their tags stay. It uses one workspace tool, `cargo xtask stale-drafts`, to pick them.
 
 on:
   push:
@@ -69,8 +74,21 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          # Read only: the last published release, from GitHub's list.
+          GH_TOKEN: ${{ github.token }}
         run: |
-          prev=$(git describe --tags --abbrev=0 --match 'network-hub-v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          # The release before this one is the last one players got: the newest published
+          # network-hub-v release below it, never a draft or a pre-release, so that the changes of one
+          # whose draft was never published are listed again. Any, for a dry run's notes.
+          tag="network-hub-v$VERSION"
+          prev=""
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(startswith("network-hub-v"))')
+          for t in $(printf '%s\n' $published | sort -V); do
+            if [ "$GITHUB_REF_TYPE" != tag ] || { [ "$t" != "$tag" ] && [ "$(printf '%s\n' "$t" "$tag" | sort -V | head -n 1)" = "$t" ]; }; then
+              prev="$t"
+            fi
+          done
           mkdir -p target
           {
             echo "## Changes"
@@ -339,6 +357,61 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false $PRE \
             --title "Dereth Network Hub $VERSION" --notes-file ../notes.md \
             "${assets[@]}"
+
+  old-drafts:
+    name: delete the older drafts
+    # This product's drafts older than this release were never published, and this release's
+    # notes hold their changes (its notes count from the last published release), so they go;
+    # their tags stay. Only drafts, only this product's tags, only older versions: `cargo xtask
+    # stale-drafts` picks them from the list of releases, which only a token that can write lists
+    # drafts in, so this job has one. It runs once this run's own draft is made, builds the xtask
+    # before any step holds the token, deletes each draft by its id, and never fails the run.
+    if: github.ref_type == 'tag'
+    needs: draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the workspace Rust version
+        run: |
+          toolchain=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup override set "$toolchain"
+      - name: Build cargo xtask
+        run: cargo build --locked -p xtask
+      - name: List every release, drafts among them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+      - name: Choose this product's older drafts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo xtask stale-drafts "$TAG" --releases "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/stale-drafts.txt"
+          cat "$RUNNER_TEMP/stale-drafts.txt"
+      - name: Delete them, keeping their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Each line is a draft's id and its tag. Deleting a release by its id takes that one
+          # draft and never its tag.
+          while read -r id tag; do
+            [ -n "$id" ] || continue
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" > /dev/null; then
+              echo "deleted the draft $tag; its tag stays"
+            else
+              echo "::warning::the draft $tag could not be deleted"
+            fi
+          done < "$RUNNER_TEMP/stale-drafts.txt"
 
   publish-image:
     name: publish the container image

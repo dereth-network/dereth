@@ -243,12 +243,16 @@ Release and packaging:
                             a pack too large for it is uploaded to the source's files_url first
                             (--uploaded); the project is --project or DERETH_ART_PAGES_PROJECT
   release empyrean|dereth|lyceum|auberean|yalain|athenaeum <version> [--push] [--remote <name>]
+          [--since <tag>]
                             cut a release on a clean main: set the version and commit it, run
                             tier 0 (and, for Asheron's Call 2's products, tier 1 --game auberean
                             when its data is found) and a host package, tag <product>-v<version>;
-                            pushes only with --push. A final release also turns the Unreleased
-                            section of the product's CHANGES.md into the release's own, dated;
-                            Lyceum's and Asheron's Call 2's refuse a release without highlights
+                            pushes only with --push. It counts from the product's last release
+                            players got, which GitHub's list of published releases says (or
+                            --since names): a final release turns the Unreleased section of the
+                            product's CHANGES.md, with every section since that release, into the
+                            release's own, dated; Lyceum's and Asheron's Call 2's refuse a release
+                            without highlights
   release network-hub|network-ace <version> [--push] [--remote <name>]
                             the same for the Dereth Network's hub or ACE mod: set its version
                             and commit it, run its checks as CI does (the mod's need dotnet,
@@ -260,7 +264,8 @@ Release and packaging:
   preflight [--with <world>]... [--dry-run] | play [--web] | rollback | finish | status | setup
                             on a branch, before anything is released: push the commit to the
                             remote's `preflight` branch (mirrored to GitHub, where CI runs on it),
-                            build what changed since main as release candidates, run the dev hub
+                            build what changed since main, and what was never published since
+                            its last release, as release candidates, run the dev hub
                             on a defanged copy of the real registry, and install the candidates in
                             the dev worlds, linked to it; the setup file is the owner's
                             (network/RELEASING.md, Preflight)
@@ -274,9 +279,14 @@ Release and packaging:
   release-notes dereth|empyrean|lyceum|auberean|yalain|athenaeum|launcher [--since <tag>] [--version <v>]
                 [--out <file>]
                             print a release's notes without releasing: the highlights of the
-                            product's CHANGES.md, then its commits since the previous final
-                            <product>-v tag, grouped (the release workflow writes them the same
+                            product's CHANGES.md since its last published release (GitHub's
+                            list, read only; --since names another), then its commits since that
+                            release's tag, grouped (the release workflow writes them the same
                             way); a first release has its highlights alone
+  stale-drafts <tag> [--releases <file>] [--repo <owner/name>]
+                            print the id and tag of each draft of <tag>'s product older than it,
+                            from GitHub's list or the file `gh api --paginate` wrote: what its
+                            release workflow deletes once <tag>'s draft is made (their tags stay)
   announce <product> <version> | --tag <tag> [--release-url <url>] [--dry-run]
                             post a published release's CHANGES.md section to its product's
                             Discord channel (DISCORD_CHANNEL_<PRODUCT>, the bot's token in
@@ -409,6 +419,7 @@ fn main() {
         Some("deploy") => deploy::deploy(&args[1..]),
         Some("release") => release::release(&args[1..]),
         Some("release-notes") => release::notes::release_notes(&args[1..]),
+        Some("stale-drafts") => release::published::stale_drafts_command(&args[1..]),
         Some("announce") => release::announce::announce_command(&args[1..]),
         Some("preflight") => preflight::preflight(&args[1..]),
         Some("ship") => preflight::ship_command(&args[1..]),

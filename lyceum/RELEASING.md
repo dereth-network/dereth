@@ -19,7 +19,9 @@ two commands and one review.
 
 A release's description on GitHub starts with its notes: the release's section of
 [`CHANGES.md`](CHANGES.md) as **Highlights**, then **All changes**, the subject of every commit
-since the previous final `lyceum-v*` tag that changed a file under `lyceum/` other than the sample
+since the last published `lyceum-v*` release (never a draft or a pre-release; a version tagged
+since and never published has its section folded into this one's,
+[CONTRIBUTING.md](../CONTRIBUTING.md#counting-from-the-last-published-release)) that changed a file under `lyceum/` other than the sample
 world, a test or a document, grouped under Editor, Foundry and the lyceum command, Fixes and Other
 changes. The first release has its highlights alone. A release with nothing under `lyceum/`
 changed since the last (tests aside), made only for crates Lyceum is built from, needs no

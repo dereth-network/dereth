@@ -17,7 +17,9 @@ client's:
 3. The workflow checks that the tag names the version and is on `main`, builds and checks every
    file (the hub's tests on each platform, a smoke run of each binary and of the image; the mod's
    whole harness and every patch applied against the pinned ACE release), and drafts the GitHub
-   release with its notes (the commits since the previous tag of the same kind).
+   release with its notes (the commits since the last published release of the same kind,
+   never a draft or a pre-release). Then it deletes the older drafts of the same kind, which were
+   never published; their tags stay.
 4. Review the draft and publish it. Publishing a hub release pushes its image, the one that was
    checked, to `ghcr.io/<repository>/network-hub:<version>` (and `:latest`, unless the version is a
    pre-release, `0.2.0-rc.1`).
@@ -70,7 +72,7 @@ cargo xtask release network-hub|network-ace <MAJOR.MINOR.PATCH[-pre]> [--push] [
      Without it, those are left out and the output says so; the release workflow runs them against
      its pinned ACE release.
 4. Tags that commit (annotated), and prints the notes the workflow will write: the commits since
-   the previous tag of the same kind that touch the product's paths. The network keeps no change
+   the last published release of the same kind that touch the product's paths. The network keeps no change
    log.
 5. Prints `git push <remote> main` and `git push <remote> <tag>`, and runs them only with `--push`.
 
@@ -126,7 +128,11 @@ cargo xtask preflight finish                  # the final builds in the dev worl
   `lyceum/CHANGES.md` stops the preflight at once, as its release would stop `ship` halfway (so
   does one of Asheron's Call 2's products'), unless nothing under its own folder changed since its
   last release, tests aside: one made only for the crates it is built from has its highlights
-  written by `ship`, saying so.
+  written by `ship`, saying so. A product with a version tagged since its last published
+  release, never published (its draft abandoned), is released too, changed or not, at the next
+  patch past its newest tag, and the plan says so (`not published since 0.5.11 (0.5.12, 0.5.13 and
+  0.5.14 never were)`), with what its release will fold into its change log
+  ([CONTRIBUTING.md](../CONTRIBUTING.md#counting-from-the-last-published-release)).
   Before anything is built or stopped, it checks what it needs and says all of
   what is missing at once: the tools its builds need here, the dev Discord application's secret
   files (there, and not empty), `site_origins` beside a `discord_client_id` (the hub refuses one

@@ -546,6 +546,29 @@ impl Drop for ScratchRepo {
     }
 }
 
+/// GitHub's list of releases, as a fake: each of `tags` published, a pre-release when its version
+/// says so.
+fn published(tags: &[&str]) -> published::Fixed {
+    listed(tags, &[])
+}
+
+/// GitHub's list: `tags` published (pre-releases by their versions), `drafts` drafts.
+fn listed(tags: &[&str], drafts: &[&str]) -> published::Fixed {
+    let one = |(i, t, draft): (usize, &&str, bool)| published::Listed {
+        id: 100 + i as u64,
+        tag: (*t).to_owned(),
+        draft,
+        prerelease: t.contains("-rc"),
+    };
+    published::Fixed(Ok(tags
+        .iter()
+        .map(|t| (t, false))
+        .chain(drafts.iter().map(|t| (t, true)))
+        .enumerate()
+        .map(|(i, (t, d))| one((i, t, d)))
+        .collect()))
+}
+
 /// A final release's notes cover every change since the previous final release, passing over a
 /// pre-release tag between them in the range and the compare link; a pre-release's notes show the
 /// Unreleased highlights as its tag has them.
@@ -579,7 +602,9 @@ fn a_final_release_covers_everything_since_the_previous_final_one() {
         version: Some(v.to_owned()),
         ..Request::default()
     };
-    let final_notes = notes(&repo.0, Product::Dereth, &request("0.2.0")).expect("final notes");
+    let mut github = published(&["dereth-v0.1.0", "dereth-v0.2.0-rc.1"]);
+    let final_notes =
+        notes(&repo.0, Product::Dereth, &request("0.2.0"), &mut github).expect("final notes");
     assert!(final_notes.starts_with("## Highlights\n\n- Fire stays at its campfire\n"));
     assert!(
         final_notes.contains("- Particles are drawn\n"),
@@ -593,7 +618,13 @@ fn a_final_release_covers_everything_since_the_previous_final_one() {
         "{final_notes}"
     );
 
-    let rc_notes = notes(&repo.0, Product::Dereth, &request("0.2.0-rc.1")).expect("rc notes");
+    let rc_notes = notes(
+        &repo.0,
+        Product::Dereth,
+        &request("0.2.0-rc.1"),
+        &mut github,
+    )
+    .expect("rc notes");
     assert!(rc_notes.starts_with("## Highlights\n\n- Fire stays at its campfire\n"));
     assert!(rc_notes.contains("- Particles are drawn\n"), "{rc_notes}");
     assert!(!rc_notes.contains("Keys work"), "{rc_notes}");
@@ -742,7 +773,9 @@ fn a_first_release_has_its_highlights_alone_and_the_next_counts_from_it() {
         version: Some(v.to_owned()),
         ..Request::default()
     };
-    let first = notes(&repo.0, Product::Lyceum, &request("0.1.0")).expect("first notes");
+    let mut github = published(&["dereth-v0.1.0", "lyceum-v0.1.0"]);
+    let first =
+        notes(&repo.0, Product::Lyceum, &request("0.1.0"), &mut github).expect("first notes");
     assert_eq!(
         first,
         "## Highlights\n\n- Build worlds in a window.\n\n## All changes\n\nThe first Lyceum \
@@ -754,7 +787,8 @@ fn a_first_release_has_its_highlights_alone_and_the_next_counts_from_it() {
         "lyceum/editor/src/b.rs",
         "fn b() {}\n",
     );
-    let next = notes(&repo.0, Product::Lyceum, &Request::default()).expect("next notes");
+    let next =
+        notes(&repo.0, Product::Lyceum, &Request::default(), &mut github).expect("next notes");
     assert!(
         next.contains("### Editor\n\n- Statics snap to the grid\n"),
         "{next}"
@@ -763,8 +797,9 @@ fn a_first_release_has_its_highlights_alone_and_the_next_counts_from_it() {
     assert!(next.contains("/compare/lyceum-v0.1.0...main"), "{next}");
 }
 
-/// A release whose product has an earlier final release that its history does not reach is still
-/// refused, and told to name one with --since: only a product with no release at all is a first.
+/// A release whose product's last published release is one its history does not reach is refused,
+/// and told to name one with --since; so is one whose product GitHub lists no published release
+/// of while one is tagged here: only a product with no release at all is a first.
 #[test]
 fn an_unreachable_earlier_release_is_refused_not_taken_for_a_first() {
     let repo = ScratchRepo::new("lyceum-unreachable");
@@ -779,8 +814,22 @@ fn an_unreachable_earlier_release_is_refused_not_taken_for_a_first() {
         LYCEUM_CHANGES,
         "# Lyceum changes\n\n## Unreleased\n\n- More\n",
     );
-    let e = notes(&repo.0, Product::Lyceum, &Request::default()).expect_err("unreachable");
+    let e = notes(
+        &repo.0,
+        Product::Lyceum,
+        &Request::default(),
+        &mut published(&["lyceum-v0.1.0"]),
+    )
+    .expect_err("unreachable");
     assert!(e.contains("--since"), "{e}");
+    let e = notes(
+        &repo.0,
+        Product::Lyceum,
+        &Request::default(),
+        &mut published(&["dereth-v0.1.0"]),
+    )
+    .expect_err("tagged here, never published there");
+    assert!(e.contains("--since") && e.contains("lyceum-v0.1.0"), "{e}");
 }
 
 /// Each of Asheron's Call 2's products keeps the commits that change what it ships: the client its
@@ -940,5 +989,164 @@ fn an_empty_unreleased_section_is_filled_with_the_line_and_a_written_one_is_kept
     assert_eq!(
         fill_unreleased("# Athenaeum changes\n", "Nothing of its own."),
         None
+    );
+}
+
+/// A change log after three abandoned releases: Dereth's on 2026-12-02, shortened.
+const ABANDONED: &str = "# Dereth changes\n\nIntro.\n\n## Unreleased\n- Fixed portals going \
+                         missing.\n- Smoother frames.\n\n## 0.5.1 (2026-12-02)\n- Smoother \
+                         frames.\n- Towns appear sooner\n  after a portal.\n\n## 0.5.0 \
+                         (2026-11-30)\n- No changes of its own; built with the latest shared \
+                         code.\n\n## 0.4.25 (2026-11-29)\n- Character creation shows a \
+                         world's own map.\n\n## 0.4.24 (2026-11-28)\n- XP Meter: kills per \
+                         hour.\n";
+
+/// A final release folds the section of every version after the last published one, oldest
+/// first, then the Unreleased section, into its own, dated, and their headings go: a line written
+/// again word for word is dropped, and so is the line saying a release had no changes of its own,
+/// since others say what changed. Every other line, and the rest of the file, is as it was.
+#[test]
+fn a_final_release_folds_every_section_since_the_last_published_release_into_its_own() {
+    let (folded, versions) = fold(ABANDONED, Some("0.4.24"), "0.5.2", "2026-12-03").expect("folds");
+    assert_eq!(
+        folded,
+        "# Dereth changes\n\nIntro.\n\n## Unreleased\n\n## 0.5.2 (2026-12-03)\n- Character \
+         creation shows a world's own map.\n- Smoother frames.\n- Towns appear sooner\n  after a \
+         portal.\n- Fixed portals going missing.\n\n## 0.4.24 (2026-11-28)\n- XP Meter: kills per \
+         hour.\n"
+    );
+    assert_eq!(versions, ["0.4.25", "0.5.0", "0.5.1"]);
+    assert_eq!(
+        folded_said(&versions, "0.5.2").as_deref(),
+        Some("0.4.25, 0.5.0 and 0.5.1 were never published; their notes go into 0.5.2.")
+    );
+    assert_eq!(
+        folded_said(&["0.1.13".to_owned()], "0.1.14").as_deref(),
+        Some("0.1.13 was never published; its notes go into 0.1.14.")
+    );
+    assert_eq!(folded_said(&[], "0.1.14"), None);
+    // Folded once, there is nothing left to fold, and the section is not made twice.
+    assert!(fold(&folded, Some("0.4.24"), "0.5.2", "2026-12-04")
+        .expect_err("twice")
+        .contains("already"));
+    let (again, none) = fold(&folded, Some("0.5.2"), "0.5.3", "2026-12-04").expect("next");
+    assert!(none.is_empty());
+    assert_eq!(section(&again, "0.5.3").as_deref(), Some(""));
+}
+
+/// With nothing abandoned, a final release only stamps the Unreleased section, as it always did;
+/// a single abandoned release folds alone; a file with no Unreleased section is refused.
+#[test]
+fn with_nothing_abandoned_a_release_stamps_the_unreleased_section_alone() {
+    assert_eq!(
+        fold(CHANGES_MD, Some("0.1.1"), "0.2.0", "2026-09-30"),
+        stamp(CHANGES_MD, "0.2.0", "2026-09-30").map(|t| (t, Vec::new()))
+    );
+    let one = "# C\n\n## Unreleased\n\n## 0.1.13 (2026-12-01)\n- Camps can be placed.\n\n\
+               ## 0.1.12 (2026-11-28)\n- Old.\n";
+    let (folded, versions) = fold(one, Some("0.1.12"), "0.1.14", "2026-12-03").expect("folds");
+    assert_eq!(versions, ["0.1.13"]);
+    assert_eq!(
+        folded,
+        "# C\n\n## Unreleased\n\n## 0.1.14 (2026-12-03)\n- Camps can be placed.\n\n## 0.1.12 \
+         (2026-11-28)\n- Old.\n"
+    );
+    assert!(
+        fold("# C\n\n## 0.1.13 (x)\n- A\n", Some("0.1.12"), "0.1.14", "d")
+            .expect_err("no Unreleased")
+            .contains("Unreleased")
+    );
+}
+
+/// A release's highlights are what its fold would write: for a version with its own section, the
+/// sections since the last published release up to it; for a pre-release or the next release, up
+/// to the Unreleased section. Counted from the release before, a version's own section alone.
+#[test]
+fn the_highlights_are_every_section_since_the_last_published_release() {
+    let next = highlights(ABANDONED, Some("0.4.24"), None).expect("some");
+    assert_eq!(
+        next,
+        "- Character creation shows a world's own map.\n- Smoother frames.\n- Towns appear \
+         sooner\n  after a portal.\n- Fixed portals going missing."
+    );
+    assert_eq!(
+        highlights(ABANDONED, Some("0.4.24"), Some("0.5.2-rc.1")).as_deref(),
+        Some(next.as_str())
+    );
+    let (folded, _) = fold(ABANDONED, Some("0.4.24"), "0.5.2", "2026-12-03").expect("folds");
+    assert_eq!(
+        highlights(&folded, Some("0.4.24"), Some("0.5.2")).as_deref(),
+        Some(next.as_str())
+    );
+    // Notes of an old release: its section and the abandoned ones before it, not the later ones;
+    // its "no changes of its own" line gives way to the line that says what changed.
+    assert_eq!(
+        highlights(ABANDONED, Some("0.4.24"), Some("0.5.0")).as_deref(),
+        Some("- Character creation shows a world's own map.")
+    );
+    assert_eq!(
+        highlights(ABANDONED, Some("0.4.25"), Some("0.5.0")).as_deref(),
+        Some("- No changes of its own; built with the latest shared code.")
+    );
+    assert_eq!(highlights("# C\n", Some("0.1.0"), None), None);
+}
+
+/// A release after abandoned ones lists every commit since the last published release, and its
+/// highlights hold the abandoned releases' lines; the same notes come from `--since` without asking
+/// GitHub, and with GitHub not answering and no `--since` they are refused.
+#[test]
+fn a_release_after_abandoned_ones_counts_from_the_last_published_release() {
+    let repo = ScratchRepo::new("abandoned");
+    let changes = "# Dereth changes\n\n## Unreleased\n- Fire stays at its campfire\n";
+    repo.commit("First", CHANGES, changes);
+    repo.git(&["tag", "dereth-v0.1.0"]);
+    repo.commit(
+        "Keys work",
+        "dereth/client/crates/input/src/a.rs",
+        "fn b() {}\n",
+    );
+    let (stamped, _) = fold(changes, None, "0.1.1", "2026-12-01").expect("stamps");
+    let abandoned = stamped.replace("## Unreleased\n", "## Unreleased\n- Doors open\n");
+    repo.commit("Dereth 0.1.1", CHANGES, &stamped);
+    repo.git(&["tag", "dereth-v0.1.1"]);
+    repo.commit(
+        "Particles are drawn",
+        "core/animation/src/a.rs",
+        "fn a() {}\n",
+    );
+    let (folded, versions) = fold(&abandoned, Some("0.1.0"), "0.1.2", "2026-12-03").expect("folds");
+    assert_eq!(versions, ["0.1.1"]);
+    repo.commit("Dereth 0.1.2", CHANGES, &folded);
+    repo.git(&["tag", "dereth-v0.1.2"]);
+
+    let request = Request {
+        version: Some("0.1.2".to_owned()),
+        ..Request::default()
+    };
+    let mut github = listed(&["dereth-v0.1.0"], &["dereth-v0.1.1"]);
+    let text = notes(&repo.0, Product::Dereth, &request, &mut github).expect("notes");
+    assert!(
+        text.starts_with(
+            "## Highlights\n\n- Fire stays at its campfire\n- Doors open\n\n## All changes"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("- Keys work\n"), "{text}");
+    assert!(text.contains("- Particles are drawn\n"), "{text}");
+    assert!(
+        text.contains("/compare/dereth-v0.1.0...dereth-v0.1.2"),
+        "{text}"
+    );
+
+    let mut down = published::Fixed(Err("GitHub answered 503".to_owned()));
+    let e = notes(&repo.0, Product::Dereth, &request, &mut down).expect_err("refused");
+    assert!(e.contains("--since"), "{e}");
+    let since = Request {
+        since: Some("dereth-v0.1.0".to_owned()),
+        ..request
+    };
+    assert_eq!(
+        notes(&repo.0, Product::Dereth, &since, &mut down).as_deref(),
+        Ok(text.as_str())
     );
 }

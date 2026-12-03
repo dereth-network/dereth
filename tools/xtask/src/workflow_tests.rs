@@ -418,3 +418,102 @@ fn the_announce_workflow_reads_only_may_fail_and_names_every_products_channel() 
     }
     assert!(job.contains("cargo xtask announce --tag \"$TAG\" --release-url \"$url\""));
 }
+
+/// Every product's release workflow.
+const RELEASE_WORKFLOWS: [&str; 10] = [
+    "athenaeum",
+    "auberean",
+    "dereth",
+    "empyrean",
+    "launcher",
+    "lyceum",
+    "network-ace",
+    "network-hub",
+    "web",
+    "yalain",
+];
+
+/// **A release workflow deletes its product's older drafts once its own is made, and never a
+/// tag**: a job after the draft job, the only other one that can write, lists the releases with
+/// the token, has `cargo xtask stale-drafts` (built before any step holds the token) choose the
+/// drafts, deletes each by its id, keeps every tag, and cannot fail the run.
+#[test]
+fn a_release_workflow_deletes_its_products_older_drafts_and_keeps_their_tags() {
+    for name in RELEASE_WORKFLOWS {
+        let file = format!(".github/workflows/release-{name}.yml");
+        let workflow = read(&file);
+        assert!(!workflow.contains("--cleanup-tag"), "{file}");
+        assert!(!workflow.contains("gh release delete"), "{file}");
+        let old = job(&workflow, "old-drafts");
+        for needed in [
+            "    if: github.ref_type == 'tag'\n",
+            "    needs: draft\n",
+            "    continue-on-error: true\n",
+            "    permissions:\n      contents: write\n",
+            "persist-credentials: false",
+            "gh api --paginate \"repos/$GITHUB_REPOSITORY/releases?per_page=100\" > \
+             \"$RUNNER_TEMP/releases.json\"",
+            "cargo xtask stale-drafts \"$TAG\" --releases \"$RUNNER_TEMP/releases.json\" > \
+             \"$RUNNER_TEMP/stale-drafts.txt\"",
+            "gh api -X DELETE \"repos/$GITHUB_REPOSITORY/releases/$id\"",
+            "done < \"$RUNNER_TEMP/stale-drafts.txt\"",
+        ] {
+            assert!(old.contains(needed), "{file}: {needed}");
+        }
+        let build = old.find("cargo build --locked -p xtask").expect("built");
+        let token = old.find("GH_TOKEN").expect("the token");
+        assert!(
+            build < token,
+            "{file}: built before any step holds the token"
+        );
+        let choose = old
+            .split("- name: Choose this product's older drafts")
+            .nth(1)
+            .and_then(|s| s.split("\n      - ").next())
+            .expect("the step that chooses");
+        assert!(
+            !choose.contains("TOKEN"),
+            "{file}: chosen without the token"
+        );
+    }
+}
+
+/// **A release's notes count from the last release players got**: the workflows that write them
+/// with `cargo xtask release-notes` give it the run's token to read GitHub's list of releases, and
+/// the network's two find the last published release of their own in that list, never from the
+/// tags alone.
+#[test]
+fn a_release_workflow_writes_notes_from_the_last_published_release() {
+    for name in RELEASE_WORKFLOWS {
+        let file = format!(".github/workflows/release-{name}.yml");
+        let workflow = read(&file);
+        assert!(!workflow.contains("git describe"), "{file}");
+        let notes = workflow
+            .split("- name: The release notes, from ")
+            .nth(1)
+            .and_then(|s| s.split("\n      - ").next())
+            .or_else(|| {
+                workflow
+                    .split("- name: Stage, archive and checksum")
+                    .nth(1)
+                    .and_then(|s| s.split("\n      - ").next())
+            })
+            .unwrap_or_else(|| panic!("{file}: the notes step"));
+        if name.starts_with("network-") {
+            assert!(notes.contains("GH_TOKEN: ${{ github.token }}"), "{file}");
+            assert!(
+                notes.contains(&format!(
+                    "select((.draft or .prerelease) | not) | .tag_name | \
+                     select(startswith(\"{name}-v\"))"
+                )),
+                "{file}"
+            );
+        } else {
+            assert!(notes.contains("cargo xtask release-notes"), "{file}");
+            assert!(
+                notes.contains("GITHUB_TOKEN: ${{ github.token }}"),
+                "{file}"
+            );
+        }
+    }
+}

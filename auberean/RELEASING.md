@@ -31,7 +31,9 @@ in the workflow. The world database Yalain serves is released apart, from its ow
 
 A release's description on GitHub starts with its notes: the release's section of the product's
 `CHANGES.md` (`auberean/`, `yalain/` or `athenaeum/`) as **Highlights**, then **All changes**, the
-subject of every commit since the product's previous final tag that changed what it ships: for
+subject of every commit since the product's last published release (never a draft or a
+pre-release; a version tagged since and never published has its section folded into this one's,
+[CONTRIBUTING.md](../CONTRIBUTING.md#counting-from-the-last-published-release)) that changed what it ships: for
 Auberean a file under `auberean/` (but not its test kit or world viewer) or `core/auberean-*`; for
 Yalain one under `yalain/` (but not its test kit) or a core crate it is built from; for Athenaeum
 one under `athenaeum/`. A first release has its highlights alone, and a release without highlights

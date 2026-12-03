@@ -6,6 +6,12 @@
 //! "Latest"; every other product, and every pre-release, never does. Without `--yes` it says what
 //! it would publish and changes nothing.
 //!
+//! A draft older than another release of its product, a draft or a published one, is never
+//! published: a newer one was cut, so it was abandoned, and the newer one's notes hold its changes.
+//! A final release is held back only by a newer final one, a pre-release by any newer release.
+//! With no tags named such a draft is skipped and named; a tag named that is one is refused before
+//! anything is published.
+//!
 //! `--wait` stays until the release tags (those named, else those on `main`'s head) are published,
 //! asking again every minute, and gives up on a tag whose release workflow failed, naming it, so it
 //! never waits on one forever.
@@ -17,6 +23,7 @@ use serde_json::json;
 use super::files;
 use super::github::{GitHub, Https, Release, Token};
 use crate::package::version;
+use crate::release::published::{compare, older};
 
 /// The tags of our products, in the order they are published.
 const TAG_PREFIXES: &[&str] = &[
@@ -88,6 +95,24 @@ pub(super) fn product(tag: &str) -> Option<(usize, &str)> {
     })
 }
 
+/// The newest release of `tag`'s product among `releases`, draft or published, when it is newer
+/// than `tag`'s: a final release is held back only by a newer final release, a pre-release by any
+/// newer release. `None` when `tag`'s is the newest, or is not one of our products'.
+pub(super) fn newer_release(releases: &[Release], tag: &str) -> Option<String> {
+    let (place, mine) = product(tag)?;
+    let pre = version::is_prerelease(mine);
+    releases
+        .iter()
+        .filter_map(|r| {
+            let (p, v) = product(&r.tag_name)?;
+            (p == place).then_some((r.tag_name.as_str(), v))
+        })
+        .filter(|(_, v)| pre || !version::is_prerelease(v))
+        .filter(|(_, v)| older(mine, v))
+        .max_by(|a, b| compare(a.1, b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(t, _)| t.to_owned())
+}
+
 /// How `tag` is published: as a pre-release or not, and whether it becomes "Latest". Only Dereth's
 /// final release does.
 pub(super) fn flags(tag: &str) -> (bool, &'static str) {
@@ -119,21 +144,39 @@ pub(super) fn unfinished(gh: &mut GitHub<'_>, release: &Release) -> Result<Optio
 }
 
 /// Publish the whole drafts among `only` (every product's when empty), in the publishing order;
-/// with `yes` false, say what would be published and change nothing.
+/// with `yes` false, say what would be published and change nothing. A draft older than another
+/// release of its product ([`newer_release`]) is skipped and named; one named in `only` is refused
+/// before anything is published.
 pub(super) fn pass(gh: &mut GitHub<'_>, only: &[String], yes: bool) -> Result<(), String> {
-    let mut drafts: Vec<(usize, Release)> = gh
-        .releases()?
-        .into_iter()
+    let all = gh.releases()?;
+    let refused: Vec<String> = only
+        .iter()
+        .filter(|t| all.iter().any(|r| r.draft && r.tag_name == **t))
+        .filter_map(|t| newer_release(&all, t).map(|n| format!("{t} is older than {n}")))
+        .collect();
+    if !refused.is_empty() {
+        return Err(format!(
+            "an older draft is never published over a newer release of its product, so nothing \
+             is published: {}",
+            refused.join("; ")
+        ));
+    }
+    let mut drafts: Vec<(usize, Release)> = all
+        .iter()
         .filter(|r| r.draft)
         .filter(|r| only.is_empty() || only.contains(&r.tag_name))
         .filter_map(|r| {
             let place = product(&r.tag_name)?.0;
-            Some((place, r))
+            Some((place, r.clone()))
         })
         .collect();
     drafts.sort_by(|a, b| (a.0, &a.1.tag_name).cmp(&(b.0, &b.1.tag_name)));
     for (_, release) in drafts {
         let tag = release.tag_name.clone();
+        if let Some(newer) = newer_release(&all, &tag) {
+            println!("  skipped {tag}: an older draft than {newer}");
+            continue;
+        }
         if let Some(why) = unfinished(gh, &release)? {
             println!("  {tag}: not yet: {why}");
             continue;

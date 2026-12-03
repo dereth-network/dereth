@@ -72,13 +72,19 @@ fn the_network_products_are_named_on_the_command_line() {
         .into();
     assert_eq!(
         crate::release::parse(&args),
-        Ok((
-            Releasable::Network(Part::Ace),
-            "0.2.0".to_owned(),
-            true,
-            "forgejo".to_owned()
-        ))
+        Ok(crate::release::Args {
+            what: Releasable::Network(Part::Ace),
+            requested: "0.2.0".to_owned(),
+            push: true,
+            remote: "forgejo".to_owned(),
+            since: None,
+        })
     );
+    // The network keeps no change log, so there is nothing to count from but its tags.
+    let since: Vec<String> = ["network-ace", "0.2.0", "--since", "network-ace-v0.1.0"]
+        .map(str::to_owned)
+        .into();
+    assert!(crate::release::parse(&since).is_err());
 }
 
 /// A new hub version on a clean main is bumped in the hub's manifest and the lock file, and tagged

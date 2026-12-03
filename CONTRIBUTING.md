@@ -169,6 +169,34 @@ The Dereth Network's hub and ACE mod are released the same way, each on tags of 
 their workflows write the release notes from the commits.
 [network/RELEASING.md](network/RELEASING.md) describes the whole flow.
 
+### Counting from the last published release
+
+A release counts from the last one players got: its product's newest **published** release on
+GitHub, never a draft or a pre-release. `cargo xtask release`, `release-notes`, `preflight` and
+`ship` read GitHub's list of releases for it (read only, with no token unless
+`DERETH_PUBLISH_TOKEN` or `GITHUB_TOKEN` is set). A version tagged after it whose draft was never
+published brought players nothing, so:
+
+- **Highlights.** A final release folds the `CHANGES.md` section of each such version, oldest
+  first, then the Unreleased section, into its own dated section, removes their headings, and says
+  so: `0.4.25, 0.5.0 and 0.5.1 were never published; their notes go into 0.5.2.` Lines stay as they
+  were written; only a line repeated word for word is dropped, and the "No changes of its own" line
+  when other lines say what changed. Lyceum's and Asheron's Call 2's releases count the folded
+  lines as their highlights.
+- **All changes** lists every commit since the last published release's tag.
+- **What ships.** `preflight` and `ship` release such a product even when the branch did not
+  change it, at the next patch past its newest tag (a tag is never used twice). The plan says why,
+  e.g. `not published since 0.5.11 (0.5.12, 0.5.13 and 0.5.14 never were)`. The launcher is
+  released before the games, so a launcher released this way is the one their packages hold.
+- When GitHub can't be read, they refuse rather than guess. `cargo xtask release` and
+  `release-notes` take `--since <tag>` to name the release to count from.
+
+Once a release's draft is made, its workflow's `old-drafts` job deletes that product's older drafts:
+only drafts, only that product's tags (`dereth-v` is not `dereth-web-v`), only older versions,
+pre-releases among them. Their tags stay, and a published release is never deleted.
+`cargo xtask stale-drafts <tag>` picks them and changes nothing itself; the job deletes each by
+its id. A failure there never fails the release.
+
 ## Publishing the drafts
 
 The release workflows leave drafts. `cargo xtask publish drafts` publishes them, instead of each
@@ -182,6 +210,11 @@ cargo xtask publish drafts [<tag>...] [--wait] [--repo <owner/name>] [--yes]
   `yalain-v`, `athenaeum-v`, `network-hub-v`, `network-ace-v`), or only the tags named, and skips any
   that isn't whole: no `SHA256SUMS` yet, a file it lists is missing, or a file still uploading.
 - Only Dereth's final release becomes "Latest". Every other product, and every pre-release, doesn't.
+- A draft older than another release of its product, a draft or a published one, is never
+  published: it was abandoned, and the newer release's notes hold its changes. With no tags named
+  it is skipped and named (`skipped dereth-v0.5.1: an older draft than dereth-v0.5.2`); a tag named
+  that is one is refused, and nothing is published. A newer pre-release never holds back a final
+  release.
 - `--wait` stays until the tags named (else those on `main`'s head) are published, asking again every
   minute, and stops naming any release workflow that failed.
 - Without `--yes` it says what it would publish and changes nothing. It needs a token, as `publish`

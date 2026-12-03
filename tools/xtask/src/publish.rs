@@ -1186,7 +1186,9 @@ fn finish_context(
         source_url: Some(source_url(repo)),
         ..notes::Request::default()
     };
-    let text = notes::notes(ws, kind.product(), &request)?;
+    // Read only: the notes count from the last release players got.
+    let mut releases = crate::release::published::GitHubReleases::new(repo);
+    let text = notes::notes(ws, kind.product(), &request, &mut releases)?;
     let base = target_dir().join("publish").join(kind.tag(version));
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     let notes_path = base.join("release-notes.md");

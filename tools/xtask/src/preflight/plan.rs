@@ -1,5 +1,6 @@
-//! What a preflight builds: the products a branch changed since `main`, the release each one
-//! takes next and why, and the release-candidate stamp each build carries.
+//! What a preflight builds: the products a branch changed since `main` and those tagged since
+//! their last published release (never published, so players got none of it), the release each
+//! one takes next and why, and the release-candidate stamp each build carries.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -586,6 +587,21 @@ pub fn auberean_game_bump(product: Product) -> (Bump, String) {
         _ => "the client's changes",
     };
     (Bump::Patch, why.to_owned())
+}
+
+/// Why a product is released when versions of it were tagged and never published (`never`,
+/// oldest first) since its last published release, `published` (`None`: never one): players got
+/// none of them, so its next release brings them.
+pub fn unpublished_why(published: Option<&str>, never: &[String]) -> String {
+    let list = match never {
+        [] => String::new(),
+        [one] => format!("{one} never was"),
+        [rest @ .., last] => format!("{} and {last} never were", rest.join(", ")),
+    };
+    match published {
+        Some(p) => format!("not published since {p} ({list})"),
+        None => format!("never published ({list})"),
+    }
 }
 
 /// The release-candidate stamp of `product`'s next build of `version`: one past the last that

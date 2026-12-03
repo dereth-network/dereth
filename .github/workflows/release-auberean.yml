@@ -13,10 +13,17 @@ name: Release Auberean
 # in Auberean's realm and names the client the launcher keeps up to date. The latest.json names the
 # launcher it holds, for installs from before the launcher had releases of its own.
 #
-# The release's description starts with its notes, which `cargo xtask release-notes auberean`
-# writes from the tagged tree: the release's section of auberean/CHANGES.md, then the client's
-# commits since the previous auberean-v tag, grouped. A dry run writes the notes the next release
+# The release's description starts with its notes, which `cargo xtask release-notes auberean` writes
+# from the tagged tree: the release's section of auberean/CHANGES.md, then the client's commits
+# since the last published auberean-v release, grouped. A dry run writes the notes the next release
 # would get.
+#
+# That is the last release players got, as GitHub lists them, never a draft or a pre-release: a
+# release whose draft was never published has its section of CHANGES.md folded into this one's
+# (`cargo xtask release` does that) and its commits listed again here.
+#
+# Once this release's draft is made, the job old-drafts deletes the product's older drafts, which
+# were never published: their changes are in this release's notes, and their tags stay.
 
 on:
   push:
@@ -80,10 +87,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "launcher=$launcher" >> "$GITHUB_OUTPUT"
           echo "Auberean $version, with the launcher $launcher"
-      - name: The release notes, from CHANGES.md and the commits since the previous release
+      - name: The release notes, from CHANGES.md and the commits since the last published release
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          # Read only: the notes count from the last published release, which GitHub's list says.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             cargo xtask release-notes auberean --version "$VERSION" --out target/release-notes.md
@@ -429,3 +438,58 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false $PRE \
             --title "Auberean $VERSION" --notes-file ../notes.md \
             "${assets[@]}"
+
+  old-drafts:
+    name: delete the older drafts
+    # This product's drafts older than this release were never published, and this release's
+    # notes hold their changes (its notes count from the last published release), so they go;
+    # their tags stay. Only drafts, only this product's tags, only older versions: `cargo xtask
+    # stale-drafts` picks them from the list of releases, which only a token that can write lists
+    # drafts in, so this job has one. It runs once this run's own draft is made, builds the xtask
+    # before any step holds the token, deletes each draft by its id, and never fails the run.
+    if: github.ref_type == 'tag'
+    needs: draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the workspace Rust version
+        run: |
+          toolchain=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup override set "$toolchain"
+      - name: Build cargo xtask
+        run: cargo build --locked -p xtask
+      - name: List every release, drafts among them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+      - name: Choose this product's older drafts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo xtask stale-drafts "$TAG" --releases "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/stale-drafts.txt"
+          cat "$RUNNER_TEMP/stale-drafts.txt"
+      - name: Delete them, keeping their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Each line is a draft's id and its tag. Deleting a release by its id takes that one
+          # draft and never its tag.
+          while read -r id tag; do
+            [ -n "$id" ] || continue
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" > /dev/null; then
+              echo "deleted the draft $tag; its tag stays"
+            else
+              echo "::warning::the draft $tag could not be deleted"
+            fi
+          done < "$RUNNER_TEMP/stale-drafts.txt"

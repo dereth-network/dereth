@@ -22,8 +22,8 @@ A release's description on GitHub starts with its notes, in two parts:
   own, `## <version> (<date>)`, and opens a new empty Unreleased section, in the version commit.
   A pre-release (`-rc.1`) leaves the section alone: its notes show the Unreleased highlights, and
   the final release takes them.
-- **All changes:** the subject of every commit since the previous final `empyrean-v*` tag
-  (pre-release tags are passed over) that changed what a release ships: a file under `empyrean/`,
+- **All changes:** the subject of every commit since the last published `empyrean-v*` release
+  (never a draft or a pre-release, as GitHub lists them) that changed what a release ships: a file under `empyrean/`,
   or under a shared `core/` crate the server is built from (`primitives`, `protocol`, `transport`,
   `dat`, `world-data`, `rules`, `physics`, `animation`, `assets`), that is not a test, a fixture or
   a document. A commit that also changes something only the client ships counts only when it
@@ -39,8 +39,10 @@ To see the notes before releasing:
 cargo xtask release-notes empyrean [--since <tag>] [--version <version>] [--out <file>]
 ```
 
-It prints the notes for the commits since the newest final `empyrean-v*` tag (or `--since`) up to
-`HEAD`, with the Unreleased section as the highlights. With `--version` of a release that is
+It prints the notes for the commits since the last published `empyrean-v*` release (or `--since`)
+up to `HEAD`, with the Unreleased section as the highlights, after the section of every version
+tagged since that release and never published, which the release folds into its own
+([CONTRIBUTING.md](../CONTRIBUTING.md#counting-from-the-last-published-release)). With `--version` of a release that is
 tagged, the range ends at its tag and the highlights are its own section. `--out` writes the notes
 to a file instead. The release workflow runs the same command on the tag and puts the notes ahead
 of the release's own description, so the preview is what the release gets.

@@ -25,8 +25,8 @@ A release's description on GitHub starts with its notes, in two parts:
   `## <version> (<date>)`, and opens a new empty Unreleased section, in the version commit. A
   pre-release (`-rc.1`) leaves the section alone: its notes show the Unreleased highlights, and
   the final release takes them.
-- **All changes:** the subject of every commit since the previous final `dereth-v*` tag
-  (pre-release tags are passed over) that changed what a release ships: a file under `dereth/` or
+- **All changes:** the subject of every commit since the last published `dereth-v*` release
+  (never a draft or a pre-release, as GitHub lists them) that changed what a release ships: a file under `dereth/` or
   `core/`, the web client's relay, or the relay beside the client, that is not a test, a fixture or
   a document. Empyrean's
   commits, CI's, the tools', the version commits, and commits that change only comments and blank
@@ -41,8 +41,10 @@ does, so the subjects are the changelog. To see the notes before releasing:
 cargo xtask release-notes dereth [--since <tag>] [--version <version>] [--out <file>]
 ```
 
-It prints the notes for the commits since the newest final `dereth-v*` tag (or `--since`) up to
-`HEAD`, with the Unreleased section as the highlights. With `--version` of a release that is
+It prints the notes for the commits since the last published `dereth-v*` release (or `--since`)
+up to `HEAD`, with the Unreleased section as the highlights, after the section of every version
+tagged since that release and never published, which the release folds into its own
+([CONTRIBUTING.md](../CONTRIBUTING.md#counting-from-the-last-published-release)). With `--version` of a release that is
 tagged, the range ends at its tag and the highlights are its own section (a pre-release's are the
 Unreleased section as its tag has it). `--out` writes the notes to a file instead. The release workflow runs the same command on the tag (below), so the preview is what the
 release gets.

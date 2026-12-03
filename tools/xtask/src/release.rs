@@ -1,4 +1,5 @@
-//! `cargo xtask release <product> <version> [--push] [--remote <name>]`: cut a release of
+//! `cargo xtask release <product> <version> [--push] [--remote <name>] [--since <tag>]`: cut a
+//! release of
 //! Empyrean (`empyrean`), of the launcher (`launcher`), of Dereth (`dereth`: the client), of
 //! Lyceum (`lyceum`: the world builder's editor and its command, one version), of one of
 //! Asheron's Call 2's three products, Auberean (`auberean`: the client), Yalain (`yalain`: the
@@ -15,30 +16,38 @@
 //! host's own target as a smoke test, then makes the annotated tag `<product>-v<version>`
 //! (`empyrean-v0.3.6`, `auberean-v0.1.0`). An Empyrean release also makes its
 //! database upgrade fixture (`empyrean/crates/store/UPGRADES.md`) when the tree has none for that
-//! release, and commits it with the version. A final release turns the Unreleased section of the
-//! product's `CHANGES.md` (`empyrean/CHANGES.md`, `dereth/CHANGES.md`, `lyceum/CHANGES.md`,
+//! release, and commits it with the version.
+//!
+//! A release counts from the last one players got: the product's newest published final release,
+//! which it asks GitHub for before anything changes ([`published`]; `--since <tag>` names another,
+//! and with neither it refuses). A final release turns the Unreleased section of the product's
+//! `CHANGES.md` (`empyrean/CHANGES.md`, `dereth/CHANGES.md`, `lyceum/CHANGES.md`,
 //! `auberean/CHANGES.md`, ...) into the release's own, dated, under a new empty Unreleased section,
-//! and commits that with the version: the section is the release notes' highlights ([`notes`]). A
-//! Lyceum release, or one of Asheron's Call 2's, with no highlights is refused before anything
-//! changes: its notes are mostly that section. It
+//! with the section of every version tagged since the last published release folded in first,
+//! oldest first, and their headings gone (players never got those versions), and says what it
+//! folded; it commits that with the version. The section is the release notes' highlights
+//! ([`notes`]). A Lyceum release, or one of Asheron's Call 2's, with no highlights (the folded
+//! lines count) is refused before anything changes: its notes are mostly that section. It
 //! prints the two push commands and runs them only with `--push`: the product's release workflow
 //! starts when the tag reaches the public repository, and builds, checks and drafts the release
-//! from there.
+//! from there, then deletes the product's older drafts, whose tags stay.
 //!
 //! The network's hub and ACE mod take the same steps with their own version files, their own
 //! checks in place of tier 0 and a package, and their own tags (`network-hub-v<version>`,
 //! `network-ace-v<version>`), and no change log: their workflows write the release notes from the
-//! commits since the previous tag of the same kind.
+//! commits since the last published release of the same kind.
 
 use std::path::Path;
 
 use crate::package::version::Product;
 use crate::package::{self, git, version};
 use crate::util::{workspace_root, Profile};
+use published::Releases;
 
 pub mod announce;
 pub mod network;
 pub mod notes;
+pub mod published;
 
 /// What the release command reads from the repository before it changes anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,7 +162,7 @@ pub fn push_commands(remote: &str, tag: &str) -> [Vec<String>; 2] {
 
 const USAGE: &str = "usage: cargo xtask release \
                      empyrean|dereth|lyceum|auberean|yalain|athenaeum|network-hub|network-ace \
-                     <MAJOR.MINOR.PATCH> [--push] [--remote <name>]";
+                     <MAJOR.MINOR.PATCH> [--push] [--remote <name>] [--since <tag>]";
 
 /// What the command releases: Empyrean, Dereth, Lyceum or one of Asheron's Call 2's products, or
 /// one of the Dereth Network's products.
@@ -174,7 +183,13 @@ impl Releasable {
 
 /// `cargo xtask release ...`.
 pub fn release(args: &[String]) -> i32 {
-    let (what, requested, push, remote) = match parse(args) {
+    let Args {
+        what,
+        requested,
+        push,
+        remote,
+        since,
+    } = match parse(args) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
@@ -182,7 +197,16 @@ pub fn release(args: &[String]) -> i32 {
         }
     };
     let outcome = match what {
-        Releasable::Product(product) => run(product, &requested, push, &remote, true),
+        Releasable::Product(product) => published::GitHubReleases::from_source_env(
+            notes::source_env(product),
+        )
+        .and_then(|mut releases| {
+            let counted = Counted {
+                since: since.as_deref(),
+                releases: &mut releases,
+            };
+            run(product, &requested, push, &remote, true, counted)
+        }),
         Releasable::Network(part) => network::run(part, &requested, push, &remote),
     };
     match outcome {
@@ -194,11 +218,27 @@ pub fn release(args: &[String]) -> i32 {
     }
 }
 
+/// Where a release counts from: the tag `--since` names, or else the newest published release as
+/// `releases` lists them ([`published::base`]).
+pub struct Counted<'a> {
+    pub since: Option<&'a str>,
+    pub releases: &'a mut dyn Releases,
+}
+
+impl std::fmt::Debug for Counted<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Counted")
+            .field("since", &self.since)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One release cut in this process: what `cargo xtask release <name> <requested> --push --remote
 /// <remote>` does (`push` false leaves out the push), with `ace_dir` in place of `DERETH_ACE_DIR`
-/// for the ACE mod's checks, and tier 0 left out when `tier0` is false. `cargo xtask ship` cuts
-/// its releases this way, never by starting cargo, whose build of this program could not replace
-/// it while it runs, and runs tier 0 itself, once, on the commit it ships.
+/// for the ACE mod's checks, and tier 0 left out when `tier0` is false; `releases` says which
+/// releases were published. `cargo xtask ship` cuts its releases this way, never by starting
+/// cargo, whose build of this program could not replace it while it runs, and runs tier 0 itself,
+/// once, on the commit it ships.
 ///
 /// # Errors
 /// What the release command would stop with.
@@ -209,20 +249,43 @@ pub fn cut(
     remote: &str,
     ace_dir: Option<&Path>,
     tier0: bool,
+    releases: &mut dyn Releases,
 ) -> Result<(), String> {
     match Releasable::from_command_name(name).ok_or(USAGE)? {
-        Releasable::Product(product) => run(product, requested, push, remote, tier0),
+        Releasable::Product(product) => run(
+            product,
+            requested,
+            push,
+            remote,
+            tier0,
+            Counted {
+                since: None,
+                releases,
+            },
+        ),
         Releasable::Network(part) => network::run_with(
             part,
             requested,
             push,
             remote,
             ace_dir.map(|d| d.as_os_str().to_owned()),
+            releases,
         ),
     }
 }
 
-fn parse(args: &[String]) -> Result<(Releasable, String, bool, String), String> {
+/// What the release command was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Args {
+    what: Releasable,
+    requested: String,
+    push: bool,
+    remote: String,
+    /// The tag of the release this one counts from, in place of the newest published one.
+    since: Option<String>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter();
     let what = it
         .next()
@@ -231,15 +294,29 @@ fn parse(args: &[String]) -> Result<(Releasable, String, bool, String), String> 
     let mut requested = None;
     let mut push = false;
     let mut remote = "origin".to_owned();
+    let mut since = None;
     while let Some(a) = it.next() {
         match a.as_str() {
             "--push" => push = true,
             "--remote" => remote = it.next().cloned().ok_or(USAGE)?,
+            "--since" => since = Some(it.next().cloned().ok_or(USAGE)?),
             v if !v.starts_with("--") && requested.is_none() => requested = Some(v.to_owned()),
             other => return Err(format!("unexpected argument `{other}`\n{USAGE}")),
         }
     }
-    Ok((what, requested.ok_or(USAGE)?, push, remote))
+    if since.is_some() && matches!(what, Releasable::Network(_)) {
+        return Err(format!(
+            "--since is for the products with a change log; the network's notes are its \
+             workflow's\n{USAGE}"
+        ));
+    }
+    Ok(Args {
+        what,
+        requested: requested.ok_or(USAGE)?,
+        push,
+        remote,
+        since,
+    })
 }
 
 /// The repository's state for a product whose tags start `tag_prefix` and whose tree carries
@@ -378,13 +455,15 @@ pub fn changes_its_own(folder: &str, changed: &[String]) -> bool {
     })
 }
 
-/// Whether `product`'s own folder changed since its release `released` (its tag), tests aside.
-/// A product with no own folder, or with no such tag here, counts as changed.
+/// Whether `product`'s own folder changed since its release `released` (its tag), tests aside:
+/// the last release players got, so that a release whose draft was never published counts. A
+/// product with no own folder, never released (`None`), or with no such tag here, counts as
+/// changed.
 ///
 /// # Errors
 /// git failing on a tag that exists.
-pub fn own_changed(ws: &Path, product: Product, released: &str) -> Result<bool, String> {
-    let Some(folder) = own_folder(product) else {
+pub fn own_changed(ws: &Path, product: Product, released: Option<&str>) -> Result<bool, String> {
+    let (Some(folder), Some(released)) = (own_folder(product), released) else {
         return Ok(true);
     };
     let tag = product.tag_for(released);
@@ -401,13 +480,18 @@ pub fn own_changed(ws: &Path, product: Product, released: &str) -> Result<bool, 
     Ok(changes_its_own(folder, &changed))
 }
 
-/// Whether release `requested` has highlights in `changes` (its highlights file's text): its own
-/// section when the file has one, else the Unreleased section, which the release takes. An error
-/// saying where to write them when it has none.
-pub fn check_highlights(file: &str, changes: &str, requested: &str) -> Result<(), String> {
-    let highlights =
-        notes::section(changes, requested).or_else(|| notes::section(changes, notes::UNRELEASED));
-    match highlights {
+/// Whether release `requested` has highlights in `changes` (its highlights file's text), counted
+/// from the release players got last, `published` ([`notes::highlights`]): its own section when
+/// the file has one, else the Unreleased section, which the release takes, and the sections of
+/// every version between them that was never published. An error saying where to write them when
+/// it has none.
+pub fn check_highlights(
+    file: &str,
+    changes: &str,
+    published: Option<&str>,
+    requested: &str,
+) -> Result<(), String> {
+    match notes::highlights(changes, published, Some(requested)) {
         Some(h) if !h.is_empty() => Ok(()),
         _ => Err(format!(
             "{file} has no highlights for {requested}: write a few lines under `## {}` \
@@ -417,16 +501,19 @@ pub fn check_highlights(file: &str, changes: &str, requested: &str) -> Result<()
     }
 }
 
-/// For a final release whose highlights file has no section for `requested` yet: stamp the
-/// Unreleased section with it and today's date, and return the file to commit. `None` for a
-/// pre-release (its notes show the Unreleased section, which stays for the final release), and
-/// when the section is already there. A release `dependency_only` (its own folder unchanged) whose
+/// For a final release whose highlights file has no section for `requested` yet: fold every
+/// section after the release players got last, `published` (each never-published version's, then
+/// the Unreleased section) into one for `requested`, dated today, under a new empty Unreleased
+/// section ([`notes::fold`]), say what was folded, and return the file to commit. `None` for a
+/// pre-release (its notes show those sections, which stay for the final release), and when the
+/// section is already there. A release `dependency_only` (its own folder unchanged) whose
 /// Unreleased section is empty is first given [`DEPENDENCY_ONLY`] there, a pre-release's too.
 fn stamp_changes(
     ws: &Path,
     product: Product,
     requested: &str,
     dependency_only: bool,
+    published: Option<&str>,
 ) -> Result<Option<String>, String> {
     let file = notes::changes_file(product);
     let filled = if dependency_only {
@@ -444,16 +531,19 @@ fn stamp_changes(
         println!("=== {file} already has a section for {requested}");
         return Ok(filled.then(|| file.to_owned()));
     }
-    if notes::section(&text, notes::UNRELEASED).is_some_and(|s| s.is_empty()) {
+    if notes::highlights(&text, published, Some(requested)).is_none_or(|h| h.is_empty()) {
         println!(
-            "note: the Unreleased section of {file} is empty; the release's notes will have no \
-             highlights"
+            "note: {file} has nothing under Unreleased, nor under a version never published; the \
+             release's notes will have no highlights"
         );
     }
-    let stamped =
-        notes::stamp(&text, requested, &notes::today()).map_err(|e| format!("{file}: {e}"))?;
+    let (stamped, folded) = notes::fold(&text, published, requested, &notes::today())
+        .map_err(|e| format!("{file}: {e}"))?;
     std::fs::write(&path, stamped).map_err(|e| format!("writing {file}: {e}"))?;
-    println!("=== {file}: Unreleased is now {requested}");
+    match notes::folded_said(&folded, requested) {
+        Some(said) => println!("=== {file}: {said}"),
+        None => println!("=== {file}: Unreleased is now {requested}"),
+    }
     Ok(Some(file.to_owned()))
 }
 
@@ -547,11 +637,25 @@ fn run(
     push: bool,
     remote: &str,
     tier0: bool,
+    counted: Counted<'_>,
 ) -> Result<(), String> {
     let ws = workspace_root();
     let name = product.display_name();
     let state = state(&ws, product, remote)?;
     let plan = preconditions_for(product, requested, &state).map_err(|p| p.join("\n"))?;
+    // The release players got last, which this one counts from: asked before anything changes, so
+    // that GitHub not answering stops the release here.
+    let base = published::base(
+        product.tag_prefix(),
+        counted.since,
+        Some(requested),
+        &state.local_tags,
+        counted.releases,
+    )?;
+    match &base.tag {
+        Some(tag) => println!("=== {name} counts from {tag}, the last release players got"),
+        None => println!("=== {name} has never been published: this is its first release"),
+    }
     // The upgrade declaration (`empyrean/releases.toml` and the code) is checked before anything
     // changes: a patch release that declares anything is refused here.
     if product == Product::Empyrean {
@@ -566,12 +670,13 @@ fn run(
     }
     // A release only of crates it is built from, its own folder unchanged, needs none: its
     // highlights say so.
-    let dependency_only = needs_highlights(product) && !own_changed(&ws, product, &state.current)?;
+    let dependency_only =
+        needs_highlights(product) && !own_changed(&ws, product, base.version.as_deref())?;
     if needs_highlights(product) && !dependency_only {
         let file = notes::changes_file(product);
         let text = std::fs::read_to_string(changes_path(&ws, product))
             .map_err(|e| format!("reading {file}: {e}"))?;
-        check_highlights(file, &text, requested)?;
+        check_highlights(file, &text, base.version.as_deref(), requested)?;
     }
 
     if plan.bump {
@@ -619,7 +724,13 @@ fn run(
         if let Some(dir) = make_upgrade_fixture(&ws, product, requested)? {
             paths.push(dir);
         }
-        if let Some(file) = stamp_changes(&ws, product, requested, dependency_only)? {
+        if let Some(file) = stamp_changes(
+            &ws,
+            product,
+            requested,
+            dependency_only,
+            base.version.as_deref(),
+        )? {
             paths.push(file);
         }
         let message = format!("{name} {requested}");
@@ -633,7 +744,13 @@ fn run(
         if let Some(dir) = make_upgrade_fixture(&ws, product, requested)? {
             paths.push(dir);
         }
-        if let Some(file) = stamp_changes(&ws, product, requested, dependency_only)? {
+        if let Some(file) = stamp_changes(
+            &ws,
+            product,
+            requested,
+            dependency_only,
+            base.version.as_deref(),
+        )? {
             paths.push(file);
         }
         if !paths.is_empty() {
@@ -710,9 +827,10 @@ fn run(
     println!("\ntagged {} at {head}", plan.tag);
     let request = notes::Request {
         version: Some(requested.to_owned()),
+        since: base.tag.clone(),
         ..notes::Request::default()
     };
-    match notes::notes(&ws, product, &request) {
+    match notes::notes(&ws, product, &request, counted.releases) {
         Ok(text) => {
             println!("\n=== the release notes the workflow will write from this tag\n\n{text}")
         }

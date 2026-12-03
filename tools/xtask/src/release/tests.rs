@@ -133,17 +133,17 @@ fn a_final_release_stamps_its_own_highlights() {
     let read = |product| std::fs::read_to_string(changes_path(&ws, product)).expect("read");
 
     assert_eq!(
-        stamp_changes(&ws, Product::Dereth, "0.2.0-rc.1", false),
+        stamp_changes(&ws, Product::Dereth, "0.2.0-rc.1", false, None),
         Ok(None)
     );
     assert_eq!(
-        stamp_changes(&ws, Product::Empyrean, "0.2.0-rc.1", false),
+        stamp_changes(&ws, Product::Empyrean, "0.2.0-rc.1", false, None),
         Ok(None)
     );
     assert_eq!(read(Product::Dereth), text);
     assert_eq!(read(Product::Empyrean), text);
     assert_eq!(
-        stamp_changes(&ws, Product::Empyrean, "0.2.0", false),
+        stamp_changes(&ws, Product::Empyrean, "0.2.0", false, None),
         Ok(Some(notes::EMPYREAN_CHANGES.to_owned()))
     );
     assert_eq!(
@@ -152,7 +152,7 @@ fn a_final_release_stamps_its_own_highlights() {
     );
     assert_eq!(read(Product::Dereth), text);
     assert_eq!(
-        stamp_changes(&ws, Product::Dereth, "0.2.0", false),
+        stamp_changes(&ws, Product::Dereth, "0.2.0", false, None),
         Ok(Some(notes::CHANGES.to_owned()))
     );
     assert_eq!(
@@ -193,16 +193,16 @@ fn a_lyceum_release_is_tagged_with_its_own_prefix() {
 fn a_lyceum_release_without_highlights_is_refused() {
     let file = notes::LYCEUM_CHANGES;
     let ready = "# Lyceum changes\n\n## Unreleased\n\n- A world builder\n";
-    assert_eq!(check_highlights(file, ready, "0.1.0"), Ok(()));
-    assert_eq!(check_highlights(file, ready, "0.1.0-rc.1"), Ok(()));
+    assert_eq!(check_highlights(file, ready, None, "0.1.0"), Ok(()));
+    assert_eq!(check_highlights(file, ready, None, "0.1.0-rc.1"), Ok(()));
     let stamped = notes::stamp(ready, "0.1.0", "2026-10-19").expect("stamps");
-    assert_eq!(check_highlights(file, &stamped, "0.1.0"), Ok(()));
+    assert_eq!(check_highlights(file, &stamped, None, "0.1.0"), Ok(()));
     for empty in [
         "# Lyceum changes\n\n## Unreleased\n",
         "# Lyceum changes\n\n## Unreleased\n\n## 0.1.0 (2026-10-19)\n",
         "# Lyceum changes\n",
     ] {
-        let e = check_highlights(file, empty, "0.1.0").expect_err(empty);
+        let e = check_highlights(file, empty, None, "0.1.0").expect_err(empty);
         assert!(e.contains(file) && e.contains("## Unreleased"), "{e}");
     }
 }
@@ -217,12 +217,12 @@ fn a_final_lyceum_release_stamps_lyceum_changes() {
     std::fs::write(changes_path(&ws, Product::Lyceum), text).expect("write");
     let read = || std::fs::read_to_string(changes_path(&ws, Product::Lyceum)).expect("read");
     assert_eq!(
-        stamp_changes(&ws, Product::Lyceum, "0.1.0-rc.1", false),
+        stamp_changes(&ws, Product::Lyceum, "0.1.0-rc.1", false, None),
         Ok(None)
     );
     assert_eq!(read(), text);
     assert_eq!(
-        stamp_changes(&ws, Product::Lyceum, "0.1.0", false),
+        stamp_changes(&ws, Product::Lyceum, "0.1.0", false, None),
         Ok(Some(notes::LYCEUM_CHANGES.to_owned()))
     );
     assert_eq!(
@@ -250,7 +250,7 @@ fn a_release_only_of_the_crates_it_is_built_from_says_so_in_its_highlights() {
     let read = || std::fs::read_to_string(changes_path(&ws, Product::Lyceum)).expect("read");
     let line = format!("- {DEPENDENCY_ONLY}");
     assert_eq!(
-        stamp_changes(&ws, Product::Lyceum, "0.1.1-rc.1", true),
+        stamp_changes(&ws, Product::Lyceum, "0.1.1-rc.1", true, Some("0.1.0")),
         Ok(Some(notes::LYCEUM_CHANGES.to_owned()))
     );
     assert_eq!(
@@ -260,7 +260,7 @@ fn a_release_only_of_the_crates_it_is_built_from_says_so_in_its_highlights() {
 
     std::fs::write(&path, empty).expect("write");
     assert_eq!(
-        stamp_changes(&ws, Product::Lyceum, "0.1.1", true),
+        stamp_changes(&ws, Product::Lyceum, "0.1.1", true, Some("0.1.0")),
         Ok(Some(notes::LYCEUM_CHANGES.to_owned()))
     );
     assert_eq!(notes::section(&read(), "0.1.1"), Some(line));
@@ -271,7 +271,7 @@ fn a_release_only_of_the_crates_it_is_built_from_says_so_in_its_highlights() {
 
     let written = "# Lyceum changes\n\n## Unreleased\n- A start screen\n";
     std::fs::write(&path, written).expect("write");
-    stamp_changes(&ws, Product::Lyceum, "0.1.1", true).expect("stamped");
+    stamp_changes(&ws, Product::Lyceum, "0.1.1", true, Some("0.1.0")).expect("stamped");
     assert_eq!(
         notes::section(&read(), "0.1.1").as_deref(),
         Some("- A start screen")
@@ -314,7 +314,8 @@ fn each_of_asheron_s_call_2_s_products_is_released_on_its_own_tag_with_its_own_h
         assert!(needs_highlights(product));
         assert_eq!(notes::changes_file(product), file);
         assert!(file.starts_with(&format!("{name}/")), "{file}");
-        let e = check_highlights(file, "# Changes\n\n## Unreleased\n", "0.1.0").expect_err("none");
+        let e = check_highlights(file, "# Changes\n\n## Unreleased\n", None, "0.1.0")
+            .expect_err("none");
         assert!(e.contains(file), "{e}");
         assert_eq!(
             Releasable::from_command_name(name),
@@ -396,4 +397,75 @@ fn a_products_own_change_is_its_folder_less_its_tests() {
     assert!(!changes_its_own(folder, &[]));
     assert_eq!(own_folder(Product::Lyceum), Some("lyceum/"));
     assert_eq!(own_folder(Product::Dereth), None);
+}
+
+/// Lyceum's highlights after abandoned releases: the lines of every version never published since
+/// the last one players got count, as those versions' sections are this release's. Counted from
+/// the abandoned version instead, an empty Unreleased section has none.
+#[test]
+fn the_lines_of_releases_never_published_count_as_highlights() {
+    let file = notes::LYCEUM_CHANGES;
+    let folded_by_hand = "# Lyceum changes\n\n## Unreleased\n\n## 0.3.2 (2026-12-03)\n- Play As \
+                          stays logged in.\n\n## 0.2.9 (2026-11-28)\n- New worlds.\n";
+    assert_eq!(
+        check_highlights(file, folded_by_hand, Some("0.2.9"), "0.3.3"),
+        Ok(())
+    );
+    let e = check_highlights(file, folded_by_hand, Some("0.3.2"), "0.3.3").expect_err("none");
+    assert!(e.contains("## Unreleased"), "{e}");
+}
+
+/// A final release after abandoned ones folds their sections into its own and commits the file; a
+/// pre-release leaves the file as it is.
+#[test]
+fn a_final_release_after_abandoned_ones_folds_their_highlights_into_its_own() {
+    let ws = std::env::temp_dir().join(format!("xtask-fold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(ws.join("athenaeum")).expect("scratch dir");
+    let text = "# Athenaeum changes\n\n## Unreleased\n\n## 0.1.13 (2026-12-01)\n- Camps can be \
+                placed.\n\n## 0.1.12 (2026-11-28)\n- Old.\n";
+    let path = changes_path(&ws, Product::Athenaeum);
+    std::fs::write(&path, text).expect("write");
+    let read = || std::fs::read_to_string(&path).expect("read");
+    assert_eq!(
+        stamp_changes(
+            &ws,
+            Product::Athenaeum,
+            "0.1.14-rc.1",
+            false,
+            Some("0.1.12")
+        ),
+        Ok(None)
+    );
+    assert_eq!(read(), text);
+    assert_eq!(
+        stamp_changes(&ws, Product::Athenaeum, "0.1.14", false, Some("0.1.12")),
+        Ok(Some(notes::ATHENAEUM_CHANGES.to_owned()))
+    );
+    assert_eq!(
+        notes::section(&read(), "0.1.14").as_deref(),
+        Some("- Camps can be placed.")
+    );
+    assert_eq!(notes::section(&read(), "0.1.13"), None);
+    assert_eq!(notes::section(&read(), "0.1.12").as_deref(), Some("- Old."));
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// The release command takes the tag to count from with --since.
+#[test]
+fn the_release_command_takes_the_release_to_count_from() {
+    let args: Vec<String> = ["lyceum", "0.3.3", "--since", "lyceum-v0.2.9"]
+        .map(str::to_owned)
+        .into();
+    assert_eq!(
+        parse(&args),
+        Ok(Args {
+            what: Releasable::Product(Product::Lyceum),
+            requested: "0.3.3".to_owned(),
+            push: false,
+            remote: "origin".to_owned(),
+            since: Some("lyceum-v0.2.9".to_owned()),
+        })
+    );
+    assert!(USAGE.contains("--since"), "{USAGE}");
 }

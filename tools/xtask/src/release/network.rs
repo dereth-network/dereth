@@ -14,10 +14,10 @@
 //!   and are left out, and said so, when it is unset. `dotnet` must be on `PATH`.
 //!
 //! Neither keeps a change log: its release workflow writes the notes from the commits since the
-//! previous tag of the same kind, which the command previews once it has tagged. The workflows
-//! read the version from the same files and refuse a tag that does not name it or is not on
-//! `main`; they use no workspace tool, so a release can also be cut by hand
-//! (`network/RELEASING.md`).
+//! last published release of the same kind (never a draft or a pre-release, as GitHub lists them),
+//! which the command previews once it has tagged. The workflows read the version from the same
+//! files and refuse a tag that does not name it or is not on `main`; they build with no workspace
+//! tool, so a release can also be cut by hand (`network/RELEASING.md`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -539,22 +539,18 @@ fn smoke(part: Part, ws: &Path, requested: &str, mod_built: bool) -> Result<(), 
     Ok(())
 }
 
-/// The notes the release workflow will write from the tag: the subjects of the commits since the
-/// previous tag of the same kind that touch the product's paths.
-fn notes_preview(ws: &Path, part: Part) -> Result<String, String> {
-    let pattern = format!("{}*", part.tag_prefix());
-    let previous = git(
-        ws,
-        &[
-            "describe",
-            "--tags",
-            "--abbrev=0",
-            "--match",
-            &pattern,
-            "HEAD^",
-        ],
-    )
-    .ok();
+/// The notes the release workflow will write from the tag of `requested`: the subjects of the
+/// commits since the last published release of the same kind older than it, as `releases` lists
+/// them, that touch the product's paths.
+fn notes_preview(
+    ws: &Path,
+    part: Part,
+    requested: &str,
+    releases: &mut dyn super::published::Releases,
+) -> Result<String, String> {
+    let prefix = part.tag_prefix();
+    let previous = super::published::last_published(&releases.list()?, prefix, Some(requested))
+        .map(|v| format!("{prefix}{v}"));
     let range = previous.map_or_else(|| "HEAD".to_owned(), |p| format!("{p}..HEAD"));
     let mut args = vec!["log", "--no-merges", "--format=- %s", &range, "--"];
     args.extend(part.notes_paths());
@@ -569,17 +565,19 @@ pub fn run(part: Part, requested: &str, push: bool, remote: &str) -> Result<(), 
         push,
         remote,
         std::env::var_os("DERETH_ACE_DIR"),
+        &mut super::published::GitHubReleases::from_source_env("DERETH_BUILD_SOURCE_URL")?,
     )
 }
 
 /// [`run`], with the ACE server folder the mod is checked against given as `ace_dir` in place of
-/// `DERETH_ACE_DIR`.
+/// `DERETH_ACE_DIR`, and `releases` saying which releases were published, for the notes' preview.
 pub fn run_with(
     part: Part,
     requested: &str,
     push: bool,
     remote: &str,
     ace_dir: Option<std::ffi::OsString>,
+    releases: &mut dyn super::published::Releases,
 ) -> Result<(), String> {
     let ws = workspace_root();
     let name = part.display_name();
@@ -645,11 +643,12 @@ pub fn run_with(
     println!("\ntagged {} at {head}", plan.tag);
     println!(
         "\n=== the release notes the workflow will write from this tag: the network keeps no \
-         CHANGES.md, so they are the commits since the previous {}* tag that touch {}\n",
+         CHANGES.md, so they are the commits since the last published {}* release that \
+         touch {}\n",
         part.tag_prefix(),
         part.notes_paths().join(", ")
     );
-    match notes_preview(&ws, part) {
+    match notes_preview(&ws, part, requested, releases) {
         Ok(text) => println!("{text}"),
         Err(e) => println!("note: the release notes could not be previewed: {e}"),
     }
