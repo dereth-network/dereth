@@ -226,6 +226,14 @@ impl Budget {
         }
     }
 
+    /// The milliseconds of the entry's budget left at `now`: 0 once it has run out, and outside an
+    /// entry.
+    fn left_ms(&self, now: Duration) -> f64 {
+        self.deadline
+            .get()
+            .map_or(0.0, |d| d.saturating_sub(now).as_secs_f64() * 1000.0)
+    }
+
     /// The share of the entry's budget spent at `now`: 0 as it begins, 1 at its deadline; 0
     /// outside an entry.
     fn spent(&self, now: Duration) -> f64 {
@@ -378,11 +386,16 @@ impl LuauInstance {
         let spending = budget.clone();
         let c = clock.clone();
         let spent = lua.create_function(move |_, ()| Ok(spending.spent(c.now())))?;
+        // The milliseconds of its budget the entry in progress has left, for the plugin itself
+        // (`task.budget_left`).
+        let leaving = budget.clone();
+        let c = clock.clone();
+        let left = lua.create_function(move |_, ()| Ok(leaving.left_ms(c.now())))?;
         let (api, dispatch, new_entry, kit): (Table, Function, Function, Table) = lua
             .load(BASE)
             .set_name("=bindings")
             .set_mode(ChunkMode::Text)
-            .call((hostcall, compile, traceback, libraries, spent))?;
+            .call((hostcall, compile, traceback, libraries, spent, left))?;
         lua.load(bindings.layer)
             .set_name(format!("=bindings.{}", bindings.name))
             .set_mode(ChunkMode::Text)

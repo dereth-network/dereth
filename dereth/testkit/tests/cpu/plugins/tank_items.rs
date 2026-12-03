@@ -7,14 +7,14 @@ use dereth_plugin_host::PluginFiles;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
-    PluginRun, ScriptedObject, ScriptedVendor, SCRIPTED_PLAYER, START_EW, START_NS,
+    read_package, PluginRun, ScriptedObject, ScriptedVendor, SCRIPTED_PLAYER, START_EW, START_NS,
 };
 
 use super::tank::{
     corpse, held, inside, kill, logged, met, monster, sent_count, tank_in, text, wand, ALWAYS,
     CHAT, TANK,
 };
-use super::SharedFiles;
+use super::{samples, SharedFiles};
 
 dereth_testkit::scenarios! {
     scenario_the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip => the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip ["plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip"],
@@ -26,6 +26,7 @@ dereth_testkit::scenarios! {
     scenario_the_tank_loots_fellows_and_others_corpses_and_only_rare_ones_when_told => the_tank_loots_fellows_and_others_corpses_and_only_rare_ones_when_told ["plugins.samples.the-tank-loots-fellows-and-others-corpses-and-only-rare-ones-when-told"],
     scenario_the_tank_stacks_partial_stacks_and_crams_its_main_pack_into_its_side_pack => the_tank_stacks_partial_stacks_and_crams_its_main_pack_into_its_side_pack ["plugins.samples.the-tank-stacks-partial-stacks-and-crams-its-main-pack-into-its-side-pack"],
     scenario_the_tank_casts_the_protections_and_banes_its_buff_profiles_name_and_uses_buff_items => the_tank_casts_the_protections_and_banes_its_buff_profiles_name_and_uses_buff_items ["plugins.samples.the-tank-casts-the-protections-and-banes-its-buff-profiles-name-and-uses-buff-items"],
+    scenario_the_tank_reads_its_consumables_once_a_look_however_full_its_pack => the_tank_reads_its_consumables_once_a_look_however_full_its_pack ["plugins.samples.the-tank-reads-its-consumables-once-a-look-however-full-its-pack"],
     scenario_the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching => the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching ["plugins.samples.the-tank-uses-kits-in-peace-and-keeps-recharging-after-switching"],
     scenario_the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting => the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting ["plugins.samples.the-tank-drinks-a-stamina-potion-before-resting"],
 }
@@ -817,6 +818,148 @@ fn the_tank_casts_the_protections_and_banes_its_buff_profiles_name_and_uses_buff
     no_errors(&run);
     note_asserted(
         "plugins.samples.the-tank-casts-the-protections-and-banes-its-buff-profiles-name-and-uses-buff-items",
+    );
+}
+
+/// The Tank's own entry file wrapped: its look for a buff item, and its reads of the Consumables
+/// setting made in the look's own task, are counted, and `/reads` prints the counts; `/look <ms>`
+/// begins a look, in a task, once its entry has only that many milliseconds of its budget left.
+const COUNTING_ENTRY: &str = r#"
+local S = require("settings")
+local buffs = require("buffs")
+local looking, looks, most, items = nil, 0, 0, 0
+local reads = 0
+local list = S.list
+S.list = function(name)
+	if name == "Consumables" and looking ~= nil and coroutine.running() == looking then
+		reads = reads + 1
+	end
+	return list(name)
+end
+local next_consumable = buffs.next_consumable
+buffs.next_consumable = function(margin)
+	local before = reads
+	looking = coroutine.running()
+	local item, spell = next_consumable(margin)
+	looking = nil
+	if reads > before then
+		looks = looks + 1
+		most = math.max(most, reads - before)
+		items = #game.inventory.items()
+	end
+	return item, spell
+end
+commands.add("look", "a look begun with little of its entry's budget left", function(args)
+	S.set("Consumables", "Mana Potion", false)
+	local left = tonumber(args) or 0.5
+	task.spawn(function()
+		local began = os.clock()
+		while task.budget_left() > left do
+		end
+		local item = next_consumable(math.huge)
+		print(string.format("looked: %s, %s", tostring(item and item.name), os.clock() > began and "in a later frame" or "in the same entry"))
+	end)
+end)
+commands.add("reads", "the counts", function()
+	print(string.format("reads: %d looks over %d items, %d reads of the Consumables in all, at most %d in one", looks, items, reads, most))
+end)
+require("main")
+"#;
+
+/// The Tank run from [`COUNTING_ENTRY`] in a scripted world of `objects` that allows its
+/// automation, its character knowing no spell but able to be given Coordination Self I.
+fn counting_tank(run: PluginRun, objects: Vec<ScriptedObject>) -> PluginRun {
+    let mut package = read_package(&samples().join("tank"));
+    let manifest = String::from_utf8(package.files["plugin.toml"].clone())
+        .expect("a text manifest")
+        .replace("entry = \"main.lua\"", "entry = \"counting.lua\"");
+    package
+        .files
+        .insert("plugin.toml".into(), manifest.into_bytes());
+    package
+        .files
+        .insert("counting.lua".into(), COUNTING_ENTRY.as_bytes().to_vec());
+    let mut run = run
+        .with_spells(&[(63, "Coordination Self I", 4)], false)
+        .with_files(Box::new(SharedFiles::default()));
+    run.host().set_world_policy(
+        dereth_plugin_host::policy_doc::parse(
+            "policy_version = 1\n[automation]\ndefault = \"allow\"\n",
+        )
+        .expect("a policy"),
+    );
+    run.load(package);
+    run.scripted_world("Tester", objects);
+    run.advance(0.5);
+    run
+}
+
+/// The Tank looks through the pack for a buff item every two seconds while it buffs, and reads
+/// its Consumables setting once a look however many items the pack holds: with 330 items in the
+/// pack, one read a look, not one an item. The look still finds the buff item they name. A look
+/// begun with little of its entry's time budget left (here, on a clock of the script's work,
+/// 0.3 ms of the Tank's 4) waits for the next frame rather than run past it.
+fn the_tank_reads_its_consumables_once_a_look_however_full_its_pack() {
+    const BEER: u32 = 0x8000_0801;
+    let mut objects: Vec<ScriptedObject> = (0..329)
+        .map(|i| held(0x8000_1000 + i, &format!("Trinket {i}"), item_type::MISC))
+        .collect();
+    objects.push(ScriptedObject {
+        spells: vec![63],
+        ..held(BEER, "Bottle of Beer", item_type::FOOD)
+    });
+    let mut run = counting_tank(PluginRun::new(), objects);
+    run.casts_land(true);
+    for line in [
+        "/tank set EnableNav false",
+        "/tank set Consumables Bottle of Beer, Mana Potion",
+        "/tank start",
+    ] {
+        run.type_line(line);
+    }
+    run.advance(12.0);
+    assert!(
+        sent_count(&run, &format!("use {BEER:#x}")) >= 1,
+        "the beer for Coordination: {:#?}",
+        run.console(TANK)
+    );
+    run.type_line("/reads");
+    let counts = run
+        .console(TANK)
+        .iter()
+        .rev()
+        .find(|l| l.starts_with("reads: "))
+        .cloned()
+        .unwrap_or_default();
+    let numbers: Vec<u32> = counts
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    assert!(
+        matches!(numbers[..], [looks, 330, reads, 1] if looks >= 2 && reads == looks),
+        "{counts:?}: {:#?}",
+        run.console(TANK)
+    );
+    no_errors(&run);
+
+    let trinkets: Vec<ScriptedObject> = (0..330)
+        .map(|i| held(0x8000_1000 + i, &format!("Trinket {i}"), item_type::MISC))
+        .collect();
+    let mut run = counting_tank(PluginRun::on_a_work_clock(4.0), trinkets);
+    run.type_line("/look 0.3");
+    run.advance(1.0);
+    assert!(
+        logged(&run, "looked: nil, in a later frame"),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert!(
+        !run.console(TANK).iter().any(|l| l.contains("time budget")),
+        "{:#?}",
+        run.console(TANK)
+    );
+    note_asserted(
+        "plugins.samples.the-tank-reads-its-consumables-once-a-look-however-full-its-pack",
     );
 }
 

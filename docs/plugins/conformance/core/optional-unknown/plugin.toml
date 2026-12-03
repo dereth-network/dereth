@@ -1,0 +1,6 @@
+id = "conformance.optional-unknown"
+name = "Conformance: optional unknown"
+version = "0.1.0"
+api = "0.1"
+[capabilities]
+optional = ["future.capability"]

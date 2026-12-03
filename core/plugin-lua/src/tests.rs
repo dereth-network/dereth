@@ -19,6 +19,9 @@ const TICK: Duration = Duration::from_micros(10);
 /// How long the recorder takes answering for object 0xDEAD.
 const STALLED: Duration = Duration::from_millis(10);
 
+/// How long the recorder takes answering for object 0xBEEF.
+const A_MILLISECOND: Duration = Duration::from_millis(1);
+
 /// A clock that moves on only by `tick` at each reading (a VM reads it once an interrupt, so that
 /// is its work) and as far as the host says it took ([`TestClock::advance`]). The default stands
 /// still.
@@ -91,6 +94,10 @@ impl HostCalls for Recorder {
             // of an entry.
             "object.exists" if args.first().and_then(Value::as_i64) == Some(0xDEAD) => {
                 self.clock.advance(STALLED);
+                Ok(Value::Bool(false))
+            }
+            "object.exists" if args.first().and_then(Value::as_i64) == Some(0xBEEF) => {
+                self.clock.advance(A_MILLISECOND);
                 Ok(Value::Bool(false))
             }
             "player.get" if args.first().and_then(Value::as_str) == Some("name") => {
@@ -298,6 +305,44 @@ fn a_short_entry_the_system_stalls_is_not_over_its_budget() {
     vm.deliver(&mut host, &Event::new("stall", Value::map()))
         .expect("a stalled short entry completes");
     assert_eq!(host.console, ["done\t5050"]);
+}
+
+/// Behaviour: none (a unit check of the budget's measure; `core/budget-left` pins the call).
+#[test]
+fn a_plugin_reads_how_much_of_its_entrys_budget_is_left() {
+    let mut host = Recorder::default();
+    let mut vm = vm_of(&host, 4.0);
+    // The clock moves only as the host answers: a millisecond for object 0xBEEF, ten for 0xDEAD.
+    vm.load(
+        &mut host,
+        "main.lua",
+        "local function left(what) print(string.format('%s %.3f', what, task.budget_left())) end\n\
+         left('load')\n\
+         on('look', function()\n\
+           left('begins')\n\
+           local _ = game.world:get(0xBEEF)\n\
+           left('a millisecond on')\n\
+           _ = game.world:get(0xDEAD)\n\
+           left('past its deadline')\n\
+         end)",
+    )
+    .expect("load");
+    for _ in 0..2 {
+        vm.deliver(&mut host, &Event::new("look", Value::map()))
+            .expect("a short entry, though the host's answers took it past its deadline");
+    }
+    assert_eq!(
+        host.console,
+        [
+            "load 100.000",
+            "begins 4.000",
+            "a millisecond on 3.000",
+            "past its deadline 0.000",
+            "begins 4.000",
+            "a millisecond on 3.000",
+            "past its deadline 0.000",
+        ]
+    );
 }
 
 #[test]

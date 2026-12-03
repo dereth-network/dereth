@@ -5,12 +5,13 @@
 --
 -- This chunk runs once per VM, before the game's own layer and before the sandbox is sealed. It
 -- receives the host call, a compiler for the plugin's own modules, the traceback function, the
--- sources of the host's libraries written in Lua and a function answering the share of its budget
--- the entry in progress has spent, and returns the API table (whose entries become read-only
--- globals), the event dispatcher and the function run as each entry begins (which the engine
--- keeps and never exposes), and the kit the game's layer builds its namespaces from.
+-- sources of the host's libraries written in Lua, a function answering the share of its budget the
+-- entry in progress has spent and one answering the milliseconds of it left, and returns the API
+-- table (whose entries become read-only globals), the event dispatcher and the function run as each
+-- entry begins (which the engine keeps and never exposes), and the kit the game's layer builds its
+-- namespaces from.
 
-local hostcall, compile, traceback, libraries, budget_spent = ...
+local hostcall, compile, traceback, libraries, budget_spent, budget_left = ...
 
 local api = {}
 local handlers = {} -- event name -> list of functions, in registration order
@@ -148,6 +149,11 @@ api.task = {
 		local id = hostcall("task.timer", ms, false)
 		timers[id] = { co = co }
 		coroutine.yield()
+	end,
+	-- The milliseconds of its time budget the entry in progress has left (0 once it has run out),
+	-- so that a task's long loop can sleep before it is stopped.
+	budget_left = function()
+		return budget_left()
 	end,
 }
 

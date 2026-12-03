@@ -2,7 +2,7 @@
 
 **Provenance: design.** Generated from the plugin interface's own code, so it cannot drift from it. Do not edit it: `DERETH_TEST_GOLDEN=1 cargo test -p dereth-testkit --test cpu plugins::the_plugin_reference` rewrites it.
 
-Every capability a host may offer. A plugin lists the ones it cannot run without in `capabilities.required` (a host without one refuses to load it) and the ones it uses when they are there in `capabilities.optional`, checking them at run time with `host.has(name)`. Which host offers which is in the [README](../README.md#host-capabilities).
+Every capability a host may offer. A plugin lists the ones it cannot run without in `capabilities.required` (a host without one refuses to load it) and the ones it uses when they are there in `capabilities.optional`, checking them at run time with `host.has(name)` (an optional one the host does not know is left out, and `host.has` answers false for it). Which host offers which is in the [README](../README.md#host-capabilities).
 
 | capability | what it is |
 |---|---|

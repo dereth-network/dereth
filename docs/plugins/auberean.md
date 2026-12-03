@@ -43,9 +43,9 @@ without the `0x`).
 
 These work as in Dereth ([api.md](api.md)): `on` and `off`; `print` and `chat.print`; `chat.say`
 and `chat.command` (said or carried out as the player's typed line); `commands.add` and
-`commands.remove`; `task.every`, `task.after`, `task.spawn`, `task.sleep` and `task.cancel`;
-promises, `await` and `pawait`; `store.global`, `store.world` and `store.character`; `files.package`
-and the data folder; `ui.window`, `ui.hud`, a window's handles, `ui.toast` and `ui.status`;
+`commands.remove`; `task.every`, `task.after`, `task.spawn`, `task.sleep`, `task.cancel` and
+`task.budget_left`; promises, `await` and `pawait`; `store.global`, `store.world` and
+`store.character`; `files.package` and the data folder; `ui.window`, `ui.hud`, a window's handles, `ui.toast` and `ui.status`;
 `services`; `permissions`; `host`; `os`; `require`; `session.info`, `session.select_character` and
 `session.logout`.
 

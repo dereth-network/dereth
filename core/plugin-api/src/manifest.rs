@@ -236,7 +236,8 @@ pub struct Manifest {
     pub permissions: BTreeMap<Permission, String>,
     /// Host capabilities the plugin cannot run without.
     pub required: Vec<HostCapability>,
-    /// Host capabilities the plugin checks for at run time.
+    /// Host capabilities the plugin checks for at run time: those of them this host knows (an
+    /// optional capability it does not know is left out, as one it does not offer).
     pub optional: Vec<HostCapability>,
     /// Hosts (by `host.name`) the plugin does not run in.
     pub exclude_hosts: Vec<String>,
@@ -506,14 +507,16 @@ impl Manifest {
         }
         let caps = doc.get("capabilities");
         only_keys(caps, "capabilities", &["required", "optional"])?;
-        let cap_list = |key: &str| -> Result<Vec<HostCapability>, ManifestError> {
-            strings(caps.get(key), &format!("capabilities.{key}"))?
-                .into_iter()
-                .map(|s| HostCapability::parse(&s).ok_or(ManifestError::UnknownCapability(s)))
-                .collect()
-        };
-        let required = cap_list("required")?;
-        let optional = cap_list("optional")?;
+        let required = strings(caps.get("required"), "capabilities.required")?
+            .into_iter()
+            .map(|s| HostCapability::parse(&s).ok_or(ManifestError::UnknownCapability(s)))
+            .collect::<Result<Vec<_>, _>>()?;
+        // An optional capability is checked at run time, so one this host does not know (a newer
+        // host's) is left out here and is simply not there when the plugin asks for it.
+        let optional = strings(caps.get("optional"), "capabilities.optional")?
+            .iter()
+            .filter_map(|s| HostCapability::parse(s))
+            .collect();
         let hosts = doc.get("hosts");
         only_keys(hosts, "hosts", &["exclude"])?;
         let net = doc.get("net");
@@ -787,12 +790,51 @@ mod tests {
         );
         let doc = minimal().with(
             "capabilities",
+            Value::map().with(
+                "required",
+                vec![Value::from("ui.window"), Value::from("telepathy")],
+            ),
+        );
+        assert_eq!(
+            Manifest::from_value(&doc),
+            Err(ManifestError::UnknownCapability("telepathy".into())),
+            "a required capability the host does not know is refused"
+        );
+        let doc = minimal().with(
+            "capabilities",
             Value::map().with("needed", Value::List(vec![])),
         );
         assert_eq!(
             Manifest::from_value(&doc),
             Err(ManifestError::UnknownKey("capabilities.needed".into()))
         );
+    }
+
+    #[test]
+    fn an_optional_capability_the_host_does_not_know_is_left_out() {
+        use crate::capability::HostCapability;
+        let doc = minimal().with(
+            "capabilities",
+            Value::map()
+                .with("required", vec![Value::from("ui.window")])
+                .with(
+                    "optional",
+                    vec![
+                        Value::from("ui.hud"),
+                        Value::from("telepathy"),
+                        Value::from("nav.path"),
+                    ],
+                ),
+        );
+        let m = Manifest::from_value(&doc).expect("loads");
+        assert_eq!(m.required, [HostCapability::UiWindow]);
+        assert_eq!(m.optional, [HostCapability::UiHud, HostCapability::NavPath]);
+        // Still a list of strings.
+        let doc = minimal().with(
+            "capabilities",
+            Value::map().with("optional", vec![Value::from(1_i64)]),
+        );
+        assert!(Manifest::from_value(&doc).is_err());
     }
 
     #[test]

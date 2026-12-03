@@ -357,6 +357,7 @@ fn a_failing_or_runaway_plugin_is_suspended() {
 }
 
 fn a_plugin_that_needs_what_the_host_lacks_is_refused() {
+    assert_case("core", "optional-unknown");
     core(
         "refused",
         "plugins.load.a-plugin-that-needs-what-the-host-lacks-is-refused-with-the-reason",
@@ -378,6 +379,7 @@ fn the_character_store_opens_at_login_and_keeps_plain_values() {
 }
 
 fn timers_and_sleeping_tasks_run_on_the_frame_clock() {
+    assert_case("core", "budget-left");
     core(
         "timers",
         "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",

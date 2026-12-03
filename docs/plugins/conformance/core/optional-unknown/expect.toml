@@ -1,0 +1,4 @@
+says = "A plugin whose manifest lists as optional a capability the host does not know is loaded, and the host answers that it does not have it."
+[expect]
+status = "running"
+console = ["loaded\tfuture.capability\tfalse"]

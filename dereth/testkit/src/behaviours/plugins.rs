@@ -702,7 +702,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.load.a-plugin-that-needs-what-the-host-lacks-is-refused-with-the-reason",
         says: "A plugin that needs something this client does not offer is not loaded, and the \
-               player is told what is missing.",
+               player is told what is missing; one that lists as optional something the client \
+               does not know is loaded, and is told the client does not have it.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-LOAD"),
@@ -2822,6 +2823,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-reads-its-consumables-once-a-look-however-full-its-pack",
+        says: "The Tank sample reads its Consumables setting once each time it looks through the \
+               pack for a buff item, however many items the pack holds, and still finds the \
+               buff item the setting names; a look begun with little of its entry's time budget \
+               left waits for the next frame rather than run past it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-CONSUMABLES-ONCE"),
+        station: "dereth-testkit::cpu::plugins::tank_items::scenario_the_tank_reads_its_consumables_once_a_look_however_full_its_pack",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-reads-the-unknown-scrolls-it-can-learn",
         says: "With VTank's ReadUnknownScrolls the Tank takes and reads, once a corpse is looted, \
                a scroll the loot profile does not keep of a spell the character does not know and \
@@ -3611,7 +3624,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",
         says: "A plugin's repeating timer fires on its period until cancelled, a one-shot timer \
-               fires once, and a task that sleeps wakes after its delay, all on the frame clock.",
+               fires once, and a task that sleeps wakes after its delay, all on the frame clock; \
+               each entry reads how much of its time budget is left.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TASKS"),

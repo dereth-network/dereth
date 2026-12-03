@@ -15,6 +15,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - Fixed portals going missing or standing off their pedestals after portal travel.
 - Fixed a world's own contracts missing from the journal.
+- Plugins: a capability the client doesn't know no longer stops a plugin that lists it as optional.
+- Plugins: tasks can read how much of their time budget is left.
 
 ## 0.5.1 (2026-12-02)
 - Smoother frames while new areas load.

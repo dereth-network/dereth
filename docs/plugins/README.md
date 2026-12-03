@@ -118,7 +118,8 @@ run. Each entry into a plugin (loading it, or delivering one
 event) has a time budget, 4 ms by default, and a VM has a memory cap, 64 MiB by default. The
 time is the entry's, the host's answers to its calls included (a search, a pattern matched, a file
 written). A handler past its budget is stopped (a Lua script is told where it was, and has a
-millisecond to handle the error; a caught overrun still counts). Loading a plugin (its entry
+millisecond to handle the error; a caught overrun still counts), and an entry reads what is left
+of its budget with `task.budget_left()` ([api.md](api.md#tasks)). Loading a plugin (its entry
 file's top level) has twenty-five entries' budgets, and so has the entry telling it it is active
 (`context.begin`), where it sets itself up for that part of the session; neither is held to the
 plugin's share of the frame, and compiling its own source is not counted.

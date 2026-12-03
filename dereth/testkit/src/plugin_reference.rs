@@ -266,7 +266,9 @@ fn capabilities() -> String {
         "Host capabilities",
         "Every capability a host may offer. A plugin lists the ones it cannot run without in \
          `capabilities.required` (a host without one refuses to load it) and the ones it uses when \
-         they are there in `capabilities.optional`, checking them at run time with `host.has(name)`. \
+         they are there in `capabilities.optional`, checking them at run time with \
+         `host.has(name)` (an optional one the host does not know is left out, and `host.has` \
+         answers false for it). \
          Which host offers which is in the [README](../README.md#host-capabilities).",
     );
     s.push_str("\n| capability | what it is |\n|---|---|\n");

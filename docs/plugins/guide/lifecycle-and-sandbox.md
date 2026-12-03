@@ -98,8 +98,9 @@ In Lua the overrun is an error naming where the script was (`the plugin ran past
 whose loop wraps its step in `pcall` notes the error and sleeps, and lives on. Past that the entry
 is stopped whatever it catches, and an overrun the script caught still counts as one. Work too
 long for one entry (reading a spell book of thousands, a long file) belongs in a task that
-`task.sleep(0)`s between pieces. Inside a task the host's own libraries do this for their long
-work, `meta.load_met` of a large meta for one.
+`task.sleep(0)`s between pieces, once `task.budget_left()` (the milliseconds of the entry's budget
+left) runs low. Inside a task the host's own libraries do this for their long work,
+`meta.load_met` of a large meta for one.
 
 To see where a Lua plugin's time goes, start the desktop client with `DERETH_PLUGIN_PROFILE=1`.
 Every half minute each plugin writes to the client's log (`dereth::plugin` at debug) its entries

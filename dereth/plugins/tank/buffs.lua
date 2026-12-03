@@ -672,13 +672,33 @@ local function buff_spells_of(it)
 	return out
 end
 
--- The buff item to use now, and the buff it gives, or nil (looked for every two seconds).
+-- Inside a task, a look through the pack sleeps until the next frame once its entry has less than
+-- this many milliseconds of its time budget left, rather than be stopped. On a host without
+-- `task.budget_left` it never sleeps.
+local LOW_BUDGET_MS = 1
+local budget_left = task.budget_left
+local function pace()
+	if budget_left ~= nil and coroutine.isyieldable() and budget_left() < LOW_BUDGET_MS then
+		task.sleep(0)
+	end
+end
+
+-- The buff item to use now, and the buff it gives, or nil (looked for every two seconds). The
+-- Consumables are read once a look, however many items the pack holds.
 local consumable_look = nil
 function B.next_consumable(margin)
-	if #S.list("Consumables") == 0 or (consumable_look ~= nil and os.clock() - consumable_look < 2) then
+	if consumable_look ~= nil and os.clock() - consumable_look < 2 then
+		return nil
+	end
+	local listed = {}
+	for _, name in ipairs(S.list("Consumables")) do
+		listed[string.lower(name)] = true
+	end
+	if next(listed) == nil then
 		return nil
 	end
 	consumable_look = os.clock()
+	pace()
 	local cast = {}
 	for _, w in ipairs(B.wanted()) do
 		local cat = spells.category_of(w.family)
@@ -688,8 +708,9 @@ function B.next_consumable(margin)
 	end
 	local index = effect_index(game.player.enchantments or {})
 	for _, it in ipairs(game.inventory.items()) do
+		pace()
 		local worn = it.wielder ~= nil and it.wielder ~= 0
-		if not worn and S.listed("Consumables", it.name) and (used_at[it.id] == nil or os.clock() - used_at[it.id] > 2 * B.SHOW_WAIT) then
+		if not worn and listed[string.lower(tostring(it.name or ""))] and (used_at[it.id] == nil or os.clock() - used_at[it.id] > 2 * B.SHOW_WAIT) then
 			for _, sp in ipairs(buff_spells_of(it)) do
 				if sp.category ~= nil and not cast[sp.category] and (index.cat[sp.category] or 0) < margin then
 					return it, sp

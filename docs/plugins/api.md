@@ -56,6 +56,7 @@ Timers run on the host's frame clock, so a replay fires them on the same frames 
 | `task.cancel(id)` | cancels a timer |
 | `task.spawn(fn, ...)` | runs `fn(...)` as a task (a coroutine) that may sleep |
 | `task.sleep(ms)` | inside a task: waits `ms`, then carries on |
+| `task.budget_left()` | the milliseconds of its time budget the entry in progress has left, 0 once it has run out ([README](README.md#how-a-plugin-runs)) |
 
 Inside a task, the host's libraries split their long work (reading a large VTank meta, for one)
 over the task's entries: once an entry has spent a quarter of its budget, the work sleeps and
@@ -63,7 +64,9 @@ carries on in the next. That next entry may come in the same frame: after the fr
 host carries long work on while the plugin has spent less than a quarter of the time since the
 last frame (and no more than its share of the frame), so a client held to a low frame rate does
 not wait a frame for each piece. Anywhere else, a plugin's own coroutine inside a task included,
-it is the one entry's work.
+it is the one entry's work: a task's own long loop reads `task.budget_left()` and sleeps
+(`task.sleep(0)`) before its entry runs out, as `os.clock`, on the host's frame clock, does not
+move within an entry.
 
 A repeating timer that falls behind fires once and resumes its period from then: it does not burst.
 A plugin holds at most 256 timers at once (a sleeping task holds one); past that, starting another

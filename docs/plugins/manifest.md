@@ -58,7 +58,9 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
   with that reason.
 - Every permission must be one of [permissions.md](permissions.md), and its value is the reason
   the player is shown when asked.
-- Every capability must be one of the host capabilities in the [README](README.md).
+- Every capability under `required` must be one of the host capabilities in the
+  [README](README.md). One under `optional` that the host does not know (a newer host's) is left
+  out: the plugin loads, and `host.has` answers false for it.
 - `contexts`: a non-empty list of `world` (a character is in the world), `pregame` (the login
   and character screens, entering the world, after a disconnection) and `chargen` (the
   character creation screens); `["world"]` when absent. A plugin is active only while the
