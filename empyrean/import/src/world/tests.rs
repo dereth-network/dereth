@@ -1862,6 +1862,118 @@ fn a_room_is_there_by_its_landblocks_claimed_count_and_a_partial_files_whole_rec
     content(&path, None, None, &[dats]).expect("builds");
 }
 
+/// A world checked on its land is checked on the land as the server serves it: an AC1 dungeon the
+/// land took off and the world places something in is brought back, as the server brings it back,
+/// and the room is there.
+#[test]
+fn a_world_on_a_land_is_checked_with_the_dungeons_the_served_land_brings_back() {
+    use dereth_dat::container::{LOCAL_DATFILE, PORTAL_DATFILE};
+    use dereth_dat::overlay::{OverlayDir, OverlayWriter};
+    use dereth_dat::{DatFile, ModernDat};
+    use dereth_primitives::DataId;
+    let dir = Scratch::new("served-dungeon");
+    // A patch places a chest in the dungeon's room.
+    let mut own = WorldContent::default();
+    own.landblock_instances
+        .push(placed(0x718F_0001, 11, 0x018F_0100, [5.0, 5.0, 1.0]));
+    let rows = empyrean_world_db::write(&own, default_stamp())
+        .expect("written")
+        .into_values()
+        .collect::<String>();
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[("1999-12-sudden-season", Some(rows.as_str()))],
+    );
+    append(
+        &dir.0.join("patches/1999-12-sudden-season/patch.toml"),
+        "status = \"written\"\n",
+    );
+    let text = std::fs::read_to_string(&path)
+        .expect("world.toml")
+        .replace("format_version = 1", "format_version = 2")
+        + "[land]\nland_format = 1\nrecipes = \"land/recipes.tsv\"\n";
+    std::fs::write(&path, text).expect("world.toml");
+    // The AC1 files: a dungeon of one room under 0x018F.
+    let dats = dir.0.join("dats");
+    cell_file(
+        &dats,
+        1,
+        true,
+        vec![
+            info(0x018F, 1),
+            room(0x018F_0100, [0.0, 0.0, 0.0]),
+            info(0xA9B4, 0),
+        ],
+    );
+    dat(
+        &dats,
+        "client_portal.dat",
+        PORTAL_DATFILE,
+        1,
+        &[0x0600_0001],
+    );
+    dat(&dats, "client_local_English.dat", LOCAL_DATFILE, 1, &[]);
+    // The land takes the dungeon off.
+    let land = dir.0.join("land");
+    let cell = DatFile::open(&dats.join(ModernDat::Cell.file_name())).expect("the cell file");
+    let rev = dereth_dat::decompose::revision_over(&cell);
+    let mut w = OverlayWriter::open_or_create(
+        &OverlayDir::new(&land)
+            .expect("an overlay folder")
+            .container(ModernDat::Cell),
+        &cell,
+        ModernDat::Cell.file_name(),
+        "a land",
+        0,
+    )
+    .expect("the cell overlay");
+    w.tombstone(DataId(0x018F_0100), 0, rev)
+        .expect("the room taken off");
+    let (id, empty) = info(0x018F, 0);
+    w.put(DataId(id), &empty, 1, rev, 0)
+        .expect("the block emptied");
+    w.add_iteration(rev, 0).expect("its revision");
+    w.flush(0).expect("written");
+    drop(w);
+    let asked = dereth_pack::land::read(&path)
+        .expect("reads")
+        .expect("a land");
+    let built = dereth_pack::land::BuiltLand {
+        format: 1,
+        revision: 3,
+        recipe: asked.recipe_hex(),
+        recipe_generation: 1,
+        land: 3001,
+        world: "test-world land 3001".into(),
+        content: "aa".into(),
+    };
+    std::fs::write(land.join(dereth_pack::land::BUILT), built.text()).expect("land.toml");
+    let args = [
+        "--world".to_owned(),
+        path.display().to_string(),
+        "--dats".to_owned(),
+        dats.display().to_string(),
+        "--land".to_owned(),
+        land.display().to_string(),
+    ];
+    assert_eq!(run_check(&args), Ok(true));
+    // The land as it is, without the world's layer over it, has no room there.
+    let checks = super::open(&path, None, std::slice::from_ref(&dats))
+        .expect("opened")
+        .with_dats(
+            empyrean_world_db::closure::Dats::scan(std::slice::from_ref(&dats))
+                .expect("scanned")
+                .with_land(&land),
+        )
+        .check();
+    let errors = checks.iter().flat_map(|c| c.errors()).collect::<Vec<_>>();
+    assert!(
+        errors.iter().any(|e| e.starts_with("cell 0x018F0100: ")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn a_placed_portals_destination_outside_its_room_after_the_room_changes_is_the_layers_error() {
     use dereth_dat::container::PORTAL_DATFILE;

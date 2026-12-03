@@ -25,13 +25,15 @@
 //! the format the world names, made from the world's recipe, whatever converter made it. With
 //! `--dats` (the AC1 files the land lies over), it also checks the world on that land:
 //! - every layer that names no data files of its own is checked for closure against the AC1
-//!   files with the land's overlay over them. Give it the folder `lyceum publish` serves, which
-//!   holds the world's own records over the land (the dungeons it brings back, say);
+//!   files with the land's overlay over them, and the world's own layer laid over that as the
+//!   server lays it (the tables its rows make, and the AC1 dungeons it places things in that the
+//!   land took off);
 //! - every place the world at its newest layer sends a player (each portal's destination, each
 //!   emote's teleport) is tried as the server puts a player there ([`standing`]): one where a
 //!   person can't be placed, stands buried in a floor, is slid or lifted out of something, or is
 //!   in no room is an error (a warning when nothing places what sends a player there), said with
-//!   the nearest place found where a person stands; one left in the air is a warning.
+//!   the nearest place found where a person stands; one left in the air, or standing against a
+//!   ledge chest to head high, is a warning.
 //!
 //! `--report` (with `--land` and `--dats`) also writes into the file every place tried, those where
 //! a person stands too, as one JSON document ([`standing::report`]): each with its verdict, the
@@ -464,9 +466,33 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         }
     }
     let mut f = empyrean_world_db::world::open(&world, dumps.as_deref())?;
+    // The world at its newest layer, and the land as the server serves it to it: its own layer
+    // laid over the land (over the AC1 files it lies over, so only with them given).
+    let served = match &land {
+        Some(dir) if !dats.is_empty() => {
+            let files = land_files(&dats, dir)?;
+            let rows = table_rows_of(&world, None).unwrap_or_default();
+            let c = rows.into_iter().fold(
+                empyrean_content::MemContent::from_content(content(
+                    &world,
+                    None,
+                    dumps.as_deref(),
+                    &[],
+                )?),
+                empyrean_content::MemContent::table_rows,
+            );
+            let laid = ServedLand::lay(&c, &files, dir)?;
+            Some((files, c, laid))
+        }
+        _ => None,
+    };
+    let land_dir = served
+        .as_ref()
+        .map(|(_, _, laid)| laid.dir.as_path())
+        .or(land.as_deref());
     if !dats.is_empty() {
         let mut d = Dats::scan(&dats)?;
-        if let Some(dir) = &land {
+        if let Some(dir) = land_dir {
             d = d.with_land(dir);
         }
         if !json {
@@ -474,14 +500,10 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         }
         f = f.with_dats(d);
     }
-    // The places the world at its newest layer sends a player, each tried on the land (over the
-    // AC1 files it lies over, so only with them given).
-    let standing = match &land {
-        Some(dir) if !dats.is_empty() => {
-            let c = content(&world, None, dumps.as_deref(), &[])?;
-            let files = land_files(&dats, dir)?;
-            Some(standing::check(&c, &files, Some(dir))?)
-        }
+    // The places the world at its newest layer sends a player, each tried on the land as it is
+    // served.
+    let standing = match (&served, land_dir) {
+        (Some((files, c, _)), Some(dir)) => Some(standing::check(c.content(), files, Some(dir))?),
         _ => None,
     };
     if let (Some(path), Some(s)) = (&report, &standing) {
@@ -536,6 +558,69 @@ fn run_check(args: &[String]) -> Result<bool, String> {
         println!("contracts: error: {e}");
     }
     Ok(errors + standing_errors == 0)
+}
+
+/// The land a world is checked on as the server serves the world on it: the world's own layer (the
+/// tables its rows make, and the AC1 dungeons it places things in that the land took off) laid over
+/// the land as the server lays it at start ([`served_overlay`]), in a folder of its own that goes
+/// when this does; the land itself when the world lays nothing over it.
+///
+/// [`served_overlay`]: empyrean_world::managers::world_starts::served_overlay
+struct ServedLand {
+    /// The land as served.
+    dir: PathBuf,
+    /// The folder made for it, if one was.
+    made: Option<PathBuf>,
+}
+
+impl ServedLand {
+    /// The land in `land`, over the AC1 files in `files`, as the server serves the world `c` on it.
+    ///
+    /// # Errors
+    /// Files that don't open, or a layer that won't lay.
+    fn lay(c: &empyrean_content::MemContent, files: &Path, land: &Path) -> Result<Self, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let open = || {
+            empyrean_dat::RealDats::open_era(files, dereth_primitives::ContainerEra::Modern)
+                .map_err(|e| format!("{}: {e}", files.display()))
+        };
+        let over =
+            empyrean_dat::DatManager::initialize(std::sync::Arc::new(open()?.with_overlay(land)?))
+                .map_err(|e| format!("{}: {e:?}", land.display()))?;
+        let made = std::env::temp_dir().join(format!(
+            "empyrean-check-land-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&made);
+        std::fs::create_dir_all(&made).map_err(|e| format!("{}: {e}", made.display()))?;
+        let mut out = Self {
+            dir: land.to_path_buf(),
+            made: Some(made.clone()),
+        };
+        let bases = open()?.base_files();
+        let laid = empyrean_world::managers::world_starts::served_overlay(
+            over.portal_dat().try_char_gen().map(|t| &**t),
+            over.portal_dat().try_contract_table().map(|t| &**t),
+            c,
+            || Ok(bases),
+            land,
+            &made.join("served"),
+        )?;
+        if let Some((dir, _)) = laid {
+            out.dir = dir;
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for ServedLand {
+    fn drop(&mut self) {
+        if let Some(made) = &self.made {
+            let _ = std::fs::remove_dir_all(made);
+        }
+    }
 }
 
 /// The folder among `dats` (and the folders below them) whose AC1 files the land in `land` was

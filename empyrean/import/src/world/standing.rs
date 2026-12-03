@@ -20,7 +20,10 @@
 //!
 //! A body set down onto a floor straight below (a destination a little over its floor) stands. One
 //! left in the air falls when it arrives: said as a warning, with how far, where a floor is found
-//! within [`DEEPEST`] below.
+//! within [`DEEPEST`] below. One where a person stands against a ledge chest to head high
+//! ([`ledge`]) is said as a warning too: at a raised floor's edge a player arriving there can be
+//! stuck under it, which a person put down straight over the spot doesn't find, as it slides off
+//! the edge.
 //!
 //! Each fault is said once, with what sends a player there, and with the nearest place a person
 //! stands, where one is found ([`suggest`]): straight over the spot, up to [`HIGHEST`] higher, else
@@ -71,6 +74,29 @@ const LIFTS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75];
 /// How far from straight over the destination a person put down higher may rest and the floor it
 /// rests on still be over the destination, in meters.
 const OVERHEAD: f32 = 0.3;
+
+/// How far out from a place to stand a person is put down to find a ledge beside it, in meters:
+/// about the body's reach.
+const BESIDE: [f32; 2] = [0.5, 0.75];
+
+/// The eight headings a ledge is looked for along: east, then each an eighth of a turn on.
+const HEADINGS: [[f32; 2]; 8] = {
+    use std::f32::consts::FRAC_1_SQRT_2 as H;
+    [
+        [1.0, 0.0],
+        [H, H],
+        [0.0, 1.0],
+        [-H, H],
+        [-1.0, 0.0],
+        [-H, -H],
+        [0.0, -1.0],
+        [H, -H],
+    ]
+};
+
+/// How high over the feet the top of a ledge beside a place to stand may be and a player arriving
+/// there be stuck under its edge, in meters: chest to head high. A lower ledge is a step.
+const LEDGE: f32 = 1.0;
 
 /// How a row sends a player to a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -431,6 +457,46 @@ fn rests(w: &mut World, probe: dereth_physics::PhysHandle, pos: &Position) -> Op
     rested.then(|| in_frame_of(pos, &t.sphere_path.curr_pos))
 }
 
+/// For a place a person stands, how high over its feet the top of a ledge beside it is, where one
+/// is chest to head high ([`LEDGE`] up to the highest of [`LIFTS`]): a person put down that high
+/// [`BESIDE`] it, in each of eight directions, rests on it (let down onto it from where it was put
+/// down, if left in the air). Such a place stands, but at a raised floor's edge a player arriving
+/// there can be stuck under it, which a body put down straight over the place doesn't find: it
+/// slides off the edge. `guid` keys the body it makes, which it takes out of the world again.
+pub fn ledge(w: &mut World, pos: &Position, guid: u32) -> Option<f32> {
+    let Placed::At(at, _) = place(w, pos, guid) else {
+        return None;
+    };
+    let feet = in_frame_of(pos, &at).z;
+    let top = LIFTS[LIFTS.len() - 1];
+    let probe = phys_ext::make_object(w, BODY, guid.wrapping_add(1), true);
+    let mut found = None;
+    'out: for r in BESIDE {
+        for [dx, dy] in HEADINGS {
+            for lift in LIFTS.into_iter().filter(|l| *l >= LEDGE) {
+                let mut down = *pos;
+                down.frame.origin.x += r * dx;
+                down.frame.origin.y += r * dy;
+                down.frame.origin.z += lift;
+                let mut rest = rests(w, probe, &down);
+                while rest.is_none() && down.frame.origin.z > feet + LEDGE {
+                    down.frame.origin.z -= 0.05;
+                    rest = rests(w, probe, &down);
+                }
+                if let Some(rest) = rest {
+                    let rise = rest.z - feet;
+                    if (LEDGE..=top).contains(&rise) {
+                        found = Some(rise);
+                        break 'out;
+                    }
+                }
+            }
+        }
+    }
+    phys_ext::destroy_object(w, probe);
+    found
+}
+
 /// What becomes of a person put down at `pos` in `w`, its landblocks loaded. `guid` keys the
 /// bodies it makes, which it takes out of the world again.
 pub fn verdict(w: &mut World, pos: &Position, guid: u32) -> Verdict {
@@ -617,10 +683,17 @@ pub fn check_in(w: &mut World, c: &WorldContent) -> Said {
         let sent = d.sent();
         if v == Verdict::Stands {
             out.stands += 1;
+            let said = ledge(w, &d.position, guid).map(|rise| {
+                let line = format!(
+                    "{place}: a person stands against a ledge chest-to-head high, its top {rise:.2} m over the feet: a player arriving may be stuck under its edge ({sent})"
+                );
+                out.warnings.push(line.clone());
+                ("warning", line)
+            });
             out.each.push(Tried {
                 destination: d,
                 verdict: v,
-                said: None,
+                said,
                 instead: None,
                 over: None,
             });
@@ -962,6 +1035,32 @@ mod tests {
             let lift = s.frame.origin.z + 12.0;
             assert!(lift > 0.0 && lift < 0.05, "{s:?}");
             assert_eq!(verdict(&mut w, &s, 0x7F00_0010), Verdict::Stands);
+        }
+
+        /// Caul's Oasis portal sets a person at the foot of a ledge whose top is 1.2 m over its
+        /// feet: it stands there, and the check says so as a warning; on the open land west of
+        /// Holtburg there is no ledge.
+        #[test]
+        fn a_person_beside_a_ledge_chest_to_head_high_stands_and_is_warned_of() {
+            let mut w = world_with(0x0D07);
+            let oasis = at(0x0D07_0014, 63.685, 84.12, 52.314);
+            assert_eq!(verdict(&mut w, &oasis, 0x7F00_0010), Verdict::Stands);
+            let rise = ledge(&mut w, &oasis, 0x7F00_0010).expect("a ledge");
+            assert!((rise - 1.2).abs() < 0.05, "{rise}");
+            let mut w = world_with(0xA8B4);
+            let probe = at(0xA8B4_0025, 100.0, 100.0, 0.0);
+            let ground = w.physics.terrain_height_at(&probe).expect("land");
+            let open = at(0xA8B4_0025, 100.0, 100.0, ground);
+            assert_eq!(ledge(&mut w, &open, 0x7F00_0010), None);
+            let mut c = WorldContent::default();
+            c.weenies
+                .push(super::portal(1, 0x0D07_0014, [63.685, 84.12, 52.314]));
+            let s = check(&c, &dereth_dat::testing::dat_dir(), None).expect("checked");
+            assert_eq!((s.tried, s.stands, s.errors.len()), (1, 1, 0));
+            assert_eq!(
+                s.warnings,
+                ["0x0D070014 [63.685 84.120 52.3140]: a person stands against a ledge chest-to-head high, its top 1.20 m over the feet: a player arriving may be stuck under its edge (sent by portal 1 \"\")"],
+            );
         }
 
         /// A small world whose portals lead to those places, checked on the retail files: its
