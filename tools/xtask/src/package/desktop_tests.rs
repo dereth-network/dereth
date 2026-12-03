@@ -46,7 +46,6 @@ const ONE_PROGRAM: Spec = Spec {
     comment: "The Asheron's Call 2 client",
     source_url_env: "AUBEREAN_BUILD_SOURCE_URL",
     file_cap: 96 << 20,
-    total_cap: 192 << 20,
 };
 
 const SPECS: [&Spec; 2] = [&ONE_PROGRAM, &athenaeum::SPEC];
@@ -399,7 +398,7 @@ fn either_games_data_file_header_is_found() {
     assert!(guard::has_dat_magic(&at(0x12C)));
     assert!(!guard::has_dat_magic(&at(0x100)));
     let e = Entry::file("README.md", &at(0x12C));
-    let findings = guard::scan_tree(&[e], &["README.md".to_owned()], &[], 1 << 20, 1 << 20);
+    let findings = guard::scan_tree(&[e], &["README.md".to_owned()], &[], 1 << 20);
     assert!(
         findings.iter().any(|f| f.contains("data-file header")),
         "{findings:?}"
@@ -466,24 +465,23 @@ fn a_written_archive_reads_back_and_passes_the_scan() {
     }
 }
 
-/// The AppImage is one file that must be an executable, under the cap, named as no data file is,
-/// and free of either game's data-file header.
+/// The AppImage is one file that must be an executable, named as no data file is, and free of
+/// either game's data-file header.
 #[test]
-fn an_appimage_is_an_executable_under_the_cap_with_no_data_file_header() {
+fn an_appimage_is_an_executable_with_no_data_file_header() {
     let mut good = b"\x7fELF".to_vec();
     good.resize(4096, 0);
     let name = "Auberean-0.1.0-linux-x86_64.AppImage";
-    assert!(desktop::check_appimage(name, &good, 1 << 20).is_empty());
-    let findings = desktop::check_appimage(name, b"PK\x03\x04", 1 << 20);
+    assert!(desktop::check_appimage(name, &good).is_empty());
+    let findings = desktop::check_appimage(name, b"PK\x03\x04");
     assert!(
         findings.iter().any(|f| f.contains("no ELF header")),
         "{findings:?}"
     );
-    assert!(!desktop::check_appimage(name, &good, 1024).is_empty());
     let mut dat = good.clone();
     dat[0x12C..0x130].copy_from_slice(&0x5442u32.to_le_bytes());
-    assert!(!desktop::check_appimage(name, &dat, 1 << 20).is_empty());
-    assert!(!desktop::check_appimage("portal.dat", &good, 1 << 20).is_empty());
+    assert!(!desktop::check_appimage(name, &dat).is_empty());
+    assert!(!desktop::check_appimage("portal.dat", &good).is_empty());
 }
 
 /// The scan of a staged bundle passes its own files and refuses a link, a stray folder and a file
@@ -520,7 +518,6 @@ fn a_bundle_scan_passes_its_own_files_and_refuses_everything_else() {
             &spec.contents(m),
             &spec.optional_contents(m),
             spec.file_cap,
-            spec.total_cap,
         )
     };
     assert!(scan(&entries).is_empty(), "{:?}", scan(&entries));

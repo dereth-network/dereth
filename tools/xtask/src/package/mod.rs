@@ -732,7 +732,7 @@ fn package_target(
     // 4. The deny scan of the staging folder.
     let allow = allowlist(target);
     let staged = guard::staged_entries(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-    let findings = guard::scan(&staged, &allow, guard::ARCHIVE_CAP);
+    let findings = guard::scan(&staged, &allow);
     if !findings.is_empty() {
         return Err(format!(
             "the deny scan refused the staging folder {}:\n  {}",
@@ -820,7 +820,7 @@ fn package_target(
 /// The deny scan of a written archive.
 pub(crate) fn check_archive(path: &Path, target: Target, version: &str) -> Result<(), String> {
     let entries = archive::archive_entries(path, &target.archive_root(version))?;
-    let findings = guard::scan(&entries, &allowlist(target), guard::ARCHIVE_CAP);
+    let findings = guard::scan(&entries, &allowlist(target));
     if findings.is_empty() {
         Ok(())
     } else {

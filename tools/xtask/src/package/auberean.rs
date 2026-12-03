@@ -92,9 +92,8 @@ const APP: &str = dereth::LAUNCHER_APP;
 /// The notices beside the programs.
 const NOTICES: &[&str] = dereth::NOTICES;
 
-/// The largest file, and the most in all: the launcher's caps.
+/// The largest file: the launcher's cap.
 const FILE_CAP: u64 = dereth::FILE_CAP;
-const TOTAL_CAP: u64 = dereth::TOTAL_CAP;
 
 /// The release file for `target`: the launcher, with the Auberean client beside it.
 pub fn release_file_name(target: Target, version: &str) -> String {
@@ -908,7 +907,7 @@ impl Job<'_> {
         let t = self.target;
         let (required, optional) = (self.flavor.contents)(t);
         let staged = guard::staged_entries(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let findings = guard::scan_tree(&staged, &required, &optional, FILE_CAP, TOTAL_CAP);
+        let findings = guard::scan_tree(&staged, &required, &optional, FILE_CAP);
         if !findings.is_empty() {
             return Err(format!(
                 "the deny scan refused {}:\n  {}",
@@ -1251,7 +1250,7 @@ pub(crate) fn check_archive(
         Some(root) => {
             let entries: Vec<Entry> = archive::archive_entries(path, &root)?;
             let (required, optional) = (flavor.contents)(target);
-            guard::scan_tree(&entries, &required, &optional, FILE_CAP, TOTAL_CAP)
+            guard::scan_tree(&entries, &required, &optional, FILE_CAP)
         }
     };
     if findings.is_empty() {

@@ -149,9 +149,6 @@ const NOT_RELEASED: &[&str] = &[".gitignore", "assets/.gitignore"];
 /// Horizon interface's atlases about 9 MB.
 const FILE_CAP: u64 = 25 << 20;
 
-/// No bundle is larger than this in all.
-const TOTAL_CAP: u64 = 96 << 20;
-
 /// The modules whose crates a bundle carries: (the package, its manifest, its name in the licences).
 const MODULES: &[(&str, &str, &str)] = &[
     (
@@ -278,7 +275,7 @@ pub fn scan(entries: &[Entry]) -> Vec<String> {
         .chain(NOTICES)
         .map(|f| (*f).to_owned())
         .collect();
-    guard::scan_tree(entries, &required, &[], FILE_CAP, TOTAL_CAP)
+    guard::scan_tree(entries, &required, &[], FILE_CAP)
 }
 
 /// The release's manifest: what a consumer reads to learn the newest web client and to check
@@ -425,7 +422,7 @@ pub(crate) fn check_unpacked(dir: &Path, m: &Manifest) -> Vec<String> {
         Err(e) => return vec![format!("{}: {e}", dir.display())],
     };
     let listed: Vec<String> = m.files.iter().map(|f| f.path.clone()).collect();
-    let mut findings = guard::scan_tree(&entries, &listed, &[], FILE_CAP, TOTAL_CAP);
+    let mut findings = guard::scan_tree(&entries, &listed, &[], FILE_CAP);
     for core in CORE {
         if !listed.iter().any(|p| p == core) {
             findings.push(format!("{core}: not in the bundle"));

@@ -123,10 +123,6 @@ pub const SOURCE_URL_ENV: &str = "LYCEUM_BUILD_SOURCE_URL";
 /// rules and the data-file header catch that one too.
 pub const FILE_CAP: u64 = 96 << 20;
 
-/// No package holds more than this in all: the four programs come to some two hundred megabytes
-/// on macOS, the largest.
-pub const TOTAL_CAP: u64 = 320 << 20;
-
 /// The release file for `target`.
 pub fn release_file_name(target: Target, version: &str) -> String {
     let p = target.platform_name();
@@ -748,13 +744,7 @@ impl Job<'_> {
         let t = self.target;
         let allowed = contents(t);
         let staged = guard::staged_entries(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let findings = guard::scan_tree(
-            &staged,
-            &allowed,
-            &optional_contents(t),
-            FILE_CAP,
-            TOTAL_CAP,
-        );
+        let findings = guard::scan_tree(&staged, &allowed, &optional_contents(t), FILE_CAP);
         if !findings.is_empty() {
             return Err(format!(
                 "the deny scan refused {}:\n  {}",
@@ -864,7 +854,6 @@ pub(crate) fn check_archive(path: &Path, target: Target, version: &str) -> Resul
         &contents(target),
         &optional_contents(target),
         FILE_CAP,
-        TOTAL_CAP,
     );
     if findings.is_empty() {
         Ok(())

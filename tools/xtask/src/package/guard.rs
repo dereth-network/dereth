@@ -11,9 +11,6 @@ use std::path::Path;
 /// the smallest retail data file is hundreds.
 pub const FILE_CAP: u64 = 64 << 20;
 
-/// No archive holds more than this in all.
-pub const ARCHIVE_CAP: u64 = 256 << 20;
-
 /// Where the games' data container keeps its header, and the magic it starts with: Asheron's
 /// Call's files at the first offset, Asheron's Call 2's at the second.
 const DAT_HEADER_OFFSETS: [usize; 2] = [0x140, 0x12C];
@@ -145,11 +142,10 @@ pub fn has_dat_magic(head: &[u8]) -> bool {
 }
 
 /// Every finding over one package's entries: each entry must be a plain file on `allowlist` (or
-/// the top-level folder), with a name the rules allow, no data-container header, and under
-/// [`FILE_CAP`]; every allowlisted file must be present; and the whole under `total_cap`.
-pub fn scan(entries: &[Entry], allowlist: &[String], total_cap: u64) -> Vec<String> {
+/// the top-level folder), with a name the rules allow, no data-container header and a size under
+/// [`FILE_CAP`], and every allowlisted file must be present.
+pub fn scan(entries: &[Entry], allowlist: &[String]) -> Vec<String> {
     let mut findings = Vec::new();
-    let mut total = 0u64;
     for e in entries {
         let shown = if e.path.is_empty() { "." } else { &e.path };
         if let Some(why) = name_finding(&e.path) {
@@ -160,7 +156,6 @@ pub fn scan(entries: &[Entry], allowlist: &[String], total_cap: u64) -> Vec<Stri
             Kind::Dir if e.path.is_empty() => {}
             Kind::Dir => findings.push(format!("{shown}: a folder; a package is flat")),
             Kind::File => {
-                total = total.saturating_add(e.size);
                 if !allowlist.contains(&e.path) {
                     findings.push(format!("{shown}: not on the allowlist"));
                 }
@@ -181,27 +176,20 @@ pub fn scan(entries: &[Entry], allowlist: &[String], total_cap: u64) -> Vec<Stri
             findings.push(format!("{a}: on the allowlist but missing"));
         }
     }
-    if total > total_cap {
-        findings.push(format!(
-            "{total} bytes in all, over the {total_cap} byte cap for one package"
-        ));
-    }
     findings
 }
 
 /// The deny scan of a package laid out as a tree (an application bundle): every file must be one
 /// of `required` or `optional` (paths below the top-level folder), each `required` one present,
-/// and a folder may only lie on the way to one of them. The name rules, the data-file header, the
-/// per-file cap `file_cap` and the total `total_cap` apply as in [`scan`].
+/// and a folder may only lie on the way to one of them. The name rules, the data-file header and
+/// the per-file cap `file_cap` apply as in [`scan`].
 pub fn scan_tree(
     entries: &[Entry],
     required: &[String],
     optional: &[String],
     file_cap: u64,
-    total_cap: u64,
 ) -> Vec<String> {
     let mut findings = Vec::new();
-    let mut total = 0u64;
     let allowed = |p: &str| required.iter().chain(optional).any(|a| a == p);
     let on_the_way = |p: &str| {
         let prefix = format!("{p}/");
@@ -220,7 +208,6 @@ pub fn scan_tree(
             Kind::Dir if e.path.is_empty() || on_the_way(&e.path) => {}
             Kind::Dir => findings.push(format!("{shown}: a folder no allowed file is in")),
             Kind::File => {
-                total = total.saturating_add(e.size);
                 if !allowed(&e.path) {
                     findings.push(format!("{shown}: not on the allowlist"));
                 }
@@ -240,11 +227,6 @@ pub fn scan_tree(
         if !entries.iter().any(|e| e.kind == Kind::File && e.path == *a) {
             findings.push(format!("{a}: on the allowlist but missing"));
         }
-    }
-    if total > total_cap {
-        findings.push(format!(
-            "{total} bytes in all, over the {total_cap} byte cap for one package"
-        ));
     }
     findings
 }

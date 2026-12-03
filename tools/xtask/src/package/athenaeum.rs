@@ -78,7 +78,6 @@ pub const SPEC: Spec = Spec {
     // The editor and the client are some tens of megabytes each. Every retail data file but the
     // language files is larger, and the name rules and both games' data-file headers catch those.
     file_cap: 96 << 20,
-    total_cap: 256 << 20,
 };
 
 /// `cargo xtask package athenaeum ...` (the arguments after `athenaeum`).

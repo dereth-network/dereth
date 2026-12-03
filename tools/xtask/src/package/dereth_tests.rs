@@ -321,7 +321,7 @@ fn a_release_carries_the_art_tool_beside_the_client() {
                 head: Vec::new(),
             })
             .collect();
-        let findings = guard::scan_tree(&without, &required, &[], 1 << 20, 1 << 20);
+        let findings = guard::scan_tree(&without, &required, &[], 1 << 20);
         assert!(findings.iter().any(|f| f.contains(&name)), "{findings:?}");
     }
 }
@@ -361,7 +361,7 @@ fn a_release_carries_the_relay_and_its_license_beside_the_client() {
                     head: Vec::new(),
                 })
                 .collect();
-            let findings = guard::scan_tree(&without, &required, &[], 1 << 20, 1 << 20);
+            let findings = guard::scan_tree(&without, &required, &[], 1 << 20);
             assert!(findings.iter().any(|f| f.contains(name)), "{findings:?}");
         }
     }
@@ -531,13 +531,7 @@ fn a_release_carries_no_plugins() {
     let root = dereth::archive_root(w, V).expect("a zip");
     let bytes = archive::zip_bytes(&root, &members, 1_700_000_000).expect("zip");
     let entries = archive::relative_to_root(archive::zip_entries(&bytes).expect("reads"), &root);
-    let findings = guard::scan_tree(
-        &entries,
-        &required,
-        &optional,
-        dereth::FILE_CAP,
-        dereth::TOTAL_CAP,
-    );
+    let findings = guard::scan_tree(&entries, &required, &optional, dereth::FILE_CAP);
     assert!(
         findings
             .iter()
@@ -619,15 +613,8 @@ fn mac_bundle_entries() -> Vec<Entry> {
 #[test]
 fn a_bundle_scan_passes_its_own_files_and_refuses_everything_else() {
     let (required, optional) = dereth::contents(target(MAC_ARM));
-    let scan = |entries: &[Entry]| {
-        guard::scan_tree(
-            entries,
-            &required,
-            &optional,
-            dereth::FILE_CAP,
-            dereth::TOTAL_CAP,
-        )
-    };
+    let scan =
+        |entries: &[Entry]| guard::scan_tree(entries, &required, &optional, dereth::FILE_CAP);
     assert_eq!(scan(&mac_bundle_entries()), Vec::<String>::new());
 
     let mut stray = mac_bundle_entries();
@@ -689,13 +676,7 @@ fn a_written_windows_launcher_zip_reads_back_and_passes_the_scan() {
     let bytes = archive::zip_bytes(&root, &members, 1_700_000_000).expect("zip");
     let entries = archive::relative_to_root(archive::zip_entries(&bytes).expect("reads"), &root);
     assert_eq!(
-        guard::scan_tree(
-            &entries,
-            &required,
-            &optional,
-            dereth::FILE_CAP,
-            dereth::TOTAL_CAP
-        ),
+        guard::scan_tree(&entries, &required, &optional, dereth::FILE_CAP),
         Vec::<String>::new()
     );
 }

@@ -100,7 +100,7 @@ fn clean_entries(t: Target) -> Vec<Entry> {
 fn the_complete_allowlist_of_plain_files_passes_the_scan() {
     let t = target(LINUX_X64);
     assert_eq!(
-        guard::scan(&clean_entries(t), &allowlist(t), guard::ARCHIVE_CAP),
+        guard::scan(&clean_entries(t), &allowlist(t)),
         Vec::<String>::new()
     );
 }
@@ -118,7 +118,7 @@ fn a_file_with_the_data_header_is_refused_whatever_its_name() {
         .find(|e| e.path == "README.md")
         .expect("on the allowlist");
     *readme = Entry::file("README.md", &bytes);
-    let findings = guard::scan(&entries, &allowlist(t), guard::ARCHIVE_CAP);
+    let findings = guard::scan(&entries, &allowlist(t));
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("data-file header"), "{findings:?}");
     // The same magic one byte away is not the header.
@@ -173,7 +173,7 @@ fn links_folders_strays_gaps_and_oversized_files_are_each_refused() {
     let with = |extra: Entry| {
         let mut e = clean_entries(t);
         e.push(extra);
-        guard::scan(&e, &allow, guard::ARCHIVE_CAP)
+        guard::scan(&e, &allow)
     };
     let link = with(Entry {
         path: "dats".to_owned(),
@@ -197,7 +197,7 @@ fn links_folders_strays_gaps_and_oversized_files_are_each_refused() {
 
     let mut missing = clean_entries(t);
     missing.retain(|e| e.path != "NOTICE.txt");
-    let gap = guard::scan(&missing, &allow, guard::ARCHIVE_CAP);
+    let gap = guard::scan(&missing, &allow);
     assert!(
         gap.iter()
             .any(|f| f.contains("NOTICE.txt") && f.contains("missing")),
@@ -209,15 +209,51 @@ fn links_folders_strays_gaps_and_oversized_files_are_each_refused() {
         .find(|e| e.path == "empyrean-server")
         .expect("listed")
         .size = guard::FILE_CAP + 1;
-    let over = guard::scan(&big, &allow, guard::ARCHIVE_CAP);
+    let over = guard::scan(&big, &allow);
     assert!(
         over.iter().any(|f| f.contains("cap for one file")),
         "{over:?}"
     );
-    let total = guard::scan(&clean_entries(t), &allow, 10);
-    assert!(
-        total.iter().any(|f| f.contains("cap for one package")),
-        "{total:?}"
+}
+
+/// Files each within the cap for one file pass however much they come to together, in a flat
+/// package and in a bundle alike.
+#[test]
+fn no_cap_holds_a_whole_package_however_large() {
+    let t = target(LINUX_X64);
+    let allow = allowlist(t);
+    let mut full = clean_entries(t);
+    for e in &mut full {
+        if e.kind == Kind::File {
+            e.size = guard::FILE_CAP;
+        }
+    }
+    let total: u64 = full.iter().map(|e| e.size).sum();
+    assert!(total > 4 * guard::FILE_CAP, "{total}");
+    assert_eq!(guard::scan(&full, &allow), Vec::<String>::new());
+
+    let tree: Vec<String> = (0..64).map(|i| format!("bin/program-{i}")).collect();
+    let mut entries = vec![
+        Entry {
+            path: String::new(),
+            kind: Kind::Dir,
+            size: 0,
+            head: Vec::new(),
+        },
+        Entry {
+            path: "bin".to_owned(),
+            kind: Kind::Dir,
+            size: 0,
+            head: Vec::new(),
+        },
+    ];
+    entries.extend(tree.iter().map(|p| Entry {
+        size: 1 << 30,
+        ..Entry::file(p, b"x")
+    }));
+    assert_eq!(
+        guard::scan_tree(&entries, &tree, &[], 1 << 30),
+        Vec::<String>::new()
     );
 }
 
@@ -239,7 +275,7 @@ fn the_staging_walk_reports_nested_folders_and_file_heads() {
     let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(paths, ["", "README.md", "inner", "inner/portal.dat"]);
     assert_eq!(entries[1].head, b"hello");
-    let findings = guard::scan(&entries, &["README.md".to_owned()], guard::ARCHIVE_CAP);
+    let findings = guard::scan(&entries, &["README.md".to_owned()]);
     assert!(
         findings.iter().any(|f| f.starts_with("inner:")),
         "{findings:?}"
@@ -385,11 +421,7 @@ fn the_archive_scan_refuses_strays_links_and_escapes_in_the_written_archive() {
         } else {
             archive::tar_gz_entries(bytes).expect("read")
         };
-        guard::scan(
-            &archive::relative_to_root(raw, &root),
-            &allowlist(t),
-            guard::ARCHIVE_CAP,
-        )
+        guard::scan(&archive::relative_to_root(raw, &root), &allowlist(t))
     };
     let clean = archive::tar_gz_bytes(&root, &good, 0).expect("tar.gz");
     assert_eq!(scan(&clean, false), Vec::<String>::new());
@@ -421,7 +453,7 @@ fn the_archive_scan_refuses_strays_links_and_escapes_in_the_written_archive() {
     tar.extend_from_slice(&link);
     tar.resize(tar.len() + 1024, 0);
     let entries = archive::relative_to_root(archive::tar_entries(&tar).expect("read"), &root);
-    let found = guard::scan(&entries, &allowlist(t), guard::ARCHIVE_CAP);
+    let found = guard::scan(&entries, &allowlist(t));
     assert!(
         found.iter().any(|f| f.starts_with("dats: a symbolic link")),
         "{found:?}"

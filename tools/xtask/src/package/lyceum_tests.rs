@@ -338,9 +338,7 @@ fn bundle_entries() -> Vec<Entry> {
 #[test]
 fn a_package_scan_passes_its_own_files_and_refuses_everything_else() {
     let allowed = lyceum::contents(target(MAC_ARM));
-    let scan = |entries: &[Entry]| {
-        guard::scan_tree(entries, &allowed, &[], lyceum::FILE_CAP, lyceum::TOTAL_CAP)
-    };
+    let scan = |entries: &[Entry]| guard::scan_tree(entries, &allowed, &[], lyceum::FILE_CAP);
     assert_eq!(scan(&bundle_entries()), Vec::<String>::new());
 
     let mut stray = bundle_entries();

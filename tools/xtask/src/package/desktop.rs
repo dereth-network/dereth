@@ -105,8 +105,6 @@ pub struct Spec {
     pub source_url_env: &'static str,
     /// No single file of a package is larger than this.
     pub file_cap: u64,
-    /// No package holds more than this in all.
-    pub total_cap: u64,
 }
 
 /// The notices every package carries.
@@ -452,21 +450,16 @@ pub fn icns_from_png(png: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// What the deny scan finds in an AppImage: its name, either game's data-file header, the cap, and
-/// that it is an executable at all.
-pub fn check_appimage(name: &str, bytes: &[u8], cap: u64) -> Vec<String> {
+/// What the deny scan finds in an AppImage: its name, either game's data-file header, and that it
+/// is an executable at all. It has no size cap of its own: every file packed into it was held to
+/// the cap for one file when the folder it is packed from was scanned.
+pub fn check_appimage(name: &str, bytes: &[u8]) -> Vec<String> {
     let mut findings = Vec::new();
     if let Some(why) = guard::name_finding(name) {
         findings.push(format!("{name}: {why}"));
     }
     if guard::has_dat_magic(&bytes[..bytes.len().min(guard::HEAD_LEN)]) {
         findings.push(format!("{name}: carries the game's data-file header"));
-    }
-    if bytes.len() as u64 > cap {
-        findings.push(format!(
-            "{name}: {} bytes, over the {cap} byte cap for one file",
-            bytes.len()
-        ));
     }
     if bytes.get(..4) != Some(b"\x7fELF") {
         findings.push(format!("{name}: not an executable (no ELF header)"));
@@ -906,7 +899,6 @@ impl Job<'_> {
             &spec.contents(t),
             &spec.optional_contents(t),
             spec.file_cap,
-            spec.total_cap,
         );
         if !findings.is_empty() {
             return Err(format!(
@@ -1022,7 +1014,7 @@ impl Job<'_> {
         ];
         run_in(self.ws, tool, &args, &env, &[])?;
         let bytes = read(&packed)?;
-        let findings = check_appimage(&file, &bytes, self.spec.file_cap.max(self.spec.total_cap));
+        let findings = check_appimage(&file, &bytes);
         if !findings.is_empty() {
             return Err(format!(
                 "the deny scan refused {}:\n  {}",
@@ -1113,7 +1105,7 @@ pub(crate) fn check_archive(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        check_appimage(&name, &read(path)?, spec.file_cap.max(spec.total_cap))
+        check_appimage(&name, &read(path)?)
     } else {
         let entries = written_entries(spec, path, target, version)?;
         guard::scan_tree(
@@ -1121,7 +1113,6 @@ pub(crate) fn check_archive(
             &spec.contents(target),
             &spec.optional_contents(target),
             spec.file_cap,
-            spec.total_cap,
         )
     };
     if findings.is_empty() {

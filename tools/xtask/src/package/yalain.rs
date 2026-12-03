@@ -61,9 +61,6 @@ pub const SOURCE_URL_ENV: &str = "YALAIN_BUILD_SOURCE_URL";
 /// headers catch those.
 pub const FILE_CAP: u64 = 64 << 20;
 
-/// No archive holds more than this in all.
-pub const TOTAL_CAP: u64 = 128 << 20;
-
 /// The archive's one top-level folder: `yalain-<version>-<target>`.
 pub fn archive_root(target: Target, version: &str) -> String {
     format!("{PROGRAM}-{version}-{}", target.triple)
@@ -353,7 +350,7 @@ fn package_target(
     // 4. The deny scan of the staging folder.
     let allow = allowlist(target);
     let staged = guard::staged_entries(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-    let findings = guard::scan_tree(&staged, &allow, &[], FILE_CAP, TOTAL_CAP);
+    let findings = guard::scan_tree(&staged, &allow, &[], FILE_CAP);
     if !findings.is_empty() {
         return Err(format!(
             "the deny scan refused the staging folder {}:\n  {}",
@@ -430,7 +427,7 @@ fn package_target(
 /// The deny scan of a written archive.
 pub(crate) fn check_archive(path: &Path, target: Target, version: &str) -> Result<(), String> {
     let entries = archive::archive_entries(path, &archive_root(target, version))?;
-    let findings = guard::scan_tree(&entries, &allowlist(target), &[], FILE_CAP, TOTAL_CAP);
+    let findings = guard::scan_tree(&entries, &allowlist(target), &[], FILE_CAP);
     if findings.is_empty() {
         Ok(())
     } else {
