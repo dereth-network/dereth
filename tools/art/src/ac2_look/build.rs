@@ -574,11 +574,13 @@ fn description(parts: &BTreeSet<Part>, creatures: bool) -> String {
     )
 }
 
-/// The pack's `[pack]` table.
+/// The pack's `[pack]` table. The look lays AC2's grounds on the game's own terrain types and its
+/// models on the game's own ids, so it is made for the game's own land, from 1999 to the end of
+/// retail, and not for New Dereth's, whose terrain types are grounds of its own.
 fn head(t: &Tables, parts: &BTreeSet<Part>, creatures: bool) -> String {
     format!(
         "[pack]\nid = \"{PACK_ID}\"\nversion = \"{}\"\nname = \"{PACK_NAME}\"\nformat = 1\n\
-         description = {}\n\n",
+         made_for = [\"end-of-retail\", \"1999\"]\ndescription = {}\n\n",
         version(t),
         toml::Value::String(description(parts, creatures))
     )
@@ -798,6 +800,8 @@ mod tests {
             .expect("the manifest reads");
         assert_eq!(m.name, "Asheron's Call 2 Art Pack");
         assert_eq!(m.about.id, PACK_ID);
+        assert_eq!(m.about.made_for, ["end-of-retail", "1999"]);
+        assert_eq!(m.about.lands(), [dereth_assets::art_pack::Land::Game]);
         assert_eq!(
             m.about.description,
             "Asheron's Call 2 art pack generated from your own data set.\n\

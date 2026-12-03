@@ -780,6 +780,10 @@ pub struct App<S: Shell> {
     /// once the player is.
     #[cfg(feature = "fidelity")]
     fidelity_held: Vec<&'static str>,
+    /// The land the world the data files hold is laid on, as art packs name lands, and the
+    /// reopen of the files it was read from ([`Self::store_generation`]).
+    #[cfg(feature = "fidelity")]
+    art_pack_land: Option<(u64, dereth_assets::art_pack::Land)>,
     /// A look stick's push, each axis from -1 to 1, which turns the orbit camera every frame.
     pub orbit_look: (f32, f32),
     /// Every animated body drawn between its animation's keyframes, as an interface asked

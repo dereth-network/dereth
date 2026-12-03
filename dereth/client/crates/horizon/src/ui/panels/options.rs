@@ -402,7 +402,8 @@ Press Escape to leave it as it is.",
                     | Line::Smooth(_)
                     | Line::Renderer
                     | Line::RendererNotice
-                    | Line::Attribution => {}
+                    | Line::Attribution
+                    | Line::Under(_) => {}
                     Line::Row(row) => match row.value {
                         Value::Opacity(property) => {
                             p.text_in(
@@ -583,6 +584,14 @@ Press Escape to leave it as it is.",
                         let text = dereth_client_contract::options::remaster::DLSS_ATTRIBUTION;
                         let at = Rect::new(list.x + 16.0 * k, y, list.w - 32.0 * k, row_h);
                         p.text_in(&dim, at, Align::Left, text);
+                        self.mark(text, at);
+                    }
+                    Line::Under(text) => {
+                        let dim = TextStyle::new(Family::Body, 13.0, ctx.colours.dim())
+                            .edge(ctx.colours.edge());
+                        let at = Rect::new(list.x + 32.0 * k, y, list.w - 48.0 * k, row_h);
+                        p.text_in(&dim, at, Align::Left, text);
+                        // Marked by its words, so a run can read what the page says.
                         self.mark(text, at);
                     }
                     &Line::Smooth(n) => {
@@ -1224,6 +1233,9 @@ enum Line {
     /// Under the remaster's boxes, the attribution NVIDIA's license asks for where the client
     /// carries its DLSS library.
     Attribution,
+    /// Under a box, why it draws nothing: under the art pack's, while the pack open is not made
+    /// for this world.
+    Under(&'static str),
     /// The heading over a log window tab's name and its chat window's filter, by tab.
     TabHeading(usize),
     /// A log window tab's name, in a text box.
@@ -1347,6 +1359,9 @@ fn sheet_lines(page: PageId, state: &GameState) -> Vec<Line> {
             {
                 out.push(Line::Scale);
             }
+            if let Some(text) = line_under(row, state) {
+                out.push(Line::Under(text));
+            }
         }
         if smooth {
             out.extend((0..SMOOTH_BOXES.len()).map(Line::Smooth));
@@ -1373,6 +1388,22 @@ fn idle_box(row: &Row, state: &GameState) -> bool {
 #[cfg(not(feature = "fidelity"))]
 fn idle_box(_row: &Row, _state: &GameState) -> bool {
     false
+}
+
+/// The line under `row` saying why it draws nothing: under the art pack's box, while the pack open
+/// is not made for this world.
+#[cfg(feature = "fidelity")]
+fn line_under(row: &Row, state: &GameState) -> Option<&'static str> {
+    (row.preference() == Some(dereth_client_contract::options::names::fidelity::REMASTER_ART_PACK)
+        && state.art_pack_open
+        && state.art_pack_elsewhere)
+        .then_some(dereth_client_contract::options::remaster::ART_PACK_ELSEWHERE)
+}
+
+/// A build without the remaster has none of its boxes.
+#[cfg(not(feature = "fidelity"))]
+fn line_under(_row: &Row, _state: &GameState) -> Option<&'static str> {
+    None
 }
 
 /// Whether `row` is one of the remaster's, whose note is its tooltip.

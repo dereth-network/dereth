@@ -56,9 +56,15 @@ made_for = ["end-of-retail", "1999"]
 | `authors` | | Who made the pack: one name or a list. |
 | `license` | | The license for the pack as a whole. Each model and material also states its own. |
 | `homepage` | | Where to find more information. |
-| `made_for` | | Which data set the IDs come from: `end-of-retail`, `1999`, or both. |
+| `made_for` | | The land the pack is made for: `end-of-retail` or `1999` for the original game's land, `newdereth` for New Dereth's. See [Which land a pack is made for](#which-land-a-pack-is-made-for). |
 
-Only `format` is needed to load a pack locally. The listing keys matter only for sources ([sources.md](sources.md)), and a source can fill in any a pack is missing, such as one packed before those keys existed.
+Only `format` is needed to load a pack locally. The listing keys matter only for sources ([sources.md](sources.md)), except `made_for`, which also decides where the pack is drawn. A source can fill in any a pack is missing, such as one packed before those keys existed.
+
+### Which land a pack is made for
+
+A pack replaces things by their IDs and lays its ground by terrain type, and those only mean the same thing on the same land. The original game's IDs and terrain types kept their meaning from launch to the end of retail, so `end-of-retail` and `1999` both name that land. New Dereth's land is converted from Asheron's Call 2 and gives the terrain types grounds of its own, so a pack made for the original game would repaint it with the wrong ground.
+
+The client draws a pack only on a land it's made for. Anywhere else, none of it is drawn (models, ground, sky and lighting alike), and the Options page says the pack is not made for this world. A pack that names no land is made for the original game's land. A pack made for New Dereth names `newdereth`; one made for both names both.
 
 The rest of the manifest lists what the pack replaces: **models** (`[[model]]`), **ground materials** (`[[terrain]]` and `[[steep]]`), **retail texture replacements** (`[[material]]`), and **lighting** preferences (`[lighting]`). If the manifest contradicts itself (a duplicate ID, a terrain type or texture claimed by two materials, LODs out of order, a missing credit), the whole thing is rejected with an error explaining why.
 

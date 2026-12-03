@@ -330,7 +330,7 @@
       const labels = [...ac2Look.parts.filter((p) => p.on).map((p) => p.label),
         ...(ac2Look.creatures.some((c) => c.on) ? ["Creatures"] : [])].join(", ");
       const release = { ...artRelease("Asheron's Call 2 Art Pack", "0.1.4", 268435456,
-        `Asheron's Call 2 art pack generated from your own data set.\nIncludes: ${labels}`), authors: [], license: "", made_for: [], released: "" };
+        `Asheron's Call 2 art pack generated from your own data set.\nIncludes: ${labels}`), authors: [], license: "", made_for: ["end-of-retail", "1999"], released: "" };
       const had = artInstalled.find((p) => p.id === "local.ac2-look");
       if (had) had.release = release;
       else artInstalled.push({ id: "local.ac2-look", source: "", file: "C:\\Users\\you\\AppData\\Roaming\\Dereth\\art\\ac2-look\\ac2-look.dat", release, on: true });

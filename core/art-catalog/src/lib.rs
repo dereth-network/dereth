@@ -89,7 +89,7 @@ pub struct Entry {
     pub authors: Vec<String>,
     pub license: String,
     pub homepage: String,
-    /// The data its ids are chosen from ([`MADE_FOR`]).
+    /// The lands it is made for ([`MADE_FOR`]), as its manifest names them.
     pub made_for: Vec<String>,
     /// Where the packed file is: an `https://` URL, or a path relative to the list's address.
     pub file: String,

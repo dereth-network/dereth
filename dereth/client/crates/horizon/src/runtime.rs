@@ -752,6 +752,7 @@ impl HorizonFrontEnd {
         #[cfg(feature = "fidelity")]
         {
             state.art_pack_open = cx.art_pack_open();
+            state.art_pack_elsewhere = cx.art_pack_elsewhere();
         }
         state.dlss_carried = cx.dlss_carried();
         state.camera_heading = cx.camera_heading().unwrap_or(state.heading);

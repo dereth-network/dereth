@@ -204,6 +204,26 @@ fn the_art_pack_box_is_on_the_page_only_while_a_pack_is_open() {
     assert_eq!(sets(&asked, name), Some(PrefValue::Bool(true)));
 }
 
+/// While the art pack open is not made for this world, the page says so under the art pack's box,
+/// which stays; while it draws, the page says nothing there.
+#[test]
+#[cfg(feature = "fidelity")]
+fn the_page_says_under_the_art_pack_box_when_the_pack_is_not_made_for_this_world() {
+    let line = dereth_client_contract::options::remaster::ART_PACK_ELSEWHERE;
+    assert_eq!(line, "Not made for this world.");
+    let (mut h, mut state) = client_page(true);
+    assert!(!show(&mut h, &state, line), "a pack drawn, no line");
+    state.art_pack_elsewhere = true;
+    h.frame(&state);
+    assert!(show(&mut h, &state, "Art pack"), "the box stays");
+    assert!(show(&mut h, &state, line), "the line");
+    let page = &h.ui.windows.options_page;
+    let (Some(b), Some(l)) = (page.control("Art pack"), page.control(line)) else {
+        panic!("the box and the line are shown");
+    };
+    assert!(l.y > b.y, "the line is under the box: {b:?} {l:?}");
+}
+
 /// Where the client carries NVIDIA's DLSS library, the page names it under the remaster's boxes as
 /// NVIDIA's license asks; where it does not, it says nothing of it.
 #[test]

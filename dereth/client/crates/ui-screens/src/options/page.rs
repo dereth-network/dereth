@@ -466,6 +466,9 @@ pub struct PlayerOptionPage {
     /// The row naming NVIDIA's DLSS under the remaster's rows, where the client carries its
     /// library ([`Self::add_attribution`]).
     pub attribution: Option<ElemHandle>,
+    /// The line under a box saying why it draws nothing: under the art pack's, while the pack open
+    /// is not made for this world ([`dereth_client_contract::options::remaster::line_under`]).
+    pub line_under: Option<ElemHandle>,
 }
 
 impl PlayerOptionPage {
@@ -610,9 +613,15 @@ impl PlayerOptionPage {
     /// A line of literal text in the header's bare text row that heads nothing: NVIDIA's DLSS
     /// named under the remaster's rows. Recorded in [`Self::attribution`].
     pub fn add_attribution(&mut self, ui: &mut UiSystem, text: &str) -> bool {
-        let Some(row) = self.add_row(ui, template::HEADER) else {
-            return false;
-        };
+        let row = self.add_line(ui, text);
+        self.attribution = row;
+        row.is_some()
+    }
+
+    /// A line of literal text in the header's bare text row that heads nothing, as wide as the
+    /// list: its row, or `None` where it could not be added.
+    fn add_line(&mut self, ui: &mut UiSystem, text: &str) -> Option<ElemHandle> {
+        let row = self.add_row(ui, template::HEADER)?;
         // The row is as wide as a heading needs; the line is longer, so it takes the list's width.
         let list = self.option_box.as_ref().map(|b| b.handle);
         let width = list.and_then(|l| ui.node(l)).map(|n| n.region.box_.width());
@@ -621,8 +630,7 @@ impl PlayerOptionPage {
             ui.resize_to(row, w, h);
         }
         set_literal_text(ui, row, text);
-        self.attribution = Some(row);
-        true
+        Some(row)
     }
 
     /// Toggle insertion uses template 2, then recursively finds `0x10000219`, verifies the
@@ -1612,8 +1620,9 @@ impl PlayerOptionPage {
     /// is captioned with literal text.
     ///
     /// In a build with the remaster the page ends with its rows, as every interface's does: the
-    /// art pack's box only while a pack is open, and NVIDIA's DLSS named under them where the
-    /// client carries its library ([`dereth_client_contract::options::remaster::carried`]).
+    /// art pack's box only while a pack is open, with a line under it while that pack is not made
+    /// for this world, and NVIDIA's DLSS named under them where the client carries its library
+    /// ([`dereth_client_contract::options::remaster::carried`]).
     ///
     /// A caption only *appears* if the host installed a string resolver — the ids resolve in
     /// `DataId(0x23000003)`, the `Preference` table. [`Self::header_captions`],
@@ -1638,6 +1647,9 @@ impl PlayerOptionPage {
                 }
                 if let Some(c) = super::config::config_row(p) {
                     self.add_config_row(ui, &c);
+                }
+                if let Some(text) = remaster::line_under(p) {
+                    self.line_under = self.add_line(ui, text);
                 }
             }
             if heading.title == remaster::HEADING && remaster::attributed() {

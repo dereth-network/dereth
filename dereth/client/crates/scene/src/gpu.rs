@@ -105,10 +105,12 @@ mod imp {
         object_identity:
             Option<std::sync::Arc<dereth_client_runtime::object_identity::ObjectIdentity>>,
         /// The art pack the application named ([`Self::offer_art_packs`]), once it is open: the
-        /// remaster of the world loaded now and of every one after draws it as its switches say.
+        /// remaster of the world loaded now and of every one after draws it as its switches say,
+        /// on a land it is made for.
         #[cfg(feature = "remaster")]
         art_pack: Option<std::sync::Arc<crate::art_pack::ArtPack>>,
-        /// The art packs the application named, opened the first time the remaster is on.
+        /// The art packs the application named, those made for the world's land opened the first
+        /// time the remaster is on.
         #[cfg(feature = "remaster")]
         art_pack_opening: crate::art_pack::PackOpening,
         /// The marks drawn in the world this frame, after it and against its depth. The front
@@ -220,6 +222,14 @@ mod imp {
             self.art_pack.is_some() || self.art_pack_opening.named()
         }
 
+        /// Whether an art pack named is made for `land`, so it draws on a world laid there: what
+        /// the remaster's art pack box says it is not.
+        #[cfg(feature = "remaster")]
+        #[must_use]
+        pub fn art_pack_made_for(&self, land: dereth_assets::art_pack::Land) -> bool {
+            self.art_pack_opening.named_for(land)
+        }
+
         /// How the frame is drawn, for `@report` and `@perfcapture`: the renderer and the
         /// adapter, the remaster and its options, the art pack,
         /// and where the frame is drawn from for the camera in `ws`.
@@ -266,7 +276,8 @@ mod imp {
                         };
                     }
                 }
-                if let Some(pack) = self.art_pack.as_ref() {
+                let land = world.art_pack_land();
+                if let Some(pack) = self.art_pack.as_ref().filter(|p| p.is_made_for(land)) {
                     r.art_pack = Some((pack.name.clone(), pack.hash.clone()));
                 }
             }
@@ -389,8 +400,18 @@ mod imp {
             #[cfg(feature = "remaster")]
             scene.set_remaster_look_file(self.look_file.clone());
             #[cfg(feature = "remaster")]
-            // Each picture names the folder of the pack it came from, if any.
-            scene.set_remaster_pack(self.art_pack.clone(), None);
+            {
+                // Each picture names the folder of the pack it came from, if any. A pack made for
+                // another land is left off this one; the packs made for it are opened when the
+                // remaster is on.
+                scene.set_remaster_pack(self.art_pack.clone(), None);
+                let opening = &self.art_pack_opening;
+                if opening.named() && !opening.named_for(scene.art_pack_land()) {
+                    tracing::info!(
+                        "the art pack is not drawn: it is not made for this world's land"
+                    );
+                }
+            }
             if cfg.character {
                 // The region is re-read rather than threaded through `load`: it is one
                 // record, the data cache memoises it in the client, and keeping `load`'s signature is
@@ -513,16 +534,17 @@ mod imp {
             work
         }
 
-        /// The art packs the application named: opened, on a thread of their own, the first time
-        /// the remaster is on, and handed to the world once they are, its remaster started again
-        /// to draw them.
+        /// The art packs the application named: those made for the world's land opened, on a
+        /// thread of their own, the first time the remaster is on, and handed to the world once
+        /// they are, its remaster started again to draw them. A world on another land, which
+        /// other packs are made for, has those opened in their place.
         #[cfg(feature = "remaster")]
         fn poll_art_pack(&mut self) {
             let Some(world) = self.world.as_mut() else {
                 return;
             };
             if world.remaster_on() {
-                self.art_pack_opening.want();
+                self.art_pack_opening.want(world.art_pack_land());
             }
             let Some((opened, seconds)) = self.art_pack_opening.take() else {
                 return;
@@ -581,9 +603,10 @@ mod imp {
 
         /// The art packs at `paths`, each a folder or the file it was packed into, bottom first,
         /// as one stack for every world loaded from now on: a later pack's models, grounds,
-        /// materials and lighting win over an earlier one's. They are opened the first time the
-        /// remaster is on, on a thread of their own, and drawn once they are: until then, and
-        /// while the remaster is off, nothing of them is read but their manifests. A pack that
+        /// materials and lighting win over an earlier one's. Those made for the land of the world
+        /// drawn are opened the first time the remaster is on, on a thread of their own, and drawn
+        /// once they are: until then, and while the remaster is off, nothing of them is read but
+        /// their manifests. A pack made for another land is not drawn on this one. A pack that
         /// will not open (a packed file that is damaged among them) is reported and left out, and
         /// with none the world is drawn without one; a model that will not read is reported and
         /// left out.

@@ -181,6 +181,7 @@ fn in_the_world_at((width, height): (u32, u32), classic: bool) -> App {
     remaster::set_carried(remaster::Carried {
         dlss: true,
         art_pack: false,
+        art_pack_elsewhere: false,
     });
     app.start_shell()
         .unwrap_or_else(|e| panic!("the UI shell starts: {e:?}"));

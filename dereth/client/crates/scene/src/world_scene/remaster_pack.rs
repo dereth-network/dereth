@@ -1256,9 +1256,31 @@ impl SceneDraw {
         drawn_name_height(pack, on, (setup, who, looping), &driver.part_array, own)
     }
 
+    /// The land this world is laid on, as art packs name lands
+    /// ([`dereth_client_runtime::ac2_content::art_pack_land`]): a pack is drawn only on a land it
+    /// is made for.
+    #[must_use]
+    pub fn art_pack_land(&self) -> crate::art_pack::Land {
+        dereth_client_runtime::ac2_content::art_pack_land(&self.land.region.land_defs.land_grid())
+    }
+
     /// The art pack the application opened (`None` for none), and the folder it was opened from:
-    /// the remaster draws what of it its switches say, from when it is next turned on.
+    /// the remaster draws what of it its switches say, from when it is next turned on. A pack not
+    /// made for this world's land ([`Self::art_pack_land`]) is not drawn at all: neither its
+    /// models, its ground, its sky nor its lighting.
     pub fn set_remaster_pack(&mut self, pack: Option<Arc<ArtPack>>, folder: Option<PathBuf>) {
+        let land = self.art_pack_land();
+        let pack = pack.filter(|p| {
+            let made = p.is_made_for(land);
+            if !made {
+                tracing::info!(
+                    target: "dereth::remaster",
+                    "art pack {:?} is not drawn: it is not made for this world's land",
+                    p.name
+                );
+            }
+            made
+        });
         let view = self.remaster_view.get_mut();
         view.pack = pack.map(|p| Arc::new(PackAssets::new(p, folder)));
         let lighting = view
@@ -1272,9 +1294,11 @@ impl SceneDraw {
     /// The art pack the application opened once the remaster was on: drawn from now, as its
     /// switches say, the remaster started again to draw it while it is on.
     pub fn offer_remaster_pack(&mut self, pack: Arc<ArtPack>, gpu: &mut Gpu) {
+        let had = self.remaster_view.get_mut().pack.is_some();
         self.set_remaster_pack(Some(pack), None);
         let view = self.remaster_view.get_mut();
-        let (drawn, store) = (view.packs.any(), view.store.clone());
+        let changed = had || view.pack.is_some();
+        let (drawn, store) = (changed && view.packs.any(), view.store.clone());
         if let (true, true, Some(store)) = (drawn, self.remaster_on(), store) {
             let restart = self
                 .set_remaster(false, &store, gpu)
@@ -1606,6 +1630,7 @@ mod tests {
             covers: Vec::new(),
             problems: Vec::new(),
             lighting: None,
+            lands: vec![crate::art_pack::Land::Game],
         }
     }
 

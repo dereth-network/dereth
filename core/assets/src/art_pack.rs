@@ -237,9 +237,16 @@
 //! `license`, `homepage` and `made_for` in `[pack]`, which a pack needs only to be listed by an
 //! art pack source (`dereth-art-catalog`); a pack opened from its folder or its file needs
 //! none of them. The id is lowercase words joined by dots, its author's own domain reversed and
-//! a name (`com.example.holtburg-houses`); the version is `MAJOR.MINOR.PATCH`; `made_for` names
-//! the data the pack's ids are chosen from, `end-of-retail` or `1999` (a pack only replaces
-//! things by their ids, so it draws on any world whose data has them).
+//! a name (`com.example.holtburg-houses`); the version is `MAJOR.MINOR.PATCH`.
+//!
+//! **Which land a pack is made for** (`made_for`, [`Land`]): the land its ids and terrain types
+//! mean something on. A pack replaces things by their ids and lays its ground by terrain type, and
+//! a terrain type means a different ground on a different land. `end-of-retail` and `1999` both
+//! name the game's own land, from its launch to the end of retail, whose ids and terrain types
+//! keep their meaning throughout; `newdereth` names New Dereth's land, converted from Asheron's
+//! Call 2, whose terrain types are grounds of its own. A pack that names none is made for the
+//! game's own land. A pack is drawn only on a land it is made for ([`About::is_made_for`]): on
+//! any other, none of it is, neither its models, its ground, its sky nor its lighting.
 //!
 //! This module reads the manifest only. The models and their pictures are read by whatever
 //! draws them.
@@ -293,12 +300,61 @@ pub struct About {
     /// The license the pack as a whole is under; each model's own credit says its own.
     pub license: String,
     pub homepage: String,
-    /// The data its ids are chosen from: `end-of-retail`, `1999`.
+    /// The lands it is made for, as the manifest names them ([`MADE_FOR`], [`Self::is_made_for`]).
     pub made_for: Vec<String>,
 }
 
-/// The data a pack's ids may be chosen from ([`About::made_for`]).
-pub const MADE_FOR: [&str; 2] = ["end-of-retail", "1999"];
+/// The names a pack may give the lands it is made for ([`About::made_for`]): the game's own land
+/// twice over, by the end of retail's data and by 1999's ([`Land::Game`]), and New Dereth's
+/// ([`Land::NewDereth`]).
+pub const MADE_FOR: [&str; 3] = ["end-of-retail", "1999", "newdereth"];
+
+/// A land a pack's ids and terrain types mean something on ([`About::made_for`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Land {
+    /// The game's own land, from its launch to the end of retail (`end-of-retail`, `1999`): what a
+    /// pack that names none is made for.
+    Game,
+    /// New Dereth's land, converted from Asheron's Call 2 (`newdereth`), whose terrain types are
+    /// grounds of its own.
+    NewDereth,
+}
+
+impl Land {
+    /// Every land, in order.
+    pub const ALL: [Self; 2] = [Self::Game, Self::NewDereth];
+
+    /// The land a `made_for` name names; `None` for a name [`MADE_FOR`] does not list.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "end-of-retail" | "1999" => Some(Self::Game),
+            "newdereth" => Some(Self::NewDereth),
+            _ => None,
+        }
+    }
+}
+
+impl About {
+    /// Whether the pack is made for `land`: one its `made_for` names, or, where it names none, the
+    /// game's own.
+    #[must_use]
+    pub fn is_made_for(&self, land: Land) -> bool {
+        if self.made_for.is_empty() {
+            return land == Land::Game;
+        }
+        self.made_for.iter().any(|m| Land::named(m) == Some(land))
+    }
+
+    /// The lands the pack is made for ([`Self::is_made_for`]), in [`Land::ALL`]'s order.
+    #[must_use]
+    pub fn lands(&self) -> Vec<Land> {
+        Land::ALL
+            .into_iter()
+            .filter(|&l| self.is_made_for(l))
+            .collect()
+    }
+}
 
 /// Whether `id` is a pack id: lowercase words of letters, digits and `-`, joined by dots, at
 /// least two of them, at most 128 bytes in all.
@@ -378,8 +434,8 @@ fn about(pack: &toml::Table) -> Result<About, ManifestError> {
         .find(|m| !MADE_FOR.contains(&m.as_str()))
     {
         return fail(format!(
-            "[pack] made_for names {bad:?}, not {}",
-            MADE_FOR.join(" or ")
+            "[pack] made_for names {bad:?}, not one of {}",
+            MADE_FOR.join(", ")
         ));
     }
     Ok(about)
@@ -2048,6 +2104,50 @@ license = \"CC0-1.0\"
             "version = \"01.0.0\"",
             "made_for = [\"2005\"]",
             "authors = 3",
+        ] {
+            assert!(
+                ArtPackManifest::parse(&format!("{head}{bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// `made_for` names lands: `end-of-retail` and `1999` the game's own, `newdereth` New
+    /// Dereth's. A pack that names none is made for the game's own land alone, one made for the
+    /// game's land is not made for New Dereth's, and one may name both; a name of no land is
+    /// refused.
+    #[test]
+    fn a_pack_is_made_for_the_lands_it_names_and_the_games_own_where_it_names_none() {
+        let head = "[pack]\nname = \"Ground\"\nformat = 1\n";
+        let about = |made_for: &str| {
+            ArtPackManifest::parse(&format!("{head}{made_for}\n"))
+                .expect("reads")
+                .about
+        };
+        let none = about("");
+        assert!(none.is_made_for(Land::Game));
+        assert!(!none.is_made_for(Land::NewDereth));
+        assert_eq!(none.lands(), [Land::Game]);
+        for game in [
+            "made_for = \"end-of-retail\"",
+            "made_for = [\"1999\"]",
+            "made_for = [\"end-of-retail\", \"1999\"]",
+        ] {
+            let about = about(game);
+            assert_eq!(about.lands(), [Land::Game], "{game}");
+            assert!(!about.is_made_for(Land::NewDereth), "{game}");
+        }
+        let new_dereth = about("made_for = \"newdereth\"");
+        assert_eq!(new_dereth.made_for, ["newdereth"]);
+        assert_eq!(new_dereth.lands(), [Land::NewDereth]);
+        assert!(!new_dereth.is_made_for(Land::Game));
+        assert_eq!(
+            about("made_for = [\"newdereth\", \"end-of-retail\"]").lands(),
+            [Land::Game, Land::NewDereth]
+        );
+        for bad in [
+            "made_for = [\"new-dereth\"]",
+            "made_for = [\"1999\", \"ac2\"]",
         ] {
             assert!(
                 ArtPackManifest::parse(&format!("{head}{bad}\n")).is_err(),

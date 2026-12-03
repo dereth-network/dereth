@@ -2375,10 +2375,10 @@ function library() {
 
 // ----- art packs ------------------------------------------------------------------------------------
 
-// An art pack's facts, for its open row: what it is in full, who made it, its license, what data it
+// An art pack's facts, for its open row: what it is in full, who made it, its license, what land it
 // was made for, its size and what changed in it.
 function artDetail(r, extra) {
-  const made = { "end-of-retail": "end of retail", 1999: "1999" };
+  const made = { "end-of-retail": "end of retail", 1999: "1999", newdereth: "New Dereth" };
   const facts = [["VERSION", r.version], ["AUTHORS", (r.authors ?? []).join(", ")], ["LICENSE", r.license],
     ["MADE FOR", (r.made_for ?? []).map((m) => made[m] ?? m).join(", ")], ["RELEASED", r.released ? longDate(r.released) : ""],
     ["SIZE", r.size ? kb(r.size) : ""]].filter(([, x]) => x);

@@ -12,7 +12,13 @@
 //! follows the slope gentled ([`GentleSlope`]): a rise of less than [`GENTLE_DEAD_ZONE`] is not
 //! followed at all, and the rest is eased into, so the camera still looks up a real hill but no
 //! longer bobs over the bumps.
+//!
+//! **Art packs on AC2's ground.** An art pack lays its ground by the game's terrain types, and
+//! converted land gives those types grounds of its own. A pack is drawn only on a land it is made
+//! for ([`dereth_assets::art_pack::Land`]), and the land a world is drawn on is told by its grid
+//! ([`art_pack_land`]): converted land is New Dereth's, any other the game's own.
 
+use dereth_assets::art_pack::Land;
 use dereth_primitives::land_grid::LandGrid;
 use dereth_primitives::num::math;
 use dereth_primitives::Vec3;
@@ -28,7 +34,32 @@ pub const GENTLE_EASE: f32 = 1.5;
 /// than the game's, which is converted Asheron's Call 2 land.
 #[must_use]
 pub fn gentles_the_slope(grid: &LandGrid) -> bool {
+    is_converted_land(grid)
+}
+
+/// Whether `grid`'s land is converted Asheron's Call 2 land: laid on a grid finer than the game's.
+#[must_use]
+pub fn is_converted_land(grid: &LandGrid) -> bool {
     grid.vertices_per_cell > 1
+}
+
+/// The land a world laid on `grid` is, as art packs name lands: New Dereth's on converted land,
+/// the game's own on any other.
+#[must_use]
+pub fn art_pack_land(grid: &LandGrid) -> Land {
+    if is_converted_land(grid) {
+        Land::NewDereth
+    } else {
+        Land::Game
+    }
+}
+
+/// The land the world `store` holds is laid on ([`art_pack_land`]), as its region says; the game's
+/// own where the region will not read.
+#[must_use]
+pub fn art_pack_land_of(store: &dereth_dat::RetailDatStore) -> Land {
+    dereth_world_data::landblock::load_region(store)
+        .map_or(Land::Game, |r| art_pack_land(&r.land_defs.land_grid()))
 }
 
 /// The slope a camera on converted land follows ([`GentleSlope::follow`]) in place of the ground
@@ -201,5 +232,16 @@ mod tests {
                 (h ^ u64::from(p.to_bits())).wrapping_mul(0x0100_0000_01b3)
             });
         assert_eq!(folded, GAMES_PITCHES);
+    }
+
+    /// The land an art pack is drawn on is told by the world's grid: the game's grid is the game's
+    /// own land, a finer one New Dereth's converted land.
+    ///
+    /// Behaviour: none (experimental hi-fi art packs)
+    #[test]
+    fn an_art_pack_sees_converted_land_as_new_dereths_and_the_games_grid_as_its_own() {
+        assert_eq!(art_pack_land(&LandGrid::DEFAULT), Land::Game);
+        let converted = LandGrid::with_steps(3, LandGrid::DEFAULT.road_width);
+        assert_eq!(art_pack_land(&converted), Land::NewDereth);
     }
 }

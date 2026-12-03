@@ -214,12 +214,14 @@ impl<S: Shell> App<S> {
             present.offer_art_packs(&cfg.art_packs);
         }
         // What the remaster's rows on the options pages answer to: whether NVIDIA's DLSS library
-        // stands beside the client, and whether an art pack opened.
+        // stands beside the client, and whether an art pack opened. Whether that pack is made for
+        // the world's land is noted every frame (`App::note_art_pack_land`).
         #[cfg(feature = "fidelity")]
         dereth_client_contract::options::remaster::set_carried(
             dereth_client_contract::options::remaster::Carried {
                 dlss: present.dlss_carried(),
                 art_pack: present.art_pack_open(),
+                art_pack_elsewhere: false,
             },
         );
 
@@ -300,6 +302,8 @@ impl<S: Shell> App<S> {
             fidelity_told: Vec::new(),
             #[cfg(feature = "fidelity")]
             fidelity_held: Vec::new(),
+            #[cfg(feature = "fidelity")]
+            art_pack_land: None,
             orbit_look: (0.0, 0.0),
             smooth_animation: false,
             smooth_movement: false,

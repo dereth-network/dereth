@@ -8,9 +8,9 @@
 //! interface's page, and the sliders the retail page labels at their ends are labelled the same.
 //!
 //! In a build with the remaster, the page ends with its boxes under its own heading, as on the
-//! other interfaces' pages: the art pack's box only while a pack is open, NVIDIA's DLSS named under
-//! them where the client carries its library, and each box's note on the hint line while the
-//! pointer rests on it.
+//! other interfaces' pages: the art pack's box only while a pack is open, with a line under it while
+//! that pack is not made for this world, NVIDIA's DLSS named under them where the client carries
+//! its library, and each box's note on the hint line while the pointer rests on it.
 use super::*;
 use dereth_client_contract::options::interface::Interface;
 use dereth_client_contract::options::remaster;
@@ -74,11 +74,15 @@ const GREY: u32 = 0xff64_6464;
 const HEADING: u32 = 0xff00_c8e1;
 const SLIDER_ART: [&str; 3] = ["06001285", "06001286", "06001286"];
 
-/// One line of a scrolling page: a heading, a row, or the attribution under the remaster's rows.
+/// One line of a scrolling page: a heading, a row, a line under a row, or the attribution under
+/// the remaster's rows.
 #[derive(Clone, Copy)]
 enum Line {
     Heading(&'static str),
     Row(&'static Row),
+    /// Under a box, why it draws nothing: under the art pack's, while the pack open is not made
+    /// for this world.
+    Under(&'static str),
     /// Under the remaster's rows, the attribution NVIDIA's license asks for where the client
     /// carries its DLSS library.
     Attribution,
@@ -91,12 +95,16 @@ fn lines(page: PageId, c: &Context<'_>) -> Vec<Line> {
     let mut out = Vec::new();
     for (h, rows) in sheet::headings_for(page, Interface::Classic) {
         out.push(Line::Heading(h.title));
-        out.extend(
-            rows.into_iter()
-                .filter(|r| r.needs.met(Some(&features)))
-                .filter(|r| !r.preference().is_some_and(remaster::left_off))
-                .map(Line::Row),
-        );
+        for r in rows
+            .into_iter()
+            .filter(|r| r.needs.met(Some(&features)))
+            .filter(|r| !r.preference().is_some_and(remaster::left_off))
+        {
+            out.push(Line::Row(r));
+            if let Some(text) = r.preference().and_then(remaster::line_under) {
+                out.push(Line::Under(text));
+            }
+        }
         if h.title == remaster::HEADING && remaster::attributed() {
             out.push(Line::Attribution);
         }
@@ -326,6 +334,10 @@ impl Settings {
                     f.label(14, y + 2, remaster::DLSS_ATTRIBUTION, "15-6", INK, clip);
                     continue;
                 }
+                Line::Under(text) => {
+                    f.label(36, y + 2, text, "15-6", GREY, clip);
+                    continue;
+                }
                 Line::Row(r) => r,
             };
             let caption = row.caption_for(Interface::Classic);
@@ -452,7 +464,7 @@ impl Settings {
             }
             match line {
                 Line::Heading(title) => f.label(16, y + 2, title, "courier-14-7", HEADING, clip),
-                Line::Attribution => {}
+                Line::Attribution | Line::Under(_) => {}
                 Line::Row(r) => {
                     let Value::Filter { mask, .. } = r.value else {
                         continue;

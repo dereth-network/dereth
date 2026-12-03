@@ -398,6 +398,10 @@ pub struct GameState {
     /// then.
     #[cfg(feature = "fidelity")]
     pub art_pack_open: bool,
+    /// Whether the art pack open is not made for the land of the world the client is on: the
+    /// options page says so under its box.
+    #[cfg(feature = "fidelity")]
+    pub art_pack_elsewhere: bool,
     // ---- the connection ----
     /// The running client's version, as its host names it (`0.3.0`): what the pre-game screens
     /// show.

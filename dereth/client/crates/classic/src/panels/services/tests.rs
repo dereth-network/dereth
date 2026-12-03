@@ -1020,12 +1020,54 @@ fn the_client_page_ends_with_the_remasters_boxes_and_apply_writes_its_box() {
     remaster::set_carried(remaster::Carried {
         dlss: true,
         art_pack: true,
+        art_pack_elsewhere: false,
     });
     let (_, words, controls) = page();
     assert!(controls
         .iter()
         .any(|k| k.id == row(names::REMASTER_ART_PACK)));
     assert!(has(&words, remaster::DLSS_ATTRIBUTION));
+    remaster::set_carried(remaster::Carried::default());
+    store::clear();
+}
+
+/// While the art pack open is not made for this world, the classic Client Options page says so
+/// under the art pack's box, and says nothing there while it draws.
+///
+/// Behaviour: none (experimental hi-fi art packs)
+#[test]
+fn the_client_page_says_under_the_art_pack_box_when_the_pack_is_not_made_for_this_world() {
+    use dereth_client_contract::options::names::fidelity as names;
+    use dereth_client_contract::options::{remaster, store};
+    store::init();
+    let v = View::default();
+    let words_with = |elsewhere: bool| {
+        remaster::set_carried(remaster::Carried {
+            dlss: false,
+            art_pack: true,
+            art_pack_elsewhere: elsewhere,
+        });
+        let mut p = make("sound-graphics").unwrap();
+        with_context(&v, |c| {
+            p.event(ControlEvent::Tick, c);
+            whole_client_page(&mut *p, c)
+        })
+        .0
+    };
+    let caption = remaster::FEATURES
+        .iter()
+        .find(|f| f.name == names::REMASTER_ART_PACK)
+        .expect("the art pack's box")
+        .caption;
+    let drawn = words_with(false);
+    assert!(drawn.iter().any(|w| w == caption));
+    assert!(!drawn.iter().any(|w| w == remaster::ART_PACK_ELSEWHERE));
+    let elsewhere = words_with(true);
+    let at = |w: &str| elsewhere.iter().position(|t| t == w);
+    let (Some(box_at), Some(line_at)) = (at(caption), at("Not made for this world.")) else {
+        panic!("the box and the line are on the page: {elsewhere:?}");
+    };
+    assert!(box_at < line_at, "the line is under the box");
     remaster::set_carried(remaster::Carried::default());
     store::clear();
 }

@@ -159,6 +159,33 @@ impl<S: Shell> App<S> {
         }
     }
 
+    /// Note for the options pages whether the art pack open is made for the land of the world the
+    /// data files hold ([`crate::ac2_content::art_pack_land_of`]): a page says it is not under the
+    /// pack's box. Only while a pack is open, and only when it changes; the land is read again only
+    /// when the files are reopened.
+    #[cfg(feature = "fidelity")]
+    fn note_art_pack_land(&mut self) {
+        use dereth_client_contract::options::remaster;
+        if !self.present.art_pack_open() {
+            return;
+        }
+        let generation = self.store_generation;
+        let land = match self.art_pack_land {
+            Some((g, land)) if g == generation => land,
+            _ => {
+                let land = crate::ac2_content::art_pack_land_of(&self.store);
+                self.art_pack_land = Some((generation, land));
+                land
+            }
+        };
+        let elsewhere = !self.present.art_pack_made_for(land);
+        let mut c = remaster::carried();
+        if c.art_pack_elsewhere != elsewhere {
+            c.art_pack_elsewhere = elsewhere;
+            remaster::set_carried(c);
+        }
+    }
+
     /// Build the landblocks the window scrolled onto this frame.
     ///
     /// A failure here is not fatal: the block stays undrawn and the next scroll will ask for it
@@ -170,6 +197,8 @@ impl<S: Shell> App<S> {
         // Before the preference poll, so a look waiting on the verdicts is drawn in the frame
         // they arrive.
         self.prepare_object_identity();
+        #[cfg(feature = "fidelity")]
+        self.note_art_pack_land();
         let store = std::sync::Arc::clone(&self.store);
         // The client updates rendering preferences every frame. It sits **here**, at the top
         // of the frame's streaming step, because the work a changed preference asks for is the

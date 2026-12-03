@@ -31,6 +31,11 @@
 //! drawn with one of them, the presentation draws it with the material on the object's own
 //! coordinates and surface flags.
 //!
+//! **A pack draws only on a land it is made for** ([`ArtPack::is_made_for`],
+//! [`dereth_assets::art_pack::Land`]): a stack is opened from those of its packs made for the land
+//! of the world drawn ([`PackOpening::want`]), and opened again from others when a world on
+//! another land is.
+//!
 //! **Pictures are compressed as they are read** ([`images::compressed`]): a model's pictures in
 //! BC7, a ground material's colour and height in BC7, its normal in BC5, and its roughness and
 //! occlusion in BC5 at half its size, a quarter of the memory or less of eight bits a channel.
@@ -52,7 +57,7 @@ use dereth_assets::art_pack::{
     ArtPackManifest, Credit, ManifestCover, ManifestGround, MANIFEST_FILE,
 };
 
-pub use dereth_assets::art_pack::{Category, Ground};
+pub use dereth_assets::art_pack::{Category, Ground, Land};
 use dereth_primitives::{DataId, Frame};
 
 pub use gltf::VERTEX_FLOATS;
@@ -711,6 +716,9 @@ pub struct ArtPack {
     /// How the pack says its art wants to be lit: its manifest's `[lighting]` section, as the
     /// text of a look file.
     pub lighting: Option<String>,
+    /// The lands it is made for, and so drawn on: its manifest's; for a stack, those every pack
+    /// of it is made for.
+    pub lands: Vec<Land>,
 }
 
 /// Where one of a pack's pictures was made from: its file, whether it holds colour in the
@@ -1045,8 +1053,9 @@ impl ArtPack {
     /// each pack's manifest read, what a pack above it claims taken out of it ([`keep_winners`]),
     /// and each opened with what is left. The pack's pictures, models, grounds and materials are
     /// all of theirs; its lighting is theirs merged key by key, a later pack's winning; its name
-    /// is theirs, joined; and its hash is a hash of theirs, in order. A pack that will not open is
-    /// said among the problems and left out, and the others are opened.
+    /// is theirs, joined; its hash is a hash of theirs, in order; and it is made for the lands
+    /// every one of them is. A pack that will not open is said among the problems and left out,
+    /// and the others are opened.
     ///
     /// # Errors
     /// No pack of the stack would open, or none was named.
@@ -1131,8 +1140,10 @@ impl ArtPack {
             skins: Vec::new(),
             keep: std::collections::BTreeSet::new(),
             keep_launchers: false,
+            lands: Land::ALL.to_vec(),
         };
         for pack in opened {
+            out.lands.retain(|l| pack.lands.contains(l));
             hash.part("pack", pack.hash.as_bytes());
             let base = u32::try_from(out.images.len()).unwrap_or(u32::MAX);
             for mut model in pack.models {
@@ -1827,7 +1838,14 @@ impl ArtPack {
             covers,
             problems,
             lighting: manifest.lighting,
+            lands: manifest.about.lands(),
         })
+    }
+
+    /// Whether the pack is made for `land`, and so drawn on a world laid there.
+    #[must_use]
+    pub fn is_made_for(&self, land: Land) -> bool {
+        self.lands.contains(&land)
     }
 
     /// Whether the pack has a model for `id`.
@@ -1880,12 +1898,15 @@ type Opened = (Result<ArtPack, OpenError>, f64);
 
 /// The art packs an application named, opened as one the first time they are wanted, on a thread
 /// of their own ([`Self::want`]), and handed over once ([`Self::take`]): a pack that is not drawn
-/// is never opened.
+/// is never opened. They are wanted for a land, and only those made for it are opened; wanted for
+/// another land, which other packs are made for, those are opened in their place.
 #[derive(Debug, Default)]
 pub struct PackOpening {
-    paths: Vec<PathBuf>,
-    /// Whether any of them reads as a pack: its manifest, and a packed file's contents.
-    named: bool,
+    /// The packs named, bottom first, each with the lands its manifest says it is made for; `None`
+    /// for one that does not read as a pack, which is opened for every land, to say why.
+    packs: Vec<(PathBuf, Option<Vec<Land>>)>,
+    /// The land the packs were last wanted for, and the packs opened for it.
+    wanted: Option<(Land, Vec<PathBuf>)>,
     state: Opening,
 }
 
@@ -1900,21 +1921,47 @@ enum Opening {
 
 impl PackOpening {
     /// The packs at `paths`, bottom first ([`ArtPack::open_stack`]), not yet opened; each one's
-    /// manifest, and a packed file's contents, read to say whether it is a pack.
+    /// manifest, and a packed file's contents, read to say whether it is a pack and which lands
+    /// it is made for.
     #[must_use]
     pub fn new(paths: &[PathBuf]) -> Self {
-        let named = paths.iter().any(|p| ArtPack::manifest_at(p).is_ok());
+        let packs = paths
+            .iter()
+            .map(|p| {
+                let lands = ArtPack::manifest_at(p).ok().map(|m| m.about.lands());
+                (p.clone(), lands)
+            })
+            .collect();
         Self {
-            paths: paths.to_vec(),
-            named,
+            packs,
+            wanted: None,
             state: Opening::Unasked,
         }
     }
 
-    /// Whether a pack was named that reads as one, and will be drawn when it is wanted.
+    /// Whether a pack was named that reads as one, and will be drawn when it is wanted on a land
+    /// it is made for.
     #[must_use]
     pub fn named(&self) -> bool {
-        self.named
+        self.packs.iter().any(|(_, lands)| lands.is_some())
+    }
+
+    /// Whether a pack was named that reads as one and is made for `land`.
+    #[must_use]
+    pub fn named_for(&self, land: Land) -> bool {
+        self.packs
+            .iter()
+            .any(|(_, lands)| lands.as_ref().is_some_and(|l| l.contains(&land)))
+    }
+
+    /// The packs opened for `land`, bottom first: those made for it, and any that does not read
+    /// as a pack, to say why.
+    fn paths_for(&self, land: Land) -> Vec<PathBuf> {
+        self.packs
+            .iter()
+            .filter(|(_, lands)| lands.as_ref().is_none_or(|l| l.contains(&land)))
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     /// Whether the packs are being opened.
@@ -1923,14 +1970,25 @@ impl PackOpening {
         matches!(self.state, Opening::Started(_))
     }
 
-    /// Open the packs on a thread of their own, the first time they are wanted; after that,
-    /// nothing. Where no thread can be started, they are opened here.
-    pub fn want(&mut self) {
-        if !matches!(self.state, Opening::Unasked) || self.paths.is_empty() {
+    /// Open the packs made for `land` on a thread of their own, the first time they are wanted
+    /// for it; after that, nothing, until they are wanted for a land other packs are made for,
+    /// whose packs are then opened in place of any still being opened. Where none is made for
+    /// `land`, nothing is opened. Where no thread can be started, they are opened here.
+    pub fn want(&mut self, land: Land) {
+        if self.packs.is_empty() || self.wanted.as_ref().is_some_and(|(l, _)| *l == land) {
+            return;
+        }
+        let paths = self.paths_for(land);
+        let same = self.wanted.as_ref().is_some_and(|(_, p)| *p == paths);
+        self.wanted = Some((land, paths.clone()));
+        if same {
+            return;
+        }
+        if paths.is_empty() {
+            self.state = Opening::Taken;
             return;
         }
         let (send, opened) = std::sync::mpsc::channel::<Opened>();
-        let paths = self.paths.clone();
         let open = move || {
             let started = web_time::Instant::now();
             let pack = ArtPack::open_stack(&paths);
@@ -2521,6 +2579,7 @@ license = "CC0-1.0"
             covers: Vec::new(),
             problems: Vec::new(),
             lighting: None,
+            lands: vec![Land::Game],
         };
         let one = images::with_levels(4, 4, vec![9; 64], true, None);
         pack.grounds.push(PackGround {
@@ -2636,22 +2695,85 @@ license = "CC0-1.0"
             assert!(opening.take().is_none());
         }
         assert!(!opening.opening());
-        opening.want();
+        opening.want(Land::Game);
         assert!(opening.opening());
         let (pack, seconds) = opening.wait().expect("it opens");
         let pack = pack.expect("the pack");
         assert_eq!(pack.name, "Test");
         assert!(seconds >= 0.0);
         // Wanted again: not opened again.
-        opening.want();
+        opening.want(Land::Game);
         assert!(!opening.opening() && opening.take().is_none());
         let _ = std::fs::remove_dir_all(&dir);
         // Where no pack is, none is named, and wanting it opens nothing.
         let mut none = PackOpening::new(&[dir.join("nowhere")]);
         assert!(!none.named());
         assert!(!PackOpening::new(&[]).named());
-        none.want();
+        none.want(Land::Game);
         assert!(matches!(none.wait(), Some((Err(_), _))));
+    }
+
+    /// A stack is opened from the packs made for the land it is wanted for: on the game's own land
+    /// the one that names none, on New Dereth's the one that names it. A pack made for the game's
+    /// land alone is not opened on New Dereth's; wanted for another land the same packs are made
+    /// for, nothing is opened again; and a stack is made for the lands every pack of it is.
+    #[test]
+    fn a_stack_opens_only_the_packs_made_for_the_land_it_is_wanted_for() {
+        let pack_in = |name: &str, made_for: &str| {
+            let dir = folder(name);
+            let manifest =
+                MANIFEST.replace("name = \"Test\"", &format!("name = \"{name}\"\n{made_for}"));
+            write_pack(&dir, &manifest, &files().into_iter().collect::<Vec<_>>());
+            dir
+        };
+        let game = pack_in("game", "");
+        let new_dereth = pack_in("newdereth", "made_for = \"newdereth\"");
+        let both = pack_in("both", "made_for = [\"end-of-retail\", \"newdereth\"]");
+        let opened = |opening: &mut PackOpening| {
+            assert!(opening.opening(), "being opened");
+            opening.wait().expect("it opens").0.expect("the pack")
+        };
+
+        let mut stack = PackOpening::new(&[game.clone(), new_dereth.clone()]);
+        assert!(stack.named_for(Land::Game) && stack.named_for(Land::NewDereth));
+        stack.want(Land::Game);
+        let pack = opened(&mut stack);
+        assert_eq!(pack.name, "game", "the pack that names none");
+        assert!(pack.is_made_for(Land::Game) && !pack.is_made_for(Land::NewDereth));
+        stack.want(Land::Game);
+        assert!(!stack.opening(), "not again for the same land");
+        stack.want(Land::NewDereth);
+        let pack = opened(&mut stack);
+        assert_eq!(pack.name, "newdereth");
+        assert_eq!(pack.lands, [Land::NewDereth]);
+
+        let mut alone = PackOpening::new(std::slice::from_ref(&game));
+        assert!(alone.named() && !alone.named_for(Land::NewDereth));
+        alone.want(Land::NewDereth);
+        assert!(
+            !alone.opening() && alone.take().is_none(),
+            "nothing for New Dereth"
+        );
+        alone.want(Land::Game);
+        assert!(opened(&mut alone).is_made_for(Land::Game));
+
+        let mut shared = PackOpening::new(&[game.clone(), both.clone()]);
+        shared.want(Land::Game);
+        let pack = opened(&mut shared);
+        assert_eq!(pack.name, "game + both");
+        assert_eq!(
+            pack.lands,
+            [Land::Game],
+            "the lands every pack of it is made for"
+        );
+        let mut one = PackOpening::new(std::slice::from_ref(&both));
+        one.want(Land::Game);
+        assert_eq!(opened(&mut one).lands, [Land::Game, Land::NewDereth]);
+        one.want(Land::NewDereth);
+        assert!(!one.opening(), "the same pack: not opened again");
+        for dir in [game, new_dereth, both] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

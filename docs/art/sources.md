@@ -59,7 +59,7 @@ Readers ignore any keys they don't recognise. That lets new fields be added late
 | `size` | Yes | The file's size in bytes, between 1 and 2,147,483,648 (2 GiB). |
 | `name` | No | The pack's display name. Defaults to its `id`. |
 | `description`, `authors`, `license`, `homepage` | No | Same meaning as the matching keys in the manifest's `[pack]` section. |
-| `made_for` | No | Which game data the pack's IDs are based on: `end-of-retail` and/or `1999`. Any other values are ignored. |
+| `made_for` | No | The land the pack is made for, as in its manifest: `end-of-retail` or `1999` for the original game's land, `newdereth` for New Dereth's. Any other values are ignored. |
 | `hash` | No | The hash of the folder the pack was built from, as it appears in the packed file's name. |
 | `notes` | No | Release notes for this version, shown to the player. |
 | `released` | No | The release date, as `YYYY-MM-DD`. |

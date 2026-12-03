@@ -19,6 +19,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Plugins: tasks can read how much of their time budget is left.
 - Fixed arriving inside a raised platform after a portal trip.
 - Tank: a big pack no longer stops the plugin.
+- Art packs made for the original game's land no longer repaint New Dereth.
 
 ## 0.5.1 (2026-12-02)
 - Smoother frames while new areas load.

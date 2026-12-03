@@ -1,7 +1,8 @@
 //! The modern interface's Client Options page ends, in the desktop client, with the remaster's
 //! rows under its heading, as every interface's page does: the art pack's box only while a pack
-//! is open, NVIDIA's DLSS named under them only where the client carries its library, and a click
-//! on the remaster's box writes its preference, which every interface reads.
+//! is open, with a line under it while that pack is not made for this world, NVIDIA's DLSS named
+//! under them only where the client carries its library, and a click on the remaster's box writes
+//! its preference, which every interface reads.
 //! Fixture: the retail dats' shipped layout in a headless gameplay `App` with no device and no
 //! network; what the client carries is set by the test after the app starts.
 
@@ -150,6 +151,7 @@ fn with_a_pack_open_and_the_dlss_library_the_modern_page_has_the_art_pack_box_an
     let mut app = gameplay_carrying(Carried {
         dlss: true,
         art_pack: true,
+        art_pack_elsewhere: false,
     });
     let (ui, s) = gameplay_screen(&mut app);
     let p = &s.config_page;
@@ -160,5 +162,39 @@ fn with_a_pack_open_and_the_dlss_library_the_modern_page_has_the_art_pack_box_an
     let rows = p.option_box.as_ref().expect("the option box").items.clone();
     assert_eq!(rows.last(), Some(&line), "under the remaster's rows");
     assert_eq!(text_of(ui, line), remaster::DLSS_ATTRIBUTION);
+    assert!(
+        p.line_under.is_none(),
+        "the pack draws: nothing under its box"
+    );
+    remaster::set_carried(Carried::default());
+}
+
+/// With an art pack open that is not made for this world, the modern page keeps the art pack's box
+/// and says so on the line right under it.
+///
+/// Behaviour: none (experimental hi-fi art packs)
+#[test]
+fn with_a_pack_not_made_for_this_world_the_modern_page_says_so_under_its_box() {
+    let mut app = gameplay_carrying(Carried {
+        dlss: false,
+        art_pack: true,
+        art_pack_elsewhere: true,
+    });
+    let (ui, s) = gameplay_screen(&mut app);
+    let p = &s.config_page;
+    let line = p.line_under.expect("the line under the art pack's box");
+    let rows = p.option_box.as_ref().expect("the option box").items.clone();
+    let art_pack = p
+        .options
+        .iter()
+        .find(|o| o.preference == names::REMASTER_ART_PACK)
+        .expect("the art pack's box")
+        .row;
+    let at = rows
+        .iter()
+        .position(|h| *h == art_pack)
+        .expect("its row in the list");
+    assert_eq!(rows.get(at + 1), Some(&line), "right under the box");
+    assert_eq!(text_of(ui, line), "Not made for this world.");
     remaster::set_carried(Carried::default());
 }

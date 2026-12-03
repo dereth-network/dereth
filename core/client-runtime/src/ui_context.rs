@@ -787,6 +787,14 @@ impl<'a, S: Shell> UiContext<'a, S> {
         self.app.present.art_pack_open()
     }
 
+    /// Whether the art pack open is not made for the land of the world the client is on, so it
+    /// draws nothing there: the options page says so under its box.
+    #[cfg(feature = "fidelity")]
+    #[must_use]
+    pub fn art_pack_elsewhere(&self) -> bool {
+        dereth_client_contract::options::remaster::carried().art_pack_elsewhere
+    }
+
     /// A pad's two sticks under the orbit camera, as they are pushed this frame: `movement` moves
     /// the player (right and ahead, each from -1 to 1, `None` when it is let go; see
     /// [`crate::orbit::MovementKeys::stick`]), and `look` turns the camera (right and up, each from

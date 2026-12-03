@@ -40,13 +40,16 @@ pub const HEADING: &str = shown_name!();
 
 /// What the client carries that the remaster's rows answer to: NVIDIA's DLSS library, which a page
 /// names under the rows, and an open art pack, without which the art pack's box draws nothing and
-/// is left off the page.
+/// is left off the page, and whether that pack is made for the world the client is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Carried {
     /// NVIDIA's DLSS library stands beside the client.
     pub dlss: bool,
     /// An art pack is open.
     pub art_pack: bool,
+    /// The art pack open is not made for the land of the world the client is on, so it draws
+    /// nothing there ([`ART_PACK_ELSEWHERE`]).
+    pub art_pack_elsewhere: bool,
 }
 
 thread_local! {
@@ -55,8 +58,22 @@ thread_local! {
         std::cell::Cell::new(Carried {
             dlss: false,
             art_pack: false,
+            art_pack_elsewhere: false,
         })
     };
+}
+
+/// The line under the art pack's box while the pack open is not made for this world.
+pub const ART_PACK_ELSEWHERE: &str = "Not made for this world.";
+
+/// The line a page shows under the box `name`, saying why it draws nothing: under the art pack's,
+/// while the pack open is not made for this world ([`ART_PACK_ELSEWHERE`]). `None` for any other
+/// box, and while the pack draws.
+#[must_use]
+pub fn line_under(name: &str) -> Option<&'static str> {
+    let c = carried();
+    (name == names::REMASTER_ART_PACK && c.art_pack && c.art_pack_elsewhere)
+        .then_some(ART_PACK_ELSEWHERE)
 }
 
 /// Note what the client carries, once its presentation is up, for the pages that show the rows.
@@ -643,9 +660,47 @@ mod tests {
         set_carried(Carried {
             dlss: true,
             art_pack: true,
+            art_pack_elsewhere: false,
         });
         assert!(!left_off(names::REMASTER_ART_PACK));
         assert!(attributed());
+        set_carried(Carried::default());
+    }
+
+    /// Under the art pack's box a page says the pack is not made for this world while it is not,
+    /// and nothing while it draws; no other box has a line.
+    #[test]
+    fn the_art_pack_box_says_when_the_pack_is_not_made_for_this_world() {
+        assert_eq!(ART_PACK_ELSEWHERE, "Not made for this world.");
+        let open = Carried {
+            art_pack: true,
+            ..Carried::default()
+        };
+        set_carried(open);
+        assert_eq!(line_under(names::REMASTER_ART_PACK), None);
+        set_carried(Carried {
+            art_pack_elsewhere: true,
+            ..open
+        });
+        assert!(
+            !left_off(names::REMASTER_ART_PACK),
+            "the box is still shown"
+        );
+        assert_eq!(
+            line_under(names::REMASTER_ART_PACK),
+            Some("Not made for this world.")
+        );
+        assert_eq!(line_under(names::REMASTER_SHADOWS), None);
+        set_carried(Carried {
+            art_pack: false,
+            art_pack_elsewhere: true,
+            dlss: false,
+        });
+        assert_eq!(
+            line_under(names::REMASTER_ART_PACK),
+            None,
+            "no pack, no box"
+        );
         set_carried(Carried::default());
     }
 

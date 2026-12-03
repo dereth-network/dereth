@@ -298,6 +298,13 @@ pub trait Presentation: std::fmt::Debug {
     fn art_pack_open(&self) -> bool {
         false
     }
+    /// Whether an art pack open is made for `land`, so it draws on a world laid there; a
+    /// presentation without one says it is, having nothing to leave off.
+    #[cfg(feature = "fidelity")]
+    fn art_pack_made_for(&self, land: dereth_assets::art_pack::Land) -> bool {
+        let _ = land;
+        true
+    }
     /// The device-owned `Render.*` names alone.
     fn apply_device_preference_requests(
         &mut self,

@@ -1037,6 +1037,11 @@ mod imp {
             SceneRenderer::art_pack_open(self)
         }
 
+        #[cfg(feature = "remaster")]
+        fn art_pack_made_for(&self, land: dereth_assets::art_pack::Land) -> bool {
+            SceneRenderer::art_pack_made_for(self, land)
+        }
+
         fn renderer_status(&self) -> dereth_client_contract::options::renderer::RendererStatus {
             renderer_status(
                 SceneRenderer::backend(self),
