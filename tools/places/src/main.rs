@@ -14,10 +14,10 @@
 //! dereth-places fetch --era <era> [--cache <folder>]
 //! ```
 //!
-//! - `fetch` downloads the era's database ([`dereth_world_places::eras`]), checks the zip's
-//!   SHA-256 (the pinned one, or the one the release lists), and keeps its SQL in the cache. A
-//!   release already in the cache is not downloaded again. The Launch era follows its newest
-//!   release.
+//! - `fetch` downloads the era's database ([`dereth_world_places::eras`]): the end of retail's and
+//!   Infiltration's checkpoint dump, or `empyrean-world`'s base for Launch. It checks the download
+//!   against the pinned SHA-256 and keeps its SQL in the cache. A release already in the cache is
+//!   not downloaded again.
 //! - `build` reads the era's database (the cached copy, fetched first when it is not there, or the
 //!   dump or release zip `--sql` names) and writes `portals.tsv` and `places.tsv` into `--out`
 //!   (default `places-<era>` in the current folder). `--world` names the world the documents are

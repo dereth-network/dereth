@@ -1677,6 +1677,9 @@ fn world_arguments(era: &str, source: Source, lines: bool) -> Result<Vec<String>
             "ACE has no world database for {}.",
             dereth_launch::eras::label(Some(era))
         )),
+        // Launch is empyrean-world's base; only an Empyrean from before its lines, whose import
+        // tool still has it, knows the Launch world by its old name.
+        ("launch", _) if lines => world("dereth-launch"),
         ("launch", _) => world("ac1999"),
         (era, _) => Ok(vec!["--era".to_owned(), era.to_owned()]),
     }
@@ -1732,6 +1735,11 @@ mod tests {
         assert!(world_arguments("launch", Source::Ace, true)
             .unwrap_err()
             .contains("Launch"));
+        // Launch is never asked for by the old name of an Empyrean that has the lines.
+        assert_eq!(
+            args("launch", Source::Checkout, true),
+            ["--world", "dereth-launch"]
+        );
         // An older Empyrean.
         assert_eq!(args("eor", Source::Release, false), ["--world", "patches"]);
         assert_eq!(

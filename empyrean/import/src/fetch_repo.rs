@@ -7,11 +7,13 @@
 //! empyrean-import fetch [--world <line> | --era <era>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>]]
 //! ```
 //!
-//! A line (`empyrean_common::world_release::WORLD_REPOS`) is a repository, a release pinned by its
-//! tag and its manifest's SHA-256 (none: its newest published release, checked against the
-//! SHA-256 GitHub publishes), and the layer it serves (a layer it names, or the newest written
-//! layer of the release); `--layer` serves another of the world's layers, and `--version` or
-//! `--latest` another release, as for the other worlds.
+//! A line (`empyrean_common::world_release::WORLD_REPOS`) is a repository and the layer it serves (a
+//! layer it names, or the newest written layer of the release). With no version named it takes the
+//! newest published release whose pack for that layer this Empyrean serves (the pack's
+//! `min_empyrean`), saying which newer releases wait for a newer Empyrean; each manifest is checked
+//! against the SHA-256 GitHub publishes. `--layer` serves another of the world's layers, and
+//! `--version` or `--latest` another release, fetched even when it needs a newer Empyrean, which it
+//! says.
 //!
 //! The release's `manifest.json` names every layer, its world's dataset id and era, and the release
 //! and asset holding its pack ([`crate::world::release`]). `fetch` reads it, refuses a manifest of
@@ -20,7 +22,7 @@
 //! release packs is refused: it is built with `world build` from the repository at that release.
 //! A pack is cached by its world's dataset id, so layers and releases of one world share the file;
 //! a cached pack is used again once its dataset id is checked, and the manifest is kept beside it
-//! (`<world>-<tag>.manifest.json`), which is how the tests find a pinned release's packs. `--pack`
+//! (`<world>-<tag>.manifest.json`), which is how the tests find the release they pin. `--pack`
 //! copies the pack to `--out` (`world.pack` when left out).
 //!
 //! With `DERETH_WORLD_RELEASES` naming a folder of releases
@@ -48,6 +50,7 @@ pub struct RepoOptions {
     /// The layer served: the line's own unless `--layer` names another; empty for the newest
     /// written layer of the release.
     pub layer: String,
+    /// The release: [`Version::Pinned`] (none named) for the newest this Empyrean serves.
     pub version: Version,
     /// Where to cache the pack instead of the per-user cache folder.
     pub dir: Option<PathBuf>,
@@ -211,19 +214,137 @@ pub fn parse_manifest_asset(json: &str) -> Result<Release, String> {
     Ok(Release { tag, url, expected })
 }
 
-/// Which release's manifest `version` names: the pin needs no API call.
-fn manifest_release(line: &WorldRepo, version: &Version, get: &dyn Get) -> Result<Release, String> {
-    let pinned = || Release {
-        tag: line.pinned_tag.to_owned(),
-        url: line.asset_url(line.pinned_tag, MANIFEST),
-        expected: Expected::Pinned(line.pinned_manifest_sha256.to_owned()),
+/// The releases of GitHub's releases list answer that carry a manifest, newest first: drafts,
+/// pre-releases and releases with no manifest or no version for a tag are passed over.
+///
+/// # Errors
+/// An answer that isn't a list of releases.
+pub fn parse_release_list(json: &str) -> Result<Vec<Release>, String> {
+    let v: serde_json::Value = serde_json::from_str(json)
+        .map_err(|e| format!("GitHub's releases answer is not JSON: {e}"))?;
+    let list = v
+        .as_array()
+        .ok_or("GitHub's releases answer is not a list of releases")?;
+    let mut out: Vec<Release> = list
+        .iter()
+        .filter(|r| r["draft"].as_bool() != Some(true) && r["prerelease"].as_bool() != Some(true))
+        .filter_map(|r| parse_manifest_asset(&r.to_string()).ok())
+        .collect();
+    out.sort_by_key(|r| std::cmp::Reverse(numbers(&r.tag)));
+    Ok(out)
+}
+
+/// Release `release`'s manifest, fetched through `get` and checked: its SHA-256, and that it is of
+/// `line`'s world and of that release. Its text and what it says.
+fn read_release(
+    line: &WorldRepo,
+    release: &Release,
+    get: &dyn Get,
+) -> Result<(String, Manifest), String> {
+    let bytes = get.bytes(&release.url, MANIFEST_LIMIT)?;
+    verify(release, MANIFEST, &sha256_of(&bytes))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{MANIFEST} is not text"))?;
+    let manifest = Manifest::parse(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    if manifest.world != line.key() {
+        return Err(format!(
+            "{} {}'s {MANIFEST} is of {}",
+            line.key(),
+            release.tag,
+            manifest.world
+        ));
+    }
+    if manifest.release != release.tag {
+        return Err(format!(
+            "{} {}'s {MANIFEST} is of {}",
+            line.key(),
+            release.tag,
+            manifest.release
+        ));
+    }
+    Ok((text, manifest))
+}
+
+/// The layer `id` of `manifest`, or its newest written layer for an empty `id`.
+fn served_layer<'m>(manifest: &'m Manifest, id: &str) -> Result<&'m Layer, String> {
+    if id.is_empty() {
+        newest_written(manifest)
+    } else {
+        layer_of(manifest, id)
+    }
+}
+
+/// The Empyrean `layer`'s pack needs when this one (`have`) is older: `None` when this one serves
+/// it, or the layer has no pack. A minimum that isn't a version is taken for one this can't serve.
+#[must_use]
+pub fn needs_newer(layer: &Layer, have: &str) -> Option<String> {
+    use dereth_world_release::ServerVersion;
+    let needs = layer.pack.as_ref()?.min_empyrean.as_deref()?;
+    let too_old = match (ServerVersion::parse(needs), ServerVersion::parse(have)) {
+        (Some(needs), Some(have)) => have < needs,
+        _ => true,
     };
-    match version {
-        Version::Pinned if line.has_pin() => Ok(pinned()),
-        Version::Tag(t) if line.has_pin() && t == line.pinned_tag => Ok(pinned()),
-        Version::Tag(t) => parse_manifest_asset(&get.json(&line.release_api(Some(t)))?),
-        Version::Pinned | Version::Latest => {
-            parse_manifest_asset(&get.json(&line.release_api(None))?)
+    too_old.then(|| needs.to_owned())
+}
+
+/// The release `opts` names, its manifest read and checked: a tag, the newest, or with none named
+/// the newest whose pack for the layer this Empyrean (`have`) serves. What it passes over, and a
+/// named release that needs a newer Empyrean, it says.
+fn chosen_release(
+    opts: &RepoOptions,
+    have: &str,
+    get: &dyn Get,
+) -> Result<(Release, String, Manifest), String> {
+    let line = opts.line;
+    let one = |release: Release| -> Result<(Release, String, Manifest), String> {
+        let (text, manifest) = read_release(line, &release, get)?;
+        if let Some(needs) = needs_newer(served_layer(&manifest, &opts.layer)?, have) {
+            println!(
+                "{} {} needs Empyrean {needs} (this is {have}): fetched as asked",
+                line.key(),
+                release.tag
+            );
+        }
+        Ok((release, text, manifest))
+    };
+    match &opts.version {
+        Version::Tag(t) => one(parse_manifest_asset(
+            &get.json(&line.release_api(Some(t)))?,
+        )?),
+        Version::Latest => one(parse_manifest_asset(&get.json(&line.release_api(None))?)?),
+        Version::Pinned => {
+            let mut waiting = Vec::new();
+            for release in parse_release_list(&get.json(&line.releases_api())?)? {
+                let (text, manifest) = read_release(line, &release, get)?;
+                match needs_newer(served_layer(&manifest, &opts.layer)?, have) {
+                    Some(needs) => {
+                        println!(
+                            "{} {} needs Empyrean {needs} (this is {have}): it waits for a newer Empyrean",
+                            line.key(),
+                            release.tag
+                        );
+                        waiting.push(format!("{} needs Empyrean {needs}", release.tag));
+                    }
+                    None => {
+                        if !waiting.is_empty() {
+                            println!(
+                                "fetching {}, the newest release of {} this Empyrean serves",
+                                release.tag,
+                                line.key()
+                            );
+                        }
+                        return Ok((release, text, manifest));
+                    }
+                }
+            }
+            Err(if waiting.is_empty() {
+                format!("{} has no published release", line.key())
+            } else {
+                format!(
+                    "no release of {} is served by Empyrean {have}: {}",
+                    line.key(),
+                    waiting.join(", ")
+                )
+            })
         }
     }
 }
@@ -313,27 +434,7 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
         )?,
     };
     let line = opts.line;
-    let release = manifest_release(line, &opts.version, get)?;
-    let bytes = get.bytes(&release.url, MANIFEST_LIMIT)?;
-    verify(&release, MANIFEST, &sha256_of(&bytes))?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{MANIFEST} is not text"))?;
-    let manifest = Manifest::parse(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if manifest.world != line.key() {
-        return Err(format!(
-            "{} {}'s {MANIFEST} is of {}",
-            line.key(),
-            release.tag,
-            manifest.world
-        ));
-    }
-    if manifest.release != release.tag {
-        return Err(format!(
-            "{} {}'s {MANIFEST} is of {}",
-            line.key(),
-            release.tag,
-            manifest.release
-        ));
-    }
+    let (release, text, manifest) = chosen_release(opts, crate::world::release::EMPYREAN, get)?;
     // The manifest beside the pack once that is cached, for whoever reads the release from the
     // cache (the tests).
     let keep_manifest = || {
@@ -343,11 +444,7 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
         }
         std::fs::write(&kept, text.as_bytes()).map_err(|e| format!("{}: {e}", kept.display()))
     };
-    let layer = if opts.layer.is_empty() {
-        newest_written(&manifest)?
-    } else {
-        layer_of(&manifest, &opts.layer)?
-    };
+    let layer = served_layer(&manifest, &opts.layer)?;
     let Some(pack) = &layer.pack else {
         return Err(format!(
             "layer {} of {} {} has no pack in any release: build it with `empyrean-import world build \
@@ -504,27 +601,37 @@ impl Get for Folder {
     fn json(&self, url: &str) -> Result<String, String> {
         let (repository, rest) = url
             .strip_prefix("https://api.github.com/repos/")
-            .and_then(|r| r.split_once("/releases/"))
+            .and_then(|r| r.split_once("/releases"))
             .ok_or_else(|| format!("{url} is no releases API address"))?;
         let tags = self.tags();
-        let tag = match rest.strip_prefix("tags/") {
+        let answer = |tag: &str| -> Result<serde_json::Value, String> {
+            let manifest = std::fs::read(self.0.join(tag).join(MANIFEST))
+                .map_err(|e| format!("{}: {e}", self.0.display()))?;
+            Ok(serde_json::json!({
+                "tag_name": tag,
+                "assets": [{
+                    "name": MANIFEST,
+                    "browser_download_url":
+                        format!("https://github.com/{repository}/releases/download/{tag}/{MANIFEST}"),
+                    "digest": format!("sha256:{}", sha256_of(&manifest)),
+                }],
+            }))
+        };
+        // The list of releases.
+        if rest.is_empty() || rest.starts_with('?') {
+            let list = tags
+                .iter()
+                .map(|t| answer(t))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(serde_json::Value::Array(list).to_string());
+        }
+        let tag = match rest.strip_prefix("/tags/") {
             Some(t) => tags.iter().find(|x| *x == t),
-            None if rest == "latest" => tags.iter().max_by_key(|t| numbers(t)),
+            None if rest == "/latest" => tags.iter().max_by_key(|t| numbers(t)),
             None => None,
         }
         .ok_or_else(|| format!("{url} was not found in {} (HTTP 404)", self.0.display()))?;
-        let manifest = std::fs::read(self.0.join(tag).join(MANIFEST))
-            .map_err(|e| format!("{}: {e}", self.0.display()))?;
-        Ok(serde_json::json!({
-            "tag_name": tag,
-            "assets": [{
-                "name": MANIFEST,
-                "browser_download_url":
-                    format!("https://github.com/{repository}/releases/download/{tag}/{MANIFEST}"),
-                "digest": format!("sha256:{}", sha256_of(&manifest)),
-            }],
-        })
-        .to_string())
+        Ok(answer(tag)?.to_string())
     }
 
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -644,7 +751,7 @@ mod tests {
         assert!(parse_args(&args(&["--report", "r.json", "--pack"]))
             .expect_err("refused")
             .contains("--world patches"));
-        for ace in ["patches", "16py", "ac1999"] {
+        for ace in ["patches", "16py"] {
             assert!(!names_a_repo(&args(&["--world", ace])), "{ace}");
         }
     }

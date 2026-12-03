@@ -9,7 +9,8 @@
 //! (`empyrean-world-db`), the fold's findings it reports (`dereth-pack`) and, for `world cutover`,
 //! a shard database's (`empyrean-store`), for `world check --land` on the server's own placement
 //! of a body (`empyrean-world`, `dereth-physics`), and for `fetch` on an HTTP client (`ureq`,
-//! over rustls), `zip` and `sha2`. **Used by** nothing: it is the `empyrean-import` binary.
+//! over rustls), `zip`, `sha2` and the server versions a world release's packs ask for
+//! (`dereth-world-release`). **Used by** nothing: it is the `empyrean-import` binary.
 //!
 //! **Must never** read the wall clock or overwrite the pack an overlay sits on: `--now` (default
 //! 2000-01-01 00:00:00) stands in for every timestamp MySQL or ACE would stamp, and is the only way
@@ -48,11 +49,12 @@
 //! header records it, and the server refuses a pack whose era is not its configured `[era]
 //! profile`.
 //!
-//! `fetch` downloads the ACE-World release this build pins (or `--version <n>`, or `--latest`)
-//! from GitHub, checks its SHA-256, and caches the dump in the per-user cache folder the
-//! real-dump tests also read; `--pack` then builds `world.pack` from it, for the world's era.
-//! `--era` fetches an era's world; `--world` names a world database: `patches` (the default: the end
-//! of retail), `16py` (the February 2005 world) or `ac1999` (the world as it launched). See [`fetch`].
+//! `fetch` downloads a world: with no `--world`, or `--era`, Dereth's own (`empyrean-world`'s
+//! layers, the end of retail unless `--era` names another; see [`fetch_repo`]). `--world` names one
+//! of ACE's world databases instead, `patches` (the end of retail) or `16py` (the February 2005
+//! world): the release this build pins (or `--version <n>`, or `--latest`) from GitHub, its SHA-256
+//! checked and the dump cached in the per-user cache folder the real-dump tests also read; `--pack`
+//! then builds `world.pack` from it, for the world's era. See [`fetch`].
 //!
 //! The base is a full `mysqldump` of ACE's world database. `--patches` and `--json` inputs apply
 //! over it in command-line order: ACE-style per-object SQL files (`DELETE` + `INSERT`, and
@@ -132,7 +134,7 @@ use empyrean_content::PackContent;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world dereth-launch|dereth-infiltration|dereth-eor|newdereth-emergence|patches|16py|ac1999] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]\n\
+        "usage: empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world dereth-launch|dereth-infiltration|dereth-eor|newdereth-emergence|patches|16py] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]\n\
          \x20                  (Dereth's own end-of-retail world by default; ACE-World {pin} with --world patches; into {cache})\n\
          \x20      empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...\n\
          \x20                  [--now <YYYY-MM-DD HH:MM:SS>] [--era eor|infiltration|launch] [--allow-skipped] [--allow-unknown-tables]\n\
@@ -417,20 +419,6 @@ fn run_fetch(args: &[String]) -> ExitCode {
         }
     };
     match &opts.pack {
-        Some((out, _))
-            if opts.world.form == empyrean_common::world_release::ReleaseForm::BuiltPack =>
-        {
-            match std::fs::copy(&sql, out) {
-                Ok(_) => {
-                    println!("wrote {}", out.display());
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("empyrean-import fetch: {}: {e}", out.display());
-                    ExitCode::FAILURE
-                }
-            }
-        }
         Some((out, report)) => run_build(
             &Build {
                 sql,

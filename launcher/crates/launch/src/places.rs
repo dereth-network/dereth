@@ -10,9 +10,10 @@
 //! world databases in (so a machine that hosts Empyrean downloads nothing twice), read, and
 //! written out, in about a second once it is there.
 //!
-//! The pinned eras (the end of retail, Infiltration) need no network once built. The Launch
-//! database follows its newest release: a package of it is used for [`LAUNCH_FRESH`] after it was
-//! built before the release list is asked again, and kept on when the list does not answer.
+//! Each era's database is `empyrean-world`'s, pinned to one release ([`EraDatabase`]), so a package
+//! needs no network once built. A database that follows its newest release instead (none of the
+//! three eras' does) is used for [`LAUNCH_FRESH`] after it was built before the release list is
+//! asked again, and kept on when the list does not answer.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -22,8 +23,8 @@ use dereth_primitives::EraId;
 use dereth_world_places::eras::EraDatabase;
 use dereth_world_places::Source;
 
-/// How long a package of the newest Launch release is used before the release list is asked
-/// whether there is a newer one.
+/// How long a package of a database that follows its newest release is used before the release
+/// list is asked whether there is a newer one.
 pub const LAUNCH_FRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Which rules a package was built by: raised whenever what goes into a package changes, so one
@@ -91,11 +92,15 @@ fn newest(root: &Path, era: EraId) -> Option<PathBuf> {
         .max_by_key(|p| built_at(p))
 }
 
-/// The package of `era` ready to use without the network: the pinned release's, or the newest
-/// Launch one built within [`LAUNCH_FRESH`] of `now`.
+/// The package of `era` ready to use without the network: the pinned release's, or for a database
+/// that follows its newest release, the newest built within [`LAUNCH_FRESH`] of `now`.
 #[must_use]
 pub fn ready(root: &Path, era: EraId, now: SystemTime) -> Option<PathBuf> {
-    let db = EraDatabase::of(era);
+    ready_of(root, EraDatabase::of(era), now)
+}
+
+fn ready_of(root: &Path, db: &EraDatabase, now: SystemTime) -> Option<PathBuf> {
+    let era = db.era;
     if db.pinned() {
         return Some(folder(root, era, db.tag)).filter(|d| whole(d));
     }
@@ -109,8 +114,8 @@ pub fn ready(root: &Path, era: EraId, now: SystemTime) -> Option<PathBuf> {
 
 /// The package of `era`, built into `root` first when there is none ready: its database fetched
 /// into `databases` (the per-user world-database folder) through `fetch` unless it is there,
-/// read, and written out. `say` hears what is being done. A Launch package the network cannot
-/// renew is used as it is.
+/// read, and written out. `say` hears what is being done. A package of a database following its
+/// newest release that the network cannot renew is used as it is.
 ///
 /// # Errors
 /// There was no package and none could be built: the database could not be fetched or read, or
@@ -123,11 +128,22 @@ pub fn prepare(
     now: SystemTime,
     say: &mut dyn FnMut(&str),
 ) -> Result<PathBuf, String> {
-    if let Some(dir) = ready(root, era, now) {
+    prepare_of(root, databases, EraDatabase::of(era), fetch, now, say)
+}
+
+fn prepare_of(
+    root: &Path,
+    databases: &Path,
+    db: &EraDatabase,
+    fetch: &dyn Fetch,
+    now: SystemTime,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, String> {
+    let era = db.era;
+    if let Some(dir) = ready_of(root, db, now) {
         return Ok(dir);
     }
-    let db = EraDatabase::of(era);
-    let (sql, tag) = match dereth_places::fetch_database(era, databases, fetch, say) {
+    let (sql, tag) = match dereth_places::fetch_database_of(db, databases, fetch, say) {
         Ok(found) => found,
         Err(e) => {
             return newest(root, era).ok_or(e);
@@ -174,10 +190,12 @@ mod tests {
     use std::cell::Cell;
     use std::io::Write;
 
-    /// The newest Launch release, its zip holding `sql`; the release list's answers and the
-    /// downloads counted, and nothing answered once `down`.
+    /// The newest release of a built world, its zip holding `sql`, or a pinned release whose
+    /// asset is `sql` itself; the release list's answers and the downloads counted, and nothing
+    /// answered once `down`.
     struct Net {
         zip: Vec<u8>,
+        sql: Vec<u8>,
         asked: Cell<usize>,
         downloads: Cell<usize>,
         down: Cell<bool>,
@@ -193,11 +211,20 @@ mod tests {
             w.finish().expect("finished");
             Self {
                 zip: out.into_inner(),
+                sql: sql.as_bytes().to_vec(),
                 asked: Cell::new(0),
                 downloads: Cell::new(0),
                 down: Cell::new(false),
             }
         }
+    }
+
+    fn sha256(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     impl Fetch for Net {
@@ -206,25 +233,41 @@ mod tests {
                 return Err("no network".into());
             }
             self.asked.set(self.asked.get() + 1);
-            use sha2::Digest;
-            let digest: String = sha2::Sha256::digest(&self.zip)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
             Ok(serde_json::json!({
                 "tag_name": "v9.9.9",
-                "assets": [{ "name": "empyrean-world-launch-v9.9.9.zip",
-                             "digest": format!("sha256:{digest}"),
+                "assets": [{ "name": "a-world-v9.9.9.zip",
+                             "digest": format!("sha256:{}", sha256(&self.zip)),
                              "browser_download_url": "https://example.invalid/world.zip" }],
             })
             .to_string())
         }
-        fn bytes(&self, _url: &str, _limit: u64) -> Result<Vec<u8>, String> {
+        fn bytes(&self, url: &str, _limit: u64) -> Result<Vec<u8>, String> {
             if self.down.get() {
                 return Err("no network".into());
             }
             self.downloads.set(self.downloads.get() + 1);
-            Ok(self.zip.clone())
+            Ok(if url.ends_with(".sql") {
+                self.sql.clone()
+            } else {
+                self.zip.clone()
+            })
+        }
+    }
+
+    /// A database following its newest release of a built world's zip, as New Dereth's does.
+    fn newest_built() -> EraDatabase {
+        EraDatabase {
+            asset_prefix: "a-world-",
+            ..dereth_world_places::eras::NEW_DERETH
+        }
+    }
+
+    /// The Launch era's database as it is published, pinned to `sql`'s SHA-256.
+    fn pinned_sql(sql: &str) -> EraDatabase {
+        EraDatabase {
+            tag: "v9.9.9",
+            sha256: Box::leak(sha256(sql.as_bytes()).into_boxed_str()),
+            ..dereth_world_places::eras::LAUNCH
         }
     }
 
@@ -245,17 +288,45 @@ INSERT INTO `weenie` VALUES (1001,'lifestone',25,'2005-02-09 10:00:00');\n\
 INSERT INTO `weenie_properties_string` VALUES (1,1001,1,'Life Stone');\n\
 INSERT INTO `landblock_instance` VALUES (2,1001,2847146017,84,7.5,94.005,1,0,0,0,'\\0','2005-02-09');\n";
 
+    /// Behaviour: none (tooling: the launcher builds a world's era's place package from the
+    /// pinned release's SQL the first time the era is joined, and uses it again without the
+    /// network)
+    #[test]
+    fn a_pinned_eras_package_is_built_once_and_used_again_without_the_network() {
+        let dir = scratch("pinned");
+        let (root, dbs) = (dir.join("places"), dir.join("databases"));
+        let net = Net::new(SQL);
+        let db = pinned_sql(SQL);
+        let t0 = SystemTime::now();
+        let built = prepare_of(&root, &dbs, &db, &net, t0, &mut |_| {}).expect("built");
+        assert_eq!(built, folder(&root, EraId::Launch, "v9.9.9"));
+        assert!(whole(&built), "both documents written");
+        assert!(
+            dbs.join("empyrean-world-base-v9.9.9.sql").is_file(),
+            "kept as it came"
+        );
+        net.down.set(true);
+        let later = t0 + Duration::from_secs(365 * 24 * 60 * 60);
+        assert_eq!(ready_of(&root, &db, later), Some(built.clone()));
+        let again = prepare_of(&root, &dbs, &db, &net, later, &mut |_| {}).expect("ready");
+        assert_eq!(again, built);
+        assert_eq!((net.asked.get(), net.downloads.get()), (0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Behaviour: none (tooling: the launcher builds a world's era's place package the first time
-    /// the era is joined, uses it again without the network, and keeps a Launch package on when
-    /// the release list cannot be asked)
+    /// the era is joined, uses it again without the network, and keeps a package of a database
+    /// following its newest release on when the release list cannot be asked)
     #[test]
     fn an_eras_package_is_built_once_used_again_and_kept_when_the_network_is_down() {
         let dir = scratch("built");
         let (root, dbs) = (dir.join("places"), dir.join("databases"));
         let net = Net::new(SQL);
+        let db = newest_built();
+        let era = db.era;
         let t0 = SystemTime::now();
-        let built = prepare(&root, &dbs, EraId::Launch, &net, t0, &mut |_| {}).expect("built");
-        assert_eq!(built, folder(&root, EraId::Launch, "v9.9.9"));
+        let built = prepare_of(&root, &dbs, &db, &net, t0, &mut |_| {}).expect("built");
+        assert_eq!(built, folder(&root, era, "v9.9.9"));
         assert!(whole(&built), "both documents written");
         assert!(
             std::fs::read_to_string(built.join(PORTALS_FILE))
@@ -264,19 +335,19 @@ INSERT INTO `landblock_instance` VALUES (2,1001,2847146017,84,7.5,94.005,1,0,0,0
             "a portal table"
         );
         // Fresh: used again without asking.
-        let again = prepare(&root, &dbs, EraId::Launch, &net, t0, &mut |_| {}).expect("ready");
+        let again = prepare_of(&root, &dbs, &db, &net, t0, &mut |_| {}).expect("ready");
         assert_eq!(again, built);
         assert_eq!((net.asked.get(), net.downloads.get()), (1, 1));
         // A fortnight on, the list is asked again; with no answer, the package is kept on.
         let later = t0 + Duration::from_secs(14 * 24 * 60 * 60);
         net.down.set(true);
-        let kept = prepare(&root, &dbs, EraId::Launch, &net, later, &mut |_| {}).expect("kept");
+        let kept = prepare_of(&root, &dbs, &db, &net, later, &mut |_| {}).expect("kept");
         assert_eq!(kept, built);
         // With an answer, the same release: no download, and fresh again.
         net.down.set(false);
-        prepare(&root, &dbs, EraId::Launch, &net, later, &mut |_| {}).expect("renewed");
+        prepare_of(&root, &dbs, &db, &net, later, &mut |_| {}).expect("renewed");
         assert_eq!((net.asked.get(), net.downloads.get()), (2, 1));
-        assert_eq!(ready(&root, EraId::Launch, later), Some(built));
+        assert_eq!(ready_of(&root, &db, later), Some(built));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -287,6 +358,7 @@ INSERT INTO `landblock_instance` VALUES (2,1001,2847146017,84,7.5,94.005,1,0,0,0
         let dir = scratch("stale");
         let (root, dbs) = (dir.join("places"), dir.join("databases"));
         let net = Net::new(SQL);
+        let db = pinned_sql(SQL);
         let t0 = SystemTime::now();
         // Another era's package stays, whatever built it.
         let other = root.join("eor-v0.9.1");
@@ -296,8 +368,8 @@ INSERT INTO `landblock_instance` VALUES (2,1001,2847146017,84,7.5,94.005,1,0,0,0
         std::fs::create_dir_all(&stale).expect("a folder");
         std::fs::write(stale.join(PORTALS_FILE), "stale").expect("written");
         std::fs::write(stale.join(PLACES_FILE), "stale").expect("written");
-        assert_eq!(ready(&root, EraId::Launch, t0), None, "not used");
-        let built = prepare(&root, &dbs, EraId::Launch, &net, t0, &mut |_| {}).expect("built");
+        assert_eq!(ready_of(&root, &db, t0), None, "not used");
+        let built = prepare_of(&root, &dbs, &db, &net, t0, &mut |_| {}).expect("built");
         assert_ne!(built, stale);
         assert!(
             !stale.exists(),

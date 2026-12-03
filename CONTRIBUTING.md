@@ -79,8 +79,9 @@ tests read (no program does):
   is held to its own pinned dump the same way.
 - `EMPYREAN_WORLD_SQL`: ACE's world-database dump, for the importer's real-dump tests (default: the
   pinned release in the per-user cache that `cargo run -p empyrean-import -- fetch --world patches`
-  downloads it into). `empyrean-world`'s pinned release, which the Dereth worlds' tests read, is
-  fetched with `fetch --world dereth-launch` (and `dereth-infiltration`, `dereth-eor`).
+  downloads it into). The `empyrean-world` release the Dereth worlds' tests read (pinned in
+  `empyrean/crates/common/src/test_paths.rs`) is fetched with `fetch --world dereth-launch --version
+  <it>` (and `dereth-infiltration`, `dereth-eor`).
 
 The tests of the older eras read four more, also with no default unless noted:
 
@@ -95,14 +96,15 @@ The tests of the older eras read four more, also with no default unless noted:
   `world.pack.infiltration` at the top of the checkout). Without it, `ci tier1` reports the
   real-content rows that read it as NO-ORACLE.
 - `EMPYREAN_TEST_INFILTRATION_SQL` and `EMPYREAN_TEST_LAUNCH_SQL`: the February 2005 world's dump
-  and the Launch world's SQL, which the era places tests build each era's places from (default: the
+  and the Launch world's SQL (`empyrean-world`'s base), which the era places tests build each era's
+  places from (default: the
   per-user world-database cache, where `cargo run -p dereth-places -- fetch --era infiltration` and
   `--era launch` keep them).
 - `DERETH_TEST_WORLD_DATABASES`: the folder holding the three eras' world databases, which the
   Navigator's acceptance per era (`dereth-navigation`'s `eras` target, a harness of the `physics`
   gate) builds each era's places from, with `DERETH_TEST_PRETOD_DAT_DIR` and the `1999-10-09`
   capture for the older eras' data files. Default: the per-user world-database cache Empyrean's
-  import shares. Fetch them once (about 290 MB):
+  import shares. Fetch them once (about 310 MB):
   `cargo run -p dereth-places -- fetch --era eor`, then `--era infiltration` and `--era launch`.
   Without any of them, `ci tier1` reports the `physics` gate NO-ORACLE, naming each one missing.
 

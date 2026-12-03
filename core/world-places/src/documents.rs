@@ -421,11 +421,14 @@ impl WorldPlaces {
                 }
             }
         }
+        // By what the documents say before the instance numbers they don't, so two databases
+        // numbering the same world's instances differently write the same bytes.
         portals.sort_by(|a, b| {
-            (a.from.cell, a.wcid, a.standing.guid())
-                .cmp(&(b.from.cell, b.wcid, b.standing.guid()))
+            (a.from.cell, a.wcid)
+                .cmp(&(b.from.cell, b.wcid))
                 .then_with(|| position(&a.from).cmp(&position(&b.from)))
                 .then_with(|| position(&a.to).cmp(&position(&b.to)))
+                .then_with(|| a.standing.guid().cmp(&b.standing.guid()))
         });
 
         let towns = towns::find(content, &mut |wcid| weenies.get(wcid), &portals, &places);
@@ -443,10 +446,11 @@ impl WorldPlaces {
             });
         }
         places.sort_by(|a, b| {
-            (a.at.cell, a.kind, a.wcid.unwrap_or(0), a.guid)
-                .cmp(&(b.at.cell, b.kind, b.wcid.unwrap_or(0), b.guid))
+            (a.at.cell, a.kind, a.wcid.unwrap_or(0))
+                .cmp(&(b.at.cell, b.kind, b.wcid.unwrap_or(0)))
                 .then_with(|| position(&a.at).cmp(&position(&b.at)))
                 .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.guid.cmp(&b.guid))
         });
         let mut sendings = placed_sendings(content.sendings());
         sendings.sort_by_key(|s| s.spell);

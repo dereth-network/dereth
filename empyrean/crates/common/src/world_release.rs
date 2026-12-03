@@ -8,9 +8,9 @@
 //! `dataset_id`). The tests refuse a `world.pack` whose dataset id is another
 //! ([`crate::test_paths::world_pack`]).
 //!
-//! Each world database `fetch` knows is a [`WorldLine`]: [`PATCHES`] (the end of retail, the
-//! default), [`SIXTEEN_PY`] (ACE-World-16PY, the February 2005 world, pinned the same way) and
-//! [`AC1999`] (the Launch world, a built pack, whose newest published release is the one to use).
+//! Each of ACE's world databases `fetch` knows is a [`WorldLine`]: [`PATCHES`] (the end of retail)
+//! and [`SIXTEEN_PY`] (ACE-World-16PY, the February 2005 world, pinned the same way). They are an
+//! operator's choice; Dereth's own worlds, Launch among them, are [`WORLD_REPOS`].
 //!
 //! The cache is a per-user folder, not a place in the workspace, so it survives `cargo clean` and
 //! every checkout of the workspace on the machine shares one download:
@@ -43,17 +43,8 @@ pub const PINNED_ZIP_SHA256: &str =
 /// BLAKE3 hash), lowercase hex.
 pub const PINNED_DATASET_ID: &str = "0987f246c5c800a33963fd8044aadd4b";
 
-/// What a world's release carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReleaseForm {
-    /// A zipped SQL dump, `<prefix><tag>.sql.zip`, which `--pack` builds a pack from.
-    SqlDump,
-    /// A zip holding the built `world.pack`, `<prefix><anything>.zip`, beside a `-source.zip`.
-    BuiltPack,
-}
-
-/// A world database `empyrean-import fetch` can download: the asset of a GitHub repository's
-/// releases, pinned to one release and its SHA-256, or, with no pin, its newest published release.
+/// One of ACE's world databases `empyrean-import fetch` can download: the zipped SQL dump a GitHub
+/// repository's releases carry (`<prefix><tag>.sql.zip`), pinned to one release and its SHA-256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldLine {
     /// The name `fetch --world` takes.
@@ -62,17 +53,14 @@ pub struct WorldLine {
     pub repository: &'static str,
     /// The asset is `<prefix><tag>.sql.zip`, and the dump is cached as `<prefix><tag>.sql`.
     pub asset_prefix: &'static str,
-    /// The release this build is tested against; empty for a world that follows its newest.
+    /// The release this build is tested against.
     pub pinned_tag: &'static str,
     /// The SHA-256 of the pinned release's `.sql.zip`, lowercase hex.
     pub pinned_zip_sha256: &'static str,
-    /// The dataset id of a pack built from the pinned release's dump, lowercase hex; empty for a
-    /// world with no pin.
+    /// The dataset id of a pack built from the pinned release's dump, lowercase hex.
     pub pinned_dataset_id: &'static str,
     /// The era the world is, which a pack built from it records.
     pub era: EraId,
-    /// What its releases carry.
-    pub form: ReleaseForm,
 }
 
 /// ACE-World with its patches: the end-of-retail world.
@@ -84,7 +72,6 @@ pub const PATCHES: WorldLine = WorldLine {
     pinned_zip_sha256: PINNED_ZIP_SHA256,
     pinned_dataset_id: PINNED_DATASET_ID,
     era: EraId::Eor,
-    form: ReleaseForm::SqlDump,
 };
 
 /// ACE-World-16PY without the patches: the world as of February 2005 (Infiltration).
@@ -96,54 +83,24 @@ pub const SIXTEEN_PY: WorldLine = WorldLine {
     pinned_zip_sha256: "bbd0396e4382c555388d89e2f341fd79cf3647e78a9ef34e5f8717ddd3d9cb49",
     pinned_dataset_id: "eaad46237744c2e10860df74d837c5bb",
     era: EraId::Infiltration,
-    form: ReleaseForm::SqlDump,
 };
 
-/// ac1999's world converted for Empyrean: the world as it launched in November 1999. Its packs are
-/// published by hand from a checked build, so it follows its newest published release, verified by
-/// the digest GitHub publishes.
-pub const AC1999: WorldLine = WorldLine {
-    id: "ac1999",
-    repository: "dereth-network/empyrean-world-launch",
-    asset_prefix: "empyrean-world-launch-",
-    pinned_tag: "",
-    pinned_zip_sha256: "",
-    pinned_dataset_id: "",
-    era: EraId::Launch,
-    form: ReleaseForm::BuiltPack,
-};
-
-/// New Dereth's world, built as ac1999's is; it has no release yet, so it is not in [`WORLDS`].
-pub const NEW_DERETH: WorldLine = WorldLine {
-    id: "newdereth",
-    repository: "dereth-network/empyrean-world-newdereth",
-    asset_prefix: "empyrean-world-newdereth-",
-    pinned_tag: "",
-    pinned_zip_sha256: "",
-    pinned_dataset_id: "",
-    era: EraId::NewDereth,
-    form: ReleaseForm::BuiltPack,
-};
-
-/// Every world `fetch` knows, the default first.
-pub const WORLDS: [WorldLine; 3] = [PATCHES, SIXTEEN_PY, AC1999];
+/// Every one of ACE's world databases `fetch` knows. `empyrean-world`'s two checkpoints, Infiltration
+/// and the end of retail, are these same dumps at these same pins.
+pub const WORLDS: [WorldLine; 2] = [PATCHES, SIXTEEN_PY];
 
 /// A world kept as patch layers in a repository of its own, served at one of its layers: each of
 /// its releases carries the packs of its written layers and a manifest naming every layer, its
-/// world's dataset id and era, and the release and asset holding its pack. `fetch` reads the
-/// manifest of one release and downloads the one pack its layer names, which may be in an earlier
-/// release.
+/// world's dataset id and era, the release and asset holding its pack, and the oldest Empyrean that
+/// serves the pack. `fetch` takes the newest release whose pack this Empyrean serves (no pin: a
+/// world's content updates with its releases), reads its manifest and downloads the one pack its
+/// layer names, which may be in an earlier release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldRepo {
     /// The name `fetch --world` takes.
     pub id: &'static str,
     /// The GitHub repository whose releases carry the world.
     pub repository: &'static str,
-    /// The release this build is tested against; empty for a world that follows its newest.
-    pub pinned_tag: &'static str,
-    /// The SHA-256 of the pinned release's `manifest.json`, lowercase hex; empty with no pin. It
-    /// pins every layer's pack at once, since the manifest names each pack's SHA-256.
-    pub pinned_manifest_sha256: &'static str,
     /// The layer served unless another is named; empty for the newest written layer the release's
     /// manifest names, so a later written patch is served with no change here.
     pub layer: &'static str,
@@ -152,13 +109,10 @@ pub struct WorldRepo {
 /// The manifest every release of a world repository carries.
 pub const MANIFEST: &str = "manifest.json";
 
-/// Dereth from launch, at Launch: its base. Its release pin is the one `empyrean-world` release
-/// every Dereth line follows and the tests read (the lines below take it from here).
+/// Dereth from launch, at Launch: its base.
 pub const DERETH_LAUNCH: WorldRepo = WorldRepo {
     id: "dereth-launch",
     repository: "dereth-network/empyrean-world",
-    pinned_tag: "v0.1.0",
-    pinned_manifest_sha256: "aaad92927619167841c1b6a7a048f29d84734fd845bd75f97adf5315dcf832ff",
     layer: "base",
 };
 
@@ -181,8 +135,6 @@ pub const DERETH_EOR: WorldRepo = WorldRepo {
 pub const NEW_DERETH_EMERGENCE: WorldRepo = WorldRepo {
     id: "newdereth-emergence",
     repository: "dereth-network/empyrean-world-newdereth",
-    pinned_tag: "",
-    pinned_manifest_sha256: "",
     layer: "",
 };
 
@@ -219,12 +171,6 @@ impl WorldRepo {
             .map_or(self.repository, |(_, name)| name)
     }
 
-    /// Whether this build names one release of the world.
-    #[must_use]
-    pub fn has_pin(&self) -> bool {
-        !self.pinned_tag.is_empty()
-    }
-
     /// The download address of release `tag`'s asset `asset` (GitHub redirects it to the file).
     #[must_use]
     pub fn asset_url(&self, tag: &str, asset: &str) -> String {
@@ -242,6 +188,15 @@ impl WorldRepo {
             Some(t) => format!("{api}/tags/{t}"),
             None => format!("{api}/latest"),
         }
+    }
+
+    /// The releases API's address of the list of the world's releases, newest first.
+    #[must_use]
+    pub fn releases_api(&self) -> String {
+        format!(
+            "https://api.github.com/repos/{}/releases?per_page=100",
+            self.repository
+        )
     }
 
     /// The folder of this world's releases [`RELEASES_VAR`] names, when it names one: its folder
@@ -276,17 +231,6 @@ pub fn release_folder_for(key: &str, var: Option<OsString>) -> Option<PathBuf> {
 }
 
 impl WorldLine {
-    /// The world an era plays unless its operator names another.
-    #[must_use]
-    pub const fn for_era(era: EraId) -> &'static WorldLine {
-        match era {
-            EraId::Launch => &AC1999,
-            EraId::Infiltration => &SIXTEEN_PY,
-            EraId::Eor => &PATCHES,
-            EraId::NewDereth => &NEW_DERETH,
-        }
-    }
-
     /// The world named `id` (any case).
     #[must_use]
     pub fn by_id(id: &str) -> Option<&'static WorldLine> {
@@ -299,24 +243,10 @@ impl WorldLine {
         !self.pinned_tag.is_empty()
     }
 
-    /// Whether the asset named `name` is the release `tag`'s world: the SQL zip by its exact name,
-    /// or the built pack's zip, whose name carries the source commit, and never its source zip.
+    /// Whether the asset named `name` is the release `tag`'s SQL zip.
     #[must_use]
     pub fn is_world_asset(&self, name: &str, tag: &str) -> bool {
-        match self.form {
-            ReleaseForm::SqlDump => name == self.zip_name(tag),
-            ReleaseForm::BuiltPack => {
-                name.starts_with(self.asset_prefix)
-                    && name.ends_with(".zip")
-                    && !name.ends_with("-source.zip")
-            }
-        }
-    }
-
-    /// The cached pack of a built-pack release: `<prefix><tag>.pack`.
-    #[must_use]
-    pub fn pack_name(&self, tag: &str) -> String {
-        format!("{}{tag}.pack", self.asset_prefix)
+        name == self.zip_name(tag)
     }
 
     /// The release's SQL asset: `<prefix><tag>.sql.zip`.
@@ -483,11 +413,6 @@ mod tests {
     fn each_world_is_pinned_to_a_tag_and_a_sha256_of_its_era() {
         for w in WORLDS {
             assert_eq!(WorldLine::by_id(w.id), Some(&w));
-            // A built pack follows its newest published release.
-            if w.form == ReleaseForm::BuiltPack {
-                assert!(!w.has_pin(), "{}", w.id);
-                continue;
-            }
             assert_eq!(
                 parse_tag(w.pinned_tag).as_deref(),
                 Some(w.pinned_tag),
@@ -500,7 +425,11 @@ mod tests {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         }
-        assert_eq!(AC1999.era, EraId::Launch);
+        assert_eq!(
+            WorldLine::by_id("ac1999"),
+            None,
+            "Launch is empyrean-world's base"
+        );
         assert_eq!(WORLDS[0], PATCHES, "the default world comes first");
         assert_eq!(
             WorldLine::by_id("16PY").map(|w| w.era),
@@ -519,7 +448,7 @@ mod tests {
     }
 
     /// A folder of releases is the world's own folder in it when it has one, else the folder
-    /// itself; an unset or empty variable names none. Every Dereth line follows one release.
+    /// itself; an unset or empty variable names none. Every Dereth line is of one world.
     #[test]
     fn a_folder_of_releases_is_the_worlds_own_folder_in_it_when_it_has_one() {
         let root = std::env::temp_dir().join(format!("release-folder-{}", std::process::id()));
@@ -546,11 +475,6 @@ mod tests {
         );
         for line in [DERETH_INFILTRATION, DERETH_EOR] {
             assert_eq!(line.repository, DERETH_LAUNCH.repository);
-            assert_eq!(line.pinned_tag, DERETH_LAUNCH.pinned_tag);
-            assert_eq!(
-                line.pinned_manifest_sha256,
-                DERETH_LAUNCH.pinned_manifest_sha256
-            );
         }
         assert_eq!(
             DERETH_EOR.manifest_name("v0.1.0"),

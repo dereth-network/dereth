@@ -586,7 +586,8 @@ fn a_server_refuses_a_shard_whose_saved_house_its_worlds_checkpoint_re_keys() {
 /// eras; the two checkpoints' packs carry their keys and the Launch world's none. A shard saved on
 /// the dump a checkpoint re-keys, with a house under a guid the keys move, is refused by that
 /// world; one whose houses the keys keep starts, numbered by the world's keys from then on. Read
-/// from the release the tests pin (fetched with `empyrean-import fetch --world dereth-launch`), or
+/// from the release the tests pin (fetched with `empyrean-import fetch --world dereth-launch
+/// --version <it>`), or
 /// a folder of releases (`DERETH_WORLD_RELEASES`); with neither it fails, saying how to fetch it.
 #[test]
 fn empyrean_worlds_released_layers_load_in_their_eras_and_check_a_shard_by_their_keys() {
@@ -596,8 +597,8 @@ fn empyrean_worlds_released_layers_load_in_their_eras_and_check_a_shard_by_their
         return;
     }
     assert!(
-        world_release::DERETH_LAUNCH.has_pin(),
-        "this build pins an empyrean-world release"
+        empyrean_common::test_paths::tested_release(&world_release::DERETH_LAUNCH).is_some(),
+        "the tests pin an empyrean-world release"
     );
     let open = |line: &WorldRepo| {
         let path =

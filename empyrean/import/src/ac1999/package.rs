@@ -241,8 +241,11 @@ mod tests {
         let out = dir.join("out");
         super::package(&bundle, &out).unwrap();
         let zip = std::fs::read(out.join(format!("{}-aaaaaaaa.zip", super::NAME))).unwrap();
-        let pack = crate::fetch::unzip_pack(std::io::Cursor::new(zip), "w.pack", &dir).unwrap();
-        assert_eq!(std::fs::read(pack).unwrap(), b"the pack");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+        let name = format!("{}/world.pack", super::NAME);
+        let mut pack = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(&name).unwrap(), &mut pack).unwrap();
+        assert_eq!(pack, b"the pack");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

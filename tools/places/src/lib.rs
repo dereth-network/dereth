@@ -20,7 +20,7 @@ use dereth_world_places::eras::{EraDatabase, Form};
 use dereth_world_places::{sql, Source, WorldPlaces};
 use sha2::{Digest, Sha256};
 
-/// The largest zip fetched (the releases are about 20 MB).
+/// The largest download (a dump's zip is about 20 MB, the Launch world's SQL about 44 MB).
 pub const ZIP_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// What the network is to this crate: the text at an address, or its bytes.
@@ -59,7 +59,7 @@ pub fn cache_dir() -> Option<PathBuf> {
     }
 }
 
-/// A release to fetch: its tag, its zip's address and the SHA-256 the zip must have.
+/// A release to fetch: its tag, its asset's address and the SHA-256 the asset must have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
@@ -76,7 +76,7 @@ pub fn release(db: &EraDatabase, fetch: &dyn Fetch) -> Result<Release, String> {
         return Ok(Release {
             tag: db.tag.to_owned(),
             url: db.download_url(db.tag),
-            sha256: db.zip_sha256.to_owned(),
+            sha256: db.sha256.to_owned(),
         });
     }
     let url = db.latest_url();
@@ -127,7 +127,19 @@ pub fn fetch_database(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Result<(PathBuf, String), String> {
-    let db = EraDatabase::of(era);
+    fetch_database_of(EraDatabase::of(era), dir, fetch, say)
+}
+
+/// The database `db` in the cache `dir`, as [`fetch_database`] gives an era's.
+///
+/// # Errors
+/// As [`fetch_database`].
+pub fn fetch_database_of(
+    db: &EraDatabase,
+    dir: &Path,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<(PathBuf, String), String> {
     if db.pinned() {
         if let Some(path) = cached(db, dir, db.tag) {
             return Ok((path, db.tag.to_owned()));
@@ -138,8 +150,8 @@ pub fn fetch_database(
         return Ok((path, r.tag));
     }
     say(&format!("downloading {}", r.url));
-    let zip = fetch.bytes(&r.url, ZIP_LIMIT)?;
-    let actual: String = Sha256::digest(&zip)
+    let bytes = fetch.bytes(&r.url, ZIP_LIMIT)?;
+    let actual: String = Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
@@ -149,9 +161,26 @@ pub fn fetch_database(
             r.url, r.sha256
         ));
     }
-    let path = unzip(db, &r.tag, &zip, dir)?;
+    let path = match db.form {
+        Form::Sql => keep(db, &r.tag, &bytes, dir)?,
+        Form::SqlZip | Form::BuiltWorld => unzip(db, &r.tag, &bytes, dir)?,
+    };
     say(&format!("kept {}", path.display()));
     Ok((path, r.tag))
+}
+
+/// The SQL `sql`, a release's asset, written into `dir` under its cache name.
+///
+/// # Errors
+/// The cache could not be written.
+fn keep(db: &EraDatabase, tag: &str, sql: &[u8], dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = db.sql_name(tag);
+    let dest = dir.join(&name);
+    let partial = dir.join(format!("{name}.partial"));
+    std::fs::write(&partial, sql).map_err(|e| format!("{}: {e}", partial.display()))?;
+    std::fs::rename(&partial, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(dest)
 }
 
 /// The SQL member of the release zip `zip`, written into `dir` under its cache name.
@@ -300,7 +329,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    /// A release list naming one Launch world zip, and the zip; the downloads counted.
+    /// A release list naming one built world's zip, and the asset fetched; the downloads counted.
     struct Fake {
         list: String,
         zip: Vec<u8>,
@@ -327,13 +356,20 @@ mod tests {
         out.into_inner()
     }
 
+    fn sha256(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     fn fake(zip: Vec<u8>, digest: &str) -> Fake {
         let list = serde_json::json!({
             "tag_name": "v9.9.9",
             "assets": [
-                { "name": "empyrean-world-launch-v9.9.9-source.zip", "digest": "sha256:00",
+                { "name": "a-world-v9.9.9-source.zip", "digest": "sha256:00",
                   "browser_download_url": "https://example.invalid/source.zip" },
-                { "name": "empyrean-world-launch-v9.9.9.zip", "digest": format!("sha256:{digest}"),
+                { "name": "a-world-v9.9.9.zip", "digest": format!("sha256:{digest}"),
                   "browser_download_url": "https://example.invalid/world.zip" },
             ],
         });
@@ -344,31 +380,69 @@ mod tests {
         }
     }
 
+    /// A database published as its SQL, pinned to the SHA-256 `sha256`, as the Launch world is.
+    fn pinned_sql(sha256: String) -> EraDatabase {
+        EraDatabase {
+            repository: "an-owner/a-world",
+            asset_prefix: "a-world-base-",
+            tag: "v9.9.9",
+            sha256: Box::leak(sha256.into_boxed_str()),
+            ..dereth_world_places::eras::LAUNCH
+        }
+    }
+
+    /// A database following its newest release of a built world's zip, as New Dereth's is.
+    fn newest_built() -> EraDatabase {
+        EraDatabase {
+            asset_prefix: "a-world-",
+            ..dereth_world_places::eras::NEW_DERETH
+        }
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("dereth-places-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
 
-    /// Behaviour: none (tooling: the newest Launch release is downloaded once, checked against the
-    /// SHA-256 its release lists, and its world database kept in the cache)
+    /// Behaviour: none (tooling: a pinned release's SQL is downloaded once, checked against the
+    /// pinned SHA-256, and kept in the cache as it came)
     #[test]
-    fn the_newest_launch_release_is_checked_kept_and_not_fetched_again() {
-        let dir = scratch("kept");
-        let zip = world_zip("-- the world\n");
-        let digest: String = Sha256::digest(&zip)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let net = fake(zip, &digest);
-        let (path, tag) = fetch_database(EraId::Launch, &dir, &net, &mut |_| {}).expect("fetched");
+    fn a_pinned_releases_sql_is_checked_kept_and_not_fetched_again() {
+        let dir = scratch("sql");
+        let sql = b"-- the world\n".to_vec();
+        let db = pinned_sql(sha256(&sql));
+        let net = fake(sql, "");
+        let (path, tag) = fetch_database_of(&db, &dir, &net, &mut |_| {}).expect("fetched");
         assert_eq!(tag, "v9.9.9");
-        assert_eq!(path, dir.join("empyrean-world-launch-v9.9.9.sql"));
+        assert_eq!(path, dir.join("a-world-base-v9.9.9.sql"));
         assert_eq!(
             std::fs::read_to_string(&path).expect("kept"),
             "-- the world\n"
         );
-        let again = fetch_database(EraId::Launch, &dir, &net, &mut |_| {}).expect("cached");
+        let again = fetch_database_of(&db, &dir, &net, &mut |_| {}).expect("cached");
+        assert_eq!(again.0, path);
+        assert_eq!(net.downloads.get(), 1, "the kept copy is used");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Behaviour: none (tooling: the newest release of a built world is downloaded once, checked
+    /// against the SHA-256 its release lists, and its world database kept in the cache)
+    #[test]
+    fn the_newest_built_world_release_is_checked_kept_and_not_fetched_again() {
+        let dir = scratch("kept");
+        let zip = world_zip("-- the world\n");
+        let digest = sha256(&zip);
+        let net = fake(zip, &digest);
+        let db = newest_built();
+        let (path, tag) = fetch_database_of(&db, &dir, &net, &mut |_| {}).expect("fetched");
+        assert_eq!(tag, "v9.9.9");
+        assert_eq!(path, dir.join("a-world-v9.9.9.sql"));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("kept"),
+            "-- the world\n"
+        );
+        let again = fetch_database_of(&db, &dir, &net, &mut |_| {}).expect("cached");
         assert_eq!(again.0, path);
         assert_eq!(net.downloads.get(), 1, "the kept copy is used");
         let _ = std::fs::remove_dir_all(&dir);
@@ -379,9 +453,13 @@ mod tests {
     fn a_download_that_is_not_the_release_it_says_keeps_nothing() {
         let dir = scratch("refused");
         let net = fake(world_zip("-- the world\n"), &"0".repeat(64));
-        let e = fetch_database(EraId::Launch, &dir, &net, &mut |_| {}).expect_err("refused");
+        let e = fetch_database_of(&newest_built(), &dir, &net, &mut |_| {}).expect_err("refused");
         assert!(e.contains("nothing is kept"), "{e}");
-        assert!(!dir.join("empyrean-world-launch-v9.9.9.sql").exists());
+        assert!(!dir.join("a-world-v9.9.9.sql").exists());
+        let db = pinned_sql("0".repeat(64));
+        let e = fetch_database_of(&db, &dir, &net, &mut |_| {}).expect_err("refused");
+        assert!(e.contains("nothing is kept"), "{e}");
+        assert!(!dir.join("a-world-base-v9.9.9.sql").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

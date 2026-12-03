@@ -1,22 +1,18 @@
-//! `empyrean-import fetch --world patches|16py|ac1999`: downloads one of ACE's world databases (or
-//! ac1999's) from GitHub, verifies it, unzips it and keeps the dump in the per-user cache the tests
-//! also look in. A plain fetch, or one by `--era`, takes Dereth's own world releases instead
-//! ([`crate::fetch_repo`]).
+//! `empyrean-import fetch --world patches|16py`: downloads one of ACE's world databases from GitHub,
+//! verifies it, unzips it and keeps the dump in the per-user cache the tests also look in. A plain
+//! fetch, or one by `--era`, takes Dereth's own world releases instead ([`crate::fetch_repo`]).
 //!
 //! ```text
-//! empyrean-import fetch [--era <era> | --world <world>] [--version <n> | --latest] [--dir <folder>]
+//! empyrean-import fetch --world <world> [--version <n> | --latest] [--dir <folder>]
 //!             [--pack [--out <world.pack>] [--report <report.json>]]
 //! ```
 //!
-//! - `--world` names one of these world databases (`empyrean_common::world_release::WORLDS`):
-//!   `patches`, ACE's end-of-retail world, `16py`, the February 2005 world, or `ac1999`, the world
-//!   as it launched in 1999. Each has its own repository. With no `--world`, or one naming a world
-//!   kept as patch layers in a repository of its own (`dereth-launch`, `dereth-infiltration`,
-//!   `dereth-eor`, `newdereth-emergence`), the world is fetched a layer at a time
-//!   ([`crate::fetch_repo`]): Dereth's own, the end of retail's unless `--era` names another.
-//! - `ac1999`'s releases carry a built pack, not a dump, and it has no pin: with no version it
-//!   fetches the newest published release. `--pack` copies that pack to `--out`; `--report` does
-//!   not apply, since the release's zip holds the report it was built with.
+//! - `--world` names one of ACE's world databases (`empyrean_common::world_release::WORLDS`):
+//!   `patches`, the end-of-retail world, or `16py`, the February 2005 world. Each has its own
+//!   repository. With no `--world`, or one naming a world kept as patch layers in a repository of
+//!   its own (`dereth-launch`, `dereth-infiltration`, `dereth-eor`, `newdereth-emergence`), the
+//!   world is fetched a layer at a time ([`crate::fetch_repo`]): Dereth's own, the end of retail's
+//!   unless `--era` names another.
 //! - With no version it fetches the pinned release (`empyrean_common::world_release`) from its
 //!   stable download address and checks the zip against the committed SHA-256.
 //! - `--version <n>` (`0.9.294` or `v0.9.294`) fetches another release; `--latest` the newest.
@@ -36,7 +32,7 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use empyrean_common::world_release::{self, ReleaseForm, WorldLine, PATCHES};
+use empyrean_common::world_release::{self, WorldLine, PATCHES};
 use sha2::{Digest, Sha256};
 
 /// Which release to fetch.
@@ -65,7 +61,6 @@ pub struct Options {
 /// Reads `fetch`'s options (the arguments after `fetch`).
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut world = None;
-    let mut era = None;
     let mut version = Version::Pinned;
     let mut dir = None;
     let mut pack = false;
@@ -102,10 +97,10 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 })?);
             }
             "--era" => {
-                let v = value()?;
-                era = Some(dereth_primitives::EraId::parse(&v).ok_or_else(|| {
-                    format!("--era wants launch, infiltration or eor, got {v:?}")
-                })?);
+                return Err(
+                    "--era fetches Dereth's own world for the era; give one of --era and --world"
+                        .into(),
+                );
             }
             "--dir" => dir = Some(PathBuf::from(value()?)),
             "--pack" => pack = true,
@@ -117,18 +112,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     if !pack && (out.is_some() || report.is_some()) {
         return Err("--out and --report go with --pack".into());
     }
-    let world = match (world, era) {
-        (Some(_), Some(_)) => return Err("give one of --era and --world".into()),
-        (Some(world), None) => world,
-        (None, Some(era)) => WorldLine::for_era(era),
-        (None, None) => &PATCHES,
-    };
-    if world.form == ReleaseForm::BuiltPack && report.is_some() {
-        return Err(format!(
-            "--report does not apply to {}: its release holds the report it was built with",
-            world.id
-        ));
-    }
+    let world = world.unwrap_or(&PATCHES);
     let pack = pack.then(|| (out.unwrap_or_else(|| PathBuf::from("world.pack")), report));
     Ok(Options {
         world,
@@ -295,37 +279,6 @@ pub fn unzip_sql<R: Read + Seek>(zip: R, sql_name: &str, dir: &Path) -> Result<P
     Ok(dest)
 }
 
-/// Unzips a built-pack release's `world.pack` into `dir` as `pack_name`, writing beside it first and
-/// renaming it into place when complete. Returns its path.
-pub fn unzip_pack<R: Read + Seek>(zip: R, pack_name: &str, dir: &Path) -> Result<PathBuf, String> {
-    let mut archive =
-        zip::ZipArchive::new(zip).map_err(|e| format!("the download is not a zip: {e}"))?;
-    // A release keeps its files in one folder named for the world.
-    let name = archive
-        .file_names()
-        .find(|n| *n == "world.pack" || n.split('/').collect::<Vec<_>>()[1..] == ["world.pack"])
-        .map(str::to_owned)
-        .ok_or("the zip holds no world.pack")?;
-    let mut entry = archive
-        .by_name(&name)
-        .map_err(|e| format!("reading {name}: {e}"))?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dest = dir.join(pack_name);
-    let partial = dir.join(format!("{pack_name}.partial"));
-    let written = (|| -> std::io::Result<()> {
-        let mut file = std::io::BufWriter::new(std::fs::File::create(&partial)?);
-        std::io::copy(&mut entry, &mut file)?;
-        file.flush()?;
-        file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&partial, &dest)
-    })();
-    if let Err(e) = written {
-        std::fs::remove_file(&partial).ok();
-        return Err(format!("unzipping {pack_name} into {}: {e}", dir.display()));
-    }
-    Ok(dest)
-}
-
 /// The largest zip `fetch` accepts (the releases are about 20 MB).
 const ZIP_LIMIT: u64 = 512 * 1024 * 1024;
 
@@ -351,13 +304,6 @@ fn http_error(world: &WorldLine, what: &str, url: &str, e: &ureq::Error) -> Stri
             "could not reach {url}: {other}. Check the network connection (a proxy is read from HTTPS_PROXY or ALL_PROXY)"
         ),
     };
-    if world.form == ReleaseForm::BuiltPack {
-        return format!(
-            "{what}: {why}\n  By hand: download the release's {}<commit>.zip from \
-             https://github.com/{}/releases, unzip it, and use its world.pack",
-            world.asset_prefix, world.repository
-        );
-    }
     format!(
         "{what}: {why}\n  By hand: download the release's {}<tag>.sql.zip from \
          https://github.com/{}/releases, unzip it, and build with --sql <dump> --era {} --out world.pack",
@@ -387,9 +333,6 @@ fn get_bytes(world: &WorldLine, agent: &ureq::Agent, url: &str) -> Result<Vec<u8
 fn resolve(world: &WorldLine, agent: &ureq::Agent, version: &Version) -> Result<Release, String> {
     let api = format!("https://api.github.com/repos/{}/releases", world.repository);
     match version {
-        Version::Pinned if !world.has_pin() => {
-            parse_release(world, &get_json(world, agent, &format!("{api}/latest"))?)
-        }
         Version::Pinned => Ok(pinned(world)),
         Version::Tag(t) if t == world.pinned_tag => Ok(pinned(world)),
         Version::Tag(t) => {
@@ -411,12 +354,7 @@ pub fn fetch(opts: &Options) -> Result<PathBuf, String> {
     let world = opts.world;
     let agent = agent();
     let release = resolve(world, &agent, &opts.version)?;
-    let built = world.form == ReleaseForm::BuiltPack;
-    let sql_name = if built {
-        world.pack_name(&release.tag)
-    } else {
-        world.sql_name(&release.tag)
-    };
+    let sql_name = world.sql_name(&release.tag);
     let dest = dir.join(&sql_name);
     let sha = if dest.is_file() {
         println!("{} is already cached: {}", release.tag, dest.display());
@@ -435,11 +373,7 @@ pub fn fetch(opts: &Options) -> Result<PathBuf, String> {
                 "warning: GitHub publishes no digest for this asset; its SHA-256 is {actual} (not verified)"
             ),
         }
-        let path = if built {
-            unzip_pack(std::io::Cursor::new(zip), &sql_name, &dir)?
-        } else {
-            unzip_sql(std::io::Cursor::new(zip), &sql_name, &dir)?
-        };
+        let path = unzip_sql(std::io::Cursor::new(zip), &sql_name, &dir)?;
         let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         println!(
             "cached {} ({len} bytes) in {:.1}s",
@@ -452,9 +386,7 @@ pub fn fetch(opts: &Options) -> Result<PathBuf, String> {
         let sha = sha.as_deref().unwrap_or("(not published)");
         println!("latest release: {}", release.tag);
         println!("zip SHA-256:    {sha}");
-        if !world.has_pin() {
-            println!("{} follows its newest release", world.id);
-        } else if release.tag == world.pinned_tag {
+        if release.tag == world.pinned_tag {
             println!("this is the pinned release");
         } else {
             println!(
@@ -481,67 +413,17 @@ mod tests {
         d
     }
 
-    /// An era fetches its own world, and naming a world as well is refused.
+    /// `--era` is Dereth's own worlds' ([`crate::fetch_repo`]), and `ac1999` is no longer one of
+    /// ACE's: Launch is `empyrean-world`'s base.
     #[test]
-    fn an_era_fetches_its_own_world() {
-        use dereth_primitives::EraId;
-        for (name, era, world) in [
-            ("launch", EraId::Launch, &world_release::AC1999),
-            (
-                "infiltration",
-                EraId::Infiltration,
-                &world_release::SIXTEEN_PY,
-            ),
-            ("eor", EraId::Eor, &PATCHES),
-        ] {
-            let o = parse_args(&args(&["--era", name])).unwrap();
-            assert_eq!(o.world, world, "{name}");
-            assert_eq!(o.world.era, era, "{name}");
-        }
+    fn an_era_or_the_retired_ac1999_world_is_refused_here() {
         for bad in [
-            &["--era", "launch", "--world", "ac1999"][..],
+            &["--era", "launch"][..],
             &["--world", "16py", "--era", "launch"],
-            &["--era", "tod"],
-            &["--era"],
+            &["--world", "ac1999"],
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
-    }
-
-    /// The Launch world's release is a built pack: `--world ac1999` follows the newest release,
-    /// takes the world's zip and never its source zip, and writes the pack the zip holds.
-    #[test]
-    fn the_ac1999_world_is_a_built_pack_from_its_newest_release() {
-        let o = parse_args(&args(&["--world", "ac1999", "--pack", "--out", "w.pack"])).unwrap();
-        assert_eq!(o.world.id, "ac1999");
-        assert_eq!(o.version, Version::Pinned);
-        assert!(!o.world.has_pin());
-        assert!(parse_args(&args(&[
-            "--world", "ac1999", "--pack", "--report", "r.json"
-        ]))
-        .is_err());
-        let digest = "a".repeat(64);
-        let answer = serde_json::json!({"tag_name": "v0.1.0", "assets": [
-            {"name": "empyrean-world-launch-80adf514-source.zip",
-             "browser_download_url": "https://x/source.zip", "digest": "sha256:0"},
-            {"name": "empyrean-world-launch-80adf514.zip",
-             "browser_download_url": "https://x/world.zip",
-             "digest": format!("sha256:{digest}")},
-            {"name": "release.json", "browser_download_url": "https://x/r"},
-        ]});
-        let release = parse_release(o.world, &answer.to_string()).unwrap();
-        assert_eq!(release.url, "https://x/world.zip");
-        assert_eq!(release.expected, Expected::Published(digest));
-
-        let dir = scratch("built-pack");
-        let zip = zip_of(&[("manifest.json", b"{}"), ("world.pack", b"the pack")]);
-        let name = o.world.pack_name("v0.1.0");
-        let path = unzip_pack(std::io::Cursor::new(zip), &name, &dir).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"the pack");
-        assert!(!dir.join(format!("{name}.partial")).exists());
-        let none = zip_of(&[("manifest.json", b"{}")]);
-        assert!(unzip_pack(std::io::Cursor::new(none), "x.pack", &dir).is_err());
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {

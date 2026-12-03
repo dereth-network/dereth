@@ -164,6 +164,28 @@ fn spawners_make_portals_at_their_points_offsets_and_scatters_and_through_spawne
     assert_eq!(doc.matches("place\tportal\t").count(), 4, "{doc}");
 }
 
+/// The documents say nothing of instance numbers, so two databases that number the same world's
+/// instances differently (one converted from the other) write them byte for byte the same.
+#[test]
+fn two_databases_numbering_the_same_world_differently_write_the_same_documents() {
+    let world = |first: u32, second: u32| {
+        WorldContent::new()
+            .with_weenie(portal(1000, "Twin", Some(DUNGEON)))
+            .with_placement(first, 1000, Spot::at(0xA9B4_0021, [10.0, 10.0, 94.0]), &[])
+            .with_placement(second, 1000, Spot::at(0xA9B4_0021, [20.0, 20.0, 94.0]), &[])
+    };
+    let a = WorldPlaces::of(&world(0x7A9B_4001, 0x7A9B_4002));
+    let b = WorldPlaces::of(&world(0x7A9B_4002, 0x7A9B_4001));
+    assert_eq!(line(&a.portal_table("Dereth", Source::Hint), 1000).len(), 2);
+    assert_eq!(
+        a.portal_table("Dereth", Source::Hint),
+        b.portal_table("Dereth", Source::Hint)
+    );
+    let places = a.places_document("Dereth", Source::Hint);
+    assert_eq!(places.lines().filter(|l| l.contains("Twin")).count(), 2);
+    assert_eq!(places, b.places_document("Dereth", Source::Hint));
+}
+
 #[test]
 fn a_portal_says_what_its_body_is_and_whether_touching_it_takes_a_body() {
     let world = WorldContent::new()

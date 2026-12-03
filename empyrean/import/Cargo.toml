@@ -39,13 +39,14 @@ empyrean-world-db.workspace = true
 empyrean-world.workspace = true
 dereth-physics.workspace = true
 empyrean-store.workspace = true
+# Server versions ordered as a host orders them: `fetch` takes the newest release whose pack this
+# Empyrean serves. The tests also read a release's manifest back as a host reads it.
+dereth-world-release.workspace = true
 
 [dev-dependencies]
 # `world check --land`'s tests: the retail dats, with `real-content`.
 dereth-dat = { workspace = true, features = ["test-support"] }
 # The row schema's items, made as the shared pack format makes them.
-# A release's manifest read back as a host reads it.
-dereth-world-release.workspace = true
 
 [build-dependencies]
 sha2.workspace = true

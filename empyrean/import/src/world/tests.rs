@@ -2314,20 +2314,18 @@ fn a_world_with_an_error_is_not_released() {
 }
 
 /// Releases kept in a folder, `<tag>/<asset>`, served as GitHub serves a repository's: an asset at
-/// its download address, and the releases API's answer for a tag or the newest, with each manifest's
-/// published digest. It counts the downloads.
+/// its download address, and the releases API's answer for a tag, the newest or the list of those
+/// published (`newest` and the releases before it), with each manifest's published digest. It
+/// counts the downloads.
 struct Releases {
     root: PathBuf,
     newest: String,
     downloads: std::cell::RefCell<Vec<String>>,
 }
 
-impl crate::fetch_repo::Get for Releases {
-    fn json(&self, url: &str) -> Result<String, String> {
-        let tag = url
-            .rsplit_once("/tags/")
-            .map_or(self.newest.clone(), |(_, t)| t.to_owned());
-        let manifest = std::fs::read(self.root.join(&tag).join("manifest.json"))
+impl Releases {
+    fn answer(&self, url: &str, tag: &str) -> Result<serde_json::Value, String> {
+        let manifest = std::fs::read(self.root.join(tag).join("manifest.json"))
             .map_err(|_| format!("{url} was not found (HTTP 404)"))?;
         Ok(serde_json::json!({
             "tag_name": tag,
@@ -2336,8 +2334,33 @@ impl crate::fetch_repo::Get for Releases {
                 "browser_download_url": format!("https://github.com/x/test-world/releases/download/{tag}/manifest.json"),
                 "digest": format!("sha256:{}", crate::fetch::sha256_of(&manifest)),
             }],
-        })
-        .to_string())
+        }))
+    }
+}
+
+impl crate::fetch_repo::Get for Releases {
+    fn json(&self, url: &str) -> Result<String, String> {
+        if url.contains("/releases?") {
+            let number = |t: &str| -> Vec<u64> {
+                t.trim_start_matches('v')
+                    .split('.')
+                    .map(|n| n.parse().unwrap_or(0))
+                    .collect()
+            };
+            let mut list = Vec::new();
+            for e in std::fs::read_dir(&self.root).map_err(|e| e.to_string())? {
+                let tag = e.map_err(|e| e.to_string())?.file_name();
+                let tag = tag.to_string_lossy();
+                if number(&tag) <= number(&self.newest) {
+                    list.push(self.answer(url, &tag)?);
+                }
+            }
+            return Ok(serde_json::Value::Array(list).to_string());
+        }
+        let tag = url
+            .rsplit_once("/tags/")
+            .map_or(self.newest.clone(), |(_, t)| t.to_owned());
+        Ok(self.answer(url, &tag)?.to_string())
     }
 
     fn bytes(&self, url: &str, _limit: u64) -> Result<Vec<u8>, String> {
@@ -2349,25 +2372,26 @@ impl crate::fetch_repo::Get for Releases {
     }
 }
 
-/// A line of the repository `x/test-world`, pinned to `tag` and its manifest's `sha256` (empty:
-/// the newest release), serving `layer`.
-fn line(
-    tag: &str,
-    sha256: &str,
-    layer: &str,
-) -> &'static empyrean_common::world_release::WorldRepo {
-    let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
+/// A line of the repository `x/test-world`, serving `layer`.
+fn line(layer: &str) -> &'static empyrean_common::world_release::WorldRepo {
     Box::leak(Box::new(empyrean_common::world_release::WorldRepo {
         id: "test-world-line",
         repository: "x/test-world",
-        pinned_tag: leak(tag),
-        pinned_manifest_sha256: leak(sha256),
-        layer: leak(layer),
+        layer: Box::leak(layer.to_owned().into_boxed_str()),
     }))
 }
 
-/// A layer's pack fetched from a world repository's releases: the manifest the line pins (or the
-/// newest release's, by the digest GitHub publishes), the one pack the layer names, in whichever
+/// A test's pin of a release, `tag` with its manifest's `sha256`.
+fn pin(tag: &str, sha256: &str) -> empyrean_common::test_paths::TestedRelease {
+    let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
+    empyrean_common::test_paths::TestedRelease {
+        tag: leak(tag),
+        manifest_sha256: leak(sha256),
+    }
+}
+
+/// A layer's pack fetched from a world repository's releases: the manifest of a release named or
+/// the newest's, by the digest GitHub publishes, the one pack the layer names, in whichever
 /// release holds it, checked against the manifest's SHA-256, dataset id and era, and cached by its
 /// dataset id, so a layer of the same world in another release is fetched from the cache. A layer
 /// whose world no release packs is refused with how to build it; a pack or a manifest that isn't
@@ -2422,8 +2446,15 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
             dir: Some(cache.clone()),
             out: None,
         };
-    // Pinned to v0.2.0, whose base names v0.1.0's pack: the pack comes from v0.1.0.
-    let base = fetch(&opts(line("v0.2.0", &sha("v0.2.0"), "base"), "base"), &net).expect("fetched");
+    // v0.2.0, whose base names v0.1.0's pack: the pack comes from v0.1.0.
+    let base = fetch(
+        &RepoOptions {
+            version: Version::Tag("v0.2.0".into()),
+            ..opts(line("base"), "base")
+        },
+        &net,
+    )
+    .expect("fetched");
     assert_eq!(
         base,
         cache.join(format!("test-world-{}.pack", m2.layers[0].dataset_id))
@@ -2436,8 +2467,8 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
         *net.downloads.borrow(),
         ["v0.2.0/manifest.json", "v0.1.0/base.pack"]
     );
-    // The newest release, with no pin; its written patch's world, cached once.
-    let newest = line("", "", "base");
+    // The newest release, none named; its written patch's world, cached once.
+    let newest = line("base");
     let shadows = fetch(&opts(newest, "2000-02-shadows"), &net).expect("fetched");
     assert!(net.downloads.borrow().ends_with(&[
         "v0.2.0/manifest.json".to_owned(),
@@ -2483,14 +2514,9 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
     );
     let e = fetch(&opts(newest, "2099-01-none"), &net).expect_err("refused");
     assert!(e.contains("has no layer") && e.contains("base"), "{e}");
-    // A manifest that isn't the pinned one, a manifest of another world, and a pack that isn't
-    // the one the manifest hashes: refused, and nothing is cached.
-    let e =
-        fetch(&opts(line("v0.2.0", &"0".repeat(64), "base"), "base"), &net).expect_err("refused");
-    assert!(
-        e.contains("does not match the SHA-256 committed with the pin"),
-        "{e}"
-    );
+    // A manifest of another world, and a pack that isn't the one the manifest hashes: refused,
+    // and nothing is cached.
+    assert!(sha("v0.2.0").len() == 64);
     let mut other = m2.clone();
     other.world = "another-world".into();
     std::fs::create_dir_all(root.join("v0.3.0")).expect("folder");
@@ -2596,7 +2622,7 @@ int = { Value = 5 }
         dir: Some(cache.clone()),
         out: None,
     };
-    let newest = line("", "", "base");
+    let newest = line("base");
     let base = fetch(&opts(newest, "base"), &folder).expect("fetched");
     assert_eq!(
         std::fs::read(&base).expect("cached"),
@@ -2607,32 +2633,36 @@ int = { Value = 5 }
         std::fs::read(&kept).expect("kept"),
         std::fs::read(root.join("v0.2.0/manifest.json")).expect("released")
     );
-    // A pin the folder doesn't hold is refused.
+    // A release the folder doesn't hold is refused.
     let e = fetch(
-        &opts(line("v0.4.0", &"0".repeat(64), "base"), "base"),
+        &RepoOptions {
+            version: Version::Tag("v0.4.0".into()),
+            ..opts(newest, "base")
+        },
         &folder,
     )
     .expect_err("refused");
     assert!(e.contains("HTTP 404"), "{e}");
     // The tests: the newest release of a folder without a pin, its pinned one with a pin, and the
     // pinned release fetched into the cache.
-    let written = line("", "", "1999-12-sudden-season");
+    let written = line("1999-12-sudden-season");
     assert_eq!(
-        world_repo_pack_in(written, Some(root.clone()), None).expect("found"),
+        world_repo_pack_in(written, None, Some(root.clone()), None).expect("found"),
         root.join("v0.2.0/1999-12-sudden-season.pack")
     );
     // A pin names its release's manifest by its SHA-256.
     let v1 = super::release::hex(&sha2::Sha256::digest(
         std::fs::read(root.join("v0.1.0/manifest.json")).expect("released"),
     ));
-    let pinned = line("v0.1.0", &v1, "base");
+    let v1 = pin("v0.1.0", &v1);
     assert_eq!(
-        world_repo_pack_in(pinned, Some(root.clone()), None).expect("found"),
+        world_repo_pack_in(newest, Some(&v1), Some(root.clone()), None).expect("found"),
         root.join("v0.1.0/base.pack")
     );
     // At v0.1.0 the patch was unwritten, so no release packed its world.
     assert!(world_repo_pack_in(
-        line("v0.1.0", &v1, "1999-12-sudden-season"),
+        line("1999-12-sudden-season"),
+        Some(&v1),
         Some(root.clone()),
         None
     )
@@ -2641,15 +2671,65 @@ int = { Value = 5 }
     let v2 = super::release::hex(&sha2::Sha256::digest(
         std::fs::read(root.join("v0.2.0/manifest.json")).expect("released"),
     ));
-    let from_cache = line("v0.2.0", &v2, "base");
     assert_eq!(
-        world_repo_pack_in(from_cache, None, Some(cache.clone())).expect("found"),
+        world_repo_pack_in(newest, Some(&pin("v0.2.0", &v2)), None, Some(cache.clone()))
+            .expect("found"),
         base
     );
-    assert!(world_repo_pack_in(newest, None, Some(cache.clone()))
+    assert!(world_repo_pack_in(newest, None, None, Some(cache.clone()))
         .expect_err("refused")
         .contains("DERETH_WORLD_RELEASES"));
     assert_eq!(m2.layers.len(), 2);
+
+    // A newer release whose pack needs a newer Empyrean waits for it: with no release named, the
+    // newest this Empyrean serves is fetched; named, it is fetched as asked.
+    let mut v3 = m2.clone();
+    v3.release = "v0.3.0".into();
+    for l in &mut v3.layers {
+        if let Some(p) = &mut l.pack {
+            p.min_empyrean = Some("99.0.0".into());
+        }
+    }
+    std::fs::create_dir_all(root.join("v0.3.0")).expect("folder");
+    std::fs::write(root.join("v0.3.0/manifest.json"), v3.to_json()).expect("written");
+    let fresh = dir.0.join("fresh");
+    let served = fetch(
+        &RepoOptions {
+            dir: Some(fresh.clone()),
+            ..opts(newest, "base")
+        },
+        &folder,
+    )
+    .expect("the newest served");
+    assert!(fresh.join("test-world-v0.2.0.manifest.json").is_file());
+    assert!(!fresh.join("test-world-v0.3.0.manifest.json").exists());
+    assert_eq!(
+        std::fs::read(&served).expect("cached"),
+        std::fs::read(&base).expect("cached")
+    );
+    fetch(
+        &RepoOptions {
+            dir: Some(fresh.clone()),
+            version: Version::Tag("v0.3.0".into()),
+            ..opts(newest, "base")
+        },
+        &folder,
+    )
+    .expect("fetched as asked");
+    assert!(fresh.join("test-world-v0.3.0.manifest.json").is_file());
+    // With every release needing a newer Empyrean, nothing is fetched, and each says what it needs.
+    let only_new = dir.0.join("only-new");
+    std::fs::create_dir_all(only_new.join("v0.3.0")).expect("folder");
+    std::fs::copy(
+        root.join("v0.3.0/manifest.json"),
+        only_new.join("v0.3.0/manifest.json"),
+    )
+    .expect("copied");
+    let e = fetch(&opts(newest, "base"), &Folder(only_new)).expect_err("refused");
+    assert!(
+        e.contains("is served by Empyrean") && e.contains("v0.3.0 needs Empyrean 99.0.0"),
+        "{e}"
+    );
 }
 
 /// A line that names no layer serves the newest written layer of its release: a written patch over
@@ -2688,7 +2768,7 @@ fn a_line_naming_no_layer_serves_the_newest_written_layer_of_its_release() {
     };
     let cache = dir.0.join("cache");
     let opts = |layer: &str, version: Version| RepoOptions {
-        line: line("", "", ""),
+        line: line(""),
         layer: layer.into(),
         version,
         dir: Some(cache.clone()),

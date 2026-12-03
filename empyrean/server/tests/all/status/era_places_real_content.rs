@@ -236,23 +236,35 @@ fn each_eras_database_gives_its_portals_what_they_ask_and_its_towns() {
     }
 }
 
+/// Each era's places come from the world a server hosts for it: Infiltration's and the end of
+/// retail's from the dump `empyrean-world`'s checkpoint is converted from, the very release and zip
+/// the import tool pins for it, and Launch's from the base layer's world SQL in the `empyrean-world`
+/// release the tests read.
 #[test]
-fn each_eras_database_is_fetched_from_where_the_import_tool_fetches_it() {
+fn each_eras_database_is_the_world_the_import_tool_fetches_for_it() {
     for (db, line) in [
         (&eras::EOR, &world_release::PATCHES),
         (&eras::INFILTRATION, &world_release::SIXTEEN_PY),
-        (&eras::LAUNCH, &world_release::AC1999),
     ] {
         assert_eq!(db.era, line.era);
         assert_eq!(db.repository, line.repository);
         assert_eq!(db.asset_prefix, line.asset_prefix);
         assert_eq!(db.tag, line.pinned_tag);
-        assert_eq!(db.zip_sha256, line.pinned_zip_sha256);
-        if db.pinned() {
-            assert_eq!(db.sql_name(db.tag), line.sql_name(line.pinned_tag));
-            assert_eq!(db.download_url(db.tag), line.download_url(line.pinned_tag));
-        }
+        assert_eq!(db.sha256, line.pinned_zip_sha256);
+        assert_eq!(db.sql_name(db.tag), line.sql_name(line.pinned_tag));
+        assert_eq!(db.download_url(db.tag), line.download_url(line.pinned_tag));
     }
+    let line = &world_release::DERETH_LAUNCH;
+    let tested = empyrean_common::test_paths::tested_release(line).expect("a tested release");
+    let launch = &eras::LAUNCH;
+    assert_eq!(launch.era, empyrean_common::era::EraId::Launch);
+    assert_eq!(launch.repository, line.repository);
+    assert_eq!(launch.tag, tested.tag);
+    assert_eq!(launch.asset, format!("{}.world.sql", line.layer));
+    assert_eq!(
+        launch.download_url(launch.tag),
+        line.asset_url(tested.tag, launch.asset)
+    );
 }
 
 /// The content pack at `path`, as a server loads it.

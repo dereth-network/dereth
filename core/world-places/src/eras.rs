@@ -1,16 +1,18 @@
 //! Where each era's public world database is published, and how a copy of it is named in a cache.
 //!
+//! Every era is `empyrean-world`'s (`dereth-network/empyrean-world`), the world a Dereth server hosts:
+//!
 //! | Era | Database | Release |
 //! |---|---|---|
-//! | end of retail | ACE's world database with its patches (`ACEmulator/ACE-World-16PY-Patches`) | one release, pinned with the SHA-256 of its zip |
-//! | Infiltration | ACE's February 2005 world database (`ACEmulator/ACE-World-16PY`) | one release, pinned the same way |
-//! | Launch | the ac1999 world converted for Empyrean (`dereth-network/empyrean-world-launch`) | its newest release, checked against the SHA-256 the release lists |
-//! | New Dereth | its own world (`dereth-network/empyrean-world-newdereth`), built as Launch's is | none yet |
+//! | end of retail | its checkpoint's dump: ACE's world database with its patches (`ACEmulator/ACE-World-16PY-Patches`) | the release the checkpoint pins, with the SHA-256 of its zip |
+//! | Infiltration | its checkpoint's dump: ACE's February 2005 world database (`ACEmulator/ACE-World-16PY`) | pinned the same way |
+//! | Launch | its base layer's world SQL (`base.world.sql`) | one `empyrean-world` release, the one the server's tests read, pinned with the SHA-256 of the SQL |
+//! | New Dereth | its own world (`dereth-network/empyrean-world-newdereth`) | none yet |
 //!
-//! The first two releases are a zipped SQL dump. The Launch release's zip holds a built world with
-//! the SQL it was built from, `world.sql`, beside it. A copy is kept as one SQL file per release:
-//! the dump's own name for the first two, `<asset prefix><tag>.sql` for the Launch world, so a
-//! cache a server's import tool keeps holds the same files under the same names.
+//! The two checkpoints' releases are a zipped SQL dump; the Launch release's asset is the SQL
+//! itself, unzipped. A copy is kept as one SQL file per release: the dump's own name for the
+//! checkpoints, `<asset prefix><tag>.sql` for the base, so a cache a server's import tool keeps holds
+//! the same files under the same names.
 
 use dereth_primitives::EraId;
 
@@ -19,6 +21,8 @@ use dereth_primitives::EraId;
 pub enum Form {
     /// A zip holding the dump, `<asset prefix><tag>.sql.zip`.
     SqlZip,
+    /// The SQL itself, the release's asset [`EraDatabase::asset`].
+    Sql,
     /// A zip holding a built world and the SQL it was built from (`world.sql`), named
     /// `<asset prefix><anything>.zip` beside a `-source.zip`.
     BuiltWorld,
@@ -33,9 +37,12 @@ pub struct EraDatabase {
     pub asset_prefix: &'static str,
     /// The release used; empty for the newest.
     pub tag: &'static str,
-    /// The SHA-256 of the pinned release's zip, lowercase hex; empty for the newest.
-    pub zip_sha256: &'static str,
+    /// The SHA-256 of the pinned release's asset (its zip, or its SQL), lowercase hex; empty for
+    /// the newest.
+    pub sha256: &'static str,
     pub form: Form,
+    /// The release's asset that is the SQL, for a [`Form::Sql`] database; empty for the others.
+    pub asset: &'static str,
 }
 
 /// The end of retail.
@@ -44,8 +51,9 @@ pub const EOR: EraDatabase = EraDatabase {
     repository: "ACEmulator/ACE-World-16PY-Patches",
     asset_prefix: "ACE-World-Database-",
     tag: "v0.9.296",
-    zip_sha256: "e56c594197b03a96963b14e3db61ad205d47f63a69d0c1c72e9bef78878f180c",
+    sha256: "e56c594197b03a96963b14e3db61ad205d47f63a69d0c1c72e9bef78878f180c",
     form: Form::SqlZip,
+    asset: "",
 };
 
 /// February 2005, the Infiltration patch.
@@ -54,29 +62,32 @@ pub const INFILTRATION: EraDatabase = EraDatabase {
     repository: "ACEmulator/ACE-World-16PY",
     asset_prefix: "ACE-World-16PY-db-",
     tag: "v0.8.8",
-    zip_sha256: "bbd0396e4382c555388d89e2f341fd79cf3647e78a9ef34e5f8717ddd3d9cb49",
+    sha256: "bbd0396e4382c555388d89e2f341fd79cf3647e78a9ef34e5f8717ddd3d9cb49",
     form: Form::SqlZip,
+    asset: "",
 };
 
-/// November 1999, the launch.
+/// November 1999, the launch: `empyrean-world`'s base layer, as its release writes it.
 pub const LAUNCH: EraDatabase = EraDatabase {
     era: EraId::Launch,
-    repository: "dereth-network/empyrean-world-launch",
-    asset_prefix: "empyrean-world-launch-",
-    tag: "",
-    zip_sha256: "",
-    form: Form::BuiltWorld,
+    repository: "dereth-network/empyrean-world",
+    asset_prefix: "empyrean-world-base-",
+    tag: "v0.1.1",
+    sha256: "3fc00aabd12237aa904d641da839bc1dc98625091a42714504b5aa896da5c32b",
+    form: Form::Sql,
+    asset: "base.world.sql",
 };
 
-/// New Dereth, Emergence: its world database (`dereth-network/empyrean-world-newdereth`), built as
-/// the Launch world is; nothing is released yet.
+/// New Dereth, Emergence: its world database (`dereth-network/empyrean-world-newdereth`), a built
+/// world's zip; nothing is released in that form yet.
 pub const NEW_DERETH: EraDatabase = EraDatabase {
     era: EraId::NewDereth,
     repository: "dereth-network/empyrean-world-newdereth",
     asset_prefix: "empyrean-world-newdereth-",
     tag: "",
-    zip_sha256: "",
+    sha256: "",
     form: Form::BuiltWorld,
+    asset: "",
 };
 
 /// Every era's database that has a release.
@@ -106,13 +117,16 @@ impl EraDatabase {
         format!("{}{tag}.sql.zip", self.asset_prefix)
     }
 
-    /// The download address of the pinned release's zip.
+    /// The download address of the pinned release's asset: its zip, or its SQL.
     #[must_use]
     pub fn download_url(&self, tag: &str) -> String {
+        let asset = match self.form {
+            Form::Sql => self.asset.to_owned(),
+            _ => self.zip_name(tag),
+        };
         format!(
-            "https://github.com/{}/releases/download/{tag}/{}",
-            self.repository,
-            self.zip_name(tag)
+            "https://github.com/{}/releases/download/{tag}/{asset}",
+            self.repository
         )
     }
 
@@ -125,11 +139,12 @@ impl EraDatabase {
         )
     }
 
-    /// Whether the asset named `name` is this database's zip.
+    /// Whether the asset named `name` is this database's zip, or its SQL.
     #[must_use]
     pub fn is_world_asset(&self, name: &str, tag: &str) -> bool {
         match self.form {
             Form::SqlZip => name == self.zip_name(tag),
+            Form::Sql => name == self.asset,
             Form::BuiltWorld => {
                 name.starts_with(self.asset_prefix)
                     && name.ends_with(".zip")
@@ -150,6 +165,7 @@ impl EraDatabase {
         let file = member.rsplit('/').next().unwrap_or(member);
         match self.form {
             Form::SqlZip => file == self.sql_name(tag),
+            Form::Sql => false,
             Form::BuiltWorld => file == "world.sql",
         }
     }
@@ -173,13 +189,19 @@ mod tests {
             INFILTRATION.sql_name("v0.8.8"),
             "ACE-World-16PY-db-v0.8.8.sql"
         );
-        assert!(!LAUNCH.pinned());
-        assert!(LAUNCH.is_world_asset("empyrean-world-launch-3c564fdf.zip", "v0.3.0"));
-        assert!(!LAUNCH.is_world_asset("empyrean-world-launch-3c564fdf-source.zip", "v0.3.0"));
-        assert!(LAUNCH.is_sql_member("empyrean-world-launch/world.sql", "v0.3.0"));
+        assert!(LAUNCH.pinned());
         assert_eq!(
-            LAUNCH.sql_name("v0.3.0"),
-            "empyrean-world-launch-v0.3.0.sql"
+            LAUNCH.download_url(LAUNCH.tag),
+            "https://github.com/dereth-network/empyrean-world/releases/download/v0.1.1/base.world.sql"
         );
+        assert!(LAUNCH.is_world_asset("base.world.sql", LAUNCH.tag));
+        assert!(!LAUNCH.is_world_asset("base.pack", LAUNCH.tag));
+        assert_eq!(LAUNCH.sql_name("v0.1.1"), "empyrean-world-base-v0.1.1.sql");
+        assert!(!NEW_DERETH.pinned());
+        assert!(NEW_DERETH.is_world_asset("empyrean-world-newdereth-3c564fdf.zip", "v0.3.0"));
+        assert!(
+            !NEW_DERETH.is_world_asset("empyrean-world-newdereth-3c564fdf-source.zip", "v0.3.0")
+        );
+        assert!(NEW_DERETH.is_sql_member("empyrean-world-newdereth/world.sql", "v0.3.0"));
     }
 }
