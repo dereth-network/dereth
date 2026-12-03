@@ -136,6 +136,21 @@ pub fn focus_command(text: &str) -> Option<(u32, &str)> {
     Some((focus as u32, after))
 }
 
+/// Whether `text` is a tell's command alone (`/tell`, `/t`, `/w`, `/whisper` or `/send`, or with
+/// `@`), naming no one yet: a destination chosen from the menu takes its place, so a tell begun
+/// by typing and finished by choosing "Tell to" someone goes to them and not to a name "level".
+#[must_use]
+pub fn bare_tell_command(text: &str) -> bool {
+    let text = text.trim();
+    text.strip_prefix('/')
+        .or_else(|| text.strip_prefix('@'))
+        .is_some_and(|word| {
+            ["t", "tell", "w", "whisper", "send"]
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(word))
+        })
+}
+
 /// The channel a line being typed goes to, for its label: the one a command it starts with
 /// names, else `focus` (the destination's label and colour).
 #[must_use]
@@ -333,6 +348,10 @@ impl ChatGame for Game<'_> {
 
     fn channel_label(&self, text: &str, focus: (&str, Argb)) -> (String, Argb) {
         channel_label(text, focus)
+    }
+
+    fn replaced_by_destination(&self, text: &str) -> bool {
+        bare_tell_command(text)
     }
 
     fn filter_groups(&self, id: u32) -> Vec<(String, u64)> {
@@ -617,6 +636,16 @@ mod tests {
             v.selectable[*f as usize] = true;
         }
         v
+    }
+
+    #[test]
+    fn a_tell_s_command_alone_is_bare_and_one_naming_someone_or_another_command_is_not() {
+        for bare in ["/tell", "/tell ", "@t", "/W", " /whisper ", "/send"] {
+            assert!(bare_tell_command(bare), "{bare:?}");
+        }
+        for not in ["", "tell", "/tell Bob, hi", "/r", "/f", "/tells", "level 1"] {
+            assert!(!bare_tell_command(not), "{not:?}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- Horizon: choosing who to talk to from the chat menu keeps the line you're typing.
 
 ## 0.5.2 (2026-12-03)
 - Character creation shows a world's own map and starting places.

@@ -486,3 +486,85 @@ fn the_line_names_its_mode_as_the_menu_does_cut_short_the_same_way() {
     h.frame(&state);
     assert_eq!(h.ui.hud.log.entry_label(), Some("Allegiance"));
 }
+
+#[test]
+fn choosing_a_destination_keeps_the_line_open_wherever_its_row_stands() {
+    let state = with_a_long_named_selection();
+    let mut h = Harness::with_built_in_art();
+    mode_menu(&mut h, &state);
+    let rows: Vec<(u32, Rect)> = (0..14u32)
+        .filter(|f| state.chat_focus.selectable[*f as usize])
+        .filter_map(|f| h.ui.hud.log.focus_row(f).map(|r| (f, r)))
+        .collect();
+    for (focus, row) in rows {
+        if !h.ui.hud.log.focus_menu_open() {
+            // The line is still open: its label opens the menu again.
+            let (_, label) = h.ui.hud.log.entry_drawn().expect("the line open");
+            h.move_to(label.x + label.w / 2.0, label.y + label.h / 2.0);
+            h.press();
+            h.frame(&state);
+            h.release();
+            h.frame(&state);
+            assert!(h.ui.hud.log.focus_menu_open(), "the menu opens again");
+        }
+        h.move_to(row.x + row.w / 2.0, row.y + row.h / 2.0);
+        h.press();
+        let chosen = h.frame(&state);
+        h.release();
+        h.frame(&state);
+        assert!(
+            chosen.requests.contains(&UiRequest::SetTalkFocus { focus }),
+            "{focus}: {:?}",
+            chosen.requests
+        );
+        assert!(h.ui.hud.log.typing(), "{focus}: the line stays open");
+        assert!(!h.ui.hud.log.focus_menu_open(), "{focus}: the menu closes");
+    }
+}
+
+/// The line open, `typed` typed into it, then "Tell to" the selection chosen from the menu: what
+/// the line holds after.
+fn tell_chosen_after_typing(typed: &str) -> (Option<String>, Vec<UiRequest>) {
+    let mut state = with_a_long_named_selection();
+    state.chat_draft.clear();
+    let mut h = Harness::with_built_in_art();
+    h.frame(&state);
+    open_line(&mut h);
+    h.frame(&state);
+    h.input.chars = typed.chars().collect();
+    h.frame(&state);
+    let (_, label) = h.ui.hud.log.entry_drawn().expect("the line open");
+    h.move_to(label.x + label.w / 2.0, label.y + label.h / 2.0);
+    h.press();
+    h.frame(&state);
+    h.release();
+    h.frame(&state);
+    let row = h.ui.hud.log.focus_row(2).expect("Tell to listed");
+    h.move_to(row.x + row.w / 2.0, row.y + row.h / 2.0);
+    h.press();
+    let mut requests = h.frame(&state).requests;
+    h.release();
+    requests.extend(h.frame(&state).requests);
+    (h.ui.hud.log.typed().map(str::to_owned), requests)
+}
+
+#[test]
+fn choosing_tell_to_the_selection_empties_a_tell_s_command_typed_alone() {
+    let (typed, requests) = tell_chosen_after_typing("/tell");
+    assert_eq!(typed.as_deref(), Some(""), "the line is open and empty");
+    assert!(requests.contains(&UiRequest::SetTalkFocus { focus: 2 }));
+    assert!(
+        requests.contains(&UiRequest::ChatEntry {
+            window: MAIN,
+            text: String::new(),
+            action: EntryAction::Draft,
+        }),
+        "the game is told the emptied line: {requests:?}"
+    );
+}
+
+#[test]
+fn choosing_tell_to_the_selection_keeps_a_tell_that_names_someone() {
+    let (typed, _) = tell_chosen_after_typing("/tell Bob, hi");
+    assert_eq!(typed.as_deref(), Some("/tell Bob, hi"));
+}
