@@ -379,6 +379,8 @@ pub fn main(options: &Options) -> ExitCode {
             served.clone(),
             paths.resolve(overlay),
         ));
+        log::info!("Laying the world's own layer over its data overlay...");
+        let laying = std::time::Instant::now();
         let laid = world_starts::served_overlay(
             dats.portal_dat().try_char_gen().map(|t| &**t),
             dats.portal_dat().try_contract_table().map(|t| &**t),
@@ -392,10 +394,15 @@ pub fn main(options: &Options) -> ExitCode {
             &paths.resolve(overlay),
             &served,
         );
+        let took = laying.elapsed().as_secs_f64();
         match laid {
-            Ok(None) => dats,
+            Ok(None) => {
+                log::info!("The world lays nothing of its own over its data overlay ({took:.1} s)");
+                dats
+            }
             Ok(Some((dir, dungeons))) => match open_dats(&config, &paths, Some(&dir)) {
                 Ok(d) => {
+                    log::info!("The world's own layer was laid in {took:.1} s");
                     log::info!(
                         "The world's own layer over its data overlay is served from {}",
                         dir.display()

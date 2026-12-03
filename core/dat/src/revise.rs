@@ -364,6 +364,57 @@ fn laid_over_text(over: &OverlayDir) -> Result<String, ReviseError> {
     Ok(text)
 }
 
+/// The file in a folder [`lay_over_folder`] wrote naming what it laid: each laid record by its
+/// container, id and hash, and each of the other files it copied beside the overlay by its name and
+/// hash, a line each.
+pub const LAID_RECORDS: &str = ".laid-records";
+
+/// What [`LAID_RECORDS`] says of `records` laid over the folder `over`.
+fn laid_records_text(over: &Path, records: &[Laid]) -> Result<String, ReviseError> {
+    let hex = |h: [u8; 32]| {
+        h.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    };
+    let mut lines: BTreeMap<String, String> = BTreeMap::new();
+    for r in records {
+        let container = overlay::container_name(r.target);
+        lines.insert(
+            format!("{container} {:08X}", r.id.raw()),
+            hex(overlay::record_hash(&r.payload)),
+        );
+    }
+    let containers: Vec<&str> = ModernDat::ALL
+        .iter()
+        .map(|t| overlay::container_name(*t))
+        .collect();
+    for e in std::fs::read_dir(over).map_err(DatError::from)? {
+        let e = e.map_err(DatError::from)?;
+        let n = e.file_name().to_string_lossy().into_owned();
+        if e.path().is_file() && !containers.contains(&n.as_str()) {
+            let bytes = std::fs::read(e.path()).map_err(DatError::from)?;
+            lines.insert(format!("file {n}"), hex(overlay::record_hash(&bytes)));
+        }
+    }
+    Ok(lines.iter().fold(String::new(), |mut s, (k, v)| {
+        let _ = writeln!(s, "{k} {v}");
+        s
+    }))
+}
+
+/// The records a [`LAID_RECORDS`] text names, by container and id, with their hashes.
+fn laid_records_of(text: &str) -> BTreeMap<(String, u32), String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ');
+            let (container, id, hash) = (w.next()?, w.next()?, w.next()?);
+            let id = u32::from_str_radix(id, 16).ok()?;
+            (container != "file").then(|| ((container.to_owned(), id), hash.to_owned()))
+        })
+        .collect()
+}
+
 /// The overlay folder `over` with `records` laid over it, written into `out` as the revision after
 /// the one served from `out` before (when `out` holds this world's overlay laid over this very
 /// `over`, as its [`LAID_OVER`] says), else after `over` itself: what `over` holds keeps its
@@ -374,9 +425,18 @@ fn laid_over_text(over: &OverlayDir) -> Result<String, ReviseError> {
 /// is now is sent the laid records alone. The folder's other files are copied beside the overlay.
 /// Each of `bases` is a base file with the file it is.
 ///
+/// `out` laid over this `over` before, with the very records and files it would lay now (its
+/// [`LAID_RECORDS`]), is left as it is: nothing is written. Laid over it with other records, only
+/// the records that changed, or that are laid no more (read again as `over` reads them), are
+/// written over the last served layer, in its next revision. Over another `over`, or with none
+/// laid before (a reload's new folder), the records go over a copy of `over`, in the revision after
+/// its own, as revising a fresh copy of it with them laid would write them. The whole overlay is
+/// revised only over a layer this `over` served before that names none of the records it laid.
+///
 /// # Errors
 /// A folder that is no overlay, a record of a file `bases` doesn't hold, the writer's and
 /// [`revise_folder`]'s errors, and a folder that won't copy or replace.
+#[allow(clippy::too_many_lines)]
 pub fn lay_over_folder(
     bases: &[(ModernDat, DatFile)],
     over: &Path,
@@ -401,16 +461,18 @@ pub fn lay_over_folder(
         .iter()
         .map(|t| overlay::container_name(*t))
         .collect();
-    let copy_files = |from: &Path, to: &Path, with_containers: bool| -> Result<(), ReviseError> {
+    // The files of `from`: its containers, its other files, or both.
+    let copy_files = |from: &Path, to: &Path, containers_too: bool, others: bool| {
         for e in std::fs::read_dir(from).map_err(|e| io(from, &e))? {
             let e = e.map_err(|e| io(from, &e))?;
             let n = e.file_name().to_string_lossy().into_owned();
-            if !e.path().is_file() || (!with_containers && containers.contains(&n.as_str())) {
+            let container = containers.contains(&n.as_str());
+            if !e.path().is_file() || (container && !containers_too) || (!container && !others) {
                 continue;
             }
             std::fs::copy(e.path(), to.join(&n)).map_err(|err| io(&e.path(), &err))?;
         }
-        Ok(())
+        Ok::<(), ReviseError>(())
     };
     let fresh_folder = |d: &Path| -> Result<(), ReviseError> {
         if d.exists() {
@@ -418,61 +480,94 @@ pub fn lay_over_folder(
         }
         std::fs::create_dir_all(d).map_err(|e| io(d, &e))
     };
+    let laid_over = laid_over_text(&OverlayDir::new(over)?)?;
+    let laid = laid_records_text(over, records)?;
+    let served = out.is_dir()
+        && OverlayDir::new(out)
+            .ok()
+            .and_then(|d| d.world_key())
+            .is_some_and(|k| k == key)
+        && std::fs::read_to_string(out.join(LAID_OVER)).is_ok_and(|t| t == laid_over);
+    let held = served
+        .then(|| std::fs::read_to_string(out.join(LAID_RECORDS)).ok())
+        .flatten();
+    if held.as_deref() == Some(laid.as_str()) {
+        return Ok(Vec::new());
+    }
     let result = (|| -> Result<Vec<(ModernDat, Revised)>, ReviseError> {
-        fresh_folder(&fresh)?;
-        copy_files(over, &fresh, true)?;
-        let fresh_dir = OverlayDir::new(&fresh)?;
-        for r in records {
-            let base = bases
-                .iter()
-                .find(|(t, _)| *t == r.target)
-                .map(|(_, f)| f)
-                .ok_or_else(|| OverlayError::NotOverlay(PathBuf::from(r.target.file_name())))?;
-            let layer = fresh_dir.layer_over(r.target, base, Some(&key))?;
-            let base_name = layer.as_ref().map_or_else(
-                || r.target.file_name().to_owned(),
-                |l| l.manifest().base_name.clone(),
-            );
-            let iteration = layer
-                .as_ref()
-                .and_then(|l| l.iterations().last().copied())
-                .map_or_else(|| crate::decompose::revision_over(base), |i| i + 1);
-            let version = layer
-                .as_ref()
-                .and_then(|l| l.record(r.id).copied())
-                .or_else(|| base.base().entry(r.id).copied())
-                .map_or(1, |e| u16::try_from(e.bits & 0xFFFF).unwrap_or(1).max(1));
-            drop(layer);
-            let mut w = fresh_dir.writer(r.target, base, &base_name, &key, 0)?;
-            w.put(r.id, &r.payload, version, iteration, 0)?;
-            w.add_iteration(iteration, 0)?;
-            w.flush(0)?;
+        let revised = match held {
+            // Laid over this `over` before: the records that changed, over the last served layer.
+            Some(held) => {
+                fresh_folder(&next)?;
+                copy_files(out, &next, true, false)?;
+                lay_changes(bases, over, &next, records, &laid_records_of(&held), &key)?
+            }
+            // Laid over another `over`, or none before: the records over a copy of `over`, in
+            // the revision after its own, as revising a fresh copy of it with them laid writes it.
+            None if !served => {
+                fresh_folder(&next)?;
+                copy_files(over, &next, true, false)?;
+                lay_changes(bases, over, &next, records, &BTreeMap::new(), &key)?
+            }
+            // Laid over this `over` by a server that kept no record of what it laid: the whole
+            // overlay revised after the layer it served.
+            None => {
+                fresh_folder(&fresh)?;
+                copy_files(over, &fresh, true, true)?;
+                let fresh_dir = OverlayDir::new(&fresh)?;
+                // Each file's records written at once, in one iteration after its own: a
+                // container's manifest names every record it holds, so it is read and written
+                // once a file.
+                for target in ModernDat::ALL {
+                    let mine: Vec<&Laid> = records.iter().filter(|r| r.target == target).collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    let base = base_of(bases, target)?;
+                    let layer = fresh_dir.layer_over(target, base, Some(&key))?;
+                    let base_name = layer.as_ref().map_or_else(
+                        || target.file_name().to_owned(),
+                        |l| l.manifest().base_name.clone(),
+                    );
+                    let iteration = layer
+                        .as_ref()
+                        .and_then(|l| l.iterations().last().copied())
+                        .map_or_else(|| crate::decompose::revision_over(base), |i| i + 1);
+                    let versions: Vec<u16> = mine
+                        .iter()
+                        .map(|r| laid_version(layer.as_ref(), base, r.id))
+                        .collect();
+                    drop(layer);
+                    let mut w = fresh_dir.writer(target, base, &base_name, &key, 0)?;
+                    for (r, version) in mine.iter().zip(versions) {
+                        w.put(r.id, &r.payload, version, iteration, 0)?;
+                    }
+                    w.add_iteration(iteration, 0)?;
+                    w.flush(0)?;
+                }
+                // Numbered after the last layer served from `out`, else after the folder it lies
+                // over.
+                let revise = |last: &Path| {
+                    fresh_folder(&next)?;
+                    revise_folder(
+                        bases,
+                        Some(&OverlayDir::new(last)?),
+                        &OverlayDir::new(&fresh)?,
+                        &OverlayDir::new(&next)?,
+                        &key,
+                    )
+                };
+                match revise(out) {
+                    Ok(r) => r,
+                    Err(_) => revise(over)?,
+                }
+            }
+        };
+        copy_files(over, &next, false, true)?;
+        for (marker, text) in [(LAID_OVER, &laid_over), (LAID_RECORDS, &laid)] {
+            let path = next.join(marker);
+            std::fs::write(&path, text).map_err(|e| io(&path, &e))?;
         }
-        // Numbered after the last layer served from `out`, else after the folder it lies over.
-        let revise = |last: &Path| {
-            fresh_folder(&next)?;
-            revise_folder(
-                bases,
-                Some(&OverlayDir::new(last)?),
-                &OverlayDir::new(&fresh)?,
-                &OverlayDir::new(&next)?,
-                &key,
-            )
-        };
-        let laid_over = laid_over_text(&OverlayDir::new(over)?)?;
-        let served = out.is_dir()
-            && OverlayDir::new(out)
-                .ok()
-                .and_then(|d| d.world_key())
-                .is_some_and(|k| k == key)
-            && std::fs::read_to_string(out.join(LAID_OVER)).is_ok_and(|t| t == laid_over);
-        let revised = match served.then(|| revise(out)) {
-            Some(Ok(r)) => r,
-            _ => revise(over)?,
-        };
-        copy_files(over, &next, false)?;
-        let marker = next.join(LAID_OVER);
-        std::fs::write(&marker, &laid_over).map_err(|e| io(&marker, &e))?;
         if out.exists() {
             std::fs::remove_dir_all(out).map_err(|e| io(out, &e))?;
         }
@@ -483,4 +578,139 @@ pub fn lay_over_folder(
         let _ = std::fs::remove_dir_all(d);
     }
     result
+}
+
+/// The base file of `target` among `bases`.
+fn base_of(bases: &[(ModernDat, DatFile)], target: ModernDat) -> Result<&DatFile, ReviseError> {
+    bases
+        .iter()
+        .find(|(t, _)| *t == target)
+        .map(|(_, f)| f)
+        .ok_or_else(|| OverlayError::NotOverlay(PathBuf::from(target.file_name())).into())
+}
+
+/// The version a laid record `id` is written with: the one the overlay `layer` holds it at, else
+/// the base's.
+fn laid_version(layer: Option<&Layer>, base: &DatFile, id: DataId) -> u16 {
+    layer
+        .and_then(|l| l.record(id).copied())
+        .or_else(|| base.base().entry(id).copied())
+        .map_or(1, |e| u16::try_from(e.bits & 0xFFFF).unwrap_or(1).max(1))
+}
+
+/// The laid records of `records` that differ from the ones laid before (`held`, by container and
+/// id with their hashes), and those laid before and no more, read again as `over` reads them,
+/// written over the last served layer in `next` in its next revision: what [`revise_folder`] would
+/// write of a fresh copy of `over` with `records` laid over it, without reading the rest.
+fn lay_changes(
+    bases: &[(ModernDat, DatFile)],
+    over: &Path,
+    next: &Path,
+    records: &[Laid],
+    held: &BTreeMap<(String, u32), String>,
+    key: &str,
+) -> Result<Vec<(ModernDat, Revised)>, ReviseError> {
+    let hex = |h: [u8; 32]| {
+        h.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    };
+    let over_dir = OverlayDir::new(over)?;
+    let next_dir = OverlayDir::new(next)?;
+    let mut done = Vec::new();
+    for target in ModernDat::ALL {
+        let container = overlay::container_name(target);
+        let now: BTreeMap<u32, &Laid> = records
+            .iter()
+            .filter(|r| r.target == target)
+            .map(|r| (r.id.raw(), r))
+            .collect();
+        let changed: Vec<&Laid> = now
+            .values()
+            .copied()
+            .filter(|r| {
+                held.get(&(container.to_owned(), r.id.raw()))
+                    != Some(&hex(overlay::record_hash(&r.payload)))
+            })
+            .collect();
+        let gone: Vec<u32> = held
+            .keys()
+            .filter(|(c, id)| c == container && !now.contains_key(id))
+            .map(|(_, id)| *id)
+            .collect();
+        if changed.is_empty() && gone.is_empty() {
+            continue;
+        }
+        let base = base_of(bases, target)?;
+        let plain = base.base();
+        let land = over_dir.layer_over(target, base, Some(key))?;
+        let last = next_dir.layer_over(target, base, Some(key))?;
+        let base_name = last.as_ref().or(land.as_ref()).map_or_else(
+            || target.file_name().to_owned(),
+            |l| l.manifest().base_name.clone(),
+        );
+        let first = crate::decompose::revision_over(&plain);
+        let iteration = last
+            .as_ref()
+            .and_then(|l| l.own_iterations().last().copied())
+            .map_or(first, |r| (r + 1).max(first));
+        let mut puts = Vec::new();
+        let mut deletions = Vec::new();
+        for r in &changed {
+            // What the layer written over reads as it is already stays in its revision.
+            if view(&plain, last.as_ref(), r.id)?.as_deref() == Some(r.payload.as_slice()) {
+                continue;
+            }
+            puts.push((
+                r.id,
+                r.payload.clone(),
+                laid_version(land.as_ref(), base, r.id),
+            ));
+        }
+        // Laid no more: as the land reads it, its own or the base's, else gone.
+        for raw in &gone {
+            let id = DataId(*raw);
+            let now = view(&plain, land.as_ref(), id)?;
+            if view(&plain, last.as_ref(), id)? == now {
+                continue;
+            }
+            match now {
+                Some(bytes) => {
+                    let version = land
+                        .as_ref()
+                        .and_then(|l| l.record(id))
+                        .or_else(|| plain.base_entry(id))
+                        .map_or(1, |e| version_of(e.bits));
+                    puts.push((id, bytes, version));
+                }
+                None => deletions.push(id),
+            }
+        }
+        drop((land, last));
+        if puts.is_empty() && deletions.is_empty() {
+            continue;
+        }
+        let mut w = next_dir.writer(target, base, &base_name, key, 0)?;
+        for id in &deletions {
+            w.tombstone(*id, 0, iteration)?;
+        }
+        for (id, bytes, version) in &puts {
+            w.put(*id, bytes, *version, iteration, 0)?;
+        }
+        w.add_iteration(iteration, 0)?;
+        let revisions = w.iterations()?;
+        w.flush(0)?;
+        done.push((
+            target,
+            Revised {
+                revision: Some(iteration),
+                revisions,
+                changed: puts.len(),
+                deleted: deletions.len(),
+                kept: 0,
+            },
+        ));
+    }
+    Ok(done)
 }

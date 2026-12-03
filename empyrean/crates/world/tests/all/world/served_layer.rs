@@ -7,6 +7,7 @@
 //! two lands over them that take the dungeon off, and a world with a starting area of its own, a
 //! placement in the dungeon and contract rows of its own in two layers.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -171,6 +172,11 @@ fn land(base: &Path, overlay: &Path, mark: &[u8]) {
 /// own in two layers: the first adds contract 2701 and gives the Rat Hunt a giver, the second
 /// changes 2701's description.
 fn content() -> MemContent {
+    content_with("Touch the three obelisks.")
+}
+
+/// [`content`] with the second layer giving contract 2701 the description `description`.
+fn content_with(description: &str) -> MemContent {
     MemContent::new()
         .table_rows(TableRows {
             layer: "2026-12-emergence".into(),
@@ -238,7 +244,7 @@ fn content() -> MemContent {
         .table_rows(TableRows {
             layer: "2027-01-new-dereth-tier".into(),
             file: "patches/2027-01-new-dereth-tier/packs/tier/records/contracts.toml".into(),
-            rows: "[[contract]]\nid = 2701\ndescription = \"Touch the three obelisks.\"\n".into(),
+            rows: format!("[[contract]]\nid = 2701\ndescription = \"{description}\"\n"),
         })
         .weenie(
             Weenie::new(START_WEENIE, "hollowkeepstart", WeenieType::Portal).with_position(
@@ -425,6 +431,93 @@ fn a_worlds_own_contracts_are_served_over_its_lands_table_in_layer_order() {
     check(&w.dats);
     dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
     check(&w.dats);
+}
+
+/// A world started again with nothing changed leaves the layer it serves as it was, writing nothing
+/// in it; started with a contract row changed, it lays one revision more holding the contract
+/// table alone, so a client holding the layer served before is sent that record and nothing else.
+/// Divergence: V596
+#[test]
+fn a_world_started_again_unchanged_writes_nothing_and_a_changed_row_is_its_next_revision_alone() {
+    let scratch = dereth_dat::testing::ScratchDir::new("served-again").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let land_a = dir.join("overlay-0");
+    land(&base, &land_a, b"the land as built");
+    let served = dir.join("served-overlay");
+    let bases = || {
+        RealDats::open_era(&base, dereth_primitives::ContainerEra::Modern)
+            .expect("the base files")
+            .base_files()
+    };
+    let over = DatManager::initialize(Arc::new(
+        RealDats::open_era(&base, dereth_primitives::ContainerEra::Modern)
+            .expect("the base files")
+            .with_overlay(&land_a)
+            .expect("the land"),
+    ))
+    .expect("the files over the land");
+    let lay = |content: &MemContent| {
+        served_overlay(
+            over.portal_dat().try_char_gen().map(|t| &**t),
+            over.portal_dat().try_contract_table().map(|t| &**t),
+            content,
+            || Ok(bases()),
+            &land_a,
+            &served,
+        )
+        .expect("the layer lays")
+        .expect("the world serves a layer");
+    };
+    // Each file of the served folder, by its name, with its size and when it was written.
+    let files = || -> BTreeMap<String, (u64, std::time::SystemTime)> {
+        std::fs::read_dir(&served)
+            .expect("the served folder")
+            .map(|e| {
+                let e = e.expect("an entry");
+                let m = e.metadata().expect("its metadata");
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    (m.len(), m.modified().expect("its time")),
+                )
+            })
+            .collect()
+    };
+    let portal_base = bases()
+        .into_iter()
+        .find(|(t, _)| *t == ModernDat::Portal)
+        .expect("the portal file")
+        .1;
+    let portal_layer = || {
+        OverlayDir::new(&served)
+            .expect("the served folder")
+            .layer_over(ModernDat::Portal, &portal_base, None)
+            .expect("reads")
+            .expect("a portal layer")
+    };
+
+    lay(&content());
+    let before = files();
+    lay(&content());
+    assert_eq!(files(), before, "started again unchanged: nothing written");
+
+    let held: BTreeSet<u32> = portal_layer().iterations().iter().copied().collect();
+    lay(&content_with("Visit the three obelisks."));
+    let sent: Vec<DataId> = portal_layer()
+        .records()
+        .filter(|(_, e)| !held.contains(&e.iteration))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(sent, [CONTRACTS], "the contract table alone");
+    let dats = DatManager::initialize(Arc::new(
+        RealDats::open_era(&base, dereth_primitives::ContainerEra::Modern)
+            .expect("the base files")
+            .with_overlay(&served)
+            .expect("the layer"),
+    ))
+    .expect("the served files");
+    let changed = contract(&dats, 2701).expect("the world's own contract");
+    assert_eq!(changed.strings[1], "Visit the three obelisks.");
 }
 
 /// A world whose packs change the skill table serves its own over its land's: a skill's costs

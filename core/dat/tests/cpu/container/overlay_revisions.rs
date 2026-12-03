@@ -551,6 +551,188 @@ fn a_record_laid_over_an_overlay_is_its_next_revision_alone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// **A served layer is written only for the records that change**: laid again over the same overlay
+/// with the same records, nothing in the folder is written; one record of several changed goes
+/// into one revision more alone; a record laid no more reads as the overlay has it again, and one
+/// neither the overlay nor the base holds is deleted, each in one revision more; and a client
+/// holding the layer served before is sent that, and reads the world laid now.
+#[test]
+fn a_served_layer_is_written_only_for_the_records_that_change() {
+    const TABLE: DataId = DataId(0x0E00_0002);
+    let root = scratch("laid-changes");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let land = root.join("land");
+    build(&land, &bases, &first());
+    let served = root.join("served");
+    let lay = |records: &[(DataId, &[u8])]| {
+        let laid: Vec<revise::Laid> = records
+            .iter()
+            .map(|(id, payload)| revise::Laid {
+                target: ModernDat::Portal,
+                id: *id,
+                payload: payload.to_vec(),
+            })
+            .collect();
+        revise::lay_over_folder(&bases, &land, &laid, &served).unwrap()
+    };
+    // Each file of the served folder, by its name, with its size and when it was written.
+    let files = || -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut out: Vec<_> = std::fs::read_dir(&served)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let m = e.metadata().unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    m.len(),
+                    m.modified().unwrap(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let portal = |dir: &OverlayDir| read_through(dir, ModernDat::Portal, &bases[0].1);
+
+    lay(&[(TABLE, b"the table"), (A, b"a, the world's")]);
+    let before = files();
+    assert!(lay(&[(TABLE, b"the table"), (A, b"a, the world's")]).is_empty());
+    assert_eq!(files(), before, "laid again the same: nothing written");
+    let client = build(&root.join("client"), &bases, &first());
+    patch(&client, &OverlayDir::new(&served).unwrap(), &bases);
+
+    lay(&[(TABLE, b"another table"), (A, b"a, the world's")]);
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(
+        records_to_send(&client, &dir, &bases),
+        1,
+        "the changed one alone"
+    );
+    patch(&client, &dir, &bases);
+    assert_reads_as(&client, &dir, &bases);
+    assert_eq!(portal(&client).read(TABLE).unwrap(), b"another table");
+
+    lay(&[(TABLE, b"another table")]);
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(
+        records_to_send(&client, &dir, &bases),
+        1,
+        "the one laid no more"
+    );
+    patch(&client, &dir, &bases);
+    assert_reads_as(&client, &dir, &bases);
+    assert_eq!(
+        portal(&client).read(A).unwrap(),
+        b"a, first",
+        "as the land has it"
+    );
+
+    lay(&[]);
+    let dir = OverlayDir::new(&served).unwrap();
+    assert_eq!(records_to_send(&client, &dir, &bases), 1, "its deletion");
+    patch(&client, &dir, &bases);
+    assert_reads_as(&client, &dir, &bases);
+    assert!(portal(&client).read(TABLE).is_err(), "no one holds it");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// **Laying over a land the first time writes what revising it would**: records laid over a land
+/// (one new, one the land changes, one as the land has it already, one in the cell file) make the
+/// same layer as a copy of the land with the records written in, revised after the land: the same
+/// iterations, every record in the same revision with the same bytes, and the same deletions.
+#[test]
+fn a_first_lay_over_a_land_is_the_land_revised_with_its_records() {
+    const TABLE: DataId = DataId(0x0E00_0002);
+    let root = scratch("laid-first");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let land = root.join("land");
+    build(&land, &bases, &first());
+    let laid = [
+        (ModernDat::Portal, TABLE, &b"the table"[..]),
+        (ModernDat::Portal, A, b"a, the world's"),
+        (ModernDat::Portal, X, b"x"),
+        (ModernDat::Cell, ROOM_1, b"room one, the world's"),
+    ];
+    let records: Vec<revise::Laid> = laid
+        .iter()
+        .map(|&(target, id, payload)| revise::Laid {
+            target,
+            id,
+            payload: payload.to_vec(),
+        })
+        .collect();
+    let served = root.join("served");
+    revise::lay_over_folder(&bases, &land, &records, &served).unwrap();
+
+    // The same, as a fresh copy of the land with the records written in, revised after the land.
+    let fresh = root.join("fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    for e in std::fs::read_dir(&land).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), fresh.join(e.file_name())).unwrap();
+    }
+    let fresh_dir = OverlayDir::new(&fresh).unwrap();
+    for (t, base) in &bases {
+        let mine: Vec<&revise::Laid> = records.iter().filter(|r| r.target == *t).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let next = fresh_dir
+            .layer_over(*t, base, None)
+            .unwrap()
+            .and_then(|l| l.iterations().last().copied())
+            .map_or_else(|| dereth_dat::decompose::revision_over(base), |i| i + 1);
+        let mut w = fresh_dir.writer(*t, base, t.file_name(), WORLD, 0).unwrap();
+        for r in mine {
+            w.put(r.id, &r.payload, 1, next, 0).unwrap();
+        }
+        w.add_iteration(next, 0).unwrap();
+        w.flush(0).unwrap();
+    }
+    let revised = OverlayDir::new(&root.join("revised")).unwrap();
+    revise::revise_folder(
+        &bases,
+        Some(&OverlayDir::new(&land).unwrap()),
+        &fresh_dir,
+        &revised,
+        WORLD,
+    )
+    .unwrap();
+
+    let dir = OverlayDir::new(&served).unwrap();
+    for (t, base) in &bases {
+        let (a, b) = (
+            dir.layer_over(*t, base, None).unwrap(),
+            revised.layer_over(*t, base, None).unwrap(),
+        );
+        let (Some(a), Some(b)) = (a, b) else {
+            assert!(
+                dir.layer_over(*t, base, None).unwrap().is_none()
+                    == revised.layer_over(*t, base, None).unwrap().is_none(),
+                "{t:?}"
+            );
+            continue;
+        };
+        assert_eq!(a.iterations(), b.iterations(), "{t:?}: iterations");
+        let records = |l: &Layer| -> Vec<(u32, u32, Vec<u8>)> {
+            l.records()
+                .map(|(id, e)| (id.raw(), e.iteration, l.read(id).unwrap()))
+                .collect()
+        };
+        assert_eq!(records(&a), records(&b), "{t:?}: records");
+        let deletions = |l: &Layer| -> Vec<(u32, u32, u32)> {
+            l.tombstones()
+                .iter()
+                .map(|x| (x.id, x.mask, x.iteration))
+                .collect()
+        };
+        assert_eq!(deletions(&a), deletions(&b), "{t:?}: deletions");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The land a record was laid over built again under the same numbers, other records in it (a
 /// newer converter's land of the same number): a client holding the land as built now is sent the
 /// laid record alone, not the records the land changed since it was last laid over.

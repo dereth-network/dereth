@@ -20,6 +20,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - `fetch --world ac1999` is retired: Launch is empyrean-world's base.
 - World releases now include each layer's world SQL, zipped.
 - Fixed a world update failing when an older copy of its pack was cached.
+- New Dereth worlds start much faster.
 
 ## 0.4.2 (2026-12-03)
 - New Dereth servers take any land of the world's format, not one exact build.
