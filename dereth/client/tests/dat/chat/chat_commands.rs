@@ -1076,11 +1076,21 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
         before_refused
     );
 
-    // A name which passes the 16-character gate can still be an invalid Windows path. The save
+    // A name which passes the 16-character gate can still fail to open for writing. The save
     // notice has no user-facing failure line; failed I/O must not become the generic command
-    // error either.
+    // error either. A folder holding the file's name makes the open fail on every platform,
+    // where a character such as `<` is refused only by Windows.
+    let occupied = dir.join("occupied.txt");
+    if occupied.is_file() {
+        std::fs::remove_file(&occupied).expect("remove this test's stale occupied-name file");
+    }
+    std::fs::create_dir_all(&occupied).expect("a folder takes the layout file's name");
     let saves = app.ui().expect("shell").stats.screen_layout_saves;
-    hand.submit(&mut app, "/saveui bad<name");
+    hand.submit(&mut app, "/saveui occupied");
+    assert!(
+        occupied.is_dir(),
+        "the failed save leaves the folder in place"
+    );
     assert_eq!(app.ui().expect("shell").stats.screen_layout_saves, saves);
     assert_eq!(app.interaction().stats.chat_command_lines, before_lines);
     assert_eq!(
