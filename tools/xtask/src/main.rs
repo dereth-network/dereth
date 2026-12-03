@@ -492,7 +492,7 @@ fn cheap_lints() -> Vec<Report> {
 enum Tier0Step {
     /// `cargo <argv>`, its row named by the label.
     Cargo(String, Vec<&'static str>),
-    /// The server's unit tier and its time budget ([`server::unit_tier`]).
+    /// The server's unit tier, timed ([`server::unit_tier`]).
     ServerUnits,
     /// Clippy, naming the crates responsible when it fails: the row's label and `cargo <argv>`.
     Clippy(String, Vec<&'static str>),
@@ -579,7 +579,7 @@ fn tier0_steps(game: Game, profile: Profile) -> Vec<Tier0Step> {
         with("build", &[]),
     )];
     if game.dereth() {
-        // The server's tests are a row of their own, timed against its host budget.
+        // The server's tests are a row of their own, with their run's time.
         steps.push(Tier0Step::Cargo(
             "cargo test (client and shared crates)".to_owned(),
             with("test", &["--exclude", "empyrean-*", "--no-fail-fast"]),
@@ -649,8 +649,8 @@ fn tier0_test_commands(game: Game, profile: Profile) -> Vec<(String, Vec<&'stati
 
 /// Tier 0: everything that needs no data, client and server alike, each thing once.
 ///
-/// The client's and the server's tests are two rows (the server's run is timed against its
-/// host budget); the build, clippy and the docs cover the whole workspace in one invocation each.
+/// The client's and the server's tests are two rows (the server's run shows its own time); the
+/// build, clippy and the docs cover the whole workspace in one invocation each.
 /// The divergence lists and the message corpus are checked by tests in the `cargo test` rows, so
 /// they are not run again as rows of their own. `game` limits the cargo rows to one game's crates
 /// ([`tier0_steps`]); the rules read the whole repository whatever it is.

@@ -195,7 +195,7 @@ pub(crate) fn a_panicking_handler_does_not_take_the_server_down() {
 /// machine preempts only the few that straddle a scheduling quantum, while a real sleep (at least
 /// 1 ms on every OS) or a wait for the wall clock to catch up (16.7 ms a tick) is in every one of
 /// them. The total has a backstop 30 times above an idle run, for a wait in only some iterations;
-/// neither bound is a performance budget (that is the gate's host-relative unit-tier budget).
+/// neither bound is a performance budget.
 #[test]
 pub(crate) fn ten_minutes_of_virtual_time_pass_in_well_under_a_second() {
     const MEDIAN_STEP_LIMIT: Duration = Duration::from_micros(500);
