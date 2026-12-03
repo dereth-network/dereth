@@ -734,12 +734,27 @@ pub fn prepare_host(
                 let _ = std::fs::remove_file(&record);
                 Ok(())
             };
-            said = get_database(&era, chosen, lines, checkout.as_deref(), fetch, build)?;
+            said = said_with_releases(
+                get_database(&era, chosen, lines, checkout.as_deref(), fetch, build)?,
+                chosen,
+                crate::host_world::releases_from(crate::host_world::releases_folder().as_deref()),
+            );
             Ok(())
         })();
         finish(&shared, &id, result, &said);
     });
     Ok(())
+}
+
+/// What Get world database says, `said`, and, for a world's own release (`source`) read from a
+/// folder in place of GitHub's, that it was (`from`, [`crate::host_world::releases_from`]): its
+/// import tool reads the folder the launcher does. ACE's world databases come from ACE's releases
+/// whatever the folder.
+fn said_with_releases(said: String, source: Source, from: Option<String>) -> String {
+    match from {
+        Some(from) if source == Source::Release => format!("{said} {from}"),
+        _ => said,
+    }
 }
 
 /// Where Get world database takes a world's database from.
@@ -1768,6 +1783,29 @@ mod tests {
         assert!(has_world_lines(&definition("0.4.0", false)));
         assert!(!has_world_lines(&definition("0.3.18", false)));
         assert!(has_world_lines(&definition("0.3.18", true)));
+    }
+
+    /// Get world database says when a world's own release came from a folder of releases in place
+    /// of GitHub's; ACE's world databases and a world built from a checkout don't read it.
+    #[test]
+    fn get_world_database_says_when_it_read_a_folder_of_releases() {
+        let from = || {
+            Some("World releases are read from f (DERETH_WORLD_RELEASES), not GitHub.".to_owned())
+        };
+        assert_eq!(
+            said_with_releases("The world database is ready.".into(), Source::Release, from()),
+            "The world database is ready. World releases are read from f (DERETH_WORLD_RELEASES), not GitHub."
+        );
+        for source in [Source::Ace, Source::Checkout] {
+            assert_eq!(
+                said_with_releases("Ready.".into(), source, from()),
+                "Ready."
+            );
+        }
+        assert_eq!(
+            said_with_releases("Ready.".into(), Source::Release, None),
+            "Ready."
+        );
     }
 
     /// Get world database takes `empyrean-world`'s layer for an AC1 era, or ACE's when the operator

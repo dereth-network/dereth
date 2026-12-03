@@ -10,6 +10,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 - Map places now follow each era's hosted world.
+- A hosted world says when it follows a local folder of world releases.
 
 ## 0.5.15 (2026-12-03)
 - New Dereth is now offered.

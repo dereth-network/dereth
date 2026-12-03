@@ -1021,6 +1021,10 @@ fn main() {
         client_beside(&here).is_some() || !components::bundled_clients(&here).is_empty();
     let is_release = components::is_release(components::DEVELOPMENT, packaged_client);
     let checkout = components::uses_checkout(components::DEVELOPMENT, &args);
+    // A folder of world releases followed in place of GitHub's, said once.
+    if let Some(from) = host_world::releases_from(host_world::releases_folder().as_deref()) {
+        eprintln!("dereth-launcher: {from}");
+    }
     // New Dereth is offered unless the launcher is started with it hidden.
     let new_dereth = dereth_launch::eras::offers_new_dereth(
         std::env::var(dereth_launch::eras::NEW_DERETH_VARIABLE)

@@ -1151,3 +1151,17 @@ fn a_pack_is_fetched_into_an_empty_folder_of_its_own() {
     assert_eq!(args[at + 1], folder.as_os_str());
     assert_eq!(args.last().unwrap(), out.as_os_str());
 }
+
+/// While a folder of releases is followed in place of GitHub's, a host is told so, in one line
+/// naming the folder and the variable; with none, nothing is said.
+#[test]
+fn a_folder_of_releases_followed_in_place_of_githubs_is_said() {
+    let folder = Path::new("releases-tried-out");
+    assert_eq!(
+        releases_from(Some(folder)).as_deref(),
+        Some(
+            "World releases are read from releases-tried-out (DERETH_WORLD_RELEASES), not GitHub."
+        )
+    );
+    assert_eq!(releases_from(None), None);
+}

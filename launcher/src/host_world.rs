@@ -264,6 +264,9 @@ pub struct View {
     pub moved_from: Option<String>,
     pub message: Option<String>,
     pub checked: Option<u64>,
+    /// While [`RELEASES_VAR`] names a folder, that its releases are followed and not GitHub's, in
+    /// words ([`releases_from`]).
+    pub releases_from: Option<String>,
 }
 
 /// What the page shows of the world in `dir`'s world repository; `None` for a world whose era
@@ -289,6 +292,7 @@ pub fn view(dir: &Path) -> Option<View> {
         moved_from: r.moved_from.map(|o| o.words),
         message: r.message,
         checked: r.checked,
+        releases_from: releases_from(releases_folder().as_deref()),
     })
 }
 
@@ -719,6 +723,26 @@ impl Fetcher for WithLand {
 /// wrote (its `manifest.json` and packs) and, optionally, its notes as `NOTES.md`. For a release
 /// tried out before it is published.
 pub const RELEASES_VAR: &str = "DERETH_WORLD_RELEASES";
+
+/// The folder [`RELEASES_VAR`] names, when it names one.
+#[must_use]
+pub fn releases_folder() -> Option<PathBuf> {
+    std::env::var_os(RELEASES_VAR)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// What a host is told while `folder` ([`releases_folder`]) is followed in place of GitHub's
+/// releases: by a world's page, Get world database and the launcher's log. `None` without one.
+#[must_use]
+pub fn releases_from(folder: Option<&Path>) -> Option<String> {
+    folder.map(|f| {
+        format!(
+            "World releases are read from {} ({RELEASES_VAR}), not GitHub.",
+            f.display()
+        )
+    })
+}
 
 /// A folder of a world repository's releases ([`RELEASES_VAR`]), answering as GitHub's releases
 /// API does, and getting a layer's pack from it.
@@ -1556,8 +1580,8 @@ pub fn now() -> u64 {
 pub fn move_now(dir: &Path) -> Result<String, String> {
     let import = Import::of(dir)?;
     let guard = |pack: &Path| import.guard(pack, &shard_path(dir));
-    if let Some(folder) = std::env::var_os(RELEASES_VAR).filter(|v| !v.is_empty()) {
-        return move_in(dir, &Folder(PathBuf::from(folder)), &guard);
+    if let Some(folder) = releases_folder() {
+        return move_in(dir, &Folder(folder), &guard);
     }
     move_in(dir, &import, &guard)
 }
@@ -1600,8 +1624,8 @@ pub fn check_now(dir: &Path, take: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
     // A folder of releases to try out, when the variable names one; else GitHub's.
-    if let Some(folder) = std::env::var_os(RELEASES_VAR).filter(|v| !v.is_empty()) {
-        let folder = Folder(PathBuf::from(folder));
+    if let Some(folder) = releases_folder() {
+        let folder = Folder(folder);
         return check(
             dir,
             &folder,

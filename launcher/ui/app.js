@@ -1008,10 +1008,13 @@ function worldBlock(h) {
   const serving = w.release ? `${esc(w.name)} ${esc(w.release)}${w.layer ? `, ${esc(w.layer)}` : ""}` : worldBase(h);
   // A Yalain world's names itself ("World database v0.46.0").
   const label = h.game === "auberean" && w.release ? "" : "World: ";
+  // A folder of releases followed in place of GitHub's (DERETH_WORLD_RELEASES).
+  const from = w.releases_from ? `<p class="small muted">${esc(w.releases_from)}</p>` : "";
   if (w.movable && !w.release) {
     return `<div class="share-row"><span>World: ${worldBase(h)}</span>
         <button class="btn mini-btn" data-world-move="${h.id}" ${h.busy || running ? "disabled" : ""} title="${running ? "Stop the world first." : ""}">Move to ${esc(w.name)} ${esc(w.movable)}</button></div>
       ${w.message ? `<p class="small muted">${esc(w.message)}</p>` : ""}
+      ${from}
       ${w.movable_notes ? `<details class="notes"><summary>What's in ${esc(w.movable)}</summary><pre>${linkify(w.movable_notes)}</pre></details>` : ""}`;
   }
   const found = w.offered ? stateMark("starting", `${esc(w.name)} ${esc(w.offered)} is out`)
@@ -1023,6 +1026,7 @@ function worldBlock(h) {
       ${w.undo ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""}>Undo world update</button>` : ""}
       ${!w.undo && w.moved_from ? `<button class="btn mini-btn" data-world-undo="${h.id}" ${h.busy || running ? "disabled" : ""} title="Puts ${esc(w.moved_from)} back.">Undo move</button>` : ""}</div>
     ${said}
+    ${from}
     ${w.offered ? `<details class="notes" open><summary>What's new in ${esc(w.offered)}</summary><pre>${linkify(w.offered_notes ?? "")}</pre></details>` : ""}
     ${w.release && w.notes ? `<details class="notes"><summary>Change log</summary><pre>${linkify(w.notes)}</pre></details>` : ""}`;
 }

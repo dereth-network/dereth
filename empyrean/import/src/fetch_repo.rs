@@ -671,6 +671,16 @@ impl Get for Folder {
     }
 }
 
+/// What `fetch` says while it reads a folder of releases ([`world_release::RELEASES_VAR`]) in place
+/// of GitHub's: the words a launcher's world page says too.
+fn reading_from(folder: &Path) -> String {
+    format!(
+        "World releases are read from {} ({}), not GitHub.",
+        folder.display(),
+        world_release::RELEASES_VAR
+    )
+}
+
 /// `empyrean-import fetch --world <a world repository's line> …`.
 ///
 /// # Errors
@@ -679,11 +689,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let opts = parse_args(args)?;
     let path = match opts.line.release_folder() {
         Some(folder) => {
-            println!(
-                "reading {}'s releases from {}",
-                opts.line.key(),
-                folder.display()
-            );
+            println!("{}", reading_from(&folder));
             fetch(&opts, &Folder(folder))?
         }
         None => fetch(&opts, &Network::new())?,
@@ -702,6 +708,15 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// A fetch reading a folder of releases says so, as a launcher's world page does.
+    #[test]
+    fn a_fetch_reading_a_folder_of_releases_says_so() {
+        assert_eq!(
+            reading_from(Path::new("releases-tried-out")),
+            "World releases are read from releases-tried-out (DERETH_WORLD_RELEASES), not GitHub."
+        );
     }
 
     /// A line serves its own layer unless `--layer` names another, and refuses what applies only
