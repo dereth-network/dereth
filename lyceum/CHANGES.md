@@ -12,7 +12,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
-## 0.3.2 (2026-12-03)
+## 0.3.3 (2026-12-03)
 - Play As no longer logs your character out after an hour.
 - Fixed NPCs, portals and creatures missing from world repositories with several packs.
 - Fixed Play As being booted for incomplete data files on worlds with their own starting areas.
