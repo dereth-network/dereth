@@ -117,6 +117,12 @@ impl Ambient {
         self.queue.len()
     }
 
+    /// When the next sound on the queue comes due, if any is on it.
+    #[must_use]
+    pub fn next_due(&self) -> Option<f64> {
+        self.queue.peek_key()
+    }
+
     /// Start a pass: remember the position, zero `total_sound_count`, and reset
     /// every sound's per-pass counts.
     ///

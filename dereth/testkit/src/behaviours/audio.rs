@@ -11,6 +11,19 @@ use super::{Behaviour, Evidence, Tier, RETAIL};
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
     behaviour! {
+        id: "audio.ambient.nothing-ambient-plays-while-the-cells-round-the-player-load",
+        says: "While the client is blocking for the cells round the player after a portal trip, \
+               no ambient sound comes off the queue and the ambience is not rescanned; on the \
+               first step after, every ambient sound that came due meanwhile comes off once, \
+               plays if its chance says so, and goes back on the queue from then. The game's \
+               clock and landscape time stop then too in the game, which changes nothing seen \
+               here: both are worked out afresh from the clock, behind the portal tunnel.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1623-AMBIENT-WHILE-BLOCKING"),
+        station: "dereth-client-runtime::lib::audio::tests::no_ambient_sound_comes_off_the_queue_while_the_cells_round_the_player_load",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "audio.ambient.the-regions-ambience-reaches-the-mixer",
         says: "Standing in Holtburg, the region's ambient sounds start playing and reach the \
                speakers as audible sound, not silence.",

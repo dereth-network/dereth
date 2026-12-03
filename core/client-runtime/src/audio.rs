@@ -986,6 +986,44 @@ impl WorldAudio {
         true
     }
 
+    /// Steps 4 and 5 of [`Self::use_time`]: the rescan, on a real change only, and the ambient
+    /// use time, which plays whatever on the queue has come due.
+    ///
+    /// **Neither runs while the client is blocking for the cells round the player after a portal
+    /// trip** (`blocking`), as the game's own ambient use time does not: the queue is left as it
+    /// stands, and on the first frame after, every sound that came due meanwhile comes off it once,
+    /// plays if its chance says so, and goes back on from then. The game's clock and its
+    /// landscape's time stop then too, but both are worked out afresh from the clock each frame,
+    /// and the world they show is hidden behind the portal tunnel, so running them on changes
+    /// nothing seen; this is the only half that would be heard.
+    fn ambient_step(
+        &mut self,
+        audio: &mut Audio,
+        region: &dereth_assets::Region,
+        viewer_cell: Option<dereth_primitives::CellId>,
+        cells: &dereth_audio::TerrainNeighbourhood,
+        now: dereth_primitives::LocalTime,
+        blocking: bool,
+    ) {
+        if blocking {
+            return;
+        }
+        // The neighbourhood is built every frame rather than only inside the gate, because it
+        // is part of the question the gate asks. See [`ScanKey`] for what the key is a superset
+        // of, including newly resident cells.
+        let l = audio.listener();
+        let pos = [
+            dereth_primitives::num::to_i32(l.pos.x),
+            dereth_primitives::num::to_i32(l.pos.y),
+            dereth_primitives::num::to_i32(l.pos.z),
+        ];
+        if self.scan_needed(viewer_cell, pos, cells) {
+            self.stats.position_scans += 1;
+            audio.ambient_position_changed(region, cells, now);
+        }
+        audio.ambient_use_time(region, now);
+    }
+
     fn use_time(
         &mut self,
         audio: &mut Audio,
@@ -1052,24 +1090,17 @@ impl WorldAudio {
             audio.play_trigger(t);
         }
 
-        // 4. The rescan, on a real change only.
-        //    The neighbourhood is built every frame rather than only inside the gate, because it
-        //    is now part of the question the gate asks. See [`ScanKey`] for what the key is a
-        //    superset of, including newly resident cells.
-        let l = audio.listener();
+        // 4 and 5. The rescan and the ambient use time.
         let cells = world.terrain_neighbourhood();
-        let pos = [
-            dereth_primitives::num::to_i32(l.pos.x),
-            dereth_primitives::num::to_i32(l.pos.y),
-            dereth_primitives::num::to_i32(l.pos.z),
-        ];
-        if self.scan_needed(world.viewer_cell_id(), pos, &cells) {
-            self.stats.position_scans += 1;
-            audio.ambient_position_changed(&region, &cells, now);
-        }
-
-        // 5. Advance ambient sound use-time processing.
-        audio.ambient_use_time(&region, now);
+        let blocking = world.world().blocking_for_cells;
+        self.ambient_step(
+            audio,
+            &region,
+            world.viewer_cell_id(),
+            &cells,
+            now,
+            blocking,
+        );
         self.region = Some(region);
 
         // The first time anything is actually playing, say so once. Without a line here the only
@@ -1217,6 +1248,25 @@ impl WorldAudio {
         world: &dyn crate::present::Scene,
     ) {
         let region = world.region().clone();
+        self.load_ambient_tables(audio, store, &region);
+        self.region = Some(Box::new(region));
+        // Printed once, like every other bring-up in this client: "the ambience is not silent" is a
+        // claim about numbers, so the numbers are on the console.
+        tracing::info!(
+            "world audio up -- {} ambient sound table(s), {} wave(s), {} missing",
+            self.stats.ambient_tables,
+            self.stats.ambient_waves,
+            self.stats.ambient_tables_missing
+        );
+    }
+
+    /// Load the sound tables `region`'s ambient descriptors name, and their waves.
+    fn load_ambient_tables(
+        &mut self,
+        audio: &mut Audio,
+        store: &dereth_dat::RetailDatStore,
+        region: &dereth_assets::Region,
+    ) {
         let descs = region.sound_info.clone().unwrap_or_default();
         for d in &descs {
             if d.stb_id.0 == 0 || self.missing_tables.contains(&d.stb_id.0) {
@@ -1234,15 +1284,6 @@ impl WorldAudio {
             }
         }
         audio.assets_mut().set_ambient(descs);
-        self.region = Some(Box::new(region));
-        // Printed once, like every other bring-up in this client: "the ambience is not silent" is a
-        // claim about numbers, so the numbers are on the console.
-        tracing::info!(
-            "world audio up -- {} ambient sound table(s), {} wave(s), {} missing",
-            self.stats.ambient_tables,
-            self.stats.ambient_waves,
-            self.stats.ambient_tables_missing
-        );
     }
 }
 
@@ -1696,6 +1737,99 @@ mod tests {
         assert!(
             block.iter().all(|s| *s == 0.0),
             "nothing is playing, so the block is silence"
+        );
+    }
+
+    /// Behaviour: audio.ambient.nothing-ambient-plays-while-the-cells-round-the-player-load
+    ///
+    /// **While the client is blocking for the cells round the player after a portal trip, no
+    /// ambient sound comes off the queue; on the first step after, every one that came due comes
+    /// off once and goes back on from then.** The region's ambience over a 3x3 of land cells of a
+    /// terrain that has some, on a clock stepped thirty times a second: running, the next sound on
+    /// the queue is never overdue; blocked for thirty seconds, the queue stands as it was, its
+    /// next sound overdue; unblocked, the next sound is due after the clock again. The game's
+    /// clock and landscape time stop while blocking too, but both are worked out afresh from the
+    /// clock and show behind the portal tunnel, so only this half is heard.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn no_ambient_sound_comes_off_the_queue_while_the_cells_round_the_player_load() {
+        let store = dereth_dat::testing::open_store_or_fail();
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let cell = Some(dereth_primitives::CellId(0xA9B4_0025));
+        let three_by_three = |word: u16| dereth_audio::TerrainNeighbourhood {
+            outdoors: true,
+            cells: (0u8..9)
+                .map(|i| {
+                    cell_at(
+                        24.0 * f32::from(i % 3) + 1.0,
+                        24.0 * f32::from(i / 3) + 1.0,
+                        word,
+                    )
+                })
+                .collect(),
+        };
+        let next_due = |a: &Audio| a.system.lock().expect("the system").ambient().next_due();
+        let queued = |a: &Audio| a.system.lock().expect("the system").ambient().queued();
+
+        // A terrain the region gives ambient sounds to.
+        let (mut audio, mut w, word) = (0u16..32)
+            .flat_map(|terrain| (0u16..32).map(move |scene| (terrain << 2) | (scene << 11)))
+            .find_map(|word| {
+                let mut audio = Audio::with_output(Prefs::default(), 1, None);
+                let mut w = WorldAudio::new();
+                w.load_ambient_tables(&mut audio, &store, &region);
+                w.ambient_step(
+                    &mut audio,
+                    &region,
+                    cell,
+                    &three_by_three(word),
+                    dereth_primitives::LocalTime(0.0),
+                    false,
+                );
+                (queued(&audio) > 0).then_some((audio, w, word))
+            })
+            .expect("a terrain with ambient sounds");
+        let hood = three_by_three(word);
+        let mut t = 0.0;
+        let step = |audio: &mut Audio, w: &mut WorldAudio, t: &mut f64, blocking: bool| {
+            *t += 1.0 / 30.0;
+            w.ambient_step(
+                audio,
+                &region,
+                cell,
+                &hood,
+                dereth_primitives::LocalTime(*t),
+                blocking,
+            );
+        };
+
+        for _ in 0..30 * 30 {
+            step(&mut audio, &mut w, &mut t, false);
+            assert!(
+                next_due(&audio).is_some_and(|due| due >= t),
+                "running, a sound came due and stayed on the queue"
+            );
+        }
+        let held = (next_due(&audio), queued(&audio));
+        for _ in 0..30 * 30 {
+            step(&mut audio, &mut w, &mut t, true);
+            assert_eq!(
+                (next_due(&audio), queued(&audio)),
+                held,
+                "the queue moved while the cells were loading"
+            );
+        }
+        assert!(
+            held.0.is_some_and(|due| due < t),
+            "blocked, the next sound is overdue"
+        );
+        step(&mut audio, &mut w, &mut t, false);
+        assert!(
+            next_due(&audio).is_some_and(|due| due >= t),
+            "unblocked, every sound that came due is back on the queue from now"
         );
     }
 }
