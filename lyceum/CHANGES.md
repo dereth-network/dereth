@@ -11,8 +11,6 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
-
-## 0.3.1 (2026-12-02)
 - Play As no longer logs your character out after an hour.
 - Fixed NPCs, portals and creatures missing from world repositories with several packs.
 - Fixed Play As being booted for incomplete data files on worlds with their own starting areas.
@@ -25,13 +23,9 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 - New Top Down view.
 - AC2 dungeons keep the look they were made with, one of their kit's own.
 - Fixed Play restarting when a character's kit names an item the world lacks.
-
-## 0.3.0 (2026-11-30)
 - Light and building warnings skip what the world's land already has; lights warn once per landblock.
 - New Dereth worlds are copies of the official one; plain ones no longer export.
 - Fixed a portal destination set from the camera not facing the camera's way.
-
-## 0.2.10 (2026-11-29)
 - Paint what grows, point by point, on a world with a scenery layer.
 - A published world's character creation lists its own starting areas.
 - New Dereth publishes over a land built by any Dereth of the world's format.

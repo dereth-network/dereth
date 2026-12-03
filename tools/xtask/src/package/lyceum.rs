@@ -119,12 +119,13 @@ pub const APP: &str = "Lyceum.app";
 pub const SOURCE_URL_ENV: &str = "LYCEUM_BUILD_SOURCE_URL";
 
 /// No single file of a Lyceum package is larger than this: the editor, the largest, is some
-/// thirty megabytes. Every retail data file but the small language file is larger, and the name
+/// eighty megabytes. Every retail data file but the small language file is larger, and the name
 /// rules and the data-file header catch that one too.
 pub const FILE_CAP: u64 = 96 << 20;
 
-/// No package holds more than this in all.
-pub const TOTAL_CAP: u64 = 192 << 20;
+/// No package holds more than this in all: the four programs come to some two hundred megabytes
+/// on macOS, the largest.
+pub const TOTAL_CAP: u64 = 320 << 20;
 
 /// The release file for `target`.
 pub fn release_file_name(target: Target, version: &str) -> String {
