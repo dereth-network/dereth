@@ -267,14 +267,14 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     let mut cmd = {
-        let mut c = Command::new("rundll32");
+        let mut c = crate::spawn::command("rundll32");
         c.arg("url.dll,FileProtocolHandler");
         c
     };
     #[cfg(target_os = "macos")]
-    let mut cmd = Command::new("open");
+    let mut cmd = crate::spawn::command("open");
     #[cfg(not(any(windows, target_os = "macos")))]
-    let mut cmd = Command::new("xdg-open");
+    let mut cmd = crate::spawn::command("xdg-open");
     cmd.arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -1852,7 +1852,7 @@ impl Backend {
         let shown = plan.redacted();
         eprintln!("dereth-launcher: starting {shown}");
 
-        let mut command = Command::new(&plan.exe);
+        let mut command = crate::spawn::command(&plan.exe);
         crate::components::leave_the_mount(&mut command, &plan.exe);
         // In the environment, which a client too old to report takes no notice of.
         if dereth {
@@ -3787,11 +3787,11 @@ mod tests {
     /// A process that ends at once with an error.
     fn a_failing_process() -> Child {
         let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
+            let mut c = crate::spawn::command("cmd");
             c.args(["/C", "exit 1"]);
             c
         } else {
-            Command::new("false")
+            crate::spawn::command("false")
         };
         cmd.spawn().unwrap()
     }
@@ -3953,11 +3953,11 @@ mod tests {
     /// A process that ends at once, standing in for a client the launcher started.
     fn a_process() -> Child {
         let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
+            let mut c = crate::spawn::command("cmd");
             c.args(["/C", "exit"]);
             c
         } else {
-            Command::new("true")
+            crate::spawn::command("true")
         };
         cmd.spawn().unwrap()
     }
@@ -7285,7 +7285,7 @@ Interface=Horizon
     /// A game the launcher "started" on `world`: this test program again, listing its tests,
     /// which ends at once.
     fn running_game(world: &World, kind: ClientKind) -> Running {
-        let child = Command::new(std::env::current_exe().unwrap())
+        let child = crate::spawn::command(std::env::current_exe().unwrap())
             .arg("--list")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -7348,10 +7348,12 @@ Interface=Horizon
                 "memory",
                 None,
             );
-            let mut command = Command::new("auberean");
+            let mut command = crate::spawn::command("auberean");
             b.report_players_to_hub(&mut command);
+            // What the hub adds: every command keeps the GitHub token out (crate::spawn).
             command
                 .get_envs()
+                .filter(|(name, _)| *name != std::ffi::OsStr::new(crate::github::TOKEN_VAR))
                 .map(|(k, v)| (k.to_owned(), v.map(std::ffi::OsStr::to_owned)))
                 .collect::<Vec<_>>()
         };
@@ -7528,11 +7530,11 @@ Interface=Horizon
         let world = b.world("eulmore").unwrap();
         let mut game = running_game(&world, ClientKind::Dereth);
         let mut relay = if cfg!(windows) {
-            let mut c = Command::new("cmd");
+            let mut c = crate::spawn::command("cmd");
             c.args(["/C", "pause"]);
             c
         } else {
-            let mut c = Command::new("sh");
+            let mut c = crate::spawn::command("sh");
             c.args(["-c", "read x"]);
             c
         };
@@ -7559,13 +7561,13 @@ Interface=Horizon
     /// Whether a process of this id still runs.
     fn process_alive(id: u32) -> bool {
         if cfg!(windows) {
-            let out = Command::new("tasklist")
+            let out = crate::spawn::command("tasklist")
                 .args(["/FI", &format!("PID eq {id}"), "/NH"])
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).contains(&id.to_string())
         } else {
-            Command::new("kill")
+            crate::spawn::command("kill")
                 .args(["-0", &id.to_string()])
                 .stderr(std::process::Stdio::null())
                 .status()

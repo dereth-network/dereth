@@ -159,11 +159,11 @@ mod tests {
     /// A process that runs until it is stopped: a shell waiting on its input.
     fn long_process() -> Child {
         let mut command = if cfg!(windows) {
-            let mut c = std::process::Command::new("cmd");
+            let mut c = crate::spawn::command("cmd");
             c.args(["/C", "pause"]);
             c
         } else {
-            let mut c = std::process::Command::new("sh");
+            let mut c = crate::spawn::command("sh");
             c.args(["-c", "read x"]);
             c
         };

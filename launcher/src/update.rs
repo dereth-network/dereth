@@ -302,7 +302,8 @@ async fn check_and_download(app: &AppHandle, found: &Found) -> Result<(), String
     Ok(())
 }
 
-/// Install the downloaded update and start again.
+/// Install the downloaded update and start again, keeping a maintainer's GitHub token
+/// ([`crate::spawn::launcher_again`]).
 ///
 /// # Errors
 /// Nothing was downloaded, or installing failed.
@@ -320,7 +321,7 @@ pub fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     {
         let _ = update;
         let exe = windows::install(&bytes)?;
-        std::process::Command::new(&exe)
+        crate::spawn::launcher_again(&exe)
             .current_dir(exe.parent().unwrap_or(std::path::Path::new(".")))
             .spawn()
             .map_err(|e| format!("the updated launcher could not start: {e}"))?;
@@ -330,6 +331,7 @@ pub fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         update.install(bytes).map_err(|e| e.to_string())?;
+        // Tauri starts it again with this launcher's environment, the token among it.
         app.restart()
     }
 }

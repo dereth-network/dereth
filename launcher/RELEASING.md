@@ -198,8 +198,10 @@ its own update, the programs it fetches, a hosted world's releases and art packs
 every release, a draft or a pre-release (`<version>-rc.N`) among them. A draft's files have no
 download address, so each comes through GitHub's API with the token. The token goes to
 `api.github.com` alone, is dropped on any redirect (GitHub sends a download on to its storage), and is
-never logged, written or shown. A hosted world's pack is still fetched by its own `empyrean-import`,
-from published releases alone.
+never logged, written or shown. Programs the launcher starts don't see it; only the launcher itself
+keeps it: its restart after it updates, and a hosted world's supervisor, so a world it runs follows
+drafts too (a world run as a service does not). A hosted world's pack is still fetched by its own
+`empyrean-import`, from published releases alone.
 
 Start it again without the variable to read only published releases. A program taken from a draft
 stays until a newer published release replaces it.

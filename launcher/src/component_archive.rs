@@ -112,7 +112,7 @@ fn unpack_appimage(bytes: &[u8], root: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
-        std::process::Command::new(&file)
+        crate::spawn::command(&file)
             .arg("--appimage-extract")
             .current_dir(root)
             .stdout(std::process::Stdio::null())

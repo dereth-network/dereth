@@ -1761,9 +1761,16 @@ pub fn remove_component(shared: State<'_, Shared>, product: Product) -> Result<(
     Ok(())
 }
 
+/// The command that runs `program` in the background ([`background`]), without the GitHub token
+/// ([`crate::spawn::command`]).
 pub fn command(program: &Path) -> Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = Command::new(program);
+    background(crate::spawn::command(program), program)
+}
+
+/// `command`, which runs `program`, made to run in the background: with no console window on
+/// Windows, and without this launcher's AppImage paths when `program` runs from outside it
+/// ([`leave_the_mount`]).
+pub fn background(mut command: Command, program: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2507,7 +2514,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
     } else {
         "xdg-open"
     };
-    Command::new(opener)
+    crate::spawn::command(opener)
         .arg(dir)
         .spawn()
         .map(|_| ())
@@ -3440,7 +3447,7 @@ mod tests {
     /// A link at `link` to the folder `target`: a junction on Windows, which needs no rights.
     fn link_to(target: &Path, link: &Path) {
         #[cfg(windows)]
-        assert!(Command::new("cmd")
+        assert!(crate::spawn::command("cmd")
             .arg("/C")
             .arg("mklink")
             .arg("/J")
@@ -3983,7 +3990,7 @@ mod tests {
         packaged_at(&here, Product::Dereth);
         let program = here.join("dereth-client");
         let mark = "com.apple.quarantine";
-        let set = std::process::Command::new("xattr")
+        let set = crate::spawn::command("xattr")
             .args(["-w", mark, "0081;00000000;Test;"])
             .arg(&program)
             .status()
@@ -3992,10 +3999,7 @@ mod tests {
 
         adopt_bundled(&root, &here, &says("0.4.9"));
         let copy = downloaded(&root, Product::Dereth).unwrap();
-        let listed = std::process::Command::new("xattr")
-            .arg(&copy)
-            .output()
-            .unwrap();
+        let listed = crate::spawn::command("xattr").arg(&copy).output().unwrap();
         assert!(
             !String::from_utf8_lossy(&listed.stdout).contains(mark),
             "{}",

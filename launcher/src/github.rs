@@ -10,7 +10,9 @@
 //! [`Access::get`], which adds it to a request of the API ([`Access::is_api`]) and to nothing else,
 //! and only on an agent that drops it on a redirect (GitHub sends a file's download to its storage
 //! host), which is ureq's default. It is never printed, logged, written or shown: [`Token`]'s
-//! `Debug` hides it, and the page is told only that drafts are on.
+//! `Debug` hides it, and the page is told only that drafts are on. No program the launcher starts
+//! is given it but the launcher itself: its restart after it updates, and a hosted world's
+//! supervisor ([`crate::spawn`]).
 
 use std::sync::OnceLock;
 

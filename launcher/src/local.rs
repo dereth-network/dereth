@@ -954,17 +954,17 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         return crate::components::open_folder(path);
     }
     let mut command = if cfg!(windows) {
-        let mut c = std::process::Command::new("explorer.exe");
+        let mut c = crate::spawn::command("explorer.exe");
         let mut arg = std::ffi::OsString::from("/select,");
         arg.push(path);
         c.arg(arg);
         c
     } else if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
+        let mut c = crate::spawn::command("open");
         c.arg("-R").arg(path);
         c
     } else {
-        let mut c = std::process::Command::new("xdg-open");
+        let mut c = crate::spawn::command("xdg-open");
         c.arg(path.parent().unwrap_or(path));
         c
     };
@@ -1605,7 +1605,7 @@ mod tests {
             .join(Path::new(system).file_name().unwrap());
         std::fs::copy(system, &program).unwrap();
         assert!(!runs_from(&folder), "nothing started yet");
-        let mut child = std::process::Command::new(&program)
+        let mut child = crate::spawn::command(&program)
             .args(args)
             .stdout(Stdio::null())
             .spawn()
@@ -1941,7 +1941,7 @@ world_name = 'From the file'
 ",
         )
         .unwrap();
-        let mut child = std::process::Command::new(&program)
+        let mut child = crate::spawn::command(&program)
             .args([
                 "--exact",
                 "local::tests::stand_in_server",

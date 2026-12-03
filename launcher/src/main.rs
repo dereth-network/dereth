@@ -45,6 +45,7 @@ mod release_land;
 mod services;
 mod share;
 mod shortcut;
+mod spawn;
 mod update;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod vault_keyring;

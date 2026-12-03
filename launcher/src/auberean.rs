@@ -483,7 +483,7 @@ fn start_client(
                 friends.as_ref(),
                 to.copy.is_some(),
             );
-            let mut cmd = std::process::Command::new(&plan.exe);
+            let mut cmd = crate::spawn::command(&plan.exe);
             components::leave_the_mount(&mut cmd, &plan.exe);
             cmd.current_dir(&plan.working_dir);
             if friends.is_some() {

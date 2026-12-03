@@ -913,16 +913,25 @@ pub fn start_host(
         return crate::host_service::start(&dir);
     }
     let _ = std::fs::remove_file(dir.join("stop.request"));
-    let child = crate::components::command(&definition.wrapper)
-        .arg("--run-host")
-        .arg(&dir)
-        .arg(std::process::id().to_string())
-        .current_dir(&dir)
+    let child = supervisor(&definition.wrapper, &dir)
         .spawn()
         .map_err(|e| e.to_string())?;
     store.children.push((id.clone(), child));
     store.messages.remove(&id);
     Ok(())
+}
+
+/// The command that runs the world in `dir` under its supervisor `wrapper`, this launcher's own
+/// copy, which keeps a maintainer's GitHub token ([`crate::spawn::launcher_as_host`]).
+pub fn supervisor(wrapper: &Path, dir: &Path) -> std::process::Command {
+    let mut command =
+        crate::components::background(crate::spawn::launcher_as_host(wrapper), wrapper);
+    command
+        .arg("--run-host")
+        .arg(dir)
+        .arg(std::process::id().to_string())
+        .current_dir(dir);
+    command
 }
 #[tauri::command]
 pub fn stop_host(shared: State<'_, Shared>, id: String) -> Result<(), String> {
@@ -1057,7 +1066,7 @@ pub fn open_host_config(shared: State<'_, Shared>, id: String) -> Result<(), Str
     } else {
         "xdg-open"
     };
-    let mut command = std::process::Command::new(editor);
+    let mut command = crate::spawn::command(editor);
     if cfg!(target_os = "macos") {
         // A .toml file has no application of its own on a Mac: open it as text.
         command.arg("-t");
