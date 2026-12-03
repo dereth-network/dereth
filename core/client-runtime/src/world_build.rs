@@ -1620,8 +1620,9 @@ mod tests {
     /// the player has been teleported into the dungeon, before the window has built the block and
     /// given the dais its body, waits outside the world, and once the block is whole it is put down
     /// on the dais, 0.92 m above the floor, and stays there. Put down at once, it lands on the
-    /// floor under the missing dais and stays sunk in it. A block the window holds while its
-    /// objects are still being made keeps a second portal out the same way.
+    /// floor under the missing dais and stays sunk in it. Once built, the block keeps the dais's
+    /// body while the window holds it without drawing it, so a second portal sent then stands on
+    /// the dais at once.
     ///
     /// Behaviour: world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics
     #[test]
@@ -1721,28 +1722,23 @@ mod tests {
             dais.frame.origin.z - floor.frame.origin.z
         );
 
-        // The window can also hold a block while its objects are still being made, as a bake
-        // made off the frame does: the block's cells are loaded ahead of them in the same way, and
-        // a second portal sent meanwhile waits too, until the window says the block is whole.
+        // The window can later hold the block without drawing its objects, beyond the scenery
+        // radius, or while they are made again; the bodies it gave them stay until it lets the
+        // block go, so the block stays whole, and a second portal sent then stands on the dais.
         const SECOND: ObjectId = ObjectId(0x7000_0002);
         let land = std::sync::Arc::clone(ws.character.as_ref().expect("a body").land());
         land.load_block_cells_before_statics(REDOUBT);
-        stream.apply_event(&create(SECOND), LocalTime(now.get()));
-        for _ in 0..20 {
-            frame(&mut ws, &mut stream);
-        }
-        assert_eq!(
-            portal(&ws, SECOND),
-            None,
-            "the second portal entered a block whose statics are still to come"
+        assert!(
+            !land.cells_loaded_ahead(REDOUBT),
+            "the block lost its whole state"
         );
-        land.load_built_block_cells(REDOUBT);
+        stream.apply_event(&create(SECOND), LocalTime(now.get()));
         for _ in 0..20 {
             frame(&mut ws, &mut stream);
         }
         assert!(
             portal(&ws, SECOND).is_some_and(|at| (at.z - stood.z).abs() < 0.01),
-            "the second portal stands on the dais once the block is whole: {:?}",
+            "the second portal stands on the dais: {:?}",
             portal(&ws, SECOND)
         );
     }
@@ -1861,5 +1857,131 @@ mod tests {
             "back in the Redoubt the portal stands at {back:?}, not on the dais at {:?}",
             dais.frame.origin
         );
+    }
+
+    /// A portal standing on the dais of the Holtburg Redoubt's hall stays on the dais while the
+    /// player walks two blocks away and back. The window then holds the Redoubt beyond the scenery
+    /// radius, without drawing its objects, but the dais keeps its body until the block is let go,
+    /// so the block stays whole: nothing under the portal goes, and the portal is not moved.
+    ///
+    /// Behaviour: world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_portal_on_a_dais_stays_on_it_while_the_player_walks_out_of_the_scenery_radius_and_back() {
+        use dereth_physics::LandSource as _;
+        use dereth_primitives::{Frame, LandblockId, LocalTime, Position, Quat};
+
+        const PORTAL: ObjectId = ObjectId(0x7000_0001);
+        const REDOUBT: LandblockId = LandblockId(0x0163);
+        let at = |cell: u32, x: f32, y: f32, z: f32| {
+            Position::new(CellId(cell), Frame::new(Vec3::new(x, y, z), Quat::IDENTITY))
+        };
+        let dais = at(0x0163_0137, 47.0, -25.75, -11.08);
+        let floor = at(0x0163_0136, 48.75, -23.0, -12.0);
+
+        let store = retail_store();
+        let cfg = SceneConfig {
+            landblock: 0xA9B4,
+            character: true,
+            land_radius: 3,
+            scenery_radius: 1,
+            ..SceneConfig::default()
+        };
+        let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+        let mut stream = crate::objects::ObjectStream::new();
+        let mut counters = crate::world_objects::ObjectCounters::default();
+        let now = std::cell::Cell::new(2.0);
+        let mut frames = |ws: &mut WorldState, stream: &mut crate::objects::ObjectStream, n| {
+            for _ in 0..n {
+                now.set(now.get() + 1.0 / 20.0);
+                crate::world_objects::sync_objects(
+                    ws,
+                    &store,
+                    &cfg,
+                    stream,
+                    &mut counters,
+                    &mut crate::world_objects::NoAppearance,
+                )
+                .expect("the objects synchronise");
+                let c = ws.character.as_mut().expect("a body");
+                stream.sync_physics_at(&store, &mut c.world, LocalTime(now.get()));
+                c.update(LocalTime(now.get()));
+                stream.publish_physics_cells(&c.world);
+            }
+        };
+        // A walk: the body moves on, and the window follows it.
+        let walk = |ws: &mut WorldState, residency: &mut BlockResidency, to: Position| {
+            ws.character
+                .as_mut()
+                .expect("a body")
+                .set_position_simple(to);
+            if let (_, Some(actions)) = crate::world_step::recenter(ws, &cfg) {
+                let _ = residency.queue(ws, &cfg, &actions);
+            }
+            residency.stream(ws, &store, &cfg);
+        };
+        let portal = |ws: &WorldState| {
+            let c = ws.character.as_ref().expect("a body");
+            let o = c.world.get(c.world.by_object_id(PORTAL)?)?;
+            o.cell.map(|_| o.position.frame.origin)
+        };
+
+        {
+            let c = ws.character.as_mut().expect("a body");
+            crate::app::complete_player_teleport_at(
+                floor,
+                c,
+                &mut crate::character::MovementCommands::default(),
+                &mut crate::character::CharacterInput::default(),
+                |_| {},
+            );
+        }
+        let _ = residency.release_for_teleport(&mut ws, &cfg, REDOUBT);
+        residency.stream(&mut ws, &store, &cfg);
+        stream.apply_event(&portal_created_at(PORTAL, dais), LocalTime(now.get()));
+        frames(&mut ws, &mut stream, 20);
+        let stood = portal(&ws).expect("the portal stands on the dais");
+        assert!((stood.z - dais.frame.origin.z).abs() < 0.1, "{stood:?}");
+
+        // Two blocks east, on foot: the Redoubt drops out of the scenery radius.
+        let land = std::sync::Arc::clone(ws.character.as_ref().expect("a body").land());
+        let ground = land
+            .ground_height(LandblockId(0x0363), 96.0, 96.0)
+            .expect("the ground");
+        walk(
+            &mut ws,
+            &mut residency,
+            at(0x0363_0021, 96.0, 96.0, ground + 0.5),
+        );
+        assert_eq!(
+            ws.viewer_block(),
+            Some((3, 0x63)),
+            "the window followed the walk"
+        );
+        assert!(
+            residency
+                .blocks
+                .get(&(1, 0x63))
+                .is_some_and(|b| !b.with_objects),
+            "the Redoubt is held without its objects"
+        );
+        assert!(
+            !land.cells_loaded_ahead(REDOUBT),
+            "the Redoubt still has its statics' bodies, and is whole"
+        );
+        frames(&mut ws, &mut stream, 100);
+        assert_eq!(
+            portal(&ws),
+            Some(stood),
+            "the portal moved while the player was away"
+        );
+
+        // And back.
+        walk(&mut ws, &mut residency, floor);
+        frames(&mut ws, &mut stream, 40);
+        assert_eq!(portal(&ws), Some(stood), "the portal moved on the way back");
     }
 }

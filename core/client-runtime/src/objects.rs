@@ -1034,10 +1034,44 @@ impl ObjectStream {
                 Some((id, body.cell, body.position))
             })
             .collect();
+        #[cfg(debug_assertions)]
+        self.assert_none_stands_where_statics_are_missing(world, &cells);
         for (id, cell, position) in cells {
             self.world.publish_physics_cell(id, cell);
             if let Some(p) = self.presences.get_mut(&id) {
                 p.position = Some(position);
+            }
+        }
+    }
+
+    /// **No server object stands in a block whose static objects are not in.** A block can be
+    /// held, and in the body's physics, without them (the local body's arrival loads its cells
+    /// before the window builds it, and the window grows none beyond the scenery radius); an
+    /// object put down there would stand on whatever lies under its missing statics and keep that
+    /// spot when they come. Every way an object gets or keeps a cell (placement, a position
+    /// update, re-entry, the placement retry, a physics step) is published here, once a frame and
+    /// after each object sync, so this is where the rule is checked; the local player, whose body
+    /// arrives ahead of the block by design, is not a server object here. Checked in test and
+    /// debug builds only.
+    #[cfg(debug_assertions)]
+    fn assert_none_stands_where_statics_are_missing(
+        &self,
+        world: &dereth_physics::PhysicsWorld,
+        cells: &[(ObjectId, Option<dereth_primitives::CellId>, Position)],
+    ) {
+        for (id, cell, position) in cells {
+            if self.world.player == Some(*id) {
+                continue;
+            }
+            if let Some(cell) = cell {
+                assert!(
+                    !world.land().cells_loaded_ahead(cell.landblock()),
+                    "object {:#010X} stands in cell {:#010X} at {:?}, in a block whose static \
+                     objects are not in",
+                    id.0,
+                    cell.0,
+                    position.frame.origin
+                );
             }
         }
     }

@@ -636,6 +636,7 @@ mod backdrop_vista;
 mod bulk_patch;
 mod patch_rebuild;
 mod teleport_arrival;
+mod travel_rounds;
 mod world_refusal;
 
 /// A frame drawn while the window is the active one is paced by the Max FPS, and one drawn while

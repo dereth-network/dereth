@@ -122,8 +122,9 @@ pub struct DatLandSource {
     /// Blocks whose cells have already been pulled, so a second scroll over the same block is free.
     prefetched: Mutex<std::collections::BTreeSet<u16>>,
     /// Of those, the blocks the window has built with their static objects
-    /// ([`Self::load_built_block_cells`]). A block leaves the set when it is released, or when the
-    /// window rebuilds it to give it static objects it did not have ([`Self::load_block_cells_before_statics`]).
+    /// ([`Self::load_built_block_cells`]). A block leaves the set only when it is released, which
+    /// is when its static objects' bodies go: one the window later holds without drawing them
+    /// (beyond the scenery radius) keeps their bodies, and stays whole.
     built: Mutex<std::collections::BTreeSet<u16>>,
     /// The resident blocks whose static objects are still to come: pulled for the local body's
     /// arrival before the window built them ([`Self::load_block_cells_ahead`]), or held by the
@@ -347,16 +348,16 @@ impl DatLandSource {
         self.load_block_cells(block);
     }
 
-    /// [`Self::load_block_cells`] for a block the window holds without its static objects, while
-    /// they are still being made or where it grows none (beyond the scenery it grows): its cells
-    /// are loaded ahead of them until the window builds it with them
-    /// ([`Self::load_built_block_cells`]) or releases it.
+    /// [`Self::load_block_cells`] for a block the window holds without drawing its static objects,
+    /// while they are still being made or where it grows none (beyond the scenery it grows): its
+    /// cells are loaded ahead of them until the window builds it with them
+    /// ([`Self::load_built_block_cells`]) or releases it. A block already built with them keeps
+    /// their bodies until it is released, so it stays whole.
     pub fn load_block_cells_before_statics(&self, block: LandblockId) {
-        if let Ok(mut built) = self.built.lock() {
-            built.remove(&block.0);
-        }
-        if let Ok(mut ahead) = self.ahead.lock() {
-            ahead.insert(block.0);
+        if !self.built.lock().is_ok_and(|b| b.contains(&block.0)) {
+            if let Ok(mut ahead) = self.ahead.lock() {
+                ahead.insert(block.0);
+            }
         }
         self.load_block_cells(block);
     }

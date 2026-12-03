@@ -17,9 +17,9 @@ use dereth_protocol::Opcode;
 use super::*;
 use crate::sim_present::SimPresentation;
 
-const PLAYER: ObjectId = ObjectId(0x5000_0F30);
+pub(super) const PLAYER: ObjectId = ObjectId(0x5000_0F30);
 /// Where the player stands before the portal: a land cell of Holtburg.
-const HOME: u32 = 0xA9B4_0021;
+pub(super) const HOME: u32 = 0xA9B4_0021;
 /// Where the portal puts him: a land cell of a block well outside Holtburg's window.
 const AWAY: u32 = 0xC6A9_0001;
 
@@ -29,7 +29,13 @@ fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
 }
 
 /// `Item_CreateObject 0xF745` for `id` at `cell`, of setup `setup` and physics state `state`.
-fn create_at(id: ObjectId, setup: u32, state: u32, cell: u32, origin: Vec3) -> SessionEvent {
+pub(super) fn create_at(
+    id: ObjectId,
+    setup: u32,
+    state: u32,
+    cell: u32,
+    origin: Vec3,
+) -> SessionEvent {
     let mut p = ObjectCreatePayload {
         id,
         ..ObjectCreatePayload::default()
@@ -57,7 +63,7 @@ fn create_at(id: ObjectId, setup: u32, state: u32, cell: u32, origin: Vec3) -> S
 }
 
 /// `Effects_PlayerTeleport 0xF751`: a teleport is coming. It carries a sequence and nothing else.
-fn teleport_coming() -> SessionEvent {
+pub(super) fn teleport_coming() -> SessionEvent {
     SessionEvent::WorldObject {
         opcode: Opcode::EFFECTS_PLAYER_TELEPORT,
         body: vec![1, 0],
@@ -65,7 +71,7 @@ fn teleport_coming() -> SessionEvent {
 }
 
 /// `Movement_PositionEvent 0xF748` about the player with its teleport stamp advanced: the move.
-fn teleport_to(cell: u32, origin: Vec3, teleport_ts: u16) -> SessionEvent {
+pub(super) fn teleport_to(cell: u32, origin: Vec3, teleport_ts: u16) -> SessionEvent {
     let m = MovementPositionEvent {
         id: PLAYER,
         position: PositionPack {
@@ -96,14 +102,14 @@ fn teleport_to(cell: u32, origin: Vec3, teleport_ts: u16) -> SessionEvent {
 
 /// One message as the frame's object step hands it on: to the object tables, to the teleport
 /// state, then the player's own teleport and movement tail.
-fn object_step(app: &mut App<NullShell>, shell: &mut NullShell, event: &SessionEvent) {
+pub(super) fn object_step(app: &mut App<NullShell>, shell: &mut NullShell, event: &SessionEvent) {
     let now = LocalTime(app.timer.cur_time);
     app.objects.apply_event(event, now);
     app.teleport.apply_events(std::slice::from_ref(event));
     app.player_teleport_use_time(shell);
 }
 
-fn sim_mut(app: &mut App<NullShell>) -> &mut SimPresentation {
+pub(super) fn sim_mut(app: &mut App<NullShell>) -> &mut SimPresentation {
     app.present
         .as_any_mut()
         .downcast_mut::<SimPresentation>()
@@ -124,13 +130,22 @@ fn world_drawn(app: &App<NullShell>) -> u64 {
 
 /// A device-free `App` at 60 frames a second, logged in at Holtburg: the player has arrived, the
 /// login tunnel has played and the world is drawn again.
-fn logged_in() -> (App<NullShell>, NullShell) {
+pub(super) fn logged_in() -> (App<NullShell>, NullShell) {
     let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
         panic!(
             "the retail dats are this test's oracle and they are not under {}",
             dereth_dat::testing::dat_dir().display()
         )
     }));
+    logged_in_at(store, HOME, Vec3::new(96.0, 96.0, 0.0))
+}
+
+/// [`logged_in`] over `store`, in land cell `home` at `at`.
+fn logged_in_at(
+    store: std::sync::Arc<dereth_dat::RetailDatStore>,
+    home: u32,
+    at: Vec3,
+) -> (App<NullShell>, NullShell) {
     let mut app = App::<NullShell>::bring_up_with_store(
         Config {
             headless: true,
@@ -152,17 +167,13 @@ fn logged_in() -> (App<NullShell>, NullShell) {
     let mut shell = NullShell;
     app.start_shell(&mut shell).expect("the shell starts");
     app.load_static_scene(crate::scene::SceneConfig {
-        landblock: 0xA9B4,
+        landblock: u16::try_from(home >> 16).expect("a landblock"),
         character: true,
         ..crate::scene::SceneConfig::default()
     })
     .expect("the world loads");
     object_step(&mut app, &mut shell, &SessionEvent::PlayerCreated(PLAYER));
-    object_step(
-        &mut app,
-        &mut shell,
-        &create_player_at(HOME, Vec3::new(96.0, 96.0, 0.0)),
-    );
+    object_step(&mut app, &mut shell, &create_player_at(home, at));
     let mut frames = 0;
     while !(app.teleport.anim.state == TeleportAnimState::Off
         && app.teleport.tunnels_played == 1
@@ -311,7 +322,7 @@ fn the_scene_is_told_the_tunnel_has_been_shown_from_the_frame_after_its_first() 
 }
 
 /// Frames until the portal tunnel has ended and the world is drawn again.
-fn through_the_tunnel(app: &mut App<NullShell>, shell: &mut NullShell) {
+pub(super) fn through_the_tunnel(app: &mut App<NullShell>, shell: &mut NullShell) {
     let mut frames = 0;
     while !(app.teleport.anim.state == TeleportAnimState::Off
         && sim(app).world_hidden() == Some(false))
