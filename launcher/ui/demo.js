@@ -100,7 +100,7 @@
     id, path, exe: kind === "dereth" ? "dereth-client" : "acclient.exe", kind, client_id, version, build_date: date,
     net_version: "1802", identified_by: "exe_sha256", modifications: [], multi_instance: true, ...extra,
   });
-  const dereth = inst("dereth", "dereth", "dereth-0.4.0", "0.4.0", "2026-09-26", "C:\\Users\\you\\Games\\Dereth");
+  const dereth = inst("dereth", "dereth", "dereth-0.4.0", "0.4.0", null, "C:\\Users\\you\\Games\\Dereth");
 
   const state = {
     schema: 1,

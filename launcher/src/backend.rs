@@ -874,7 +874,14 @@ impl Backend {
         {
             set.refresh(now());
         }
-        let dereth = dereth_exe.as_deref().and_then(library::dereth_client);
+        let dereth = dereth_exe.as_deref().and_then(|exe| {
+            let recorded = crate::components::recorded_version(
+                &folders.data,
+                dereth_launch::components::Product::Dereth,
+                exe,
+            );
+            library::dereth_client(exe, recorded.as_deref())
+        });
         if state.dat_sets.is_empty() {
             if let Some(d) = &dereth {
                 let find = library::read_folder(&d.path, &state);
@@ -994,10 +1001,11 @@ impl Backend {
         self
     }
 
-    /// Play with the Dereth client at `exe` from now on: one downloaded after the launcher started,
-    /// for a launcher whose package carries another game's client. Its tool beside it comes too.
-    pub fn use_dereth_client(&mut self, exe: &Path) {
-        self.dereth = library::dereth_client(exe);
+    /// Play with the Dereth client at `exe`, of the release `version`, from now on: one downloaded
+    /// after the launcher started, for a launcher whose package carries another game's client. Its
+    /// tool beside it comes too.
+    pub fn use_dereth_client(&mut self, exe: &Path, version: Option<&str>) {
+        self.dereth = library::dereth_client(exe, version);
         // The tool it replaces may be gone with the version it was beside.
         let tool = exe.with_file_name(dereth_launch::plugins::TOOL_FILE);
         if tool.is_file() {
@@ -4505,7 +4513,7 @@ mod tests {
         });
         std::fs::write(&exe, b"client").unwrap();
         b.tool = Some(dir.join("old").join(dereth_launch::plugins::TOOL_FILE));
-        b.use_dereth_client(&exe);
+        b.use_dereth_client(&exe, None);
         assert_eq!(b.tool, Some(new.join(dereth_launch::plugins::TOOL_FILE)));
     }
 

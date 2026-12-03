@@ -161,9 +161,12 @@ pub fn add_find(s: &mut LauncherState, find: FolderFind) {
     }
 }
 
-/// The Dereth client at `exe`, if it is there.
-pub fn dereth_client(exe: &Path) -> Option<Installation> {
-    identify_dereth(exe).ok()
+/// The Dereth client at `exe`, if it is there. `recorded` is the version the launcher noted when it
+/// copied or downloaded that program, which names a client that carries no version of its own.
+pub fn dereth_client(exe: &Path, recorded: Option<&str>) -> Option<Installation> {
+    identify_dereth(exe)
+        .ok()
+        .map(|d| d.or_recorded_version(recorded))
 }
 
 /// The retail client's own dats, as a set, for the check: a retail client plays with nothing else.

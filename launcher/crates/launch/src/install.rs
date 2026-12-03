@@ -215,7 +215,22 @@ impl Installation {
         }
     }
 
-    /// "acclient 00.00.11.6096 (12 June 2015)", or the best that can be said.
+    /// A rebuild's client named by `recorded`, the version the launcher noted when it copied or
+    /// downloaded that program, when the program carries no version of its own: a client built for
+    /// anything but Windows has no version resource.
+    #[must_use]
+    pub fn or_recorded_version(mut self, recorded: Option<&str>) -> Self {
+        if self.kind != ClientKind::Retail && self.version.is_none() {
+            if let Some(v) = recorded {
+                self.version = Some(v.to_owned());
+                self.client_id = rebuild_id(&self.client_id, Some(v));
+            }
+        }
+        self
+    }
+
+    /// "acclient 00.00.11.6096 (12 June 2015)", "Dereth client 0.5.2", or the best that can be
+    /// said.
     pub fn display_name(&self) -> String {
         let family = self.family();
         match (&self.version, &self.build_date) {
@@ -329,8 +344,13 @@ pub(crate) fn identify_exe(
     let path = folder.join(exe);
     let bytes = std::fs::read(&path).map_err(IdentifyError::Io)?;
     let sha = hex(&Sha256::digest(&bytes));
-    let resource_version = pe::file_version(&bytes);
-    let link_date = pe::link_date(&bytes);
+    // A retail client is named retail's way, by its version resource and the day it was linked.
+    // The rebuilds go by their releases' versions, and their link stamp is not the day they were
+    // built.
+    let (version, build_date) = match kind {
+        ClientKind::Retail => (pe::file_version(&bytes), pe::link_date(&bytes)),
+        ClientKind::Dereth | ClientKind::Auberean => (pe::release_version(&bytes), None),
+    };
 
     let mut inst = Installation {
         id,
@@ -338,8 +358,8 @@ pub(crate) fn identify_exe(
         exe: exe.to_owned(),
         kind,
         client_id: "unknown".into(),
-        version: resource_version,
-        build_date: link_date,
+        version,
+        build_date,
         net_version: None,
         identified_by: IdentifiedBy::VersionResourceOnly,
         modifications: Vec::new(),
@@ -358,20 +378,14 @@ pub(crate) fn identify_exe(
         ClientKind::Auberean => {
             // Asheron's Call 2's rebuild runs any number of copies; it speaks no Asheron's Call
             // protocol.
-            inst.client_id = inst
-                .version
-                .as_deref()
-                .map_or("auberean".into(), |v| format!("auberean-{v}"));
+            inst.client_id = rebuild_id("auberean", inst.version.as_deref());
             inst.multi_instance = true;
             inst.identified_by = IdentifiedBy::ExeSha256;
         }
         ClientKind::Dereth => {
             // The rebuild speaks the end-of-retail protocol and runs any number of copies. Its
             // version, when the executable carries one, names it.
-            inst.client_id = inst
-                .version
-                .as_deref()
-                .map_or("dereth".into(), |v| format!("dereth-{v}"));
+            inst.client_id = rebuild_id("dereth", inst.version.as_deref());
             inst.net_version = Some(END_OF_RETAIL_NET_VERSION.into());
             inst.multi_instance = true;
             inst.identified_by = IdentifiedBy::ExeSha256;
@@ -389,6 +403,11 @@ pub(crate) fn identify_exe(
         }
     }
     Ok(inst)
+}
+
+/// A rebuild's client id: its name, and its version when it has one (`dereth-0.5.2`).
+fn rebuild_id(name: &str, version: Option<&str>) -> String {
+    version.map_or(name.to_owned(), |v| format!("{name}-{v}"))
 }
 
 /// Check every file of a folder against a manifest in `sha256sum` format (`<hex> *<path>` or
@@ -445,23 +464,30 @@ pub mod pe {
         ]))
     }
 
-    /// The file version from the fixed version block, as `00.00.11.6096`.
+    /// The file version's four numbers, from the fixed version block.
     ///
     /// Found by its signature rather than by walking the resource tree: the fixed block is the one
     /// structure in a version resource with a magic number, and a signature search cannot be sent
     /// astray by a malformed directory.
-    pub fn file_version(b: &[u8]) -> Option<String> {
+    fn file_version_numbers(b: &[u8]) -> Option<[u32; 4]> {
         const SIGNATURE: [u8; 4] = 0xFEEF_04BDu32.to_le_bytes();
         let at = b.windows(4).position(|w| w == SIGNATURE)?;
         let ms = u32_at(b, at + 8)?;
         let ls = u32_at(b, at + 12)?;
-        Some(format!(
-            "{:02}.{:02}.{:02}.{:04}",
-            ms >> 16,
-            ms & 0xFFFF,
-            ls >> 16,
-            ls & 0xFFFF
-        ))
+        Some([ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF])
+    }
+
+    /// The file version from the fixed version block, as retail writes it: `00.00.11.6096`.
+    pub fn file_version(b: &[u8]) -> Option<String> {
+        let [a, b, c, d] = file_version_numbers(b)?;
+        Some(format!("{a:02}.{b:02}.{c:02}.{d:04}"))
+    }
+
+    /// The file version as the rebuilds' releases name it, its first three numbers: `0.5.2` for
+    /// `00.05.02.0000`.
+    pub fn release_version(b: &[u8]) -> Option<String> {
+        let [major, minor, patch, _] = file_version_numbers(b)?;
+        Some(format!("{major}.{minor}.{patch}"))
     }
 
     /// The link date from the file header, as `YYYY-MM-DD` (UTC).
@@ -623,6 +649,36 @@ mod tests {
             identify_dereth(&d.join("absent.exe")),
             Err(IdentifyError::NoClient)
         ));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Behaviour: none (tooling: how the launcher names its own client builds).
+    #[test]
+    fn the_dereth_client_goes_by_its_release_version_with_no_date() {
+        let d = tmp("dereth-version");
+        std::fs::create_dir_all(&d).unwrap();
+        // Version 0.5.2.0, with a link stamp that reads as 4 October 2074.
+        let exe = pe::fake_exe(3_305_836_800, 0x0000_0005, 0x0002_0000);
+        std::fs::write(d.join("dereth-client.exe"), &exe).unwrap();
+        let inst = identify_dereth(&d.join("dereth-client.exe")).unwrap();
+        assert_eq!(inst.version.as_deref(), Some("0.5.2"));
+        assert_eq!(inst.build_date, None);
+        assert_eq!(inst.client_id, "dereth-0.5.2");
+        assert_eq!(inst.display_name(), "Dereth client 0.5.2");
+        // The same program as a retail client is named retail's way.
+        std::fs::write(d.join("acclient.exe"), &exe).unwrap();
+        let retail = identify_retail(&d, "r").unwrap();
+        assert_eq!(
+            retail.display_name(),
+            "acclient 00.05.02.0000 (4 October 2074)"
+        );
+        // One with no version resource takes the version the launcher recorded for it.
+        std::fs::write(d.join("dereth-client"), b"\x7fELF").unwrap();
+        let bare = identify_dereth(&d.join("dereth-client")).unwrap();
+        assert_eq!(bare.display_name(), "Dereth client");
+        let recorded = bare.or_recorded_version(Some("0.5.2"));
+        assert_eq!(recorded.display_name(), "Dereth client 0.5.2");
+        assert_eq!(recorded.client_id, "dereth-0.5.2");
         let _ = std::fs::remove_dir_all(&d);
     }
 

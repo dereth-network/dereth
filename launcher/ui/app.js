@@ -2291,10 +2291,10 @@ function library() {
   let retail;
   if (r) {
     const files = r.manifest_result && `${r.manifest_result.matched} of ${r.manifest_result.total} files match`;
-    // An unmodified client says nothing of it.
+    // An unmodified client says nothing of it, and one that runs a single copy nothing of that.
     const modified = r.modifications.length ? "modified" : null;
     const tags = (ac2Realm ? [modified, files]
-      : [modified, r.multi_instance ? "multi-client" : "one at a time", files]).filter(Boolean);
+      : [modified, r.multi_instance ? "multi-client" : null, files]).filter(Boolean);
     const warn = ac2Realm
       ? (ac2().retail && !ac2().retail.september_2013 ? "not the September 2013 client, the one these files are for" : "")
       : r.client_id === "unknown" ? "not a build we know; it may still work" : !r.net_version ? "logon version unknown; no listed world may accept it" : ui.snap.platform !== "windows" ? "needs Windows to run" : "";

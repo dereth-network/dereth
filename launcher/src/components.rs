@@ -1611,6 +1611,14 @@ pub fn downloaded(root: &Path, product: Product) -> Option<PathBuf> {
     read_installed(root, product).map(|i| i.executable)
 }
 
+/// The version recorded for the copy of `product` in use, when `executable` is that copy: what the
+/// program said of itself when it was copied out of the package, or its release's when downloaded.
+pub fn recorded_version(root: &Path, product: Product, executable: &Path) -> Option<String> {
+    read_installed(root, product)
+        .filter(|i| i.executable == executable)
+        .map(|i| i.version)
+}
+
 /// Remove every downloaded version of `product` but `keep`: a version no longer in use is only
 /// disk space, since each server keeps its own copy of the server it runs.
 fn remove_other_versions(root: &Path, product: Product, keep: &str) {
@@ -1714,7 +1722,8 @@ fn finish_get(
             if let (Product::Dereth, Some(app)) = (product, app) {
                 use tauri::Manager;
                 if let Some(b) = app.try_state::<crate::backend::Shared>() {
-                    crate::backend::lock(&b).use_dereth_client(&installed.executable);
+                    crate::backend::lock(&b)
+                        .use_dereth_client(&installed.executable, Some(&installed.version));
                 }
             }
             e.view.installed = Some(installed);
@@ -3817,6 +3826,26 @@ mod tests {
 
     fn says(version: &'static str) -> impl Fn(Product, &Path) -> Option<String> {
         move |_, _| Some(version.to_owned())
+    }
+
+    /// The copy in use is named by the version its program said when it was copied out; another
+    /// program, at a path the launcher has no record of, by nothing.
+    ///
+    /// Behaviour: none (tooling: how the launcher names its own client builds).
+    #[test]
+    fn the_client_copied_out_keeps_the_version_it_said() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data");
+        let here = temp.path().join("package");
+        packaged_at(&here, Product::Dereth);
+        adopt_bundled(&root, &here, &says("0.5.2"));
+        let client = downloaded(&root, Product::Dereth).unwrap();
+        assert_eq!(
+            recorded_version(&root, Product::Dereth, &client).as_deref(),
+            Some("0.5.2")
+        );
+        let packaged = here.join(program_file(Product::Dereth.program()));
+        assert_eq!(recorded_version(&root, Product::Dereth, &packaged), None);
     }
 
     /// The case the copy exists for. On macOS and Linux an update replaces the launcher's whole
