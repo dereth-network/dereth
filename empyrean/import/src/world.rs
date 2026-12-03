@@ -59,13 +59,14 @@
 //! `check` does and refuses on any error, numbers it by rule and writes its pack, the same bytes
 //! for the same rows. A world whose era's calendar starts at its launch carries when it starts in
 //! its pack ([`calendar_of`]), so a server serving it needs no `[era] launched_at`. A world whose
-//! packs change the game's tables (today: `[[contract]]` rows in their `records/`) carries those
-//! table rows in its pack ([`table_rows_of`]), and the server lays the tables they make over its own
-//! and serves them; `check` refuses rows that don't read. `--sql` also writes `world.sql` and `empyrean.sql`
-//! into the folder ([`crate::world_sql`]). Loaded into an empty database, in that order, they are
-//! the world; `empyrean-import --sql <an empty file> --patches world.sql --patches empyrean.sql`
-//! builds the same pack from them, but for what isn't a row of its database (its keys, calendar
-//! and table rows).
+//! packs change the game's tables (rows in their `records/` of the kinds
+//! `dereth_assets::table_rows::SERVED` lists) carries those table rows in its pack
+//! ([`table_rows_of`]), and the server lays the tables they make over its own and serves them;
+//! `check` refuses rows that don't read. `--sql` also writes `world.sql` and `empyrean.sql` into
+//! the folder ([`crate::world_sql`]). Loaded into an empty database, in that order, they are the
+//! world; `empyrean-import --sql <an empty file> --patches world.sql --patches empyrean.sql` builds
+//! the same pack from them, but for what isn't a row of its database (its keys, calendar and table
+//! rows).
 //!
 //! `release` makes a release of the world: the packs of its written layers and a manifest of every
 //! layer, numbered by the version rule ([`release`]). `plan` says, without folding anything, the
@@ -153,16 +154,16 @@ pub fn pack_keyed(
 }
 
 /// Not ACE (V596): the world's own table rows up to layer `layer` (its id; the last when `None`):
-/// the rows of the game's tables in its packs' records files (`records/*.toml`), today the
-/// `[[contract]]` rows, each file that writes any, in the order its layers, their packs and the
-/// files' names put them. A server lays the tables they make over its own and serves them, as a
-/// world builder compiles them.
+/// the rows of the game's tables in its packs' records files (`records/*.toml`) of the kinds a
+/// server lays ([`dereth_assets::table_rows::SERVED`]), each file that writes any, in the order
+/// its layers, their packs and the files' names put them. A server lays the tables they make over
+/// its own and serves them, as a world builder compiles them.
 ///
 /// # Errors
-/// A world that doesn't read, a layer it doesn't have, a records file that doesn't, a contract
-/// row that doesn't read, and two packs of one layer that set one field of a contract otherwise.
+/// A world that doesn't read, a layer it doesn't have, a records file that doesn't, a row that
+/// doesn't read, and two files of one layer that set one field of one item otherwise.
 pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>, String> {
-    use dereth_assets::contract_rows::ContractRow;
+    use dereth_assets::table_rows::{row_fields, served_rows};
     use dereth_pack::lineage::Lineage;
     let lineage = Lineage::read_world_file::<empyrean_world_db::world::Ac1World>(
         &dereth_pack::store::DiskStore,
@@ -180,8 +181,8 @@ pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>
     let root = world.parent().unwrap_or(Path::new("."));
     let mut out = Vec::new();
     for l in lineage.layers.iter().take(n + 1) {
-        // Each field of each contract the layer's packs set, with the file that sets it.
-        let mut set: std::collections::BTreeMap<(u32, String), (String, String)> =
+        // Each field of each item the layer's packs set, with the file that sets it.
+        let mut set: std::collections::BTreeMap<(String, String), (String, String)> =
             std::collections::BTreeMap::new();
         for pack in &l.packs {
             let dir = pack.join("records");
@@ -204,61 +205,42 @@ pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>
                     .join("/");
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                let rows = ContractRow::read_file(&text).map_err(|e| format!("{name}: {e}"))?;
-                if rows.is_empty() {
+                let Some(rows) = served_rows(&text).map_err(|e| format!("{name}: {e}"))? else {
                     continue;
-                }
-                for r in &rows {
-                    for (field, value) in contract_fields(r) {
-                        let at = (r.id, field.to_owned());
-                        match set.get(&at) {
-                            Some((was, by)) if *was != value && by.as_str() != name => {
-                                return Err(format!(
-                                    "{}: {by} and {name} set contract {} {field} otherwise",
-                                    l.id, r.id
-                                ));
-                            }
-                            _ => {
-                                set.insert(at, (value, name.clone()));
+                };
+                for (kind, list) in &rows {
+                    for row in list
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.as_table())
+                    {
+                        let (item, fields) = row_fields(kind, row);
+                        for (field, value) in fields {
+                            let at = (item.clone(), field.clone());
+                            match set.get(&at) {
+                                Some((was, by)) if *was != value && by.as_str() != name => {
+                                    return Err(format!(
+                                        "{}: {by} and {name} set {item} {field} otherwise",
+                                        l.id
+                                    ));
+                                }
+                                _ => {
+                                    set.insert(at, (value, name.clone()));
+                                }
                             }
                         }
                     }
                 }
-                let file: toml::Table = text.parse().map_err(|e| format!("{name}: {e}"))?;
-                let only: toml::Table = file
-                    .get("contract")
-                    .map(|c| ("contract".to_owned(), c.clone()))
-                    .into_iter()
-                    .collect();
                 out.push(TableRows {
                     layer: l.id.clone(),
                     file: name,
-                    rows: toml::to_string(&only).map_err(|e| e.to_string())?,
+                    rows: toml::to_string(&rows).map_err(|e| e.to_string())?,
                 });
             }
         }
     }
     Ok(out)
-}
-
-/// Each field a contract row sets, by name, with what it sets it to.
-fn contract_fields(r: &dereth_assets::contract_rows::ContractRow) -> Vec<(&'static str, String)> {
-    use dereth_assets::contract_rows::{PLACE_FIELDS, STRING_FIELDS};
-    let mut out = Vec::new();
-    for (f, s) in STRING_FIELDS.iter().zip(&r.strings) {
-        if let Some(s) = s {
-            out.push((*f, format!("{s:?}")));
-        }
-    }
-    for (f, p) in PLACE_FIELDS.iter().zip(&r.places) {
-        if let Some(p) = p {
-            out.push((*f, format!("{p:?}")));
-        }
-    }
-    if r.remove {
-        out.push(("remove", "true".to_owned()));
-    }
-    out
 }
 
 /// The SHA-256 of a world's table rows, which names them in its release's manifest; `None` for a

@@ -102,13 +102,17 @@ use std::collections::BTreeMap;
 use dereth_assets::contract_rows::{
     ContractRow as SharedContractRow, Place, PLACE_FIELDS, STRING_FIELDS,
 };
-use dereth_assets::tables::{
-    CharGen, CharGenTemplate, ContractTable, EnumMapper, SkillBase, SkillFormula, SkillTable,
-    SpellTable, StarterArea, XpTable,
+use dereth_assets::creation_rows::{
+    CreationRow, HeritageRow as SharedHeritageRow, HeritageSkillRow as SharedHeritageSkillRow,
+    HeritageTemplateRow as SharedHeritageTemplateRow, StarterAreaRow as SharedStarterAreaRow,
 };
+use dereth_assets::creature_type_rows::CreatureTypeRow as SharedCreatureTypeRow;
+use dereth_assets::skill_rows::{numbered_names, Formula, SkillRow as SharedSkillRow};
+use dereth_assets::spell_rows::SpellRow as SharedSpellRow;
+use dereth_assets::tables::{CharGen, ContractTable, EnumMapper, SkillTable, SpellTable, XpTable};
 use dereth_assets::Decode;
 use dereth_pack::provenance::Provenance;
-use dereth_primitives::{DataId, EraId, Position};
+use dereth_primitives::{DataId, EraId};
 use serde::Deserialize;
 
 use crate::conflict::{self, Claim, Item, Override, Settled};
@@ -395,14 +399,6 @@ pub(crate) struct Written {
     pub summary: String,
 }
 
-/// A name as the tables compare names: lowercase, with no spaces.
-fn key_of(name: &str) -> String {
-    name.chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
 /// One field a row sets: the item packs can both set, what the claim says, and its value.
 struct Set<'r, R> {
     item: String,
@@ -518,90 +514,87 @@ fn written(
 // skills
 // ---------------------------------------------------------------------------------------------
 
-/// The attribute numbers formulas use.
-const ATTRIBUTES: [(&str, u32); 6] = [
-    ("strength", 1),
-    ("endurance", 2),
-    ("quickness", 3),
-    ("coordination", 4),
-    ("focus", 5),
-    ("self", 6),
-];
-
-fn formula_of(f: &FormulaRow, at: &Loc) -> Result<SkillFormula, Error> {
-    if f.attributes.len() > 2 {
-        return Err(Error::source(at, "a formula has at most two attributes"));
-    }
-    let mut attrs = [0u32; 2];
-    for (i, a) in f.attributes.iter().enumerate() {
-        attrs[i] = ATTRIBUTES
-            .iter()
-            .find(|(n, _)| *n == key_of(a))
-            .map(|(_, v)| *v)
-            .ok_or_else(|| {
-                Error::source(
-                    at,
-                    format!("{a:?} is not an attribute: Strength, Endurance, Quickness, Coordination, Focus or Self"),
-                )
-            })?;
-    }
-    let mut mult = [0u32; 2];
-    match &f.multipliers {
-        Some(m) if m.len() != f.attributes.len() => {
-            return Err(Error::source(
-                at,
-                "a formula has one multiplier for each attribute",
-            ));
+impl CreatureTypeRow {
+    /// The row as a server reads it too ([`dereth_assets::creature_type_rows`]).
+    #[must_use]
+    pub fn shared(&self) -> SharedCreatureTypeRow {
+        SharedCreatureTypeRow {
+            creature_type: self.creature_type.clone(),
+            id: self.id,
+            name: self.name.clone(),
+            remove: self.remove,
         }
-        Some(m) => mult[..m.len()].copy_from_slice(m),
-        None => {
-            for m in mult.iter_mut().take(f.attributes.len()) {
-                *m = 1;
-            }
-        }
-    }
-    Ok(SkillFormula {
-        w: f.add,
-        x: mult[0],
-        y: mult[1],
-        z: f.divisor,
-        attr1: attrs[0],
-        attr2: attrs[1],
-    })
-}
-
-/// A new skill with nothing copied: no formula, usable untrained, a non-weapon skill.
-fn new_skill(name: &str) -> SkillBase {
-    SkillBase {
-        description: String::new(),
-        name: name.to_owned(),
-        icon: 0,
-        trained_cost: 0,
-        specialized_cost: 0,
-        category: 2,
-        chargen_use: 1,
-        min_level: 1,
-        formula: SkillFormula {
-            w: 0,
-            x: 0,
-            y: 0,
-            z: 0,
-            attr1: 0,
-            attr2: 0,
-        },
-        upper_bound: 0.0,
-        lower_bound: 0.0,
-        learn_mod: 1.0,
     }
 }
 
-/// The skill named `name` in `t` (spaces and case aside).
-fn skill_named(t: &SkillTable, name: &str) -> Option<u32> {
-    let want = key_of(name);
-    t.skills
-        .iter()
-        .find(|(_, s)| !s.name.trim().is_empty() && key_of(&s.name) == want)
-        .map(|(id, _)| *id)
+impl SpellRow {
+    /// The row as a server reads it too ([`dereth_assets::spell_rows`]).
+    #[must_use]
+    pub fn shared(&self) -> SharedSpellRow {
+        SharedSpellRow {
+            id: self.id,
+            name: self.name.clone(),
+            description: self.description.clone(),
+            school: self.school,
+            icon: self.icon,
+            category: self.category,
+            bitfield: self.bitfield,
+            mana: self.mana,
+            range_constant: self.range_constant,
+            range_mod: self.range_mod,
+            power: self.power,
+            economy_mod: self.economy_mod,
+            formula_version: self.formula_version,
+            component_loss: self.component_loss,
+            duration: self.duration,
+            components: self.components.clone(),
+            caster_effect: self.caster_effect,
+            target_effect: self.target_effect,
+            fizzle_effect: self.fizzle_effect,
+            recovery_interval: self.recovery_interval,
+            recovery_amount: self.recovery_amount,
+            display_order: self.display_order,
+            mana_mod: self.mana_mod,
+        }
+    }
+}
+
+impl FormulaRow {
+    /// The formula as a server reads it too ([`dereth_assets::skill_rows::Formula`]).
+    #[must_use]
+    pub fn shared(&self) -> Formula {
+        Formula {
+            attributes: self.attributes.clone(),
+            multipliers: self.multipliers.clone(),
+            add: self.add,
+            divisor: self.divisor,
+        }
+    }
+}
+
+impl SkillRow {
+    /// The row as a server reads it too ([`dereth_assets::skill_rows`]).
+    #[must_use]
+    pub fn shared(&self) -> SharedSkillRow {
+        SharedSkillRow {
+            skill: self.skill.clone(),
+            id: self.id,
+            like: self.like.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            icon: self.icon,
+            trained_cost: self.trained_cost,
+            specialized_cost: self.specialized_cost,
+            category: self.category,
+            chargen_use: self.chargen_use,
+            min_level: self.min_level,
+            formula: self.formula.as_ref().map(FormulaRow::shared),
+            upper_bound: self.upper_bound,
+            lower_bound: self.lower_bound,
+            learn_mod: self.learn_mod,
+            remove: self.remove,
+        }
+    }
 }
 
 /// The skill table as the packs leave it (`None` when no pack changes it, or `Some` with the
@@ -638,24 +631,13 @@ fn skills(
         return Ok(Some(t));
     }
     // Each row's skill: its number, or its name among the table's and the numbered rows' names.
-    let named: BTreeMap<String, u32> = rows
-        .iter()
-        .filter_map(|(_, _, r)| Some((key_of(r.name.as_deref()?), r.id?)))
-        .collect();
+    let shared: Vec<SharedSkillRow> = rows.iter().map(|(_, _, r)| r.shared()).collect();
+    let named = numbered_names(&shared.iter().collect::<Vec<_>>());
     let mut sets = Vec::new();
-    for (pack, at, r) in &rows {
-        let id = match (r.id, &r.skill) {
-            (Some(id), _) => id,
-            (None, Some(name)) => skill_named(&t, name)
-                .or_else(|| named.get(&key_of(name)).copied())
-                .ok_or_else(|| {
-                    Error::source(
-                        at,
-                        format!("the skill table has no skill {name:?}; a new skill is given its number (id)"),
-                    )
-                })?,
-            (None, None) => return Err(Error::source(at, "a skill row names its skill (skill) or its number (id)")),
-        };
+    for ((pack, at, r), row) in rows.iter().zip(&shared) {
+        let id = t
+            .skill_of_row(row, &named)
+            .map_err(|e| Error::source(at, e))?;
         let mut set = |field: &str, value: String| {
             sets.push(Set {
                 item: format!("skill {id} {field}"),
@@ -717,52 +699,8 @@ fn skills(
             t.skills.remove(&id);
             continue;
         }
-        if let std::collections::btree_map::Entry::Vacant(slot) = t.skills.entry(id) {
-            let start = match &r.like {
-                Some(like) => {
-                    let from = skill_named(&below_t, like).ok_or_else(|| {
-                        Error::source(
-                            at,
-                            format!("the skill table has no skill {like:?} to start from"),
-                        )
-                    })?;
-                    let mut s = below_t.skills[&from].clone();
-                    if let Some(name) = &r.name {
-                        s.name.clone_from(name);
-                    }
-                    s
-                }
-                None => {
-                    let Some(name) = &r.name else {
-                        return Err(Error::source(
-                            at,
-                            format!("skill {id} is new: it has a name"),
-                        ));
-                    };
-                    new_skill(name)
-                }
-            };
-            slot.insert(start);
-        }
-        let s = t.skills.get_mut(&id).expect("inserted above");
-        match field {
-            "like" => {}
-            "name" => s.name.clone_from(r.name.as_ref().expect("set")),
-            "description" => s
-                .description
-                .clone_from(r.description.as_ref().expect("set")),
-            "icon" => s.icon = r.icon.expect("set"),
-            "trained-cost" => s.trained_cost = r.trained_cost.expect("set"),
-            "specialized-cost" => s.specialized_cost = r.specialized_cost.expect("set"),
-            "category" => s.category = r.category.expect("set"),
-            "chargen-use" => s.chargen_use = r.chargen_use.expect("set"),
-            "min-level" => s.min_level = r.min_level.expect("set"),
-            "formula" => s.formula = formula_of(r.formula.as_ref().expect("set"), at)?,
-            "upper-bound" => s.upper_bound = r.upper_bound.expect("set"),
-            "lower-bound" => s.lower_bound = r.lower_bound.expect("set"),
-            "learn-mod" => s.learn_mod = r.learn_mod.expect("set"),
-            _ => {}
-        }
+        t.set_skill_field(id, field, &r.shared(), &below_t)
+            .map_err(|e| Error::source(at, e))?;
     }
     let bytes = written(first, SKILLS, "skill table", t.encode_for(era))?;
     out.push(Written {
@@ -853,72 +791,45 @@ fn experience(
     let old_len = t.level_xp.len();
     for (item, r, _) in &won {
         if let (XpRow::Table(e), "experience max-level") = (r, item.as_str()) {
-            let n = usize::try_from(e.max_level.expect("set")).unwrap_or(usize::MAX) + 1;
-            t.level_xp.resize(n, 0);
-            t.level_credits.resize(n, 0);
+            t.set_max_level(e.max_level.expect("set"));
         }
     }
     for (item, r, at) in &won {
         match r {
-            XpRow::Table(e) => match item.as_str() {
-                "experience attribute" => t
-                    .attribute_xp
-                    .clone_from(e.attribute.as_ref().expect("set")),
-                "experience vital" => t.vital_xp.clone_from(e.vital.as_ref().expect("set")),
-                "experience trained" => t.trained_xp.clone_from(e.trained.as_ref().expect("set")),
-                "experience specialized" => {
-                    t.specialized_xp
-                        .clone_from(e.specialized.as_ref().expect("set"));
+            XpRow::Table(e) => {
+                for (name, list) in [
+                    ("attribute", &e.attribute),
+                    ("vital", &e.vital),
+                    ("trained", &e.trained),
+                    ("specialized", &e.specialized),
+                ] {
+                    if item == &format!("experience {name}") {
+                        t.set_costs(name, list.as_ref().expect("set"));
+                    }
                 }
-                _ => {}
-            },
+            }
             XpRow::Level(l) => {
-                let n = usize::try_from(l.level).unwrap_or(usize::MAX);
-                if n >= t.level_xp.len() {
-                    return Err(Error::source(
-                        at,
-                        format!(
-                            "level {} is past the highest level, {}",
-                            l.level,
-                            t.level_xp.len().saturating_sub(1)
-                        ),
-                    ));
-                }
-                if item.ends_with(" xp") {
-                    t.level_xp[n] = l.xp.expect("set");
-                    set_xp.insert(n, at);
-                } else {
-                    t.level_credits[n] = l.credits.expect("set");
+                let xp = item.ends_with(" xp");
+                t.set_level(l.level, l.xp.filter(|_| xp), l.credits.filter(|_| !xp))
+                    .map_err(|e| Error::source(at, e))?;
+                if xp {
+                    set_xp.insert(usize::try_from(l.level).unwrap_or(usize::MAX), at);
                 }
             }
         }
     }
     // Every level the cap adds is given its experience, and the curve never falls.
-    for n in old_len..t.level_xp.len() {
-        if !set_xp.contains_key(&n) {
-            return Err(Error::source(
-                first,
-                format!("level {n} is new: a [[level]] row gives its experience"),
-            ));
-        }
-    }
-    for n in 2..t.level_xp.len() {
-        if t.level_xp[n] < t.level_xp[n - 1] {
-            let at = set_xp
-                .get(&n)
-                .or_else(|| set_xp.get(&(n - 1)))
-                .copied()
-                .unwrap_or(first);
-            return Err(Error::source(
-                at,
-                format!(
-                    "level {n} takes less experience ({}) than level {} ({})",
-                    t.level_xp[n],
-                    n - 1,
-                    t.level_xp[n - 1]
-                ),
-            ));
-        }
+    let given: std::collections::BTreeSet<usize> = set_xp.keys().copied().collect();
+    if let Err((n, e)) = t.check_curve(old_len, &given) {
+        // A level the cap added with no experience is the world's to give: said at its first row.
+        let new = n >= old_len && !given.contains(&n);
+        let at = set_xp
+            .get(&n)
+            .or_else(|| set_xp.get(&(n.saturating_sub(1))))
+            .copied()
+            .filter(|_| !new)
+            .unwrap_or(first);
+        return Err(Error::source(at, e));
     }
     let bytes = written(first, EXPERIENCE, "experience table", t.encode_for(era))?;
     out.push(Written {
@@ -955,24 +866,7 @@ fn spells(
     let (mut t, version): (SpellTable, u16) = read(below, era, SPELLS, "spell table", first)?;
     let mut sets = Vec::new();
     for (pack, at, r) in &rows {
-        let Some(s) = t.spells.get(&r.id) else {
-            return Err(Error::source(
-                at,
-                format!(
-                    "the spell table has no spell {}; a spell is changed, not added",
-                    r.id
-                ),
-            ));
-        };
-        if r.duration.is_some() && s.duration.is_none() {
-            return Err(Error::source(
-                at,
-                format!("spell {} does not run out: it has no duration", r.id),
-            ));
-        }
-        if r.components.as_ref().is_some_and(|c| c.len() > 8) {
-            return Err(Error::source(at, "a spell has at most eight components"));
-        }
+        r.shared().check(&t).map_err(|e| Error::source(at, e))?;
         let mut set = |field: &str, value: String| {
             sets.push(Set {
                 item: format!("spell {} {field}", r.id),
@@ -1002,38 +896,7 @@ fn spells(
     let won = winners(overrides, sets, settled);
     let changed = won.len();
     for (item, r, _) in won {
-        let s = t.spells.get_mut(&r.id).expect("checked above");
-        match item.rsplit(' ').next().unwrap_or_default() {
-            "name" => s.name.clone_from(r.name.as_ref().expect("set")),
-            "description" => s
-                .description
-                .clone_from(r.description.as_ref().expect("set")),
-            "school" => s.school = r.school.expect("set"),
-            "icon" => s.icon = r.icon.expect("set"),
-            "category" => s.category = r.category.expect("set"),
-            "bitfield" => s.bitfield = r.bitfield.expect("set"),
-            "mana" => s.base_mana = r.mana.expect("set"),
-            "range-constant" => s.base_range_constant = r.range_constant.expect("set"),
-            "range-mod" => s.base_range_mod = r.range_mod.expect("set"),
-            "power" => s.power = r.power.expect("set"),
-            "economy-mod" => s.spell_economy_mod = r.economy_mod.expect("set"),
-            "formula-version" => s.formula_version = r.formula_version.expect("set"),
-            "component-loss" => s.component_loss = r.component_loss.expect("set"),
-            "duration" => {
-                if let Some(d) = &mut s.duration {
-                    d.0 = r.duration.expect("set");
-                }
-            }
-            "components" => s.comps.clone_from(r.components.as_ref().expect("set")),
-            "caster-effect" => s.caster_effect = r.caster_effect.expect("set"),
-            "target-effect" => s.target_effect = r.target_effect.expect("set"),
-            "fizzle-effect" => s.fizzle_effect = r.fizzle_effect.expect("set"),
-            "recovery-interval" => s.recovery_interval = r.recovery_interval.expect("set"),
-            "recovery-amount" => s.recovery_amount = r.recovery_amount.expect("set"),
-            "display-order" => s.display_order = r.display_order.expect("set"),
-            "mana-mod" => s.mana_mod = r.mana_mod.expect("set"),
-            _ => {}
-        }
+        t.set_spell_field(item.rsplit(' ').next().unwrap_or_default(), &r.shared());
     }
     let bytes = written(first, SPELLS, "spell table", t.encode_for(era))?;
     out.push(Written {
@@ -1049,26 +912,7 @@ fn spells(
 // creature types
 // ---------------------------------------------------------------------------------------------
 
-/// A creature type's name as the files write it: its spaces as underscores.
-#[must_use]
-pub fn creature_type_stored(name: &str) -> String {
-    name.trim().replace(' ', "_")
-}
-
-/// A creature type's name as a player reads it: its underscores as spaces.
-#[must_use]
-pub fn creature_type_shown(stored: &str) -> String {
-    stored.replace('_', " ")
-}
-
-/// The type `m` names `name`, spaces, underscores and case aside.
-fn creature_type_named(m: &EnumMapper, name: &str) -> Option<u32> {
-    let want = key_of(&creature_type_shown(name));
-    m.id_to_string
-        .iter()
-        .find(|(_, n)| key_of(&creature_type_shown(n)) == want)
-        .map(|(id, _)| *id)
-}
+pub use dereth_assets::creature_type_rows::{creature_type_shown, creature_type_stored};
 
 fn creature_types(
     packs: &[Pack],
@@ -1089,37 +933,9 @@ fn creature_types(
         read(below, era, CREATURE_TYPES, "creature types' names", first)?;
     let mut sets = Vec::new();
     for (pack, at, r) in &rows {
-        let id = match (r.id, r.creature_type.as_deref()) {
-            (Some(id), None) => id,
-            (None, Some(name)) => creature_type_named(&m, name).ok_or_else(|| {
-                Error::source(
-                    at,
-                    format!("the files have no creature type {name:?}; a new type is added by its number (id = …)"),
-                )
-            })?,
-            _ => {
-                return Err(Error::source(
-                    at,
-                    "a creature-type row names its type by its number (id) or its name (creature-type), and not both",
-                ))
-            }
-        };
-        let known = m.id_to_string.iter().any(|(k, _)| *k == id);
-        if !known && r.remove {
-            return Err(Error::source(
-                at,
-                format!("the files have no creature type {id} to take out"),
-            ));
-        }
-        if !known && !r.remove && r.name.is_none() {
-            return Err(Error::source(
-                at,
-                format!("creature type {id} is new: it needs a name"),
-            ));
-        }
-        if r.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
-            return Err(Error::source(at, "a creature type's name is empty"));
-        }
+        let id = m
+            .creature_type_of_row(&r.shared())
+            .map_err(|e| Error::source(at, e))?;
         if let Some(n) = &r.name {
             sets.push(Set {
                 item: format!("creature-type {id} name"),
@@ -1146,21 +962,12 @@ fn creature_types(
         .filter(|(item, _, _)| item.ends_with(" remove"))
         .map(|(_, (id, _), _)| *id)
         .collect();
-    let mut added: BTreeMap<u32, String> = BTreeMap::new();
-    for (item, (id, r), _) in &won {
-        if !item.ends_with(" name") || gone.contains(id) {
-            continue;
-        }
-        let name = creature_type_stored(r.name.as_deref().expect("set"));
-        match m.id_to_string.iter_mut().find(|(k, _)| k == id) {
-            Some((_, n)) => *n = name,
-            None => {
-                added.insert(*id, name);
-            }
-        }
-    }
-    m.id_to_string.retain(|(k, _)| !gone.contains(k));
-    m.id_to_string.extend(added);
+    let names: BTreeMap<u32, String> = won
+        .iter()
+        .filter(|(item, _, _)| item.ends_with(" name"))
+        .map(|(_, (id, r), _)| (*id, r.name.clone().expect("set")))
+        .collect();
+    m.set_creature_types(&names, &gone.into_iter().collect());
     let bytes = written(
         first,
         CREATURE_TYPES,
@@ -1327,54 +1134,57 @@ fn contracts(
 // character creation
 // ---------------------------------------------------------------------------------------------
 
-/// The heritage of `cg` named `name` (spaces and case aside).
-fn heritage_named(cg: &CharGen, name: &str, at: &Loc) -> Result<u32, Error> {
-    let want = key_of(name);
-    cg.heritage_groups
-        .iter()
-        .find(|(_, h)| key_of(&h.name) == want)
-        .map(|(k, _)| *k)
-        .ok_or_else(|| {
-            let known: Vec<&str> = cg
-                .heritage_groups
-                .values()
-                .map(|h| h.name.as_str())
-                .collect();
-            Error::source(
+/// A row of character creation as a server reads it too ([`dereth_assets::creation_rows`]); `None`
+/// for a row of another table.
+fn creation_row(r: &TableRow) -> Option<Result<CreationRow, String>> {
+    let places = |at: &Option<Vec<AreaPlaceRow>>| -> Result<Option<Vec<Place>>, String> {
+        at.as_ref()
+            .map(|list| list.iter().map(AreaPlaceRow::place).collect())
+            .transpose()
+    };
+    Some(match r {
+        TableRow::StarterArea(a) => places(&a.at).map(|at| {
+            CreationRow::Area(SharedStarterAreaRow {
+                name: a.name.clone(),
+                heritages: a.heritages.clone(),
                 at,
-                format!("{name:?} is not a heritage; the heritages are {known:?}"),
-            )
-        })
+                remove: a.remove,
+            })
+        }),
+        TableRow::Heritage(h) => Ok(CreationRow::Heritage(SharedHeritageRow {
+            heritage: h.heritage.clone(),
+            attribute_credits: h.attribute_credits,
+            skill_credits: h.skill_credits,
+            remove: h.remove,
+        })),
+        TableRow::HeritageSkill(s) => Ok(CreationRow::HeritageSkill(SharedHeritageSkillRow {
+            heritage: s.heritage.clone(),
+            skill: s.skill.clone(),
+            trained_cost: s.trained_cost,
+            specialized_cost: s.specialized_cost,
+            remove: s.remove,
+        })),
+        TableRow::HeritageTemplate(t) => Ok(CreationRow::Template(SharedHeritageTemplateRow {
+            heritage: t.heritage.clone(),
+            name: t.name.clone(),
+            icon: t.icon,
+            title: t.title,
+            attributes: [
+                t.strength,
+                t.endurance,
+                t.coordination,
+                t.quickness,
+                t.focus,
+                t.self_,
+            ],
+            trained: t.trained.clone(),
+            specialized: t.specialized.clone(),
+            remove: t.remove,
+        })),
+        _ => return None,
+    })
 }
 
-fn skill_id(skills: Option<&SkillTable>, name: &str, at: &Loc) -> Result<u32, Error> {
-    skills
-        .and_then(|t| skill_named(t, name))
-        .ok_or_else(|| Error::source(at, format!("the skill table has no skill {name:?}")))
-}
-
-/// A starter area's places, as positions.
-fn places(rows: &[AreaPlaceRow], below: &dyn Below, at: &Loc) -> Result<Vec<Position>, Error> {
-    let ground = |cell: u32, x: f32, y: f32| below.ground(cell, x, y);
-    rows.iter()
-        .map(|p| {
-            p.place()
-                .and_then(|p| p.position(&ground))
-                .map_err(|e| Error::source(at, e))
-        })
-        .collect()
-}
-
-/// What one row of character creation names, settled per field.
-#[derive(Clone, Copy)]
-enum CgRow<'r> {
-    Area(&'r StarterAreaRow),
-    Heritage(u32, &'r HeritageRow),
-    HeritageSkill(u32, u32, &'r HeritageSkillRow),
-    Template(u32, &'r HeritageTemplateRow),
-}
-
-#[allow(clippy::too_many_lines)]
 fn chargen<'r>(
     packs: &'r [Pack],
     overrides: &[Override],
@@ -1409,332 +1219,34 @@ fn chargen<'r>(
     }
     let (mut cg, version): (CharGen, u16) =
         read(below, era, CHARGEN, "character-creation table", first)?;
-    let names: BTreeMap<u32, String> = cg
-        .heritage_groups
-        .iter()
-        .map(|(k, h)| (*k, key_of(&h.name)))
-        .collect();
-    let hname = |hk: u32| names.get(&hk).cloned().unwrap_or_default();
-    let mut sets = Vec::new();
+    let skill = |name: &str| skills.and_then(|t| t.skill_named(name));
+    let mut shared = Vec::new();
     for (pack, at, r) in &rows {
-        let mut set = |item: String, value: String, row: CgRow<'r>| {
+        if let Some(row) = creation_row(r) {
+            shared.push((*pack, *at, row.map_err(|e| Error::source(at, e))?));
+        }
+    }
+    let mut sets = Vec::new();
+    for (n, (pack, at, row)) in shared.iter().enumerate() {
+        for (item, value) in row.items(&cg, &skill).map_err(|e| Error::source(at, e))? {
             sets.push(Set {
                 item,
                 at,
                 pack,
                 value,
-                row,
+                row: n,
             });
-        };
-        match r {
-            TableRow::StarterArea(a) => {
-                let k = key_of(&a.name);
-                let row = CgRow::Area(a);
-                if a.remove {
-                    set(format!("starter-area {k} remove"), "true".into(), row);
-                }
-                if let Some(v) = &a.at {
-                    set(format!("starter-area {k} at"), format!("{v:?}"), row);
-                }
-                if let Some(v) = &a.heritages {
-                    set(format!("starter-area {k} heritages"), v.to_string(), row);
-                }
-            }
-            TableRow::Heritage(h) => {
-                let hk = heritage_named(&cg, &h.heritage, at)?;
-                let row = CgRow::Heritage(hk, h);
-                if h.remove {
-                    set(format!("heritage {} remove", hname(hk)), "true".into(), row);
-                }
-                if let Some(v) = h.attribute_credits {
-                    set(
-                        format!("heritage {} attribute-credits", hname(hk)),
-                        v.to_string(),
-                        row,
-                    );
-                }
-                if let Some(v) = h.skill_credits {
-                    set(
-                        format!("heritage {} skill-credits", hname(hk)),
-                        v.to_string(),
-                        row,
-                    );
-                }
-            }
-            TableRow::HeritageSkill(s) => {
-                let hk = heritage_named(&cg, &s.heritage, at)?;
-                let sk = skill_id(skills, &s.skill, at)?;
-                let row = CgRow::HeritageSkill(hk, sk, s);
-                if s.remove {
-                    set(
-                        format!("heritage-skill {} {sk} remove", hname(hk)),
-                        "true".into(),
-                        row,
-                    );
-                }
-                if let Some(v) = s.trained_cost {
-                    set(
-                        format!("heritage-skill {} {sk} trained-cost", hname(hk)),
-                        v.to_string(),
-                        row,
-                    );
-                }
-                if let Some(v) = s.specialized_cost {
-                    set(
-                        format!("heritage-skill {} {sk} specialized-cost", hname(hk)),
-                        v.to_string(),
-                        row,
-                    );
-                }
-            }
-            TableRow::HeritageTemplate(t) => {
-                let hk = heritage_named(&cg, &t.heritage, at)?;
-                let k = format!("heritage-template {} {}", hname(hk), key_of(&t.name));
-                let row = CgRow::Template(hk, t);
-                if t.remove {
-                    set(format!("{k} remove"), "true".into(), row);
-                }
-                for (name, v) in [
-                    ("icon", t.icon),
-                    ("title", t.title),
-                    ("strength", t.strength),
-                    ("endurance", t.endurance),
-                    ("coordination", t.coordination),
-                    ("quickness", t.quickness),
-                    ("focus", t.focus),
-                    ("self", t.self_),
-                ] {
-                    if let Some(v) = v {
-                        set(format!("{k} {name}"), v.to_string(), row);
-                    }
-                }
-                for (name, v) in [("trained", &t.trained), ("specialized", &t.specialized)] {
-                    if let Some(v) = v {
-                        for s in v {
-                            skill_id(skills, s, at)?;
-                        }
-                        set(format!("{k} {name}"), format!("{v:?}"), row);
-                    }
-                }
-            }
-            _ => {}
         }
     }
     let won = winners(overrides, sets, settled);
     let changed = won.len();
-
-    // Starter areas: those removed go, those named are changed or added, then each heritage offers
-    // the areas the rows say.
-    let mut areas: Vec<(StarterArea, Option<usize>)> = cg
-        .starter_areas
+    let ground = |cell: u32, x: f32, y: f32| below.ground(cell, x, y);
+    let fields: Vec<(&str, &CreationRow)> = won
         .iter()
-        .cloned()
-        .enumerate()
-        .map(|(i, a)| (a, Some(i)))
+        .map(|(i, n, _)| (i.as_str(), &shared[*n].2))
         .collect();
-    let mut offered: Vec<(String, Option<toml::Value>, &Loc)> = Vec::new();
-    for (item, row, at) in &won {
-        let CgRow::Area(a) = row else { continue };
-        let k = key_of(&a.name);
-        let field = item.rsplit(' ').next().unwrap_or_default();
-        let found = areas.iter().position(|(x, _)| key_of(&x.name) == k);
-        match field {
-            "remove" => {
-                if let Some(i) = found {
-                    areas.remove(i);
-                } else {
-                    return Err(Error::source(
-                        at,
-                        format!("there is no starter area {:?} to take out", a.name),
-                    ));
-                }
-            }
-            "at" => {
-                let locations = places(a.at.as_deref().unwrap_or_default(), below, at)?;
-                match found {
-                    Some(i) => areas[i].0.locations = locations,
-                    None => {
-                        areas.push((
-                            StarterArea {
-                                name: a.name.clone(),
-                                locations,
-                            },
-                            None,
-                        ));
-                        if a.heritages.is_none() {
-                            offered.push((k.clone(), None, at));
-                        }
-                    }
-                }
-            }
-            "heritages" => offered.push((k.clone(), a.heritages.clone(), at)),
-            _ => {}
-        }
-    }
-    // The old index of each area to its new one; an area a row named heritages for but no place
-    // is an error when it is new.
-    let remap: BTreeMap<u32, u32> = areas
-        .iter()
-        .enumerate()
-        .filter_map(|(new, (_, old))| {
-            Some((u32::try_from((*old)?).ok()?, u32::try_from(new).ok()?))
-        })
-        .collect();
-    for h in cg.heritage_groups.values_mut() {
-        for list in [&mut h.primary_start_areas, &mut h.secondary_start_areas] {
-            *list = list.iter().filter_map(|i| remap.get(i).copied()).collect();
-        }
-    }
-    for (k, heritages, at) in offered {
-        let Some(index) = areas.iter().position(|(a, _)| key_of(&a.name) == k) else {
-            return Err(Error::source(at, "a new starter area has its places (at)"));
-        };
-        let index = u32::try_from(index).unwrap_or(u32::MAX);
-        let all: Vec<u32> = cg.heritage_groups.keys().copied().collect();
-        let offering: Vec<u32> = match &heritages {
-            None => all,
-            Some(toml::Value::String(s)) if s == "all" => all,
-            Some(toml::Value::Array(list)) => list
-                .iter()
-                .map(|v| {
-                    v.as_str()
-                        .ok_or_else(|| Error::source(at, "a heritage is named"))
-                        .and_then(|n| heritage_named(&cg, n, at))
-                })
-                .collect::<Result<_, _>>()?,
-            Some(_) => {
-                return Err(Error::source(
-                    at,
-                    "heritages is \"all\" or a list of heritages",
-                ))
-            }
-        };
-        for (hk, h) in &mut cg.heritage_groups {
-            let has =
-                h.primary_start_areas.contains(&index) || h.secondary_start_areas.contains(&index);
-            if offering.contains(hk) {
-                if !has {
-                    h.primary_start_areas.push(index);
-                }
-            } else {
-                h.primary_start_areas.retain(|i| *i != index);
-                h.secondary_start_areas.retain(|i| *i != index);
-            }
-        }
-    }
-    cg.starter_areas = areas.into_iter().map(|(a, _)| a).collect();
-
-    // Heritages: their credits, their skills' costs and their templates.
-    for (item, row, at) in &won {
-        let field = item.rsplit(' ').next().unwrap_or_default();
-        match *row {
-            CgRow::Area(_) => {}
-            CgRow::Heritage(hk, h) => {
-                let g = cg.heritage_groups.get_mut(&hk).expect("named");
-                match field {
-                    "attribute-credits" => g.attribute_credits = h.attribute_credits.expect("set"),
-                    "skill-credits" => g.skill_credits = h.skill_credits.expect("set"),
-                    _ => {}
-                }
-            }
-            CgRow::HeritageSkill(hk, sk, s) => {
-                let g = cg.heritage_groups.get_mut(&hk).expect("named");
-                let found = g.skills.iter().position(|(id, _, _)| *id == sk);
-                if field == "remove" {
-                    if let Some(i) = found {
-                        g.skills.remove(i);
-                    }
-                    continue;
-                }
-                let i = match found {
-                    Some(i) => i,
-                    None => {
-                        let (Some(t), Some(sp)) = (s.trained_cost, s.specialized_cost) else {
-                            return Err(Error::source(
-                                at,
-                                format!("{} is new to the heritage: it has both costs", s.skill),
-                            ));
-                        };
-                        g.skills.push((sk, t, sp));
-                        g.skills.len() - 1
-                    }
-                };
-                match field {
-                    "trained-cost" => g.skills[i].1 = s.trained_cost.expect("set"),
-                    "specialized-cost" => g.skills[i].2 = s.specialized_cost.expect("set"),
-                    _ => {}
-                }
-            }
-            CgRow::Template(hk, t) => {
-                let g = cg.heritage_groups.get_mut(&hk).expect("named");
-                let k = key_of(&t.name);
-                let found = g.templates.iter().position(|x| key_of(&x.name) == k);
-                if field == "remove" {
-                    match found {
-                        Some(0) => {
-                            return Err(Error::source(
-                                at,
-                                "the first template (the player's own choice) stays",
-                            ))
-                        }
-                        Some(i) => {
-                            g.templates.remove(i);
-                        }
-                        None => {}
-                    }
-                    continue;
-                }
-                let i = match found {
-                    Some(i) => i,
-                    None => {
-                        g.templates.push(CharGenTemplate {
-                            name: t.name.clone(),
-                            icon: 0,
-                            title: 0,
-                            attributes: [10; 6],
-                            normal_skills: Vec::new(),
-                            primary_skills: Vec::new(),
-                        });
-                        g.templates.len() - 1
-                    }
-                };
-                let x = &mut g.templates[i];
-                let ids = |list: &Option<Vec<String>>| -> Result<Vec<u32>, Error> {
-                    list.as_deref()
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|s| skill_id(skills, s, at))
-                        .collect()
-                };
-                match field {
-                    "icon" => x.icon = t.icon.expect("set"),
-                    "title" => x.title = t.title.expect("set"),
-                    "strength" => x.attributes[0] = t.strength.expect("set"),
-                    "endurance" => x.attributes[1] = t.endurance.expect("set"),
-                    "coordination" => x.attributes[2] = t.coordination.expect("set"),
-                    "quickness" => x.attributes[3] = t.quickness.expect("set"),
-                    "focus" => x.attributes[4] = t.focus.expect("set"),
-                    "self" => x.attributes[5] = t.self_.expect("set"),
-                    "trained" => x.normal_skills = ids(&t.trained)?,
-                    "specialized" => x.primary_skills = ids(&t.specialized)?,
-                    _ => {}
-                }
-            }
-        }
-    }
-    // Heritages taken out go last: what a row changed of one goes with it.
-    for (item, row, at) in &won {
-        if let (CgRow::Heritage(hk, _), true) = (row, item.ends_with(" remove")) {
-            if cg.heritage_groups.len() == 1 && cg.heritage_groups.contains_key(hk) {
-                return Err(Error::source(
-                    at,
-                    "character creation keeps at least one heritage",
-                ));
-            }
-            cg.heritage_groups.remove(hk);
-            cg.heritage_order.retain(|k| k != hk);
-        }
-    }
+    cg.apply_creation_fields(&fields, &skill, &ground)
+        .map_err(|(n, e)| Error::source(won[n].2, e))?;
     out.push(Written {
         id: CHARGEN,
         bytes: cg.encode(),

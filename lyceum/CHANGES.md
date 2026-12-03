@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- A world's own skills, spells, experience, creature types and character creation reach its players from its release, as contracts do.
+
 ## 0.3.3 (2026-12-03)
 - Play As no longer logs your character out after an hour.
 - Fixed NPCs, portals and creatures missing from world repositories with several packs.

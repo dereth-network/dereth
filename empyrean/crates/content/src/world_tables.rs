@@ -3,7 +3,8 @@
 //! contracts); a world of layers carries each records file's table rows in its pack, in the order its
 //! layers and their packs write them, and the server lays the tables they make over the ones its files
 //! hold, which it then serves its clients (`empyrean_world::managers::world_starts`). The rows carried
-//! today are its contracts.
+//! are its skills, its experience table, its spells, its creature types' names, its contracts and
+//! its character creation (`dereth_assets::table_rows::SERVED`).
 //!
 //! The rows stay as their TOML text: the server reads them with the same readers the world builder
 //! compiles them with (`dereth_assets::contract_rows`).

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dereth_assets::contract_rows::new_contract;
-use dereth_assets::tables::ContractTable;
+use dereth_assets::tables::{ContractTable, EnumMapper};
 use dereth_assets::world::LandblockInfo;
 use dereth_dat::container::{CELL_DATFILE, LOCAL_DATFILE, PORTAL_DATFILE};
 use dereth_dat::locate::ModernDat;
@@ -41,6 +41,24 @@ const PLACED: u32 = 2_000_002;
 
 /// The contract table's record.
 const CONTRACTS: DataId = DataId(0x0E00_001D);
+/// The skill table's record.
+const SKILLS: DataId = DataId(0x0E00_0004);
+/// The experience table's record.
+const XP: DataId = DataId(0x0E00_0018);
+/// The spell table's record.
+const SPELLS: DataId = DataId(0x0E00_000E);
+/// The creature types' names' record.
+const CREATURE_TYPES: DataId = DataId(0x2200_000E);
+
+/// The files' creature types: 1, the Olthoi, and 2, the Banderlings.
+fn creature_types() -> EnumMapper {
+    EnumMapper {
+        id: CREATURE_TYPES,
+        base_emp_did: DataId(0),
+        bucket_index: 0,
+        id_to_string: vec![(1, "Olthoi".into()), (2, "Banderling".into())],
+    }
+}
 
 /// The files' contract table: contract 7, the Rat Hunt.
 fn contract_table() -> Vec<u8> {
@@ -102,6 +120,10 @@ fn base_files(dir: &Path) -> PathBuf {
                 empyrean_dat::fake::sample::char_gen().encode(),
             ),
             (CONTRACTS, contract_table()),
+            (SKILLS, empyrean_dat::fake::sample::skill_table().encode()),
+            (XP, empyrean_dat::fake::sample::xp_table().encode()),
+            (SPELLS, empyrean_dat::fake::sample::spell_table().encode()),
+            (CREATURE_TYPES, creature_types().encode()),
         ],
     );
     make(
@@ -168,6 +190,50 @@ fn content() -> MemContent {
                 npc_start = "Rat Catcher"
             "#
             .into(),
+        })
+        .table_rows(TableRows {
+            layer: "2026-12-emergence".into(),
+            file: "patches/2026-12-emergence/packs/emergence/records/skills.toml".into(),
+            rows: r#"
+                [[skill]]
+                skill = "Melee Defense"
+                trained_cost = 4
+                specialized_cost = 8
+
+                [[skill]]
+                id = 1
+                like = "Melee Defense"
+                name = "Axe"
+            "#
+            .into(),
+        })
+        .table_rows(TableRows {
+            layer: "2027-01-new-dereth-tier".into(),
+            file: "patches/2027-01-new-dereth-tier/packs/tier/records/heritages.toml".into(),
+            rows: "[[heritage]]\nheritage = \"Aluvian\"\nskill_credits = 60\n\n\
+                   [[heritage-skill]]\nheritage = \"aluvian\"\nskill = \"Axe\"\n\
+                   trained_cost = 3\nspecialized_cost = 9\n"
+                .into(),
+        })
+        .table_rows(TableRows {
+            layer: "2027-01-new-dereth-tier".into(),
+            file: "patches/2027-01-new-dereth-tier/packs/tier/records/creatures.toml".into(),
+            rows: "[[creature-type]]\nid = 103\nname = \"Fire Elemental\"\n\n\
+                   [[creature-type]]\ncreature-type = \"banderling\"\nremove = true\n"
+                .into(),
+        })
+        .table_rows(TableRows {
+            layer: "2027-01-new-dereth-tier".into(),
+            file: "patches/2027-01-new-dereth-tier/packs/tier/records/spells.toml".into(),
+            rows: "[[spell]]\nid = 1\nmana = 12\nduration = 3600\n".into(),
+        })
+        .table_rows(TableRows {
+            layer: "2027-01-new-dereth-tier".into(),
+            file: "patches/2027-01-new-dereth-tier/packs/tier/records/levels.toml".into(),
+            rows:
+                "[[experience]]\nmax_level = 4\n\n[[level]]\nlevel = 4\nxp = 5000\ncredits = 2\n\n\
+                   [[level]]\nlevel = 2\ncredits = 3\n"
+                    .into(),
         })
         .table_rows(TableRows {
             layer: "2027-01-new-dereth-tier".into(),
@@ -354,6 +420,161 @@ fn a_worlds_own_contracts_are_served_over_its_lands_table_in_layer_order() {
                 rats.strings[3].as_str()
             ),
             ("Rat Hunt", "Kill rats.", "Rat Catcher")
+        );
+    };
+    check(&w.dats);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w.dats);
+}
+
+/// A world whose packs change the skill table serves its own over its land's: a skill's costs
+/// changed, a new skill made from another; a reload of the overlay lays it again. The server reads
+/// the table it serves.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_skills_are_served_over_its_lands_skill_table() {
+    let scratch = dereth_dat::testing::ScratchDir::new("served-skills").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |dats: &DatManager| {
+        let t = dats.portal_dat().skill_table();
+        let melee = &t.skills[&6];
+        assert_eq!((melee.trained_cost, melee.specialized_cost), (4, 8));
+        let axe = t.skills.get(&1).expect("the world's own skill is served");
+        assert_eq!(axe.name, "Axe");
+        assert_eq!(
+            (axe.formula.attr1, axe.formula.z, axe.trained_cost),
+            (4, 3, 10),
+            "made from Melee Defense as the land has it"
+        );
+    };
+    check(&w.dats);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w.dats);
+}
+
+/// A world whose packs change the experience table serves its own over its land's: the curve grown
+/// a level, a level's credits changed; the server plays by it (its highest level is the world's)
+/// and a reload of the overlay lays it again.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_experience_table_is_served_and_played_by() {
+    let scratch = dereth_dat::testing::ScratchDir::new("served-xp").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |w: &World| {
+        let t = w.dats.portal_dat().xp_table();
+        assert_eq!(t.level_xp, [0, 0, 1_000, 2_500, 5_000]);
+        assert_eq!(t.level_credits, [0, 0, 3, 1, 2]);
+        assert_eq!(
+            empyrean_world::world_objects::player_xp::get_max_level(w),
+            4,
+            "the world's highest level"
+        );
+    };
+    check(&w);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w);
+}
+
+/// A world whose packs change the spell table serves its own over its land's: a spell's mana and
+/// how long it runs; the server reads it, and a reload of the overlay lays it again.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_spells_are_served_over_its_lands_spell_table() {
+    let scratch = dereth_dat::testing::ScratchDir::new("served-spells").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |dats: &DatManager| {
+        let spell = &dats.portal_dat().spell_table().spells[&1];
+        assert_eq!(spell.base_mana, 12);
+        assert_eq!(spell.duration.map(|d| d.0), Some(3600.0));
+        assert_eq!(
+            spell.comps,
+            empyrean_dat::fake::sample::SPELL_FORMULA,
+            "its components as the land has them"
+        );
+    };
+    check(&w.dats);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w.dats);
+}
+
+/// A world whose packs change the creature types' names serves its own over its land's: a type
+/// added, one taken out; a reload of the overlay lays them again.
+/// Divergence: V596
+#[test]
+fn a_worlds_own_creature_types_are_served_over_its_lands_names() {
+    let scratch =
+        dereth_dat::testing::ScratchDir::new("served-creature-types").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |dats: &DatManager| {
+        let raw = dats
+            .portal_dat()
+            .get_reader_for_file(CREATURE_TYPES.0)
+            .expect("the names' bytes");
+        let names = <EnumMapper as dereth_assets::Decode>::decode_payload(CREATURE_TYPES, &raw)
+            .expect("they read");
+        assert_eq!(
+            names.id_to_string,
+            [(1, "Olthoi".to_owned()), (103, "Fire_Elemental".to_owned())]
+        );
+    };
+    check(&w.dats);
+    dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
+    check(&w.dats);
+}
+
+/// A world whose packs change character creation serves its own creation table over its land's: a
+/// heritage's credits, and a skill it starts with that is one of the world's own skills; its own
+/// starting areas are laid over that; the server makes characters by it, and a reload of the
+/// overlay lays it again.
+/// Divergence: V570, V596
+#[test]
+fn a_worlds_own_character_creation_is_served_under_its_starting_areas() {
+    let scratch =
+        dereth_dat::testing::ScratchDir::new("served-creation").expect("a scratch folder");
+    let dir = scratch.path();
+    let base = base_files(dir);
+    let (land_a, land_b) = (dir.join("overlay-0"), dir.join("overlay-1"));
+    land(&base, &land_a, b"the land as built");
+    land(&base, &land_b, b"the land as edited");
+    let mut w = started(dir, &base, &land_a);
+
+    let check = |dats: &DatManager| {
+        let cg = dats.portal_dat().char_gen();
+        let aluvian = &cg.heritage_groups[&1];
+        assert_eq!(aluvian.skill_credits, 60);
+        assert_eq!(
+            aluvian.skills,
+            [(6, 10, 20), (1, 3, 9)],
+            "the world's own Axe, skill 1"
+        );
+        assert_eq!(
+            starter_areas(dats),
+            ["Hollow Keep"],
+            "the world's own starting area"
         );
     };
     check(&w.dats);

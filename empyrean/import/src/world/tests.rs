@@ -4358,3 +4358,192 @@ fn a_pack_that_comes_to_carry_its_table_rows_is_released_again() {
     let e = released(&path, "v0.1.2", Some(&m), &dir.0.join("v0.1.2")).expect_err("refused");
     assert!(e.contains("nothing changed"), "{e}");
 }
+
+/// A world's `[[skill]]` rows ride in its pack beside its contracts, each records file's rows of
+/// the kinds a server lays; two files of one layer setting one field of a skill otherwise are
+/// refused, as for a contract.
+#[test]
+fn a_worlds_skill_rows_ride_in_its_pack_with_its_contracts() {
+    use dereth_assets::skill_rows::SkillRow;
+    let dir = Scratch::new("skill-rows");
+    let path = world_with_contracts(&dir.0);
+    let records = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        records.join("skills.toml"),
+        "[[skill]]\nskill = \"Melee Defense\"\ntrained_cost = 4\n\n[[render-surface]]\nname = \"kept out\"\n",
+    )
+    .expect("written");
+    let rows = super::table_rows_of(&path, None).expect("the rows");
+    let files: Vec<&str> = rows.iter().map(|r| r.file.as_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "patches/2000-01-first/packs/fixes/records/contracts.toml",
+            "patches/2000-02-second/packs/fixes/records/contracts.toml",
+            "patches/2000-02-second/packs/fixes/records/skills.toml",
+        ]
+    );
+    let skills = SkillRow::read_file(&rows[2].rows).expect("they read back");
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].trained_cost, Some(4));
+    assert!(
+        !rows[2].rows.contains("render-surface"),
+        "only the tables' rows"
+    );
+    assert!(
+        rows[0].rows.contains("[[skill]]"),
+        "the first file's skill row rides too"
+    );
+
+    std::fs::write(
+        records.join("more.toml"),
+        "[[skill]]\nskill = \"melee defense\"\ntrained_cost = 5\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(
+        e.contains("more.toml")
+            && e.contains("skills.toml")
+            && e.contains("skill meleedefense trained_cost"),
+        "{e}"
+    );
+}
+
+/// A world's `[[experience]]` and `[[level]]` rows ride in its pack; two files of one layer giving
+/// one level otherwise are refused.
+#[test]
+fn a_worlds_experience_rows_ride_in_its_pack() {
+    use dereth_assets::xp_rows::XpRow;
+    let dir = Scratch::new("xp-rows");
+    let path = world_with_contracts(&dir.0);
+    let records = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        records.join("levels.toml"),
+        "[[experience]]\nmax_level = 4\n\n[[level]]\nlevel = 4\nxp = 5000\n",
+    )
+    .expect("written");
+    let rows = super::table_rows_of(&path, None).expect("the rows");
+    let levels = rows
+        .iter()
+        .find(|r| r.file.ends_with("levels.toml"))
+        .expect("the file's rows ride");
+    assert_eq!(
+        XpRow::read_file(&levels.rows)
+            .expect("they read back")
+            .len(),
+        2
+    );
+
+    std::fs::write(
+        records.join("more.toml"),
+        "[[level]]\nlevel = 4\nxp = 6000\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(e.contains("set level 4 xp otherwise"), "{e}");
+}
+
+/// A world's `[[spell]]` rows ride in its pack; two files of one layer setting one field of a
+/// spell otherwise are refused.
+#[test]
+fn a_worlds_spell_rows_ride_in_its_pack() {
+    use dereth_assets::spell_rows::SpellRow;
+    let dir = Scratch::new("spell-rows");
+    let path = world_with_contracts(&dir.0);
+    let records = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        records.join("spells.toml"),
+        "[[spell]]\nid = 6\nmana = 10\n",
+    )
+    .expect("written");
+    let rows = super::table_rows_of(&path, None).expect("the rows");
+    let spells = rows
+        .iter()
+        .find(|r| r.file.ends_with("spells.toml"))
+        .expect("the file's rows ride");
+    assert_eq!(
+        SpellRow::read_file(&spells.rows).expect("they read back")[0].mana,
+        Some(10)
+    );
+
+    std::fs::write(records.join("more.toml"), "[[spell]]\nid = 6\nmana = 12\n").expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(e.contains("set spell 6 mana otherwise"), "{e}");
+}
+
+/// A world's `[[creature-type]]` rows ride in its pack; two files of one layer naming one type
+/// otherwise are refused.
+#[test]
+fn a_worlds_creature_type_rows_ride_in_its_pack() {
+    use dereth_assets::creature_type_rows::CreatureTypeRow;
+    let dir = Scratch::new("creature-type-rows");
+    let path = world_with_contracts(&dir.0);
+    let records = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        records.join("creatures.toml"),
+        "[[creature-type]]\nid = 103\nname = \"Fire Elemental\"\n",
+    )
+    .expect("written");
+    let rows = super::table_rows_of(&path, None).expect("the rows");
+    let types = rows
+        .iter()
+        .find(|r| r.file.ends_with("creatures.toml"))
+        .expect("the file's rows ride");
+    assert_eq!(
+        CreatureTypeRow::read_file(&types.rows).expect("they read back")[0]
+            .name
+            .as_deref(),
+        Some("Fire Elemental")
+    );
+
+    std::fs::write(
+        records.join("more.toml"),
+        "[[creature-type]]\nid = 103\nname = \"Ice Elemental\"\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(e.contains("set creature-type 103 name otherwise"), "{e}");
+}
+
+/// A world's character-creation rows ride in its pack; two files of one layer giving one heritage
+/// skill's cost otherwise are refused, and two skills of one heritage are not one item.
+#[test]
+fn a_worlds_creation_rows_ride_in_its_pack() {
+    use dereth_assets::creation_rows::CreationRow;
+    let dir = Scratch::new("creation-rows");
+    let path = world_with_contracts(&dir.0);
+    let records = dir.0.join("patches/2000-02-second/packs/fixes/records");
+    std::fs::write(
+        records.join("heritages.toml"),
+        "[[heritage]]\nheritage = \"Aluvian\"\nskill_credits = 60\n\n\
+         [[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Axe\"\ntrained_cost = 3\n",
+    )
+    .expect("written");
+    std::fs::write(
+        records.join("more.toml"),
+        "[[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Dagger\"\ntrained_cost = 4\n",
+    )
+    .expect("written");
+    let rows = super::table_rows_of(&path, None).expect("two skills are two items");
+    let heritages = rows
+        .iter()
+        .find(|r| r.file.ends_with("heritages.toml"))
+        .expect("the file's rows ride");
+    assert_eq!(
+        CreationRow::read_file(&heritages.rows)
+            .expect("they read back")
+            .len(),
+        2
+    );
+
+    std::fs::write(
+        records.join("more.toml"),
+        "[[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Axe\"\ntrained_cost = 4\n",
+    )
+    .expect("written");
+    let e = super::table_rows_of(&path, None).expect_err("refused");
+    assert!(
+        e.contains("set heritage-skill aluvian axe trained_cost otherwise"),
+        "{e}"
+    );
+}

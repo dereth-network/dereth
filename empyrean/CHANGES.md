@@ -13,6 +13,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Fixed a world's own contracts never showing in the journal.
+- Launch loot: a weapon's rolled attack and defense bonuses add to its own, in whole percents.
+- A world's own skills, spells, experience, creature types and character creation now reach players from its release.
 
 ## 0.4.2 (2026-12-03)
 - New Dereth servers take any land of the world's format, not one exact build.

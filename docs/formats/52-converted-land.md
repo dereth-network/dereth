@@ -198,11 +198,14 @@ publishes into its old folder or past the count that client holds.
 
 A host that serves a world's release (its `world.pack` over the land it built, with no publish) has
 the server make the world's records the pack speaks for and lay them over the land, in a folder of
-its own (`served-overlay`) as the land's next iteration: the creation table listing the world's
-starting areas, the game's tables with the world's own table rows applied over the land's in the
-order its layers write them (today the contract table, with its `[[contract]]` rows), and the AC1
-dungeons the world places things in. These are the
-records `lyceum publish` writes for the same world, so a player is sent the same either way.
+its own (`served-overlay`) as the land's next iteration: the game's tables with the world's own
+table rows applied over the land's in the order its layers write them (the skill, experience and
+spell tables, the creature types' names, the contract table and the creation table, with their
+`[[skill]]`, `[[experience]]`, `[[level]]`, `[[spell]]`, `[[creature-type]]`, `[[contract]]`,
+`[[starter-area]]`, `[[heritage]]`, `[[heritage-skill]]` and `[[heritage-template]]` rows), the
+creation table then listing the world's own starting areas, and the AC1 dungeons the world places
+things in. These are the records `lyceum publish` writes for the same world, so a player is sent
+the same either way.
 
 ## 6. Joining
 

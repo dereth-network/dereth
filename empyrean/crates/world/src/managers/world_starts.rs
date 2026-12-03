@@ -1,14 +1,14 @@
 //! Not ACE (V570, V596): the creation table a world with its own starting areas serves its
-//! clients, the contract table its own contract rows make, and the AC1 dungeons a world places
-//! things in that its land took off.
+//! clients, the tables its own table rows make, and the AC1 dungeons a world places things in
+//! that its land took off.
 //!
 //! A world with its own starting areas (its points of interest `Start: <area>`) lists them in the
 //! creation table its clients see, one starter area each at its point, so the area a player picks
 //! is one the server starts them at: by its name where the world starts characters from its
-//! points, and at the table's own location where it starts them from the table. Its data overlay holds the table
-//! its land was built with; the world's own is made here, from that table and the world's points,
-//! when the server starts ([`CharGen::with_world_starts`], the one writer of it, which `lyceum
-//! publish` writes too), and laid over the overlay in a folder of the host's own ([`SERVED`]) as
+//! points, and at the table's own location where it starts them from the table. Its data overlay
+//! holds the table its land was built with; the world's own is made here, from that table (with
+//! the world's own creation rows applied, below) and the world's points, when the server starts
+//! ([`CharGen::with_world_starts`], the one writer of it, which `lyceum publish` writes too), and laid over the overlay in a folder of the host's own ([`SERVED`]) as
 //! the overlay's next iteration, which the server then reads and patches into its clients: a
 //! client that holds the overlay is sent the table alone. A world whose overlay already holds the
 //! table it would make serves the overlay as it is.
@@ -20,13 +20,26 @@
 //! holds and the base files do, the block's cells and its landblock information as the base files
 //! have them. A client that holds the land is sent those cells with the table, and nothing else.
 //!
-//! Not ACE (V596): a world whose packs add contracts (`[[contract]]` rows, which the Journal shows a
-//! quest by) carries the rows in its pack, and only a world builder's publish writes the contract table
-//! they make into an overlay. So the server makes it, in the same folder ([`served_contracts`]):
-//! the overlay's own table with the world's rows applied over it in the order its layers write
-//! them, as a world builder compiles them (`dereth_assets::contract_rows`). A character's tracker
-//! for one of the world's own contracts is then sent, and a client that holds the land is sent the
-//! table with the rest.
+//! Not ACE (V596): a world whose packs change the game's tables carries its rows in its pack, and
+//! only a world builder's publish writes the tables they make into an overlay. So the server makes
+//! them, in the same folder, each the land's own table with the world's rows applied over it in the
+//! order its layers write them, as a world builder compiles it:
+//! - the skill table (`[[skill]]` rows, [`served_skills`], `dereth_assets::skill_rows`), the
+//!   experience table (`[[experience]]` and `[[level]]` rows, [`served_xp`],
+//!   `dereth_assets::xp_rows`) and the spell table (`[[spell]]` rows, [`served_spells`],
+//!   `dereth_assets::spell_rows`), which the server plays by too (a world's rules' level cap,
+//!   `max_level`, still caps the curve when it is lower);
+//! - the creature types' names (`[[creature-type]]` rows, [`served_creature_types`],
+//!   `dereth_assets::creature_type_rows`), which only the client reads;
+//! - the contracts (`[[contract]]` rows, which the Journal shows a quest by, [`served_contracts`],
+//!   `dereth_assets::contract_rows`), so a character's tracker for one of the world's own
+//!   contracts is sent;
+//! - the creation table (`[[starter-area]]`, `[[heritage]]`, `[[heritage-skill]]` and
+//!   `[[heritage-template]]` rows, [`served_creation`], `dereth_assets::creation_rows`, naming
+//!   skills by the served skill table), with the world's own starting areas laid over it; the
+//!   server makes characters by it too.
+//!
+//! A client that holds the land is sent the tables with the rest.
 //!
 //! The world keeps where it lays them ([`ServedLayer`]), and a world builder's reload of the
 //! overlay (`reload-dat-overlay`) lays them again over the overlay read then ([`reopen_served`]),
@@ -41,9 +54,14 @@ use dereth_assets::Decode as _;
 use dereth_dat::overlay::OverlayDir;
 
 use dereth_assets::contract_rows::{ContractRow, CONTRACT_TABLE as CONTRACTS};
+use dereth_assets::creation_rows::CreationRow;
+use dereth_assets::creature_type_rows::{CreatureTypeRow, CREATURE_TYPES};
 use dereth_assets::region::Region;
-use dereth_assets::tables::{CharGen, ContractTable};
+use dereth_assets::skill_rows::{SkillRow, SKILL_TABLE as SKILLS};
+use dereth_assets::spell_rows::{SpellRow, SPELL_TABLE as SPELLS};
+use dereth_assets::tables::{CharGen, ContractTable, EnumMapper, SkillTable, SpellTable, XpTable};
 use dereth_assets::world::CellLandblock;
+use dereth_assets::xp_rows::{XpRow, XP_TABLE as XP};
 use dereth_dat::locate::ModernDat;
 use dereth_dat::revise::{lay_over_folder, Laid};
 use dereth_dat::DatFile;
@@ -121,6 +139,148 @@ pub fn lay(
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// The skill table the world serves over `table`, its land's, encoded: every one of `rows`'
+/// `[[skill]]` rows, the world's own, applied over it in the order its layers write them, as a
+/// world builder compiles them (`dereth_assets::skill_rows`). `None` when the world has none, or
+/// `table` already is what they make.
+///
+/// # Errors
+/// A row that doesn't read or doesn't apply, said with the file that writes it.
+pub fn served_skills(
+    table: &SkillTable,
+    rows: &[empyrean_content::world_tables::TableRows],
+) -> Result<Option<Vec<u8>>, String> {
+    let made = made_skills(table, rows)?;
+    Ok((made != *table).then(|| made.encode()))
+}
+
+/// The skill table `rows`' `[[skill]]` rows make over `table` ([`served_skills`]); `table` itself
+/// when they have none.
+///
+/// # Errors
+/// As [`served_skills`].
+fn made_skills(
+    table: &SkillTable,
+    rows: &[empyrean_content::world_tables::TableRows],
+) -> Result<SkillTable, String> {
+    let mut skills = Vec::new();
+    for r in rows {
+        skills.extend(SkillRow::read_file(&r.rows).map_err(|e| format!("{}: {e}", r.item()))?);
+    }
+    let mut made = table.clone();
+    if !skills.is_empty() {
+        made.apply_skill_rows(&skills)?;
+    }
+    Ok(made)
+}
+
+/// The creation table the world serves over `table`, its land's, encoded: every one of `rows'`
+/// `[[starter-area]]`, `[[heritage]]`, `[[heritage-skill]]` and `[[heritage-template]]` rows, the
+/// world's own, applied over it as a world builder compiles them (`dereth_assets::creation_rows`;
+/// the skills they name by `skills`' names, the places on the ground `ground` gives), then the
+/// world's own starting areas among `points` laid over that, as [`served_table`] does. `None` when
+/// the table is the land's.
+///
+/// # Errors
+/// A row that doesn't read or doesn't apply, said with the file that writes it.
+pub fn served_creation(
+    table: &CharGen,
+    rows: &[empyrean_content::world_tables::TableRows],
+    skills: Option<&SkillTable>,
+    ground: &dyn Fn(u32, f32, f32) -> Option<f32>,
+    points: &[(String, Position)],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut all = Vec::new();
+    let mut files = Vec::new();
+    for r in rows {
+        let file = CreationRow::read_file(&r.rows).map_err(|e| format!("{}: {e}", r.item()))?;
+        files.extend(std::iter::repeat_n(r.item(), file.len()));
+        all.extend(file);
+    }
+    let mut made = table.clone();
+    if !all.is_empty() {
+        let skill = |name: &str| skills.and_then(|t| t.skill_named(name));
+        made.apply_creation_rows(&all, &skill, ground)
+            .map_err(|(n, e)| format!("{}: {e}", files[n]))?;
+    }
+    let made = made.with_world_starts(points).unwrap_or(made);
+    Ok((made != *table).then(|| made.encode()))
+}
+
+/// The experience table the world serves over `table`, its land's, encoded: every one of `rows'`
+/// `[[experience]]` and `[[level]]` rows, the world's own, applied as a world builder compiles them
+/// (`dereth_assets::xp_rows`): the highest level first, then each list and level in the order its
+/// layers write them. `None` when the world has none, or `table` already is what they make.
+///
+/// # Errors
+/// A row that doesn't read, a level past the highest, or a curve that doesn't stand.
+pub fn served_xp(
+    table: &XpTable,
+    rows: &[empyrean_content::world_tables::TableRows],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut xp = Vec::new();
+    for r in rows {
+        xp.extend(XpRow::read_file(&r.rows).map_err(|e| format!("{}: {e}", r.item()))?);
+    }
+    if xp.is_empty() {
+        return Ok(None);
+    }
+    let mut made = table.clone();
+    made.apply_xp_rows(&xp)?;
+    Ok((made != *table).then(|| made.encode()))
+}
+
+/// The spell table the world serves over `table`, its land's, encoded: every one of `rows'`
+/// `[[spell]]` rows, the world's own, applied over it in the order its layers write them, as a world
+/// builder compiles them (`dereth_assets::spell_rows`). `None` when the world has none, or `table`
+/// already is what they make.
+///
+/// # Errors
+/// A row that doesn't read or doesn't apply, said with the file that writes it.
+pub fn served_spells(
+    table: &SpellTable,
+    rows: &[empyrean_content::world_tables::TableRows],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut made = table.clone();
+    let mut any = false;
+    for r in rows {
+        let spells = SpellRow::read_file(&r.rows).map_err(|e| format!("{}: {e}", r.item()))?;
+        any |= !spells.is_empty();
+        made.apply_spell_rows(&spells)
+            .map_err(|e| format!("{}: {e}", r.item()))?;
+    }
+    Ok((any && made != *table).then(|| made.encode()))
+}
+
+/// The creature types' names the world serves over `names`, its land's, encoded: every one of
+/// `rows'` `[[creature-type]]` rows, the world's own, applied over them in the order its layers
+/// write them, as a world builder compiles them (`dereth_assets::creature_type_rows`). Only the
+/// client reads the names. `None` when the world has none, or `names` already are what they make.
+///
+/// # Errors
+/// A row that doesn't read or doesn't apply, said with the file that writes it.
+pub fn served_creature_types(
+    names: &EnumMapper,
+    rows: &[empyrean_content::world_tables::TableRows],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut all = Vec::new();
+    for r in rows {
+        let file = CreatureTypeRow::read_file(&r.rows).map_err(|e| format!("{}: {e}", r.item()))?;
+        for row in &file {
+            names
+                .creature_type_of_row(row)
+                .map_err(|e| format!("{}: {e}", r.item()))?;
+        }
+        all.extend(file);
+    }
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let mut made = names.clone();
+    made.apply_creature_type_rows(&all)?;
+    Ok((made != *names).then(|| made.encode()))
 }
 
 /// The contract table the world serves over `table`, its files', encoded: each of `rows`, the
@@ -224,15 +384,14 @@ pub fn dungeon_records(
 }
 
 /// Where the server is to read its world's data overlay from, given the world it serves: the
-/// overlay `overlay` with what the world serves over it laid in `served`, when there is any (its
-/// creation table, when the world has its own starting areas and the overlay's table, `table`, is
-/// another; its contract table, when it has contract rows of its own that make the overlay's,
-/// `contracts`, another ([`served_contracts`]); the AC1 dungeons its placements stand in that the
-/// land took off, [`dungeon_records`]); `None` to read `overlay` as it is. Answers the folder and
-/// the dungeon blocks brought back.
+/// overlay `overlay` with what the world serves over it laid in `served`, when there is any (each
+/// table its own table rows or starting areas make another than the overlay's, the creation table
+/// over `table` and the contract table over `contracts`; the AC1 dungeons its placements stand in
+/// that the land took off, [`dungeon_records`]); `None` to read `overlay` as it is. Answers the
+/// folder and the dungeon blocks brought back.
 ///
 /// # Errors
-/// As [`lay`], an overlay that won't open, and contract rows that don't apply.
+/// As [`lay`], an overlay that won't open, and table rows that don't apply.
 pub fn served_overlay(
     table: Option<&CharGen>,
     contracts: Option<&ContractTable>,
@@ -243,13 +402,6 @@ pub fn served_overlay(
 ) -> Result<Option<(PathBuf, Vec<u16>)>, String> {
     let bases = bases()?;
     let mut laid = Vec::new();
-    if let Some(payload) = table.and_then(|t| served_table(t, &world_points(content))) {
-        laid.push(Laid {
-            target: ModernDat::Portal,
-            id: CREATION_TABLE,
-            payload,
-        });
-    }
     // Each base file with the land over it, as the server reads it.
     let land = |kind: ModernDat| -> Result<Option<DatFile>, String> {
         let Some((_, base)) = bases.iter().find(|(t, _)| *t == kind) else {
@@ -264,9 +416,88 @@ pub fn served_overlay(
         )))
     };
     let rows = content.get_world_table_rows();
+    // The skill table the world's rows make, which the creation table's rows name skills by.
+    let mut skills = None;
+    // The skill, experience and spell tables and the creature types' names as the land holds
+    // them, read from the files themselves (the server's own skill table has the retired weapon
+    // skills added).
+    if let (false, Some(portal)) = (rows.is_empty(), land(ModernDat::Portal)?) {
+        let id = DataId(SKILLS);
+        if let Some(table) = portal
+            .read(id)
+            .ok()
+            .and_then(|b| SkillTable::decode_payload(id, &b).ok())
+        {
+            let made = made_skills(&table, &rows)?;
+            if made != table {
+                laid.push(Laid {
+                    target: ModernDat::Portal,
+                    id,
+                    payload: made.encode(),
+                });
+            }
+            skills = Some(made);
+        }
+        let id = DataId(XP);
+        if let Some(table) = portal
+            .read(id)
+            .ok()
+            .and_then(|b| XpTable::decode_payload(id, &b).ok())
+        {
+            if let Some(payload) = served_xp(&table, &rows)? {
+                laid.push(Laid {
+                    target: ModernDat::Portal,
+                    id,
+                    payload,
+                });
+            }
+        }
+        let id = DataId(SPELLS);
+        if let Some(table) = portal
+            .read(id)
+            .ok()
+            .and_then(|b| SpellTable::decode_payload(id, &b).ok())
+        {
+            if let Some(payload) = served_spells(&table, &rows)? {
+                laid.push(Laid {
+                    target: ModernDat::Portal,
+                    id,
+                    payload,
+                });
+            }
+        }
+        let id = DataId(CREATURE_TYPES);
+        if let Some(names) = portal
+            .read(id)
+            .ok()
+            .and_then(|b| EnumMapper::decode_payload(id, &b).ok())
+        {
+            if let Some(payload) = served_creature_types(&names, &rows)? {
+                laid.push(Laid {
+                    target: ModernDat::Portal,
+                    id,
+                    payload,
+                });
+            }
+        }
+    }
+    let (cell, portal) = if rows.is_empty() {
+        (None, None)
+    } else {
+        (land(ModernDat::Cell)?, land(ModernDat::Portal)?)
+    };
+    let ground = |c: u32, x: f32, y: f32| ground_in(cell.as_ref()?, portal.as_ref()?, c, x, y);
+    if let Some(table) = table {
+        let points = world_points(content);
+        if let Some(payload) = served_creation(table, &rows, skills.as_ref(), &ground, &points)? {
+            laid.push(Laid {
+                target: ModernDat::Portal,
+                id: CREATION_TABLE,
+                payload,
+            });
+        }
+    }
     if let (Some(table), false) = (contracts, rows.is_empty()) {
-        let (cell, portal) = (land(ModernDat::Cell)?, land(ModernDat::Portal)?);
-        let ground = |c: u32, x: f32, y: f32| ground_in(cell.as_ref()?, portal.as_ref()?, c, x, y);
         if let Some(payload) = served_contracts(table, &rows, &ground)? {
             laid.push(Laid {
                 target: ModernDat::Portal,
