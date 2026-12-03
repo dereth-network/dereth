@@ -33,7 +33,7 @@ use dereth_scene::world_scene::SceneWrites;
 use std::sync::Arc;
 use {dereth_client_runtime::scene::SceneConfig, dereth_scene::world_scene::WorldScene};
 
-use crate::common::test_gpu;
+use crate::common::{test_gpu, TestDir};
 
 /// One second of interleaved stereo at the client's own primary-buffer rate.
 const BLOCK: usize = (dereth_audio::MIX_RATE as usize) * 2;
@@ -935,8 +935,8 @@ fn the_preferences_file_reaches_the_mixer() {
     let mut probe = audio(dereth_audio::Prefs::default());
     let wave = a_wave(&store, &mut probe);
 
-    let dir = std::env::temp_dir().join("dereth-world-audio");
-    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let folder = TestDir::new("world-audio");
+    let dir = folder.path();
     let path = dir.join("UserPreferences.ini");
     // The save format splits the name at its **last** dot,
     // so `Sound.SoundVolume` becomes section `Sound`, key `SoundVolume`.
@@ -973,7 +973,6 @@ fn the_preferences_file_reaches_the_mixer() {
     // preference-file load.
     let missing = dereth_client_runtime::audio::prefs_from_file(&dir.join("no-such-file.ini"));
     assert_eq!(missing, dereth_audio::Prefs::default());
-    let _ = std::fs::remove_file(&path);
 }
 
 /// **Losing focus silences the output, and `Sound.PlaySoundOnlyWhenActive` gates new sounds.**

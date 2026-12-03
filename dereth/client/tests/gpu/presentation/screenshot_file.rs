@@ -41,19 +41,11 @@
 
 #![cfg(gpu)]
 
-use crate::common::client_dir;
+use crate::common::{client_dir, TestDir};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use dereth_client_contract::actions::mapped as ia;
-
-/// A disposable directory standing in for the default preferences file's directory.
-fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("dereth-screenshot-file-{tag}"));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a disposable preferences directory");
-    d
-}
 
 fn app_in_gameplay(prefs_dir: &Path) -> dereth_client::app::App {
     let cfg = dereth_client_runtime::config::Config {
@@ -156,7 +148,9 @@ fn the_shipped_numpad_star_resolves_to_capture_screenshot() {
 /// eight-byte PNG signature; it does not decode pixels.
 #[test]
 fn the_screenshot_lands_beside_the_preferences_file_as_screenshot00000() {
-    let dir = scratch("first");
+    // A folder of the test's own stands in for the default preferences file's directory.
+    let folder = TestDir::new("screenshot-first");
+    let dir = folder.path().to_path_buf();
     let mut app = app_in_gameplay(&dir);
     assert!(names_in(&dir).is_empty(), "premise: the directory is empty");
     let before = app.objects().world.scroll.added;
@@ -209,8 +203,6 @@ fn the_screenshot_lands_beside_the_preferences_file_as_screenshot00000() {
         dereth_client_model::scroll::LOCAL_ERROR_TYPE,
         "the screenshot-result message uses local-error channel 0x1A"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The existence-check loop chooses the **lowest free index**, not a session counter —
@@ -220,7 +212,8 @@ fn the_screenshot_lands_beside_the_preferences_file_as_screenshot00000() {
 /// of two. It does not compare the complete directory after the second save.
 #[test]
 fn the_index_is_the_lowest_name_that_does_not_already_exist() {
-    let dir = scratch("index");
+    let folder = TestDir::new("screenshot-index");
+    let dir = folder.path().to_path_buf();
     // Two files this process did not write: `00000` and `00002`. Retail's loop takes `00001`.
     std::fs::write(dir.join("ScreenShot00000.png"), b"not ours").expect("a squatter");
     std::fs::write(dir.join("ScreenShot00002.png"), b"not ours").expect("a squatter");
@@ -248,6 +241,4 @@ fn the_index_is_the_lowest_name_that_does_not_already_exist() {
         "the second press went to 00003, the next free index -- not to 'the second screenshot'"
     );
     assert_eq!(app.probe().action_arm_host_stats().3, 2, "two saves");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

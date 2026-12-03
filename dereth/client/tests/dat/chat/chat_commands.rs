@@ -38,6 +38,7 @@ use crate::common::chat::{
     app_with, bubbles, chat_log, forced_saved_player_module, gameplay_element,
     install_player_module, screen_rect, Hand,
 };
+use crate::common::TestDir;
 
 use dereth_client::app::App;
 use dereth_client_model::chat_cmd as cmd;
@@ -51,10 +52,14 @@ use dereth_primitives::{LocalTime, NetQueue, ObjectId};
 use dereth_ui::{framework::mode, ElemHandle, ElementId};
 use dereth_ui_screens::screens::gameplay::GamePlayScreen;
 
-fn app() -> App {
-    app_with(|cfg| {
+/// The app, and the folder of the test's own that its preferences file names. Bind the folder
+/// first, so the app is dropped before the folder is removed.
+fn app() -> (TestDir, App) {
+    let dir = TestDir::new("chat");
+    let app = app_with(dir.path(), |cfg| {
         crate::common::sim_app::new(cfg).expect("required retail DATs and simulated world")
-    })
+    });
+    (dir, app)
 }
 
 fn element_text(app: &mut App, element: ElemHandle) -> String {
@@ -275,7 +280,7 @@ fn opcode_of(r: &Request) -> u32 {
 /// catch-all lands, so a regression shows here rather than as a silent change of behaviour.
 #[test]
 fn every_wired_chat_command_reaches_the_wire_from_a_typed_line() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let mut session = Session::new(MockTransport::new());
 
@@ -587,7 +592,7 @@ fn every_wired_chat_command_reaches_the_wire_from_a_typed_line() {
 /// the family followed by the ordinary `0x26` invalid-command notice.
 #[test]
 fn the_refusals_print_retails_sentence_and_send_nothing() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
 
     let cases: Vec<(&str, &str)> = vec![
@@ -710,7 +715,7 @@ fn the_refusals_print_retails_sentence_and_send_nothing() {
 /// thing; `@emotes` prints `emote_list_text`.
 #[test]
 fn the_local_commands_print_their_literal_and_send_nothing() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
 
     let unimplemented = app.interaction().stats.chat_commands_unimplemented;
@@ -755,7 +760,7 @@ fn the_local_commands_print_their_literal_and_send_nothing() {
 /// Behaviour: chat.commands.clear-is-forwarded-without-clearing-local-chat
 #[test]
 fn typed_clear_is_forwarded_without_clearing_local_chat() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     hand.submit(&mut app, "@speaker");
     assert!(app.interaction().last_sent.is_empty());
@@ -821,7 +826,7 @@ fn typed_clear_is_forwarded_without_clearing_local_chat() {
 /// value, and print N/S before E/W with `"%.1f%s, %.1f%s"`; both add `0xFFFFFC00`.
 #[test]
 fn corpse_reads_position_quality_0e_from_a_typed_line_and_sends_nothing() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
 
     // With no player description, the local corpse command declines the line and the dispatcher
@@ -906,7 +911,7 @@ fn corpse_reads_position_quality_0e_from_a_typed_line_and_sends_nothing() {
 /// silence.
 #[test]
 fn die_asks_first_and_only_yes_sends_the_suicide() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
 
     hand.submit(&mut app, "@die");
@@ -956,19 +961,15 @@ fn die_asks_first_and_only_yes_sends_the_suicide() {
 }
 
 /// Save and load run through the player's real chat entry and the gameplay screen's `UI-*.txt`
-/// serializer. The only shared state is the disposable file:
+/// serializer. The only shared state is the disposable file, in the test's own folder:
 /// the live window is deliberately changed between Save and Load.
 #[test]
 fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
-    let dir = std::env::temp_dir().join("dereth-chat-commands");
-    std::fs::create_dir_all(&dir).expect("create this test's disposable directory");
-    let mut app = app();
+    let (folder, mut app) = app();
+    let dir = folder.path();
     let mut hand = Hand::new();
     const NAME: &str = "p36layout";
     let path = dir.join(format!("{NAME}.txt"));
-    if path.exists() {
-        std::fs::remove_file(&path).expect("remove this test's old disposable layout");
-    }
 
     let chat = gameplay_element(&app, dereth_ui::persist::WINDOWS[1].element);
     {
@@ -1027,10 +1028,6 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
     // No argv means the empty name and therefore `UI-Default.txt`: the plain `/saveui` and
     // `/loadui`, not just the optional named variant above.
     let default_path = dir.join("UI-Default.txt");
-    if default_path.exists() {
-        std::fs::remove_file(&default_path)
-            .expect("remove this test's old disposable default layout");
-    }
     {
         let ui = &mut app.ui_mut().expect("shell").ui;
         ui.resize_to(chat, 330, 150);
@@ -1058,10 +1055,7 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
 
     // A missing file is the ordinary first-run result: handled, silent and non-mutating.
     const FIFTEEN: &str = "abcdefghijklmno";
-    let missing_path = dir.join(format!("{FIFTEEN}.txt"));
-    if missing_path.exists() {
-        std::fs::remove_file(&missing_path).expect("remove this test's stale missing-file fixture");
-    }
+    assert!(!dir.join(format!("{FIFTEEN}.txt")).exists());
     let before_lines = app.interaction().stats.chat_command_lines;
     let before_refused = app.interaction().stats.chat_commands_refused;
     hand.submit(&mut app, &format!("/loadui {FIFTEEN}"));
@@ -1081,9 +1075,6 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
     // error either. A folder holding the file's name makes the open fail on every platform,
     // where a character such as `<` is refused only by Windows.
     let occupied = dir.join("occupied.txt");
-    if occupied.is_file() {
-        std::fs::remove_file(&occupied).expect("remove this test's stale occupied-name file");
-    }
     std::fs::create_dir_all(&occupied).expect("a folder takes the layout file's name");
     let saves = app.ui().expect("shell").stats.screen_layout_saves;
     hand.submit(&mut app, "/saveui occupied");
@@ -1133,9 +1124,6 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
     app.probe_mut().host_state_mut().entered_character = Some("Kupo".to_owned());
     app.probe_mut().host_state_mut().world_name = Some("Frostfell".to_owned());
     let auto_path = dir.join("UI-Kupo-Frostfell-600-800.txt");
-    if auto_path.exists() {
-        std::fs::remove_file(&auto_path).expect("remove this test's old disposable auto layout");
-    }
     {
         let ui = &mut app.ui_mut().expect("shell").ui;
         ui.resize_to(chat, 300, 160);
@@ -1288,7 +1276,7 @@ fn the_corpus_records_none_of_these() {
 fn typed_lockui_toggles_the_padlock_and_sends_the_authoritative_option() {
     use dereth_ui_screens::mapradar::radar::{child, lock_state};
     const LOCK: u32 = 0x0100_0000;
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let before = install_player_module(&mut app);
     for _ in 0..3 {
@@ -1405,7 +1393,7 @@ fn typed_lockui_toggles_the_padlock_and_sends_the_authoritative_option() {
 fn clicking_the_padlock_sends_one_authoritative_option_change_in_each_direction() {
     use dereth_ui_screens::mapradar::radar::child;
     const LOCK: u32 = 0x0100_0000;
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let before = install_player_module(&mut app);
     for _ in 0..3 {
@@ -1456,7 +1444,7 @@ fn clicking_the_padlock_sends_one_authoritative_option_change_in_each_direction(
 /// with object zero and a message type, while `-account` uses the shorter `0x0059` body.
 #[test]
 fn typed_squelch_commands_send_the_native_character_and_account_requests() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let mut session = Session::new(MockTransport::new());
     let before_unimplemented = app.interaction().stats.chat_commands_unimplemented;
@@ -1532,7 +1520,7 @@ fn typed_squelch_commands_send_the_native_character_and_account_requests() {
 /// empty-name request.  No argv is not an error at all; it prints the local squelch listing.
 #[test]
 fn squelch_parser_preserves_native_diagnostics_reply_and_no_argument_query() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let before_unimplemented = app.interaction().stats.chat_commands_unimplemented;
 
@@ -1670,7 +1658,7 @@ none"
 /// global `0x005B` body: one add/remove dword followed by the selected `LogTextType`.
 #[test]
 fn typed_filter_commands_send_literal_global_squelch_requests_without_predicting_state() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let mut session = Session::new(MockTransport::new());
     let before_unimplemented = app.interaction().stats.chat_commands_unimplemented;
@@ -1733,7 +1721,7 @@ fn typed_filter_commands_send_literal_global_squelch_requests_without_predicting
 /// No arguments query the retained authoritative global entry rather than changing it.
 #[test]
 fn filter_parser_prints_native_refusals_and_queries_the_authoritative_global_entry() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let before_unimplemented = app.interaction().stats.chat_commands_unimplemented;
 
@@ -1812,7 +1800,7 @@ fn filter_parser_prints_native_refusals_and_queries_the_authoritative_global_ent
 /// then drives the exceptional `(INVALID_DID, -1)` clear request and the visible desired column.
 #[test]
 fn typed_fillcomps_populates_the_visible_buying_page_and_clear_updates_the_component_rows() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     open_recorded_component_vendor(&mut app);
 
@@ -1927,7 +1915,7 @@ fn typed_fillcomps_populates_the_visible_buying_page_and_clear_updates_the_compo
 /// valid category deliberately ignores a malformed optional second price and uses the zero limit.
 #[test]
 fn fillcomps_parser_preserves_retails_category_price_and_refusal_rules() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
 
     for line in [
@@ -2113,15 +2101,10 @@ fn the_handler_names_with_no_arm_are_exactly_these() {
 /// `@log` closes the file before it prints the screen-only acknowledgement.
 #[test]
 fn typed_log_appends_displayed_chat_stops_and_preserves_native_path_rules() {
-    let mut app = app();
+    let (folder, mut app) = app();
     let mut hand = Hand::new();
-    let dir = std::env::temp_dir()
-        .join("dereth-chat-commands")
-        .join(format!("chat-command-log-{}", std::process::id()));
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).expect("remove this test's old disposable directory");
-    }
-    std::fs::create_dir_all(&dir).expect("create disposable log directory");
+    let dir = folder.path().join("log");
+    std::fs::create_dir(&dir).expect("create disposable log directory");
 
     let existing = dir.join("journey output.txt");
     std::fs::write(&existing, b"existing\r\n").expect("seed the append oracle");
@@ -2262,7 +2245,6 @@ fn typed_log_appends_displayed_chat_stops_and_preserves_native_path_rules() {
     );
 
     app.shutdown();
-    std::fs::remove_dir_all(&dir).expect("remove the disposable log directory");
 }
 
 /// `@loadfile` re-enters the ordinary command interpreter synchronously.
@@ -2274,15 +2256,10 @@ fn typed_log_appends_displayed_chat_stops_and_preserves_native_path_rules() {
 /// never involved.
 #[test]
 fn typed_loadfile_echoes_then_executes_each_local_command_in_file_order() {
-    let mut app = app();
+    let (folder, mut app) = app();
     let mut hand = Hand::new();
-    let dir = std::env::temp_dir()
-        .join("dereth-chat-commands")
-        .join(format!("chat-command-loadfile-{}", std::process::id()));
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).expect("remove this test's old disposable directory");
-    }
-    std::fs::create_dir_all(&dir).expect("create disposable command directory");
+    let dir = folder.path().join("loadfile");
+    std::fs::create_dir(&dir).expect("create disposable command directory");
     let script = dir.join("local commands.txt");
     std::fs::write(&script, b"@speaker\r\n@speaker %DATE%/%DATE%/$name\n")
         .expect("write disposable command file");
@@ -2349,7 +2326,6 @@ fn typed_loadfile_echoes_then_executes_each_local_command_in_file_order() {
     );
 
     app.shutdown();
-    std::fs::remove_dir_all(&dir).expect("remove the disposable command directory");
 }
 
 /// The string assignment stops each fetched command at its first NUL.
@@ -2360,15 +2336,10 @@ fn typed_loadfile_echoes_then_executes_each_local_command_in_file_order() {
 /// as end-of-file, the second `@speaker` never runs.
 #[test]
 fn typed_loadfile_truncates_each_fetched_chunk_at_nul_without_ending_the_file() {
-    let mut app = app();
+    let (folder, mut app) = app();
     let mut hand = Hand::new();
-    let dir = std::env::temp_dir()
-        .join("dereth-chat-commands")
-        .join(format!("chat-command-loadfile-nul-{}", std::process::id()));
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).expect("remove this test's old disposable directory");
-    }
-    std::fs::create_dir_all(&dir).expect("create disposable command directory");
+    let dir = folder.path().join("loadfile-nul");
+    std::fs::create_dir(&dir).expect("create disposable command directory");
     let script = dir.join("embedded nul.txt");
     std::fs::write(&script, b"@speaker\0@framerate\r\n@speaker\r\n")
         .expect("write immutable embedded-NUL command file");
@@ -2400,7 +2371,6 @@ fn typed_loadfile_truncates_each_fetched_chunk_at_nul_without_ending_the_file() 
     );
 
     app.shutdown();
-    std::fs::remove_dir_all(&dir).expect("remove the disposable command directory");
 }
 
 /// `@messagetypes` prints the legal squelch/filter channel list.
@@ -2415,7 +2385,7 @@ fn typed_messagetypes_prints_the_native_legal_channel_order_without_a_request() 
 Speech, Tell, Combat, Magic, Emote, Appraisal, Spellcasting, Allegiance, Fellowship, \
 Combat_Enemy, Combat_Self, Recall, Craft, Salvaging";
 
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let unimplemented = app.interaction().stats.chat_commands_unimplemented;
     let refused = app.interaction().stats.chat_commands_refused;
@@ -2476,7 +2446,7 @@ Combat_Enemy, Combat_Self, Recall, Craft, Salvaging";
 /// itself as the retail executable.
 #[test]
 fn typed_version_prints_the_rebuild_identity_and_native_optional_turbine_line() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let identity = format!(
         "Client version {} {}",
@@ -2566,7 +2536,7 @@ fn typed_version_prints_the_rebuild_identity_and_native_optional_turbine_line() 
 /// PSR qualities add one bare F7CC query after the local version line.
 #[test]
 fn typed_version_queries_the_server_only_for_the_three_native_psr_boolean_qualities() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     app.probe_mut().objects_mut().world.seed_player_desc(
         ObjectId(0x5000_000A),
@@ -2677,7 +2647,7 @@ fn typed_version_queries_the_server_only_for_the_three_native_psr_boolean_qualit
 /// accepted at count 99 and 99 are refused at count 100.
 #[test]
 fn typed_popup_title_draws_literal_and_survives_the_player_module_roundtrip() {
-    let mut app = app();
+    let (_dir, mut app) = app();
     install_player_module(&mut app);
     for _ in 0..3 {
         app.frame();

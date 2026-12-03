@@ -7,7 +7,7 @@
 //! Fixture: the retail dats and a graphics device; a missing install, or a device the client
 //! cannot open, fails.
 
-use crate::common::client_dir;
+use crate::common::{client_dir, TestDir};
 
 use std::path::Path;
 use std::process::Command;
@@ -54,8 +54,8 @@ fn the_headless_capture_is_byte_identical_across_three_runs() {
         dat_dir.display()
     );
 
-    let dir = std::env::temp_dir().join("dere-client-gate");
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let folder = TestDir::new("headless-gate");
+    let dir = folder.path();
 
     let mut images: Vec<Vec<u8>> = Vec::new();
     let mut logs: Vec<String> = Vec::new();
@@ -120,8 +120,8 @@ fn the_first_pixel_quad_is_still_reachable_and_still_byte_identical() {
          set DERETH_TEST_DAT_DIR",
         dat_dir.display()
     );
-    let dir = std::env::temp_dir().join("dereth-headless-capture");
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let folder = TestDir::new("headless-capture");
+    let dir = folder.path();
 
     let mut images: Vec<Vec<u8>> = Vec::new();
     for i in 0..2 {

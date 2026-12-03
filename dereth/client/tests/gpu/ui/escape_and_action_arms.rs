@@ -31,7 +31,7 @@
 
 #![cfg(gpu)]
 
-use crate::common::client_dir;
+use crate::common::{client_dir, TestDir};
 use dereth_scene::world_scene::SceneWrites;
 
 use std::sync::Arc;
@@ -745,21 +745,16 @@ fn the_radar_key_toggles_a_flag_that_starts_true() {
 // The three host halves, through a whole `App::frame`
 // =================================================================================================
 
-fn app_in_gameplay(frames: u32) -> dereth_client::app::App {
+/// The app in gameplay, and the folder of the test's own its preferences file names. Bind the
+/// folder first, so the app is dropped before the folder is removed.
+fn app_in_gameplay(frames: u32) -> (TestDir, dereth_client::app::App) {
     // `App::screenshot_path` composes the name the way retail's screenshot saver does. It places
     // the image under the directory containing the default preferences file, represented here by
     // `Config::preferences_file`, so a test that presses the screenshot key must point that
     // somewhere disposable. `Config::default()` leaves it empty, and an empty default preferences
     // path is relative to the working directory, which here would be the workspace.
-    let prefs = std::env::temp_dir()
-        .join("dereth-action-screenshots")
-        .join("dereth-client.ini");
-    if let Some(d) = prefs.parent() {
-        std::fs::create_dir_all(d).expect("a disposable preferences directory");
-        for n in 0..4u32 {
-            let _ = std::fs::remove_file(d.join(format!("ScreenShot{n:05}.png")));
-        }
-    }
+    let dir = TestDir::new("action-arms");
+    let prefs = dir.path().join("dereth-client.ini");
     let cfg = dereth_client_runtime::config::Config {
         ui: true,
         headless: true,
@@ -781,7 +776,7 @@ fn app_in_gameplay(frames: u32) -> dereth_client::app::App {
     for _ in 0..frames {
         app.frame();
     }
-    app
+    (dir, app)
 }
 
 fn inject(app: &mut dereth_client::app::App, action: u32) {
@@ -810,7 +805,7 @@ fn inject(app: &mut dereth_client::app::App, action: u32) {
 /// file or inspect pixels.
 #[test]
 fn the_screenshot_arm_reaches_the_device_and_writes_the_chat_line() {
-    let mut app = app_in_gameplay(3);
+    let (_dir, mut app) = app_in_gameplay(3);
     assert_eq!(
         app.probe().action_arm_host_stats().2,
         0,
@@ -857,7 +852,7 @@ fn the_screenshot_arm_reaches_the_device_and_writes_the_chat_line() {
 /// is the half a headless bench cannot see.
 #[test]
 fn escapes_options_leg_reaches_the_live_ui_tree() {
-    let mut app = app_in_gameplay(3);
+    let (_dir, mut app) = app_in_gameplay(3);
     assert_eq!(app.probe().action_arm_host_stats().0, 0);
     assert_eq!(
         app.objects().world.selected,

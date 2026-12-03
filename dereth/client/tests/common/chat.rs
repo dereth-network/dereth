@@ -15,7 +15,9 @@ const CHAT_ENTRY: ElementId = ElementId(0x1000_0016);
 /// The speech-bubble list, the only surface whose shipped filter accepts chat type `0x1A`.
 const SPEW_LIST: ElementId = dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
 
-pub(crate) fn app_with(make: impl FnOnce(Config) -> App) -> App {
+/// The app in gameplay, with its preferences file in `dir`, a folder of the calling test's own:
+/// the commands that save or load a file beside it write there.
+pub(crate) fn app_with(dir: &std::path::Path, make: impl FnOnce(Config) -> App) -> App {
     let mut app = make(Config {
         headless: true,
         sound: false,
@@ -23,7 +25,7 @@ pub(crate) fn app_with(make: impl FnOnce(Config) -> App) -> App {
         width: 800,
         height: 600,
         dat_dir: dereth_dat::testing::dat_dir(),
-        preferences_file: std::env::temp_dir().join("dereth-chat-commands/preferences.ini"),
+        preferences_file: dir.join("preferences.ini"),
         ..Config::default()
     });
     app.start_shell().expect("UI shell");

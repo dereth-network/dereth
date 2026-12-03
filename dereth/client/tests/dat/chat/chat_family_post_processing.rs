@@ -20,6 +20,7 @@
 //! process holds and never answers.
 
 use crate::common::client_dir_or_workspace_client as client_dir;
+use crate::common::TestDir;
 
 use std::path::{Path, PathBuf};
 
@@ -94,15 +95,6 @@ fn corpus_blobs(wanted: &[u32]) -> Vec<Recorded> {
 /// check is performed here, so the test does not establish that nothing is already at this path.
 fn prefs_file() -> PathBuf {
     std::env::temp_dir().join("dereth-chat-family-post-processing-not-created/prefs.ini")
-}
-
-/// An explicitly selected temporary log path. The host opens this path for
-/// `Scroll::start_copy_output_to_file`, and each logging test uses its own tag. Remove any
-/// prior file at that path first; this does not select the normal chat log path.
-fn log_file(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("dereth-chat-family-post-processing-{tag}.log"));
-    let _ = std::fs::remove_file(&p);
-    p
 }
 
 fn connected_config() -> Config {
@@ -452,7 +444,10 @@ fn every_family_carries_the_timestamp_prefix_and_only_when_the_option_is_on() {
 /// presence check covers the platform text sink; this is not an exact whole-file comparison.
 #[test]
 fn every_family_is_copied_to_the_chat_log_with_its_prefix() {
-    let path = log_file("log");
+    // An explicitly selected log path in the test's own folder, which the host opens for
+    // `Scroll::start_copy_output_to_file`; this does not select the normal chat log path.
+    let folder = TestDir::new("chat-log");
+    let path = folder.path().join("chat.log");
     let mut app = app_in_gameplay(true, false, Some(&path));
 
     let mut wanted: Vec<(&str, String)> = Vec::new();
@@ -508,7 +503,6 @@ fn every_family_is_copied_to_the_chat_log_with_its_prefix() {
     }
     // The platform text sink uses CRLF; this checks its presence, not every line ending.
     assert!(written.contains("\r\n"), "the log uses CRLF: {written:?}");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// Each constructed family replaces an audience-1 taboo token from shipped table `0x0E00001E`

@@ -7,6 +7,7 @@
 //! and an object selected; actions are injected through the production input manager in their
 //! own input maps, a combat key in its combat mode. Nothing opens a socket.
 
+use crate::common::TestDir;
 use dereth_client_model::combat::CombatMode;
 use dereth_input::{ActionId, InputEvent, InputMapId, ToggleType};
 use dereth_primitives::ObjectId;
@@ -18,12 +19,13 @@ fn frames(app: &mut App, n: usize) {
     }
 }
 
-fn in_the_world() -> App {
-    // Preferences and action paths use a folder of the test's own. Capture is only routed here.
-    let dir = std::env::temp_dir().join(format!("dereth-every-key-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a temporary folder");
+/// The app in the world, and the folder of the test's own its preferences and action paths use
+/// (capture is only routed here). Bind the folder first, so the app is dropped before the folder
+/// is removed.
+fn in_the_world() -> (TestDir, App) {
+    let dir = TestDir::new("every-key");
     let mut app = crate::common::sim_app::new(Config {
-        preferences_file: dir.join("UserPreferences.ini"),
+        preferences_file: dir.path().join("UserPreferences.ini"),
         headless: true,
         sound: false,
         ui: true,
@@ -48,7 +50,7 @@ fn in_the_world() -> App {
         .expect("the static scene loads");
     app.queue_ui_mode(dereth_ui::framework::mode::GAME_PLAY);
     frames(&mut app, 4);
-    app
+    (dir, app)
 }
 
 fn event(action: ActionId, map: InputMapId, toggle: ToggleType, start: bool) -> InputEvent {
@@ -113,7 +115,7 @@ const LAST: [&str; 2] = ["LOGOUT", "EXITGAME"];
 /// Behaviour: keys.shared.every-bindable-action-does-something-in-the-retail-interface
 #[test]
 fn every_bindable_action_is_taken_by_some_handler_in_the_retail_interface() {
-    let mut app = in_the_world();
+    let (_dir, mut app) = in_the_world();
     let entries: Vec<(InputMapId, ActionId, ToggleType)> = {
         use dereth_input::presentation::{Interface, ROWS};
         let input = app
@@ -221,7 +223,7 @@ fn on(name: &str) -> bool {
 #[test]
 fn the_retail_interface_answers_this_clients_own_keys_with_its_own_equivalents() {
     use dereth_client_contract::actions::dereth as own;
-    let mut app = in_the_world();
+    let (_dir, mut app) = in_the_world();
 
     // Hold sidestep is held for as long as its key is.
     press(&mut app, own::MOVEMENT_HOLD_SIDESTEP.0, true);

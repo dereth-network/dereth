@@ -7,7 +7,7 @@
 //! Fixture: the retail dats (`DERETH_TEST_DAT_DIR`), the February 2005 dats
 //! (`DERETH_TEST_PRETOD_DAT_DIR`) and a graphics device; a missing input fails.
 
-use crate::common::client_dir;
+use crate::common::{client_dir, TestDir};
 
 use std::process::Command;
 
@@ -27,10 +27,9 @@ fn the_february_2005_holtburg_draws_under_todays_screens() {
     // The one folder a player's `--dat-dir` names, holding both sets.
     let both = dereth_dat::testing::both_sets_dir();
 
-    let dir = std::env::temp_dir().join("dere-client-pre-tod-capture");
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let folder = TestDir::new("pre-tod-capture");
+    let dir = folder.path();
     let out = dir.join("holtburg-2005.png");
-    let _ = std::fs::remove_file(&out);
     let home = dir.join("home");
     std::fs::create_dir_all(&home).expect("a scratch home");
     let exe = env!("CARGO_BIN_EXE_dereth-client");
@@ -88,5 +87,4 @@ fn the_february_2005_holtburg_draws_under_todays_screens() {
         .map(|i| [buf[i], buf[i + 1], buf[i + 2]])
         .collect();
     assert!(ground.len() > 2000, "{} ground colours", ground.len());
-    let _ = std::fs::remove_dir_all(&dir);
 }

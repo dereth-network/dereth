@@ -13,7 +13,7 @@ use crate::common::chat::{
     app_with, bubbles, chat_log, forced_saved_player_module, gameplay_element,
     install_player_module, Hand,
 };
-use crate::common::gpu_lock;
+use crate::common::{gpu_lock, TestDir};
 use dereth_scene::world_scene::SceneReads;
 
 use dereth_assets::Decode;
@@ -24,8 +24,14 @@ use {
     dereth_client_runtime::scene::SceneConfig,
 };
 
-fn app() -> App {
-    app_with(|cfg| App::new(cfg).expect("required retail DATs and headless graphics device"))
+/// The app, and the folder of the test's own that its preferences file names. Bind the folder
+/// first, so the app is dropped before the folder is removed.
+fn app() -> (TestDir, App) {
+    let dir = TestDir::new("render-day");
+    let app = app_with(dir.path(), |cfg| {
+        App::new(cfg).expect("required retail DATs and headless graphics device")
+    });
+    (dir, app)
 }
 
 /// Behaviour: chat.commands.a-verb-the-client-knows-answers-it-and-a-word-it-does-not-know-is-passed-on
@@ -268,7 +274,7 @@ fn typed_day_toggles_persisted_noon_lighting_from_a_real_night_scene() {
     const NIGHT: f32 = 0.02;
     const PERSISTENT_AT_DAY: u32 = 0x0000_0001;
     let _gpu = gpu_lock();
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let store = std::sync::Arc::new(dereth_dat::testing::open_store_or_fail());
     app.probe_mut()
@@ -397,7 +403,7 @@ fn typed_day_toggles_persisted_noon_lighting_from_a_real_night_scene() {
 #[test]
 fn typed_framerate_toggles_the_shipped_localized_meter_without_a_request() {
     let _gpu = gpu_lock();
-    let mut app = app();
+    let (_dir, mut app) = app();
     let mut hand = Hand::new();
     let store = std::sync::Arc::new(dereth_dat::testing::open_store_or_fail());
     app.probe_mut()

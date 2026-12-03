@@ -1,5 +1,5 @@
 //! The fixture-path helpers every test module of the client's binaries uses: the checkout root,
-//! the retail dats, the packet captures and the message corpus.
+//! the retail dats, the packet captures and the message corpus, and a test's own scratch folder.
 //!
 //! Where two call sites wanted a different shape (a different fallback, a different return type,
 //! an `expect` rather than a default) each shape has its own name here; none of them resolves to
@@ -98,4 +98,38 @@ pub fn netblobs_dir() -> PathBuf {
         "the netblob corpus is this test's oracle and is absent at {d:?}"
     );
     d
+}
+
+/// A folder of one test's own under the system temp folder, removed with everything in it when
+/// dropped, so also when the test fails.
+///
+/// The name is `dereth-<tag>-<process id>-<n>`: the process id keeps two runs on one machine
+/// apart (another checkout's, or a second `cargo test`), and the counter keeps two tests of one
+/// process apart even when they pass the same tag. Keep the tag short where the path is typed
+/// into the chat entry.
+pub struct TestDir(PathBuf);
+
+impl TestDir {
+    /// A new, empty folder. A folder of the same name an earlier process with this id left
+    /// behind is removed first.
+    pub fn new(tag: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("dereth-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|e| panic!("a test folder at {}: {e}", path.display()));
+        Self(path)
+    }
+
+    /// The folder.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
