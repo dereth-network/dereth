@@ -529,7 +529,21 @@ impl SceneDraw {
         // world keeps the one above.
         let sky_view = self.sky_view_params(&view);
         let sky_per_frame = per_frame_constants(&sky_view);
-        let outside = ws.viewer_cell().is_none();
+        // The viewer's room, where it is one the scene holds no drawing of: a room of a block
+        // the window holds without its rooms (beyond the scenery it grows, or still being made)
+        // that the camera stands in all the same. The player's own room is held wherever it is
+        // (`hold_the_players_room`), so it is the camera's room, or one still being made. Walked
+        // from, it would draw nothing at all, so the world is drawn as from outdoors instead.
+        let room_not_held = ws
+            .viewer_cell()
+            .filter(|c| !self.traversal_cells(ws).0.contains(c.0));
+        self.frame_room_not_held.set(room_not_held.map(|room| {
+            dereth_client_runtime::present::RoomNotDrawn {
+                room,
+                viewer_block: ws.streamer.window.viewer_block(),
+            }
+        }));
+        let outside = ws.viewer_cell().is_none() || room_not_held.is_some();
 
         // --- the outdoor pass, or not --------------------------------------------------
         // Normal world rendering branches on the **viewer's** own cell:

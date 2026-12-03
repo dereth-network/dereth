@@ -1664,6 +1664,13 @@ pub struct SceneDraw {
     /// How many land cells the last [`Self::draw`] made ready to draw a building's rooms in:
     /// the view, its screen polygon and the rooms' lights, worked out for each.
     frame_building_cells: std::cell::Cell<u32>,
+    /// The viewer's room the last [`Self::draw`] held no drawing of, and so drew the world as
+    /// from outdoors, with the block the window stood on.
+    pub(super) frame_room_not_held:
+        std::cell::Cell<Option<dereth_client_runtime::present::RoomNotDrawn>>,
+    /// The player's room [`Self::hold_the_players_room`] last made the rooms of, and the build of
+    /// its block's rooms that came of it: asked again only when either changes.
+    pub(super) players_room_held: Option<(CellId, u64)>,
     /// What the scene's own parts of the last frame took on the processor.
     pub(super) frame_costs: std::cell::Cell<FrameCosts>,
     /// The world is hidden (the portal tunnel, a load): nothing of it is drawn, so the viewer's
@@ -2655,6 +2662,9 @@ pub struct SceneStats {
     /// Blocks built, ever: each mesh [`SceneDraw::stream`] generated and put in a window slot,
     /// whether the block was new to the window or built again.
     pub blocks_built: u64,
+    /// Rooms made for the player's room alone, ever: the player's room and the rooms it sees,
+    /// of a block the window holds without its rooms ([`SceneDraw::hold_the_players_room`]).
+    pub rooms_held_for_the_player: u64,
     /// Resident blocks whose vertex lighting was re-baked in place, ever, as a change of the
     /// landscape's light does without building them again.
     pub blocks_relit: u64,
@@ -5261,6 +5271,10 @@ macro_rules! impl_scene_reads {
             fn loading_near_viewer(&self) -> bool {
                 let (ws, draw) = self.halves();
                 draw.loading_near_viewer(ws)
+            }
+
+            fn room_not_drawn(&self) -> Option<dereth_client_runtime::present::RoomNotDrawn> {
+                self.halves().1.frame_room_not_held.get()
             }
 
             fn blocks_pending(&self) -> usize {

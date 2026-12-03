@@ -94,6 +94,72 @@ pub(crate) fn expect_refused<R>(what: &str, call: impl FnOnce() -> R) -> Option<
     }
 }
 
+/// Draws the device would not make, skipped so the rest of the frame is still drawn.
+///
+/// A draw can fail on its own (its vertices are not whole vertices, a picture it names is not
+/// held, a state the device cannot make): the device draws nothing for it and the frame goes on,
+/// so one bad draw never takes the rest of the world with it. Only a lost device ends the frame.
+/// One error is logged when failures start again after a frame without any, naming the draw and
+/// what failed, so a draw failing every frame cannot flood the log.
+#[derive(Debug, Default)]
+pub(crate) struct FailedDraws {
+    /// The frame stamp of the last failure.
+    last: Cell<Option<u64>>,
+    /// How many draws failed.
+    failed: Cell<u64>,
+}
+
+impl FailedDraws {
+    /// `result`, the outcome of `what` drawn at `at` in frame `frame_stamp`: a lost device as it
+    /// is, any other failure counted, logged when it starts a stretch, and skipped.
+    ///
+    /// # Errors
+    /// [`RenderError::DeviceLost`](crate::RenderError::DeviceLost), unchanged.
+    pub(crate) fn skip(
+        &self,
+        result: Result<(), crate::RenderError>,
+        frame_stamp: u64,
+        what: &str,
+        at: &std::panic::Location<'_>,
+    ) -> Result<(), crate::RenderError> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(e @ crate::RenderError::DeviceLost { .. }) => Err(e),
+            Err(e) => {
+                self.note(frame_stamp, what, &e, at);
+                Ok(())
+            }
+        }
+    }
+
+    /// Count a failure of `what` at `at` in frame `frame_stamp`, and log it when the frame before
+    /// had none. Returns whether it logged.
+    fn note(
+        &self,
+        frame_stamp: u64,
+        what: &str,
+        e: &crate::RenderError,
+        at: &std::panic::Location<'_>,
+    ) -> bool {
+        self.failed.set(self.failed.get() + 1);
+        let last = self.last.replace(Some(frame_stamp));
+        if last.is_some_and(|l| l == frame_stamp || l + 1 == frame_stamp) {
+            return false;
+        }
+        tracing::error!(
+            "{what} at {at} failed and was skipped, and the rest of the frame drawn: {e} \
+             ({} failed so far)",
+            self.failed.get()
+        );
+        true
+    }
+
+    /// How many draws failed.
+    pub(crate) fn failed(&self) -> u64 {
+        self.failed.get()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +206,43 @@ mod tests {
             "after the next frame it logs again"
         );
         assert_eq!(guard.refused(), 4);
+    }
+
+    /// A failed draw is skipped and counted, a lost device is not, and one error is logged for
+    /// each run of frames with failures.
+    #[test]
+    fn a_failed_draw_is_skipped_and_logged_once_for_each_run_of_frames() {
+        let failed = FailedDraws::default();
+        let here = std::panic::Location::caller();
+        let bad = || Err(crate::RenderError::Unsupported("a test failure"));
+        assert!(failed.skip(bad(), 3, "a draw", here).is_ok());
+        assert_eq!(failed.failed(), 1);
+        let lost = failed.skip(
+            Err(crate::RenderError::DeviceLost {
+                reason: "gone".into(),
+            }),
+            3,
+            "a draw",
+            here,
+        );
+        assert!(
+            matches!(lost, Err(crate::RenderError::DeviceLost { .. })),
+            "a lost device still ends the frame"
+        );
+        assert_eq!(failed.failed(), 1, "and is not counted as a skipped draw");
+        let e = crate::RenderError::Unsupported("a test failure");
+        assert!(
+            !failed.note(3, "a draw", &e, here),
+            "the same frame: not again"
+        );
+        assert!(
+            !failed.note(4, "a draw", &e, here),
+            "the next frame: still the same run"
+        );
+        assert!(
+            failed.note(6, "a draw", &e, here),
+            "after a frame without: logged again"
+        );
+        assert_eq!(failed.failed(), 4);
     }
 }

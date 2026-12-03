@@ -7,6 +7,9 @@
 //! cells are being drawn and the rooms draw nothing. Each station is a two-arm differential on
 //! [`SceneConfig::indoor_viewpoint_gate`]: three training-academy rooms (`0x8602_0102`,
 //! `0x8602_0110`, `0x8602_0120`), an outdoor crossing, and the `seen_outside` cell `0x2E6C_0381`.
+//! The ungated arm is also the station for the player's own room held off the window's block:
+//! the window walked off the academy leaves its block beyond the scenery it grows, and the room the
+//! player stands in, with the rooms it sees, is held and drawn all the same.
 //! Fixture: the retail dats and a census of their cells; fails without them or a device.
 //!
 //! Sections of this module:
@@ -50,15 +53,32 @@ fn block_xy(b: u16) -> (i32, i32) {
     (i32::from(b >> 8), i32::from(b & 0xFF))
 }
 
+/// What one station ended with.
+struct Station {
+    /// Pixels painted on the last frame.
+    painted: usize,
+    /// The window's block.
+    window: Option<(i32, i32)>,
+    /// The viewer's room the last frame held no drawing of.
+    not_drawn: Option<dereth_client_runtime::present::RoomNotDrawn>,
+    /// Every room the scene holds.
+    held: std::collections::BTreeSet<u32>,
+    /// The rooms the scene made for the player's room alone.
+    for_the_player: u64,
+    /// The cells the last frame's interior pass drew.
+    drawn: Option<std::collections::BTreeSet<u32>>,
+}
+
 /// One station: start in `cell`, update and stream the scene, draw it, and report the painted
-/// pixel count and final window block. This harness does not run the swept-camera update.
+/// pixel count, the final window block and the rooms held and drawn. This harness does not run
+/// the swept-camera update.
 fn station(
     store: &Arc<RetailDatStore>,
     gpu: &mut Gpu,
     landblock: u16,
     cell: u32,
     gate: bool,
-) -> (usize, Option<(i32, i32)>) {
+) -> Station {
     let region = dereth_world_data::landblock::load_region(store).expect("the region decodes");
     let cfg = SceneConfig {
         landblock,
@@ -97,7 +117,14 @@ fn station(
             .filter(|p| p[0] | p[1] | p[2] != 0)
             .count();
     }
-    (painted, scene.viewer_block())
+    Station {
+        painted,
+        window: scene.viewer_block(),
+        not_drawn: dereth_client_runtime::present::Scene::room_not_drawn(&scene),
+        held: scene.draw.interior_looks().keys().map(|c| c.0).collect(),
+        for_the_player: scene.draw.stats.rooms_held_for_the_player,
+        drawn: scene.draw.drawn_cells(),
+    }
 }
 
 /// **A dungeon's layout space is authored outside its block's box, and `seen_outside` cells
@@ -188,42 +215,114 @@ fn a_dungeons_layout_space_is_authored_outside_its_block() {
 /// Behaviour: world.window.an-indoor-viewer-that-never-sees-outside-keeps-the-window-on-its-block
 ///
 /// **The academy's rooms draw, and the window stays on their own block.** The ungated arm walks
-/// the window off the block and paints almost nothing; the gated arm keeps it and fills the frame.
+/// the window off the block; the gated arm keeps it and fills the frame.
 #[test]
 fn the_academy_rooms_draw_and_the_window_stays_on_their_own_block() {
     let store = store();
     let mut gpu = crate::common::test_gpu(W, H);
     let own = block_xy(ACADEMY);
     for cell in DARK_ROOMS {
-        let (before, wb_before) = station(&store, &mut gpu, ACADEMY, cell, false);
-        let (after, wb_after) = station(&store, &mut gpu, ACADEMY, cell, true);
+        let before = station(&store, &mut gpu, ACADEMY, cell, false);
+        let after = station(&store, &mut gpu, ACADEMY, cell, true);
         eprintln!(
-            "{cell:#010X}: painted {before} -> {after} of {}; window {wb_before:?} -> \
-             {wb_after:?} (own block {own:?})",
-            (W * H) as usize
+            "{cell:#010X}: painted {} -> {} of {}; window {:?} -> {:?} (own block {own:?})",
+            before.painted,
+            after.painted,
+            (W * H) as usize,
+            before.window,
+            after.window
         );
-        // The premise: the ungated arm really does lose the block, and really does draw nothing.
+        // The premise: the ungated arm really does lose the block.
         assert_ne!(
-            wb_before,
+            before.window,
             Some(own),
             "the ungated arm already kept the window on {own:?}, so this station does not \
              reach the off-block window"
         );
-        assert!(
-            before * 20 < (W * H) as usize,
-            "the ungated arm painted {before} pixels; the room was not blank, so the differential \
-             is measuring something else"
-        );
         // The claim, in both halves: the window is the cell's own block, and the room is on screen.
         assert_eq!(
-            wb_after,
+            after.window,
             Some(own),
             "the gated arm still walked the window off {own:?}"
         );
+        assert_eq!(
+            after.not_drawn, None,
+            "the gated arm draws the viewer's room"
+        );
         assert!(
-            after * 4 > (W * H) as usize,
-            "the gated arm painted only {after} pixels; the window is right but the room is not \
-             being drawn"
+            after.painted * 4 > (W * H) as usize,
+            "the gated arm painted only {} pixels; the window is right but the room is not \
+             being drawn",
+            after.painted
+        );
+    }
+}
+
+/// The room `cell` and the cells its record says it sees, off the dat.
+fn room_and_what_it_sees(store: &RetailDatStore, cell: u32) -> std::collections::BTreeSet<u32> {
+    let id = dereth_primitives::DataId(cell);
+    let bytes = store
+        .read_typed(DbType::Cell, id)
+        .expect("the cell is in the dat");
+    let record = EnvCell::decode_payload(id, &bytes).expect("it decodes");
+    let base = cell & 0xFFFF_0000;
+    std::iter::once(cell)
+        .chain(record.visible_cells.iter().map(|&c| base | u32::from(c)))
+        .collect()
+}
+
+/// Behaviour: rendering.indoor.the-players-room-and-what-it-sees-are-held-whatever-block-owns-them
+///
+/// **The player's room is drawn from the inside wherever the window stands.** The ungated arm
+/// walks the window two blocks off the academy, which leaves the academy's block beyond the
+/// scenery the window grows, so its bake makes none of its rooms. The player stands in one all
+/// the same: that room and every room it sees are held, and no other room of the block, the room
+/// is drawn from the inside, and the world is not drawn as from outdoors.
+#[test]
+fn the_players_room_off_the_windows_block_is_drawn_from_the_inside() {
+    let store = store();
+    let mut gpu = crate::common::test_gpu(W, H);
+    let own = block_xy(ACADEMY);
+    for cell in DARK_ROOMS {
+        let s = station(&store, &mut gpu, ACADEMY, cell, false);
+        let window = s.window.expect("the window has a block");
+        let apart = (window.0 - own.0).abs().max((window.1 - own.1).abs());
+        eprintln!(
+            "{cell:#010X}: window {window:?}, {apart} block(s) from {own:?}; {} rooms held for \
+             the player, painted {}",
+            s.for_the_player, s.painted
+        );
+        // The premise: the room's block is beyond the ring round the window that grows objects.
+        assert!(
+            apart >= 2,
+            "the window is {apart} block(s) from the room's block, inside the scenery it grows"
+        );
+        let wanted = room_and_what_it_sees(&store, cell);
+        let of_the_block: std::collections::BTreeSet<u32> = s
+            .held
+            .iter()
+            .copied()
+            .filter(|c| c & 0xFFFF_0000 == cell & 0xFFFF_0000)
+            .collect();
+        assert_eq!(
+            of_the_block, wanted,
+            "the block's rooms held are the player's room and the rooms it sees, no more"
+        );
+        assert_eq!(
+            s.for_the_player,
+            wanted.len() as u64,
+            "each made once, for the player's room"
+        );
+        assert_eq!(s.not_drawn, None, "the player's room is drawn");
+        assert!(
+            s.drawn.as_ref().is_some_and(|d| d.contains(&cell)),
+            "the interior pass drew the player's room: {:?}",
+            s.drawn
+        );
+        assert!(
+            s.painted * 4 > (W * H) as usize,
+            "the room painted only {} pixels",
+            s.painted
         );
     }
 }

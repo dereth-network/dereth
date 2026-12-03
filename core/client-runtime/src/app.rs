@@ -922,6 +922,9 @@ pub struct App<S: Shell> {
     /// Whether the client is blocking for the cells round the player: from a portal trip's
     /// landing until they are in. Object maintenance and the physics step wait meanwhile.
     pub(crate) blocking_for_cells: bool,
+    /// What kept the world from being drawn whole on the frames drawn while the player is in it,
+    /// reported once a stretch has lasted a second.
+    pub world_watch: crate::world_watch::WorldWatch,
     /// A scene waiting for the player's position.
     ///
     /// With `--connect` the landscape is not built at startup, because the block to build it

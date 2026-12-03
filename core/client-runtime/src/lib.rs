@@ -198,6 +198,8 @@ pub mod time_of_day;
 pub mod weather;
 /// The simulation and residency half of the scene.
 pub mod world_state;
+/// What kept the world from being drawn whole while the player is in it.
+pub mod world_watch;
 
 /// A presentation with no device that still builds and drives the world.
 pub mod sim_present;

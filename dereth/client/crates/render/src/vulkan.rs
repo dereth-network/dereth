@@ -420,6 +420,8 @@ pub struct Gpu {
     frame_open: bool,
     /// Refuses a draw, viewport or depth clear outside an open frame.
     outside_frame: crate::frame_guard::OutsideFrame,
+    /// Skips a draw that fails, so the rest of the frame is still drawn.
+    pub(crate) failed_draws: crate::frame_guard::FailedDraws,
     /// The depth probes asked for this frame: the tag and the pixels.
     probe_request: Option<(u64, Vec<(u32, u32)>)>,
     /// The newest depth probes read back, until they are taken.
@@ -1031,6 +1033,7 @@ impl Gpu {
             released_in_frame: Vec::new(),
             frame_open: false,
             outside_frame: crate::frame_guard::OutsideFrame::default(),
+            failed_draws: crate::frame_guard::FailedDraws::default(),
             probe_request: None,
             probe_result: None,
             sampler_binds: Cell::new([0; SAMPLER_COUNT as usize]),

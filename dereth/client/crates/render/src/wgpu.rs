@@ -638,6 +638,8 @@ pub struct Gpu {
     frame_open: bool,
     /// Refuses a draw, viewport or depth clear outside an open frame.
     outside_frame: crate::frame_guard::OutsideFrame,
+    /// Skips a draw that fails, so the rest of the frame is still drawn.
+    pub(crate) failed_draws: crate::frame_guard::FailedDraws,
     /// The last frame found the window can't be seen.
     window_hidden: bool,
     /// Bumped once per presented frame.
@@ -886,6 +888,7 @@ impl Gpu {
             upload_high_water: 0,
             frame_open: false,
             outside_frame: crate::frame_guard::OutsideFrame::default(),
+            failed_draws: crate::frame_guard::FailedDraws::default(),
             window_hidden: false,
             frame_stamp: 0,
             portal_stamps: 0,

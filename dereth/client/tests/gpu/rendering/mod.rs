@@ -92,4 +92,5 @@ mod texture_filtering;
 mod ui_sampler_selection;
 mod ui_texture_addressing;
 mod unseen_cell_particles;
+mod viewer_room_not_held;
 mod villa_door_visibility;

@@ -1322,6 +1322,12 @@ mod imp {
             self.gpu.window_hidden()
         }
 
+        /// How many draws the device has skipped because they failed.
+        #[must_use]
+        pub fn failed_draws(&self) -> u64 {
+            self.gpu.failed_draws()
+        }
+
         /// Read the last presented frame back and write it as a PNG.
         ///
         /// # Errors

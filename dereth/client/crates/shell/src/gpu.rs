@@ -988,6 +988,10 @@ mod imp {
             SceneRenderer::set_in_background(self, background);
         }
 
+        fn failed_draws(&self) -> u64 {
+            SceneRenderer::failed_draws(self)
+        }
+
         fn wait_idle(&mut self) -> Result<(), dereth_client_runtime::present::PresentError> {
             SceneRenderer::wait_idle(self).map_err(crate::present::present_error)
         }

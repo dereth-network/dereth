@@ -334,6 +334,8 @@ impl SceneDraw {
             frame_portal_stamps: std::cell::Cell::new((0, 0)),
             cell_records: std::cell::RefCell::new(CellRecords::default()),
             frame_building_cells: std::cell::Cell::new(0),
+            frame_room_not_held: std::cell::Cell::new(None),
+            players_room_held: None,
             frame_costs: std::cell::Cell::new(FrameCosts::default()),
             world_hidden: false,
             tunnel_shown: false,
@@ -732,7 +734,9 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
-        let r = self.stream_blocks(ws, store, gpu);
+        let r = self
+            .stream_blocks(ws, store, gpu)
+            .and_then(|()| self.hold_the_players_room(ws, store, gpu));
         #[cfg(feature = "remaster")]
         if self.world_hidden {
             self.hand_remaster_unseen(ws, gpu);

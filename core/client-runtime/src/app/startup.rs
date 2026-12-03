@@ -345,6 +345,7 @@ impl<S: Shell> App<S> {
             objects,
             pending_scene: None,
             blocking_for_cells: false,
+            world_watch: crate::world_watch::WorldWatch::default(),
             scene_config: None,
             backdrop: None,
             vista_seed: web_time::SystemTime::now()

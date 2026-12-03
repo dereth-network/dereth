@@ -638,6 +638,7 @@ mod patch_rebuild;
 mod teleport_arrival;
 mod travel_rounds;
 mod world_refusal;
+mod world_watch;
 
 /// A frame drawn while the window is the active one is paced by the Max FPS, and one drawn while
 /// it is not by the Max Background FPS, and a change to either reaches the very next

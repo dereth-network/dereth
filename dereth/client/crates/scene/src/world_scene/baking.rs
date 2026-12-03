@@ -936,6 +936,122 @@ impl SceneDraw {
         self.blocks.get(&block).is_some_and(|b| b.baked)
     }
 
+    /// Hold the player's room, and every room it sees, when the window holds the room's block
+    /// without its rooms: a room authored far from its own block, which the window, standing
+    /// where the player stands, has left beyond the scenery it grows.
+    ///
+    /// Whenever the player's cell changes to a room, the room and its list of the cells it sees
+    /// are taken into the table the client draws and collides with, whichever block they belong
+    /// to; a block held at full detail adds its buildings' rooms on top. So the player always
+    /// stands in a room the client can draw from the inside. Here the rooms are made as a bake of
+    /// the block would make them, its pictures made on the frame, and kept with the block until
+    /// it is built again or released. Their scripted and animated statics are not brought to
+    /// life; the block's own bake does that once it grows its objects.
+    ///
+    /// A block still to be built, or one built with its objects, makes its rooms itself, so
+    /// neither is touched: an arrival is built exactly as before.
+    pub(super) fn hold_the_players_room(
+        &mut self,
+        ws: &WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+    ) -> Result<(), WorldError> {
+        let Some(cell) = ws.character.as_ref().map(|c| c.position().cell) else {
+            return Ok(());
+        };
+        if dereth_physics::landdefs::is_outdoors(cell) || cell.0 == 0 {
+            return Ok(());
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        // LINT-OK: the top half of a cell id. Not a float conversion.
+        let block = (cell.0 >> 16) as u16;
+        let key = (i32::from(block >> 8), i32::from(block & 0xFF));
+        if self.pending.contains_key(&key) {
+            return Ok(());
+        }
+        let Some(held) = self.blocks.get(&key) else {
+            return Ok(());
+        };
+        if held.baked || held.env_cells.iter().any(|c| c.id == cell) {
+            return Ok(());
+        }
+        if self.players_room_held == Some((cell, held.cells_serial)) {
+            return Ok(());
+        }
+        self.players_room_held = Some((cell, held.cells_serial));
+        let decoded = self.land.cells.load_block(store, block);
+        let Some(own) = decoded.iter().find(|d| d.id == cell) else {
+            return Ok(());
+        };
+        let base = cell.0 & 0xFFFF_0000;
+        let mut wanted: HashSet<u32> = own
+            .cell
+            .visible_cells
+            .iter()
+            .map(|&c| base | u32::from(c))
+            .collect();
+        wanted.insert(cell.0);
+        for c in &held.env_cells {
+            wanted.remove(&c.id.0);
+        }
+        let picked: Vec<dereth_world_data::env_cells::DecodedCell> = decoded
+            .into_iter()
+            .filter(|d| wanted.contains(&d.id.0))
+            .collect();
+        let Some(lb) =
+            read_landblock_on(store, &self.land.region.land_defs.land_grid(), key.0, key.1)
+        else {
+            return Ok(());
+        };
+        let info = dereth_client_runtime::world_build::read_lbi(store, key.0, key.1);
+        let shell_list = info.as_ref().map_or(&[][..], |i| &i.buildings[..]);
+        let shells: Vec<bool> = shell_list
+            .iter()
+            .map(|b| {
+                self.land
+                    .objects
+                    .as_ref()
+                    .is_some_and(|l| l.takes(b.id, true))
+            })
+            .collect();
+        // Made whole on the frame: there is no bake of the block to queue again for pictures
+        // still being made.
+        let defer = std::mem::replace(&mut self.land.defer_mips, false);
+        let (mut emitters, mut restrictions) = (Vec::new(), Vec::new());
+        let made = self.land.bake_env_cells(
+            store,
+            gpu,
+            (block, &lb, Some(picked), None),
+            (shell_list, &shells),
+            self.cfg.cell_statics,
+            self.cfg.part_degrades,
+            self.cfg.degrade_levels,
+            self.cfg.static_billboards,
+            &mut emitters,
+            &mut restrictions,
+        );
+        self.land.defer_mips = defer;
+        self.land.bake.forget_provisional();
+        if let Some(look) = self.land.objects.as_mut() {
+            look.cache.forget_provisional();
+        }
+        let (rooms, _, lights) = made?;
+        let count = rooms.len() as u64;
+        if let Some(b) = self.blocks.get_mut(&key) {
+            b.env_cells.extend(rooms);
+            b.cell_lights.extend(lights);
+            b.cells_serial = super::next_cells_serial();
+            b.levels_chosen = None;
+            #[cfg(feature = "remaster")]
+            {
+                b.remaster_generation = next_remaster_generation();
+            }
+            self.players_room_held = Some((cell, b.cells_serial));
+        }
+        self.stats.rooms_held_for_the_player += count;
+        Ok(())
+    }
+
     pub(super) fn wants_objects(&self, ws: &WorldState, xi: u32, yi: u32) -> bool {
         ws.streamer
             .wants_objects(xi, yi, self.cfg.land_radius, self.cfg.scenery_radius)

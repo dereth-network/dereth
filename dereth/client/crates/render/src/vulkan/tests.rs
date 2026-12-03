@@ -986,3 +986,53 @@ fn work_outside_an_open_frame_is_refused() {
         refuse_all(&mut gpu);
     });
 }
+
+/// A draw that fails inside a frame (here, vertex data that is not whole vertices) is skipped and
+/// counted, and the frame goes on: the next draw is recorded and the frame ends and presents. One
+/// bad draw never takes the rest of the frame with it.
+///
+/// Behaviour: rendering.draw.a-draw-that-fails-is-skipped-and-the-rest-of-the-frame-is-drawn
+#[test]
+fn a_failed_draw_is_skipped_and_the_rest_of_the_frame_is_drawn() {
+    crate::device_thread::run(move || {
+        let Some(mut gpu) = test_device(16, 16) else {
+            return;
+        };
+        let tex = gpu.upload_texture(&white()).expect("upload");
+        let mut gpu = crate::device::Gpu::Vulkan(gpu);
+        let per_frame = identity_frame();
+        let quad = quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, 0xFFFF_0000);
+        gpu.begin_frame().expect("begin");
+        gpu.bind_texture(tex, 0);
+        let before = gpu.draw_calls();
+        gpu.draw_dynamic(
+            &opaque_key(),
+            &crate::DrawConstants::default(),
+            &per_frame,
+            &PerDrawConstants::identity(),
+            &quad[..quad.len() - 1],
+        )
+        .expect("a failed draw is skipped, not an error the frame stops at");
+        assert_eq!(gpu.failed_draws(), 1, "and counted");
+        assert_eq!(gpu.draw_calls(), before, "nothing was drawn for it");
+        gpu.draw_dynamic(
+            &opaque_key(),
+            &crate::DrawConstants::default(),
+            &per_frame,
+            &PerDrawConstants::identity(),
+            &quad,
+        )
+        .expect("the next draw");
+        assert_eq!(gpu.draw_calls(), before + 1, "the next draw is recorded");
+        gpu.end_frame().expect("the frame ends");
+        let image = gpu.capture().expect("the frame reads back").to_rgba();
+        assert!(
+            image
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| (p[0], p[1], p[2]) == (255, 0, 0)),
+            "the quad drawn after the failed draw fills the frame"
+        );
+    });
+}

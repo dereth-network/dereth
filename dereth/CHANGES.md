@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- One thing failing to draw no longer makes the whole world disappear.
 - Horizon: choosing who to talk to from the chat menu keeps the line you're typing.
 - Fixed your character flashing in before fading in after portal travel.
 

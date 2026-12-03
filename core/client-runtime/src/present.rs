@@ -32,6 +32,34 @@ pub struct SceneCensus {
     pub server_object_triangles: usize,
 }
 
+/// A viewer's room a frame held no drawing of ([`Scene::room_not_drawn`]): the room, and the
+/// block the landblock window stood on, which the drawing is ordered round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomNotDrawn {
+    /// The room.
+    pub room: dereth_primitives::CellId,
+    /// The window's block, as `(x, y)`; `None` before the window has one.
+    pub viewer_block: Option<(i32, i32)>,
+}
+
+impl RoomNotDrawn {
+    /// The block whose room it is, as `(x, y)`.
+    #[must_use]
+    pub fn room_block(&self) -> (i32, i32) {
+        let id = self.room.0;
+        #[allow(clippy::cast_possible_wrap)] // a landblock index, 0..=255
+        (((id >> 24) & 0xFF) as i32, ((id >> 16) & 0xFF) as i32)
+    }
+
+    /// How many blocks the room's block lies from the window's, the larger of the two axes.
+    #[must_use]
+    pub fn blocks_apart(&self) -> Option<i32> {
+        let (rx, ry) = self.room_block();
+        self.viewer_block
+            .map(|(vx, vy)| (rx - vx).abs().max((ry - vy).abs()))
+    }
+}
+
 /// The drawn world, seen from outside the device.
 ///
 /// Implemented by the scene crate's world and by the device-free simulation. Everything here is either
@@ -67,6 +95,11 @@ pub trait Scene: std::fmt::Debug {
     /// How many landblocks are still queued to be built.
     fn blocks_pending(&self) -> usize {
         0
+    }
+    /// The viewer's room the last frame held no drawing of, and so drew the world as from
+    /// outdoors; `None` when it held it, or the viewer stood outdoors.
+    fn room_not_drawn(&self) -> Option<RoomNotDrawn> {
+        None
     }
     /// `WorldScene::env_cell_counts().1` — interior draw batches in the viewer's own cell.
     fn interior_batches(&self) -> usize;
@@ -251,6 +284,10 @@ pub trait Presentation: std::fmt::Debug {
     /// Whether the window is in the background (not the active one), said before each frame's
     /// world is drawn: a presentation may draw the world more cheaply there.
     fn set_in_background(&mut self, _background: bool) {}
+    /// How many draws the device has skipped because they failed, the rest of their frames drawn.
+    fn failed_draws(&self) -> u64 {
+        0
+    }
     /// The last release of the shutdown sequence.
     fn wait_idle(&mut self) -> Result<(), PresentError>;
 

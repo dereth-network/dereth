@@ -405,6 +405,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.draw.a-draw-that-fails-is-skipped-and-the-rest-of-the-frame-is-drawn",
+        says: "A draw the graphics device cannot make (its vertices are not whole vertices, a \
+               picture it names is not held, a state the device cannot make) draws nothing, and \
+               the rest of the frame, the world and the interface, is drawn. Only a lost device \
+               ends the frame.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1644-FAILED-DRAW"),
+        station: "dereth-render::lib::vulkan::tests::a_failed_draw_is_skipped_and_the_rest_of_the_frame_is_drawn",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.effects.a-play-script-for-an-unknown-object-is-parked",
         says: "An Effects_PlayScriptType message about an object the client does not hold is set \
                aside rather than played or thrown away: nothing reaches the objects the client is \
@@ -466,6 +477,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.indoor.a-viewer-in-a-room-not-drawn-sees-the-world-from-outdoors",
+        says: "A camera that comes to stand in a room the client has not drawn, a room of a \
+               block it holds beyond the scenery it grows, sees the land, the objects and the \
+               player as from outdoors, rather than nothing at all.",
+        since: THIS_CLIENT,
+        divergence: "CD-undrawn-room-drawn-from-outdoors",
+        evidence: Evidence::Private("AC-EVID-1644-UNDRAWN-ROOM"),
+        station: "dereth-client::gpu::rendering::viewer_room_not_held::a_viewer_in_a_room_the_scene_does_not_draw_still_sees_the_world",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.indoor.the-outdoor-depth-is-cleared-and-openings-restamped",
         says: "When the player is indoors, the depth the outdoor pass left behind is cleared \
                before the rooms are drawn and each door or window opening is stamped back into it, \
@@ -473,6 +495,17 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-F14-INDOOR"),
         station: "dereth-client::gpu::rendering::indoor_depth_clear::the_openings_are_stamped_back_into_the_cleared_depth",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.indoor.the-players-room-and-what-it-sees-are-held-whatever-block-owns-them",
+        says: "The room the player stands in, and every room it sees, are held and drawn from the \
+               inside, whichever block they belong to: a room authored far from its own block, \
+               whose block the window holds beyond the scenery it grows, is drawn as any other, \
+               and only those rooms of that block are made.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1644-PLAYERS-ROOM"),
+        station: "dereth-client::gpu::world::dungeon_landblock_window::the_players_room_off_the_windows_block_is_drawn_from_the_inside",
         tier: Tier::Gpu,
     },
     behaviour! {

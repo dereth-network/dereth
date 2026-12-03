@@ -775,6 +775,17 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A Mac window is expected to resize.",
     },
     Divergence {
+        id: "CD-undrawn-room-drawn-from-outdoors",
+        title: "The camera can come to stand in a room the client has not drawn",
+        change: "This client holds every room of every block round the player as solid, while it \
+                 draws the rooms of the nearest blocks and the player's own room and what it \
+                 sees; a camera that comes to stand in a room it has not drawn sees the land, the \
+                 objects and the player as from outdoors. The final client held only the rooms it \
+                 drew, so its camera never found such a room and stood outdoors there.",
+        why: "Drawn from a room the client holds no drawing of, the frame would show nothing at \
+              all.",
+    },
+    Divergence {
         id: "CD-use-waits-for-arrival",
         title: "A use made while still arriving waits for the arrival",
         change: "A use of something in the world made while the player is still arriving from \

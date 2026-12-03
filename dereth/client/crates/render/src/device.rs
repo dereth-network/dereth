@@ -885,8 +885,11 @@ impl Gpu {
 
     // --- drawing -----------------------------------------------------------------------------
 
+    /// A draw that fails is skipped, counted and logged ([`Self::failed_draws`]), and the rest
+    /// of the frame is drawn.
+    ///
     /// # Errors
-    /// The backend's own.
+    /// [`RenderError::DeviceLost`] when the device is gone.
     #[track_caller]
     pub fn draw_dynamic(
         &mut self,
@@ -896,13 +899,18 @@ impl Gpu {
         per_draw: &PerDrawConstants,
         vertices: &[u8],
     ) -> Result<(), RenderError> {
-        dispatch!(self, g => g.draw_dynamic(key, constants, per_frame, per_draw, vertices))
+        let at = std::panic::Location::caller();
+        dispatch!(self, g => {
+            let r = g.draw_dynamic(key, constants, per_frame, per_draw, vertices);
+            g.failed_draws.skip(r, g.frame_stamp, "a draw", at)
+        })
     }
 
-    /// The portal depth stamp.
+    /// The portal depth stamp. One that fails is skipped as a failed draw is
+    /// ([`Self::draw_dynamic`]).
     ///
     /// # Errors
-    /// The backend's own.
+    /// [`RenderError::DeviceLost`] when the device is gone.
     #[track_caller]
     pub fn draw_portal_poly(
         &mut self,
@@ -910,7 +918,17 @@ impl Gpu {
         clip: &[[f32; 4]],
         mask: u8,
     ) -> Result<(), RenderError> {
-        dispatch!(self, g => g.draw_portal_poly(per_frame, clip, mask))
+        let at = std::panic::Location::caller();
+        dispatch!(self, g => {
+            let r = g.draw_portal_poly(per_frame, clip, mask);
+            g.failed_draws.skip(r, g.frame_stamp, "a portal stamp", at)
+        })
+    }
+
+    /// How many draws this device skipped because they failed ([`Self::draw_dynamic`]).
+    #[must_use]
+    pub fn failed_draws(&self) -> u64 {
+        dispatch!(self, g => g.failed_draws.failed())
     }
 
     /// # Errors
@@ -1047,8 +1065,10 @@ impl Gpu {
     /// Draw landscape triangles with `key`'s fixed-function state, blending `splat`'s layers in
     /// the pixel shader in place of the bound composite. Otherwise as [`Self::draw_dynamic`].
     ///
+    /// One that fails is skipped as a failed draw is ([`Self::draw_dynamic`]).
+    ///
     /// # Errors
-    /// The backend's own, or unsupported.
+    /// [`RenderError::DeviceLost`] when the device is gone.
     #[track_caller]
     pub fn draw_terrain_splat(
         &mut self,
@@ -1058,7 +1078,11 @@ impl Gpu {
         per_draw: &PerDrawConstants,
         vertices: &[u8],
     ) -> Result<(), RenderError> {
-        dispatch!(self, g => g.draw_terrain_splat(key, splat, per_frame, per_draw, vertices))
+        let at = std::panic::Location::caller();
+        dispatch!(self, g => {
+            let r = g.draw_terrain_splat(key, splat, per_frame, per_draw, vertices);
+            g.failed_draws.skip(r, g.frame_stamp, "a landscape draw", at)
+        })
     }
 
     /// Drop every cached splat binding. Call before releasing textures a splat named.

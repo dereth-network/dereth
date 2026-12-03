@@ -505,12 +505,14 @@ impl<S: Shell> App<S> {
             self.present.set_game_viewport(shell.game_viewport());
             self.present
                 .set_in_background(!self.pump.state.is_active_app);
-            if let Err(e) = self.present.draw_scene(self.world.as_ref()) {
+            let drew = self.present.draw_scene(self.world.as_ref());
+            if let Err(e) = &drew {
                 tracing::warn!("draw failed: {e}");
-                if self.note_device_lost(&e) {
+                if self.note_device_lost(e) {
                     return self.end_on_lost_device();
                 }
             }
+            self.watch_the_world(drew.is_err());
 
             // Ending the frame with `true` is three things in one call: **the 2D UI
             // overlay**, `EndScene` and `Present`. The overlay is composited over the finished 3D
@@ -613,6 +615,58 @@ impl<S: Shell> App<S> {
     #[must_use]
     pub fn device_lost(&self) -> Option<&str> {
         self.device_lost.as_deref()
+    }
+
+    /// Look at the world this frame drew for what kept it from being drawn whole, while the player
+    /// is in it: [`crate::world_watch`]. `failed` is whether drawing the world failed outright.
+    pub(super) fn watch_the_world(&mut self, failed: bool) {
+        let failed_draws = self.world_watch.failed_since(self.present.failed_draws());
+        let playing = self.pending_scene.is_none()
+            && self.teleport.anim.state == crate::teleport::TeleportAnimState::Off
+            && !self.teleport.log_off_pending();
+        let look = self
+            .present
+            .scene(self.world.as_ref())
+            .filter(|_| playing)
+            .and_then(|scene| {
+                let character = scene.character()?;
+                let body_in_cell = character
+                    .world
+                    .get(character.handle)
+                    .is_some_and(|b| b.cell.is_some());
+                let blocks = scene.census().blocks_meshed;
+                let room = scene.room_not_drawn();
+                let mut gates = Vec::new();
+                if self.teleport.world_hidden() {
+                    gates.push(crate::world_watch::Gate::Hidden);
+                }
+                if failed {
+                    gates.push(crate::world_watch::Gate::DrawFailed);
+                }
+                if failed_draws > 0 {
+                    gates.push(crate::world_watch::Gate::DrawsFailed(failed_draws));
+                }
+                if let Some(room) = room {
+                    gates.push(crate::world_watch::Gate::RoomNotDrawn(room));
+                }
+                if !body_in_cell {
+                    gates.push(crate::world_watch::Gate::BodyOutOfCells);
+                }
+                if self.blocking_for_cells {
+                    gates.push(crate::world_watch::Gate::BlockingForCells);
+                }
+                if blocks == 0 {
+                    gates.push(crate::world_watch::Gate::NoBlocks);
+                }
+                Some(crate::world_watch::Look {
+                    gates,
+                    viewer_cell: scene.viewer_cell_id(),
+                    body_cell: Some((character.position().cell, body_in_cell)),
+                    blocking: self.blocking_for_cells,
+                    blocks,
+                })
+            });
+        self.world_watch.observe(self.timer.cur_time, look.as_ref());
     }
 
     /// Whether the frame is paced as the active window's, and whether nobody can see the window.
