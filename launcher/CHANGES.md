@@ -10,6 +10,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 - A GitHub token in the environment lets the launcher update to drafts.
+- Fetching or updating an official world shows its progress, and updates take less time.
 
 ## 0.5.14 (2026-12-02)
 - Hosted Yalain worlds follow world database releases.

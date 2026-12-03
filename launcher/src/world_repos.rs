@@ -11,16 +11,19 @@
 //!   No git is needed on the player's computer.
 //! - **Updating** replaces the folder with the newest release (or, before the first, the branch's
 //!   newest commit) when every file is still as fetched. When any was changed, added or taken away,
-//!   [`update`] touches nothing and names the files; only [`update_overwriting`], once the player
-//!   has said their changes may go, replaces the folder over them.
+//!   [`update`] touches nothing and names the files, unless the player has said their changes may
+//!   go: then it replaces the folder over them.
 //!
 //! A world author who wants the branch rather than its releases keeps a clone of the repository
 //! in the world's folder: the launcher never updates a folder it didn't fetch.
 //!
+//! Each says how far it has got as it goes ([`Step`]): the player's files checked, the newest
+//! release looked for, its archive downloaded, its files written. Checking and writing go over
+//! many small files, so each is spread over the computer's cores.
+//!
 //! The network is behind [`Remote`], so what is fetched and how is checked without it.
 
-use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -71,6 +74,68 @@ pub const MARKER: &str = ".dereth-fetched.json";
 /// The largest archive fetched.
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 
+/// What fetching or updating a world repository is doing, as it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Comparing the folder's files with those fetched: `done` of `total` files.
+    Checking { done: u64, total: u64 },
+    /// Finding the newest release.
+    Looking,
+    /// Downloading its archive: `done` bytes, of `total` when the address says.
+    Downloading { done: u64, total: Option<u64> },
+    /// Writing its files: `done` of `total`.
+    Unpacking { done: u64, total: u64 },
+}
+
+impl Step {
+    /// What it is doing, in plain words.
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Checking { .. } => "Checking your files",
+            Self::Looking => "Looking for the newest release",
+            Self::Downloading { .. } => "Downloading",
+            Self::Unpacking { .. } => "Unpacking",
+        }
+    }
+}
+
+/// What is told each [`Step`] as it goes.
+pub type Progress<'a> = dyn FnMut(Step) + 'a;
+
+/// How many files are checked or written between two words of how far it has got.
+const BATCH: usize = 1024;
+
+/// The most bytes of an archive's files held at once, to be written together.
+const BATCH_BYTES: usize = 32 * 1024 * 1024;
+
+/// `work` done on every one of `items`, spread over the computer's cores (up to eight), each
+/// answer in the order of `items`.
+///
+/// # Errors
+/// The first item's error, of those that had one.
+fn on_every<T: Sync, R: Send>(
+    items: &[T],
+    work: &(dyn Fn(&T) -> Result<R, String> + Sync),
+) -> Result<Vec<R>, String> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    let share = items.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let running: Vec<_> = items
+            .chunks(share)
+            .map(|part| s.spawn(move || part.iter().map(work).collect::<Result<Vec<R>, String>>()))
+            .collect();
+        let mut out = Vec::with_capacity(items.len());
+        for r in running {
+            out.extend(
+                r.join()
+                    .map_err(|_| "A file could not be read or written.".to_owned())??,
+            );
+        }
+        Ok(out)
+    })
+}
+
 /// What a fetched folder holds: where it came from, at which release (`None`: its branch's commit,
 /// before the repository's first release) and commit, and each file's SHA-256 as fetched, by its
 /// path in the folder (`/`-separated).
@@ -117,7 +182,19 @@ pub trait Remote {
     ///
     /// # Errors
     /// The address that won't answer.
-    fn archive(&self, commit: &str) -> Result<Vec<u8>, String>;
+    fn archive(&self, commit: &str) -> Result<Vec<u8>, String> {
+        self.archive_reporting(commit, &mut |_, _| {})
+    }
+    /// [`Self::archive`], telling `progress` the bytes downloaded so far, and of how many when the
+    /// address says.
+    ///
+    /// # Errors
+    /// The address that won't answer.
+    fn archive_reporting(
+        &self,
+        commit: &str,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>, String>;
     /// The address the repository is fetched from, as the marker records it.
     fn source(&self) -> String;
 }
@@ -160,12 +237,16 @@ impl Remote for GitHub<'_> {
         })
     }
 
-    fn archive(&self, commit: &str) -> Result<Vec<u8>, String> {
+    fn archive_reporting(
+        &self,
+        commit: &str,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>, String> {
         let url = format!(
             "https://codeload.github.com/{}/{}/tar.gz/{commit}",
             self.owner, self.repo
         );
-        crate::components::download(&url, MAX_ARCHIVE, &mut |_, _| {})
+        crate::components::download(&url, MAX_ARCHIVE, progress)
     }
 
     fn tags(&self) -> Result<BTreeMap<String, String>, String> {
@@ -268,7 +349,20 @@ pub fn fetched(dir: &Path) -> Option<Fetched> {
 /// Unpack archive `tar_gz` into the new folder `into`, its top folder taken off: each file's
 /// SHA-256 by its path there. A path that would leave the folder is refused.
 pub(crate) fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, String>, String> {
-    let mut files = BTreeMap::new();
+    unpack_reporting(tar_gz, into, &mut |_| {})
+}
+
+/// What [`each_entry`] is given each entry with: its path, whether it is a file, and the entry to
+/// read it from.
+type Visit<'a> = dyn FnMut(PathBuf, bool, &mut dyn std::io::Read) -> Result<(), String> + 'a;
+
+/// Each entry of archive `tar_gz` that [`unpack`] takes: its path in the folder, with its top
+/// folder taken off, and whether it is a file (else a folder); `visit` is given each with the
+/// entry to read it from.
+///
+/// # Errors
+/// An archive that won't read, a path that would leave the folder, or `visit`'s error.
+fn each_entry(tar_gz: &[u8], visit: &mut Visit) -> Result<(), String> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tar_gz));
     let entries = archive.entries().map_err(|e| e.to_string())?;
     for entry in entries {
@@ -284,26 +378,90 @@ pub(crate) fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, Stri
                 path.display()
             ));
         }
-        let to = into.join(&rel);
         match entry.header().entry_type() {
-            tar::EntryType::Directory => {
-                std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-            }
-            tar::EntryType::Regular => {
-                let mut bytes = Vec::new();
-                entry
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| format!("{}: {e}", rel.display()))?;
-                if let Some(d) = to.parent() {
-                    std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-                }
-                std::fs::write(&to, &bytes).map_err(|e| format!("{}: {e}", to.display()))?;
-                files.insert(slashed(&rel), hex(&bytes));
-            }
+            tar::EntryType::Directory => visit(rel, false, &mut entry)?,
+            tar::EntryType::Regular => visit(rel, true, &mut entry)?,
             // GitHub's archives hold a global header and directories besides files; links and the
             // rest a world's rows never are.
             _ => {}
         }
+    }
+    Ok(())
+}
+
+/// [`unpack`], telling `progress` how many of the archive's files are written. They are read a
+/// batch at a time and each batch written over the computer's cores: a world repository is tens of
+/// thousands of small files, and writing them one by one is most of the time an update takes.
+pub(crate) fn unpack_reporting(
+    tar_gz: &[u8],
+    into: &Path,
+    progress: &mut Progress,
+) -> Result<BTreeMap<String, String>, String> {
+    // Counted first, to say how far it has got: reading the archive is quick beside writing it.
+    let mut total = 0u64;
+    each_entry(tar_gz, &mut |_, file, _| {
+        total += u64::from(file);
+        Ok(())
+    })?;
+    progress(Step::Unpacking { done: 0, total });
+    let mut files = BTreeMap::new();
+    let mut made: HashSet<PathBuf> = HashSet::new();
+    let mut batch: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut in_batch: HashSet<PathBuf> = HashSet::new();
+    let mut held = 0;
+    let mut written = 0u64;
+    let mut write = |batch: &mut Vec<(PathBuf, Vec<u8>)>,
+                     files: &mut BTreeMap<String, String>|
+     -> Result<(), String> {
+        for (rel, _) in batch.iter() {
+            let d = into.join(rel).parent().map(Path::to_path_buf);
+            if let Some(d) = d.filter(|d| !made.contains(d)) {
+                std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+                made.insert(d);
+            }
+        }
+        let done = on_every(batch, &|(rel, bytes): &(PathBuf, Vec<u8>)| {
+            let to = into.join(rel);
+            std::fs::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+            Ok((slashed(rel), hex(bytes)))
+        })?;
+        written += batch.len() as u64;
+        files.extend(done);
+        batch.clear();
+        progress(Step::Unpacking {
+            done: written,
+            total,
+        });
+        Ok(())
+    };
+    each_entry(tar_gz, &mut |rel, file, entry| {
+        if !file {
+            let to = into.join(&rel);
+            std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+            return Ok(());
+        }
+        // A path named twice is written in the order the archive gives it.
+        if in_batch.contains(&rel) {
+            write(&mut batch, &mut files)?;
+            in_batch.clear();
+            held = 0;
+        }
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{}: {e}", rel.display()))?;
+        held += bytes.len();
+        in_batch.insert(rel.clone());
+        batch.push((rel, bytes));
+        if batch.len() >= BATCH || held >= BATCH_BYTES {
+            write(&mut batch, &mut files)?;
+            in_batch.clear();
+            held = 0;
+        }
+        Ok(())
+    })?;
+    if !batch.is_empty() {
+        write(&mut batch, &mut files)?;
     }
     Ok(files)
 }
@@ -322,34 +480,56 @@ fn slashed(rel: &Path) -> String {
         .join("/")
 }
 
-/// Every file under `dir` but the marker, by its path there, with its SHA-256.
-fn hashes(dir: &Path) -> Result<BTreeMap<String, String>, String> {
-    let mut out = BTreeMap::new();
+/// Every file under `dir` but the marker, by its path there, with its SHA-256, read over the
+/// computer's cores, telling `progress` how many are done.
+fn hashes(dir: &Path, progress: &mut Progress) -> Result<BTreeMap<String, String>, String> {
+    let mut paths = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
-            let p = e.map_err(|e| format!("{}: {e}", d.display()))?.path();
-            if p.is_dir() {
+            let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
+            // The listing says what each is, where asking each path would cost a call apiece; a
+            // link is asked what it leads to.
+            let kind = e
+                .file_type()
+                .map_err(|err| format!("{}: {err}", e.path().display()))?;
+            let p = e.path();
+            let folder = if kind.is_symlink() {
+                p.is_dir()
+            } else {
+                kind.is_dir()
+            };
+            if folder {
                 stack.push(p);
-                continue;
+            } else if p.strip_prefix(dir).unwrap_or(&p) != Path::new(MARKER) {
+                paths.push(p);
             }
-            let rel = p.strip_prefix(dir).unwrap_or(&p);
-            if rel == Path::new(MARKER) {
-                continue;
-            }
-            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            out.insert(slashed(rel), hex(&bytes));
         }
+    }
+    let total = paths.len() as u64;
+    progress(Step::Checking { done: 0, total });
+    let mut out = BTreeMap::new();
+    for part in paths.chunks(BATCH) {
+        let hashed = on_every(part, &|p: &PathBuf| {
+            let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            Ok((slashed(p.strip_prefix(dir).unwrap_or(p)), hex(&bytes)))
+        })?;
+        out.extend(hashed);
+        progress(Step::Checking {
+            done: out.len() as u64,
+            total,
+        });
     }
     Ok(out)
 }
 
-/// The files of fetched folder `dir` that are not as fetched: changed, added or taken away.
+/// The files of fetched folder `dir` that are not as fetched: changed, added or taken away. Tells
+/// `progress` how many are checked.
 ///
 /// # Errors
 /// A folder that won't read.
-pub fn changes(dir: &Path, f: &Fetched) -> Result<Vec<String>, String> {
-    let now = hashes(dir)?;
+fn changes(dir: &Path, f: &Fetched, progress: &mut Progress) -> Result<Vec<String>, String> {
+    let now = hashes(dir, progress)?;
     let mut out: Vec<String> = now
         .iter()
         .filter(|(p, h)| f.files.get(*p) != Some(*h))
@@ -368,8 +548,15 @@ fn take(
     release: Option<&str>,
     commit: &str,
     dir: &Path,
+    progress: &mut Progress,
 ) -> Result<(), String> {
-    let archive = remote.archive(commit)?;
+    progress(Step::Downloading {
+        done: 0,
+        total: None,
+    });
+    let archive = remote.archive_reporting(commit, &mut |done, total| {
+        progress(Step::Downloading { done, total });
+    })?;
     let name = dir
         .file_name()
         .map_or_else(|| "world".into(), |n| n.to_string_lossy().into_owned());
@@ -382,7 +569,7 @@ fn take(
     }
     let made = (|| -> Result<(), String> {
         std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
-        let files = unpack(&archive, &staging)?;
+        let files = unpack_reporting(&archive, &staging, progress)?;
         if !files.contains_key("world.toml") {
             return Err(format!("{} holds no world.toml", remote.source()));
         }
@@ -409,12 +596,18 @@ fn take(
 }
 
 /// Fetch `offered` from `remote` into the folder for worlds `home`: its newest release (before its
-/// first, its branch's newest commit), in a folder named for it. Answers its world file.
+/// first, its branch's newest commit), in a folder named for it, telling `progress` each step as it
+/// goes. Answers its world file.
 ///
 /// # Errors
 /// A folder of that name already there, the remote's errors, a release that doesn't check, and an
 /// archive that won't unpack or holds no world.
-pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<PathBuf, String> {
+pub fn fetch(
+    remote: &dyn Remote,
+    offered: &Offered,
+    home: &Path,
+    progress: &mut Progress,
+) -> Result<PathBuf, String> {
     let dir = home.join(offered.folder);
     if dir.exists() {
         return Err(format!(
@@ -424,8 +617,16 @@ pub fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<Path
         ));
     }
     std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
+    progress(Step::Looking);
     let (release, commit) = newest(remote, offered.branch)?;
-    take(remote, offered.branch, release.as_deref(), &commit, &dir)?;
+    take(
+        remote,
+        offered.branch,
+        release.as_deref(),
+        &commit,
+        &dir,
+        progress,
+    )?;
     Ok(dir.join("world.toml"))
 }
 
@@ -629,41 +830,26 @@ pub enum Updated {
 }
 
 /// Bring fetched folder `dir` up to the newest release of `remote` (before its first, its
-/// branch's newest commit): refused, naming them, while any of its files is not as fetched.
-///
-/// # Errors
-/// A folder that wasn't fetched, local changes, the remote's errors, and a release that doesn't
-/// check.
-pub fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
-    update_with(remote, dir, false)
-}
-
-/// Bring fetched folder `dir` up to the newest release of `remote` as [`update`] does, but over
-/// the player's own changes, once they have said those may go: a folder with any is replaced by
-/// the newest release, even one at that release already.
+/// branch's newest commit), telling `progress` each step as it goes. While any of its files is not
+/// as fetched, it is left as it is and answered with them (the inner `Err`), unless `overwrite`,
+/// once the player has said those changes may go: then the newest release replaces it, even one at
+/// that release already. Its files are read once.
 ///
 /// # Errors
 /// A folder that wasn't fetched, the remote's errors, and a release that doesn't check.
-pub fn update_overwriting(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
-    update_with(remote, dir, true)
-}
-
-fn update_with(remote: &dyn Remote, dir: &Path, overwrite: bool) -> Result<Updated, String> {
+pub fn update(
+    remote: &dyn Remote,
+    dir: &Path,
+    overwrite: bool,
+    progress: &mut Progress,
+) -> Result<Result<Updated, Vec<String>>, String> {
     let f =
         fetched(dir).ok_or_else(|| format!("{} was not fetched by the launcher", dir.display()))?;
-    let changed = changes(dir, &f)?;
+    let changed = changes(dir, &f, progress)?;
     if !changed.is_empty() && !overwrite {
-        let shown: Vec<&str> = changed.iter().take(5).map(String::as_str).collect();
-        return Err(format!(
-            "This world's files were changed here ({}{}), so it isn't updated: an update would lose those changes. Move the folder aside to fetch it again.",
-            shown.join(", "),
-            if changed.len() > shown.len() {
-                format!(" and {} more", changed.len() - shown.len())
-            } else {
-                String::new()
-            }
-        ));
+        return Ok(Err(changed));
     }
+    progress(Step::Looking);
     let (release, commit) = newest(remote, &f.branch)?;
     if commit == f.commit && changed.is_empty() {
         // The same files, now a release's: only the record says so.
@@ -675,14 +861,21 @@ fn update_with(remote: &dyn Remote, dir: &Path, overwrite: bool) -> Result<Updat
             let text = serde_json::to_string_pretty(&marker).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string())?;
         }
-        return Ok(Updated::Current { commit, release });
+        return Ok(Ok(Updated::Current { commit, release }));
     }
-    take(remote, &f.branch, release.as_deref(), &commit, dir)?;
-    Ok(Updated::Moved {
+    take(
+        remote,
+        &f.branch,
+        release.as_deref(),
+        &commit,
+        dir,
+        progress,
+    )?;
+    Ok(Ok(Updated::Moved {
         from: f.commit,
         to: commit,
         release,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -690,6 +883,24 @@ mod tests {
     //! Behaviour: none (tooling: the launcher fetching a world repository for the player)
     use super::*;
     use std::cell::RefCell;
+
+    /// [`super::fetch`], nothing told of how it goes.
+    fn fetch(remote: &dyn Remote, offered: &Offered, home: &Path) -> Result<PathBuf, String> {
+        super::fetch(remote, offered, home, &mut |_| {})
+    }
+
+    /// [`super::update`] of a folder the player has not said may lose its changes: one with any is
+    /// refused, naming them.
+    fn update(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
+        super::update(remote, dir, false, &mut |_| {})?
+            .map_err(|changed| format!("changed here: {}", changed.join(", ")))
+    }
+
+    /// [`super::update`] over the player's own changes.
+    fn update_overwriting(remote: &dyn Remote, dir: &Path) -> Result<Updated, String> {
+        super::update(remote, dir, true, &mut |_| {})?
+            .map_err(|changed| format!("changed here: {}", changed.join(", ")))
+    }
 
     /// A commit as a test has it: its id, and each file's path and text.
     type Commit = (String, Vec<(&'static str, &'static str)>);
@@ -779,7 +990,13 @@ mod tests {
         fn releases(&self) -> (&dyn crate::host_world::Releases, String) {
             (self, "example/a-world".into())
         }
-        fn archive(&self, commit: &str) -> Result<Vec<u8>, String> {
+        /// The archive of `commit`, said to be downloaded in two halves, as a download says how
+        /// far it has got.
+        fn archive_reporting(
+            &self,
+            commit: &str,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<Vec<u8>, String> {
             let commits = self.commits.borrow();
             let (_, files) = commits
                 .iter()
@@ -799,6 +1016,9 @@ mod tests {
                 }
                 tar.into_inner().unwrap().finish().unwrap();
             }
+            let size = out.len() as u64;
+            progress(size / 2, Some(size));
+            progress(size, Some(size));
             Ok(out)
         }
         fn source(&self) -> String {
@@ -859,7 +1079,9 @@ mod tests {
         assert_eq!(f.release, None);
         assert_eq!(f.version(), "main at 0000000000");
         assert_eq!(f.files.len(), 2);
-        assert!(changes(&home.join("New Dereth"), &f).unwrap().is_empty());
+        assert!(changes(&home.join("New Dereth"), &f, &mut |_| {})
+            .unwrap()
+            .is_empty());
         let listed = crate::components::list_worlds(Some(&home), &[]);
         assert!(
             listed.iter().any(|(w, mine)| *w == world && *mine),
@@ -930,6 +1152,185 @@ mod tests {
 
     fn at(n: u32) -> String {
         format!("{n:040x}")
+    }
+
+    /// Each step a fetch or an update told, its kind once for each run of it, and the last word
+    /// of each that counts.
+    #[derive(Default)]
+    struct Told {
+        steps: Vec<Step>,
+    }
+
+    impl Told {
+        fn kinds(&self) -> Vec<&'static str> {
+            let mut out: Vec<&'static str> = Vec::new();
+            for s in &self.steps {
+                let k = s.words();
+                if out.last() != Some(&k) {
+                    out.push(k);
+                }
+            }
+            out
+        }
+        fn last(&self, words: &str) -> Option<Step> {
+            self.steps
+                .iter()
+                .rev()
+                .find(|s| s.words() == words)
+                .copied()
+        }
+        /// Whether every step of the kind `words` says no less than the one before it.
+        fn rising(&self, words: &str) -> bool {
+            let done = |s: &Step| match *s {
+                Step::Checking { done, .. }
+                | Step::Unpacking { done, .. }
+                | Step::Downloading { done, .. } => done,
+                Step::Looking => 0,
+            };
+            let of: Vec<u64> = self
+                .steps
+                .iter()
+                .filter(|s| s.words() == words)
+                .map(done)
+                .collect();
+            of.windows(2).all(|w| w[0] <= w[1])
+        }
+    }
+
+    /// A fetch says it looks for the newest release, downloads it and unpacks it, in that order,
+    /// and each count reaches its end; an update checks the player's files first, and reads them
+    /// once; one held off by the player's changes goes no further.
+    #[test]
+    fn fetching_and_updating_say_each_step_in_order_and_reach_the_end() {
+        let home = home("steps");
+        let remote = Fake::new(files("one"));
+        remote.release("v0.1.0");
+        let mut told = Told::default();
+        let world = super::fetch(&remote, &OFFERED[0], &home, &mut |s| told.steps.push(s)).unwrap();
+        let dir = world.parent().unwrap();
+        assert_eq!(
+            told.kinds(),
+            ["Looking for the newest release", "Downloading", "Unpacking"]
+        );
+        let Some(Step::Downloading {
+            done,
+            total: Some(total),
+        }) = told.last("Downloading")
+        else {
+            panic!("no download said: {:?}", told.steps)
+        };
+        assert_eq!(done, total);
+        assert_eq!(
+            told.last("Unpacking"),
+            Some(Step::Unpacking { done: 2, total: 2 })
+        );
+        assert!(told.rising("Downloading") && told.rising("Unpacking"));
+
+        remote.commit(files("two"));
+        remote.release("v0.2.0");
+        let mut told = Told::default();
+        let updated = super::update(&remote, dir, false, &mut |s| told.steps.push(s)).unwrap();
+        assert!(matches!(updated, Ok(Updated::Moved { .. })), "{updated:?}");
+        assert_eq!(
+            told.kinds(),
+            [
+                "Checking your files",
+                "Looking for the newest release",
+                "Downloading",
+                "Unpacking"
+            ]
+        );
+        assert_eq!(
+            told.last("Checking your files"),
+            Some(Step::Checking { done: 2, total: 2 })
+        );
+        assert_eq!(
+            told.steps
+                .iter()
+                .filter(|s| matches!(s, Step::Checking { done: 0, .. }))
+                .count(),
+            1,
+            "the files are read once"
+        );
+
+        // Current already: it checks and looks, and goes no further.
+        let mut told = Told::default();
+        super::update(&remote, dir, false, &mut |s| told.steps.push(s))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            told.kinds(),
+            ["Checking your files", "Looking for the newest release"]
+        );
+
+        // The player's change holds it off after the check, naming the file.
+        std::fs::write(dir.join("base/emergence/pack.toml"), "mine").unwrap();
+        remote.commit(files("three"));
+        remote.release("v0.3.0");
+        let mut told = Told::default();
+        let held = super::update(&remote, dir, false, &mut |s| told.steps.push(s)).unwrap();
+        assert_eq!(held, Err(vec!["base/emergence/pack.toml".to_owned()]));
+        assert_eq!(told.kinds(), ["Checking your files"]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A repository of more files than one batch holds is unpacked and checked whole, each file as
+    /// the archive has it, and a path the archive names twice takes its later bytes.
+    #[test]
+    fn many_files_are_unpacked_and_checked_whole_a_path_named_twice_taking_its_later_bytes() {
+        let home = home("many");
+        let count = BATCH * 2 + 7;
+        let mut tar_gz = Vec::new();
+        {
+            let gz = flate2::write::GzEncoder::new(&mut tar_gz, flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gz);
+            let mut add = |path: String, text: String| {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(text.len() as u64);
+                h.set_mode(0o644);
+                h.set_cksum();
+                tar.append_data(&mut h, format!("repo/{path}"), text.as_bytes())
+                    .unwrap();
+            };
+            add("world.toml".into(), "first".into());
+            for i in 0..count {
+                add(format!("rows/{}/{i}.toml", i % 13), format!("row {i}"));
+            }
+            add("world.toml".into(), WORLD.into());
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let into = home.join("unpacked");
+        let mut told = Told::default();
+        let files = unpack_reporting(&tar_gz, &into, &mut |s| told.steps.push(s)).unwrap();
+        assert_eq!(files.len(), count + 1);
+        assert_eq!(
+            std::fs::read_to_string(into.join("world.toml")).unwrap(),
+            WORLD
+        );
+        assert_eq!(files["world.toml"], hex(WORLD.as_bytes()));
+        assert_eq!(
+            std::fs::read_to_string(into.join(format!("rows/{}/1000.toml", 1000 % 13))).unwrap(),
+            "row 1000"
+        );
+        // Every entry written, the twice-named path twice.
+        let all = (count + 2) as u64;
+        assert_eq!(
+            told.last("Unpacking"),
+            Some(Step::Unpacking {
+                done: all,
+                total: all
+            })
+        );
+        assert!(told.rising("Unpacking"));
+        let mut told = Told::default();
+        let hashed = hashes(&into, &mut |s| told.steps.push(s)).unwrap();
+        assert_eq!(hashed, files, "read back as written");
+        let n = files.len() as u64;
+        assert_eq!(
+            told.last("Checking your files"),
+            Some(Step::Checking { done: n, total: n })
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Once the repository has releases, fetching takes the newest release's files, not the
@@ -1007,7 +1408,7 @@ mod tests {
         assert!(!dir.join("base/emergence/extra.toml").exists());
         let f = fetched(dir).unwrap();
         assert_eq!(f.release.as_deref(), Some("v0.2.0"));
-        assert!(changes(dir, &f).unwrap().is_empty());
+        assert!(changes(dir, &f, &mut |_| {}).unwrap().is_empty());
 
         // At the newest release already, yes still puts the release's files back.
         std::fs::write(dir.join("base/emergence/pack.toml"), "mine again").unwrap();

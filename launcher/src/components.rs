@@ -111,6 +111,55 @@ pub struct View {
     pub offered: Vec<crate::world_repos::Offered>,
     /// Where an update the launcher is making on its own stands, for the corner of the page.
     pub auto: Option<Auto>,
+    /// A world repository being fetched or updated, and how far it has got, for its row on
+    /// Lyceum's page.
+    pub world_work: Option<WorldWork>,
+}
+
+/// A world repository being fetched or updated ([`crate::world_repos::Step`]), as its row on
+/// Lyceum's page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorldWork {
+    /// Which: the world file of the one updated, or the name of the one fetched.
+    pub world: String,
+    /// What it is doing, in plain words.
+    pub doing: String,
+    /// How far it has got, when it can say: `done` of `total` (bytes, or with `files` files).
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub files: bool,
+}
+
+impl WorldWork {
+    /// World `world` at `step`.
+    #[must_use]
+    pub fn at(world: &str, step: crate::world_repos::Step) -> Self {
+        use crate::world_repos::Step;
+        let (done, total, files) = match step {
+            Step::Checking { done, total } | Step::Unpacking { done, total } => {
+                (Some(done), Some(total), true)
+            }
+            Step::Downloading { done, total } => (Some(done), total, false),
+            Step::Looking => (None, None, false),
+        };
+        Self {
+            world: world.to_owned(),
+            doing: step.words().to_owned(),
+            done,
+            total,
+            files,
+        }
+    }
+}
+
+/// Say on Lyceum's page that world `world` is at `step`.
+fn world_at(shared: &Shared, world: &str, step: crate::world_repos::Step) {
+    entry(&mut lock(shared), Product::Lyceum).view.world_work = Some(WorldWork::at(world, step));
+}
+
+/// Say on Lyceum's page that no world repository is being fetched or updated.
+fn world_done(shared: &Shared) {
+    entry(&mut lock(shared), Product::Lyceum).view.world_work = None;
 }
 
 /// An update the launcher makes on its own ([`keep_up_to_date`]), as the corner of the page shows
@@ -371,6 +420,7 @@ pub fn new(root: PathBuf, here: &Path, checkout: bool, new_dereth: bool) -> Shar
                     Vec::new()
                 },
                 auto: None,
+                world_work: None,
             },
             children: Vec::new(),
         })
@@ -1854,12 +1904,16 @@ pub async fn fetch_world_repository(
     };
     let offered = offered.ok_or_else(|| format!("{name} is not a world the launcher fetches."))?;
     let home = home.ok_or("Lyceum has no folder for worlds on this computer.")?;
+    let working = shared.inner().clone();
     let world = tauri::async_runtime::spawn_blocking(move || {
         let remote = GitHub {
             owner: offered.owner,
             repo: offered.repo,
         };
-        world_repos::fetch(&remote, &offered, &home)
+        let mut said = |step| world_at(&working, &name, step);
+        let fetched = world_repos::fetch(&remote, &offered, &home, &mut said);
+        world_done(&working);
+        fetched
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1885,7 +1939,7 @@ pub enum WorldUpdate {
 /// Bring fetched world repository `world` (its world file) up to its newest release (before the
 /// first, its branch's newest commit) ([`crate::world_repos::update`]). A world whose files the
 /// player changed is left alone and answered as changed, unless `overwrite`, once the player has
-/// said yes to losing those changes ([`crate::world_repos::update_overwriting`]).
+/// said yes to losing those changes. Its row on the page says how far it has got.
 ///
 /// # Errors
 /// A world the launcher didn't fetch, and the fetch's errors.
@@ -1912,22 +1966,21 @@ pub async fn update_world_repository(
         })
         .copied()
         .ok_or_else(|| format!("{} is no longer a world the launcher fetches.", f.source))?;
+    let working = shared.inner().clone();
+    let key = world.display().to_string();
     let done = tauri::async_runtime::spawn_blocking(move || {
         let remote = GitHub {
             owner: offered.owner,
             repo: offered.repo,
         };
-        if overwrite {
-            return world_repos::update_overwriting(&remote, &dir).map(Some);
-        }
-        if !world_repos::changes(&dir, &f)?.is_empty() {
-            return Ok(None);
-        }
-        world_repos::update(&remote, &dir).map(Some)
+        let mut said = |step| world_at(&working, &key, step);
+        let updated = world_repos::update(&remote, &dir, overwrite, &mut said);
+        world_done(&working);
+        updated
     })
     .await
     .map_err(|e| e.to_string())??;
-    let Some(done) = done else {
+    let Ok(done) = done else {
         return Ok(WorldUpdate::Changed);
     };
     look_again(&shared);
@@ -2844,6 +2897,38 @@ mod tests {
         .unwrap();
         zip.write_all(b"synthetic executable").unwrap();
         zip.finish().unwrap().into_inner()
+    }
+
+    /// A world repository's row says what its fetch or update is doing, in plain words, and how
+    /// far: files for the check and the unpacking, bytes for the download, nothing to count while
+    /// it looks for the newest release.
+    #[test]
+    fn a_world_repositorys_row_says_its_step_and_how_far_it_has_got() {
+        use crate::world_repos::Step;
+        let at = |step| WorldWork::at("C:/worlds/New Dereth/world.toml", step);
+        let checking = at(Step::Checking {
+            done: 12,
+            total: 40,
+        });
+        assert_eq!(checking.doing, "Checking your files");
+        assert_eq!(
+            (checking.done, checking.total, checking.files),
+            (Some(12), Some(40), true)
+        );
+        let looking = at(Step::Looking);
+        assert_eq!(looking.doing, "Looking for the newest release");
+        assert_eq!((looking.done, looking.total), (None, None));
+        let downloading = at(Step::Downloading {
+            done: 5,
+            total: None,
+        });
+        assert_eq!(downloading.doing, "Downloading");
+        assert_eq!(
+            (downloading.done, downloading.total, downloading.files),
+            (Some(5), None, false)
+        );
+        assert_eq!(at(Step::Unpacking { done: 3, total: 9 }).doing, "Unpacking");
+        assert_eq!(checking.world, "C:/worlds/New Dereth/world.toml");
     }
 
     #[test]

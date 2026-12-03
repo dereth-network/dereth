@@ -544,6 +544,22 @@ function progressBar(progress) {
     <div class="sub">${mb(done)}${total ? ` of ${mb(total)}` : ""}</div>`;
 }
 
+// A count of files as a progress bar: how many of how many.
+function filesBar(done, total) {
+  const frac = total ? Math.min(1, done / total) : null;
+  return `<div class="bar ${frac == null ? "sweep" : ""}"><i style="width:${frac == null ? 33 : (frac * 100).toFixed(1)}%"></i></div>
+    <div class="sub">${done.toLocaleString()}${total ? ` of ${total.toLocaleString()}` : ""} files</div>`;
+}
+
+// How an official world's fetch or update is going, under its row: what it is doing, and how far.
+// `name` is the world's file, or the name of the world being fetched.
+function worldWork(name) {
+  const w = comp("lyceum")?.world_work;
+  if (!w || w.world !== name) return "";
+  const bar = w.done == null ? "" : w.files ? filesBar(w.done, w.total) : progressBar([w.done, w.total]);
+  return `<div class="sub">${esc(w.doing)}…</div>${bar}`;
+}
+
 // Release notes as the page shows them: their text, with each web link (a Markdown link, or an
 // address on its own) a link that opens in the system's browser.
 function linkify(text) {
@@ -1418,12 +1434,12 @@ function lyceumRow(w, on, busy) {
   // A Lyceum world is published to the Empyrean worlds you host.
   const hosts = (ui.snap.hosts ?? []).filter((h) => (h.game ?? "dereth") === "dereth");
   const btns = `<button class="btn" data-lyceum-world="${esc(w.path)}" ${on && !busy ? "" : "disabled"}>Open</button>
-    ${w.fetched ? `<button class="btn" data-ly-update="${esc(w.path)}" ${!busy && !c?.running ? "" : "disabled"} title="Update to the latest official world version.">Update</button>` : ""}
+    ${w.fetched ? `<button class="btn" data-ly-update="${esc(w.path)}" ${!busy && !c?.running && !c?.world_work ? "" : "disabled"} title="Update to the latest official world version.">Update</button>` : ""}
     ${w.outdated ? `<button class="btn" data-lyceum-upgrade="${esc(w.path)}" ${on && !busy && !c.running ? "" : "disabled"} title="Bring the world's files up to this Lyceum's format, keeping a backup">Upgrade</button>` : ""}`;
   const row = `<div class="row ly-row" data-ly-row="${esc(w.path)}"><span class="fold-mark">${open ? "▾" : "▸"}</span>
       <div class="grow"><div class="name">${esc(worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(w.fetched ?? parentOf(w.path))}</div>
       ${w.outdated ? `<div class="sub warn">Its files are from an older Lyceum.</div>` : ""}
-      ${lyceumUpdateAsk(w)}</div>
+      ${lyceumUpdateAsk(w)}${worldWork(w.path)}</div>
       <div class="btns">${btns}</div></div>`;
   if (!open) return row;
   const target = ui.lyExport[w.path] ?? "empyrean";
@@ -1489,7 +1505,7 @@ function makePage() {
   // The official worlds to fetch: those not in the folder for worlds yet.
   const toFetch = (c?.offered ?? []).filter((o) => !worlds.some((w) => w.home && worldName(w.path) === o.folder));
   const fetchRows = toFetch.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
-      <div class="sub">${esc(o.about)}</div></div>
+      <div class="sub">${esc(o.about)}</div>${worldWork(o.name)}</div>
       <div class="btns"><button class="btn" data-ly-fetch="${esc(o.name)}" ${on && !busy && c?.home && ui.lyFetching !== o.name ? "" : "disabled"}>${ui.lyFetching === o.name ? "Fetching…" : "Fetch"}</button></div></div>`).join("");
   const officialRows = official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;
   const fetchable = officialRows ? `<h2>OFFICIAL WORLDS</h2><div class="list">${officialRows}</div>` : "";

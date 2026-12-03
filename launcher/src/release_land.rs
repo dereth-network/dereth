@@ -78,7 +78,11 @@ impl Remote for ReleaseFolder {
         (&self.folder, self.repository.clone())
     }
 
-    fn archive(&self, _commit: &str) -> Result<Vec<u8>, String> {
+    fn archive_reporting(
+        &self,
+        _commit: &str,
+        _progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>, String> {
         Err("A folder of releases has no archives.".into())
     }
 
@@ -338,7 +342,11 @@ pub(crate) mod tests {
             fn releases(&self) -> (&dyn Releases, String) {
                 self.0.releases()
             }
-            fn archive(&self, commit: &str) -> Result<Vec<u8>, String> {
+            fn archive_reporting(
+                &self,
+                commit: &str,
+                _progress: &mut dyn FnMut(u64, Option<u64>),
+            ) -> Result<Vec<u8>, String> {
                 assert_eq!(commit, format!("{:040x}", 7));
                 Ok(self.1.clone())
             }
