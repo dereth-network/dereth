@@ -349,7 +349,18 @@ pub fn fetched(dir: &Path) -> Option<Fetched> {
 /// Unpack archive `tar_gz` into the new folder `into`, its top folder taken off: each file's
 /// SHA-256 by its path there. A path that would leave the folder is refused.
 pub(crate) fn unpack(tar_gz: &[u8], into: &Path) -> Result<BTreeMap<String, String>, String> {
-    unpack_reporting(tar_gz, into, &mut |_| {})
+    unpack_reporting(tar_gz, into, None, &mut |_| {}).map(|(files, _)| files)
+}
+
+/// What a folder an update replaces has that it can keep: each of its files that is as fetched (its
+/// SHA-256 by its path there).
+type Keepable<'a> = Option<&'a BTreeMap<String, String>>;
+
+/// What an update knows of the folder it replaces: each of its files as fetched that is so still,
+/// and each the player changed, added or took away.
+struct Keep<'a> {
+    files: &'a BTreeMap<String, String>,
+    changed: &'a [String],
 }
 
 /// What [`each_entry`] is given each entry with: its path, whether it is a file, and the entry to
@@ -391,18 +402,38 @@ fn each_entry(tar_gz: &[u8], visit: &mut Visit) -> Result<(), String> {
 
 /// [`unpack`], telling `progress` how many of the archive's files are written. They are read a
 /// batch at a time and each batch written over the computer's cores: a world repository is tens of
-/// thousands of small files, and writing them one by one is most of the time an update takes.
+/// thousands of small files, and writing them one by one is most of the time an update takes. A
+/// file `keep` has as the archive has it is not written: it is answered among the files, and
+/// apart (the second answer), for the folder it is in to give up. Of the files told to
+/// `progress`, those kept come last.
 pub(crate) fn unpack_reporting(
     tar_gz: &[u8],
     into: &Path,
+    keep: Keepable,
     progress: &mut Progress,
-) -> Result<BTreeMap<String, String>, String> {
+) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     // Counted first, to say how far it has got: reading the archive is quick beside writing it.
+    // With files to keep, each file's last copy in the archive is hashed too, to see which.
     let mut total = 0u64;
-    each_entry(tar_gz, &mut |_, file, _| {
+    let mut last: BTreeMap<String, String> = BTreeMap::new();
+    each_entry(tar_gz, &mut |rel, file, entry| {
         total += u64::from(file);
+        if file && keep.is_some() {
+            let mut bytes = Vec::new();
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("{}: {e}", rel.display()))?;
+            last.insert(slashed(&rel), hex(&bytes));
+        }
         Ok(())
     })?;
+    let kept: Vec<String> = keep.map_or_else(Vec::new, |keep| {
+        last.into_iter()
+            .filter(|(p, h)| keep.get(p) == Some(h))
+            .map(|(p, _)| p)
+            .collect()
+    });
+    let kept_set: HashSet<&str> = kept.iter().map(String::as_str).collect();
     progress(Step::Unpacking { done: 0, total });
     let mut files = BTreeMap::new();
     let mut made: HashSet<PathBuf> = HashSet::new();
@@ -440,6 +471,9 @@ pub(crate) fn unpack_reporting(
             std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
             return Ok(());
         }
+        if kept_set.contains(slashed(&rel).as_str()) {
+            return Ok(());
+        }
         // A path named twice is written in the order the archive gives it.
         if in_batch.contains(&rel) {
             write(&mut batch, &mut files)?;
@@ -463,7 +497,180 @@ pub(crate) fn unpack_reporting(
     if !batch.is_empty() {
         write(&mut batch, &mut files)?;
     }
-    Ok(files)
+    for p in &kept {
+        files.insert(
+            p.clone(),
+            keep.and_then(|k| k.get(p)).cloned().unwrap_or_default(),
+        );
+    }
+    Ok((files, kept))
+}
+
+/// Move each of `items` (files and folders, by their paths `/`-separated, each with how many files
+/// it holds) from folder `from` to the same place in folder `to`, over the computer's cores,
+/// telling `progress` (as [`Step::Unpacking`], from `done` of `total`) how many files have gone.
+/// A folder takes the place of one there that holds no files. Each one moved is added to `moved`,
+/// also when one fails.
+fn move_files(
+    items: &[(String, u64)],
+    from: &Path,
+    to: &Path,
+    moved: &mut Vec<(String, u64)>,
+    (done, total): (u64, u64),
+    progress: &mut Progress,
+) -> Result<(), String> {
+    let mut made: HashSet<PathBuf> = HashSet::new();
+    let mut done = done;
+    for part in items.chunks(BATCH) {
+        for (p, _) in part {
+            let there = to.join(p);
+            if there.is_dir() {
+                remove_empty(&there)?;
+            }
+            if let Some(d) = there.parent().filter(|d| !made.contains(*d)) {
+                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+                made.insert(d.to_path_buf());
+            }
+        }
+        let went = on_every(part, &|(p, _): &(String, u64)| {
+            Ok(std::fs::rename(from.join(p), to.join(p)).map_err(|e| format!("{p}: {e}")))
+        })?;
+        let mut failed = None;
+        for (item, r) in part.iter().zip(went) {
+            match r {
+                Ok(()) => {
+                    done += item.1;
+                    moved.push(item.clone());
+                }
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        progress(Step::Unpacking { done, total });
+    }
+    Ok(())
+}
+
+/// Folder `dir` and the folders in it, when none holds a file.
+///
+/// # Errors
+/// A file in it, or a folder that won't go.
+fn remove_empty(dir: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let p = e.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        if !p.is_dir() {
+            return Err(format!("{} is in the way", p.display()));
+        }
+        remove_empty(&p)?;
+    }
+    std::fs::remove_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// What to move to keep `kept` (each file of the new folder `new` that the old one gives it):
+/// whole, each highest folder whose every file, in the old folder and the new, is kept, and the
+/// other kept files one by one; each with how many files it holds. `as_fetched` is each file of
+/// the old folder as fetched and so still, and `changed` each the player changed, added or took
+/// away.
+fn moves(
+    kept: &[String],
+    new: &BTreeMap<String, String>,
+    as_fetched: &BTreeMap<String, String>,
+    changed: &[String],
+) -> Vec<(String, u64)> {
+    /// How many of `paths` each folder holds, by its path.
+    fn per_folder<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeMap<&'a str, u64> {
+        let mut out = BTreeMap::new();
+        for p in paths {
+            for (i, _) in p.match_indices('/') {
+                *out.entry(&p[..i]).or_insert(0) += 1;
+            }
+        }
+        out
+    }
+    let (n, k) = (per_folder(new.keys()), per_folder(kept.iter()));
+    let (f, c) = (per_folder(as_fetched.keys()), per_folder(changed.iter()));
+    let whole = |d: &str| {
+        let k = k.get(d).copied().unwrap_or(0);
+        n.get(d) == Some(&k) && f.get(d) == Some(&k) && !c.contains_key(d)
+    };
+    let mut out: Vec<(String, u64)> = Vec::new();
+    let mut taken: HashSet<&str> = HashSet::new();
+    for p in kept {
+        match p
+            .match_indices('/')
+            .map(|(i, _)| &p[..i])
+            .find(|d| whole(d))
+        {
+            Some(d) => {
+                if taken.insert(d) {
+                    out.push((d.to_owned(), k[d]));
+                }
+            }
+            None => out.push((p.clone(), 1)),
+        }
+    }
+    out
+}
+
+/// Folder `dir` as it was before an update a crash cut short: the update finished, when its new
+/// folder was whole and had taken the old one's place but for the last step, else the old folder
+/// put back and the files it had given the new one returned to it. Nothing for a folder no update
+/// was making.
+///
+/// # Errors
+/// A folder that can't be renamed, or a file that can't be moved back.
+fn recover(dir: &Path) -> Result<(), String> {
+    let (staging, old) = (staging_of(dir), old_of(dir));
+    if !dir.exists() && staging.join(MARKER).is_file() {
+        std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    } else if !dir.exists() && old.exists() {
+        std::fs::rename(&old, dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    if let (Some(f), true) = (fetched(dir), staging.is_dir()) {
+        // The files moved to the new folder are the ones as fetched that the old one lacks now.
+        let back: Vec<String> = f
+            .files
+            .iter()
+            .filter(|(p, h)| {
+                !dir.join(p).exists()
+                    && std::fs::read(staging.join(p)).is_ok_and(|b| hex(&b) == **h)
+            })
+            .map(|(p, _)| p.clone())
+            .collect();
+        let back: Vec<(String, u64)> = back.into_iter().map(|p| (p, 1)).collect();
+        let total = back.len() as u64;
+        move_files(
+            &back,
+            &staging,
+            dir,
+            &mut Vec::new(),
+            (0, total),
+            &mut |_| {},
+        )?;
+    }
+    for d in [&staging, &old] {
+        if d.exists() {
+            std::fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The folder an update of `dir` makes its new files in.
+fn staging_of(dir: &Path) -> PathBuf {
+    dir.with_file_name(format!(".{}-fetching", folder_name(dir)))
+}
+
+/// The folder `dir` is moved to while its new one takes its place.
+fn old_of(dir: &Path) -> PathBuf {
+    dir.with_file_name(format!(".{}-before", folder_name(dir)))
+}
+
+fn folder_name(dir: &Path) -> String {
+    dir.file_name()
+        .map_or_else(|| "world".into(), |n| n.to_string_lossy().into_owned())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -541,13 +748,16 @@ fn changes(dir: &Path, f: &Fetched, progress: &mut Progress) -> Result<Vec<Strin
 }
 
 /// Commit `commit` of `remote` (release `release`'s, when it is one) unpacked into `dir`, made
-/// whole before it takes `dir`'s place.
+/// whole before it takes `dir`'s place. Of the files `dir` has that `keep` says are as fetched,
+/// those the commit has as they are are moved into the new folder rather than written again (on
+/// any failure before it takes `dir`'s place, moved back), so an update writes only what changed.
 fn take(
     remote: &dyn Remote,
     branch: &str,
     release: Option<&str>,
     commit: &str,
     dir: &Path,
+    keep: Option<&Keep>,
     progress: &mut Progress,
 ) -> Result<(), String> {
     progress(Step::Downloading {
@@ -557,22 +767,26 @@ fn take(
     let archive = remote.archive_reporting(commit, &mut |done, total| {
         progress(Step::Downloading { done, total });
     })?;
-    let name = dir
-        .file_name()
-        .map_or_else(|| "world".into(), |n| n.to_string_lossy().into_owned());
-    let staging = dir.with_file_name(format!(".{name}-fetching"));
-    let old = dir.with_file_name(format!(".{name}-before"));
-    for d in [&staging, &old] {
-        if d.exists() {
-            std::fs::remove_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-    }
+    recover(dir)?;
+    let (staging, old) = (staging_of(dir), old_of(dir));
+    let mut moved = Vec::new();
     let made = (|| -> Result<(), String> {
         std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
-        let files = unpack_reporting(&archive, &staging, progress)?;
+        let (files, kept) = unpack_reporting(&archive, &staging, keep.map(|k| k.files), progress)?;
         if !files.contains_key("world.toml") {
             return Err(format!("{} holds no world.toml", remote.source()));
         }
+        let total = files.len() as u64;
+        let written = total - kept.len() as u64;
+        let items = keep.map_or_else(Vec::new, |k| moves(&kept, &files, k.files, k.changed));
+        move_files(
+            &items,
+            dir,
+            &staging,
+            &mut moved,
+            (written, total),
+            progress,
+        )?;
         let marker = Fetched {
             source: remote.source(),
             branch: branch.to_owned(),
@@ -587,8 +801,19 @@ fn take(
         }
         std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
     })();
-    if made.is_err() && old.exists() && !dir.exists() {
-        let _ = std::fs::rename(&old, dir);
+    if made.is_err() {
+        if old.exists() && !dir.exists() {
+            let _ = std::fs::rename(&old, dir);
+        }
+        let total = moved.iter().map(|(_, n)| n).sum();
+        let _ = move_files(
+            &moved,
+            &staging,
+            dir,
+            &mut Vec::new(),
+            (0, total),
+            &mut |_| {},
+        );
     }
     let _ = std::fs::remove_dir_all(&staging);
     let _ = std::fs::remove_dir_all(&old);
@@ -609,6 +834,7 @@ pub fn fetch(
     progress: &mut Progress,
 ) -> Result<PathBuf, String> {
     let dir = home.join(offered.folder);
+    recover(&dir)?;
     if dir.exists() {
         return Err(format!(
             "There is already a {} folder in {}.",
@@ -625,6 +851,7 @@ pub fn fetch(
         release.as_deref(),
         &commit,
         &dir,
+        None,
         progress,
     )?;
     Ok(dir.join("world.toml"))
@@ -843,6 +1070,7 @@ pub fn update(
     overwrite: bool,
     progress: &mut Progress,
 ) -> Result<Result<Updated, Vec<String>>, String> {
+    recover(dir)?;
     let f =
         fetched(dir).ok_or_else(|| format!("{} was not fetched by the launcher", dir.display()))?;
     let changed = changes(dir, &f, progress)?;
@@ -863,12 +1091,21 @@ pub fn update(
         }
         return Ok(Ok(Updated::Current { commit, release }));
     }
+    // The files as fetched, but those the player changed, which the newest release replaces.
+    let mut keep = f.files.clone();
+    for p in &changed {
+        keep.remove(p);
+    }
     take(
         remote,
         &f.branch,
         release.as_deref(),
         &commit,
         dir,
+        Some(&Keep {
+            files: &keep,
+            changed: &changed,
+        }),
         progress,
     )?;
     Ok(Ok(Updated::Moved {
@@ -1274,6 +1511,222 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// A long-ago time, which a file keeps when it is moved and loses when it is written.
+    fn long_ago() -> std::time::SystemTime {
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)
+    }
+
+    fn set_long_ago(p: &Path) {
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(long_ago())
+            .unwrap();
+    }
+
+    fn written_since(p: &Path) -> bool {
+        std::fs::metadata(p).unwrap().modified().unwrap() != long_ago()
+    }
+
+    /// An update writes only the files the newer release changed or added: one it has as it was is
+    /// kept, not written again, a changed one takes its new bytes, a dropped one goes, and the
+    /// folder is then as fetched; the files are all said as unpacked.
+    #[test]
+    fn an_update_writes_only_the_files_that_changed() {
+        let home = home("changed-only");
+        let remote = Fake::new(vec![
+            ("world.toml", WORLD),
+            ("base/emergence/same.toml", "[[weenie]]\nclass = 1\n"),
+            ("base/emergence/changed.toml", "[[weenie]]\nclass = 2\n"),
+            ("base/emergence/dropped.toml", "[[weenie]]\nclass = 3\n"),
+            ("base/untouched/a.toml", "[[weenie]]\nclass = 5\n"),
+            ("base/untouched/deep/b.toml", "[[weenie]]\nclass = 6\n"),
+        ]);
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        for f in ["world.toml", "same.toml", "changed.toml"] {
+            let p = if f == "world.toml" {
+                dir.join(f)
+            } else {
+                dir.join("base/emergence").join(f)
+            };
+            set_long_ago(&p);
+        }
+        remote.commit(vec![
+            ("world.toml", WORLD),
+            ("base/emergence/same.toml", "[[weenie]]\nclass = 1\n"),
+            ("base/emergence/changed.toml", "[[weenie]]\nclass = 20\n"),
+            ("base/added/new.toml", "[[weenie]]\nclass = 4\n"),
+            ("base/untouched/a.toml", "[[weenie]]\nclass = 5\n"),
+            ("base/untouched/deep/b.toml", "[[weenie]]\nclass = 6\n"),
+        ]);
+        let mut told = Vec::new();
+        let updated = super::update(&remote, dir, false, &mut |s| told.push(s)).unwrap();
+        assert!(matches!(updated, Ok(Updated::Moved { .. })), "{updated:?}");
+
+        let em = dir.join("base/emergence");
+        assert!(!written_since(&dir.join("world.toml")), "kept");
+        assert!(!written_since(&em.join("same.toml")), "kept");
+        assert!(written_since(&em.join("changed.toml")));
+        assert_eq!(
+            std::fs::read_to_string(em.join("changed.toml")).unwrap(),
+            "[[weenie]]\nclass = 20\n"
+        );
+        assert!(dir.join("base/added/new.toml").exists());
+        assert!(!em.join("dropped.toml").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/untouched/deep/b.toml")).unwrap(),
+            "[[weenie]]\nclass = 6\n"
+        );
+        assert_eq!(
+            told.iter()
+                .rev()
+                .find(|s| matches!(s, Step::Unpacking { .. })),
+            Some(&Step::Unpacking { done: 6, total: 6 })
+        );
+        // Every file is as the record says it was fetched.
+        assert!(
+            matches!(update(&remote, dir).unwrap(), Updated::Current { .. }),
+            "as fetched"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The files an update keeps are moved a whole folder at a time where every file of the folder,
+    /// old and new, is kept, and one by one elsewhere: never a folder that a changed, added or
+    /// dropped file is in, or one holding a file the player changed or added.
+    #[test]
+    fn kept_files_move_by_their_highest_folder_whose_every_file_is_kept() {
+        let map = |paths: &[&str]| -> BTreeMap<String, String> {
+            paths
+                .iter()
+                .map(|p| ((*p).to_owned(), "h".to_owned()))
+                .collect()
+        };
+        let old = map(&[
+            "world.toml",
+            "base/a/x.toml",
+            "base/a/deep/y.toml",
+            "base/b/x.toml",
+            "base/b/gone.toml",
+            "base/c/x.toml",
+            "base/d/x.toml",
+            "patches/p/x.toml",
+        ]);
+        let new = map(&[
+            "world.toml",
+            "base/a/x.toml",
+            "base/a/deep/y.toml",
+            "base/b/x.toml",
+            "base/c/x.toml",
+            "base/c/added.toml",
+            "base/d/x.toml",
+            "patches/p/x.toml",
+        ]);
+        let kept: Vec<String> = [
+            "base/a/deep/y.toml",
+            "base/a/x.toml",
+            "base/b/x.toml",
+            "base/c/x.toml",
+            "base/d/x.toml",
+            "patches/p/x.toml",
+            "world.toml",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let changed = ["base/d/mine.toml".to_owned()];
+        assert_eq!(
+            moves(&kept, &new, &old, &changed),
+            [
+                ("base/a".to_owned(), 2),
+                ("base/b/x.toml".to_owned(), 1),
+                ("base/c/x.toml".to_owned(), 1),
+                ("base/d/x.toml".to_owned(), 1),
+                ("patches".to_owned(), 1),
+                ("world.toml".to_owned(), 1),
+            ]
+        );
+    }
+
+    /// A file the player changed is written again from the release they said may replace it, even
+    /// when the release has it as it was fetched.
+    #[test]
+    fn an_update_over_the_players_changes_writes_the_files_they_changed() {
+        let home = home("changed-only-overwrite");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap();
+        std::fs::write(dir.join("world.toml"), "mine").unwrap();
+        remote.commit(files("two"));
+        update_overwriting(&remote, dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("world.toml")).unwrap(),
+            WORLD
+        );
+        assert!(matches!(
+            update(&remote, dir).unwrap(),
+            Updated::Current { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// An update a crash cut short is undone before the next, when its new folder hadn't taken the
+    /// old one's place: the files the old folder had given the new one are back, and nothing of
+    /// the new one is left. When the new folder was whole and had taken its place but for the last
+    /// step, the update is finished.
+    #[test]
+    fn an_update_a_crash_cut_short_is_undone_or_finished() {
+        let home = home("crash");
+        let remote = Fake::new(files("one"));
+        let world = fetch(&remote, &OFFERED[0], &home).unwrap();
+        let dir = world.parent().unwrap().to_path_buf();
+        let (staging, old) = (staging_of(&dir), old_of(&dir));
+
+        // Cut short while the old folder was giving the new one its files.
+        std::fs::create_dir_all(staging.join("base/emergence")).unwrap();
+        std::fs::write(staging.join("base/emergence/pack.toml"), "two").unwrap();
+        std::fs::rename(dir.join("world.toml"), staging.join("world.toml")).unwrap();
+        assert!(matches!(
+            update(&remote, &dir).unwrap(),
+            Updated::Current { .. }
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("world.toml")).unwrap(),
+            WORLD
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "one"
+        );
+        assert!(!staging.exists());
+
+        // Cut short between the old folder going and the whole new one taking its place.
+        remote.commit(files("two"));
+        let newer = home.join("newer");
+        fetch(
+            &remote,
+            &Offered {
+                folder: "newer",
+                ..OFFERED[0]
+            },
+            &home,
+        )
+        .unwrap();
+        std::fs::rename(&dir, &old).unwrap();
+        std::fs::rename(&newer, &staging).unwrap();
+        assert!(matches!(
+            update(&remote, &dir).unwrap(),
+            Updated::Current { .. }
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("base/emergence/pack.toml")).unwrap(),
+            "two"
+        );
+        assert!(!staging.exists() && !old.exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// A repository of more files than one batch holds is unpacked and checked whole, each file as
     /// the archive has it, and a path the archive names twice takes its later bytes.
     #[test]
@@ -1301,7 +1754,8 @@ mod tests {
         }
         let into = home.join("unpacked");
         let mut told = Told::default();
-        let files = unpack_reporting(&tar_gz, &into, &mut |s| told.steps.push(s)).unwrap();
+        let (files, _) =
+            unpack_reporting(&tar_gz, &into, None, &mut |s| told.steps.push(s)).unwrap();
         assert_eq!(files.len(), count + 1);
         assert_eq!(
             std::fs::read_to_string(into.join("world.toml")).unwrap(),
