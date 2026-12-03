@@ -1356,6 +1356,9 @@ pub struct CharacterStats {
     /// the body is standing on stale contact state.
     pub teleports_committed: u64,
     pub teleports_uncommitted: u64,
+    /// Teleports to a block whose static objects were not in yet: the body waited out of the
+    /// world for them ([`Character::wait_for_cells_at`]).
+    pub teleports_waiting: u64,
     /// Body-turn requests sent by the camera to the command interpreter
     /// — `MovePlayer` with mouse turning on, `TurnToHeading` in first person — and the
     /// `StopDrift` requests from its dead zone.
@@ -1883,6 +1886,32 @@ impl Character {
         // begun again from there: drawn on from the ticks before, it would be shown turning
         // across from the way it faced where it was.
         self.between.begin_again();
+    }
+
+    /// [`Self::teleport`] to a place whose block's static objects are not in yet: as the game
+    /// does for a destination it has not loaded, the body is put in no cell, its position kept as
+    /// the destination it was sent to, and left there out of the world and still, until the block
+    /// is whole and it enters it from that destination, standing on what is there then.
+    /// Put down at once, it would stand on whatever lies under the missing statics: the floor
+    /// under a dais, inside the dais once it comes.
+    pub fn wait_for_cells_at(&mut self, pos: Position) {
+        let mut cell = pos.cell;
+        let mut origin = pos.frame.origin;
+        if dereth_physics::landdefs::is_outdoors(cell) {
+            dereth_physics::landdefs::adjust_to_outside(&mut cell, &mut origin);
+        }
+        let there = Position::new(cell, Frame::new(origin, pos.frame.rotation));
+        self.world.remove_shadows_from_cells(self.handle);
+        self.world.leave_cell(self.handle);
+        if let Some(o) = self.world.get_mut(self.handle) {
+            o.position = there;
+            o.update_time = 0.0;
+            o.transient_state.set_active_bit(false);
+        }
+        self.stats.teleports_waiting += 1;
+        self.refresh_env();
+        self.between.begin_again();
+        self.reset_viewer();
     }
 
     /// The viewer half of [`Self::teleport`].

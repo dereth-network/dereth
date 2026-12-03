@@ -377,8 +377,24 @@ impl ObjectPhysics {
         let Some(position) = world.get(handle).map(|body| body.position) else {
             return false;
         };
-        let entered = world.set_position(handle, &position)
-            && world.get(handle).is_some_and(|body| body.cell.is_some());
+        let placed = world.set_position(handle, &position);
+        let mut entered = placed && world.get(handle).is_some_and(|body| body.cell.is_some());
+        // A place the body cannot be put down at, in a block that is whole, keeps the body there,
+        // in its cells and live, as an arrival refused there does
+        // (CD-refused-arrival-stays-at-its-spot): it can walk out, rather than wait out of the
+        // world for ever.
+        let block = position.cell.landblock();
+        if !placed
+            && world.land().landblock_resident(block)
+            && !world.land().cells_loaded_ahead(block)
+        {
+            world.enter_cell(handle, position.cell);
+            if let Some(body) = world.get_mut(handle) {
+                body.position = position;
+            }
+            world.calc_cross_cells(handle, false);
+            entered = world.get(handle).is_some_and(|body| body.cell.is_some());
+        }
         if entered {
             self.lost.remove(&id);
         }

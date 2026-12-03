@@ -1848,6 +1848,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.landblock-arrival.an-arriving-player-waits-for-the-blocks-statics-and-stands-on-them",
+        says: "A player the server teleports into a landblock whose static objects are not in \
+               yet waits out of the world, in no cell, at the place he was sent to, and enters \
+               there once the block is whole: sent onto a dais, he stands on the dais, never \
+               inside it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1622-ARRIVAL-WAITS"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_player_portalled_onto_a_dais_whose_block_is_loading_waits_and_then_stands_on_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics",
         says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it. So does an object                the client still holds after a portal trip, while its block lies beyond the scenery                the client grows: back home, the portal stands on its dais. One already standing \
                there stays put while the player walks out of that scenery and back, its block \

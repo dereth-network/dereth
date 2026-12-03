@@ -484,3 +484,141 @@ fn the_physics_step_waits_while_the_cells_round_the_player_load_after_a_portal_t
         app.timer.cur_time
     );
 }
+
+/// Behaviour: world.landblock-arrival.an-arriving-player-waits-for-the-blocks-statics-and-stands-on-them
+///
+/// **A player portalled onto the top of a dais whose block is still loading waits out of the world
+/// until the block is whole, and then stands on the dais, never inside it.** The Holtburg
+/// Redoubt's hall is kept loading for two seconds after the server's teleport onto its dais: the
+/// body is in no cell meanwhile, held at the place it was sent to. Once the block is built, the
+/// body stands on the dais top, 0.92 m above the floor, where a teleport there puts it when the
+/// block is already whole. Put down at once, it lands on the floor under the missing dais and
+/// stands inside it once the dais comes.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_player_portalled_onto_a_dais_whose_block_is_loading_waits_and_then_stands_on_it() {
+    const DAIS_CELL: u32 = 0x0163_0137;
+    const DAIS_TOP: f32 = -11.08;
+    let (mut app, mut shell) = logged_in();
+    let body = |app: &App<NullShell>| {
+        let c = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let b = c.world.get(c.handle).expect("the body");
+        (b.cell, b.position.frame.origin)
+    };
+
+    sim_mut(&mut app).hold_streaming(true);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(DAIS_CELL, Vec3::new(47.0, -25.75, DAIS_TOP), 1),
+    );
+    let until = app.timer.cur_time + 2.0;
+    while app.timer.cur_time < until {
+        assert!(app.frame(&mut shell));
+        let (cell, at) = body(&app);
+        assert_eq!(
+            cell, None,
+            "the body entered a block whose statics are missing"
+        );
+        assert_eq!(
+            at,
+            Vec3::new(47.0, -25.75, DAIS_TOP),
+            "the body left the place it was sent to"
+        );
+    }
+
+    sim_mut(&mut app).hold_streaming(false);
+    through_the_tunnel(&mut app, &mut shell);
+    let until = app.timer.cur_time + 1.0;
+    while app.timer.cur_time < until {
+        assert!(app.frame(&mut shell));
+    }
+    // On the dais top, where a teleport to the same spot puts the body when the block is already
+    // whole: the placement's own nudge (0.8 m here) clears the body's spheres.
+    let (cell, at) = body(&app);
+    assert_eq!(
+        cell,
+        Some(CellId(DAIS_CELL)),
+        "the body is not in the dais's cell"
+    );
+    assert!(
+        (at.z - DAIS_TOP).abs() < 0.1
+            && dereth_primitives::num::math::hypotf(at.x - 47.0, at.y + 25.75) < 1.0,
+        "the body stands at {at:?}, not on the dais top at z {DAIS_TOP}"
+    );
+}
+
+/// Behaviour: movement.teleport.a-refused-arrival-stays-where-it-was-put-and-walks-out
+///
+/// **A teleport to a place the body cannot be put down at, whose block is still loading, keeps
+/// the body at that place once the block is whole: in the room and live, not out of the world.**
+/// The training academy's first room, its feet sent 0.45 m under the floor, with the block kept
+/// loading for two seconds after the server's teleport.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_refused_arrival_that_waited_for_its_block_stays_where_it_was_put() {
+    const ROOM: u32 = 0x7F03_0100;
+    let (mut app, mut shell) = logged_in();
+    let body = |app: &App<NullShell>| {
+        let c = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let b = c.world.get(c.handle).expect("the body");
+        (b.cell, b.position.frame.origin)
+    };
+    // Premise: put down above the floor, the body stands on it.
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(ROOM, Vec3::new(150.0, -230.0, -11.3), 1),
+    );
+    through_the_tunnel(&mut app, &mut shell);
+    let floor = body(&app).1;
+    // Away, and back to the same spot 0.45 m under the floor while the block loads.
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(AWAY, Vec3::new(12.0, 12.0, 300.0), 2),
+    );
+    through_the_tunnel(&mut app, &mut shell);
+    let sunk = Vec3::new(floor.x, floor.y, floor.z - 0.45);
+    sim_mut(&mut app).hold_streaming(true);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(&mut app, &mut shell, &teleport_to(ROOM, sunk, 3));
+    let until = app.timer.cur_time + 2.0;
+    while app.timer.cur_time < until {
+        assert!(app.frame(&mut shell));
+        assert_eq!(
+            body(&app).0,
+            None,
+            "the body entered a block whose statics are missing"
+        );
+    }
+    sim_mut(&mut app).hold_streaming(false);
+    through_the_tunnel(&mut app, &mut shell);
+    let (cell, at) = body(&app);
+    assert_eq!(cell, Some(CellId(ROOM)), "the body is out of the room");
+    assert!(
+        (at.x - sunk.x).abs() < 1e-3 && (at.y - sunk.y).abs() < 1e-3,
+        "the body is not where it was sent: {at:?} against {sunk:?}"
+    );
+}

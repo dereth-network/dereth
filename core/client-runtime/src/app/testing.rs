@@ -85,6 +85,7 @@ pub fn apply_player_teleport(
     character: &mut crate::character::Character,
 ) -> Option<dereth_primitives::Position> {
     let pos = objects.take_player_teleport()?;
+    built_by_the_window(pos, character);
     apply_player_teleport_at(pos, character);
     Some(pos)
 }
@@ -101,8 +102,18 @@ pub fn complete_player_teleport(
     send_movement: impl FnOnce(&crate::character::Character),
 ) -> Option<dereth_primitives::Position> {
     let pos = objects.take_player_teleport()?;
+    built_by_the_window(pos, character);
     complete_player_teleport_at(pos, character, movement, input, send_movement);
     Some(pos)
+}
+
+/// A component test has no landscape window: the destination's block stands as the window would
+/// have it once built, with its static objects, so the body arrives into a whole block rather
+/// than waiting for a window that never comes.
+fn built_by_the_window(pos: dereth_primitives::Position, character: &crate::character::Character) {
+    character
+        .land()
+        .load_built_block_cells(pos.cell.landblock());
 }
 
 /// The accepted blip: the server putting the player back, then the answering position event,

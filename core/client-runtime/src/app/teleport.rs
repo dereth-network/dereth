@@ -379,6 +379,19 @@ impl<S: Shell> App<S> {
                         },
                     );
                     self.events.push(FrameEvent::PlayerTeleportApplied);
+                    // A body waiting out of the world for its block's statics is lost there, as a
+                    // body whose destination is not loaded is: it enters when the block is whole.
+                    let waiting = character
+                        .world
+                        .get(character.handle)
+                        .filter(|body| body.cell.is_none())
+                        .map(|body| body.position.cell);
+                    if let Some(cell) = waiting {
+                        self.objects.player_waits_for_cells(
+                            cell,
+                            dereth_primitives::LocalTime(self.timer.cur_time),
+                        );
+                    }
                     if !had_previous_cell || pos.cell != previous_cell {
                         // Cell-release processing sees the body after the simple position set has
                         // committed the destination. Publish that live membership before the

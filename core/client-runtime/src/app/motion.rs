@@ -80,7 +80,13 @@ pub(super) fn apply_player_teleport_at(
     // LINT-OK: a cell id's top 16 bits are its landblock. Not a float conversion.
     let block = dereth_primitives::LandblockId((pos.cell.0 >> 16) as u16);
     character.land().load_block_cells_ahead(block);
-    character.teleport(pos);
+    // A block whose static objects are not in yet is, for the body, a block not loaded: it waits
+    // out of the world for them, and enters at its destination once they are.
+    if dereth_physics::LandSource::cells_loaded_ahead(character.land().as_ref(), block) {
+        character.wait_for_cells_at(pos);
+    } else {
+        character.teleport(pos);
+    }
     // The player-position-updated (teleport) path calls teleport_hook after the position set. Keep
     // this on the accepted TELEPORT_TS edge, not Character::teleport's initial-placement callers.
     character.player_teleport_hook();

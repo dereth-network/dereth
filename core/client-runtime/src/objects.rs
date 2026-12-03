@@ -870,7 +870,8 @@ impl ObjectStream {
                 .find_map(|(cell, lost)| {
                     (cell.is_outdoor()
                         && lost.objects.contains(&player)
-                        && world.land().landblock_resident(cell.landblock()))
+                        && world.land().landblock_resident(cell.landblock())
+                        && !world.land().cells_loaded_ahead(cell.landblock()))
                     .then_some(player)
                 })
         });
@@ -1073,6 +1074,17 @@ impl ObjectStream {
                     position.frame.origin
                 );
             }
+        }
+    }
+
+    /// The local body arrived where its block's static objects are not in yet, and waits out of
+    /// the world: lost under `cell`, the cell it was sent to, with the destruction deadline that
+    /// leaving the world gives it, until the block is whole and it enters there
+    /// ([`Self::sync_physics_at`]).
+    pub fn player_waits_for_cells(&mut self, cell: dereth_primitives::CellId, now: LocalTime) {
+        if let Some(player) = self.world.player {
+            self.world
+                .failed_physics_reentry(player, cell, ServerTime(now.0));
         }
     }
 

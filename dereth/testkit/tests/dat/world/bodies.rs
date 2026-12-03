@@ -277,6 +277,10 @@ pub fn a_teleport_onto_another_player_is_deflected_only_by_a_creature() {
         // The production arrival, which is what an accepted teleport reaches.
         let mut movement = MovementCommands::default();
         let mut input = CharacterInput::default();
+        // This scene has no landscape window: the destination's block stands as the window
+        // would have it once built, with its static objects, so the body arrives in it at once.
+        c.land()
+            .load_built_block_cells(destination.cell.landblock());
         dereth_client_runtime::app::complete_player_teleport_at(
             destination,
             &mut c,

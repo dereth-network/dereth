@@ -240,6 +240,15 @@ impl Round {
                 self.log[self.log.len().saturating_sub(12)..].join("\n")
             )
         };
+        // The local body too, once it has arrived: never in a block whose statics are missing.
+        if let Some(cell) = c.world.get(c.handle).and_then(|b| b.cell) {
+            if dereth_physics::LandSource::cells_loaded_ahead(c.land().as_ref(), cell.landblock()) {
+                fail(format!(
+                    "the player stands in {:#010X}, whose block's statics are missing",
+                    cell.0
+                ));
+            }
+        }
         for s in &self.served {
             let body = c.world.by_object_id(s.id).and_then(|h| c.world.get(h));
             if let Some(cell) = body.and_then(|b| b.cell) {
@@ -286,6 +295,26 @@ impl Round {
                 self.serve();
                 self.check(seed);
             }
+        }
+    }
+
+    /// The body, sent onto something raised, stands on it once it has arrived.
+    fn land_on(&self, sent: Position, seed: u64) {
+        let c = self
+            .app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let body = c.world.get(c.handle).expect("the body");
+        if body.cell.is_some() && (body.position.frame.origin.z - sent.frame.origin.z).abs() > 0.15
+        {
+            panic!(
+                "seed {seed}: the player sent onto {:?} stands at {:?}",
+                sent.frame.origin, body.position.frame.origin
+            );
         }
     }
 
@@ -343,6 +372,11 @@ fn round(seed: u64, steps: usize) -> Round {
         Place {
             at: redoubt(0x0163_0136, 48.75, -23.0, -12.0),
             walkable: true,
+        },
+        // On top of the dais.
+        Place {
+            at: redoubt(0x0163_0137, 47.0, -25.75, -11.08),
+            walkable: false,
         },
         raised(0x0263, 96.0, 96.0),
         raised(0x0363, 96.0, 96.0),
@@ -435,6 +469,10 @@ fn round_with(
                     sim_mut(&mut r.app).hold_streaming(false);
                 }
                 r.run(1.0, seed);
+                // A trip onto something raised, such as the dais, lands on it, never under it.
+                if !to.walkable && to.at.cell.0 & 0xFFFF >= 0x100 {
+                    r.land_on(to.at, seed);
+                }
             }
             // A walk to a place one or two blocks off.
             8..=12 => {
