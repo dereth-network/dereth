@@ -2396,9 +2396,10 @@ fn pin(tag: &str, sha256: &str) -> empyrean_common::test_paths::TestedRelease {
 /// A layer's pack fetched from a world repository's releases: the manifest of a release named or
 /// the newest's, by the digest GitHub publishes, the one pack the layer names, in whichever
 /// release holds it, checked against the manifest's SHA-256, dataset id and era, and cached by its
-/// dataset id, so a layer of the same world in another release is fetched from the cache. A layer
-/// whose world no release packs is refused with how to build it; a pack or a manifest that isn't
-/// the one it must be is refused, and nothing is cached.
+/// dataset id, so a layer of the same world in another release is fetched from the cache while it
+/// is the pack that release hashes, and fetched again and replaced when it isn't. A layer whose
+/// world no release packs is refused with how to build it; a pack or a manifest that isn't the one
+/// it must be is refused, and nothing is cached.
 #[test]
 fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_its_dataset_id() {
     use crate::fetch::Version;
@@ -2489,26 +2490,31 @@ fn a_layers_pack_is_fetched_from_the_release_its_manifest_names_and_cached_by_it
     .expect("fetched");
     assert_eq!(again, shadows);
     assert_eq!(*net.downloads.borrow(), ["v0.1.0/manifest.json"]);
-    // A cached file that isn't the layer's world is refused, and said how to mend.
+    // A cached file under the layer's dataset id that isn't the pack the manifest hashes (another
+    // release's pack of the same world, its table rows changed, say) is fetched again and replaced.
     let wrong = dir.0.join("wrong");
     std::fs::create_dir_all(&wrong).expect("folder");
-    std::fs::copy(
-        &shadows,
-        wrong.join(format!("test-world-{}.pack", m2.layers[0].dataset_id)),
-    )
-    .expect("copied");
-    let e = fetch(
+    let stale = wrong.join(format!("test-world-{}.pack", m2.layers[0].dataset_id));
+    std::fs::copy(&shadows, &stale).expect("copied");
+    net.downloads.borrow_mut().clear();
+    let mended = fetch(
         &RepoOptions {
             dir: Some(wrong),
             ..opts(newest, "base")
         },
         &net,
     )
-    .expect_err("refused");
-    assert!(
-        e.contains("the cached pack isn't the layer's") && e.contains("is dataset"),
-        "{e}"
+    .expect("fetched again");
+    assert_eq!(mended, stale);
+    assert_eq!(
+        std::fs::read(&mended).expect("cached"),
+        std::fs::read(root.join("v0.1.0").join("base.pack")).expect("released"),
+        "the stale pack is replaced"
     );
+    assert!(net
+        .downloads
+        .borrow()
+        .contains(&"v0.1.0/base.pack".to_owned()));
     // A layer whose world no release packs, and a layer the world doesn't have.
     let e = fetch(&opts(newest, "1999-12-sudden-season"), &net).expect_err("refused");
     assert!(

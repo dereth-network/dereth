@@ -391,6 +391,15 @@ pub fn layer_of<'m>(manifest: &'m Manifest, id: &str) -> Result<&'m Layer, Strin
     })
 }
 
+/// The SHA-256 of the file at `path`, read in pieces.
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::Digest as _;
+    let mut h = sha2::Sha256::new();
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// Whether the pack at `path` is layer `layer`'s world: its dataset id and era.
 fn check_pack(path: &Path, layer: &Layer) -> Result<(), String> {
     let p =
@@ -453,7 +462,16 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
         ));
     };
     let dest = dir.join(line.pack_name(&layer.dataset_id));
-    if dest.is_file() {
+    // A pack of the same world made by another release (its table rows, say) is cached under the
+    // same name: it is used again only when it is the pack the manifest hashes, else replaced.
+    let cached_is_it = dest.is_file() && file_sha256(&dest)? == pack.sha256;
+    if dest.is_file() && !cached_is_it {
+        println!(
+            "the cached pack of dataset {} isn't {} {}'s: fetching it again",
+            layer.dataset_id, manifest.world, manifest.release
+        );
+    }
+    if cached_is_it {
         check_pack(&dest, layer).map_err(|e| {
             format!(
                 "the cached pack isn't the layer's: {e}. Delete {} and fetch again",

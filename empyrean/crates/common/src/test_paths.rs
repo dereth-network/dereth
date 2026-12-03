@@ -334,13 +334,36 @@ pub fn world_repo_pack_in(
         let dataset = layer["dataset_id"]
             .as_str()
             .ok_or("a layer with no dataset id")?;
-        dir.join(line.pack_name(dataset))
+        let path = dir.join(line.pack_name(dataset));
+        // The cache keeps one pack a world, by its dataset id; another release's pack of the same
+        // world (its table rows changed, say) isn't this release's.
+        if let (true, Some(want)) = (path.is_file(), pack["sha256"].as_str()) {
+            let found = file_sha256(&path)?;
+            if found != want {
+                return Err(format!(
+                    "{} is another release's pack of the world, not the one the tests pin ({want}):                      `cargo run --profile test-release -p empyrean-import -- fetch --world {} --version {}` fetches it",
+                    path.display(),
+                    line.id,
+                    pin.map_or("", |p| p.tag)
+                ));
+            }
+        }
+        path
     };
     if path.is_file() {
         Ok(path)
     } else {
         Err(format!("{} is missing", path.display()))
     }
+}
+
+/// The SHA-256 of the file at `path`, lowercase hex.
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The newest release in a folder of releases: the highest tag of a folder holding a manifest.
@@ -480,11 +503,12 @@ mod tests {
 
     /// A pinned world line's manifest is read only when it is the release the build pins: the
     /// cached copy fetch keeps, or a folder of releases', each checked by its SHA-256; another
-    /// manifest under that name is refused, and none at all says how to fetch it.
+    /// manifest under that name is refused, and none at all says how to fetch it. A cached pack
+    /// is read only when it is the pinned release's: another release's of the same world is refused.
     #[test]
     fn a_pinned_world_lines_manifest_must_be_the_pinned_one() {
         use sha2::{Digest, Sha256};
-        let manifest = br#"{"format":2,"world":"empyrean-world","release":"v0.1.0","layers":[{"id":"base","dataset_id":"ab","era":"launch","written":true,"pack":{"release":"v0.1.0","asset":"base.pack","sha256":"00","size":1}}]}"#;
+        let manifest = br#"{"format":2,"world":"empyrean-world","release":"v0.1.0","layers":[{"id":"base","dataset_id":"ab","era":"launch","written":true,"pack":{"release":"v0.1.0","asset":"base.pack","sha256":"d55b179625eddb11f50e77ddd1bb9660f7373879e56123ffdc1e0a9d9ff30428","size":6}}]}"#;
         let sha: String = Sha256::digest(manifest)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -505,6 +529,11 @@ mod tests {
             world_repo_pack_in(&line, pin, None, Some(cache.clone())),
             Ok(cache.join(line.pack_name("ab")))
         );
+        // Another release's pack of the same world, under the same dataset id: refused.
+        std::fs::write(cache.join(line.pack_name("ab")), b"a later pack").unwrap();
+        let stale = world_repo_pack_in(&line, pin, None, Some(cache.clone())).unwrap_err();
+        assert!(stale.contains("another release's pack"), "{stale}");
+        std::fs::write(cache.join(line.pack_name("ab")), b"a pack").unwrap();
         std::fs::write(cache.join(line.manifest_name("v0.1.0")), b"{\"layers\":[]}").unwrap();
         let other = world_repo_pack_in(&line, pin, None, Some(cache.clone())).unwrap_err();
         assert!(

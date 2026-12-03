@@ -1117,3 +1117,37 @@ fn with_a_token_a_worlds_newest_release_of_all_is_read_its_files_through_the_api
     assert!(drafts_release(b"[]", None).is_err());
     assert!(drafts_release(br#"{"message":"Bad credentials"}"#, None).is_err());
 }
+
+/// A layer's pack is fetched into a folder of its own beside the world, emptied of whatever an
+/// earlier fetch left there, so the world's own import tool, whatever its version, never hands back
+/// a pack it cached under the layer's dataset id that a later release replaced.
+#[test]
+fn a_pack_is_fetched_into_an_empty_folder_of_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("world.pack.new");
+    let left = temp.path().join("pack-fetch");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(
+        left.join("empyrean-world-newdereth-d34b.pack"),
+        b"v0.1.2's pack",
+    )
+    .unwrap();
+    let folder = fresh_fetch_folder(&out).unwrap();
+    assert_eq!(folder, left);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "emptied");
+    let line = line_of("newdereth").unwrap();
+    let to = Served {
+        world: "empyrean-world-newdereth".into(),
+        release: "v0.1.3".into(),
+        layer: "2026-12-emergence".into(),
+        dataset_id: "d34b".into(),
+        digest: None,
+        pack_sha256: Some("4750".into()),
+        land: None,
+        version: None,
+    };
+    let args = pack_arguments(line, &to, &out, &folder);
+    let at = args.iter().position(|a| a == "--dir").expect("--dir");
+    assert_eq!(args[at + 1], folder.as_os_str());
+    assert_eq!(args.last().unwrap(), out.as_os_str());
+}

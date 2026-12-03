@@ -612,24 +612,53 @@ impl Import {
     }
 }
 
+/// The folder a layer's pack bound for `out` is fetched into: beside it, emptied first and removed
+/// afterwards. The world's own `empyrean-import` caches a pack under its world's dataset id, and
+/// every one through Empyrean 0.4.2 reuses a cached pack of that id though a later release's pack
+/// of the same world differs (its table rows, say); a folder of its own never holds one.
+///
+/// # Errors
+/// A folder that can't be emptied or made.
+fn fresh_fetch_folder(out: &Path) -> Result<PathBuf, String> {
+    let folder = out.parent().unwrap_or(out).join("pack-fetch");
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    Ok(folder)
+}
+
+/// `empyrean-import fetch`'s arguments for layer `to` of `line`'s world, its pack written to `out`
+/// and fetched into `folder` ([`fresh_fetch_folder`]).
+fn pack_arguments(line: &Line, to: &Served, out: &Path, folder: &Path) -> Vec<std::ffi::OsString> {
+    vec![
+        "fetch".into(),
+        "--world".into(),
+        line.line.into(),
+        "--version".into(),
+        to.release.clone().into(),
+        "--layer".into(),
+        to.layer.clone().into(),
+        "--dir".into(),
+        folder.as_os_str().to_owned(),
+        "--pack".into(),
+        "--out".into(),
+        out.as_os_str().to_owned(),
+    ]
+}
+
 impl Fetcher for Import {
     fn pack(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
         let dir = out.parent().unwrap_or(out);
-        self.run(
-            &[
-                "fetch".as_ref(),
-                "--world".as_ref(),
-                line.line.as_ref(),
-                "--version".as_ref(),
-                to.release.as_ref(),
-                "--layer".as_ref(),
-                to.layer.as_ref(),
-                "--pack".as_ref(),
-                "--out".as_ref(),
-                out.as_os_str(),
-            ],
-            dir,
-        )
+        let folder = fresh_fetch_folder(out)?;
+        let arguments = pack_arguments(line, to, out, &folder);
+        let args: Vec<&std::ffi::OsStr> = arguments
+            .iter()
+            .map(std::ffi::OsString::as_os_str)
+            .collect();
+        let fetched = self.run(&args, dir);
+        let _ = std::fs::remove_dir_all(&folder);
+        fetched
     }
 
     fn build(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
