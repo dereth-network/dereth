@@ -21,6 +21,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - World releases now include each layer's world SQL, zipped.
 - Fixed a world update failing when an older copy of its pack was cached.
 - New Dereth worlds start much faster.
+- Every world gets its data patches ready at start in seconds, not half a minute.
 
 ## 0.4.2 (2026-12-03)
 - New Dereth servers take any land of the world's format, not one exact build.

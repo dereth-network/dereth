@@ -76,7 +76,7 @@ pub struct DddManagerState {
 /// client is sent the same bytes for it, which are the bytes the patch's size was counted from.
 /// It is kept in memory, as compressed as the patch itself: a world whose overlay patches clients
 /// sends all of it to each new one.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CompressedRecords {
     records: HashMap<(DatDatabaseType, u32), Arc<[u8]>>,
 }
@@ -116,14 +116,36 @@ pub type MissingIterations = HashMap<DatDatabaseType, DotNetDict<u32, Vec<u32>>>
 
 // ACE: DDDManager.Initialize
 pub fn initialize(state: &mut DddManagerState, dats: &DatManager) {
-    init_iterations(state, DatDatabaseType::Portal, dats.portal_dat());
-    init_iterations(state, DatDatabaseType::Cell, dats.cell_dat());
-    init_iterations(state, DatDatabaseType::Language, dats.language_dat());
+    initialize_with(state, dats, cores());
+}
+
+/// Not ACE: [`initialize`] with each database's files sized on `threads` threads; the state is
+/// the same whatever their number.
+pub fn initialize_with(state: &mut DddManagerState, dats: &DatManager, threads: usize) {
+    log::info!("Building the DDD iteration lists...");
+    let started = std::time::Instant::now();
+    init_iterations(state, DatDatabaseType::Portal, dats.portal_dat(), threads);
+    init_iterations(state, DatDatabaseType::Cell, dats.cell_dat(), threads);
+    init_iterations(
+        state,
+        DatDatabaseType::Language,
+        dats.language_dat(),
+        threads,
+    );
     if let Some(high_res_dat) = dats.high_res_dat() {
-        init_iterations(state, DatDatabaseType::HighRes, high_res_dat);
+        init_iterations(state, DatDatabaseType::HighRes, high_res_dat, threads);
     }
+    log::info!(
+        "The DDD iteration lists were built in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
 
     log::debug!("DDDManager Initialized.");
+}
+
+/// The machine's cores: how many threads size a database's files.
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
 // ACE: DDDManager.InitIterations
@@ -133,8 +155,10 @@ fn init_iterations(
     state: &mut DddManagerState,
     dat_database_type: DatDatabaseType,
     dat_database: &DatDatabase,
+    threads: usize,
 ) {
-    let file_count = init_iterations_of(state, dat_database_type, dat_database, |_, _| true);
+    let file_count =
+        init_iterations_of_with(state, dat_database_type, dat_database, |_, _| true, threads);
     let precache_compressed_dat_files = ConfigManager::config().ddd.precache_compressed_dat_files;
     log::info!(
         "Iterations for {:?} initialized. Iterations.Count={} | FileCount={} | DatFileSizes.Count={}{}",
@@ -154,6 +178,17 @@ pub fn init_iterations_of(
     dat_database_type: DatDatabaseType,
     dat_database: &DatDatabase,
     wanted: impl Fn(u32, u32) -> bool,
+) -> usize {
+    init_iterations_of_with(state, dat_database_type, dat_database, wanted, cores())
+}
+
+/// [`init_iterations_of`] with the files sized on `threads` threads.
+pub fn init_iterations_of_with(
+    state: &mut DddManagerState,
+    dat_database_type: DatDatabaseType,
+    dat_database: &DatDatabase,
+    wanted: impl Fn(u32, u32) -> bool,
+    threads: usize,
 ) -> usize {
     state.iterations.entry(dat_database_type).or_default();
     state.dat_file_sizes.entry(dat_database_type).or_default();
@@ -191,61 +226,18 @@ pub fn init_iterations_of(
                 .overlay_world_key()
                 .is_some_and(|k| empyrean_dat::data_overlay::split_land(&k).is_some()));
 
-    let mut compressor = Compressor::new();
+    // Each file read, and compressed unless it is a base file, on every core: a file's result
+    // depends on it alone, and the results are taken in the files' order.
+    let files: Vec<(u32, u32)> = dat_database
+        .all_files()
+        .into_iter()
+        .map(|f| (f, dat_database.file_iteration(f).unwrap_or_default()))
+        .filter(|&(f, i)| wanted(f, i))
+        .collect();
+    let keep_bytes = keep_overlay_records || precache_compressed_dat_files;
+    let sized = size_files(dat_database, &files, base_total, keep_bytes, threads);
     let mut file_count = 0;
-    for file_name in dat_database.all_files() {
-        let file_iter = dat_database.file_iteration(file_name).unwrap_or_default();
-        if !wanted(file_name, file_iter) {
-            continue;
-        }
-
-        state
-            .iterations
-            .entry(dat_database_type)
-            .or_default()
-            .entry(file_iter)
-            .or_default();
-
-        // Not ACE: a `FakeDats` decoded object has no bytes; it counts as an empty file.
-        let dat_file = dat_database
-            .get_reader_for_file(file_name)
-            .unwrap_or_default();
-        let uncompressed_file_size = len_i32(&dat_file);
-        // DIVERGE (V437): under a data overlay, a base file (one at or below the base's
-        // iterations) is what every client patched to the world already holds; it is not
-        // compressed ahead of time, and is sent as it is if it is ever sent.
-        if base_total.is_some_and(|b| file_iter <= b) {
-            state
-                .iterations
-                .entry(dat_database_type)
-                .or_default()
-                .entry(file_iter)
-                .or_default()
-                .push(file_name);
-            file_count += 1;
-            state
-                .dat_file_sizes
-                .entry(dat_database_type)
-                .or_default()
-                .entry(file_name)
-                .or_insert(DatFileSize {
-                    uncompressed_file_size,
-                    compressed_file_size: 0,
-                });
-            continue;
-        }
-        let compressed_dat_file = compressor.compress(&dat_file);
-        let compressed_file_size = len_i32(&compressed_dat_file);
-        // DIVERGE (V595): a file goes compressed only when the client takes it so; ACE sends any
-        // file compressed that compresses smaller, however few bytes that leaves.
-        let use_compressed_file = compressed_file_size.wrapping_add(4) < uncompressed_file_size
-            && compressed_file_size.wrapping_add(4) >= SMALLEST_COMPRESSED_RECORD;
-        let file_size_to_send = if use_compressed_file {
-            compressed_file_size
-        } else {
-            0
-        };
-
+    for ((file_name, file_iter), s) in files.into_iter().zip(sized) {
         state
             .iterations
             .entry(dat_database_type)
@@ -260,36 +252,115 @@ pub fn init_iterations_of(
             .or_default()
             .entry(file_name)
             .or_insert(DatFileSize {
-                uncompressed_file_size,
-                compressed_file_size: file_size_to_send,
+                uncompressed_file_size: s.uncompressed,
+                compressed_file_size: s.compressed_size,
             });
-
-        if use_compressed_file && keep_overlay_records {
+        let Some(compressed) = s.compressed else {
+            continue;
+        };
+        if keep_overlay_records {
             Arc::make_mut(&mut state.overlay_records)
                 .records
                 .entry((dat_database_type, file_name))
-                .or_insert_with(|| {
-                    prepend_uncompressed_file_size(
-                        &compressed_dat_file,
-                        uncompressed_file_size.cast_unsigned(),
-                    )
-                    .into()
-                });
-        } else if use_compressed_file && precache_compressed_dat_files {
+                .or_insert_with(|| compressed.into());
+        } else if precache_compressed_dat_files {
             state
                 .compressed_dat_files_cache
                 .entry(dat_database_type)
                 .or_default()
                 .entry(file_name)
-                .or_insert_with(|| {
-                    prepend_uncompressed_file_size(
-                        &compressed_dat_file,
-                        uncompressed_file_size.cast_unsigned(),
-                    )
-                });
+                .or_insert(compressed);
         }
     }
     file_count
+}
+
+/// One file as DDD sizes it: its length, the size it goes compressed as (0: it goes as it is),
+/// and when it goes compressed and is to be kept, the bytes it goes as (behind its length).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sized {
+    uncompressed: i32,
+    compressed_size: i32,
+    compressed: Option<Vec<u8>>,
+}
+
+/// Each of `files` (its id, and the iteration that brought it) of `dat` as DDD sizes it, in their
+/// order: a base file (at or below `base_total`) is what every patched client holds, sized as it
+/// is and never compressed; any other is compressed to size it, and its compressed bytes kept when
+/// `keep_bytes` says. The files are shared out among `threads` threads, each with a compressor of
+/// its own; a file's result is the same whichever does it.
+fn size_files(
+    dat: &DatDatabase,
+    files: &[(u32, u32)],
+    base_total: Option<u32>,
+    keep_bytes: bool,
+    threads: usize,
+) -> Vec<Sized> {
+    let one = |compressor: &mut Compressor,
+               buffer: &mut Vec<u8>,
+               (file_name, file_iter): (u32, u32)|
+     -> Sized {
+        // Not ACE: a `FakeDats` decoded object has no bytes; it counts as an empty file.
+        let dat_file = dat.get_reader_for_file(file_name).unwrap_or_default();
+        let uncompressed = len_i32(&dat_file);
+        // DIVERGE (V437): under a data overlay, a base file (one at or below the base's
+        // iterations) is what every client patched to the world already holds; it is not
+        // compressed ahead of time, and is sent as it is if it is ever sent.
+        if base_total.is_some_and(|b| file_iter <= b) {
+            return Sized {
+                uncompressed,
+                compressed_size: 0,
+                compressed: None,
+            };
+        }
+        let compressed_dat_file = compressor.compress_into(&dat_file, buffer);
+        let compressed_file_size = len_i32(compressed_dat_file);
+        // DIVERGE (V595): a file goes compressed only when the client takes it so; ACE sends any
+        // file compressed that compresses smaller, however few bytes that leaves.
+        let use_compressed_file = compressed_file_size.wrapping_add(4) < uncompressed
+            && compressed_file_size.wrapping_add(4) >= SMALLEST_COMPRESSED_RECORD;
+        Sized {
+            uncompressed,
+            compressed_size: if use_compressed_file {
+                compressed_file_size
+            } else {
+                0
+            },
+            compressed: (use_compressed_file && keep_bytes).then(|| {
+                prepend_uncompressed_file_size(compressed_dat_file, uncompressed.cast_unsigned())
+            }),
+        }
+    };
+    let threads = threads.clamp(1, files.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<Sized>> = vec![None; files.len()];
+    let done: Vec<Vec<(usize, Sized)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut compressor = Compressor::new();
+                    let mut buffer = Vec::new();
+                    let mut mine = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&f) = files.get(k) else { break };
+                        mine.push((k, one(&mut compressor, &mut buffer, f)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().expect("a sizing thread"))
+            .collect()
+    });
+    for (k, s) in done.into_iter().flatten() {
+        out[k] = Some(s);
+    }
+    out.into_iter()
+        .map(|s| s.expect("every file sized"))
+        .collect()
 }
 
 /// `(int)array.Length`.
@@ -342,23 +413,38 @@ impl Compressor {
     /// # Panics
     /// If deflate reports an error, which it cannot for a buffer of `compressBound` bytes.
     pub fn compress(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut output = Vec::new();
+        let n = self.compress_into(data, &mut output).len();
+        output.truncate(n);
+        output
+    }
+
+    /// [`Self::compress`] into `output`, a buffer kept from one file to the next: the compressed
+    /// bytes, the same as `compress` makes.
+    ///
+    /// # Panics
+    /// As [`Self::compress`].
+    pub fn compress_into<'a>(&mut self, data: &[u8], output: &'a mut Vec<u8>) -> &'a [u8] {
         // `CopyTo` writes nothing for an empty input, and a `ZLibStream` that was never written to
         // closes without emitting anything, not even the zlib header.
         if data.is_empty() {
-            return Vec::new();
+            output.clear();
+            return output;
         }
         self.deflate.reset();
-        let mut output = vec![0u8; zlib_rs::compress_bound(data.len())];
-        let status = self
-            .deflate
-            .compress(data, &mut output, zlib_rs::DeflateFlush::Finish);
+        let bound = zlib_rs::compress_bound(data.len());
+        if output.len() < bound {
+            output.resize(bound, 0);
+        }
+        let status =
+            self.deflate
+                .compress(data, &mut output[..bound], zlib_rs::DeflateFlush::Finish);
         assert!(
             matches!(status, Ok(zlib_rs::Status::StreamEnd)),
             "zlib deflate failed: {status:?}"
         );
         let n = usize::try_from(self.deflate.total_out()).expect("no more than the buffer");
-        output.truncate(n);
-        output
+        &output[..n]
     }
 }
 

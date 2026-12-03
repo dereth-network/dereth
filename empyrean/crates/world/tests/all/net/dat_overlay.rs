@@ -314,6 +314,62 @@ fn a_client_that_keeps_overlays_is_sent_the_manifest_the_records_and_the_deletio
     }
 }
 
+/// The patch state's walk sizes and compresses a database's files on every core: over the retail
+/// dats with an overlay over the portal and cell files, patching on, one thread and four make the
+/// same iterations, the same files under each in the same order, the same file sizes and the same
+/// compressed records, so a start builds the same state however many cores it has.
+#[test]
+fn the_patch_state_is_the_same_built_on_one_thread_or_many() {
+    use empyrean_common::config_manager::ConfigManager;
+    use empyrean_common::master_configuration::MasterConfiguration;
+    use empyrean_dat::DatDatabaseType;
+    use empyrean_world::managers::ddd_manager::{self, DddManagerState};
+    let mut config = MasterConfiguration::default();
+    config.dat_overlay.patching = true;
+    let _config = ConfigManager::override_for_thread(config);
+    let scratch = dereth_dat::testing::ScratchDir::new("ddd-threads").expect("scratch");
+    let dir = OverlayDir::new(&scratch.path().join("overlay")).expect("an overlay folder");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    make_overlay(&base, &dir, "client_portal.dat", "client_cell_1.dat");
+    let dats = overlaid(
+        &base_dir,
+        dir.path(),
+        dereth_primitives::ContainerEra::Modern,
+    );
+    let mut one = DddManagerState::new();
+    ddd_manager::initialize_with(&mut one, &dats, 1);
+    let mut many = DddManagerState::new();
+    ddd_manager::initialize_with(&mut many, &dats, 4);
+    assert!(
+        !one.overlay_records.is_empty(),
+        "the overlay's records are kept"
+    );
+    for db in [
+        DatDatabaseType::Portal,
+        DatDatabaseType::Cell,
+        DatDatabaseType::Language,
+        DatDatabaseType::HighRes,
+    ] {
+        assert!(
+            one.iterations.get(&db) == many.iterations.get(&db),
+            "{db:?}: iterations"
+        );
+        assert!(
+            one.dat_file_sizes.get(&db) == many.dat_file_sizes.get(&db),
+            "{db:?}: file sizes"
+        );
+        assert!(
+            one.compressed_dat_files_cache.get(&db) == many.compressed_dat_files_cache.get(&db),
+            "{db:?}: compressed files"
+        );
+    }
+    assert!(
+        one.overlay_records == many.overlay_records,
+        "the overlay's compressed records"
+    );
+}
+
 /// The servers here start with the patch state the server's own start builds, though the files no
 /// overlay lies over are walked once for every test: over the retail dats with an overlay over the
 /// portal and cell files, every database's iterations, file sizes and compressed records are the
