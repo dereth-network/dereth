@@ -191,7 +191,7 @@ pub fn generate_kind(
         }
         // A mundane item may take a material too, which prices it: a gold chalice is worth more
         // than a plain one.
-        if p.port() == Port::V2 {
+        if p.port() >= Port::V2 {
             mutation::material(w, &mut item, p, t, category, entry, r);
             let material = int(&item, PropertyInt::MaterialType, 0) as u32;
             if material != 0 {

@@ -57,6 +57,11 @@ impl LootRng for Script {
 }
 
 fn harness(p: &SourceLootPolicy) -> H {
+    harness_with(p, None)
+}
+
+/// [`harness`], the synthetic sword (8001) given a defense modifier of its own, `defense`.
+fn harness_with(p: &SourceLootPolicy, defense: Option<f64>) -> H {
     let mut h = H::new();
     h.w.era = EraId::Launch.rules();
     let mut content = content()
@@ -105,6 +110,10 @@ fn harness(p: &SourceLootPolicy) -> H {
             .with_float(PropertyFloat::DamageVariance, 0.4)
             .with_float(PropertyFloat::DamageMod, 1.5)
             .with_float(PropertyFloat::ArmorModVsAcid, 1.2);
+        let template = match (id, defense) {
+            (8001, Some(d)) => template.with_float(PropertyFloat::WeaponDefense, d),
+            _ => template,
+        };
         let template = if matches!(id, 8001 | 8018) {
             template.with_did(PropertyDataId::ClothingBase, CLOTHING)
         } else {
@@ -712,4 +721,148 @@ fn a_container_is_given_ac1999_loot_last_first() {
         .map(|o| group_of(o.biota.weenie_class_id))
         .collect();
     assert_eq!(into_container, [5, 4, 3, 2, 1, 0]);
+}
+
+/// `p`'s weapons, each band rolling attack and defense bonuses of `lo` to `hi` percent, each at
+/// `chance`.
+fn with_weapon_bonuses(mut p: SourceLootPolicy, lo: f64, hi: f64, chance: f64) -> SourceLootPolicy {
+    for kind in ["melee-weapons", "missile-weapons"] {
+        for c in p.pools.get_mut(kind).unwrap() {
+            for b in &mut c.mutation_bands {
+                b.min_melee_defense_bonus = lo;
+                b.max_melee_defense_bonus = hi;
+                b.melee_defense_bonus_chance = chance;
+                b.min_attack_skill_bonus = lo;
+                b.max_attack_skill_bonus = hi;
+                b.attack_skill_bonus_chance = chance;
+            }
+        }
+    }
+    p.validate().unwrap();
+    p
+}
+
+/// `p` as the second port wrote it.
+fn second_port(mut p: SourceLootPolicy) -> SourceLootPolicy {
+    p.algorithm = empyrean_content::loot::ALGORITHM_V2.into();
+    p.algorithm_revision = empyrean_content::loot::SOURCE_REVISION_V2.into();
+    p.validate().unwrap();
+    p
+}
+
+/// Under the third port a rolled defense bonus adds to the weapon's own: a Jitte's +4% and a
+/// rolled +3% make +7%. Under the second it took the weapon's own place.
+/// Divergence: V466
+#[test]
+fn a_rolled_defense_bonus_adds_to_the_weapons_own_under_the_third_port() {
+    let p = with_weapon_bonuses(policy(), 3.0, 3.0, 1.0);
+    let mut h = harness_with(&p, Some(1.04));
+    let item = sword(&mut h, &p, &mut Low);
+    assert_eq!(item.biota.weenie_class_id, 8001);
+    assert_eq!(item.get_property(PropertyFloat::WeaponDefense), Some(1.07));
+    assert_eq!(
+        item.get_property(PropertyFloat::WeaponOffense),
+        Some(1.03),
+        "an attack bonus over a weapon of none"
+    );
+    let p2 = second_port(p);
+    let mut h = harness_with(&p2, Some(1.04));
+    let item = sword(&mut h, &p2, &mut Low);
+    assert_eq!(item.get_property(PropertyFloat::WeaponDefense), Some(1.03));
+}
+
+/// A seeded stream of draws.
+#[derive(Debug)]
+struct Seeded(u64);
+impl LootRng for Seeded {
+    fn unit(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_precision_loss)]
+        let v = (self.0 >> 11) as f64 / (1u64 << 53) as f64;
+        v
+    }
+}
+
+/// An item's class and properties, in the order they were set.
+fn properties(o: &WorldObject) -> String {
+    let b = &o.biota;
+    format!(
+        "{} {:?} {:?} {:?} {:?} {:?}",
+        b.weenie_class_id,
+        b.properties_int
+            .as_ref()
+            .map(|d| d.iter().collect::<Vec<_>>()),
+        b.properties_float
+            .as_ref()
+            .map(|d| d.iter().collect::<Vec<_>>()),
+        b.properties_did
+            .as_ref()
+            .map(|d| d.iter().collect::<Vec<_>>()),
+        b.properties_string
+            .as_ref()
+            .map(|d| d.iter().collect::<Vec<_>>()),
+        b.properties_bool
+            .as_ref()
+            .map(|d| d.iter().collect::<Vec<_>>()),
+    )
+}
+
+/// With no attack or defense modifier of a weapon's own (as no pool weapon of a world converted
+/// before the third port has), the third port makes the second's loot from the same draws, but for
+/// a rolled bonus, which it keeps to hundredths where the second kept thousandths. A world keeps
+/// the port it was converted with, so its loot doesn't move.
+/// Divergence: V466
+#[test]
+fn with_no_modifier_of_a_weapons_own_the_third_port_keeps_the_seconds_bonus_to_hundredths() {
+    let p3 = with_weapon_bonuses(policy(), 0.0, 10.0, 0.5);
+    let p2 = second_port(p3.clone());
+    let (mut bonuses, mut moved) = (0, 0);
+    let props = [PropertyFloat::WeaponDefense, PropertyFloat::WeaponOffense];
+    for kind in ["melee-weapons", "missile-weapons"] {
+        let (mut h3, mut h2) = (harness(&p3), harness(&p2));
+        for seed in 0..200 {
+            let mut a = source_loot::generate_kind(
+                &mut h3.w,
+                &p3,
+                &p3.tiers[&1],
+                kind,
+                0.0,
+                &mut Seeded(seed),
+            )
+            .unwrap();
+            let mut b = source_loot::generate_kind(
+                &mut h2.w,
+                &p2,
+                &p2.tiers[&1],
+                kind,
+                0.0,
+                &mut Seeded(seed),
+            )
+            .unwrap();
+            for f in props {
+                let (third, second) = (a.get_property(f), b.get_property(f));
+                assert_eq!(
+                    third,
+                    second.map(|v: f64| (v * 100.0).round() / 100.0),
+                    "{kind} seed {seed} {f:?}"
+                );
+                bonuses += usize::from(third.is_some());
+                moved += usize::from(third != second);
+                a.remove_property(f);
+                b.remove_property(f);
+            }
+            assert_eq!(
+                properties(&a),
+                properties(&b),
+                "{kind} seed {seed}: all else alike"
+            );
+        }
+    }
+    assert!(
+        bonuses > 100 && moved > 0,
+        "bonuses {bonuses}, moved {moved}"
+    );
 }

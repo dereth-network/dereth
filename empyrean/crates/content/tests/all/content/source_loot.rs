@@ -211,7 +211,7 @@ fn a_first_port_policy_still_loads_and_each_port_keeps_its_own_colors() {
     let p = first_port();
     p.validate().unwrap();
     assert_eq!(p.port(), Port::V1);
-    assert_eq!(policy().port(), Port::V2);
+    assert_eq!(policy().port(), Port::V3);
     // A first-port policy is written as it always was.
     assert!(!serde_json::to_string(&p)
         .unwrap()
@@ -228,6 +228,31 @@ fn a_first_port_policy_still_loads_and_each_port_keeps_its_own_colors() {
     let mut mixed = policy();
     mixed.algorithm_revision = loot::SOURCE_REVISION_V1.into();
     assert!(mixed.validate().is_err());
+}
+
+/// Every port a world was converted with still loads, each by its own revision; a port this server
+/// doesn't know is refused, as a server older than the third port refuses a policy naming it.
+/// Divergence: V466
+#[test]
+fn a_second_port_policy_still_loads_and_an_unknown_port_is_refused() {
+    let mut v2 = policy();
+    v2.algorithm = loot::ALGORITHM_V2.into();
+    v2.algorithm_revision = loot::SOURCE_REVISION_V2.into();
+    v2.validate().unwrap();
+    assert_eq!(v2.port(), Port::V2);
+    assert!(Port::V1 < Port::V2 && Port::V2 < Port::V3);
+    let mut mixed = policy();
+    mixed.algorithm_revision = loot::SOURCE_REVISION_V2.into();
+    assert!(
+        mixed.validate().is_err(),
+        "the third port at the second's revision"
+    );
+    let mut later = policy();
+    later.algorithm = "ac1999-six-groups-v4".into();
+    let e = later
+        .validate()
+        .expect_err("a port this server doesn't know");
+    assert!(e.contains("unreviewed source loot policy"), "{e}");
 }
 
 /// Divergence: V466

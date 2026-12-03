@@ -10,22 +10,29 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-pub const SOURCE_REVISION: &str = "ee3a6833292947fb32b2afb917257fcafea7d030";
-pub const ALGORITHM: &str = "ac1999-six-groups-v2";
-/// The first port, from the source at this revision. Worlds converted before the current port
+pub const SOURCE_REVISION: &str = "b21ef8fe2246552d19ba449c2d038a0be69b74fa";
+pub const ALGORITHM: &str = "ac1999-six-groups-v3";
+/// The second port, from the source at this revision. Worlds converted between it and the current
+/// port carry it, and still play by its rules: a rolled weapon attack or defense bonus takes the
+/// place of the weapon's own modifier rather than adding to it.
+pub const SOURCE_REVISION_V2: &str = "ee3a6833292947fb32b2afb917257fcafea7d030";
+pub const ALGORITHM_V2: &str = "ac1999-six-groups-v2";
+/// The first port, from the source at this revision. Worlds converted before the second port
 /// carry it, and still play by its rules: palettes from its chance table, and no material on
 /// mundane items.
 pub const SOURCE_REVISION_V1: &str = "5fe910e7a3e549d955117920a1bd30b4ee646938";
 pub const ALGORITHM_V1: &str = "ac1999-six-groups-v1";
 pub const MAX_POLICY_BYTES: usize = 4 * 1024 * 1024;
 
-/// The ports a policy can name, each the source's rules at one revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The ports a policy can name, each the source's rules at one revision, oldest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Port {
     /// [`ALGORITHM_V1`].
     V1,
-    /// [`ALGORITHM`].
+    /// [`ALGORITHM_V2`].
     V2,
+    /// [`ALGORITHM`].
+    V3,
 }
 
 /// A chance is tested separately for every slot, after drawing the count.
@@ -422,10 +429,10 @@ impl SourceLootPolicy {
     /// The port whose rules the policy plays by; [`Self::validate`] refuses any other.
     #[must_use]
     pub fn port(&self) -> Port {
-        if self.algorithm == ALGORITHM_V1 {
-            Port::V1
-        } else {
-            Port::V2
+        match self.algorithm.as_str() {
+            ALGORITHM_V1 => Port::V1,
+            ALGORITHM_V2 => Port::V2,
+            _ => Port::V3,
         }
     }
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
@@ -443,14 +450,16 @@ impl SourceLootPolicy {
                 && self.schema == 1
                 && matches!(
                     (self.algorithm.as_str(), self.algorithm_revision.as_str()),
-                    (ALGORITHM_V1, SOURCE_REVISION_V1) | (ALGORITHM, SOURCE_REVISION)
+                    (ALGORITHM_V1, SOURCE_REVISION_V1)
+                        | (ALGORITHM_V2, SOURCE_REVISION_V2)
+                        | (ALGORITHM, SOURCE_REVISION)
                 ),
             "unreviewed source loot policy",
         )?;
         ensure(
             match self.port() {
                 Port::V1 => self.material_looks.is_empty(),
-                Port::V2 => self.material_colors.is_empty(),
+                Port::V2 | Port::V3 => self.material_colors.is_empty(),
             },
             "material colors of another port",
         )?;

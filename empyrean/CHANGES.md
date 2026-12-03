@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Fixed a world's own contracts never showing in the journal.
+- Launch loot: a weapon's rolled attack and defense bonuses add to its own, in whole percents.
 
 ## 0.4.1 (2026-12-02)
 - Monsters move and turn more smoothly, as in retail.

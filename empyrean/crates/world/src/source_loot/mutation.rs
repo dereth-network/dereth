@@ -38,7 +38,7 @@ pub(super) fn mutate(
     if !bands.is_empty() {
         let band = &bands[(t.tier_id as usize).min(bands.len()) - 1];
         if ty == ItemType::MeleeWeapon || ty == ItemType::MissileWeapon {
-            weapon(w, o, band, e, q, r);
+            weapon(w, o, band, e, q, r, p.port() >= Port::V3);
         } else if ty == ItemType::Armor {
             armor(o, band, q, r);
         }
@@ -111,6 +111,9 @@ pub(super) fn mutate(
     }
 }
 
+/// A rolled attack or defense bonus. Under the third port (`stack`) it adds to the weapon's own
+/// modifier (a Jitte's +4% defense), kept to two places; before, it took the modifier's place.
+#[allow(clippy::too_many_arguments)]
 fn modifier(
     o: &mut WorldObject,
     property: F,
@@ -118,6 +121,7 @@ fn modifier(
     hi: f64,
     chance: f64,
     q: f64,
+    stack: bool,
     r: &mut impl LootRng,
 ) {
     if hi <= 0.0 || !rng::chance(r, chance, q) {
@@ -132,10 +136,23 @@ fn modifier(
         q,
     ));
     if v - 1.0 >= 0.005 - 1e-9 {
+        let v = if stack {
+            ((float(o, property, 1.0) + (v - 1.0)) * 100.0).round() / 100.0
+        } else {
+            v
+        };
         o.set_property(property, v);
     }
 }
-fn weapon(w: &World, o: &mut WorldObject, b: &Band, e: &Entry, q: f64, r: &mut impl LootRng) {
+fn weapon(
+    w: &World,
+    o: &mut WorldObject,
+    b: &Band,
+    e: &Entry,
+    q: f64,
+    r: &mut impl LootRng,
+    stack: bool,
+) {
     if let Some(skill) = e
         .weapon_skill
         .as_deref()
@@ -151,6 +168,7 @@ fn weapon(w: &World, o: &mut WorldObject, b: &Band, e: &Entry, q: f64, r: &mut i
         b.max_melee_defense_bonus,
         b.melee_defense_bonus_chance,
         q,
+        stack,
         r,
     );
     elemental(w, o, b, e, r);
@@ -207,6 +225,7 @@ fn weapon(w: &World, o: &mut WorldObject, b: &Band, e: &Entry, q: f64, r: &mut i
             b.max_attack_skill_bonus,
             b.attack_skill_bonus_chance,
             q,
+            stack,
             r,
         );
     }
@@ -344,7 +363,7 @@ pub(super) fn material(
     }
     o.set_property(I::MaterialType, material as i32);
     let code = ((mutation as u32) >> 16) & 255;
-    if p.port() == Port::V2 {
+    if p.port() >= Port::V2 {
         look(w, o, p, material, code, r);
         return;
     }
