@@ -828,6 +828,9 @@ dumps; a settings profile imported, the character's exported, and this character
 chosen from a list to load, as VTank's [Char] profiles [std]).
 Each setting is a toggle, a number (distances in metres there), a choice, or text typed in. A page
 too tall for the window scrolls under its row of tabs. The commands stay, as shortcuts to the same.
+What the window shows of the pack (each item's kind and how many the pack holds, the weapons and
+offhands a monster row may take, the auras of what it carries) is looked up once the window is
+built, a part a frame for a large pack, so with hundreds of items it fills in over a few frames.
 
 **The remote control** [huds, log 0.3.1.142]: with `MiniRemote` (the Run page's switch) a small bar
 stands on the screen, as VTank's Remote Control does: **F** Force Buff, **CF** its cancel, **FC**

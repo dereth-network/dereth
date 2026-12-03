@@ -27,6 +27,7 @@ dereth_testkit::scenarios! {
     scenario_the_tank_stacks_partial_stacks_and_crams_its_main_pack_into_its_side_pack => the_tank_stacks_partial_stacks_and_crams_its_main_pack_into_its_side_pack ["plugins.samples.the-tank-stacks-partial-stacks-and-crams-its-main-pack-into-its-side-pack"],
     scenario_the_tank_casts_the_protections_and_banes_its_buff_profiles_name_and_uses_buff_items => the_tank_casts_the_protections_and_banes_its_buff_profiles_name_and_uses_buff_items ["plugins.samples.the-tank-casts-the-protections-and-banes-its-buff-profiles-name-and-uses-buff-items"],
     scenario_the_tank_reads_its_consumables_once_a_look_however_full_its_pack => the_tank_reads_its_consumables_once_a_look_however_full_its_pack ["plugins.samples.the-tank-reads-its-consumables-once-a-look-however-full-its-pack"],
+    scenario_the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks => the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks ["plugins.samples.the-tank-reads-its-consumables-once-a-look-for-dispel-items-potions-grenades-and-lockpicks"],
     scenario_the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching => the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching ["plugins.samples.the-tank-uses-kits-in-peace-and-keeps-recharging-after-switching"],
     scenario_the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting => the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting ["plugins.samples.the-tank-drinks-a-stamina-potion-before-resting"],
 }
@@ -869,6 +870,22 @@ require("main")
 /// The Tank run from [`COUNTING_ENTRY`] in a scripted world of `objects` that allows its
 /// automation, its character knowing no spell but able to be given Coordination Self I.
 fn counting_tank(run: PluginRun, objects: Vec<ScriptedObject>) -> PluginRun {
+    wrapped_tank(
+        run.with_spells(&[(63, "Coordination Self I", 4)], false),
+        &SharedFiles::default(),
+        COUNTING_ENTRY,
+        objects,
+    )
+}
+
+/// The Tank run from `entry` (its own entry file wrapped) in a scripted world of `objects` that
+/// allows its automation, its data folder `files`.
+fn wrapped_tank(
+    run: PluginRun,
+    files: &SharedFiles,
+    entry: &str,
+    objects: Vec<ScriptedObject>,
+) -> PluginRun {
     let mut package = read_package(&samples().join("tank"));
     let manifest = String::from_utf8(package.files["plugin.toml"].clone())
         .expect("a text manifest")
@@ -878,10 +895,8 @@ fn counting_tank(run: PluginRun, objects: Vec<ScriptedObject>) -> PluginRun {
         .insert("plugin.toml".into(), manifest.into_bytes());
     package
         .files
-        .insert("counting.lua".into(), COUNTING_ENTRY.as_bytes().to_vec());
-    let mut run = run
-        .with_spells(&[(63, "Coordination Self I", 4)], false)
-        .with_files(Box::new(SharedFiles::default()));
+        .insert("counting.lua".into(), entry.as_bytes().to_vec());
+    let mut run = run.with_files(Box::new(files.clone()));
     run.host().set_world_policy(
         dereth_plugin_host::policy_doc::parse(
             "policy_version = 1\n[automation]\ndefault = \"allow\"\n",
@@ -960,6 +975,235 @@ fn the_tank_reads_its_consumables_once_a_look_however_full_its_pack() {
     );
     note_asserted(
         "plugins.samples.the-tank-reads-its-consumables-once-a-look-however-full-its-pack",
+    );
+}
+
+/// The Tank's own entry file wrapped: its reads of the Consumables setting are counted, and
+/// `/reads` prints the count.
+const READS_ENTRY: &str = r#"
+local S = require("settings")
+local reads = 0
+local get = S.get
+S.get = function(name)
+	if name == "Consumables" then
+		reads = reads + 1
+	end
+	return get(name)
+end
+commands.add("reads", "the reads of the Consumables setting", function()
+	print(string.format("reads: %d", reads))
+end)
+require("main")
+"#;
+
+/// The reads of the Consumables setting a run from [`READS_ENTRY`] made.
+fn consumables_reads(run: &mut PluginRun) -> u32 {
+    run.type_line("/reads");
+    run.console(TANK)
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("reads: "))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no count: {:#?}", run.console(TANK)))
+}
+
+/// The pack the reporter's character carried: 330 items, here each made by `item` from its
+/// number and an id of its own, in the pack's order (by id) ahead of any from 0x8000_5000.
+fn a_full_pack(item: impl Fn(u32, u32) -> ScriptedObject) -> Vec<ScriptedObject> {
+    (0..330).map(|i| item(i, 0x8000_3000 + i)).collect()
+}
+
+/// The Tank looks through the pack for a dispel item, a potion, a grenade and a lockpick, and
+/// reads its Consumables setting once a look however many items the pack holds: with 330 more
+/// items of each look's kind that it may not use (trinkets, javelins, used-up lockpicks) ahead of
+/// the one it uses, it reads the setting exactly as often as without them, where it read it again
+/// for every item. It still uses the gem, the tincture, the grenade and the lockpick it may.
+fn the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks() {
+    use dereth_protocol::qualities::MagicUpdateEnchantment;
+    use dereth_protocol::types::qualities::Enchantment;
+    // Each after the 330 items in the pack's order (by id).
+    const GEM: u32 = 0x8000_5001;
+    const TINCTURE: u32 = 0x8000_5002;
+    const SWORD: u32 = 0x8000_5003;
+    const BOMB: u32 = 0x8000_5004;
+    const DOOR: u32 = 0x8000_5005;
+    const PICK: u32 = 0x8000_5006;
+    // A level 7 vulnerability on the character, and its stamina low.
+    let dispelling = |extra: Vec<ScriptedObject>| {
+        let mut objects = extra;
+        objects.extend([
+            wand(),
+            held(GEM, "Gem of Stillness", item_type::GEM),
+            ScriptedObject {
+                ints: vec![(89, 4), (90, 60)],
+                stack: Some(5),
+                ..held(TINCTURE, "Stamina Tincture", item_type::MISC)
+            },
+        ]);
+        let mut run = wrapped_tank(
+            PluginRun::new().with_spells(&[(2000, "Fire Vulnerability Other VII", 2)], true),
+            &SharedFiles::default(),
+            READS_ENTRY,
+            objects,
+        );
+        run.server_says(&[dereth_testkit::plugins::ui_event(&MagicUpdateEnchantment(
+            Enchantment {
+                id: 2000,
+                category_word: 2000,
+                duration: 300.0,
+                smod: dereth_protocol::types::qualities::StatMod {
+                    kind: 0x0000_8001,
+                    key: 1,
+                    value: -10.0,
+                },
+                ..Default::default()
+            },
+        ))]);
+        run.set_vitals((100, 100), (10, 100), (100, 100));
+        for line in [
+            "/tank set EnableNav false",
+            "/tank set EnableBuffing false",
+            "/tank set UseDispelItems true",
+            "/tank set Consumables Gem of Stillness, Stamina Tincture",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        run.advance(4.0);
+        assert!(
+            sent_count(&run, &format!("use {GEM:#x}")) >= 1
+                && sent_count(&run, &format!("use {TINCTURE:#x}")) >= 1,
+            "the gem and the tincture: {:?} {:#?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        no_errors(&run);
+        consumables_reads(&mut run)
+    };
+    // A crowd of four, fought with a sword, its row marked for rings.
+    let throwing = |extra: Vec<ScriptedObject>| {
+        let mut objects = extra;
+        objects.extend((0..4).map(|i| {
+            let (ns, ew) = (
+                START_NS + 1.0 / 240.0,
+                START_EW + (1.0 + f64::from(i)) / 240.0,
+            );
+            monster(0x8000_0080 + i, "Drudge", ns, ew)
+        }));
+        objects.push(ScriptedObject {
+            locations: Some(0x0010_0000),
+            worn: true,
+            ..held(SWORD, "Sword", item_type::MELEE_WEAPON)
+        });
+        objects.push(ScriptedObject {
+            locations: Some(0x0040_0000),
+            stack: Some(10),
+            ..held(BOMB, "Fire Bomb", item_type::MISSILE_WEAPON)
+        });
+        let mut run = wrapped_tank(
+            PluginRun::new(),
+            &SharedFiles::default(),
+            READS_ENTRY,
+            objects,
+        );
+        for line in [
+            "/tank set EnableNav false",
+            "/tank set EnableBuffing false",
+            "/tank set Consumables Fire Bomb",
+            "/tank monster ring on <DEFAULT>",
+            "/tank monster damage fire <DEFAULT>",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        run.advance(6.0);
+        assert!(
+            logged(&run, "throwing Fire Bomb at Drudge"),
+            "{:?} {:#?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        no_errors(&run);
+        consumables_reads(&mut run)
+    };
+    // A locked door across the route's leg, its lock within the character's picking.
+    let picking = |extra: Vec<ScriptedObject>| {
+        let mut objects = extra;
+        objects.extend([
+            ScriptedObject {
+                id: DOOR,
+                name: "Door".into(),
+                obj_type: item_type::MISC,
+                place: Some((START_NS + 6.0 / 240.0, START_EW)),
+                door: Some(dereth_testkit::plugins::ScriptedDoor { locked: true }),
+                ints: vec![(173, 120)],
+                ..ScriptedObject::default()
+            },
+            ScriptedObject {
+                bitfield: bitfield::LOCKPICK,
+                // Used from the pack, on something out in the world.
+                useability: Some(0x08 | (0x20 << 16)),
+                target_type: Some(0x280),
+                ints: vec![(88, 10)],
+                ..held(PICK, "Plain Lockpick", item_type::KEY)
+            },
+        ]);
+        let files = data(&[(
+            "routes/door.nav",
+            "uTank2 NAV 1.2\r\n4\r\n1\r\n0\r\n33.8\r\n42.25\r\n0\r\n0\r\n",
+        )]);
+        let mut run = wrapped_tank(PluginRun::new(), &files, READS_ENTRY, objects);
+        run.set_skill("Lockpick", 150);
+        for line in [
+            "/tank set EnableCombat false",
+            "/tank set EnableLooting false",
+            "/tank set EnableBuffing false",
+            "/tank set DoorLockpickDiffExcessThreshold 5",
+            "/tank route door.nav",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        run.advance(25.0);
+        assert!(
+            sent_count(&run, &format!("use_with_target {PICK:#x} {DOOR:#x}")) >= 1
+                && logged(&run, "picked the lock of Door"),
+            "{:?} {:#?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        no_errors(&run);
+        consumables_reads(&mut run)
+    };
+    let trinkets = a_full_pack(|i, id| held(id, &format!("Trinket {i}"), item_type::MISC));
+    let javelins = a_full_pack(|i, id| {
+        held(
+            id,
+            &format!("Practice Javelin {i}"),
+            item_type::MISSILE_WEAPON,
+        )
+    });
+    let used_up = a_full_pack(|i, id| ScriptedObject {
+        bitfield: bitfield::LOCKPICK,
+        structure: Some(0),
+        ..held(id, &format!("Worn Lockpick {i}"), item_type::KEY)
+    });
+    for (look, alone, full) in [
+        (
+            "dispel items and potions",
+            dispelling(Vec::new()),
+            dispelling(trinkets),
+        ),
+        ("grenades", throwing(Vec::new()), throwing(javelins)),
+        ("lockpicks", picking(Vec::new()), picking(used_up)),
+    ] {
+        assert!(
+            alone > 0 && full == alone,
+            "{look}: {alone} reads alone, {full} with 330 more items"
+        );
+    }
+    note_asserted(
+        "plugins.samples.the-tank-reads-its-consumables-once-a-look-for-dispel-items-potions-grenades-and-lockpicks",
     );
 }
 

@@ -137,6 +137,20 @@ end
 
 R.consumable = consumable
 
+-- The Consumables setting read once for a look through the pack: a function answering for an
+-- item's name what `consumable` answers, and one answering what `named` answers.
+local function consumables()
+	local listed = S.lookup("Consumables")
+	local any = string.find(S.get("Consumables") or "", "%S") ~= nil
+	local function names(name)
+		return listed[string.lower(name or "")] == true
+	end
+	return function(name)
+		return not any or names(name)
+	end, names
+end
+R.consumables = consumables
+
 -- A kit's vital, by its name (kits name what they restore).
 local function kit_vital(name)
 	local n = string.lower(name or "")
@@ -269,8 +283,9 @@ end
 local function kit(vital)
 	local best, best_f = nil, nil
 	local min = S.share("MinimumHealKitSuccessChance")
+	local allowed = consumables()
 	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "HealingKit" and kit_vital(it.name) == vital and consumable(it.name) then
+		if it.class == "HealingKit" and kit_vital(it.name) == vital and allowed(it.name) then
 			local f = facts(it)
 			if vital ~= "health" or R.kit_chance(f.boost) >= min then
 				if best == nil or f.boost > best_f.boost or (f.boost == best_f.boost and f.uses < best_f.uses) then
@@ -283,18 +298,19 @@ local function kit(vital)
 end
 
 -- Whether `it` may be eaten or drunk for a vital: a food, or a potion (of the misc class) the
--- Consumables name or whose name names a vital.
-local function edible(it)
+-- Consumables name (as `names`, from `consumables`, answers) or whose name names a vital.
+local function edible(it, names)
 	if it.class == "Food" then
 		return true
 	end
-	return it.class == "Misc" and (named(it.name) or vital_in(it.name) ~= nil)
+	return it.class == "Misc" and (names(it.name) or vital_in(it.name) ~= nil)
 end
 
 -- The first food or potion that restores `vital`.
 local function food(vital)
+	local allowed, names = consumables()
 	for _, it in ipairs(game.inventory.items()) do
-		if edible(it) and consumable(it.name) and food_vital(it) == vital then
+		if edible(it, names) and allowed(it.name) and food_vital(it) == vital then
 			return it
 		end
 	end
@@ -619,8 +635,9 @@ function R.refill_worn()
 	if item == nil then
 		return false, nil
 	end
+	local allowed = consumables()
 	for _, s in ipairs(stones()) do
-		if consumable(s.item.name) and s.mana ~= nil and (s.mana.cur or 0) > 0 then
+		if allowed(s.item.name) and s.mana ~= nil and (s.mana.cur or 0) > 0 then
 			local ok, why = pawait(act.use_on(s.item.id, game.player.id))
 			mana_of[item.id] = nil
 			mana_of[s.item.id] = nil
@@ -662,8 +679,9 @@ function R.drain_into_stone(item)
 		return nil
 	end
 	local empty_stone = nil
+	local allowed = consumables()
 	for _, s in ipairs(stones()) do
-		if consumable(s.item.name) and (s.mana == nil or (s.mana.cur or 0) == 0) then
+		if allowed(s.item.name) and (s.mana == nil or (s.mana.cur or 0) == 0) then
 			empty_stone = s.item
 			break
 		end

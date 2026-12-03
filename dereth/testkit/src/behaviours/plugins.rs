@@ -2289,6 +2289,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-builds-its-window-for-a-pack-of-a-thousand-items-within-its-budget",
+        says: "The Tank sample builds its window again for a character carrying a thousand items, \
+               as each setting changes, with a quarter of each entry's time budget to spare; what \
+               its lists show of the pack (how many of each consumable and item to buy it holds \
+               and what each is, the weapons and shields a monster row may take, the auras of what \
+               it carries) fills in over the next few frames.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-LARGE-PACK-WINDOW"),
+        station: "dereth-testkit::cpu::plugins::tank_windows::scenario_the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-casts-a-buff-again-until-its-effect-shows",
         says: "The Tank's buff step is done only once the buff's effect shows on its target: a \
                fizzle or a cast that ends with nothing to show casts the same spell again as soon \
@@ -2820,6 +2833,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-PROFILES"),
         station: "dereth-testkit::cpu::plugins::scenario_the_tank_reads_and_writes_vtank_settings_profiles",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-tank-reads-its-consumables-once-a-look-for-dispel-items-potions-grenades-and-lockpicks",
+        says: "The Tank sample reads its Consumables setting once each time it looks through the \
+               pack for a dispel item, a potion, a grenade or a lockpick, as often with hundreds \
+               more items in the pack as without them, and still uses the one the setting allows.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-CONSUMABLES-ONCE-ENGINE"),
+        station: "dereth-testkit::cpu::plugins::tank_items::scenario_the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks",
         tier: Tier::Cpu,
     },
     behaviour! {

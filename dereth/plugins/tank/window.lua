@@ -382,14 +382,6 @@ local function guests()
 	return out
 end
 
-local function buy_rows()
-	local rows = {}
-	for _, r in ipairs(vendors.buy_list()) do
-		table.insert(rows, { r.name, r.count, vendors.held(r.name) })
-	end
-	return rows
-end
-
 -- The log's types, as the engine names them (set by `W.build`).
 local log_types = {}
 
@@ -405,18 +397,6 @@ local function log_toggles(from, to)
 	return out
 end
 
--- An item of the pack by name, without case, and how many of it the pack holds.
-local function in_pack(name)
-	local want, first, n = string.lower(name or ""), nil, 0
-	for _, it in ipairs(game.inventory.items()) do
-		if string.lower(it.name or "") == want then
-			first = first or it
-			n = n + (it.stack or 1)
-		end
-	end
-	return first, n
-end
-
 -- What an item is, as the Items page's lists show it.
 local KINDS = { MeleeWeapon = "melee weapon", MissileWeapon = "missile weapon", WandStaffOrb = "caster",
 	Armor = "shield", Food = "food or potion", HealingKit = "kit", ManaStone = "mana stone or charge",
@@ -429,6 +409,73 @@ local function item_kind(it)
 		return "pet"
 	end
 	return KINDS[it.class] or string.lower(tostring(it.class))
+end
+
+-- What the window's lists show of the pack, as its last look saw it: each name (lower-cased) with
+-- what its first item is and how many the pack holds; the names a monster row's Weapon may take
+-- from it (its weapons and casters) and its Offhand (its shields and melee weapons), each once in
+-- the pack's order; and whether it holds a weapon and a caster, for the auras the Buffs page lists.
+-- A build shows what the last look saw, then looks again: the lists show what the look sees as
+-- soon as it ends, in the same entry for most packs and over a few frames for a large one.
+local pack = { named = {}, weapons = {}, offhands = {}, weapon = false, caster = false }
+
+-- A look sleeps to the next frame when its entry's time budget runs low.
+local pace = buffs.pace
+
+-- One look through the pack, answering what `pack` holds.
+local function look_through_pack()
+	pace()
+	local seen = { named = {}, weapons = {}, offhands = {}, weapon = false, caster = false }
+	local listed = { weapons = {}, offhands = {} }
+	local function add(list, name, key)
+		if not listed[list][key] then
+			listed[list][key] = true
+			table.insert(seen[list], name)
+		end
+	end
+	for _, it in ipairs(game.inventory.items()) do
+		pace()
+		local class = it.class
+		seen.weapon = seen.weapon or class == "MeleeWeapon" or class == "MissileWeapon"
+		seen.caster = seen.caster or class == "WandStaffOrb"
+		local name = it.name
+		if name ~= nil then
+			local key = string.lower(name)
+			local e = seen.named[key]
+			if e == nil then
+				e = { kind = item_kind(it), n = 0 }
+				seen.named[key] = e
+			end
+			e.n = e.n + (it.stack or 1)
+			if class == "MeleeWeapon" or class == "MissileWeapon" or class == "WandStaffOrb" then
+				add("weapons", name, key)
+			end
+			-- A shield is armor worn in the shield's place (its equip places, property 9).
+			local shield = class == "Armor" and (bit32.band(it:int(9) or 0, 0x00200000) ~= 0
+				or string.find(key, "shield", 1, true) ~= nil)
+			if class == "MeleeWeapon" or shield then
+				add("offhands", name, key)
+			end
+		end
+	end
+	return seen
+end
+
+-- What an item named `name` is, and how many of it the pack holds (without case).
+local function in_pack(name)
+	local e = pack.named[string.lower(name or "")]
+	if e == nil then
+		return item_kind(nil), 0
+	end
+	return e.kind, e.n
+end
+
+local function buy_rows()
+	local rows = {}
+	for _, r in ipairs(vendors.buy_list()) do
+		table.insert(rows, { r.name, r.count, select(2, in_pack(r.name)) })
+	end
+	return rows
 end
 
 -- The combat items (VTank's Items tab): the weapons, casters and shields `auto` rows choose from
@@ -446,7 +493,7 @@ end
 local function item_rows()
 	local rows = {}
 	for _, e in ipairs(combat_items()) do
-		table.insert(rows, { e.name, item_kind((in_pack(e.name))), S.listed("NoBuffItems", e.name) and "no" or "yes" })
+		table.insert(rows, { e.name, (in_pack(e.name)), S.listed("NoBuffItems", e.name) and "no" or "yes" })
 	end
 	return rows
 end
@@ -454,8 +501,8 @@ end
 local function consumable_rows()
 	local rows = {}
 	for _, name in ipairs(S.list("Consumables")) do
-		local it, n = in_pack(name)
-		table.insert(rows, { name, item_kind(it), n })
+		local kind, n = in_pack(name)
+		table.insert(rows, { name, kind, n })
 	end
 	return rows
 end
@@ -470,9 +517,15 @@ local function craft_rows()
 	return rows
 end
 
+-- The buffs the Buffs page lists, as it lists them now (a row chosen is one of these), and what
+-- the pack held when they were listed.
+local listed_buffs, listed_for = {}, { weapon = false, caster = false }
+
 local function buff_rows()
+	listed_buffs = buffs.listed(pack)
+	listed_for = { weapon = pack.weapon, caster = pack.caster }
 	local rows = {}
-	for _, b in ipairs(buffs.listed()) do
+	for _, b in ipairs(listed_buffs) do
 		table.insert(rows, { b.family, b.spell and b.spell.name or (spells.ready() and "none known" or "?"), b.how })
 	end
 	return rows
@@ -606,20 +659,75 @@ local function row_items(field)
 	if field == "offhand" then
 		add(S.get("Offhand") ~= "" and S.get("Offhand") or nil)
 	end
-	local fits = field == "weapon" and { MeleeWeapon = true, MissileWeapon = true, WandStaffOrb = true }
-		or { Armor = true, MeleeWeapon = true }
-	for _, it in ipairs(game.inventory.items()) do
-		-- A shield is armor worn in the shield's place (its equip places, property 9).
-		local shield = it.class == "Armor" and (bit32.band(it:int(9) or 0, 0x00200000) ~= 0
-			or string.find(string.lower(it.name or ""), "shield", 1, true) ~= nil)
-		if fits[it.class] and (field == "weapon" or it.class == "MeleeWeapon" or shield) then
-			add(it.name)
-		end
+	for _, name in ipairs(field == "weapon" and pack.weapons or pack.offhands) do
+		add(name)
 	end
 	for _, r in ipairs(monsters.rows()) do
 		add(r[field] ~= "" and r[field] or nil)
 	end
 	return out
+end
+
+-- The window's lists shown afresh from what the last look through the pack saw: the Items page's,
+-- the buy list, a monster row's weapons and offhands, and the Buffs page's when what the pack
+-- holds changed its auras (in an entry of its own, as it weighs every buff's spells).
+local function show_pack()
+	local win = W.win
+	if win == nil then
+		return
+	end
+	-- A list's rows, its chosen row kept where it still is one.
+	local function show(id, rows)
+		local list = win:get(id)
+		list.rows = rows
+		if chosen[id] ~= nil and rows[chosen[id]] == nil then
+			chosen[id] = nil
+			list.selected = nil
+		end
+	end
+	show("items", item_rows())
+	show("consumables", consumable_rows())
+	win:get("buylist").rows = buy_rows()
+	win:get("monster_weapon").options = row_items("weapon")
+	win:get("monster_offhand").options = row_items("offhand")
+	if S.get("BuffItems") and (pack.weapon ~= listed_for.weapon or pack.caster ~= listed_for.caster) then
+		if task.budget_left ~= nil and coroutine.isyieldable() then
+			task.sleep(0)
+		end
+		-- A window built meanwhile listed them already. The buff chosen stays chosen.
+		if W.win == win then
+			local was = chosen.buffs and listed_buffs[chosen.buffs]
+			local rows = buff_rows()
+			chosen.buffs = nil
+			for i, b in ipairs(listed_buffs) do
+				if was ~= nil and b.family == was.family then
+					chosen.buffs = i
+				end
+			end
+			win:get("buffs").rows = rows
+			win:get("buffs").selected = chosen.buffs
+		end
+	end
+end
+
+-- The look through the pack under way, and whether another is wanted once it ends (the window
+-- was built again meanwhile).
+local look, look_again = nil, false
+
+-- Look through the pack, in a task, for what the window's lists show of it.
+local function look_at_pack()
+	if look ~= nil and coroutine.status(look) ~= "dead" then
+		look_again = true
+		return
+	end
+	look = task.spawn(function()
+		repeat
+			look_again = false
+			pack = look_through_pack()
+			pace()
+			show_pack()
+		until not look_again
+	end)
 end
 
 -- The pages of the window, built from the settings as they are now.
@@ -1018,6 +1126,7 @@ function W.build(E)
 		fill_setting(chosen.all)
 	end
 	W.build_remote()
+	look_at_pack()
 end
 
 -- VTank's remote control (its Virindi HUDs' VTank Remote Control), shown while MiniRemote is on: F
@@ -1314,7 +1423,7 @@ function W.clicked(E, e)
 		W.rebuild = true
 		return "buff " .. name .. " added"
 	elseif id == "buff_exclude" or id == "buff_include" or id == "buff_remove" then
-		local b = chosen.buffs and buffs.listed()[chosen.buffs]
+		local b = chosen.buffs and listed_buffs[chosen.buffs]
 		if b == nil then
 			return "choose a buff first"
 		end

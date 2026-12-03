@@ -437,9 +437,13 @@ local function is_ammo(it)
 end
 
 -- A grenade: a thrown weapon the Consumables list names (VTank's alchemical grenades, which it
--- uses from its Consumables).
-local function is_grenade(it)
-	return it.class == "MissileWeapon" and not is_ammo(it) and S.listed("Consumables", it.name)
+-- uses from its Consumables). A look through the pack reads the list once and gives it to each
+-- item as `listed` (from `S.lookup`).
+local function is_grenade(it, listed)
+	if it.class ~= "MissileWeapon" or is_ammo(it) then
+		return false
+	end
+	return (listed or S.lookup("Consumables"))[string.lower(it.name or "")] == true
 end
 
 -- The weapon the macro fights with: one already wielded, else the first melee weapon, else the
@@ -475,9 +479,10 @@ function E.arm()
 		end
 	end
 	if weapon == nil then
+		local listed = S.lookup("Consumables")
 		for _, class in ipairs({ "MeleeWeapon", "MissileWeapon" }) do
 			for _, it in ipairs(game.inventory.items()) do
-				if weapon == nil and it.class == class and not is_ammo(it) and not is_grenade(it) then
+				if weapon == nil and it.class == class and not is_ammo(it) and not is_grenade(it, listed) then
 					local ok, why = pawait(items.wield(it.id))
 					if ok then
 						weapon = it
@@ -504,11 +509,12 @@ function E.ready_ammo()
 	local named = S.get("Ammo") or ""
 	local want = string.lower(named)
 	local launcher = nil
+	local listed = S.lookup("Consumables")
 	for _, it in ipairs(game.inventory.items()) do
 		if it.wielder == me and is_ammo(it) and (want == "" or string.lower(it.name or "") == want) then
 			return true
 		end
-		if it.wielder == me and it.class == "MissileWeapon" and not is_ammo(it) and not is_grenade(it) then
+		if it.wielder == me and it.class == "MissileWeapon" and not is_ammo(it) and not is_grenade(it, listed) then
 			launcher = it
 		end
 	end
@@ -779,8 +785,9 @@ end
 local pick_bonus = {}
 local function lockpick()
 	local best, best_b = nil, nil
+	local allowed = recharge.consumables()
 	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "Lockpick" and recharge.consumable(it.name) and (it.uses == nil or it.uses > 0) then
+		if it.class == "Lockpick" and allowed(it.name) and (it.uses == nil or it.uses > 0) then
 			local b = pick_bonus[it.id]
 			if b == nil then
 				local ok, a = pawait(act.appraise(it.id))
@@ -1625,12 +1632,13 @@ end
 -- row's damage type; of those, a rending weapon of that type first, but on a monster made
 -- vulnerable already, a critical-strike, crippling-blow or armor-rending one first.
 function E.choose_weapon(o, row)
-	local named = S.list("Weapons")
+	local named = S.lookup("Weapons")
+	local listed = S.lookup("Consumables")
 	local best, best_score = nil, -1
 	local vul = vulned(o)
 	for _, it in ipairs(game.inventory.items()) do
-		if (#named == 0 or S.listed("Weapons", it.name))
-			and (it.class == "MeleeWeapon" or (it.class == "MissileWeapon" and not is_ammo(it) and not is_grenade(it))) then
+		if (next(named) == nil or named[string.lower(it.name or "")])
+			and (it.class == "MeleeWeapon" or (it.class == "MissileWeapon" and not is_ammo(it) and not is_grenade(it, listed))) then
 			local f = facts_of(it)
 			local t = row.damage
 			local score = 0
@@ -1719,8 +1727,9 @@ local GRENADE_WORDS = {
 }
 local function grenade_for(row)
 	local any = nil
+	local listed = S.lookup("Consumables")
 	for _, it in ipairs(game.inventory.items()) do
-		if is_grenade(it) then
+		if is_grenade(it, listed) then
 			local n = string.lower(it.name or "")
 			for _, word in ipairs(GRENADE_WORDS[row.damage] or {}) do
 				if string.find(n, word, 1, true) then
@@ -3850,9 +3859,10 @@ local DISPEL_WORDS = { "stillness", "dispel", "black potion" }
 
 -- The dispel item in the pack the Consumables list allows, or nil.
 local function dispel_item()
+	local allowed = recharge.consumables()
 	for _, it in ipairs(game.inventory.items()) do
 		local n = string.lower(it.name or "")
-		if it.wielder == nil and recharge.consumable(it.name) then
+		if it.wielder == nil and allowed(it.name) then
 			for _, w in ipairs(DISPEL_WORDS) do
 				if string.find(n, w, 1, true) then
 					return it

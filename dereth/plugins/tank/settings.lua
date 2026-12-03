@@ -517,6 +517,16 @@ function S.listed(name, value)
 	return false
 end
 
+-- A list setting read once for a look through many names: each name it holds, lower-cased, to
+-- true. `lookup[string.lower(name)]` answers what `S.listed` would, without reading it again.
+function S.lookup(name)
+	local out = {}
+	for _, p in ipairs(S.list(name)) do
+		out[string.lower(p)] = true
+	end
+	return out
+end
+
 -- A list setting of numbers ("1, 2, 3").
 function S.numbers(name)
 	local out = {}

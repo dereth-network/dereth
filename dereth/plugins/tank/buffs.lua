@@ -133,8 +133,9 @@ B.in_profile = in_profile
 -- The self buff families the set holds, and why each (lower-cased family -> "chosen" for the
 -- BuffSpells setting's, "default", "added" for AddedBuffs', "aura" for an item buff cast as an
 -- aura): the BuffSpells setting when it names any, else the defaults for this character and the
--- buffs added.
-local function candidates()
+-- buffs added. `carrying` (`{ weapon, caster }`), when given, says what the pack holds in place
+-- of a look through it.
+local function candidates(carrying)
 	local fams, why = {}, {}
 	for _, f in ipairs(list_setting("BuffSpells")) do
 		table.insert(fams, f)
@@ -166,9 +167,16 @@ local function candidates()
 	-- for one carrying a caster (each family once).
 	if S.get("BuffItems") then
 		local weapon, caster = false, false
-		for _, it in ipairs(game.inventory.items()) do
-			weapon = weapon or it.class == "MeleeWeapon" or it.class == "MissileWeapon"
-			caster = caster or it.class == "WandStaffOrb"
+		if carrying ~= nil then
+			weapon, caster = carrying.weapon == true, carrying.caster == true
+		else
+			for _, it in ipairs(game.inventory.items()) do
+				weapon = weapon or it.class == "MeleeWeapon" or it.class == "MissileWeapon"
+				caster = caster or it.class == "WandStaffOrb"
+				if weapon and caster then
+					break
+				end
+			end
 		end
 		local seen = {}
 		for _, f in ipairs(fams) do
@@ -197,16 +205,18 @@ end
 -- not hold, each `{ family, how, spell }`: how it comes to be listed ("chosen", "default",
 -- "added", "aura", or "excluded" for one ExcludedBuffs names) and the spell it would be cast with
 -- (nil when the character knows none it casts reliably, or the spell book has not been read).
-function B.listed()
-	local fams, why = candidates()
+-- `carrying` as `candidates` takes it.
+function B.listed(carrying)
+	local fams, why = candidates(carrying)
 	local out, seen = {}, {}
+	local left_out = S.lookup("ExcludedBuffs")
 	local excess = S.get("SpellDiffExcessThreshold-Buff")
 	local function best(f)
 		return spells.ready() and spells.best(f, S.get("MaxSpellLevel"), excess) or nil
 	end
 	for _, f in ipairs(fams) do
 		seen[string.lower(f)] = true
-		local excluded = S.listed("ExcludedBuffs", f)
+		local excluded = left_out[string.lower(f)]
 		table.insert(out, { family = f, how = excluded and "excluded" or why[string.lower(f)], spell = best(f) })
 	end
 	for _, f in ipairs(list_setting("ExcludedBuffs")) do
@@ -682,6 +692,7 @@ local function pace()
 		task.sleep(0)
 	end
 end
+B.pace = pace
 
 -- The buff item to use now, and the buff it gives, or nil (looked for every two seconds). The
 -- Consumables are read once a look, however many items the pack holds.
@@ -690,10 +701,7 @@ function B.next_consumable(margin)
 	if consumable_look ~= nil and os.clock() - consumable_look < 2 then
 		return nil
 	end
-	local listed = {}
-	for _, name in ipairs(S.list("Consumables")) do
-		listed[string.lower(name)] = true
-	end
+	local listed = S.lookup("Consumables")
 	if next(listed) == nil then
 		return nil
 	end

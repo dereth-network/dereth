@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Plugins: a capability the client doesn't know no longer stops a plugin that lists it as optional.
 - Plugins: tasks can read how much of their time budget is left.
 - Fixed arriving inside a raised platform after a portal trip.
+- Tank: a big pack no longer stops the plugin.
 
 ## 0.5.1 (2026-12-02)
 - Smoother frames while new areas load.

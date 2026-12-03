@@ -25,6 +25,7 @@ dereth_testkit::scenarios! {
     scenario_the_tanks_settings_page_finds_a_setting_by_part_of_its_name => the_tanks_settings_page_finds_a_setting_by_part_of_its_name ["plugins.samples.the-tanks-settings-page-finds-a-setting-by-part-of-its-name"],
     scenario_the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget => the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget ["plugins.samples.the-tank-loads-a-meta-of-hundreds-of-rules-and-shows-it-within-its-budget"],
     scenario_the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget => the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget ["plugins.samples.the-tank-sets-settings-for-a-character-of-many-buffs-within-its-budget"],
+    scenario_the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget => the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget ["plugins.samples.the-tank-builds-its-window-for-a-pack-of-a-thousand-items-within-its-budget"],
 }
 
 /// The meta's set-state action, by the number the file stores.
@@ -1107,5 +1108,104 @@ fn the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget() {
     );
     note_asserted(
         "plugins.samples.the-tank-sets-settings-for-a-character-of-many-buffs-within-its-budget",
+    );
+}
+
+/// A pack of a thousand items, a tenth each of swords, shields, wands, bows, potions (in pairs)
+/// and gems and the rest trinkets, the weapons' names repeating so its lists stay short.
+fn a_thousand_items() -> Vec<ScriptedObject> {
+    (0..1000_u32)
+        .map(|i| {
+            let id = 0x8000_2000 + i;
+            let n = i / 10;
+            match i % 10 {
+                4 => held(id, &format!("Sword {}", n % 7), item_type::MELEE_WEAPON),
+                5 => held(id, &format!("Kite Shield {}", n % 5), item_type::ARMOR),
+                6 => held(id, &format!("Wand {}", n % 3), item_type::CASTER),
+                7 => held(id, &format!("Bow {}", n % 4), item_type::MISSILE_WEAPON),
+                8 => ScriptedObject {
+                    stack: Some(2),
+                    ..held(id, "Mana Potion", item_type::FOOD)
+                },
+                9 => held(id, "Gem of Stillness", item_type::GEM),
+                _ => held(id, &format!("Trinket {i}"), item_type::MISC),
+            }
+        })
+        .collect()
+}
+
+/// A character carrying a thousand items names consumables, combat items, pets and a buy list,
+/// changes settings on the All settings page and leaves a buff out on the Buffs page. Each
+/// change builds the window again, and does it with a quarter of the entry's budget to spare:
+/// the run's entries get 3 ms of the script's work (a work clock: the same on any machine) where
+/// the Tank's get 4. What the lists show of the pack fills in over the next few frames: how many
+/// of each consumable and of each item to buy the pack holds and what each is, the pack's weapons
+/// and shields a monster row may take, and the auras of the weapon and the caster it carries.
+fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget() {
+    let files = SharedFiles::default();
+    let mut run = tank_in(PluginRun::on_a_work_clock(3.0), &files, a_thousand_items());
+    for line in [
+        "/tank set BuffItems true",
+        "/tank set Consumables Mana Potion, Gem of Stillness, Fire Bomb, Handy Healing Kit, Mana Scarab",
+        "/tank set Weapons Sword 1, Bow 2, Wand 0",
+        "/tank set Pets Drudge Essence",
+        "/tank buy 300 Mana Potion",
+        "/tank buy 5 Gem of Stillness",
+    ] {
+        run.type_line(line);
+        run.advance(0.5);
+    }
+    for (row, value) in [(1, "0"), (2, "1")] {
+        select(&mut run, "all", row);
+        run.set(TANK, "main.all_value", Value::from(value));
+        run.click(TANK, "main.all_set");
+        run.advance(0.5);
+    }
+    select(&mut run, "pages", BUFFS_PAGE);
+    run.advance(1.0);
+    select(&mut run, "buffs", 1);
+    run.click(TANK, "main.buff_exclude");
+    run.advance(1.0);
+    assert!(
+        !run.console(TANK).iter().any(|l| l.contains("time budget")),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert_eq!(run.status(TANK), "running");
+    let dump = run.ui_dump();
+    let cons = node_line(&dump, "consumables");
+    assert!(
+        cons.contains(r#"rows=[["Mana Potion","food or potion",200],["Gem of Stillness","gem",100],["Fire Bomb","not in the pack",0],["Handy Healing Kit","not in the pack",0],["Mana Scarab","not in the pack",0]]"#),
+        "{cons}"
+    );
+    let items = node_line(&dump, "items");
+    assert!(
+        items.contains(r#"rows=[["Sword 1","melee weapon","yes"],["Bow 2","missile weapon","yes"],["Wand 0","caster","yes"],["Drudge Essence","not in the pack","yes"]]"#),
+        "{items}"
+    );
+    let buys = node_line(&dump, "buylist");
+    assert!(
+        buys.contains(r#"rows=[["Mana Potion",300,200],["Gem of Stillness",5,100]]"#),
+        "{buys}"
+    );
+    let weapon = node_line(&dump, "monster_weapon");
+    assert!(
+        weapon.contains(r#"options=["","auto","Sword 1","Bow 2","Wand 0","Sword 0","Bow 0","Wand 1","Bow 1","Sword 2","Wand 2","Sword 3","Bow 3","Sword 4","Sword 5","Sword 6"]"#),
+        "{weapon}"
+    );
+    let offhand = node_line(&dump, "monster_offhand");
+    assert!(
+        offhand.contains(r#"options=["","Sword 1","Bow 2","Wand 0","Sword 0","Kite Shield 0","Kite Shield 1","Sword 2","Kite Shield 2","Sword 3","Kite Shield 3","Sword 4","Kite Shield 4","Sword 5","Sword 6"]"#),
+        "{offhand}"
+    );
+    let buffs = node_line(&dump, "buffs");
+    assert!(
+        buffs.contains("Aura of Blood Drinker Self")
+            && buffs.contains("Aura of Hermetic Link Self"),
+        "{}",
+        buffs.chars().take(600).collect::<String>()
+    );
+    note_asserted(
+        "plugins.samples.the-tank-builds-its-window-for-a-pack-of-a-thousand-items-within-its-budget",
     );
 }
