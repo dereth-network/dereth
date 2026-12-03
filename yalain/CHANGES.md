@@ -7,7 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
-## 0.10.0 (2026-12-02)
+## 0.10.1 (2026-12-03)
+- Dying far from a lifestone, never bound, now sends you to your start point.
 - Serves world database v0.45.0.
 - Effects that grant perks, like Carenzi Friend and Orulaan's Fortitude, now work.
 - A pet can now blast what is around it as it is killed, where the world says so.
@@ -15,12 +16,6 @@ what they see, not how it was done.
 - Can serve a world database release named in yalain.toml.
 - Monarchs can now rename their allegiance.
 - Stores can sell bounty tokens that give their quest when bought.
-
-## 0.9.2 (2026-11-30)
-- No changes of its own; built with the latest shared code.
-
-## 0.9.1 (2026-11-29)
-- Dying far from a lifestone, never bound, now sends you to your start point.
 
 ## 0.9.0 (2026-11-28)
 - Creatures now fight a pet whose attack they dodge, as in retail.
