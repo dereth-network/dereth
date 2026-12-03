@@ -9,25 +9,21 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
-- A GitHub token in the environment lets the launcher update to drafts.
-- Fetching or updating an official world shows its progress, and updates take less time.
 
-## 0.5.14 (2026-12-02)
-- Hosted Yalain worlds follow world database releases.
-- The Library offers to rebuild New Dereth's land when it changes, instead of downloading it.
-
-## 0.5.13 (2026-11-30)
-- New Dereth's data set builds from its newest release; Lyceum isn't needed.
-- The Library's New Dereth data set keeps only the files it uses.
-- Worlds you host show their status and rules.
-- Lyceum: a new New Dereth world starts as a copy of the official one.
-
-## 0.5.12 (2026-11-29)
+## 0.5.15 (2026-12-03)
 - New Dereth is now offered.
 - Hosted New Dereth worlds take new world releases by themselves, with undo.
 - Launch, Infiltration and end of retail worlds follow the AC1 world's releases; older worlds can move.
 - New Dereth's Build says which data file is missing before it starts.
 - Fixed Play failing for a New Dereth world you host.
+- New Dereth's data set builds from its newest release; Lyceum isn't needed.
+- The Library's New Dereth data set keeps only the files it uses.
+- Worlds you host show their status and rules.
+- Lyceum: a new New Dereth world starts as a copy of the official one.
+- Hosted Yalain worlds follow world database releases.
+- The Library offers to rebuild New Dereth's land when it changes, instead of downloading it.
+- A GitHub token in the environment lets the launcher update to drafts.
+- Fetching or updating an official world shows its progress, and updates take less time.
 
 ## 0.5.11 (2026-11-28)
 - Worlds you host show their era while they're stopped.
@@ -102,4 +98,3 @@ section, dated, and opens a new empty one in the same commit as the version.
 - The launcher now has its own releases and updates apart from the games.
 - macOS: a running game now shows its own name and icon.
 - Fixed the page covering the line at the bottom of the window.
-
