@@ -2339,6 +2339,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.teleport.nothing-moves-while-the-cells-round-the-player-load",
+        says: "While the cells round the player are still loading after a portal trip, no \
+               physics tick runs, so nothing in the world moves, the player's body included, \
+               while the portal tunnel plays on; once they are in the ticks run again, the time \
+               spent waiting dropped rather than caught up in one step.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1612-CELLS-BLOCK-PHYSICS"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::the_physics_step_waits_while_the_cells_round_the_player_load_after_a_portal_trip",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.the-tunnel-hides-the-world-and-leaves-the-hud",
         says: "While the portal tunnel is up the world is taken off the screen and the portal view \
                is drawn where it was, while every opaque part of the interface stays exactly as it \

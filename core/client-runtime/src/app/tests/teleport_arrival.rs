@@ -421,3 +421,66 @@ fn an_object_left_behind_outlives_its_deadline_while_its_cells_load_on_the_way_b
         "the portal stands where it stood once its cells are in"
     );
 }
+
+/// Behaviour: world.teleport.nothing-moves-while-the-cells-round-the-player-load
+///
+/// **The physics step waits while the cells round the player are still loading after a portal
+/// trip, and steps again once they are in.** The player portals to a block well away and the
+/// cells there are kept loading for two seconds: no physics tick runs the whole time, so the body's
+/// own clock stands still where it was put, while the portal tunnel plays on. Once they are in,
+/// the ticks run again, the time spent waiting dropped rather than caught up in one step.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn the_physics_step_waits_while_the_cells_round_the_player_load_after_a_portal_trip() {
+    let (mut app, mut shell) = logged_in();
+    let ticks = |app: &App<NullShell>| {
+        let c = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let body = c.world.get(c.handle).expect("the body");
+        (c.stats.physics_ticks, body.update_time, body.position)
+    };
+
+    sim_mut(&mut app).hold_streaming(true);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(AWAY, Vec3::new(12.0, 12.0, 300.0), 1),
+    );
+    let landed = ticks(&app);
+    let until = app.timer.cur_time + 2.0;
+    while app.timer.cur_time < until {
+        assert!(app.frame(&mut shell));
+        assert_eq!(
+            ticks(&app),
+            landed,
+            "physics stepped while the cells were loading"
+        );
+    }
+    assert!(
+        app.teleport.anim.state.is_tunnel(),
+        "the portal tunnel plays on meanwhile: {:?}",
+        app.teleport.anim.state
+    );
+
+    sim_mut(&mut app).hold_streaming(false);
+    through_the_tunnel(&mut app, &mut shell);
+    let (ticked, clock, _) = ticks(&app);
+    assert!(
+        ticked > landed.0,
+        "physics steps again once the cells are in"
+    );
+    assert!(
+        app.timer.cur_time - clock < 0.1,
+        "the body's clock is brought up to the frame's: {clock} at {}",
+        app.timer.cur_time
+    );
+}

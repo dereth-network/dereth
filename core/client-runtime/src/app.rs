@@ -915,10 +915,9 @@ pub struct App<S: Shell> {
     device_lost: Option<String>,
     /// The object tables and the render facts that go with them.
     pub objects: crate::objects::ObjectStream,
-    /// Whether the cells round the player were still loading when the last frame began: the
-    /// frame after they come in still holds object maintenance back, so that the objects waiting
-    /// for them are put back in the world before any destruction deadline is looked at.
-    pub(crate) cells_were_loading: bool,
+    /// Whether the client is blocking for the cells round the player: from a portal trip's
+    /// landing until they are in. Object maintenance and the physics step wait meanwhile.
+    pub(crate) blocking_for_cells: bool,
     /// A scene waiting for the player's position.
     ///
     /// With `--connect` the landscape is not built at startup, because the block to build it

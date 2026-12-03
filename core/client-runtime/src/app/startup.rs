@@ -340,7 +340,7 @@ impl<S: Shell> App<S> {
             device_lost: None,
             objects,
             pending_scene: None,
-            cells_were_loading: false,
+            blocking_for_cells: false,
             scene_config: None,
             backdrop: None,
             vista_seed: web_time::SystemTime::now()

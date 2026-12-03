@@ -183,6 +183,7 @@ pub fn step_physics(
     let physics_ticked;
     if let Some(c) = ws.character.as_mut() {
         c.input = character;
+        c.blocking_for_cells = ws.blocking_for_cells;
         physics_ticked = c.update(now);
         // The impact effect, drained on the frame it was raised and before `step_objects` runs
         // the scripts, so an emitter an impact raises is stepped by this frame. Restriction

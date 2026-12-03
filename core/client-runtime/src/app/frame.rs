@@ -211,18 +211,26 @@ impl<S: Shell> App<S> {
         // cannot be drawn until it exists. Both happen here, outside the frame bracket.
         self.load_pending_scene();
         // Object maintenance runs only while the cell manager is not blocking,
-        // before physics. No connection/no player body is not itself a cell-load blocker, but the
-        // cells round the player still loading after a portal trip are: an object left behind in
-        // them waits for them to come back rather than run out its destruction deadline while
-        // they load. The cells come in at the end of a frame and their objects are put back by
-        // the next frame's object sync, which runs after this, so that frame waits too.
-        let loading_cells = self
-            .present
-            .scene(self.world.as_ref())
-            .is_some_and(|s| s.loading_near_viewer());
-        let cells_blocking = loading_cells || self.cells_were_loading;
-        self.cells_were_loading = loading_cells;
-        if self.pending_scene.is_none() && !cells_blocking {
+        // before physics. No connection/no player body is not itself a cell-load blocker, but a
+        // portal trip's landing is, until the cells round the player are in: an object left
+        // behind in them waits for them to come back rather than run out its destruction deadline
+        // while they load, and nothing in the world moves meanwhile (the physics step below waits
+        // too). The cells come in at the end of a frame and their objects are put back by the
+        // next frame's object sync, which runs after this, so that frame's maintenance waits as
+        // well; its physics step, after the sync, does not.
+        let was_blocking = self.blocking_for_cells;
+        if was_blocking
+            && !self
+                .present
+                .scene(self.world.as_ref())
+                .is_some_and(|s| s.loading_near_viewer())
+        {
+            self.blocking_for_cells = false;
+        }
+        if let Some(ws) = self.world.as_mut() {
+            ws.blocking_for_cells = self.blocking_for_cells;
+        }
+        if self.pending_scene.is_none() && !was_blocking {
             let (geometry, radius) = self.current_selection_geometry();
             let session = self.link.as_mut().map(|link| &mut link.net.session);
             let inter = &mut self.interaction;

@@ -298,6 +298,9 @@ pub struct WorldState {
     /// sounds, and what a click on them hits. Where they are, what they collide with and what is
     /// sent are the same either way.
     pub smooth_movement: bool,
+    /// Whether the client is blocking for the cells round the player after a portal trip: the
+    /// physics step waits meanwhile ([`crate::world_step::step_physics`]).
+    pub blocking_for_cells: bool,
 }
 
 /// One object's **pose**, as [`WorldState::server_object_pose`] reports it: the animation ids

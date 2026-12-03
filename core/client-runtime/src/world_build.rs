@@ -87,6 +87,7 @@ impl WorldState {
             player_movement_applied: false,
             smooth_animation: false,
             smooth_movement: false,
+            blocking_for_cells: false,
             player_object: None,
             character_state: PhysicsState::DEFAULT,
             character_sound_table: None,

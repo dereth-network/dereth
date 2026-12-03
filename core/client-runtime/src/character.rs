@@ -1225,6 +1225,9 @@ pub struct Character {
     )>,
     /// This frame's key latch.
     pub input: CharacterInput,
+    /// Whether the client is blocking for the cells round the player after a portal trip: the
+    /// physics tick is skipped while it is, so nothing in the world moves until they are in.
+    pub blocking_for_cells: bool,
     /// Last frame's, so a change can be issued as a motion the way a key press is.
     applied: CharacterInput,
     /// A run rate held in place of the one the qualities give ([`Self::hold_run_rate`]).
@@ -1480,6 +1483,7 @@ impl Character {
             collision_scripts: Vec::new(),
             restriction_effects: Vec::new(),
             input: CharacterInput::default(),
+            blocking_for_cells: false,
             applied: CharacterInput::default(),
             held_run_rate: std::cell::Cell::new(None),
             held_jump_skill: std::cell::Cell::new(None),
@@ -2096,7 +2100,7 @@ impl Character {
 
         // The 30 Hz gate, sub-step ladder and remainder rule are all in
         // here and none of them is a frame-rate cap.
-        let ticked = self.world.use_time(now, false);
+        let ticked = self.world.use_time(now, self.blocking_for_cells);
         if ticked {
             self.stats.physics_ticks += 1;
         }

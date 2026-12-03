@@ -395,6 +395,7 @@ impl<S: Shell> App<S> {
                         // own block waits for the tunnel to be on the screen, and is built first.
                         world.set_world_hidden(true);
                         released = true;
+                        self.blocking_for_cells = true;
                     }
                     world.world_mut().follow_character_now();
                     tracing::info!(
