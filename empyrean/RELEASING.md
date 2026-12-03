@@ -170,8 +170,8 @@ cargo xtask release empyrean <MAJOR.MINOR.PATCH[-pre]> [--push] [--remote <name>
 3. Runs `cargo xtask ci tier0`, then `cargo xtask package empyrean` for the host's target.
 4. Tags that commit `empyrean-v<version>` (annotated), and prints the release notes the workflow
    will write from the tag.
-5. Prints the two push commands, `git push <remote> main` and `git push <remote> empyrean-v<version>`,
-   and runs them only with `--push`.
+5. Prints the push command, `git push --atomic <remote> main empyrean-v<version>`, which pushes
+   `main` and the tag together, and runs it only with `--push`.
 
 If a check fails after the version commit, no tag is made; fix the failure and run the command
 again (it does not bump twice), or drop the commit with `git reset --hard HEAD~1`.

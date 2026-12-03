@@ -28,7 +28,8 @@
 //! folded; it commits that with the version. The section is the release notes' highlights
 //! ([`notes`]). A Lyceum release, or one of Asheron's Call 2's, with no highlights (the folded
 //! lines count) is refused before anything changes: its notes are mostly that section. It
-//! prints the two push commands and runs them only with `--push`: the product's release workflow
+//! prints the push command, which sends `main` and the tag in one atomic push, and runs it only
+//! with `--push`: the product's release workflow
 //! starts when the tag reaches the public repository, and builds, checks and drafts the release
 //! from there, then deletes the product's older drafts, whose tags stay.
 //!
@@ -152,12 +153,23 @@ pub fn tag_names(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// The commands that publish a tagged release.
-pub fn push_commands(remote: &str, tag: &str) -> [Vec<String>; 2] {
-    [
-        vec!["git".into(), "push".into(), remote.into(), "main".into()],
-        vec!["git".into(), "push".into(), remote.into(), tag.into()],
-    ]
+/// What a release does with its commit and tag once they are made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Push {
+    /// Pushes them (`--push`).
+    Now,
+    /// Prints the push for a person to run.
+    Print,
+    /// Leaves them to the caller, which pushes them with what it makes after (`cargo xtask ship`).
+    Later,
+}
+
+/// The command that publishes a tagged release: `main` and the tag in one atomic push, so that
+/// the remote takes both or neither, and a mirror of it carries them on in one sync.
+pub fn push_command(remote: &str, tag: &str) -> Vec<String> {
+    ["git", "push", "--atomic", remote, "main", tag]
+        .map(str::to_owned)
+        .to_vec()
 }
 
 const USAGE: &str = "usage: cargo xtask release \
@@ -196,6 +208,7 @@ pub fn release(args: &[String]) -> i32 {
             return 2;
         }
     };
+    let push = if push { Push::Now } else { Push::Print };
     let outcome = match what {
         Releasable::Product(product) => published::GitHubReleases::from_source_env(
             notes::source_env(product),
@@ -234,8 +247,8 @@ impl std::fmt::Debug for Counted<'_> {
 }
 
 /// One release cut in this process: what `cargo xtask release <name> <requested> --push --remote
-/// <remote>` does (`push` false leaves out the push), with `ace_dir` in place of `DERETH_ACE_DIR`
-/// for the ACE mod's checks, and tier 0 left out when `tier0` is false; `releases` says which
+/// <remote>` does (`push` says what it does with the commit and tag it made), with `ace_dir` in
+/// place of `DERETH_ACE_DIR` for the ACE mod's checks, and tier 0 left out when `tier0` is false; `releases` says which
 /// releases were published. `cargo xtask ship` cuts its releases this way, never by starting
 /// cargo, whose build of this program could not replace it while it runs, and runs tier 0 itself,
 /// once, on the commit it ships.
@@ -245,7 +258,7 @@ impl std::fmt::Debug for Counted<'_> {
 pub fn cut(
     name: &str,
     requested: &str,
-    push: bool,
+    push: Push,
     remote: &str,
     ace_dir: Option<&Path>,
     tier0: bool,
@@ -634,7 +647,7 @@ pub(crate) fn launcher_refusal(tag: &str, exists: bool, changed: &[String]) -> O
 fn run(
     product: Product,
     requested: &str,
-    push: bool,
+    push: Push,
     remote: &str,
     tier0: bool,
     counted: Counted<'_>,
@@ -837,33 +850,36 @@ fn run(
         Err(e) => println!("note: the release notes could not be previewed: {e}"),
     }
 
-    let commands = push_commands(remote, &plan.tag);
-    if push {
-        for c in &commands {
-            let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
+    let command = push_command(remote, &plan.tag);
+    match push {
+        Push::Later => {}
+        Push::Now => {
+            let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
             if !crate::util::run(&ws, "git", &args) {
-                return Err(format!("`{}` failed; run it again by hand", c.join(" ")));
+                return Err(format!(
+                    "`{}` failed; run it again by hand",
+                    command.join(" ")
+                ));
             }
+            println!(
+                "\npushed. When the tag reaches GitHub, the release workflow builds every target \
+                 and drafts the release; publish the draft after reviewing it (RELEASING.md)."
+            );
         }
-        println!(
-            "\npushed. When the tag reaches GitHub, the release workflow builds every target and \
-             drafts the release; publish the draft after reviewing it (RELEASING.md)."
-        );
-    } else {
-        println!("\nNothing is pushed. To publish, run:");
-        for c in &commands {
-            println!("    {}", c.join(" "));
+        Push::Print => {
+            println!("\nNothing is pushed. To publish, run:");
+            println!("    {}", command.join(" "));
+            println!(
+                "When the tag reaches GitHub, the release workflow builds every target and drafts \
+                 the release (RELEASING.md). To undo instead: `git tag -d {}`{}.",
+                plan.tag,
+                if plan.bump {
+                    " and `git reset --hard HEAD~1`"
+                } else {
+                    ""
+                }
+            );
         }
-        println!(
-            "When the tag reaches GitHub, the release workflow builds every target and drafts \
-             the release (RELEASING.md). To undo instead: `git tag -d {}`{}.",
-            plan.tag,
-            if plan.bump {
-                " and `git reset --hard HEAD~1`"
-            } else {
-                ""
-            }
-        );
     }
     Ok(())
 }

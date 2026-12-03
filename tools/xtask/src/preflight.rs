@@ -1059,7 +1059,7 @@ pub fn ship_command(args: &[String]) -> i32 {
             crate::release::cut(
                 product.command_name(),
                 version,
-                true,
+                crate::release::Push::Later,
                 &remote,
                 ace.as_deref(),
                 false,

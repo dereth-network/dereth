@@ -152,8 +152,8 @@ cargo xtask release auberean|yalain|athenaeum <MAJOR.MINOR.PATCH[-pre]> [--push]
    data is found (`AUBEREAN_TEST_DAT_DIR` and `AUBEREAN_TEST_CAPTURE_INDEX`; it says so when it is
    not), then `cargo xtask package <product>` for the host's target.
 4. Tags that commit `<product>-v<version>` (annotated), and prints the release notes.
-5. Prints `git push <remote> main` and `git push <remote> <product>-v<version>`, and runs them only
-   with `--push`. The remote is `origin` unless `--remote` names another.
+5. Prints `git push --atomic <remote> main <product>-v<version>`, which pushes `main` and the tag
+   together, and runs it only with `--push`. The remote is `origin` unless `--remote` names another.
 
 If a check fails after the version commit, no tag is made; fix it and run the command again (it
 does not bump twice), or drop the commit with `git reset --hard HEAD~1`. `cargo xtask ship` cuts

@@ -96,12 +96,20 @@ fn tag_names_are_read_from_local_and_remote_listings() {
     );
 }
 
-/// The push publishes main and then the tag, to the named remote.
+/// The push publishes main and the tag together, in one atomic push to the named remote.
 #[test]
-fn the_push_publishes_main_then_the_tag() {
-    let [first, second] = push_commands("forgejo", "empyrean-v0.2.0");
-    assert_eq!(first, ["git", "push", "forgejo", "main"]);
-    assert_eq!(second, ["git", "push", "forgejo", "empyrean-v0.2.0"]);
+fn the_push_publishes_main_and_the_tag_in_one_atomic_push() {
+    assert_eq!(
+        push_command("forgejo", "empyrean-v0.2.0"),
+        [
+            "git",
+            "push",
+            "--atomic",
+            "forgejo",
+            "main",
+            "empyrean-v0.2.0"
+        ]
+    );
 }
 
 /// An Empyrean release's upgrade fixture is kept under its numeric version, a pre-release under

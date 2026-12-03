@@ -3,10 +3,14 @@
 //! fast-forwarded to it, and every product it changed released (its version commit and tag, as
 //! `cargo xtask release` makes them, tier 0 left out) and pushed, each release cut in this process.
 //! A Dereth release brings the web client's, which carries Dereth's version: its tag on Dereth's
-//! release commit, pushed. It refuses when the branch preflighted has moved since, here or on the
-//! remote, and when a check failed: what was checked is what ships. Each step is recorded in the
-//! ledger as it is done, so a ship that stopped carries on from the next release, with `main` past
-//! the preflighted commit by its own release commits and nothing else.
+//! release commit. Each release goes out in one atomic push of `main` and its tags (Dereth's with
+//! the web client's), so that the remote takes all of them or none, and a mirror of it carries them
+//! on in one sync. It refuses when the branch preflighted has moved since, here or on the remote,
+//! and when a check failed: what was checked is what ships. Each release is recorded in the ledger
+//! once it is pushed, so a ship that stopped carries on from the next release, with `main` past the
+//! preflighted commit by its own release commits and nothing else: a release whose tags were made
+//! here before it stopped is not cut again, and is pushed only when the remote does not have it
+//! yet.
 
 use std::path::Path;
 
@@ -30,8 +34,9 @@ pub struct Options {
     pub local_tier0: bool,
 }
 
-/// One product's release cut and pushed, `cargo xtask release <product> <version> --push`'s
-/// steps run in this process, tier 0 left out: the product and the version.
+/// One product's release cut, `cargo xtask release <product> <version>`'s steps run in this
+/// process, tier 0 left out, its version commit and tag made and left for `ship` to push: the
+/// product and the version.
 pub type Cut<'a> = dyn FnMut(Product, &str) -> Result<(), String> + 'a;
 
 /// Tier 0 run on the checkout, its output shown and kept in the file given: whether it passed, or
@@ -49,6 +54,26 @@ fn git(m: &mut dyn Machine, root: &Path, args: &[&str]) -> Result<String, String
     let args: Vec<String> = args.iter().map(|a| s(a)).collect();
     m.run(Some(root), "git", &args, &[])
         .map(|o| o.trim().to_owned())
+}
+
+/// `product`'s release tag for `version`.
+fn release_tag(product: Product, version: &str) -> String {
+    format!("{}{version}", release_names(product).1)
+}
+
+/// The commit `tag` names here, or nothing when there is no such tag.
+fn tagged(m: &mut dyn Machine, root: &Path, tag: &str) -> String {
+    git(
+        m,
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/tags/{tag}^{{commit}}"),
+        ],
+    )
+    .unwrap_or_default()
 }
 
 /// The web client's release tag for Dereth's `version`.
@@ -81,7 +106,7 @@ pub fn tag_resends(ledger: &Ledger, remote: &str) -> Option<String> {
         if !ledger.shipped.released.contains(&r.product) {
             continue;
         }
-        tags.push(format!("{}{}", release_names(r.product).1, r.version));
+        tags.push(release_tag(r.product, &r.version));
         if r.product == Product::Dereth && ledger.shipped.web {
             tags.push(web_tag(&r.version));
         }
@@ -226,32 +251,26 @@ pub fn ship(
             }
         }
     }
-    // The web client's tag is made after Dereth's release is pushed: one already there would
-    // stop the run halfway, so it is asked after first.
-    let web = ledger
+    // The web client's tag is made with Dereth's release: one already there would stop the run
+    // halfway, so it is asked after first. One a ship that stopped made here, on the commit
+    // Dereth's tag here names, is its own, and is pushed with it.
+    let dereth = ledger
         .releases
         .iter()
-        .find(|r| r.product == Product::Dereth)
+        .find(|r| r.product == Product::Dereth);
+    let web = dereth
         .map(|r| web_tag(&r.version))
         .filter(|_| !ledger.shipped.web);
-    if let Some(tag) = &web {
-        let here = git(
-            m,
-            root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/tags/{tag}"),
-            ],
-        )
-        .unwrap_or_default();
+    if let (Some(tag), Some(dereth)) = (&web, dereth) {
+        let here = tagged(m, root, tag);
         let there = git(
             m,
             root,
             &["ls-remote", "--tags", remote, &format!("refs/tags/{tag}")],
         )?;
-        if !here.is_empty() || !there.is_empty() {
+        let own = !here.is_empty()
+            && here == tagged(m, root, &release_tag(Product::Dereth, &dereth.version));
+        if (!here.is_empty() || !there.is_empty()) && !own {
             return Err(format!(
                 "the web client's tag {tag} is there already{}: nothing more is shipped",
                 if here.is_empty() {
@@ -337,24 +356,72 @@ pub fn ship(
         ledger.save(m, &cfg.work_dir)?;
     }
     for r in ledger.releases.clone() {
-        if !ledger.released(r.product) {
-            cut(r.product, &r.version).map_err(|e| {
+        let released = ledger.released(r.product);
+        let web = r.product == Product::Dereth && !ledger.shipped.web;
+        if released && !web {
+            continue;
+        }
+        // What this release pushes, and whether any of it was made before this ship stopped, in
+        // which case it may have been pushed already.
+        let mut refs = Vec::new();
+        let mut made_before = false;
+        if !released {
+            let tag = release_tag(r.product, &r.version);
+            let at = tagged(m, root, &tag);
+            if at.is_empty() {
+                cut(r.product, &r.version).map_err(|e| {
+                    format!(
+                        "releasing {} {}: {e}\n`cargo xtask ship` carries on from it once that is \
+                         fixed.",
+                        r.product.command_name(),
+                        r.version
+                    )
+                })?;
+            } else {
+                let tip = git(m, root, &["rev-parse", "main"])?;
+                if at != tip {
+                    return Err(format!(
+                        "the tag {tag} is here already, on {}, not on main ({}): this ship did not \
+                         make it, so nothing more is shipped",
+                        short(&at),
+                        short(&tip)
+                    ));
+                }
+                println!("{tag} was made by this ship before it stopped: it is not cut again");
+                made_before = true;
+            }
+            refs.push("main".to_owned());
+            refs.push(tag);
+        }
+        if web {
+            made_before |= tag_web(m, root, &r.version)
+                .map_err(|e| format!("the web client's release {}: {e}", r.version))?;
+            refs.push(web_tag(&r.version));
+        }
+        if made_before && on_remote(m, root, remote, &refs)? {
+            println!(
+                "{} {} on {remote} already: not pushed again",
+                refs.join(" "),
+                if refs.len() == 1 { "is" } else { "are" }
+            );
+        } else {
+            let mut args = vec!["push", "--atomic", remote];
+            args.extend(refs.iter().map(String::as_str));
+            git(m, root, &args).map_err(|e| {
                 format!(
-                    "releasing {} {}: {e}\n`cargo xtask ship` carries on from it once that is fixed.",
-                    r.product.command_name(),
-                    r.version
+                    "pushing {}: {e}\n`cargo xtask ship` pushes it once that is fixed, and cuts \
+                     nothing again.",
+                    refs.join(" ")
                 )
             })?;
+            println!("pushed {} to {remote} in one push", refs.join(" "));
+        }
+        if !released {
             ledger.shipped.released.push(r.product);
-            ledger.shipped.main = Some(git(m, root, &["rev-parse", "main"])?);
-            ledger.save(m, &cfg.work_dir)?;
         }
-        if r.product == Product::Dereth && !ledger.shipped.web {
-            tag_web(m, root, remote, &r.version)
-                .map_err(|e| format!("the web client's release {}: {e}", r.version))?;
-            ledger.shipped.web = true;
-            ledger.save(m, &cfg.work_dir)?;
-        }
+        ledger.shipped.main = Some(git(m, root, &["rev-parse", "main"])?);
+        ledger.shipped.web |= web;
+        ledger.save(m, &cfg.work_dir)?;
     }
     if ledger.releases.is_empty() {
         git(m, root, &["push", remote, "main"])?;
@@ -396,9 +463,47 @@ pub fn checks(
     )
 }
 
+/// Whether `remote` has every one of `refs` (`main`, and tags) as this checkout has them: `main` on
+/// the commit it is on here, and each tag.
+fn on_remote(
+    m: &mut dyn Machine,
+    root: &Path,
+    remote: &str,
+    refs: &[String],
+) -> Result<bool, String> {
+    let full: Vec<String> = refs
+        .iter()
+        .map(|r| {
+            if r == "main" {
+                "refs/heads/main".to_owned()
+            } else {
+                format!("refs/tags/{r}")
+            }
+        })
+        .collect();
+    let mut args = vec!["ls-remote", remote];
+    args.extend(full.iter().map(String::as_str));
+    let listed = git(m, root, &args)?;
+    let main = if refs.iter().any(|r| r == "main") {
+        Some(git(m, root, &["rev-parse", "main"])?)
+    } else {
+        None
+    };
+    Ok(full.iter().all(|want| {
+        listed.lines().any(|l| {
+            let mut it = l.split_whitespace();
+            let (Some(sha), Some(name)) = (it.next(), it.next()) else {
+                return false;
+            };
+            name == want && (want != "refs/heads/main" || main.as_deref() == Some(sha))
+        })
+    }))
+}
+
 /// The web client's release of Dereth's `version`: its tag on the commit Dereth's release tag
-/// names, pushed, which starts its release workflow.
-fn tag_web(m: &mut dyn Machine, root: &Path, remote: &str, version: &str) -> Result<(), String> {
+/// names, which starts its release workflow once pushed. Whether this ship had made it before it
+/// stopped.
+fn tag_web(m: &mut dyn Machine, root: &Path, version: &str) -> Result<bool, String> {
     let tag = web_tag(version);
     let at = git(
         m,
@@ -408,6 +513,17 @@ fn tag_web(m: &mut dyn Machine, root: &Path, remote: &str, version: &str) -> Res
             &format!("{DERETH_TAG_PREFIX}{version}^{{commit}}"),
         ],
     )?;
+    let here = tagged(m, root, &tag);
+    if !here.is_empty() {
+        if here != at {
+            return Err(format!(
+                "its tag {tag} is here already, on {}, not on Dereth's release ({})",
+                short(&here),
+                short(&at)
+            ));
+        }
+        return Ok(true);
+    }
     git(
         m,
         root,
@@ -420,9 +536,8 @@ fn tag_web(m: &mut dyn Machine, root: &Path, remote: &str, version: &str) -> Res
             &at,
         ],
     )?;
-    git(m, root, &["push", remote, &tag])?;
-    println!("tagged {tag} at {at} and pushed it: its workflow drafts the web client's release");
-    Ok(())
+    println!("tagged {tag} at {at}: once pushed, its workflow drafts the web client's release");
+    Ok(false)
 }
 
 fn short(c: &str) -> &str {

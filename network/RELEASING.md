@@ -74,7 +74,8 @@ cargo xtask release network-hub|network-ace <MAJOR.MINOR.PATCH[-pre]> [--push] [
 4. Tags that commit (annotated), and prints the notes the workflow will write: the commits since
    the last published release of the same kind that touch the product's paths. The network keeps no change
    log.
-5. Prints `git push <remote> main` and `git push <remote> <tag>`, and runs them only with `--push`.
+5. Prints `git push --atomic <remote> main <tag>`, which pushes `main` and the tag together, and
+   runs it only with `--push`.
 
 If a check fails after the version commit, no tag is made; fix the failure and run the command
 again (it does not bump twice), or drop the commit with `git reset --hard HEAD~1`.
@@ -183,16 +184,19 @@ cargo xtask preflight finish                  # the final builds in the dev worl
   Then it fast-forwards `main` to exactly that commit and cuts each product's release itself, as
   `cargo xtask release <product> <version> --push` does but without tier 0, never by starting
   cargo (whose build of xtask could not replace the running one on Windows). With Dereth, it also
-  tags `dereth-web-v<version>` on Dereth's release commit and pushes it, which drafts the web
-  client's release ([`dereth/web/DEPLOY.md`](../dereth/web/DEPLOY.md#releases)); it refuses before
-  anything moves if that tag is there already. The workflows then draft the releases; you publish
-  them. Each release is recorded as it is cut, so a `ship` that stopped partway carries on from
-  the next one when run again, as long as nothing but its own release commits is on `main` since;
-  once `main` has moved, it does not ask CI again. Finished or stopped, it prints the `git push`
-  commands that delete and push again, on `remote`, each tag it made, one at a time: GitHub makes
-  no tag events when one push carries more than three tags, so run the mirror after each command,
-  for it to carry each tag to GitHub alone. **`preflight finish`** after a partial ship installs
-  the final builds of what was released and names the rest, whose worlds keep their candidates.
+  tags `dereth-web-v<version>` on Dereth's release commit, which drafts the web client's release
+  ([`dereth/web/DEPLOY.md`](../dereth/web/DEPLOY.md#releases)); it refuses before anything moves if
+  that tag is there already and it did not make it. Each release goes out in one atomic push of
+  `main` and its tags, Dereth's with the web client's. The workflows then draft the releases; you
+  publish them. Each release is recorded once it is pushed, so a `ship` that stopped partway
+  carries on from the next one when run again, as long as nothing but its own release commits is
+  on `main` since; a release whose tags it made before it stopped is not cut again, and is pushed
+  only if the remote does not have it yet. Once `main` has moved, it does not ask CI again.
+  Finished or stopped, it prints the `git push` commands that delete and push again, on `remote`,
+  each tag it made, one at a time: GitHub makes no tag events when one push carries more than
+  three tags, so run the mirror after each command, for it to carry each tag to GitHub alone.
+  **`preflight finish`** after a partial ship installs the final builds of what was released and
+  names the rest, whose worlds keep their candidates.
 - What a run changed is kept in the work folder's `preflight.json`, saved as soon as each world's
   backup is whole and after every world, so a run cut short can still be rolled back.
 

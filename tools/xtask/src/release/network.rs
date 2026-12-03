@@ -24,7 +24,7 @@ use std::process::Command;
 
 use regex::Regex;
 
-use super::{preconditions_tagged, push_commands, repo_state, RepoState};
+use super::{preconditions_tagged, push_command, repo_state, Push, RepoState};
 use crate::package::{git, version};
 use crate::util::{target_dir, workspace_root};
 
@@ -558,7 +558,7 @@ fn notes_preview(
 }
 
 /// `cargo xtask release network-hub|network-ace <version>`.
-pub fn run(part: Part, requested: &str, push: bool, remote: &str) -> Result<(), String> {
+pub fn run(part: Part, requested: &str, push: Push, remote: &str) -> Result<(), String> {
     run_with(
         part,
         requested,
@@ -574,7 +574,7 @@ pub fn run(part: Part, requested: &str, push: bool, remote: &str) -> Result<(), 
 pub fn run_with(
     part: Part,
     requested: &str,
-    push: bool,
+    push: Push,
     remote: &str,
     ace_dir: Option<std::ffi::OsString>,
     releases: &mut dyn super::published::Releases,
@@ -653,35 +653,38 @@ pub fn run_with(
         Err(e) => println!("note: the release notes could not be previewed: {e}"),
     }
 
-    let commands = push_commands(remote, &plan.tag);
-    if push {
-        for c in &commands {
-            let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
+    let command = push_command(remote, &plan.tag);
+    match push {
+        Push::Later => {}
+        Push::Now => {
+            let args: Vec<&str> = command[1..].iter().map(String::as_str).collect();
             if !crate::util::run(&ws, "git", &args) {
-                return Err(format!("`{}` failed; run it again by hand", c.join(" ")));
+                return Err(format!(
+                    "`{}` failed; run it again by hand",
+                    command.join(" ")
+                ));
             }
+            println!(
+                "\npushed. When the tag reaches GitHub, {} builds, checks and drafts the release; \
+                 publish the draft after reviewing it (network/RELEASING.md).",
+                part.workflow()
+            );
         }
-        println!(
-            "\npushed. When the tag reaches GitHub, {} builds, checks and drafts the release; \
-             publish the draft after reviewing it (network/RELEASING.md).",
-            part.workflow()
-        );
-    } else {
-        println!("\nNothing is pushed. To publish, run:");
-        for c in &commands {
-            println!("    {}", c.join(" "));
+        Push::Print => {
+            println!("\nNothing is pushed. To publish, run:");
+            println!("    {}", command.join(" "));
+            println!(
+                "When the tag reaches GitHub, {} builds, checks and drafts the release \
+                 (network/RELEASING.md). To undo instead: `git tag -d {}`{}.",
+                part.workflow(),
+                plan.tag,
+                if plan.bump {
+                    " and `git reset --hard HEAD~1`"
+                } else {
+                    ""
+                }
+            );
         }
-        println!(
-            "When the tag reaches GitHub, {} builds, checks and drafts the release \
-             (network/RELEASING.md). To undo instead: `git tag -d {}`{}.",
-            part.workflow(),
-            plan.tag,
-            if plan.bump {
-                " and `git reset --hard HEAD~1`"
-            } else {
-                ""
-            }
-        );
     }
     Ok(())
 }

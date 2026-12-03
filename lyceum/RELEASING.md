@@ -122,8 +122,8 @@ cargo xtask release lyceum <MAJOR.MINOR.PATCH[-pre]> [--push] [--remote <name>]
    pre-release), and commits exactly those files as `Lyceum <version>`.
 3. Runs `cargo xtask ci tier0`, then `cargo xtask package lyceum` for the host's target.
 4. Tags that commit `lyceum-v<version>` (annotated), and prints the release notes.
-5. Prints `git push <remote> main` and `git push <remote> lyceum-v<version>`, and runs them only
-   with `--push`.
+5. Prints `git push --atomic <remote> main lyceum-v<version>`, which pushes `main` and the tag
+   together, and runs it only with `--push`.
 
 If a check fails after the version commit, no tag is made; fix it and run the command again (it
 does not bump twice), or drop the commit with `git reset --hard HEAD~1`.

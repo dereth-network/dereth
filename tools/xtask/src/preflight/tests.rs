@@ -2661,7 +2661,7 @@ fn ship_fast_forwards_main_to_exactly_the_preflighted_commit_and_releases_each_p
 }
 
 #[test]
-fn ship_tags_the_web_client_on_dereths_release_commit_and_pushes_the_tag() {
+fn ship_pushes_main_and_each_release_tag_in_one_atomic_push_the_web_tag_with_dereths() {
     let commit = "c0ffee0000000000000000000000000000000001";
     let runs = Runs::default();
     let ship = |f: &mut Fake, l: &mut Ledger, cuts: &Cuts, dry_run: bool| {
@@ -2690,7 +2690,17 @@ fn ship_tags_the_web_client_on_dereths_release_commit_and_pushes_the_tag() {
         "on the commit Dereth's release tag names"
     );
     assert!(f.at("git rev-parse dereth-v0.4.4^{commit}") < f.at("git tag -a dereth-web-v0.4.4"));
-    assert!(f.at("git tag -a dereth-web-v0.4.4") < f.at("git push origin dereth-web-v0.4.4"));
+    assert_eq!(
+        f.done("git push"),
+        [
+            "git push --atomic origin main empyrean-v0.3.2",
+            "git push --atomic origin main dereth-v0.4.4 dereth-web-v0.4.4",
+        ],
+        "each release's main and tags in one push, after the web tag is made"
+    );
+    assert!(f.at("git tag -a dereth-web-v0.4.4") < f.at("git push --atomic origin main dereth-v"));
+    assert!(l.shipped.web);
+    assert_eq!(l.shipped.released, [Product::Empyrean, Product::Dereth]);
 
     // A web tag already there, here or on the remote, stops the ship before anything moves.
     for (at, reply) in [
@@ -2946,6 +2956,113 @@ fn a_ship_that_stopped_carries_on_from_the_next_release_and_tags_the_web_client_
         cuts.borrow().last(),
         Some(&(Product::Lyceum, "0.1.1".to_owned()))
     );
+}
+
+#[test]
+fn a_ship_stopped_at_its_push_pushes_what_it_made_once_and_cuts_nothing_again() {
+    let commit = "c0ffee0000000000000000000000000000000001";
+    let products = [Product::Empyrean, Product::Dereth];
+    let runs = Runs::default();
+    let push = "git push --atomic origin main dereth-v0.4.4 dereth-web-v0.4.4";
+
+    // The push of Dereth's release fails: Empyrean's, pushed before it, is recorded, and Dereth's
+    // and the web client's are not.
+    let cuts = Cuts::default();
+    let (f, mut l) = shipping(&products, commit, commit, true);
+    let mut f = f.reply(push, Err("the remote end hung up unexpectedly"));
+    let e = ship_with(&mut f, &mut l, &mut cutter(&cuts, None), &runs, true, SHIP)
+        .expect_err("stopped");
+    assert!(
+        e.starts_with(
+            "pushing main dereth-v0.4.4 dereth-web-v0.4.4: the remote end hung up unexpectedly"
+        ),
+        "{e}"
+    );
+    assert_eq!(f.done("git push").len(), 2);
+    assert_eq!(l.shipped.released, [Product::Empyrean]);
+    assert!(!l.shipped.web);
+    assert_eq!(l.stage, Stage::Preflighted);
+    assert_eq!(
+        Ledger::load(&mut f, Path::new("D:\\preflight")).expect("saved"),
+        l
+    );
+    let stopped = l.clone();
+
+    // Carried on with main on Dereth's release commit, its tag and the web client's made here:
+    // neither cut nor tagged again, and what the remote lacks is pushed, all of it in one push.
+    let resumed = |remote: &str| {
+        let (f, _) = shipping(&products, commit, commit, true);
+        f.reply("git rev-parse main", Ok("d00d"))
+            .reply("git log --format=%s beef..main", Ok("Dereth 0.4.4\n"))
+            .reply(
+                "git rev-parse --verify --quiet refs/tags/dereth-v0.4.4^{commit}",
+                Ok("d00d\n"),
+            )
+            .reply(
+                "git rev-parse --verify --quiet refs/tags/dereth-web-v0.4.4^{commit}",
+                Ok("d00d\n"),
+            )
+            .reply(
+                "git ls-remote origin refs/heads/main refs/tags/dereth-v0.4.4 \
+                 refs/tags/dereth-web-v0.4.4",
+                Ok(remote),
+            )
+    };
+    for remote in [
+        // Nothing of it.
+        "beef\trefs/heads/main\n",
+        // Not all of it: an earlier push cannot have been this one.
+        "d00d\trefs/heads/main\nb0a7\trefs/tags/dereth-v0.4.4\n",
+    ] {
+        let cuts = Cuts::default();
+        let mut f = resumed(remote);
+        let mut l = stopped.clone();
+        ship_with(&mut f, &mut l, &mut cutter(&cuts, None), &runs, true, SHIP).expect("shipped");
+        assert!(cuts.borrow().is_empty(), "{:?}", cuts.borrow());
+        assert!(f.done("git tag").is_empty(), "{:#?}", f.record());
+        assert_eq!(f.done("git push"), [push], "{remote}");
+        assert_eq!(l.shipped.released, [Product::Empyrean, Product::Dereth]);
+        assert!(l.shipped.web);
+        assert_eq!(l.shipped.main.as_deref(), Some("d00d"));
+        assert_eq!(l.stage, Stage::Shipped);
+    }
+
+    // Stopped after the push went through but before it was recorded: the remote has it all, so
+    // it is recorded and not pushed again.
+    let cuts = Cuts::default();
+    let mut f = resumed(
+        "d00d\trefs/heads/main\nb0a7\trefs/tags/dereth-v0.4.4\nb0a8\trefs/tags/dereth-web-v0.4.4\n",
+    );
+    let mut l = stopped.clone();
+    ship_with(&mut f, &mut l, &mut cutter(&cuts, None), &runs, true, SHIP).expect("shipped");
+    assert!(cuts.borrow().is_empty() && f.done("git tag").is_empty());
+    assert!(f.done("git push").is_empty(), "{:#?}", f.record());
+    assert_eq!(l.shipped.released, [Product::Empyrean, Product::Dereth]);
+    assert!(l.shipped.web);
+    assert_eq!(l.stage, Stage::Shipped);
+
+    // A release tag here this ship did not make, on another commit than main's, stops it before
+    // anything is cut, tagged or pushed.
+    let cuts = Cuts::default();
+    let mut f = resumed("")
+        .reply(
+            "git rev-parse --verify --quiet refs/tags/dereth-v0.4.4^{commit}",
+            Ok("0dd0\n"),
+        )
+        .reply(
+            "git rev-parse --verify --quiet refs/tags/dereth-web-v0.4.4^{commit}",
+            Ok(""),
+        );
+    let mut l = stopped.clone();
+    let e = ship_with(&mut f, &mut l, &mut cutter(&cuts, None), &runs, true, SHIP)
+        .expect_err("refused");
+    assert!(
+        e.contains("the tag dereth-v0.4.4 is here already, on 0dd0"),
+        "{e}"
+    );
+    assert!(cuts.borrow().is_empty() && f.done("git tag").is_empty());
+    assert!(f.done("git push").is_empty());
+    assert_eq!(l.shipped, stopped.shipped);
 }
 
 #[test]
@@ -4968,7 +5085,7 @@ fn nothing_the_preflight_or_ship_runs_or_prints_pushes_to_github() {
         .any(|l| l.starts_with("git push --force origin ")));
     assert!(pushes
         .iter()
-        .any(|l| l.starts_with("git push origin dereth-web-v")));
+        .any(|l| l.starts_with("git push --atomic origin main dereth-v")));
     for line in pushes.iter().chain(&said) {
         assert!(!to_github(line), "{line}");
     }
