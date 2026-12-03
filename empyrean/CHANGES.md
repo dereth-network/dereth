@@ -13,10 +13,17 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
-- Fixed a world's own contracts never showing in the journal.
-- Launch loot: a weapon's rolled attack and defense bonuses add to its own, in whole percents.
 
-## 0.4.1 (2026-12-02)
+## 0.4.2 (2026-12-03)
+- New Dereth servers take any land of the world's format, not one exact build.
+- Character creation lists the world's own starting areas, not the land's.
+- Fetching New Dereth's world gets its newest written patch, not the empty base.
+- Fixed New Dereth worlds not starting unless published.
+- Worlds play the systems retail had at their month, so Launch lacks the later ones.
+- Servers refuse to start when a world change would move saved houses, either way.
+- Fixed an item duplication through chests, and monsters losing track of players who log back in.
+- Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.
+- A world release carries its land's recipe, so hosts build the land without the repository.
 - Monsters move and turn more smoothly, as in retail.
 - Monsters swing at retail's speed.
 - New characters are spread over a starting town's spots, as in retail.
@@ -34,19 +41,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - A data patch too large to send now tells the player instead of leaving them waiting.
 - Fixed small world data records being sent again at every login.
 - World check can write every destination it tried, with its verdict, to a file.
-
-## 0.4.0 (2026-11-30)
-- Fixed players who built New Dereth's land being sent all of it after the land was rebuilt.
-- A world release carries its land's recipe, so hosts build the land without the repository.
-
-## 0.3.20 (2026-11-29)
-- New Dereth servers take any land of the world's format, not one exact build.
-- Character creation lists the world's own starting areas, not the land's.
-- Fetching New Dereth's world gets its newest written patch, not the empty base.
-- Fixed New Dereth worlds not starting unless published.
-- Worlds play the systems retail had at their month, so Launch lacks the later ones.
-- Servers refuse to start when a world change would move saved houses, either way.
-- Fixed an item duplication through chests, and monsters losing track of players who log back in.
+- Fixed a world's own contracts never showing in the journal.
+- Launch loot: a weapon's rolled attack and defense bonuses add to its own, in whole percents.
 
 ## 0.3.19 (2026-11-28)
 - New era: New Dereth, on AC2's land from Leafcull 1, 498 P.Y.
