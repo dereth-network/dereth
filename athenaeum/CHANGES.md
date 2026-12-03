@@ -8,7 +8,7 @@ see, not how it was done.
 
 ## Unreleased
 
-## 0.1.13 (2026-12-02)
+## 0.1.14 (2026-12-03)
 - New Quests window for the world's quests and their steps.
 - Fixed editing a pet in the Pets window duplicating its row.
 - Editing another pack's pet is refused, as quests are.
