@@ -100,26 +100,18 @@ impl Guest for Calling<'_, '_> {
         realloc(&mut *self.0, f, align, size)
     }
 
-    fn spend(&mut self, fuel: i64) -> Result<(), String> {
-        let g = self.fuel()?;
-        let left = match g.get(&*self.0) {
-            wasmi::Val::I64(v) => v,
-            _ => 0,
-        }
-        .saturating_sub(fuel);
-        g.set(&mut *self.0, wasmi::Val::I64(left))
-            .map_err(|e| e.to_string())?;
-        if left < 0 {
-            return Err("the plugin ran past its time budget".into());
-        }
-        Ok(())
-    }
-
     fn fuel_left(&mut self) -> Option<i64> {
         match self.fuel().ok()?.get(&*self.0) {
             wasmi::Val::I64(v) => Some(v),
             _ => None,
         }
+    }
+
+    fn set_fuel_left(&mut self, fuel: i64) -> Result<bool, String> {
+        self.fuel()?
+            .set(&mut *self.0, wasmi::Val::I64(fuel))
+            .map_err(|e| e.to_string())?;
+        Ok(true)
     }
 }
 

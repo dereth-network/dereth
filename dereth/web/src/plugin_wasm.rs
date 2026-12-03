@@ -88,6 +88,11 @@ impl Guest for Handles {
     fn fuel_left(&mut self) -> Option<i64> {
         i64::try_from(self.fuel.value()).ok()
     }
+
+    fn set_fuel_left(&mut self, fuel: i64) -> Result<bool, String> {
+        self.fuel.set_value(&BigInt::from(fuel).into());
+        Ok(true)
+    }
 }
 
 fn to_js(v: Flat) -> JsValue {

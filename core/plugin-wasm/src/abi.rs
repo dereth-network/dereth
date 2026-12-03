@@ -58,14 +58,21 @@ pub trait Guest {
     /// The guest's allocator trapped or failed.
     fn alloc(&mut self, align: u32, size: u32) -> Result<u32, String>;
 
-    /// Take `fuel` from the module's fuel for work the host did on its behalf. A runtime that
-    /// cannot reach the fuel from an import takes none; the host's time is still bounded by the
-    /// entry's budget.
+    /// Take `fuel` from the module's fuel for work the host did on its behalf: what
+    /// [`Guest::fuel_left`] reads, less `fuel`, written back with [`Guest::set_fuel_left`]. A
+    /// runtime that cannot reach the fuel from an import takes none; the host's time is still
+    /// bounded by the entry's budget.
     ///
     /// # Errors
-    /// The fuel ran out (the module traps as over its budget).
+    /// The fuel ran out (the module traps as over its budget), or the runtime could not write it.
     fn spend(&mut self, fuel: i64) -> Result<(), String> {
-        let _ = fuel;
+        let Some(left) = self.fuel_left() else {
+            return Ok(());
+        };
+        let left = left.saturating_sub(fuel);
+        if self.set_fuel_left(left)? && left < 0 {
+            return Err("the plugin ran past its time budget".into());
+        }
         Ok(())
     }
 
@@ -73,6 +80,15 @@ pub trait Guest {
     /// cannot, and the entry's budget left is then the host's time alone.
     fn fuel_left(&mut self) -> Option<i64> {
         None
+    }
+
+    /// Set the module's fuel left from an import; answers whether the runtime could.
+    ///
+    /// # Errors
+    /// The runtime refused the write.
+    fn set_fuel_left(&mut self, fuel: i64) -> Result<bool, String> {
+        let _ = fuel;
+        Ok(false)
     }
 }
 
@@ -392,6 +408,43 @@ mod tests {
             self.1 = at + size;
             Ok(at)
         }
+    }
+
+    /// A guest whose fuel an import reaches by reading and writing it, as the browser's runtime
+    /// reaches its module's fuel global; its memory is out of reach.
+    struct Fueled(i64);
+
+    impl Guest for Fueled {
+        fn read(&mut self, _: u32, _: u32) -> Result<Vec<u8>, String> {
+            Err("no memory".into())
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<(), String> {
+            Err("no memory".into())
+        }
+        fn alloc(&mut self, _: u32, _: u32) -> Result<u32, String> {
+            Err("no allocator".into())
+        }
+        fn fuel_left(&mut self) -> Option<i64> {
+            Some(self.0)
+        }
+        fn set_fuel_left(&mut self, fuel: i64) -> Result<bool, String> {
+            self.0 = fuel;
+            Ok(true)
+        }
+    }
+
+    /// Behaviour: none (a unit check of the fuel's bookkeeping; `core/budget` pins the budget).
+    #[test]
+    fn the_hosts_work_is_taken_from_a_reachable_fuel_and_running_it_out_traps() {
+        let mut g = Fueled(1_000);
+        g.spend(300).unwrap();
+        assert_eq!(g.0, 700);
+        let e = g.spend(800).unwrap_err();
+        assert!(e.contains("time budget"), "{e}");
+        assert_eq!(g.0, -100);
+        // A runtime that cannot reach the fuel takes none, and does not trap.
+        let mut m = Mem(Vec::new(), 0);
+        m.spend(1_000_000).unwrap();
     }
 
     fn op(name: &str) -> &'static dereth_plugin_api::schema::Op {
