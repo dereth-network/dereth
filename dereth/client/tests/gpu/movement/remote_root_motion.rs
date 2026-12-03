@@ -150,9 +150,12 @@ fn bodyless_viewer_retains_its_animation_ladder_without_claiming_physical_transl
         clock_changes > 0,
         "skipping both owners would leave a frozen pose"
     );
+    // A draw records into an open frame: outside one the device has nothing recording.
+    gpu.begin_frame().expect("a frame begins");
     scene
         .draw(&mut gpu)
         .expect("bodyless render still consumes the shared driver");
+    gpu.end_frame().expect("the bodyless frame is submitted");
 }
 
 /// Behaviour: movement.remote.a-remote-approach-moves-by-dat-root-motion-and-publishes-its-position
@@ -745,7 +748,9 @@ fn remote_approach_uses_real_dat_root_motion_and_publishes_achieved_position() {
         scene.server_object_motion(MOVER).unwrap().1,
         MotionCommand::READY
     );
+    gpu.begin_frame().expect("a frame begins");
     scene
         .draw(&mut gpu)
         .expect("shared part borrows survive actual render submission");
+    gpu.end_frame().expect("the frame is submitted");
 }
