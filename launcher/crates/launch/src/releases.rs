@@ -19,13 +19,56 @@
 //! ([`crate::components`]). A game's release still has a `latest.json`, naming the launcher it holds
 //! by that launcher's version, for the installs that read it before this stream existed.
 //!
+//! **Drafts.** A maintainer's launcher, given a GitHub token, reads the [`Channel::Drafts`] channel
+//! instead: every release the token sees, drafts and pre-releases (`<version>-rc.N`) included, the
+//! newest by version of all of them. A draft's files have no download address on its page, so that
+//! channel downloads every file through the releases API's address for it, with the token.
+//!
 //! This module is the choosing and the paging, over the API's answers; the launcher does the
 //! fetching.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+/// Which of a repository's releases the launcher takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Channel {
+    /// The published final releases alone: neither a draft nor a pre-release.
+    #[default]
+    Published,
+    /// Every release a maintainer's token sees, drafts and pre-releases included.
+    Drafts,
+}
+
+impl Channel {
+    /// Whether a release marked `draft` and `prerelease`, at `version`, is one this channel takes.
+    #[must_use]
+    pub fn takes(self, draft: bool, prerelease: bool, version: Version) -> bool {
+        match self {
+            Self::Published => !draft && !prerelease && version.rc.is_none(),
+            Self::Drafts => true,
+        }
+    }
+
+    /// The address a release's file is downloaded from, given its download address on the
+    /// release's page and the releases API's address of it: the page's for a published release; the
+    /// API's for [`Self::Drafts`], since a draft's files have no other, which a token opens. `None`
+    /// when that address is not one the channel downloads from.
+    #[must_use]
+    pub fn file_address(self, page: &str, api: &str) -> Option<String> {
+        match self {
+            Self::Published => page.starts_with("https://").then(|| page.to_owned()),
+            Self::Drafts => api.starts_with(API_FILES).then(|| api.to_owned()),
+        }
+    }
+}
+
+/// Where the releases API's addresses of release files start: `<this><owner>/<repo>/releases/
+/// assets/<id>`.
+pub const API_FILES: &str = "https://api.github.com/repos/";
 
 /// The repository the launcher's releases come from. A build sets `DERETH_BUILD_SOURCE_URL`
 /// (compile time; the release workflow names the repository it runs in), and a fork's build names
@@ -107,8 +150,8 @@ pub struct Page {
 /// lists the newest release first, so what is looked for is found by the page that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Need {
-    /// The newest published release whose tag is the prefix and a version: found once one is
-    /// listed that is not a draft or a pre-release.
+    /// The newest release whose tag is the prefix and a version: found once one the channel takes
+    /// is listed (a published one, unless the channel is [`Channel::Drafts`]).
     Newest(String),
     /// Every release whose tag is the prefix and a version newer than this one: found once a
     /// release at or below it is listed.
@@ -116,14 +159,16 @@ pub enum Need {
 }
 
 impl Need {
-    fn found_by(&self, r: &Listed) -> bool {
+    fn found_by(&self, r: &Listed, channel: Channel) -> bool {
         let version = |prefix: &str| {
             r.tag
                 .strip_prefix(prefix)
                 .and_then(crate::components::version)
         };
         match self {
-            Self::Newest(prefix) => !r.draft && !r.prerelease && version(prefix).is_some(),
+            Self::Newest(prefix) => {
+                version(prefix).is_some_and(|v| channel.takes(r.draft, r.prerelease, v))
+            }
             Self::Since(prefix, since) => version(prefix).is_some_and(|v| v <= *since),
         }
     }
@@ -148,18 +193,27 @@ pub struct Listing {
     /// Where the first page is: a next page elsewhere is not followed.
     origin: String,
     pages: usize,
+    /// The releases its readers take, which says when the newest is found.
+    channel: Channel,
 }
 
 impl Listing {
     /// Nothing read yet; the first page is at `first` ([`releases_api_url`]).
     #[must_use]
     pub fn new(first: &str) -> Self {
+        Self::new_in(first, Channel::Published)
+    }
+
+    /// [`Self::new`], for readers that take `channel`'s releases.
+    #[must_use]
+    pub fn new_in(first: &str, channel: Channel) -> Self {
         Self {
             releases: Vec::new(),
             listed: Vec::new(),
             next: Some(first.to_owned()),
             origin: origin(first).to_owned(),
             pages: 0,
+            channel,
         }
     }
 
@@ -181,7 +235,7 @@ impl Listing {
         self.read_all()
             || needs
                 .iter()
-                .all(|n| self.listed.iter().any(|r| n.found_by(r)))
+                .all(|n| self.listed.iter().any(|r| n.found_by(r, self.channel)))
     }
 
     /// Reads pages through `fetch` until they answer `needs`.
@@ -244,6 +298,22 @@ pub fn kept_list(
     needs: &[Need],
     fetch: &mut dyn FnMut(&str) -> Result<Page, String>,
 ) -> Result<Arc<Vec<u8>>, String> {
+    kept_list_in(kept, now, fresh, first, Channel::Published, needs, fetch)
+}
+
+/// [`kept_list`], read as far as `needs` take readers of `channel`'s releases.
+///
+/// # Errors
+/// As [`kept_list`].
+pub fn kept_list_in(
+    kept: &mut Option<Kept>,
+    now: Instant,
+    fresh: bool,
+    first: &str,
+    channel: Channel,
+    needs: &[Need],
+    fetch: &mut dyn FnMut(&str) -> Result<Page, String>,
+) -> Result<Arc<Vec<u8>>, String> {
     if fresh
         || kept
             .as_ref()
@@ -258,7 +328,7 @@ pub fn kept_list(
     }
     let mut k = kept.take().unwrap_or_else(|| Kept {
         at: now,
-        listing: Listing::new(first),
+        listing: Listing::new_in(first, channel),
         json: Arc::default(),
     });
     let read = k.listing.read(needs, fetch);
@@ -270,28 +340,36 @@ pub fn kept_list(
     read.map(|()| list)
 }
 
-/// A release's version, `MAJOR.MINOR.PATCH`, ordered as semver orders release versions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A release's version, `MAJOR.MINOR.PATCH` or a candidate of it, `MAJOR.MINOR.PATCH-rc.N`,
+/// ordered as semver orders them: every candidate of a version comes before the version itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,
     pub patch: u64,
+    /// The candidate's number, for a pre-release version (`-rc.N`); `None` for a final one.
+    pub rc: Option<u64>,
 }
 
 impl Version {
-    /// The version a Dereth release's tag names: `dereth-v<MAJOR>.<MINOR>.<PATCH>`, build metadata
-    /// (`+...`) allowed and ignored. `None` for any other tag, and for a pre-release version
-    /// (`-rc.1`), which launchers never update to whatever the release is marked.
+    /// The version a Dereth release's tag names: `dereth-v<MAJOR>.<MINOR>.<PATCH>`, or a candidate
+    /// `-rc.<N>` of it, build metadata (`+...`) allowed and ignored. `None` for any other tag. A
+    /// candidate is taken only by the [`Channel::Drafts`] channel, whatever its release is marked.
     #[must_use]
     pub fn from_tag(tag: &str) -> Option<Self> {
         Self::parse(tag.strip_prefix(TAG_PREFIX)?)
     }
 
-    /// The version `<MAJOR>.<MINOR>.<PATCH>`, build metadata (`+...`) allowed and ignored; `None`
-    /// for anything else, a pre-release version included.
+    /// The version `<MAJOR>.<MINOR>.<PATCH>`, or `<MAJOR>.<MINOR>.<PATCH>-rc.<N>`, build metadata
+    /// (`+...`) allowed and ignored; `None` for anything else, any other pre-release version
+    /// included.
     #[must_use]
     pub fn parse(version: &str) -> Option<Self> {
-        let core = version.split_once('+').map_or(version, |(core, _)| core);
+        let version = version.split_once('+').map_or(version, |(v, _)| v);
+        let (core, rc) = match version.split_once('-') {
+            Some((core, pre)) => (core, Some(number(pre.strip_prefix("rc.")?)?)),
+            None => (version, None),
+        };
         let mut parts = core.split('.');
         let (Some(major), Some(minor), Some(patch), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -302,13 +380,37 @@ impl Version {
             major: number(major)?,
             minor: number(minor)?,
             patch: number(patch)?,
+            rc,
         })
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // A final version (no candidate) comes after every candidate of it.
+        let rank = |v: &Self| v.rc.map_or((1, 0), |n| (0, n));
+        (self.major, self.minor, self.patch, rank(self)).cmp(&(
+            other.major,
+            other.minor,
+            other.patch,
+            rank(other),
+        ))
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        match self.rc {
+            Some(n) => write!(f, "-rc.{n}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -328,6 +430,9 @@ pub struct UpdateRelease {
     pub version: Version,
     /// The download address of the release's `latest.json`.
     pub manifest_url: String,
+    /// Every file's download address, by its name, as its channel downloads it
+    /// ([`Channel::file_address`]).
+    pub files: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +450,9 @@ struct ApiRelease {
 struct ApiAsset {
     name: String,
     browser_download_url: String,
+    /// The releases API's address of the file.
+    #[serde(default)]
+    url: String,
 }
 
 /// From a releases API answer (a JSON array of releases), the newest published Dereth release and
@@ -365,23 +473,42 @@ pub fn newest_update_release_of(
     json: &[u8],
     prefix: &str,
 ) -> Result<Option<UpdateRelease>, String> {
+    newest_update_release_in(json, prefix, Channel::Published)
+}
+
+/// [`newest_update_release_of`] among the releases `channel` takes, its files' addresses those
+/// the channel downloads from.
+///
+/// # Errors
+/// As [`newest_update_release`].
+pub fn newest_update_release_in(
+    json: &[u8],
+    prefix: &str,
+    channel: Channel,
+) -> Result<Option<UpdateRelease>, String> {
     let list: Vec<ApiRelease> = serde_json::from_slice(json)
         .map_err(|e| format!("the release list cannot be read: {e}"))?;
     let newest = list
         .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| Some((Version::parse(r.tag_name.strip_prefix(prefix)?)?, r)))
+        .filter(|(version, r)| channel.takes(r.draft, r.prerelease, *version))
         .max_by_key(|(version, _)| *version);
     Ok(newest.and_then(|(version, r)| {
-        let manifest_url = r
+        let files: BTreeMap<String, String> = r
             .assets
             .into_iter()
-            .find(|a| a.name == MANIFEST_ASSET)?
-            .browser_download_url;
+            .filter_map(|a| {
+                Some((
+                    a.name,
+                    channel.file_address(&a.browser_download_url, &a.url)?,
+                ))
+            })
+            .collect();
         Some(UpdateRelease {
             tag: r.tag_name,
             version,
-            manifest_url,
+            manifest_url: files.get(MANIFEST_ASSET)?.clone(),
+            files,
         })
     }))
 }
@@ -511,6 +638,93 @@ mod tests {
         ] {
             assert_eq!(Version::from_tag(not_a_release), None, "{not_a_release}");
         }
+    }
+
+    /// A candidate (`-rc.N`) comes after the version before it and before its own; only the
+    /// drafts channel takes one, or a draft, or a release marked a pre-release, and that channel
+    /// downloads every file through the releases API.
+    #[test]
+    fn a_candidate_orders_before_its_version_and_only_the_drafts_channel_takes_one() {
+        let v = |t| Version::from_tag(t).unwrap();
+        assert!(v("dereth-v0.6.0-rc.1") < v("dereth-v0.6.0"));
+        assert!(v("dereth-v0.6.0-rc.1") > v("dereth-v0.5.9"));
+        assert!(v("dereth-v0.6.0-rc.10") > v("dereth-v0.6.0-rc.9"));
+        assert_eq!(v("dereth-v0.6.0-rc.2+build.5").to_string(), "0.6.0-rc.2");
+        assert_eq!(
+            crate::components::version("0.6.0-rc.2").map(|v| v.to_string()),
+            Some("0.6.0-rc.2".to_owned())
+        );
+        for not_a_candidate in [
+            "dereth-v0.6.0-rc",
+            "dereth-v0.6.0-rc.01",
+            "dereth-v0.6.0-rc.1.2",
+            "dereth-v0.6.0-beta.1",
+        ] {
+            assert_eq!(
+                Version::from_tag(not_a_candidate),
+                None,
+                "{not_a_candidate}"
+            );
+        }
+        let (fin, rc) = (v("dereth-v0.6.0"), v("dereth-v0.6.0-rc.1"));
+        assert!(Channel::Published.takes(false, false, fin));
+        for (draft, prerelease, version) in
+            [(true, false, fin), (false, true, fin), (false, false, rc)]
+        {
+            assert!(!Channel::Published.takes(draft, prerelease, version));
+            assert!(Channel::Drafts.takes(draft, prerelease, version));
+        }
+        let page = "https://github.com/o/r/releases/download/v1/a.zip";
+        let api = "https://api.github.com/repos/o/r/releases/assets/1";
+        assert_eq!(
+            Channel::Published.file_address(page, api).as_deref(),
+            Some(page)
+        );
+        assert_eq!(
+            Channel::Drafts.file_address(page, api).as_deref(),
+            Some(api)
+        );
+        assert_eq!(Channel::Drafts.file_address(page, ""), None);
+        assert_eq!(
+            Channel::Drafts.file_address(page, "https://example.test/assets/1"),
+            None
+        );
+        assert_eq!(
+            Channel::Published.file_address("http://example.test/a.zip", api),
+            None
+        );
+    }
+
+    /// The drafts channel's newest release is found on the first page that lists a draft of it;
+    /// the published channel reads on to a published one.
+    #[test]
+    fn a_draft_answers_the_drafts_channels_reading_and_not_the_published_ones() {
+        let pages = || {
+            Pages::new(vec![
+                vec![release("empyrean-v0.5.0", true, false, &["SHA256SUMS"])],
+                vec![published("empyrean-v0.4.1")],
+            ])
+        };
+        let needs = [Product::Empyrean.newest_release()];
+        let mut drafts = pages();
+        let mut listing = Listing::new_in(FIRST, Channel::Drafts);
+        listing.read(&needs, &mut |u| drafts.fetch(u)).unwrap();
+        assert_eq!(drafts.asked, [1]);
+        let mut published_only = pages();
+        let mut listing = Listing::new(FIRST);
+        listing
+            .read(&needs, &mut |u| published_only.fetch(u))
+            .unwrap();
+        assert_eq!(published_only.asked, [1, 2]);
+        let json = listing.json();
+        let newest = |channel| {
+            components::newest_in(&json, Product::Empyrean, channel)
+                .unwrap()
+                .unwrap()
+                .version
+        };
+        assert_eq!(newest(Channel::Published), "0.4.1");
+        assert_eq!(newest(Channel::Drafts), "0.5.0");
     }
 
     #[test]

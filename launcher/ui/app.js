@@ -1611,14 +1611,16 @@ const SHORTCUT_ICON = `<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden=
   <rect x="5" y="5" width="3" height="1"/><rect x="8" y="3" width="1" height="5"/>
   <rect x="9" y="4" width="1" height="3"/><rect x="10" y="5" width="1" height="1"/></svg>`;
 
-// The footnote under the rail: the launcher's version, the website, and where the system has such a
-// thing (Windows and Linux), a button that puts a shortcut to the launcher on the desktop.
+// The footnote under the rail: the launcher's version, that drafts are on when a maintainer's
+// GitHub token was given, the website, and where the system has such a thing (Windows and Linux), a
+// button that puts a shortcut to the launcher on the desktop.
 function foot() {
   const s = ui.snap;
   const shortcut = s.shortcut
     ? `<span class="sep">|</span><button class="iconbtn" data-act="shortcut" title="Create desktop shortcut" aria-label="Create desktop shortcut">${SHORTCUT_ICON}</button>`
     : "";
-  return `<span>${esc(say("foot.version", `Dereth Network ${s.version}`, s.version))}</span><span class="sep">|</span><a href="#" data-url="https://dereth.network">dereth.network</a>${shortcut}`;
+  const drafts = s.drafts ? `<span class="sep">|</span><span class="warn">Drafts: on</span>` : "";
+  return `<span>${esc(say("foot.version", `Dereth Network ${s.version}`, s.version))}</span>${drafts}<span class="sep">|</span><a href="#" data-url="https://dereth.network">dereth.network</a>${shortcut}`;
 }
 
 // A program the launcher updates on its own, in the notice: its download, the wait while it runs,

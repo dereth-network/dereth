@@ -274,6 +274,11 @@ fork's build names its own), else `https://github.com/dereth-network/dereth`. `D
 names a `latest.json` directly instead. If the check fails, the launcher logs it, says nothing and
 tries again next start. A launcher built from the repository never checks.
 
+**Drafts.** With a GitHub token in `DERETH_GITHUB_TOKEN`, every release is read with the token and
+the newest of all is taken, drafts and pre-releases included; the footnote says **Drafts: on**.
+That's for trying a release before it is published ([RELEASING.md](RELEASING.md), "Trying a
+draft").
+
 When the release's `latest.json` names a newer version, the launcher downloads this platform's file
 in the background and checks its signature against the update key (`plugins.updater.pubkey` in
 `tauri.conf.json`) before offering a restart. `latest.json` has a `url` and a minisign `signature`

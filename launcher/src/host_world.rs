@@ -37,6 +37,11 @@
 //! way leaves the world on the one it played. What the world serves, and the change log entries of
 //! the release its layer last changed in, are on its page ([`view`]).
 //!
+//! A maintainer's launcher, given a GitHub token ([`crate::github`]), reads the repository's list
+//! of releases instead and takes the newest by version of all of them, a draft or a pre-release
+//! among them, its files through the releases API with the token ([`drafts_release`]). The world's
+//! pack is still fetched by its own `empyrean-import`, from published releases alone.
+//!
 //! The network is behind [`Releases`] and the download and build behind [`Fetcher`], so how a world
 //! follows its releases is checked without either.
 //!
@@ -51,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{host_config, host_runtime, host_updates, host_yalain_world};
+use dereth_launch::releases::Channel;
 use dereth_launch::world::Game;
 
 /// A world repository an era plays: the line `empyrean-import fetch --world` names, the
@@ -404,6 +410,14 @@ pub struct GitHub;
 impl Releases for GitHub {
     fn release(&self, repository: &str, tag: Option<&str>) -> Result<String, String> {
         let api = format!("https://api.github.com/repos/{repository}/releases");
+        if crate::github::channel() == Channel::Drafts {
+            let list = crate::components::download(
+                &format!("{api}?per_page=100"),
+                MANIFEST_LIMIT,
+                &mut |_, _| {},
+            )?;
+            return drafts_release(&list, tag);
+        }
         let url = match tag {
             Some(t) => format!("{api}/tags/{t}"),
             None => format!("{api}/latest"),
@@ -423,11 +437,68 @@ impl Releases for GitHub {
         name: &str,
         limit: u64,
     ) -> Result<Vec<u8>, String> {
+        if crate::github::channel() == Channel::Drafts {
+            let release: serde_json::Value =
+                serde_json::from_str(&self.release(repository, Some(tag))?)
+                    .map_err(|_| "GitHub's answer about a release is not JSON.")?;
+            let address = release["assets"]
+                .as_array()
+                .and_then(|a| a.iter().find(|a| a["name"].as_str() == Some(name)))
+                .and_then(|a| a["browser_download_url"].as_str())
+                .ok_or_else(|| format!("Release {tag} has no {name}."))?
+                .to_owned();
+            return self.bytes(&address, limit);
+        }
         self.bytes(
             &format!("https://github.com/{repository}/releases/download/{tag}/{name}"),
             limit,
         )
     }
+}
+
+/// From the releases API's list of a world repository's releases, read with a maintainer's
+/// token: release `tag`, or with none the newest by version of all, a draft or a pre-release among
+/// them, as the API answers about one release, but with each file's download address the API's
+/// ([`Channel::Drafts`]), which serves a draft's files to the token.
+///
+/// # Errors
+/// The answer is not a list of releases, or holds no such release.
+pub(crate) fn drafts_release(list: &[u8], tag: Option<&str>) -> Result<String, String> {
+    let releases: Vec<serde_json::Value> = serde_json::from_slice(list)
+        .map_err(|_| "GitHub's list of releases could not be read. Try again later.".to_owned())?;
+    let mut chosen: Option<((u64, u64, u64), serde_json::Value)> = None;
+    for r in releases {
+        let name = r["tag_name"].as_str().unwrap_or_default();
+        let Some(version) = release::version(name) else {
+            continue;
+        };
+        let take = match tag {
+            Some(t) => name == t,
+            // The newest by version; the first listed, the newer, of two the same.
+            None => chosen.as_ref().is_none_or(|(v, _)| version > *v),
+        };
+        if take {
+            chosen = Some((version, r));
+            if tag.is_some() {
+                break;
+            }
+        }
+    }
+    let Some((_, mut chosen)) = chosen else {
+        return Err(match tag {
+            Some(t) => format!("Release {t} is not on GitHub."),
+            None => "The repository has no release yet.".to_owned(),
+        });
+    };
+    if let Some(files) = chosen["assets"].as_array_mut() {
+        for file in files {
+            let api = file["url"].as_str().unwrap_or_default().to_owned();
+            file["browser_download_url"] = serde_json::Value::String(
+                Channel::Drafts.file_address("", &api).unwrap_or_default(),
+            );
+        }
+    }
+    serde_json::to_string(&chosen).map_err(|e| e.to_string())
 }
 
 /// How a newer world is got into the world's folder.

@@ -3,7 +3,8 @@
 //! The source's address is the repository's, `https://github.com/<owner>/<repo>`. Its list is read
 //! from GitHub's releases API ([`api_url`]), newest first; the newest release that is neither a
 //! draft nor a pre-release and whose tag is a version (`v1.2.0` or `1.2.0`) is the pack's latest
-//! ([`newest`]). That release holds the pack as its one `*.dat` asset, and the file's SHA-256 in
+//! ([`newest`]); a maintainer's launcher, given a GitHub token, takes the newest of every release,
+//! drafts and pre-releases included ([`newest_in`]). That release holds the pack as its one `*.dat` asset, and the file's SHA-256 in
 //! `<file>.sha256` beside it (a `sha256sum` line); where GitHub also says the asset's digest, the two
 //! must agree. The release's body is the pack's description.
 //!
@@ -20,7 +21,7 @@
 use dereth_art_catalog::{Catalog, Entry, MAX_PACK_BYTES};
 use serde::Deserialize;
 
-use crate::releases::Version;
+use crate::releases::{Channel, Version};
 
 /// The checksum file beside a release's pack: its file name and this.
 pub const SUMS_SUFFIX: &str = ".sha256";
@@ -100,6 +101,9 @@ struct ApiAsset {
     name: String,
     size: u64,
     browser_download_url: String,
+    /// The releases API's address of the file.
+    #[serde(default)]
+    url: String,
     #[serde(default)]
     digest: Option<String>,
 }
@@ -131,12 +135,23 @@ pub struct Newest {
 /// The answer is not a list of releases, there is no such release, or it holds no `*.dat` file or
 /// more than one, or one larger than a packed pack can be.
 pub fn newest(json: &[u8]) -> Result<Newest, String> {
+    newest_in(json, Channel::Published)
+}
+
+/// [`newest`] among the releases `channel` takes, the files' addresses those it downloads from
+/// ([`Channel::file_address`]).
+///
+/// # Errors
+/// As [`newest`].
+pub fn newest_in(json: &[u8], channel: Channel) -> Result<Newest, String> {
     let list: Vec<ApiRelease> =
         serde_json::from_slice(json).map_err(|_| crate::components::listing_error(json))?;
     let r = list
         .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
-        .find(|r| Version::parse(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)).is_some())
+        .find(|r| {
+            Version::parse(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name))
+                .is_some_and(|v| channel.takes(r.draft, r.prerelease, v))
+        })
         .ok_or("the repository has no published release tagged with a version")?;
     let version = r
         .tag_name
@@ -169,7 +184,7 @@ pub fn newest(json: &[u8]) -> Result<Newest, String> {
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(&sums))
-        .map(|a| a.browser_download_url.clone());
+        .and_then(|a| channel.file_address(&a.browser_download_url, &a.url));
     let digest = pack
         .digest
         .as_deref()
@@ -186,7 +201,9 @@ pub fn newest(json: &[u8]) -> Result<Newest, String> {
             .unwrap_or_default(),
         file: pack.name.clone(),
         size: pack.size,
-        url: pack.browser_download_url.clone(),
+        url: channel
+            .file_address(&pack.browser_download_url, &pack.url)
+            .ok_or_else(|| format!("release {}'s {} has no address", r.tag_name, pack.name))?,
         digest,
         sums_url,
     })

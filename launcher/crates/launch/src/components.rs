@@ -9,11 +9,13 @@
 //! pre-release, and newest by version. The launcher takes the release's file for this system, named as the release
 //! packaging names it ([`Product::archive_name`]), and checks it against the release's
 //! `SHA256SUMS` before unpacking it. Nothing is signed: the checksums come from the same release as
-//! the file, so they catch a damaged or altered download, as the server's own updater does.
+//! the file, so they catch a damaged or altered download, as the server's own updater does. A
+//! maintainer's launcher, given a GitHub token, takes the newest of every release instead, drafts
+//! and pre-releases included ([`Channel::Drafts`]).
 //!
 //! This module is the choosing and the checking, over bytes the launcher fetched.
 
-use crate::releases::{Need, Version};
+use crate::releases::{Channel, Need, Version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -167,7 +169,8 @@ pub const SUMS_ASSET: &str = "SHA256SUMS";
 /// The release file that says what the release is; Empyrean's says what upgrading to it involves.
 pub const FACTS_ASSET: &str = "release.json";
 
-/// A strict release version, which also makes a safe folder name.
+/// A strict release version (`0.4.1`, or a candidate of it, `0.4.1-rc.2`), which also makes a safe
+/// folder name.
 #[must_use]
 pub fn version(value: &str) -> Option<Version> {
     let parsed = Version::from_tag(&format!("dereth-v{value}"))?;
@@ -256,6 +259,19 @@ pub const RATE_LIMITED: &str =
 /// When the answer is not a list of releases, in words for a person ([`RATE_LIMITED`] for a rate
 /// limit).
 pub fn releases(json: &[u8], product: Product) -> Result<Vec<Release>, String> {
+    releases_in(json, product, Channel::Published)
+}
+
+/// [`releases`]: every one `channel` takes, each file's address the one the channel downloads
+/// from ([`Channel::file_address`]).
+///
+/// # Errors
+/// As [`releases`].
+pub fn releases_in(
+    json: &[u8],
+    product: Product,
+    channel: Channel,
+) -> Result<Vec<Release>, String> {
     #[derive(Deserialize)]
     struct Entry {
         tag_name: String,
@@ -272,6 +288,9 @@ pub fn releases(json: &[u8], product: Product) -> Result<Vec<Release>, String> {
     struct Asset {
         name: String,
         browser_download_url: String,
+        /// The releases API's address of the file.
+        #[serde(default)]
+        url: String,
         #[serde(default)]
         size: u64,
     }
@@ -279,9 +298,11 @@ pub fn releases(json: &[u8], product: Product) -> Result<Vec<Release>, String> {
     let prefix = format!("{}-v", product.name());
     let mut found: Vec<(Version, Release)> = entries
         .into_iter()
-        .filter(|e| !e.draft && !e.prerelease)
         .filter_map(|e| {
             let v = version(e.tag_name.strip_prefix(&prefix)?)?;
+            if !channel.takes(e.draft, e.prerelease, v) {
+                return None;
+            }
             Some((
                 v,
                 Release {
@@ -291,8 +312,12 @@ pub fn releases(json: &[u8], product: Product) -> Result<Vec<Release>, String> {
                     assets: e
                         .assets
                         .into_iter()
-                        .filter(|a| a.browser_download_url.starts_with("https://"))
-                        .map(|a| (a.name, a.browser_download_url))
+                        .filter_map(|a| {
+                            Some((
+                                a.name,
+                                channel.file_address(&a.browser_download_url, &a.url)?,
+                            ))
+                        })
                         .collect(),
                 },
             ))
@@ -307,7 +332,19 @@ pub fn releases(json: &[u8], product: Product) -> Result<Vec<Release>, String> {
 /// # Errors
 /// As [`releases`].
 pub fn newest(json: &[u8], product: Product) -> Result<Option<Release>, String> {
-    Ok(releases(json, product)?.into_iter().next())
+    newest_in(json, product, Channel::Published)
+}
+
+/// The newest release of `product` that `channel` takes, if it has one.
+///
+/// # Errors
+/// As [`releases`].
+pub fn newest_in(
+    json: &[u8],
+    product: Product,
+    channel: Channel,
+) -> Result<Option<Release>, String> {
+    Ok(releases_in(json, product, channel)?.into_iter().next())
 }
 
 /// What the page offers for a product: its newest release to download when there is none here
@@ -801,12 +838,23 @@ mod tests {
 
     #[test]
     fn installation_versions_cannot_escape_the_components_folder() {
-        for v in ["../x", "1.2.3+foo", "01.2.3", "1.2.3-rc.1"] {
+        for v in [
+            "../x",
+            "1.2.3+foo",
+            "01.2.3",
+            "1.2.3-beta.1",
+            "1.2.3-rc.1/..",
+        ] {
             assert!(install_dir(Path::new("root"), Product::Empyrean, v).is_err());
         }
         assert_eq!(
             install_dir(Path::new("root"), Product::Empyrean, "1.2.3").unwrap(),
             Path::new("root/components/empyrean/1.2.3")
+        );
+        // A candidate, which a maintainer's launcher takes, is a folder of its own.
+        assert_eq!(
+            install_dir(Path::new("root"), Product::Empyrean, "1.2.3-rc.1").unwrap(),
+            Path::new("root/components/empyrean/1.2.3-rc.1")
         );
     }
 }

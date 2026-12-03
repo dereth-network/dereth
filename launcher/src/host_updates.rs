@@ -74,6 +74,7 @@ const EMPYREAN_STAGES_SKIPS: Version = Version {
     major: 0,
     minor: 3,
     patch: 15,
+    rc: None,
 };
 
 /// The file a world keeps whether it updates by itself in.
@@ -218,7 +219,7 @@ fn check_offer(dir: &Path) -> Result<(), String> {
     let current = metadata::version(&definition.version)
         .ok_or_else(|| format!("Invalid {server} version"))?;
     let list = components::release_list(false, &[product.releases_since(current)])?;
-    let releases = metadata::releases(&list, product)?;
+    let releases = metadata::releases_in(&list, product, crate::github::channel())?;
     let Some(choice) = choose(current, product, releases, &mut release_files)? else {
         return save(
             dir,

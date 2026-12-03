@@ -23,11 +23,19 @@
 //!
 //! Only a launcher that is a release looks for updates ([`crate::components::is_release`]). One built
 //! from the repository never checks (unless `DERETH_UPDATE_URL` says to).
+//!
+//! A maintainer's launcher, given a GitHub token ([`crate::github`]), updates to the newest launcher
+//! release of all, a draft or a pre-release among them. A draft's files have no download address on
+//! its page, so its `latest.json` and then this system's file are read through the releases API with
+//! the token, the file's address in `latest.json` swapped for the API's address of the file of that
+//! name; GitHub's answer there sends the download on to its storage, and the updater drops the token
+//! on any redirect to another host.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use dereth_launch::components::Product;
-use dereth_launch::releases;
+use dereth_launch::releases::{self, Channel};
 use dereth_launch::world::Game;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -86,16 +94,18 @@ pub fn check(app: &AppHandle, is_release: bool, channel: Game) {
         }
     }
     let app = app.clone();
+    let channel = crate::github::channel();
     tauri::async_runtime::spawn(async move {
-        let found =
-            tauri::async_runtime::spawn_blocking(move || manifest_url(override_url, list_page))
-                .await
-                .ok()
-                .flatten();
-        let Some(url) = found else {
+        let found = tauri::async_runtime::spawn_blocking(move || {
+            found_update(override_url, list_page, channel)
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(found) = found else {
             return;
         };
-        if let Err(reason) = check_and_download(&app, &url).await {
+        if let Err(reason) = check_and_download(&app, &found).await {
             eprintln!("dereth: the update failed: {reason}");
             if let Some(b) = app.try_state::<crate::backend::Shared>() {
                 crate::backend::lock(&b)
@@ -114,30 +124,57 @@ fn channel_client(channel: Game) -> Product {
     }
 }
 
-/// Where the `latest.json` to update from is: the one `DERETH_UPDATE_URL` names when it is set,
-/// else the newest launcher release's, found in the source repository's releases as `fetch` fetches
-/// their pages. `None`, logged and not shown, when the list cannot be fetched or read, or holds no
-/// launcher release to update from: not reaching GitHub is no reason to bother the player.
+/// Where the update is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    /// Its `latest.json`.
+    manifest: String,
+    /// With a maintainer's token: every file of its release, by name, at the releases API's address
+    /// of it ([`Channel::Drafts`]), which the update's own file is downloaded from.
+    files: Option<BTreeMap<String, String>>,
+}
+
+/// Where the `latest.json` to update from is ([`found_update`], published releases alone).
+#[cfg(test)]
 fn manifest_url(
     override_url: Option<String>,
-    mut fetch: impl FnMut(&str) -> Result<releases::Page, String>,
+    fetch: impl FnMut(&str) -> Result<releases::Page, String>,
 ) -> Option<String> {
-    if override_url.is_some() {
-        return override_url;
+    found_update(override_url, fetch, Channel::Published).map(|f| f.manifest)
+}
+
+/// Where the update is: the `latest.json` `DERETH_UPDATE_URL` names when it is set, else the
+/// newest launcher release's that `channel` takes, found in the source repository's releases as
+/// `fetch` fetches their pages. `None`, logged and not shown, when the list cannot be fetched or
+/// read, or holds no launcher release to update from: not reaching GitHub is no reason to bother
+/// the player.
+fn found_update(
+    override_url: Option<String>,
+    mut fetch: impl FnMut(&str) -> Result<releases::Page, String>,
+    channel: Channel,
+) -> Option<Found> {
+    if let Some(manifest) = override_url {
+        return Some(Found {
+            manifest,
+            files: None,
+        });
     }
     let source = releases::SOURCE_URL;
     let Some(api) = releases::releases_api_url(source) else {
         eprintln!("dereth: no update check: {source} is not a GitHub repository");
         return None;
     };
-    let mut listing = releases::Listing::new(&api);
+    let mut listing = releases::Listing::new_in(&api, channel);
     let prefix = releases::LAUNCHER_TAG_PREFIX;
     let needs = [releases::Need::Newest(prefix.to_owned())];
     match listing
         .read(&needs, &mut fetch)
-        .and_then(|()| releases::newest_update_release_of(&listing.json(), prefix))
+        .and_then(|()| releases::newest_update_release_in(&listing.json(), prefix, channel))
     {
-        Ok(Some(release)) => Some(release.manifest_url),
+        Ok(Some(release)) => Some(Found {
+            manifest: release.manifest_url,
+            files: (channel == Channel::Drafts).then_some(release.files),
+        }),
         Ok(None) => {
             eprintln!("dereth: no update check: {source} has no published launcher release");
             None
@@ -156,8 +193,8 @@ fn list_page(url: &str) -> Result<releases::Page, String> {
         .timeout_global(Some(std::time::Duration::from_secs(15)))
         .build()
         .into();
-    let mut resp = agent
-        .get(url)
+    let mut resp = crate::github::access()
+        .get(&agent, url)
         .header(
             "User-Agent",
             concat!("dereth-launcher/", env!("CARGO_PKG_VERSION")),
@@ -180,18 +217,42 @@ fn list_page(url: &str) -> Result<releases::Page, String> {
     Ok(releases::Page { body, next })
 }
 
-async fn check_and_download(app: &AppHandle, url: &str) -> Result<(), String> {
+/// The address this system's update file of a release read with the token is downloaded from:
+/// the releases API's address ([`Found::files`]) of the file `latest.json` names at `download`.
+///
+/// # Errors
+/// The release has no file of that name, or its address is not the API's, which alone takes the
+/// token.
+fn api_download(download: &str, files: &BTreeMap<String, String>) -> Result<String, String> {
+    let path = download.split(['?', '#']).next().unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let address = files
+        .get(name)
+        .ok_or_else(|| format!("the release has no {name}"))?;
+    if !crate::github::access().is_api(address) {
+        return Err(format!("{name} is not to be had from GitHub's API"));
+    }
+    Ok(address.clone())
+}
+
+async fn check_and_download(app: &AppHandle, found: &Found) -> Result<(), String> {
+    let url = &found.manifest;
     let endpoint = url.parse().map_err(|e| format!("{url}: {e}"))?;
     // The updater's own comparison: only a version above this launcher's is an update.
-    let updater = app
+    let mut builder = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .map_err(|e| e.to_string())?
-        .build()
         .map_err(|e| e.to_string())?;
+    // With the token, `latest.json` and this system's file come through the API with it.
+    if found.files.is_some() {
+        for (name, value) in crate::github::access().headers(url) {
+            builder = builder.header(name, value).map_err(|e| e.to_string())?;
+        }
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
     // Not reaching the release, or a release without this platform, is no reason to bother the
     // player either: the check is tried again on the next start.
-    let update = match updater.check().await {
+    let mut update = match updater.check().await {
         Ok(Some(update)) => update,
         Ok(None) => return Ok(()),
         Err(e) => {
@@ -199,6 +260,10 @@ async fn check_and_download(app: &AppHandle, url: &str) -> Result<(), String> {
             return Ok(());
         }
     };
+    if let Some(files) = &found.files {
+        let address = api_download(update.download_url.as_str(), files)?;
+        update.download_url = address.parse().map_err(|e| format!("{address}: {e}"))?;
+    }
     let version = update.version.clone();
     set(
         app,
@@ -460,6 +525,66 @@ mod tests {
             std::fs::read(dir.join("dereth-client.exe")).unwrap(),
             b"the client"
         );
+    }
+
+    /// With a maintainer's token, the newest launcher release of all is taken, a draft among
+    /// them, and its `latest.json` and this system's file come through the releases API: the file
+    /// `latest.json` names is downloaded from the API's address of the file of that name.
+    #[test]
+    fn with_a_token_a_draft_launcher_release_is_taken_its_files_through_the_api() {
+        let list = br#"[
+            {"tag_name":"launcher-v0.6.0","draft":true,"prerelease":false,"assets":[
+                {"name":"latest.json","browser_download_url":"https://github.com/o/r/releases/download/untagged-1/latest.json",
+                 "url":"https://api.github.com/repos/o/r/releases/assets/11"},
+                {"name":"launcher-0.6.0-windows-x86_64.zip","browser_download_url":"https://github.com/o/r/releases/download/untagged-1/launcher-0.6.0-windows-x86_64.zip",
+                 "url":"https://api.github.com/repos/o/r/releases/assets/12"}]},
+            {"tag_name":"launcher-v0.5.0","draft":false,"prerelease":false,"assets":[
+                {"name":"latest.json","browser_download_url":"https://example.test/l050/latest.json",
+                 "url":"https://api.github.com/repos/o/r/releases/assets/5"}]}
+        ]"#;
+        let found =
+            super::found_update(None, |_| page(list, None), super::Channel::Drafts).unwrap();
+        assert_eq!(
+            found.manifest,
+            "https://api.github.com/repos/o/r/releases/assets/11"
+        );
+        let files = found.files.expect("its files");
+        assert_eq!(
+            super::api_download(
+                "https://github.com/o/r/releases/download/launcher-v0.6.0/launcher-0.6.0-windows-x86_64.zip",
+                &files
+            ),
+            Ok("https://api.github.com/repos/o/r/releases/assets/12".to_owned())
+        );
+        assert!(super::api_download(
+            "https://github.com/o/r/releases/download/launcher-v0.6.0/other.zip",
+            &files
+        )
+        .is_err_and(|e| e.contains("has no other.zip")));
+        // A file whose address is not the API's is never downloaded with the token.
+        let elsewhere = [(
+            "a.zip".to_owned(),
+            "https://github.com/o/r/a.zip".to_owned(),
+        )]
+        .into();
+        assert!(super::api_download(
+            "https://github.com/o/r/releases/download/t/a.zip",
+            &elsewhere
+        )
+        .is_err());
+
+        // Without the token: the published release, and the updater reads its own addresses.
+        let found =
+            super::found_update(None, |_| page(list, None), super::Channel::Published).unwrap();
+        assert_eq!(found.manifest, "https://example.test/l050/latest.json");
+        assert_eq!(found.files, None);
+        // `DERETH_UPDATE_URL` is never read with the token.
+        let named = super::found_update(
+            Some("https://api.github.com/repos/o/r/releases/assets/11".into()),
+            |_| panic!("not listed"),
+            super::Channel::Drafts,
+        );
+        assert_eq!(named.and_then(|f| f.files), None);
     }
 
     #[test]

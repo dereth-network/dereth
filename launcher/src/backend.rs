@@ -176,7 +176,10 @@ fn http_get_bounded(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>,
         .timeout_global(Some(timeout))
         .build()
         .into();
-    let mut resp = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut resp = crate::github::access()
+        .get(&agent, url)
+        .call()
+        .map_err(|e| format!("{url}: {e}"))?;
     resp.body_mut()
         .with_config()
         .limit(limit)
@@ -225,8 +228,8 @@ pub fn fetch_plugin_file(url: &str, limit: usize) -> Result<Vec<u8>, String> {
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
         .into();
-    let mut resp = agent
-        .get(url)
+    let mut resp = crate::github::access()
+        .get(&agent, url)
         .header("User-Agent", "Dereth-launcher")
         .call()
         .map_err(|e| match e {
@@ -2807,7 +2810,7 @@ impl Backend {
         let answer = match fetch_github(&api, etag.as_deref()) {
             Ok(Asked::NotModified) => Ok(None),
             Ok(Asked::Fresh { body, etag }) => (|| {
-                let newest = github::newest(&body)?;
+                let newest = github::newest_in(&body, crate::github::channel())?;
                 let sums = match &newest.sums_url {
                     Some(at) => Some(
                         String::from_utf8(fetch(at, github::MAX_SUMS)?)

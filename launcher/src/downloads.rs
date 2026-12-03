@@ -154,9 +154,8 @@ impl Net for Https {
     }
 
     fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
-        let mut response = self
-            .0
-            .get(url)
+        let mut response = crate::github::access()
+            .get(&self.0, url)
             .header("User-Agent", "Dereth-launcher")
             .call()
             .map_err(|e| crate::components::plain(&e))?;

@@ -127,7 +127,8 @@ publish page can be left as GitHub sets it. The list is read a page at a time, a
 launcher release. The
 repository is the one the build names (`DERETH_BUILD_SOURCE_URL`, below). When the list cannot be
 fetched (no network, GitHub's unauthenticated rate limit) or holds no such release, the launcher
-skips the check quietly and tries again at its next start.
+skips the check quietly and tries again at its next start. A launcher with drafts on takes the
+newest of every release instead ("Trying a draft", below).
 
 The launcher accepts an update only with a signature from the update-signing key whose public
 half is `plugins.updater.pubkey` in `launcher/tauri.conf.json`. The signature is
@@ -175,6 +176,31 @@ Empyrean and Lyceum are.
 A game's release still has a `latest.json`, whose version is the launcher it holds, signed for that
 version. Installs from before those releases read it, install that package, and from then on read the
 launcher's. Nothing else does.
+
+### Trying a draft
+
+To try a release before publishing it, start the launcher with a GitHub token in
+`DERETH_GITHUB_TOKEN`: one that sees the repository's drafts, which GitHub shows only to those who can
+push (a fine-grained token for this repository with Contents: read and write, as `cargo xtask
+publish` takes, or `gh auth token`). Set it in that shell alone:
+
+```
+# PowerShell
+$env:DERETH_GITHUB_TOKEN = [Net.NetworkCredential]::new("", (Read-Host "token" -AsSecureString)).Password
+# bash or zsh
+read -rs DERETH_GITHUB_TOKEN && export DERETH_GITHUB_TOKEN
+```
+
+The footnote then says **Drafts: on**, and every release the launcher reads is read with the token:
+its own update, the programs it fetches, a hosted world's releases and art packs take the newest of
+every release, a draft or a pre-release (`<version>-rc.N`) among them. A draft's files have no
+download address, so each comes through GitHub's API with the token. The token goes to
+`api.github.com` alone, is dropped on any redirect (GitHub sends a download on to its storage), and is
+never logged, written or shown. A hosted world's pack is still fetched by its own `empyrean-import`,
+from published releases alone.
+
+Start it again without the variable to read only published releases. A program taken from a draft
+stays until a newer published release replaces it.
 
 ### The signing key
 
@@ -304,7 +330,8 @@ Then, on the draft release:
 3. Read the notes (Highlights, then All changes) and edit them if a line needs it; a highlight
    that was missing belongs in `CHANGES.md` too, under the release's section.
 4. Publish. Launchers see the release from their next start once it is published (a draft is
-   never read), whether or not GitHub shows it as the latest release.
+   read only by a launcher with drafts on, "Trying a draft" above), whether or not GitHub shows it
+   as the latest release.
 
 Anyone can verify a download with `sha256sum -c SHA256SUMS --ignore-missing`.
 

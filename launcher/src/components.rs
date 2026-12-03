@@ -851,7 +851,8 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Download `url`, at most `limit` bytes, telling `progress` how far it has got.
+/// Download `url`, at most `limit` bytes, telling `progress` how far it has got: with a
+/// maintainer's token, a release file through the releases API ([`crate::github`]).
 pub(crate) fn download(
     url: &str,
     limit: u64,
@@ -861,8 +862,8 @@ pub(crate) fn download(
     if !url.starts_with("https://") {
         return Err("Downloads need HTTPS.".into());
     }
-    let mut response = agent()
-        .get(url)
+    let mut response = crate::github::access()
+        .get(&agent(), url)
         .header("User-Agent", "Dereth-launcher")
         .call()
         .map_err(|e| plain(&e))?;
@@ -897,11 +898,12 @@ pub(crate) fn release_list(fresh: bool, needs: &[Need]) -> Result<Arc<Vec<u8>>, 
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let api = releases::releases_api_url(releases::SOURCE_URL)
         .ok_or("This launcher names no GitHub repository to download from.")?;
-    releases::kept_list(
+    releases::kept_list_in(
         &mut kept,
         Instant::now(),
         fresh,
         &api,
+        crate::github::channel(),
         needs,
         &mut list_page,
     )
@@ -912,8 +914,8 @@ fn list_page(url: &str) -> Result<releases::Page, String> {
     if !url.starts_with("https://") {
         return Err("Downloads need HTTPS.".into());
     }
-    let mut response = agent()
-        .get(url)
+    let mut response = crate::github::access()
+        .get(&agent(), url)
         .header("User-Agent", "Dereth-launcher")
         .call()
         .map_err(|e| plain(&e))?;
@@ -985,7 +987,7 @@ pub fn check_components(shared: State<'_, Shared>, force: bool) {
             let newest = list
                 .as_deref()
                 .map_err(Clone::clone)
-                .and_then(|l| components::newest(l, e.view.product));
+                .and_then(|l| components::newest_in(l, e.view.product, crate::github::channel()));
             match newest {
                 Ok(newest) => {
                     if e.view.error {
@@ -1013,12 +1015,13 @@ pub fn check_components(shared: State<'_, Shared>, force: bool) {
 /// Download, check and unpack the newest release of `product`, and use it from now on.
 fn get(shared: &Shared, root: &Path, product: Product) -> Result<Installed, String> {
     let list = release_list(false, &[product.newest_release()])?;
-    let release = components::newest(&list, product)?.ok_or_else(|| {
-        format!(
-            "{} has no published release on GitHub yet.",
-            product.title()
-        )
-    })?;
+    let release =
+        components::newest_in(&list, product, crate::github::channel())?.ok_or_else(|| {
+            format!(
+                "{} has no published release on GitHub yet.",
+                product.title()
+            )
+        })?;
     fetch_release(shared, root, product, &release, &mut download)
 }
 
@@ -1483,7 +1486,9 @@ fn keep_pass(
             let busy = entry(&mut store, product).view.busy;
             (root, keep_root, optional, checkout, busy)
         };
-        let newest = components::newest(list, product).ok().flatten();
+        let newest = components::newest_in(list, product, crate::github::channel())
+            .ok()
+            .flatten();
         let (Some(release), false, false) = (newest, checkout, busy) else {
             continue;
         };
@@ -2074,6 +2079,7 @@ const LYCEUM_TAKES_AC2: releases::Version = releases::Version {
     major: 0,
     minor: 2,
     patch: 9,
+    rc: None,
 };
 
 /// Whether a Lyceum of version `version` takes `--ac2-dats`: this checkout's build (`None`) always.

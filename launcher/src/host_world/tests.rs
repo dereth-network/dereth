@@ -1078,3 +1078,42 @@ fn a_world_on_aces_database_waits_quietly_for_its_lines_first_release() {
         .starts_with("Infiltration has no release to move this world to yet: "),);
     assert_eq!(ace_pack(dir), ACE);
 }
+
+/// With a maintainer's token, a world repository's newest release of all is read, a draft or a
+/// pre-release among them, or the one a tag names, and its files' addresses are the releases
+/// API's, which serve a draft's files to the token.
+#[test]
+fn with_a_token_a_worlds_newest_release_of_all_is_read_its_files_through_the_api() {
+    let file = |tag: &str, id: u32| {
+        serde_json::json!({
+            "name": "manifest.json",
+            "browser_download_url": format!("{DOWNLOADS}{tag}/manifest.json"),
+            "url": format!("https://api.github.com/repos/{REPO}/releases/assets/{id}"),
+            "digest": "sha256:00",
+        })
+    };
+    let list = serde_json::to_vec(&serde_json::json!([
+        {"tag_name": "v0.2.0", "draft": true, "prerelease": false, "body": "Next.", "assets": [file("untagged-9", 9)]},
+        {"tag_name": "main-build", "draft": false, "prerelease": false, "assets": []},
+        {"tag_name": "v0.1.3", "draft": false, "prerelease": true, "assets": [file("v0.1.3", 3)]},
+        {"tag_name": "v0.1.2", "draft": false, "prerelease": false, "assets": [file("v0.1.2", 2)]},
+    ]))
+    .unwrap();
+    let newest = answer(&drafts_release(&list, None).unwrap()).unwrap();
+    assert_eq!(newest.tag, "v0.2.0");
+    assert_eq!(newest.notes, "Next.");
+    assert_eq!(
+        newest.manifest,
+        format!("https://api.github.com/repos/{REPO}/releases/assets/9")
+    );
+    assert_eq!(newest.digest.as_deref(), Some("00"));
+    let named = answer(&drafts_release(&list, Some("v0.1.3")).unwrap()).unwrap();
+    assert_eq!(named.tag, "v0.1.3");
+    assert_eq!(
+        named.manifest,
+        format!("https://api.github.com/repos/{REPO}/releases/assets/3")
+    );
+    assert!(drafts_release(&list, Some("v9.9.9")).is_err_and(|e| e.contains("v9.9.9")));
+    assert!(drafts_release(b"[]", None).is_err());
+    assert!(drafts_release(br#"{"message":"Bad credentials"}"#, None).is_err());
+}

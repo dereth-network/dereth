@@ -72,8 +72,8 @@ pub fn ask_github(api: &str, etag: Option<&str>) -> Result<Asked, String> {
     if !api.starts_with("https://api.github.com/") {
         return Err(format!("{api} is not GitHub's API"));
     }
-    let mut request = agent()
-        .get(api)
+    let mut request = crate::github::access()
+        .get(&agent(), api)
         .header("User-Agent", "Dereth-launcher")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28");
@@ -129,7 +129,9 @@ pub fn fetch_pack(d: &Download, progress: &dyn Fn(u64, u64)) -> Result<(u64, Str
             dir.display()
         ));
     }
-    let mut request = agent().get(&d.url).header("User-Agent", "Dereth-launcher");
+    let mut request = crate::github::access()
+        .get(&agent(), &d.url)
+        .header("User-Agent", "Dereth-launcher");
     if at > 0 {
         request = request.header("Range", &format!("bytes={at}-"));
     }

@@ -21,6 +21,7 @@ mod component_archive;
 mod components;
 mod discord;
 mod downloads;
+mod github;
 mod host_config;
 mod host_publication;
 mod host_runtime;
@@ -80,6 +81,9 @@ struct PageSnapshot {
     /// A join link came in, for the page to take ([`join::take_join`]).
     join_waiting: bool,
     version: &'static str,
+    /// Whether drafts are on: a maintainer's GitHub token was given ([`github`]). Only that it is
+    /// is shown, never the token.
+    drafts: bool,
     /// Whether "Create desktop shortcut" is offered on this system.
     shortcut: bool,
     /// Whether this launcher uses its checkout's own server and editor: a development build not
@@ -141,6 +145,7 @@ fn snapshot(
             .is_some(),
         update,
         version: env!("CARGO_PKG_VERSION"),
+        drafts: github::access().drafts(),
         shortcut: shortcut::OFFERED,
         development: components::checkout_builds(&c),
         devtools: DEVTOOLS,
