@@ -30,6 +30,7 @@ dereth_testkit::scenarios! {
     scenario_the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks => the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_and_lockpicks ["plugins.samples.the-tank-reads-its-consumables-once-a-look-for-dispel-items-potions-grenades-and-lockpicks"],
     scenario_the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching => the_tank_uses_kits_in_peace_and_keeps_recharging_after_switching ["plugins.samples.the-tank-uses-kits-in-peace-and-keeps-recharging-after-switching"],
     scenario_the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting => the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting ["plugins.samples.the-tank-drinks-a-stamina-potion-before-resting"],
+    scenario_the_tank_looks_through_its_pack_once_for_its_whole_buy_list => the_tank_looks_through_its_pack_once_for_its_whole_buy_list ["plugins.samples.the-tank-looks-through-its-pack-once-for-its-whole-buy-list"],
 }
 
 /// One rule of a loot profile in VTank's file layout: its name, its action (1 keep, 2 salvage, 3
@@ -1324,4 +1325,169 @@ fn the_tank_drinks_a_stamina_potion_its_consumables_name_before_resting() {
     );
     no_errors(&run);
     note_asserted("plugins.samples.the-tank-drinks-a-stamina-potion-before-resting");
+}
+
+/// The Tank's own entry file wrapped: its trading module's looks through the pack are counted,
+/// and `/walks` prints the count since the last `/walks`. The API's `game` is read-only to a
+/// plugin, so the count is taken at the module's two readers of the pack: a held-counts table
+/// made is one look, and so is a count of one name asked without such a table.
+const WALKS_ENTRY: &str = r#"
+local vendors = require("vendor")
+local walks, inside = 0, false
+local held_counts = vendors.held_counts
+if held_counts ~= nil then
+	vendors.held_counts = function(...)
+		if not inside then
+			walks = walks + 1
+		end
+		return held_counts(...)
+	end
+end
+local held = vendors.held
+vendors.held = function(name, counts)
+	if counts == nil then
+		walks = walks + 1
+	end
+	inside = true
+	local n = held(name, counts)
+	inside = false
+	return n
+end
+commands.add("walks", "the looks through the pack since the last count", function()
+	print(string.format("walks: %d", walks))
+	walks = 0
+end)
+require("main")
+"#;
+
+/// The looks through the pack `/walks` counts since the last `/walks`.
+fn pack_walks(run: &mut PluginRun) -> u32 {
+    run.type_line("/walks");
+    run.console(TANK)
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("walks: "))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no count: {:#?}", run.console(TANK)))
+}
+
+/// A Tank run from [`WALKS_ENTRY`] beside the vendor, which stocks `wares` wares ("Ware 0" on), the
+/// pack holding two of Ware 3, one of "ware 5" (its name in another case) and `trinkets` trinkets,
+/// the buy list three of each ware, its selling off. Answers the run and each ware's id.
+fn buying_tank(wares: u32, trinkets: u32) -> (PluginRun, Vec<u32>) {
+    let ids: Vec<u32> = (0..wares).map(|i| 0x8000_0400 + i).collect();
+    let mut objects = vendor();
+    objects[0].place = Some((START_NS, START_EW + 1.0 / 240.0));
+    objects.extend(ids.iter().enumerate().map(|(i, id)| ScriptedObject {
+        value: 1,
+        max_stack: Some(100),
+        ..inside(*id, &format!("Ware {i}"), item_type::MISC, VENDOR)
+    }));
+    objects.extend(
+        (0..trinkets).map(|i| held(0x8000_6000 + i, &format!("Trinket {i}"), item_type::MISC)),
+    );
+    objects.push(ScriptedObject {
+        stack: Some(2),
+        max_stack: Some(100),
+        ..held(0x8000_7000, "Ware 3", item_type::MISC)
+    });
+    objects.push(ScriptedObject {
+        max_stack: Some(100),
+        ..held(0x8000_7001, "ware 5", item_type::MISC)
+    });
+    let mut run = wrapped_tank(
+        PluginRun::new(),
+        &SharedFiles::default(),
+        WALKS_ENTRY,
+        objects,
+    );
+    run.set_coins(1000);
+    run.type_line("/tank set VendorSell false");
+    for i in 0..wares {
+        run.type_line(&format!("/tank buy 3 Ware {i}"));
+    }
+    (run, ids)
+}
+
+/// The looks through the pack of `/tank buy` (the listing), checking the lines it lists for the
+/// wares the pack holds none of, two of and one of.
+fn listing_walks(run: &mut PluginRun) -> u32 {
+    pack_walks(run);
+    run.type_line("/tank buy");
+    let printed = run.printed();
+    for (name, held) in [("Ware 0", 0), ("Ware 3", 2), ("Ware 5", 1)] {
+        let line = format!("[Tank] buy {name} up to 3 ({held} held)");
+        assert!(printed.contains(&line), "{line:?}: {printed:#?}");
+    }
+    pack_walks(run)
+}
+
+/// The looks through the pack of a trade at the vendor, opened for it, with selling off: its
+/// buying step.
+fn buying_walks(run: &mut PluginRun) -> u32 {
+    run.player_uses(VENDOR);
+    run.advance(1.0);
+    pack_walks(run);
+    run.type_line("/tank sell");
+    until(run, "vendor: at Tester the Shopkeeper", 10.0);
+    pack_walks(run)
+}
+
+/// The Tank lists its buy list on the player's `/tank buy`, and buys it at a vendor, looking
+/// through the pack once for the listing and once on each side of the buy, however long the list
+/// and however full the pack: with 24 rows and 600 items, not once a row (the 600 leave the pack
+/// no room, so that buy is refused, as a full pack's is). The counts it lists and buys up to are
+/// the pack's, its names matched without case: with room, it buys each row up to three.
+fn the_tank_looks_through_its_pack_once_for_its_whole_buy_list() {
+    const WARES: u32 = 24;
+    let (mut run, _) = buying_tank(WARES, 600);
+    assert!(run.held_items().len() > 600, "a full pack");
+    assert_eq!(
+        listing_walks(&mut run),
+        1,
+        "one look for the {WARES} rows listed"
+    );
+    assert_eq!(
+        buying_walks(&mut run),
+        2,
+        "one look before the buy and one after, for {WARES} rows"
+    );
+    assert!(
+        logged(&run, "vendor: buying: refused by the client"),
+        "no room: {:#?}",
+        run.console(TANK)
+    );
+    no_errors(&run);
+
+    // With room in the pack, the same rows bought, each up to three.
+    let (mut run, ids) = buying_tank(WARES, 0);
+    assert_eq!(listing_walks(&mut run), 1);
+    assert_eq!(buying_walks(&mut run), 2);
+    let sent = run.sent();
+    let buy = sent
+        .iter()
+        .find(|l| l.starts_with("vendor_buy "))
+        .unwrap_or_else(|| panic!("a buy: {sent:?}: {:#?}", run.console(TANK)));
+    for (i, id) in ids.iter().enumerate() {
+        let want = match i {
+            3 => 1,
+            5 => 2,
+            _ => 3,
+        };
+        assert!(
+            buy.contains(&format!(" {id:#x}x{want}")),
+            "Ware {i} bought up to three: {buy}"
+        );
+    }
+    assert_eq!(held_count(&run, "Ware 3"), 3);
+    assert!(
+        logged(
+            &run,
+            "bought 3 Ware 0, 3 Ware 1, 3 Ware 2, 1 Ware 3, 3 Ware 4, 2 Ware 5"
+        ),
+        "{:#?}",
+        run.console(TANK)
+    );
+    no_errors(&run);
+    note_asserted("plugins.samples.the-tank-looks-through-its-pack-once-for-its-whole-buy-list");
 }

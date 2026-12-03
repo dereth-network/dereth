@@ -78,15 +78,21 @@ function V.set_buy(name, count)
 	return string.format("bought up to %d: %s", count, name)
 end
 
--- How many of `name` the pack holds, stacks counted whole, without case.
-function V.held(name)
-	local want, n = string.lower(name or ""), 0
+-- How many of each name the pack holds, stacks counted whole, keyed by the name lower-cased: one
+-- look through the pack, for a caller asking after many names.
+function V.held_counts()
+	local counts = {}
 	for _, it in ipairs(game.inventory.items()) do
-		if string.lower(it.name or "") == want then
-			n = n + (it.stack or 1)
-		end
+		local key = string.lower(it.name or "")
+		counts[key] = (counts[key] or 0) + (it.stack or 1)
 	end
-	return n
+	return counts
+end
+
+-- How many of `name` the pack holds, stacks counted whole, without case: from `counts` (what
+-- V.held_counts answered) when given, else from a look through the pack.
+function V.held(name, counts)
+	return (counts or V.held_counts())[string.lower(name or "")] or 0
 end
 
 -- A vendor's own profile, `vendors/<name>.utl` in the data folder, read once a text; or nil.
@@ -149,23 +155,29 @@ end
 
 -- The rows to buy from the vendor's stock: the buy list's, and the vendor profile's Keep # and
 -- Keep rules', each { id, count, name, price }; no more than `coins` pay for, in stock order.
-function V.to_buy(stock, vendor_profile, coins)
+-- `counts` is what V.held_counts answered for the pack; without it the pack is looked through
+-- once, when a row first needs it.
+function V.to_buy(stock, vendor_profile, coins, counts)
 	local want = {}
 	for _, r in ipairs(V.buy_list()) do
 		want[string.lower(r.name)] = r.count
+	end
+	local function held(name)
+		counts = counts or V.held_counts()
+		return V.held(name, counts)
 	end
 	local rows, left = {}, coins
 	for _, r in ipairs(stock or {}) do
 		local need = 0
 		local listed = want[string.lower(r.name or "")]
 		if listed ~= nil then
-			need = listed - V.held(r.name)
+			need = listed - held(r.name)
 		elseif vendor_profile ~= nil then
 			local o = game.world:get(r.id)
 			local hit = o and vendor_profile:classify(o) or nil
 			if hit ~= nil and hit.action == "keep_up_to" then
-				need = (hit.count or 0) - V.held(r.name)
-			elseif hit ~= nil and hit.action == "keep" and V.held(r.name) == 0 then
+				need = (hit.count or 0) - held(r.name)
+			elseif hit ~= nil and hit.action == "keep" and held(r.name) == 0 then
 				need = 1
 			end
 		end
@@ -216,19 +228,18 @@ function V.trade(E, note)
 	end
 	if S.get("VendorBuy") then
 		info = vendor.info() or info
-		local rows = V.to_buy(info.stock, vp, V.coins())
+		-- The pack looked through once before the buy and once after it, however long the list.
+		local held = V.held_counts()
+		local rows = V.to_buy(info.stock, vp, V.coins(), held)
 		if #rows > 0 then
-			local held = {}
-			for _, r in ipairs(rows) do
-				held[r.name] = V.held(r.name)
-			end
 			local list = {}
 			for _, r in ipairs(rows) do
 				table.insert(list, { id = r.id, count = r.count })
 			end
 			local ok, why = pawait(vendor.buy(list))
+			local now = V.held_counts()
 			for _, r in ipairs(rows) do
-				local got = V.held(r.name) - (held[r.name] or 0)
+				local got = V.held(r.name, now) - V.held(r.name, held)
 				if got > 0 then
 					table.insert(bought, string.format("%d %s", got, r.name))
 				end

@@ -1031,8 +1031,9 @@ local function tank_command(args, words)
 		if n ~= nil and words[3] ~= nil then
 			chat.print("[Tank] " .. vendors.set_buy(table.concat(words, " ", 3), math.floor(n)))
 		else
+			local held = vendors.held_counts()
 			for _, r in ipairs(vendors.buy_list()) do
-				chat.print(string.format("[Tank] buy %s up to %d (%d held)", r.name, r.count, vendors.held(r.name)))
+				chat.print(string.format("[Tank] buy %s up to %d (%d held)", r.name, r.count, vendors.held(r.name, held)))
 			end
 		end
 	elseif (w == "route" or w == "profile") and words[2] ~= nil then

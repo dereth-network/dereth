@@ -2688,6 +2688,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-looks-through-its-pack-once-for-its-whole-buy-list",
+        says: "The Tank sample looks through the pack once to list its buy list on /tank buy, and \
+               once on each side of a buy at a vendor, however many rows the list has and however \
+               full the pack, listing and buying up to the same counts as before.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-BUY-LIST-ONE-LOOK"),
+        station: "dereth-testkit::cpu::plugins::tank_items::scenario_the_tank_looks_through_its_pack_once_for_its_whole_buy_list",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-loots-fellows-and-others-corpses-and-only-rare-ones-when-told",
         says: "By a corpse's appraisal (\"Killed by ...\"), VTank's LootFellowCorpses has the Tank loot a \
                fellow's kill and not a stranger's, LootAllCorpses a stranger's too, and \
