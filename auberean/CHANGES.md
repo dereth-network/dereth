@@ -7,16 +7,11 @@ not how it was done.
 
 ## Unreleased
 
-## 0.1.17 (2026-12-02)
+## 0.1.18 (2026-12-03)
+- Horizon's fonts and the remaster use less memory.
 - Names over heads no longer show for things you have not seen yet.
 - Clicking no longer selects things hidden behind walls.
 - The radar's tooltip shows "I have no name!" for unnamed things, as in AC2.
-
-## 0.1.16 (2026-11-30)
-- No changes of its own; built with the latest shared code.
-
-## 0.1.15 (2026-11-29)
-- Horizon's fonts and the remaster use less memory.
 
 ## 0.1.14 (2026-11-28)
 - Headless: the snapshot's inventory no longer lists the selected object.
