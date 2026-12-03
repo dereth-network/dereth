@@ -2304,6 +2304,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "world.teleport.an-object-left-behind-waits-for-its-cells-while-they-load",
+        says: "While the cells round the player are still loading after a portal trip, the \
+               client's object housekeeping waits, so an object left behind by the trip is not \
+               destroyed at its 25 s deadline while its cells load on the way back: it is put \
+               back in the world once they are in.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1608-CELLS-BLOCK-MAINTENANCE"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::an_object_left_behind_outlives_its_deadline_while_its_cells_load_on_the_way_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.in-a-dungeon-the-tunnel-waits-for-the-dungeons-own-block",
         says: "Arriving in a dungeon room that cannot see outside, the portal tunnel waits for the \
                dungeon's own landblock alone; the landblocks beside it, other places out of the \

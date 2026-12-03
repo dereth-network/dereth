@@ -43,6 +43,8 @@ struct SimWorld {
     hidden: bool,
     /// Whether it last said the portal tunnel has been on the screen.
     tunnel_shown: bool,
+    /// Whether the window's queued blocks are kept waiting ([`SimPresentation::hold_streaming`]).
+    held: bool,
 }
 
 impl SimPresentation {
@@ -69,6 +71,14 @@ impl SimPresentation {
     #[must_use]
     pub fn tunnel_shown(&self) -> Option<bool> {
         self.world.as_ref().map(|w| w.tunnel_shown)
+    }
+
+    /// Keep the window's queued blocks waiting, unbuilt, while `held`, as a device that takes
+    /// seconds to build them keeps them; with no world, nothing.
+    pub fn hold_streaming(&mut self, held: bool) {
+        if let Some(w) = self.world.as_mut() {
+            w.held = held;
+        }
     }
 
     /// The device half, and what it was asked to do.
@@ -174,6 +184,7 @@ impl Presentation for SimPresentation {
             residency,
             hidden: false,
             tunnel_shown: false,
+            held: false,
         });
         Ok(())
     }
@@ -192,7 +203,9 @@ impl Presentation for SimPresentation {
     ) -> Result<(), dereth_world_data::landblock::WorldError> {
         let _ = self.device.stream_world(store, None);
         if let (Some(ws), Some(sim)) = (world, self.world.as_mut()) {
-            sim.residency.stream(ws, store, &sim.cfg);
+            if !sim.held {
+                sim.residency.stream(ws, store, &sim.cfg);
+            }
         }
         Ok(())
     }

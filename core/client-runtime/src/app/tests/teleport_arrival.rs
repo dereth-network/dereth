@@ -25,12 +25,18 @@ const AWAY: u32 = 0xC6A9_0001;
 
 /// `Item_CreateObject 0xF745` for the player at `cell`.
 fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
+    create_at(PLAYER, 0x0200_0001, 0, cell, origin)
+}
+
+/// `Item_CreateObject 0xF745` for `id` at `cell`, of setup `setup` and physics state `state`.
+fn create_at(id: ObjectId, setup: u32, state: u32, cell: u32, origin: Vec3) -> SessionEvent {
     let mut p = ObjectCreatePayload {
-        id: PLAYER,
+        id,
         ..ObjectCreatePayload::default()
     };
     p.physicsdesc.bitfield |= physicsdesc::flags::SETUP | physicsdesc::flags::POSITION;
-    p.physicsdesc.setup_id = Some(0x0200_0001);
+    p.physicsdesc.setup_id = Some(setup);
+    p.physicsdesc.state = state;
     p.physicsdesc.position = Some(PositionWire {
         objcell_id: cell,
         frame: dereth_protocol::types::Frame {
@@ -95,6 +101,13 @@ fn object_step(app: &mut App<NullShell>, shell: &mut NullShell, event: &SessionE
     app.objects.apply_event(event, now);
     app.teleport.apply_events(std::slice::from_ref(event));
     app.player_teleport_use_time(shell);
+}
+
+fn sim_mut(app: &mut App<NullShell>) -> &mut SimPresentation {
+    app.present
+        .as_any_mut()
+        .downcast_mut::<SimPresentation>()
+        .expect("the sim presentation")
 }
 
 fn sim(app: &App<NullShell>) -> &SimPresentation {
@@ -294,5 +307,106 @@ fn the_scene_is_told_the_tunnel_has_been_shown_from_the_frame_after_its_first() 
         sim(&app).tunnel_shown(),
         Some(false),
         "the world is shown again"
+    );
+}
+
+/// Frames until the portal tunnel has ended and the world is drawn again.
+fn through_the_tunnel(app: &mut App<NullShell>, shell: &mut NullShell) {
+    let mut frames = 0;
+    while !(app.teleport.anim.state == TeleportAnimState::Off
+        && sim(app).world_hidden() == Some(false))
+    {
+        assert!(app.frame(shell));
+        frames += 1;
+        assert!(frames < 1200, "the tunnel never ended");
+    }
+}
+
+/// Behaviour: world.teleport.an-object-left-behind-waits-for-its-cells-while-they-load
+///
+/// **A portal left behind by a portal trip outlives its destruction deadline while the cells it
+/// stands in are still loading on the way back, and stands in the world again once they are in.**
+/// Logged in at Holtburg with a portal standing there, the player portals away and comes back
+/// fifteen seconds later; the window round Holtburg is then kept loading for twenty seconds more,
+/// past the 25 s the portal had from the moment the trip let it go. Object maintenance waits while
+/// the cells load, so the portal is still held when they come in, and is put back where it stood.
+/// Destroyed meanwhile, it would be gone for good: the server, which the player came back to inside
+/// its own forget time, still counts it known and never sends it again.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn an_object_left_behind_outlives_its_deadline_while_its_cells_load_on_the_way_back() {
+    const PORTAL: ObjectId = ObjectId(0x7000_0001);
+    let (mut app, mut shell) = logged_in();
+    let ground = |app: &App<NullShell>, cell: u32, x: f32, y: f32| {
+        let land = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body")
+            .land();
+        land.ground_height(CellId(cell).landblock(), x, y)
+            .expect("the ground")
+            + 0.5
+    };
+    let standing = |app: &App<NullShell>| {
+        let c = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let o = c.world.get(c.world.by_object_id(PORTAL)?)?;
+        o.cell.map(|_| o.position.frame.origin)
+    };
+    let frames = |app: &mut App<NullShell>, shell: &mut NullShell, seconds: f64| {
+        let until = app.timer.cur_time + seconds;
+        while app.timer.cur_time < until {
+            assert!(app.frame(shell));
+        }
+    };
+
+    // A portal on the ground at Holtburg.
+    let at = Vec3::new(60.0, 60.0, ground(&app, HOME, 60.0, 60.0));
+    object_step(
+        &mut app,
+        &mut shell,
+        &create_at(PORTAL, 0x0200_01B3, 0x0C0C, HOME, at),
+    );
+    frames(&mut app, &mut shell, 1.0);
+    let stood = standing(&app).expect("the portal stands at Holtburg");
+
+    // Away for fifteen seconds; the trip let the portal go at its first frame.
+    portal(&mut app, &mut shell);
+    through_the_tunnel(&mut app, &mut shell);
+    frames(&mut app, &mut shell, 15.0);
+    assert!(
+        app.objects.presence(PORTAL).is_some(),
+        "the client still holds the portal"
+    );
+
+    // Back, with Holtburg's cells loading for twenty seconds.
+    sim_mut(&mut app).hold_streaming(true);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    let home = Vec3::new(96.0, 96.0, ground(&app, HOME, 96.0, 96.0));
+    object_step(&mut app, &mut shell, &teleport_to(HOME, home, 2));
+    frames(&mut app, &mut shell, 20.0);
+    assert!(
+        app.objects.presence(PORTAL).is_some(),
+        "the portal was destroyed while its cells were loading"
+    );
+
+    sim_mut(&mut app).hold_streaming(false);
+    through_the_tunnel(&mut app, &mut shell);
+    frames(&mut app, &mut shell, 1.0);
+    assert_eq!(
+        standing(&app),
+        Some(stood),
+        "the portal stands where it stood once its cells are in"
     );
 }
