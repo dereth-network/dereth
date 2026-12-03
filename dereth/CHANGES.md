@@ -13,15 +13,23 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
-- Fixed portals going missing or standing off their pedestals after portal travel.
-- Fixed a world's own contracts missing from the journal.
-- Plugins: a capability the client doesn't know no longer stops a plugin that lists it as optional.
-- Plugins: tasks can read how much of their time budget is left.
-- Fixed arriving inside a raised platform after a portal trip.
-- Tank: a big pack no longer stops the plugin.
-- Art packs made for the original game's land no longer repaint New Dereth.
 
-## 0.5.1 (2026-12-02)
+## 0.5.2 (2026-12-03)
+- Character creation shows a world's own map and starting places.
+- New Dereth: joining a server on the land you built skips downloading it.
+- New Dereth: roads follow AC2's straighter, without the extra kinks.
+- New Dereth: small objects sit on the ground, barrels are solid, and torch tassels hang.
+- Horizon: the date and time now show as soon as you enter the world.
+- Plugins: nav.follow stops behind a leader as soon as it stops.
+- The client now says so when the graphics card stops responding, instead of vanishing.
+- Horizon uses less memory for its fonts.
+- The client uses about a gigabyte less memory with an art pack installed.
+- The remaster uses about 250 MB less memory and far less video memory.
+- Fewer hitches while running and after portals with the remaster on.
+- Navigator: map spots and the destination belong to the character that picked them.
+- New Dereth: objects standing inside entrance halls now show from inside them.
+- New Dereth: banners and flags now stand in place.
+- New Dereth: some trees' leaves no longer show as dark squares.
 - Smoother frames while new areas load.
 - Fixed the Vulkan window sometimes not recovering after a resize.
 - Fixed -r and -u not finding an admin's existing character.
@@ -74,25 +82,13 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - The radar and minimap no longer show things that aren't in the world.
 - Faster loading after a portal, especially at low texture detail.
 - New Dereth: an updated land now reaches players who already had the old one.
-
-## 0.5.0 (2026-11-30)
-- Navigator: map spots and the destination belong to the character that picked them.
-- New Dereth: objects standing inside entrance halls now show from inside them.
-- New Dereth: banners and flags now stand in place.
-- New Dereth: some trees' leaves no longer show as dark squares.
-
-## 0.4.25 (2026-11-29)
-- Character creation shows a world's own map and starting places.
-- New Dereth: joining a server on the land you built skips downloading it.
-- New Dereth: roads follow AC2's straighter, without the extra kinks.
-- New Dereth: small objects sit on the ground, barrels are solid, and torch tassels hang.
-- Horizon: the date and time now show as soon as you enter the world.
-- Plugins: nav.follow stops behind a leader as soon as it stops.
-- The client now says so when the graphics card stops responding, instead of vanishing.
-- Horizon uses less memory for its fonts.
-- The client uses about a gigabyte less memory with an art pack installed.
-- The remaster uses about 250 MB less memory and far less video memory.
-- Fewer hitches while running and after portals with the remaster on.
+- Fixed portals going missing or standing off their pedestals after portal travel.
+- Fixed a world's own contracts missing from the journal.
+- Plugins: a capability the client doesn't know no longer stops a plugin that lists it as optional.
+- Plugins: tasks can read how much of their time budget is left.
+- Fixed arriving inside a raised platform after a portal trip.
+- Tank: a big pack no longer stops the plugin.
+- Art packs made for the original game's land no longer repaint New Dereth.
 
 ## 0.4.24 (2026-11-28)
 - XP Meter: kills, deaths and luminance per hour, and statistics for each monster.
