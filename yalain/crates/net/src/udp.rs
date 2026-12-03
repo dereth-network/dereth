@@ -103,6 +103,23 @@ mod tests {
     /// However many datagrams wait, a pass takes a bounded number and the rest wait for the next.
     #[test]
     fn a_pass_takes_at_most_its_share_of_a_sockets_datagrams_and_the_rest_wait() {
+        // A busy host can lose a burst on loopback, or deliver part of it late: such a burst says
+        // nothing about the passes, so it is sent again to fresh ports. A pass that takes more
+        // than its share fails at once.
+        let mut tries = Vec::new();
+        for _ in 0..5 {
+            let taken = passes_over_a_burst_of_fifty();
+            if taken.as_deref() == Some(&[20, 20, 10, 0][..]) {
+                return;
+            }
+            tries.push(taken);
+        }
+        panic!("no burst of fifty arrived whole in five tries: {tries:?}");
+    }
+
+    /// Fifty datagrams to the login port, then passes of at most 20 each until one takes none:
+    /// what each pass took, or `None` when the burst did not arrive.
+    fn passes_over_a_burst_of_fifty() -> Option<Vec<usize>> {
         let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
         // Four free ports in a row, whichever are free.
         let (mut ports, login) = (49_152..65_000)
@@ -110,16 +127,30 @@ mod tests {
             .find_map(|p| Some((UdpPorts::bind(ip, p, p + 2).ok()?, p)))
             .expect("four free ports");
         let sender = UdpSocket::bind((ip, 0)).expect("a socket");
+        // macOS hands each loopback datagram to another thread, so it can arrive after the send
+        // returns. One more, to a socket of the test's own, says when the fifty should be in;
+        // waiting for it is bounded, as a lost burst never arrives.
+        let last = UdpSocket::bind((ip, 0)).expect("a socket");
+        last.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("a timeout");
         for _ in 0..50 {
             sender.send_to(&[1, 2, 3], (ip, login)).expect("sent");
         }
-        let mut seen = 0;
-        assert_eq!(ports.receive_at_most(20, |_, _, _| seen += 1), 20);
-        assert_eq!(seen, 20);
-        assert_eq!(ports.receive_at_most(20, |_, _, _| seen += 1), 20);
-        assert_eq!(ports.receive_at_most(20, |_, _, _| seen += 1), 10);
-        assert_eq!(seen, 50);
-        assert_eq!(ports.receive(|_, _, _| seen += 1), 0);
+        sender
+            .send_to(&[0], last.local_addr().expect("an address"))
+            .expect("sent");
+        last.recv(&mut [0; 8]).ok()?;
+        let mut taken = Vec::new();
+        loop {
+            let mut seen = 0;
+            let n = ports.receive_at_most(20, |_, _, _| seen += 1);
+            assert_eq!(n, seen, "a pass counts what it hands on");
+            assert!(n <= 20, "a pass took {n}, more than its share of 20");
+            taken.push(n);
+            if n == 0 {
+                return Some(taken);
+            }
+        }
     }
 
     #[test]
