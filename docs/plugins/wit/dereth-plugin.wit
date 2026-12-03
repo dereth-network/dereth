@@ -43,6 +43,9 @@ interface host {
     /// Cancel a timer.
     task-cancel: func(timer: s64) -> result<_, string>;
 
+    /// The milliseconds of its time budget the entry in progress has left; 0 once it has run out.
+    task-budget-left: func() -> result<f64, string>;
+
     /// Report an error the plugin caught: told in the chat, the whole of it in the log.
     task-error: func(message: string) -> result<_, string>;
 

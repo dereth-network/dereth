@@ -1,0 +1,7 @@
+says = "The case core/budget-left as a compiled plugin: each entry, its load, a long loop carried on in timers and a timer, reads how many milliseconds of its time budget are left."
+[[step]]
+after = 1
+say = "/nothing"
+[expect]
+status = "running"
+console = ["load\ttrue", "task\ttrue\t10000", "timer\ttrue"]

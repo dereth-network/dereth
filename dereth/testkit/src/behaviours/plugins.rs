@@ -3625,7 +3625,7 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",
         says: "A plugin's repeating timer fires on its period until cancelled, a one-shot timer \
                fires once, and a task that sleeps wakes after its delay, all on the frame clock; \
-               each entry reads how much of its time budget is left.",
+               each entry, a compiled plugin's too, reads how much of its time budget is left.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TASKS"),

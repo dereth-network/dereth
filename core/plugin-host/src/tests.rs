@@ -1770,7 +1770,8 @@ fn a_watching_host_reloads_a_plugin_whose_files_changed() {
 }
 
 /// An engine that, loading a package, calls every operation of the API's schema once and notes in
-/// the console each one the host does not know.
+/// the console each one the host does not know: all but those an engine answers itself (the
+/// console line, and the entry's budget left, which only the engine knows).
 #[derive(Debug)]
 struct Probe;
 
@@ -1805,7 +1806,7 @@ impl dereth_plugin_api::engine::ScriptInstance for ProbeVm {
         _: &str,
     ) -> Result<(), dereth_plugin_api::engine::ScriptError> {
         for op in dereth_plugin_api::schema::OPS {
-            if op.name == "console.print" {
+            if op.name == "console.print" || op.name == "task.budget_left" {
                 continue;
             }
             if let Err(dereth_plugin_api::engine::CallError::Unknown(_)) = host.call(op.name, &[]) {

@@ -120,7 +120,10 @@ pub fn host_import(op: usize, guest: &mut dyn Guest, args: &[Flat]) -> Result<Ve
     }
     let start = HOST.with(|h| h.clock.now());
     let (values, retptr) = abi::lift_params(op, args, guest)?;
-    let answer = if op.name == "console.print" {
+    let answer = if op.name == BUDGET_LEFT {
+        let fuel = guest.fuel_left();
+        Ok(Value::Num(HOST.with(|h| budget_left_ms(&h, fuel))))
+    } else if op.name == "console.print" {
         let text = values
             .first()
             .and_then(Value::as_str)
@@ -152,6 +155,21 @@ pub fn host_import(op: usize, guest: &mut dyn Guest, args: &[Flat]) -> Result<Ve
         return Err("the plugin ran past its time budget in the host's answers".into());
     }
     Ok(Vec::new())
+}
+
+/// The operation the engine answers itself: the entry's budget left, which only it knows.
+const BUDGET_LEFT: &str = "task.budget_left";
+
+/// The milliseconds of the entry's budget left, 0 once it has run out: the less of what the
+/// host's time answering has left of the budget and what the module's fuel left is worth
+/// ([`FUEL_PER_MS`] a millisecond), when the runtime can read it. Where the host's time is
+/// charged to the fuel, the fuel alone says it.
+fn budget_left_ms(h: &Lent<'_>, fuel: Option<i64>) -> f64 {
+    let by_clock = h.budget.saturating_sub(h.spent.get()).as_secs_f64() * 1000.0;
+    // Even a load's fuel is far inside an f64's exact integers.
+    #[allow(clippy::cast_precision_loss)]
+    let by_fuel = fuel.map_or(f64::INFINITY, |f| f.max(0) as f64 / FUEL_PER_MS as f64);
+    by_clock.min(by_fuel).max(0.0)
 }
 
 fn call_error_text(e: &CallError) -> String {

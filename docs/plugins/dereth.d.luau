@@ -90,6 +90,8 @@ declare session: {
 declare task: {
 	-- Cancel a timer.
 	cancel: (timer: number) -> (),
+	-- The milliseconds of its time budget the entry in progress has left; 0 once it has run out.
+	budget_left: () -> number,
 }
 
 declare trade: {

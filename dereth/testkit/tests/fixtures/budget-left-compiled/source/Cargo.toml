@@ -1,0 +1,29 @@
+# The conformance case `core/budget-left-compiled` (`docs/plugins/conformance/core/`): the case
+# `core/budget-left` as a compiled plugin, built as a WebAssembly component against
+# `docs/plugins/wit/dereth-plugin.wit`. A test fixture, not a sample: no release carries it.
+#
+# Built from the repository's root with `cargo run -p dereth-plugin -- build
+# dereth/testkit/tests/fixtures/budget-left-compiled/source docs/plugins/conformance/core/budget-left-compiled`,
+# which writes the case's `plugin.wasm`. A crate of its own, outside the workspace.
+[workspace]
+
+[package]
+name = "budget-left-compiled"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The bindings for the interface, generated from its WIT description.
+wit-bindgen = { version = "0.57", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

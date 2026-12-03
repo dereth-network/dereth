@@ -71,6 +71,13 @@ impl Calling<'_, '_> {
             .and_then(wasmi::Extern::into_memory)
             .ok_or_else(|| "no memory".into())
     }
+
+    fn fuel(&self) -> Result<wasmi::Global, String> {
+        self.0
+            .get_export(FUEL_EXPORT)
+            .and_then(wasmi::Extern::into_global)
+            .ok_or_else(|| "no fuel".into())
+    }
 }
 
 impl Guest for Calling<'_, '_> {
@@ -94,11 +101,7 @@ impl Guest for Calling<'_, '_> {
     }
 
     fn spend(&mut self, fuel: i64) -> Result<(), String> {
-        let g = self
-            .0
-            .get_export(FUEL_EXPORT)
-            .and_then(wasmi::Extern::into_global)
-            .ok_or("no fuel")?;
+        let g = self.fuel()?;
         let left = match g.get(&*self.0) {
             wasmi::Val::I64(v) => v,
             _ => 0,
@@ -110,6 +113,13 @@ impl Guest for Calling<'_, '_> {
             return Err("the plugin ran past its time budget".into());
         }
         Ok(())
+    }
+
+    fn fuel_left(&mut self) -> Option<i64> {
+        match self.fuel().ok()?.get(&*self.0) {
+            wasmi::Val::I64(v) => Some(v),
+            _ => None,
+        }
     }
 }
 

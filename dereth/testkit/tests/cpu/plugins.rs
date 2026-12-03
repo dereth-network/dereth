@@ -380,6 +380,7 @@ fn the_character_store_opens_at_login_and_keeps_plain_values() {
 
 fn timers_and_sleeping_tasks_run_on_the_frame_clock() {
     assert_case("core", "budget-left");
+    assert_case("core", "budget-left-compiled");
     core(
         "timers",
         "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",
@@ -3244,15 +3245,29 @@ fn the_plugin_reference_is_what_the_code_generates() {
     }
 }
 
-/// The compiled test plugin's `plugin.wasm` was built from the sources beside it: the source hash
-/// the author's tool wrote into it is the hash of the crate's files as they are. Rebuild it with
-/// `cargo run -p dereth-plugin -- build dereth/testkit/tests/fixtures/compiled-plugin/source
-/// dereth/testkit/tests/fixtures/compiled-plugin/package`.
+/// The compiled test plugins' `plugin.wasm`s were built from their sources: the source hash the
+/// author's tool wrote into each is the hash of its crate's files as they are. Rebuild one with
+/// `cargo run -p dereth-plugin -- build <its source> <its package>`: the compiled XP Meter's
+/// `dereth/testkit/tests/fixtures/compiled-plugin/source` into `.../compiled-plugin/package`, the
+/// conformance case's `dereth/testkit/tests/fixtures/budget-left-compiled/source` into
+/// `docs/plugins/conformance/core/budget-left-compiled`.
 #[test]
 fn the_compiled_test_plugins_module_is_built_from_its_sources() {
+    let root = dereth_testkit::conformance::workspace_root();
+    assert_built_from(
+        &compiled_fixture().join("source"),
+        &compiled_fixture().join("package/plugin.wasm"),
+    );
+    assert_built_from(
+        &root.join("dereth/testkit/tests/fixtures/budget-left-compiled/source"),
+        &root.join("docs/plugins/conformance/core/budget-left-compiled/plugin.wasm"),
+    );
+}
+
+/// The module at `module` claims the hash of the crate at `krate` as it is.
+fn assert_built_from(krate: &std::path::Path, module: &std::path::Path) {
     use dereth_plugin_host::source;
-    let root = compiled_fixture();
-    let wasm = std::fs::read(root.join("package/plugin.wasm")).expect("the module");
+    let wasm = std::fs::read(module).expect("the module");
     // The component's own sections: an id, a LEB128 size and the payload; a custom one (id 0)
     // starts with its LEB128-sized name.
     let leb = |b: &[u8], at: &mut usize| -> usize {
@@ -3283,7 +3298,6 @@ fn the_compiled_test_plugins_module_is_built_from_its_sources() {
         }
         at = end;
     }
-    let krate = root.join("source");
     let mut files = std::collections::BTreeMap::new();
     let mut stack = vec![std::path::PathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -3309,7 +3323,9 @@ fn the_compiled_test_plugins_module_is_built_from_its_sources() {
     assert_eq!(
         claimed.as_deref(),
         Some(source::hex(&source::source_hash(&files)).as_str()),
-        "the compiled test plugin's plugin.wasm is not built from its source as it is"
+        "{} is not built from {} as it is",
+        module.display(),
+        krate.display()
     );
 }
 

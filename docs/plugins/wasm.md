@@ -88,7 +88,9 @@ Its sources are not part of the package (a package holds no source files but Lua
    every host, so a plugin stopped for its own work stops at the same point everywhere. The host's
    time answering the module's calls is the entry's too: it is taken from the fuel where the
    runtime allows, and the entry is stopped once that time alone is past the budget. A 64-bit
-   memory or table is refused.
+   memory or table is refused. `task-budget-left` answers the milliseconds left: the fuel left
+   at 100,000 units a millisecond, or what the host's time has left of the budget where that is
+   less (where the runtime cannot read the fuel from an import, that alone).
 5. **Runs it** in the host's WebAssembly runtime: on the desktop and headless an interpreter
    (`wasmi`), in the browser the browser's own WebAssembly.
 

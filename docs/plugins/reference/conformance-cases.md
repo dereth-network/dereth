@@ -6,7 +6,7 @@ Every case of the conformance suite, by profile: what it proves (its `expect.tom
 
 | profile | cases |
 |---|---|
-| [Core](#core) | 28 |
+| [Core](#core) | 29 |
 | [UI](#ui) | 21 |
 | [Overlay](#overlay) | 9 |
 | [Nav](#nav) | 20 |
@@ -22,6 +22,7 @@ Every case of the conformance suite, by profile: what it proves (its `expect.tom
 | [`appraise`](../conformance/core/appraise/) | An appraisal settles its promise with what it told and raises the appraised event; one nobody answers fails as a timeout. | a scripted world |
 | [`budget`](../conformance/core/budget/) | A handler that runs past its time budget is stopped, and a plugin that does so three times within a minute is suspended. | the host's frames alone |
 | [`budget-left`](../conformance/core/budget-left/) | Each entry into a plugin, its load, a task and a timer, reads how many milliseconds of its time budget are left. | the host's frames alone |
+| [`budget-left-compiled`](../conformance/core/budget-left-compiled/) | The case core/budget-left as a compiled plugin: each entry, its load, a long loop carried on in timers and a timer, reads how many milliseconds of its time budget are left. | the host's frames alone |
 | [`chat-filter`](../conformance/core/chat-filter/) | A plugin hides incoming lines, and those lines are not shown. | the recorded session `long-solo-play` |
 | [`chat-lines`](../conformance/core/chat-lines/) | A plugin hears every chat line in the order it arrived, with its kind, its type's number and its place in the frame, and its own local line is printed without being sent. | the recorded session `long-solo-play` |
 | [`chat-send`](../conformance/core/chat-send/) | A line a plugin sends is never taken for a command, however its verb is spelled and whenever the verb is claimed: it reaches neither a plugin nor the host and opens no activation, while the player's own typed command still does. | a scripted world |

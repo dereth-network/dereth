@@ -25,7 +25,7 @@ An operation that fails answers an error saying why (a wrong argument says which
 | `events` | `events.subscribe`, `events.unsubscribe` |
 | `chat` | `chat.print`, `chat.hide`, `chat.send` |
 | `commands` | `commands.add`, `commands.remove` |
-| `task` | `task.timer`, `task.soon`, `task.cancel`, `task.error` |
+| `task` | `task.timer`, `task.soon`, `task.cancel`, `task.budget_left`, `task.error` |
 | `store` | `store.get`, `store.set` |
 | `player` | `player.get`, `player.int` |
 | `object` | `object.exists`, `object.get`, `object.distance`, `object.int`, `object.float`, `object.string`, `object.bool`, `object.int64`, `object.did`, `object.iid`, `object.health`, `object.appraisal`, `object.properties` |
@@ -53,7 +53,7 @@ An operation that fails answers an error saying why (a wrong argument says which
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-92 operations in 31 namespaces.
+93 operations in 31 namespaces.
 
 ## `console`
 
@@ -141,6 +141,13 @@ Cancel a timer.
 
 - WIT: `task-cancel: func(timer: s64) -> result<_, string>`
 - Lua: `task.cancel(timer: number) -> ()`
+
+### `task.budget_left`
+
+The milliseconds of its time budget the entry in progress has left; 0 once it has run out.
+
+- WIT: `task-budget-left: func() -> result<f64, string>`
+- Lua: `task.budget_left() -> number`
 
 ### `task.error`
 

@@ -23,8 +23,10 @@ Automation profile holds UtilityBelt's additions to the expression language.
 
 ## A case
 
-A case is a folder: a plugin (`plugin.toml`, Lua files, or a UtilityBelt script's folder) and
-`expect.toml`.
+A case is a folder: a plugin (`plugin.toml`, Lua files, a compiled plugin's `plugin.wasm`, or a
+UtilityBelt script's folder) and `expect.toml`. A compiled case's source is not in its folder (a
+package holds no source but Lua's): `core/budget-left-compiled`'s is
+`dereth/testkit/tests/fixtures/budget-left-compiled/source`, and its module claims its hash.
 
 ```toml
 says = "What the case proves, in one sentence."

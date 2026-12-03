@@ -68,6 +68,12 @@ pub trait Guest {
         let _ = fuel;
         Ok(())
     }
+
+    /// The module's fuel left, where the runtime can read it from an import; `None` where it
+    /// cannot, and the entry's budget left is then the host's time alone.
+    fn fuel_left(&mut self) -> Option<i64> {
+        None
+    }
 }
 
 /// The core values a type flattens to.

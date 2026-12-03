@@ -380,3 +380,183 @@ fn a_module_importing_what_the_host_does_not_offer_is_refused() {
     assert!(e.message.contains("does not offer"), "{}", e.message);
     assert!(host.calls.is_empty());
 }
+
+/// A guest that, on any event, reads the budget left three times and hands each reading to the
+/// host as a timer's delay: first, after filling half a page (512 units of fuel), and after a
+/// call the host takes a millisecond over.
+fn budget_guest() -> Vec<u8> {
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32; 6], []); // 0 chat-print
+    types
+        .ty()
+        .function([ValType::F64, ValType::I32, ValType::I32], []); // 1 task-timer
+    types.ty().function([ValType::I32], []); // 2 task-budget-left
+    types.ty().function([ValType::I32; 4], [ValType::I32]); // 3 cabi_realloc, deliver
+    types.ty().function([], [ValType::I32]); // 4 init
+    let mut imports = ImportSection::new();
+    imports.import(HOST, "chat-print", EntityType::Function(0));
+    imports.import(HOST, "task-timer", EntityType::Function(1));
+    imports.import(HOST, "task-budget-left", EntityType::Function(2));
+    let mut funcs = FunctionSection::new();
+    funcs.function(3); // 3: cabi_realloc
+    funcs.function(4); // 4: init
+    funcs.function(3); // 5: deliver
+    let mut memory = MemorySection::new();
+    memory.memory(MemoryType {
+        minimum: 1,
+        maximum: None,
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    let mut globals = GlobalSection::new();
+    globals.global(
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        &ConstExpr::i32_const(4096),
+    );
+    let mut exports = ExportSection::new();
+    exports.export("memory", ExportKind::Memory, 0);
+    exports.export("cabi_realloc", ExportKind::Func, 3);
+    exports.export("init", ExportKind::Func, 4);
+    exports.export("deliver", ExportKind::Func, 5);
+
+    let mut code = CodeSection::new();
+    // cabi_realloc: a bump allocator, eight-byte aligned.
+    let mut f = Function::new([(1, ValType::I32)]);
+    for i in [
+        I::GlobalGet(0),
+        I::I32Const(7),
+        I::I32Add,
+        I::I32Const(-8),
+        I::I32And,
+        I::LocalTee(4),
+        I::LocalGet(3),
+        I::I32Add,
+        I::GlobalSet(0),
+        I::LocalGet(4),
+        I::End,
+    ] {
+        f.instruction(&i);
+    }
+    code.function(&f);
+    // init: answer ok.
+    let mut f = Function::new([]);
+    for i in [I::I32Const(1100), I::End] {
+        f.instruction(&i);
+    }
+    code.function(&f);
+    // deliver: the budget left (its answer at 1300, the value at 1308) as a one-shot timer's
+    // delay; again after filling half a page; again after printing "slow"; then answer nothing.
+    let reading = [
+        I::I32Const(1300),
+        I::Call(2),
+        I::I32Const(1300),
+        I::F64Load(MemArg {
+            offset: 8,
+            align: 3,
+            memory_index: 0,
+        }),
+        I::I32Const(0),
+        I::I32Const(1040),
+        I::Call(1),
+    ];
+    let mut body = Vec::new();
+    body.extend(reading.iter().cloned());
+    body.extend([
+        I::I32Const(16_384),
+        I::I32Const(0),
+        I::I32Const(32_768),
+        I::MemoryFill(0),
+    ]);
+    body.extend(reading.iter().cloned());
+    body.extend([
+        I::I32Const(64),
+        I::I32Const(4),
+        I::I32Const(0),
+        I::I32Const(0),
+        I::I32Const(0),
+        I::I32Const(1024),
+        I::Call(0),
+    ]);
+    body.extend(reading.iter().cloned());
+    body.extend([I::I32Const(1200), I::End]);
+    let mut f = Function::new([]);
+    for i in &body {
+        f.instruction(i);
+    }
+    code.function(&f);
+    let mut data = DataSection::new();
+    data.active(0, &ConstExpr::i32_const(64), b"slow".iter().copied());
+
+    let mut m = Module::new();
+    m.section(&types)
+        .section(&imports)
+        .section(&funcs)
+        .section(&memory)
+        .section(&globals)
+        .section(&exports)
+        .section(&code)
+        .section(&data);
+    m.finish()
+}
+
+/// Behaviour: none (a unit check of the engine's measure; `core/budget-left` pins the call).
+#[test]
+fn a_module_reads_its_budget_left_from_its_fuel_and_the_hosts_time() {
+    let mut host = Recorder::default();
+    let mut vm = engine(&host).instantiate(LIMITS).unwrap();
+    vm.load_bytes(&mut host, "plugin.wasm", &budget_guest())
+        .unwrap();
+    for _ in 0..2 {
+        host.calls.clear();
+        vm.deliver(&mut host, &Event::new("look", Value::Nil))
+            .unwrap();
+        let left: Vec<f64> = host
+            .calls
+            .iter()
+            .filter(|(op, _)| op == "task.timer")
+            .map(|(_, a)| a[0].as_f64().unwrap())
+            .collect();
+        // 2 ms less the few units of the module's own calls; then half a page's fill (512 units,
+        // 0.00512 ms) less; then the host's millisecond less.
+        assert!(matches!(left[..], [_, _, _]), "{left:?}");
+        assert!((1.999..2.0).contains(&left[0]), "{left:?}");
+        assert!(
+            (0.005_12..0.0052).contains(&(left[0] - left[1])),
+            "{left:?}"
+        );
+        assert!((1.0..1.0001).contains(&(left[1] - left[2])), "{left:?}");
+        // The engine answers it itself: the host is never asked.
+        assert!(host.calls.iter().all(|(op, _)| op != "task.budget_left"));
+    }
+}
+
+/// Behaviour: none (a unit check of the engine's measure; `core/budget-left` pins the call).
+#[test]
+fn the_budget_left_is_the_less_of_the_fuels_and_what_the_hosts_time_leaves() {
+    let mut host = Recorder::default();
+    let clock = TestClock::default();
+    let spent = Cell::new(Duration::from_micros(1500));
+    let over = Cell::new(false);
+    let lent = crate::Lent {
+        host: &mut host,
+        clock: &clock,
+        spent: &spent,
+        budget: Duration::from_millis(2),
+        over: &over,
+    };
+    let left = |fuel| crate::budget_left_ms(&lent, fuel);
+    // A runtime that cannot read the fuel, or one with more fuel than the host's time leaves:
+    // what the host's 1.5 ms leaves of 2.
+    assert!((left(None) - 0.5).abs() < 1e-9);
+    assert!((left(Some(crate::fuel_for(1.8))) - 0.5).abs() < 1e-9);
+    // Fuel worth 0.1 ms, or none.
+    assert!((left(Some(crate::fuel_for(0.1))) - 0.1).abs() < 1e-9);
+    assert_eq!(left(Some(-5)), 0.0);
+    spent.set(Duration::from_millis(3));
+    assert_eq!(left(None), 0.0);
+}

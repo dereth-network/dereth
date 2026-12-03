@@ -30,12 +30,13 @@ fn text(e: &JsValue) -> String {
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
-/// What an import needs of the running module: its memory and its allocator, known once the
-/// module is instantiated.
+/// What an import needs of the running module: its memory, its allocator and its fuel, known
+/// once the module is instantiated.
 #[derive(Clone)]
 struct Handles {
     memory: WebAssembly::Memory,
     alloc: Function,
+    fuel: WebAssembly::Global,
 }
 
 impl Handles {
@@ -82,6 +83,10 @@ impl Guest for Handles {
                 p
             })
             .ok_or_else(|| "the allocator answered no pointer".into())
+    }
+
+    fn fuel_left(&mut self) -> Option<i64> {
+        i64::try_from(self.fuel.value()).ok()
     }
 }
 
@@ -177,12 +182,15 @@ impl Backend for BrowserWasm {
         let fuel = get(FUEL_EXPORT)?
             .dyn_into::<WebAssembly::Global>()
             .map_err(|_| "no fuel")?;
-        let handles = Handles { memory, alloc };
+        let handles = Handles {
+            memory,
+            alloc,
+            fuel,
+        };
         *cell.borrow_mut() = Some(handles.clone());
         Ok(Box::new(Running {
             exports: exports.into(),
             handles,
-            fuel,
             _closures: closures,
         }))
     }
@@ -192,7 +200,6 @@ impl Backend for BrowserWasm {
 struct Running {
     exports: JsValue,
     handles: Handles,
-    fuel: WebAssembly::Global,
     /// The import functions, kept alive as long as the module is.
     _closures: Vec<Closure<dyn FnMut(Array) -> JsValue>>,
 }
@@ -236,11 +243,11 @@ impl Instance for Running {
     }
 
     fn set_fuel(&mut self, fuel: i64) {
-        self.fuel.set_value(&BigInt::from(fuel).into());
+        self.handles.fuel.set_value(&BigInt::from(fuel).into());
     }
 
     fn fuel(&self) -> i64 {
-        i64::try_from(self.fuel.value()).unwrap_or(0)
+        i64::try_from(self.handles.fuel.value()).unwrap_or(0)
     }
 
     fn memory_bytes(&self) -> usize {
