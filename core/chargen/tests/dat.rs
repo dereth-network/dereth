@@ -361,6 +361,78 @@ fn classic_profession_random_applies_twice_and_explicit_custom_applies_row_zero(
     );
 }
 
+/// A Modern creation of every heritage in `t`, each with its first sex chosen, handed to `check`.
+fn each_modern_heritage(t: &CreationTables, mut check: impl FnMut(&mut CharGenState, u32)) {
+    for &heritage in t.heritage_keys() {
+        let mut state = CharGenState::with_policy(CreationPolicy::Modern);
+        state.begin_creation(t, CreationEntry::Normal, true);
+        assert!(state.choose_heritage(t, heritage));
+        assert!(state.choose_gender(t, t.sex_keys(heritage)[0]));
+        check(&mut state, heritage);
+    }
+}
+
+/// Behaviour: chargen.tables.world-keys-and-costs-remain-authoritative
+#[test]
+fn modern_custom_keeps_the_players_build_and_goes_out_as_the_worlds_custom_profession() {
+    for old in [false, true] {
+        let t = tables(old);
+        each_modern_heritage(&t, |state, heritage| {
+            state.set_attribute(Attr::Strength, 100);
+            let build = (
+                Attr::BALANCE_ORDER.map(|a| state.get(a)),
+                state.skill_levels.clone(),
+            );
+            assert!(state.choose_template(&t, -1));
+            assert_eq!(state.template, -1, "Custom applies no profession");
+            assert_eq!(
+                (
+                    Attr::BALANCE_ORDER.map(|a| state.get(a)),
+                    state.skill_levels.clone()
+                ),
+                build,
+                "Custom keeps the player's own build"
+            );
+            let result = state.get_char_gen_result();
+            assert_eq!(
+                result.template_num, 0,
+                "heritage {heritage} goes out as the world's custom profession"
+            );
+            assert!(!t.chargen.heritage_groups[&heritage].templates.is_empty());
+            assert_eq!(
+                Attr::BALANCE_ORDER.map(|a| state.get(a)),
+                [
+                    result.strength,
+                    result.endurance,
+                    result.coordination,
+                    result.quickness,
+                    result.focus,
+                    result.self_
+                ]
+            );
+        });
+    }
+}
+
+/// Behaviour: chargen.tables.world-keys-and-costs-remain-authoritative
+#[test]
+fn modern_chosen_profession_goes_out_as_the_one_chosen() {
+    for old in [false, true] {
+        let t = tables(old);
+        each_modern_heritage(&t, |state, heritage| {
+            let count = t.chargen.heritage_groups[&heritage].templates.len();
+            for index in (0..count).map(|i| i32::try_from(i).unwrap()) {
+                assert!(state.choose_template(&t, index));
+                assert_eq!(
+                    state.get_char_gen_result().template_num,
+                    index,
+                    "heritage {heritage}"
+                );
+            }
+        });
+    }
+}
+
 /// Behaviour: chargen.palette.samples-follow-entry-layout
 #[test]
 fn color_choices_sample_the_decoded_palette_layout() {

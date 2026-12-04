@@ -270,7 +270,8 @@ pub struct CharGenState {
     pub heritage_group: u32,
     /// The chosen gender. The keys of the heritage's `sexes` map; 0 until chosen.
     pub gender: u32,
-    /// The index into the heritage's template list, or -1 for "Custom".
+    /// The index into the heritage's template list, or -1 for "Custom". The result sends -1 as 0,
+    /// the world's own custom profession.
     pub template: i32,
     /// The attribute budget, seeded from the heritage's `AttributeCredits` (330 for most).
     pub total_atrb_credits: i32,
@@ -1826,7 +1827,9 @@ impl CharGenState {
             shirt_shade: self.shirt_shade,
             trousers_shade: self.trousers_shade,
             footwear_shade: self.footwear_shade,
-            template_num: self.template,
+            // A character with no profession chosen goes out as the heritage's first one, the
+            // world's own custom profession: a server refuses a template outside the list.
+            template_num: self.template.max(0),
             strength: self.get(Attr::Strength),
             endurance: self.get(Attr::Endurance),
             coordination: self.get(Attr::Coordination),
