@@ -143,6 +143,24 @@ fn state_of(id: ObjectId, state: u32, stamp: u16) -> SessionEvent {
     }
 }
 
+/// The script type a human body's table plays to hide it: its first hook makes the body fully
+/// see-through at once.
+const HIDE_SCRIPT: i32 = 118;
+
+/// `Effects_PlayScriptType 0xF755`: play script type `script_type` on `id`, at full strength.
+fn play_script_type(id: ObjectId, script_type: i32) -> SessionEvent {
+    let body = dereth_protocol::write_blob(&dereth_protocol::objects::EffectsPlayScriptType {
+        id,
+        script_type,
+        intensity: 1.0,
+    })
+    .expect("the script event encodes");
+    SessionEvent::WorldObject {
+        opcode: Opcode::EFFECTS_PLAY_SCRIPT_TYPE,
+        body: body[4..].to_vec(),
+    }
+}
+
 /// One message as the frame's object step hands it on: to the object tables, to the teleport
 /// state, then the player's own teleport and movement tail.
 pub(super) fn object_step(app: &mut App<NullShell>, shell: &mut NullShell, event: &SessionEvent) {
@@ -668,7 +686,7 @@ fn a_refused_arrival_that_waited_for_its_block_stays_where_it_was_put() {
 
 /// The world's scene steps the body's scripts and timed hooks once a frame, after the frame's
 /// object sync; a presentation with no device leaves that to the caller. Steps them at the
-/// frame's time and answers how see-through the body is: 1.0 unseen, 0.0 solid.
+/// frame's time as the scene does and answers how see-through the body is: 1.0 unseen, 0.0 solid.
 fn body_see_through(app: &App<NullShell>) -> f32 {
     let c = app
         .world
@@ -677,9 +695,8 @@ fn body_see_through(app: &App<NullShell>) -> f32 {
         .character
         .as_ref()
         .expect("a body");
+    c.update_scripts(LocalTime(app.timer.cur_time));
     let mut d = c.driver_mut();
-    d.cur_time = dereth_primitives::ServerTime(app.timer.cur_time);
-    d.update_scripts();
     d.update_fp_hooks();
     d.translucency
 }
@@ -868,4 +885,185 @@ fn a_body_hidden_while_it_has_no_cell_is_unseen_once_it_enters() {
     let (cell, translucency) = other(&app);
     assert_eq!(cell, Some(CellId(DAIS_CELL)), "the body entered its cell");
     assert_eq!(translucency, 1.0, "the body entered solid");
+}
+
+/// Behaviour: world.teleport.a-players-effects-wait-while-he-is-out-of-the-world
+///
+/// **An effect the server plays on the player in his cell takes no step while he is out of every
+/// cell or the client blocks for the cells round him, and runs once he stands in the world again,
+/// every step whose time has passed at once.** The server's `0xF755` hide plays on the player at
+/// Holtburg; before its first step he is portalled to a block well away whose cells are kept
+/// loading. Two seconds out of every cell; then his own block is built, so he stands in a cell
+/// while the blocks round him still load; then they are built too. The hide takes no step until
+/// the first frame he stands in a cell with nothing to wait for, and on that frame all of it runs
+/// and he is fully see-through.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_players_effect_waits_while_he_is_out_of_the_world_and_runs_once_he_is_back() {
+    let (mut app, mut shell) = logged_in();
+    let state = |app: &App<NullShell>| {
+        let c = app
+            .world
+            .as_ref()
+            .expect("a world")
+            .character
+            .as_ref()
+            .expect("a body");
+        let cell = c.world.get(c.handle).and_then(|b| b.cell);
+        (cell, c.blocking_for_cells, c.driver().scripts.is_empty())
+    };
+    object_step(&mut app, &mut shell, &play_script_type(PLAYER, HIDE_SCRIPT));
+    assert!(app.frame(&mut shell));
+    let (cell, _, idle) = state(&app);
+    assert!(cell.is_some(), "the player stands in his cell");
+    assert!(!idle, "the effect is queued on him");
+
+    sim_mut(&mut app).hold_streaming(true);
+    portal(&mut app, &mut shell);
+    let until = app.timer.cur_time + 2.0;
+    while app.timer.cur_time < until {
+        assert!(app.frame(&mut shell));
+        assert_eq!(
+            body_see_through(&app),
+            0.0,
+            "the effect ran while the player was out of the world"
+        );
+        assert_eq!(state(&app).0, None, "the player waits out of every cell");
+    }
+
+    // His own block, and not yet the blocks round it.
+    let store = std::sync::Arc::clone(&app.store);
+    let ws = app.world.as_mut().expect("a world");
+    app.present
+        .as_any_mut()
+        .downcast_mut::<SimPresentation>()
+        .expect("the sim presentation")
+        .stream_block(ws, &store, CellId(AWAY).landblock());
+    let mut blocked_in_a_cell = 0;
+    for _ in 0..30 {
+        assert!(app.frame(&mut shell));
+        let (cell, blocking, _) = state(&app);
+        let alpha = body_see_through(&app);
+        assert!(blocking, "the blocks round the player are still loading");
+        if cell.is_some() {
+            blocked_in_a_cell += 1;
+        }
+        assert_eq!(
+            alpha, 0.0,
+            "the effect ran with the player in cell {cell:?} while the cells round him loaded"
+        );
+    }
+    assert!(
+        blocked_in_a_cell > 0,
+        "the player stood in his cell while the cells round him loaded"
+    );
+
+    sim_mut(&mut app).hold_streaming(false);
+    let mut frames = 0;
+    loop {
+        assert!(app.frame(&mut shell));
+        frames += 1;
+        assert!(frames < 1200, "the player never stood in the world again");
+        let (cell, blocking, _) = state(&app);
+        let alpha = body_see_through(&app);
+        if cell.is_some() && !blocking {
+            assert_eq!(
+                alpha, 1.0,
+                "the effect runs on the first frame the player stands in the world"
+            );
+            assert!(
+                state(&app).2,
+                "every step of the effect whose time has passed runs at once"
+            );
+            break;
+        }
+        assert_eq!(
+            alpha, 0.0,
+            "the effect ran with the player in cell {cell:?} while blocking was {blocking}"
+        );
+    }
+}
+
+/// Behaviour: rendering.effects.a-play-script-for-an-object-in-no-cell-plays-nothing
+///
+/// **An effect the server plays on an object it has put where this client stands it in no cell
+/// is dropped; once it stands in a cell, the same effect plays.** A body is sent onto the
+/// Holtburg Redoubt's dais, a block this client has not loaded, so it keeps the position it was
+/// sent and stands in no cell; the server's `0xF755` hide on it there plays nothing, before or
+/// after the player's portal trip to the dais brings it into its cell. Sent again once it stands
+/// there, the hide makes it fully see-through.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_play_script_for_an_object_in_no_cell_is_dropped_and_plays_once_it_has_one() {
+    const OTHER: ObjectId = ObjectId(0x5000_0F31);
+    const DAIS_CELL: u32 = 0x0163_0137;
+    let (mut app, mut shell) = logged_in();
+    let other = |app: &App<NullShell>| {
+        let ws = app.world.as_ref().expect("a world");
+        let o = ws.objects.get(&OTHER).expect("the other body");
+        let c = ws.character.as_ref().expect("a body");
+        let cell = c
+            .world
+            .by_object_id(OTHER)
+            .and_then(|h| c.world.get(h))
+            .and_then(|b| b.cell);
+        let d = o.sim.driver.borrow();
+        (
+            cell,
+            o.sim.position.is_some(),
+            d.translucency,
+            d.scripts.is_empty(),
+        )
+    };
+    object_step(
+        &mut app,
+        &mut shell,
+        &create_with_scripts_at(
+            OTHER,
+            0x0200_0001,
+            0x0408,
+            DAIS_CELL,
+            Vec3::new(45.0, -25.75, -11.08),
+            Some(HUMAN_SCRIPTS),
+        ),
+    );
+    for _ in 0..3 {
+        assert!(app.frame(&mut shell));
+    }
+    let (cell, placed, _, _) = other(&app);
+    assert_eq!(cell, None, "the body stands in no cell");
+    assert!(placed, "the body keeps the position it was sent");
+
+    object_step(&mut app, &mut shell, &play_script_type(OTHER, HIDE_SCRIPT));
+    for _ in 0..3 {
+        assert!(app.frame(&mut shell));
+        let (_, _, translucency, idle) = other(&app);
+        assert!(idle, "the effect was queued on a body in no cell");
+        assert_eq!(translucency, 0.0, "the effect ran on a body in no cell");
+    }
+
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(DAIS_CELL, Vec3::new(47.0, -25.75, -11.08), 1),
+    );
+    through_the_tunnel(&mut app, &mut shell);
+    let (cell, _, translucency, _) = other(&app);
+    assert_eq!(cell, Some(CellId(DAIS_CELL)), "the body entered its cell");
+    assert_eq!(translucency, 0.0, "the dropped effect never ran");
+
+    object_step(&mut app, &mut shell, &play_script_type(OTHER, HIDE_SCRIPT));
+    let mut frames = 0;
+    while other(&app).2 != 1.0 {
+        assert!(app.frame(&mut shell));
+        frames += 1;
+        assert!(frames < 60, "the effect never ran on a body in its cell");
+    }
 }

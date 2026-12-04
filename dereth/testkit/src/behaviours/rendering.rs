@@ -416,6 +416,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.effects.a-play-script-for-an-object-in-no-cell-plays-nothing",
+        says: "An Effects_PlayScriptType message about an object the client holds but stands in \
+               no cell (its block not loaded, its cell not found) plays nothing and is not kept \
+               for later; once the object stands in a cell, the same message plays the effect.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1652-PLAY-SCRIPT-CELL"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_play_script_for_an_object_in_no_cell_is_dropped_and_plays_once_it_has_one",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "rendering.effects.a-play-script-for-an-unknown-object-is-parked",
         says: "An Effects_PlayScriptType message about an object the client does not hold is set \
                aside rather than played or thrown away: nothing reaches the objects the client is \

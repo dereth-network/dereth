@@ -2311,6 +2311,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.teleport.a-players-effects-wait-while-he-is-out-of-the-world",
+        says: "An effect playing on the player takes no step while he stands in no cell or the \
+               client waits for the cells round him after a portal trip, and none of its steps \
+               is lost: on the first frame he stands in the world again with nothing to wait \
+               for, every step whose time has passed runs at once.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1652-PLAYER-SCRIPTS-WAIT"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_players_effect_waits_while_he_is_out_of_the_world_and_runs_once_he_is_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.a-teleport-into-a-dungeon-draws-what-logging-in-there-draws",
         says: "A server teleport into a dungeon draws exactly what logging in at the same spot \
                draws: the body settles in the same cell, and the landblock window, the rooms \

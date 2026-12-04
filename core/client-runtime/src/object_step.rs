@@ -147,6 +147,10 @@ pub fn refresh_object_env<S: AsObjectSim>(
     driver.env.radius = o.radius;
     driver.env.height = o.height;
     driver.env.object_id = id;
+    // Whether the object stands in a cell: the body's cell when it has one, else (a held object,
+    // a viewer with no physics) whether it has a position of its own. A body the client could
+    // not put down (its block not loaded, its cell not found) keeps the position it was sent
+    // and stands in no cell, so an effect the server plays on it meanwhile is dropped.
     driver.env.in_cell = o.position.is_some();
     driver.env.is_creature = o.animated;
     driver.env.gravity_affected = o.state.has_gravity();
@@ -154,6 +158,7 @@ pub fn refresh_object_env<S: AsObjectSim>(
         .as_ref()
         .and_then(|c| c.world.by_object_id(id).and_then(|h| c.world.get(h)));
     if let Some(body) = body {
+        driver.env.in_cell = body.cell.is_some();
         driver.env.contact = body.transient_state.in_contact();
         driver.env.on_ground =
             body.transient_state.in_contact() && body.transient_state.on_walkable();

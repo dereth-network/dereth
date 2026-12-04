@@ -81,6 +81,21 @@ impl SimPresentation {
         }
     }
 
+    /// Build the queued block of `landblock` now, the others kept waiting while held: as a device
+    /// that builds the player's own block first and the blocks round it after.
+    pub fn stream_block(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        landblock: dereth_primitives::LandblockId,
+    ) {
+        if let Some(sim) = self.world.as_mut() {
+            let wanted = (i32::from(landblock.x()), i32::from(landblock.y()));
+            sim.residency
+                .stream_where(ws, store, &sim.cfg, |block| block == wanted);
+        }
+    }
+
     /// The device half, and what it was asked to do.
     #[must_use]
     pub fn device(&self) -> &NullPresentation {

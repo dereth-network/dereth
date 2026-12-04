@@ -2097,6 +2097,30 @@ impl Character {
         self.driver.borrow_mut()
     }
 
+    /// Whether the body's scripts run now. They run with the body's own update, which waits
+    /// while the client blocks for the cells round the player and skips a body that stands in
+    /// no cell, is held by another or is frozen.
+    #[must_use]
+    pub fn scripts_run(&self) -> bool {
+        !self.blocking_for_cells
+            && self
+                .world
+                .get(self.handle)
+                .is_some_and(|b| b.cell.is_some() && b.parent.is_none() && !b.state.is_frozen())
+    }
+
+    /// Run the body's scripts at `now`, when they run at all ([`Self::scripts_run`]). A script's
+    /// hooks keep their times while it waits: once the body steps again, every hook whose time
+    /// has passed runs at once.
+    pub fn update_scripts(&self, now: LocalTime) {
+        let run = self.scripts_run();
+        let mut d = self.driver.borrow_mut();
+        d.cur_time = dereth_primitives::ServerTime(now.0);
+        if run {
+            d.update_scripts();
+        }
+    }
+
     /// The style prelude of local movement unpacking. Finish cancellation's clear-target and
     /// reporting tail before the next accepted command can install a new target subscription.
     pub fn apply_movement_style(&mut self, style: MotionCommand) {

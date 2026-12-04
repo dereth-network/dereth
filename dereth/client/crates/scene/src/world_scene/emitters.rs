@@ -532,8 +532,6 @@ impl SceneDraw {
         }
         if let Some(c) = ws.character.as_ref() {
             let render = c.render_frame();
-            let mut d = c.driver_mut();
-            d.cur_time = ServerTime(now.0);
             // **Particle updating, for the body.**
             //
             // Particle updating runs for **every** physics body, and this
@@ -549,11 +547,14 @@ impl SceneDraw {
             // player's own object in **every** recording that has one, so this one call is what
             // makes level-up particles appear.
             //
-            // Here rather than in `Character::update` because `cur_time` is set on the line
-            // above and the script manager schedules against it: pumping the scripts from a place
-            // that has not stamped the clock runs every hook at the previous frame's time.
-            // That is the same reason the `block.hosts` arm above pumps them here too.
-            d.update_scripts();
+            // Here rather than in `Character::update` because the script manager schedules
+            // against the clock this stamps: pumping the scripts from a place that has not
+            // stamped it runs every hook at the previous frame's time. That is the same reason
+            // the `block.hosts` arm above pumps them here too. The body's scripts wait while it
+            // stands in no cell or the client blocks for the cells round it, as its own update
+            // does.
+            c.update_scripts(now);
+            let mut d = c.driver_mut();
             let cypt = render.origin.sub(viewer).mag2().sqrt();
             let draw = dereth_world_render::particles::should_draw_particles(
                 false,

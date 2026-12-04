@@ -1016,11 +1016,25 @@ impl BlockResidency {
     /// Build every queued block (mesh, then objects when the block wants them), load the built
     /// blocks' cells into the body's land source, and register their statics and restrictions.
     pub fn stream(&mut self, ws: &mut WorldState, store: &RetailDatStore, cfg: &SceneConfig) {
-        if self.pending.is_empty() {
+        self.stream_where(ws, store, cfg, |_| true);
+    }
+
+    /// [`Self::stream`] for the queued blocks `take` names (by block x and y) alone; the rest stay
+    /// queued.
+    pub fn stream_where(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        cfg: &SceneConfig,
+        mut take: impl FnMut((i32, i32)) -> bool,
+    ) {
+        let (order, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|(block, _)| take(*block));
+        self.pending = rest.into_iter().collect();
+        if order.is_empty() {
             return;
         }
-        let order: Vec<((i32, i32), BlockWork)> =
-            std::mem::take(&mut self.pending).into_iter().collect();
         let mut touched = Vec::new();
         for (block, work) in order {
             let Some((xi, yi)) = Self::slot_of_block(ws, block) else {
