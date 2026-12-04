@@ -11,6 +11,15 @@
 //!    record's cell count names cells its landblock holds, and each building portal and stab
 //!    list names one of them; a surface's texture and palette are there; an image
 //!    texture's images are pictures the files hold; a paletted picture's palette is there.
+//! 3. **Indoor cells:** a cell's number is an indoor cell's (`0x0100` on: the client takes a
+//!    lower one for an outdoor cell); its environment, and the piece of it the cell is, are there
+//!    (the client builds the cell from them as it loads it, and fails without them). And of a
+//!    cell the world makes or changes, each cell its portals lead to and its visible list names
+//!    is an indoor cell the files hold, unless the cell beneath the world ([`Under`], else the
+//!    files) named it already. The client passes such a name by: it follows no portal and draws
+//!    no visible-list entry to a cell that is not there. So the files' own are no fault of a
+//!    world's, and the files from before Throne of Destiny have a dungeon twice over that names
+//!    cells they do not hold.
 //!
 //! And two warnings, which stop nothing:
 //!
@@ -33,9 +42,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dereth_assets::world::{CellLandblock, LandblockInfo, ObjectEntry};
+use dereth_assets::world::{CellLandblock, EnvCell, LandblockInfo, ObjectEntry};
 use dereth_assets::{decode_any_in, AssetError, Decode, RenderSurface, Surface, SurfaceTexture};
-use dereth_dat::{classify_cell_id, divine_type, ContainerEra, DbType, ModernDat};
+use dereth_dat::{classify_cell_id, divine_type, ContainerEra, DbType, ModernDat, ITERATION_LIST};
 use dereth_primitives::DataId;
 
 use crate::compile::Compiled;
@@ -94,6 +103,15 @@ const PORTAL_KINDS: [DbType; 3] = [
     DbType::SurfaceTexture,
     DbType::RenderSurface,
 ];
+
+/// The cells, by their low halves, that cell `c`'s portals lead to (not the outdoors).
+fn portal_cells(c: &EnvCell) -> BTreeSet<u32> {
+    c.portals
+        .iter()
+        .filter(|p| p.other_cell_id != 0xFFFF_FFFF)
+        .map(|p| p.other_cell_id & 0xFFFF)
+        .collect()
+}
 
 fn model(id: DataId) -> bool {
     matches!(id.raw() >> 24, 0x01 | 0x02)
@@ -279,12 +297,7 @@ impl Checker<'_> {
             let Some(bytes) = self.set.cell.read(cid).ok() else {
                 continue;
             };
-            let beneath = self
-                .under
-                .and_then(|u| u.get(&ModernDat::Cell)?.get(&cid.raw()))
-                .map(|st| st.bytes.to_vec())
-                .or_else(|| self.set.cell.base().read(cid).ok());
-            let changed = beneath.as_deref() != Some(&bytes[..]);
+            let changed = self.beneath(cid).as_deref() != Some(&bytes[..]);
             if let Ok(c) = self.set.decode::<dereth_assets::EnvCell>(cid, &bytes) {
                 rooms.insert(cid.raw() & 0xFFFF, (c, changed));
             }
@@ -476,6 +489,105 @@ impl Checker<'_> {
         }
     }
 
+    /// Cell record `id` as the layer under the world holds it ([`Under`]), else the files
+    /// beneath the world's overlay; `None` when neither holds it.
+    fn beneath(&self, id: DataId) -> Option<Vec<u8>> {
+        self.under
+            .and_then(|u| u.get(&ModernDat::Cell)?.get(&id.raw()))
+            .map(|st| st.bytes.to_vec())
+            .or_else(|| self.set.cell.base().read(id).ok())
+    }
+
+    /// An indoor cell: it decodes, and its environment and its piece of that are there. When the
+    /// world makes or changes it, each cell its portals lead to and its visible list names is an
+    /// indoor cell the files hold, or one the cell beneath the world named already.
+    fn env_cell(&mut self, id: u32, bytes: &[u8]) {
+        let cell = match self.set.decode::<EnvCell>(DataId(id), bytes) {
+            Ok(c) => c,
+            Err(e) => {
+                return self.problem(id, format!("does not decode as {:?}: {e}", DbType::Cell))
+            }
+        };
+        let env = cell.environment;
+        if !self.has_portal(env) {
+            self.problem(
+                id,
+                format!(
+                    "names environment {:#010X}, which the files do not hold",
+                    env.raw()
+                ),
+            );
+        } else {
+            let pieces = self.environments.get(self.set, env).map(|e| e.cells.len());
+            match pieces {
+                None => self.problem(
+                    id,
+                    format!(
+                        "names environment {:#010X}, which does not decode",
+                        env.raw()
+                    ),
+                ),
+                Some(n) if usize::from(cell.cell_struct) >= n => self.problem(
+                    id,
+                    format!(
+                        "is piece {} of environment {:#010X}, which has {n}",
+                        cell.cell_struct,
+                        env.raw()
+                    ),
+                ),
+                Some(_) => {}
+            }
+        }
+        let beneath = self.beneath(DataId(id));
+        if beneath.as_deref() == Some(bytes) {
+            return;
+        }
+        // What the cell beneath named already: no fault of the world's.
+        let (led, seen): (BTreeSet<u32>, BTreeSet<u32>) = beneath
+            .and_then(|b| self.set.decode::<EnvCell>(DataId(id), &b).ok())
+            .map(|c| {
+                (
+                    portal_cells(&c),
+                    c.visible_cells.iter().map(|v| u32::from(*v)).collect(),
+                )
+            })
+            .unwrap_or_default();
+        let block = id & 0xFFFF_0000;
+        for (p, portal) in cell.portals.iter().enumerate() {
+            if portal.other_cell_id == 0xFFFF_FFFF {
+                continue;
+            }
+            let other = portal.other_cell_id & 0xFFFF;
+            if led.contains(&other) {
+                continue;
+            }
+            if let Some(why) = self.not_indoor(block, other) {
+                self.problem(id, format!("portal {p} leads to cell {other:#06X}, {why}"));
+            }
+        }
+        if let Some((v, why)) = cell
+            .visible_cells
+            .iter()
+            .filter(|v| !seen.contains(&u32::from(**v)))
+            .find_map(|v| Some((*v, self.not_indoor(block, u32::from(*v))?)))
+        {
+            self.problem(id, format!("its visible list names cell {v:#06X}, {why}"));
+        }
+    }
+
+    /// Why cell `low` of the landblock whose ids start at `block` is no indoor cell; `None` when
+    /// it is one the files hold.
+    fn not_indoor(&self, block: u32, low: u32) -> Option<&'static str> {
+        match low {
+            0 => Some("which doesn't exist"),
+            1..=0xFF => Some("an outdoor cell's number; indoor cells start at 0x0100"),
+            _ if !self.set.cell.contains(DataId(block | low)) => {
+                Some("which the files do not hold")
+            }
+            _ => None,
+        }
+    }
+
     /// Any other record: it decodes in its era's layout, when Dereth has a decoder for its kind.
     fn other(&mut self, id: u32, kind: Option<DbType>, bytes: &[u8]) {
         let Some(kind) = kind else { return };
@@ -502,9 +614,16 @@ impl Checker<'_> {
             ModernDat::Cell => classify_cell_id(DataId(id)),
             _ => divine_type(DataId(id)),
         };
+        if t == ModernDat::Cell && kind.is_none() && DataId(id) != ITERATION_LIST {
+            return self.problem(
+                id,
+                "is numbered as an outdoor cell; indoor cells start at 0x0100",
+            );
+        }
         match kind {
             Some(DbType::LandBlock) => self.landblock(id, &bytes),
             Some(DbType::Lbi) => self.landblock_info(id, &bytes),
+            Some(DbType::Cell) if t == ModernDat::Cell => self.env_cell(id, &bytes),
             Some(DbType::Surface) => self.surface(id, &bytes),
             Some(DbType::SurfaceTexture) => self.surface_texture(id, &bytes),
             Some(DbType::RenderSurface) => self.render_surface(id, &bytes),
@@ -547,7 +666,10 @@ pub fn scope_ids(set: &DatSet, scope: &Scope) -> Vec<(ModernDat, u32)> {
             let cell = set
                 .cell
                 .iter_ids()
-                .filter(|id| matches!(classify_cell_id(*id), Some(DbType::LandBlock | DbType::Lbi)))
+                .filter(|id| match classify_cell_id(*id) {
+                    Some(k) => matches!(k, DbType::LandBlock | DbType::Lbi | DbType::Cell),
+                    None => *id != ITERATION_LIST,
+                })
                 .map(|id| (ModernDat::Cell, id.raw()));
             portal.chain(cell).collect()
         }
@@ -560,19 +682,35 @@ pub fn scope_ids(set: &DatSet, scope: &Scope) -> Vec<(ModernDat, u32)> {
 
 /// The records of [`scope_ids`] that are cell records of the landblocks `landblocks` or portal
 /// records of the ids `portal`, found without listing the rest. A record the files don't hold may
-/// be named: its check finds nothing ([`validate_each`]).
+/// be named: its check finds nothing ([`validate_each`]). Of every record, a landblock's indoor
+/// cells are those its statics record in `set` counts.
 #[must_use]
 pub fn scope_ids_in(
+    set: &DatSet,
     scope: &Scope,
     landblocks: &BTreeSet<u16>,
     portal: &BTreeSet<u32>,
 ) -> Vec<(ModernDat, u32)> {
     let range = |lb: u16| (u32::from(lb) << 16)..=((u32::from(lb) << 16) | 0xFFFF);
+    let counted = |lb: u16| {
+        let id = DataId((u32::from(lb) << 16) | 0xFFFE);
+        let cells = set
+            .cell
+            .read(id)
+            .ok()
+            .and_then(|b| set.decode::<LandblockInfo>(id, &b).ok())
+            .map_or(0, |i| i.num_cells);
+        (0..cells).map(move |k| (u32::from(lb) << 16) | (0x0100 + k))
+    };
     match scope {
         Scope::All => landblocks
             .iter()
             .flat_map(|lb| {
-                [0xFFFE, 0xFFFF].map(|low| (ModernDat::Cell, (u32::from(*lb) << 16) | low))
+                [0xFFFE, 0xFFFF]
+                    .map(|low| (u32::from(*lb) << 16) | low)
+                    .into_iter()
+                    .chain(counted(*lb))
+                    .map(|id| (ModernDat::Cell, id))
             })
             .chain(
                 portal

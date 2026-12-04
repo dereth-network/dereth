@@ -482,7 +482,7 @@ impl RecordChecks {
         let found = if again {
             let mut found = self.found.take().map(|(_, f)| f).unwrap_or_default();
             found.retain(|(t, id), _| !changed(*t, *id));
-            let ids = scope_ids_in(scope, &self.landblocks, &self.portal);
+            let ids = scope_ids_in(set, scope, &self.landblocks, &self.portal);
             found.extend(
                 validate_each(set, &ids, under)
                     .into_iter()

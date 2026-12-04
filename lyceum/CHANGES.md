@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- Worlds can no longer make dungeon cells the client can't load.
+
 ## 0.3.4 (2026-12-04)
 
 - A world's own skills, spells, experience, creature types and character creation reach its players from its release, as contracts do.

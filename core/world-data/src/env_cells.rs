@@ -1152,6 +1152,65 @@ fn load_static_geometry(
 mod tests {
     use super::*;
 
+    /// A landblock's cell naming an environment the files do not hold, 0 among them, is left out
+    /// and counted: the block loads without it, and nothing else of the block is lost.
+    #[test]
+    fn a_cell_whose_environment_is_not_there_is_left_out_and_counted() {
+        use dereth_assets::world::{EnvCell, LandblockInfo};
+        use dereth_primitives::EraId;
+        let era = EraId::Infiltration;
+        let cell = |low: u32, environment: u32| {
+            let id = 0xA9B4_0000 | low;
+            let c = EnvCell {
+                id: DataId(id),
+                flags: 0,
+                cell_id_repeat: id,
+                surfaces: Vec::new(),
+                environment: DataId(environment),
+                cell_struct: 0,
+                frame: Frame::default(),
+                portals: Vec::new(),
+                visible_cells: vec![0x0000],
+                static_objects: Vec::new(),
+                restriction_obj: None,
+            };
+            (id, c.encode_for(era).unwrap())
+        };
+        let info = LandblockInfo {
+            id: DataId(0xA9B4_FFFE),
+            num_cells: 2,
+            objects: Vec::new(),
+            pack_mask: 0,
+            buildings: Vec::new(),
+            restrictions: None,
+        };
+        let records = [
+            cell(0x0100, 0x0D00_0000),
+            cell(0x0101, 0x0D00_0099),
+            (0xA9B4_FFFE, info.encode_for(era).unwrap()),
+        ];
+        let file = |name: &str, block: usize, records: &[(u32, Vec<u8>)]| {
+            let bytes = dereth_dat::testing::classic_container(block, 1, records);
+            dereth_dat::DatFile::from_storage(name.into(), Box::new(bytes)).unwrap()
+        };
+        let store = RetailDatStore::open_classic_with(
+            file("portal.dat", 0x400, &[]),
+            file("cell.dat", 0x100, &records),
+        )
+        .unwrap();
+        let mut loader = EnvCellLoader::new();
+        assert!(loader.load_block(&store, 0xA9B4).is_empty());
+        assert_eq!(loader.stats.no_environment, 2);
+        assert_eq!(
+            (
+                loader.stats.loaded,
+                loader.stats.missing,
+                loader.stats.undecodable
+            ),
+            (0, 0, 0)
+        );
+    }
+
     // Oracle: `client_cell_1.dat`, through the environment-cell and environment decoders (whose
     // own tests consume all 805,347 cell records' payloads exactly) and the cell geometry.
     // What this adds is the claim the *wiring* makes: that the ids this file computes address the

@@ -441,14 +441,23 @@ impl<'a> CellResolver<'a> {
     /// visible-cell table, and without it the **portal list**. `AdjustPosition` always passes 1,
     /// which is the only call site this crate has, so the portal arm is not reproduced — it would
     /// need the portal list, and no caller reaches it.
+    ///
+    /// The visible-cell table holds interior cells only, so a stab list entry numbered as an
+    /// outdoor cell (below `0x100`, zero among them) finds nothing: the walk never leaves the
+    /// interior for the land cell of that number.
     #[must_use]
     pub fn find_visible_child_cell(&self, start: &Cell, point: Vec3) -> Option<Cell> {
         if start.point_in_cell(point) {
             return Some(start.clone());
         }
         for id in start.stab_list() {
-            let Some(c) = self.get_visible(*id) else {
-                continue;
+            let c = match self.land.host_cell(*id) {
+                Some(cell) => Cell::Host { id: *id, cell },
+                None if landdefs::is_outdoors(*id) => continue,
+                None => match self.land.env_cell(*id) {
+                    Some(geom) => Cell::Env { id: *id, geom },
+                    None => continue,
+                },
             };
             let local = point.sub(landdefs::get_block_offset(start.id(), c.id()));
             if c.point_in_cell(local) {
@@ -1412,6 +1421,40 @@ mod tests {
             vec![home],
             "the neighbour is not in the stab list: {ids:?}"
         );
+    }
+
+    /// The interior search walks the stab list through interior cells only: an entry numbered
+    /// as an outdoor cell, or zero, finds nothing even where the land cell of that number holds
+    /// the point, and the walk goes on to the interior cell after it.
+    #[test]
+    fn the_stab_walk_skips_entries_numbered_as_outdoor_cells() {
+        let mut land = world();
+        let lb = LandblockId::new(0xA9, 0xB4);
+        let home = CellId(0xA9B4_0100);
+        let next = CellId(0xA9B4_0101);
+        // The land cell (0, 0) spans x, y in [0, 24) and holds the point (5, 5).
+        let outdoor = lb.cell(1);
+        land.add_cell(EnvCellGeometry {
+            id: home,
+            stab_list: vec![CellId(0xA9B4_0000), outdoor, next],
+            ..EnvCellGeometry::default()
+        });
+        // A cell with no tree to test against holds every point.
+        land.add_cell(EnvCellGeometry {
+            id: next,
+            holds_without_portals: true,
+            ..EnvCellGeometry::default()
+        });
+        let r = CellResolver::new(&land);
+        let start = r.get_visible(home).expect("the start cell");
+        assert!(!start.point_in_cell(Vec3::new(5.0, 5.0, 0.0)));
+        assert!(
+            r.get_visible(outdoor)
+                .is_some_and(|c| c.point_in_cell(Vec3::new(5.0, 5.0, 0.0))),
+            "the land cell of that number holds the point"
+        );
+        let found = r.find_visible_child_cell(&start, Vec3::new(5.0, 5.0, 0.0));
+        assert_eq!(found.map(|c| c.id()), Some(next));
     }
 
     /// Land whose cells are 20 m across, numbered across then up from 1, added by id.
