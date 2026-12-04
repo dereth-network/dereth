@@ -1476,6 +1476,10 @@ fn add_world_object_internal(w: &mut World, id: LandblockId, wo: ObjectGuid) -> 
     if o.is_player() {
         let fog = fog_color(w, id);
         player_set_fog_color(w, wo, fog);
+        // DIVERGE: V532, a player's arrival marks the landblock, and the outdoor ones around it,
+        // active at once, as its heartbeat will: ACE waits for that heartbeat, and a landblock
+        // around an idle place whose unload falls due before it was unloaded under the player.
+        set_active(w, id, false);
     }
 
     let Some(o) = w.objects.get(wo) else {

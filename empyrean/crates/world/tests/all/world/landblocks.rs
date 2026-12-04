@@ -1537,3 +1537,75 @@ fn a_turned_portal_takes_its_relative_destinations_whole_rotation() {
         (0.0, 0.0, 0.0, 1.0)
     );
 }
+
+/// A player who arrives in an idle place wakes the landblocks around it at once, as its heartbeat
+/// will: a neighbour whose unload falls due before that heartbeat stays loaded, and so do the
+/// objects on it the player is to be sent.
+#[test]
+fn the_landblocks_around_an_arriving_player_are_woken_at_once() {
+    let mut h = H::plain();
+    let id = lbid(0x30, 0x30);
+    let east = lbid(0x31, 0x30);
+    lm::get_landblock(&mut h.w, id, true, false);
+    h.tick();
+    h.advance(295.0);
+    h.tick();
+    assert!(h.lb(east).is_dormant, "idle");
+
+    // The player arrives as a teleport places one: its landblock and the adjacent ones loaded.
+    let p = player(0x5000_0001);
+    let g = p.guid;
+    h.w.objects.insert(p).unwrap();
+    h.w.objects
+        .get_mut(g)
+        .unwrap()
+        .set_location(Some(Position::from_components(
+            0x3030_0001,
+            10.0,
+            10.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            false,
+        )));
+    assert!(lm::add_object(&mut h.w, g, true));
+    assert!(!h.lb(east).is_dormant, "woken by the arrival");
+
+    // Ten seconds on, past the neighbour's unload, the player's heartbeat not yet run there.
+    for _ in 0..10 {
+        h.advance(1.0);
+        h.tick();
+    }
+    assert!(lm::is_loaded(&h.w, id));
+    assert!(lm::is_loaded(&h.w, east), "the neighbour stays loaded");
+}
+
+/// A landblock next to one that holds a player stays loaded when its unload comes, as the one
+/// holding the player does, though no heartbeat of the player's has run for over five minutes; a
+/// landblock two away does not.
+#[test]
+fn a_landblock_next_to_one_holding_a_player_is_not_unloaded() {
+    let mut h = H::plain();
+    let id = lbid(0x30, 0x30);
+    let east = lbid(0x31, 0x30);
+    let far = lbid(0x33, 0x30);
+    lm::get_landblock(&mut h.w, id, true, false);
+    lm::get_landblock(&mut h.w, far, false, false);
+    let p = h.spawn(player(0x5000_0001), 0x3030_0001);
+    h.tick();
+    // No heartbeat of the player's: every landblock falls idle past its unload.
+    h.advance(310.0);
+    h.tick();
+    assert!(lm::is_loaded(&h.w, id), "holds the player");
+    assert!(lm::is_loaded(&h.w, east), "next to it");
+    assert!(!h.lb(east).is_dormant, "and active again");
+    assert!(!lm::is_loaded(&h.w, far), "two away");
+
+    // Once the player leaves, the neighbour unloads as any idle one does.
+    landblock::remove_world_object(&mut h.w, id, p, false, false, true);
+    h.advance(305.0);
+    h.tick();
+    assert!(!lm::is_loaded(&h.w, east), "unloaded once nobody is near");
+}

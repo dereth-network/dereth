@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - A world's update now keeps to its byte rate over UDP, and web players aren't held to it.
 - Worlds with very large records, like New Dereth, now finish patching in the browser.
 - Fixed a world that stopped saving after its disk filled for a moment.
+- Fixed objects next to you sometimes missing after arriving somewhere quiet.
 
 ## 0.4.3 (2026-12-04)
 - Fixed a world's own contracts never showing in the journal.
