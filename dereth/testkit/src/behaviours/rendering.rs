@@ -692,6 +692,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-rooms-lights-come-only-from-interior-cells",
+        says: "The rooms whose lights reach the player's room are interior rooms only: an entry of \
+               its visible list numbered as an outdoor cell, or zero, brings in nothing, not the \
+               land cell of that number.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1687-ROOM-LIGHTS-INTERIOR"),
+        station: "dereth-scene::lib::world_scene::imp::lighting::table_tests::a_rooms_visible_table_takes_no_cell_numbered_as_outdoors",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-stretched-part-is-lit-along-its-true-surface",
         says: "A piece of a creature, item or plant that its model squashes or stretches along one \
                axis is lit along the true slope of its stretched surface, the same whether it is \

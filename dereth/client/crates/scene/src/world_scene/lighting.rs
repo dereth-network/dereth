@@ -998,31 +998,31 @@ impl SceneDraw {
     }
 
     /// The cells whose light records the light pools take: the client's visible-cell table as a
-    /// change of the player's cell rebuilds it. That is the player's cell and every cell its
-    /// stab list names; for a player outdoors, or in a cell that sees outside, it is also every
-    /// cell a resident block's buildings show through their doorways. `None`, for every cell,
-    /// when there is no body, or the land source does not hold the body's cell yet.
+    /// change of the player's cell rebuilds it ([`visible_table`]). `None`, for every cell, when
+    /// there is no body, or the land source does not hold the body's cell yet.
     fn light_cells(&self, ws: &WorldState, cell: u32) -> Option<BTreeSet<u32>> {
         let land = ws.character.as_ref()?.land();
-        let mut cells = BTreeSet::new();
-        let sees_outside = if dereth_physics::landdefs::is_outdoors(CellId(cell)) {
-            true
+        let room = if dereth_physics::landdefs::is_outdoors(CellId(cell)) {
+            None
         } else {
-            let env = dereth_physics::LandSource::env_cell(land.as_ref(), CellId(cell))?;
-            cells.insert(cell);
-            cells.extend(env.stab_list.iter().map(|c| c.0));
-            env.seen_outside
+            Some(dereth_physics::LandSource::env_cell(
+                land.as_ref(),
+                CellId(cell),
+            )?)
         };
-        if sees_outside {
-            for block in self.blocks.values() {
-                for building in &block.building_views {
-                    for portal in &building.portals {
-                        cells.extend(portal.stab_list.iter().map(|c| c.0));
-                    }
-                }
-            }
-        }
-        Some(cells)
+        let doorways = || {
+            self.blocks
+                .values()
+                .flat_map(|b| &b.building_views)
+                .flat_map(|b| &b.portals)
+                .flat_map(|p| p.stab_list.iter().copied())
+                .collect()
+        };
+        Some(visible_table(
+            cell,
+            room.as_deref().map(|r| (&r.stab_list[..], r.seen_outside)),
+            doorways,
+        ))
     }
 
     /// The scene's sunlight description, as the tail of
@@ -1166,6 +1166,35 @@ pub(super) fn cell_light_origin(cell: u32, room: impl FnOnce() -> Option<Vec3>) 
     Some(Vec3::new(x * 24.0 + 12.0, y * 24.0 + 12.0, 0.0))
 }
 
+/// The client's visible-cell table as a change of the player's cell `cell` rebuilds it: the
+/// player's cell and every cell its stab list names, when `room` (the cell's stab list and
+/// whether it sees outside) says it is an interior one; and, for a player outdoors or in a cell
+/// that sees outside, every cell a resident block's buildings show through their doorways
+/// (`doorways`).
+///
+/// The table holds interior cells only, so a stab list entry numbered as an outdoor cell (below
+/// `0x100`, zero among them) finds nothing: the table never takes the land cell of that number.
+fn visible_table(
+    cell: u32,
+    room: Option<(&[CellId], bool)>,
+    doorways: impl FnOnce() -> Vec<CellId>,
+) -> BTreeSet<u32> {
+    let mut cells = BTreeSet::new();
+    let sees_outside = match room {
+        None => true,
+        Some((stabs, seen_outside)) => {
+            cells.insert(cell);
+            cells.extend(stabs.iter().map(|c| c.0));
+            seen_outside
+        }
+    };
+    if sees_outside {
+        cells.extend(doorways().into_iter().map(|c| c.0));
+    }
+    cells.retain(|c| !dereth_physics::landdefs::is_outdoors(CellId(*c)));
+    cells
+}
+
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (how the client's own burn of an interior's static lights is worked out)
@@ -1303,5 +1332,128 @@ mod origin_tests {
             "a room not held"
         );
         assert_eq!(cell_light_origin(0, || Some(room)), None, "no cell");
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    /// Behaviour: rendering.lighting.a-rooms-lights-come-only-from-interior-cells
+    #[test]
+    fn a_rooms_visible_table_takes_no_cell_numbered_as_outdoors() {
+        let id = |low: u32| CellId(0xA9B4_0000 | low);
+        // A room that sees outside, its stab list naming another room, a land cell's number and
+        // zero; a doorway's list naming a third room and another land cell's number.
+        let stabs = [id(0x0101), id(0x0005), id(0x0000)];
+        let table = visible_table(id(0x0100).0, Some((&stabs[..], true)), || {
+            vec![id(0x0102), id(0x0010)]
+        });
+        let rooms: BTreeSet<u32> = [id(0x0100), id(0x0101), id(0x0102)].map(|c| c.0).into();
+        assert_eq!(table, rooms);
+        // So of the lights standing in those cells, the room takes its neighbor's alone, as the
+        // static pool takes a light only of a cell in the table.
+        let lights = [id(0x0101), id(0x0005), id(0x0000), id(0x0010)];
+        let taken: Vec<CellId> = lights
+            .into_iter()
+            .filter(|c| table.contains(&c.0))
+            .collect();
+        assert_eq!(taken, [id(0x0101)]);
+        // A player outdoors: the doorways' rooms, and no land cell.
+        let outdoors = visible_table(id(0x0005).0, None, || vec![id(0x0102), id(0x0010)]);
+        assert_eq!(outdoors, BTreeSet::from([id(0x0102).0]));
+    }
+}
+
+#[cfg(test)]
+mod table_retail_tests {
+    //! Behaviour: none (the interior-only table leaves every retail room's light pool as it was)
+    use super::*;
+    use std::collections::HashMap;
+
+    /// Every room of every landblock of the end-of-retail files, as the player's room: the lights
+    /// standing in the cells of its table (the room, its stab list's cells and, for a room that
+    /// sees outside, the cells its own landblock's doorways show) are the same in number whether
+    /// the table takes every entry or interior cells only. The rooms and lights are counted.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn every_retail_rooms_light_pool_is_the_same_with_interior_cells_only() {
+        use dereth_assets::world::{EnvCell, LandblockInfo};
+        let store = dereth_dat::testing::open_store_or_fail();
+        let mut setups: HashMap<DataId, usize> = HashMap::new();
+        let (mut rooms, mut every, mut interior, mut outdoor_entries) = (0u64, 0u64, 0u64, 0u64);
+        for block in 0..=u16::MAX {
+            let base = u32::from(block) << 16;
+            let lbi = DataId(base | 0xFFFE);
+            let Ok(bytes) = store.read_typed(DbType::Lbi, lbi) else {
+                continue;
+            };
+            let info = LandblockInfo::decode_payload_in(store.era_of(lbi), lbi, &bytes)
+                .expect("a statics record decodes");
+            if info.num_cells == 0 {
+                continue;
+            }
+            let doorways: Vec<CellId> = info
+                .buildings
+                .iter()
+                .flat_map(|b| &b.portals)
+                .flat_map(|p| p.stab_list.iter().map(|c| CellId(base | u32::from(*c))))
+                .collect();
+            let mut cells: Vec<(u32, EnvCell)> = Vec::new();
+            let mut lights: HashMap<u32, usize> = HashMap::new();
+            for k in 0..info.num_cells {
+                let id = DataId(base | (0x0100 + k));
+                let bytes = store.read_typed(DbType::Cell, id).expect("a counted cell");
+                let cell = EnvCell::decode_payload_in(store.era_of(id), id, &bytes)
+                    .expect("a cell decodes");
+                let n: usize = cell
+                    .static_objects
+                    .iter()
+                    .map(|o| {
+                        *setups
+                            .entry(o.id)
+                            .or_insert_with(|| read_setup_lights(&store, o.id).len())
+                    })
+                    .sum();
+                lights.insert(id.0, n);
+                cells.push((id.0, cell));
+            }
+            let count = |table: &BTreeSet<u32>| -> u64 {
+                table
+                    .iter()
+                    .map(|c| lights.get(c).copied().unwrap_or(0) as u64)
+                    .sum()
+            };
+            for (id, cell) in &cells {
+                rooms += 1;
+                let stabs: Vec<CellId> = cell
+                    .visible_cells
+                    .iter()
+                    .map(|c| CellId(base | u32::from(*c)))
+                    .collect();
+                let seen_outside = cell.flags & 1 != 0;
+                // The table as it was, every entry taken.
+                let mut all: BTreeSet<u32> = std::iter::once(*id)
+                    .chain(stabs.iter().map(|c| c.0))
+                    .collect();
+                if seen_outside {
+                    all.extend(doorways.iter().map(|c| c.0));
+                }
+                let table =
+                    visible_table(*id, Some((&stabs[..], seen_outside)), || doorways.clone());
+                outdoor_entries += (all.len() - table.len()) as u64;
+                let (before, after) = (count(&all), count(&table));
+                assert_eq!(before, after, "room {id:#010X}");
+                every += before;
+                interior += after;
+            }
+        }
+        assert_eq!(outdoor_entries, 0, "no retail table names an outdoor cell");
+        assert_eq!(every, interior);
+        // The rooms the statics records count, and the lights of all their pools together.
+        assert_eq!((rooms, every), (729_888, 16_595_804));
     }
 }
