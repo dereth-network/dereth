@@ -47,6 +47,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "frame.pace.a-window-restored-as-the-active-one-runs-at-the-active-pace",
+        says: "A minimized window restored as the active window is the active one again as soon \
+               as it is restored, and runs at the active pace, however it was minimized and \
+               restored and whether or not the focus left it meanwhile. A window restored behind \
+               another stays at the background pace until it gets the focus.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1653-RESTORE-ACTIVATES"),
+        station: "dereth-desktop::lib::platform::window::tests::a_window_restored_while_it_keeps_the_focus_is_the_active_one_again",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "frame.pace.the-active-window-and-the-background-each-have-a-frame-rate-limit",
         says: "Every interface's Client Options page has a Max FPS and a Max Background FPS \
                under Display, one after the other after the Performance Panel, each \

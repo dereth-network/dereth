@@ -26,6 +26,10 @@
 //!    to it. A non-zero resize maps to `WM_SIZE` with `SIZE_RESTORED`, which the client's table
 //!    handles by doing nothing at all — **the client's window procedure has no geometry
 //!    handling**; `App` follows a resize itself.
+//!
+//!    Windows follows the restore of the active window with a `WM_ACTIVATE`, and `winit` says so
+//!    only when the focus changed. For a window restored without the focus ever leaving it, the
+//!    window puts a `Focused(true)` after the restore's `Resized` itself.
 
 use winit::keyboard::KeyCode;
 

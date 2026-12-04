@@ -841,9 +841,11 @@ trait FixedSizeWindow {
     fn set_full_screen(&self, full_screen: bool);
 }
 
-/// What this module remembers about the fixed window's size from one frame to the next.
+/// What this module remembers about the window's size from one frame to the next.
 #[derive(Debug, Default)]
 struct HeldSize {
+    /// Whether the window system's last size for the window was nothing: it is minimized.
+    minimized: std::cell::Cell<bool>,
     /// The windowed client size last asked for; `None` while the window is full screen.
     requested: std::cell::Cell<Option<(u32, u32)>>,
     /// How many more times a resize to another size is answered by asking for `requested` again.
@@ -1412,7 +1414,7 @@ fn route_window_event(
             units.client_size(*size, window.scale_factor()),
             pins_size_limits,
         );
-        coalesce_resized(queue, width, height);
+        queue_resized(queue, &held.minimized, (width, height), window.has_focus());
         return;
     }
     command_key::let_go(&event, queue);
@@ -1432,6 +1434,37 @@ fn focus_to_tell(told: bool, drained: &[HostEvent], now: bool) -> (bool, Option<
         })
         .unwrap_or(told);
     (now, (told != now).then_some(now))
+}
+
+/// A new size of the window onto the queue ([`coalesce_resized`]), followed by the window's focus
+/// said again when the size restores a minimized window that has kept the focus.
+///
+/// Windows follows the restore of the active window with a `WM_ACTIVATE` saying it is active, and
+/// that is what makes the client the active application again: the minimize left it inactive and
+/// paced as the background. A window minimized and restored without ever losing the focus is told
+/// nothing else, since no focus was lost or gained, so `winit` reports no change of focus either
+/// way and the activation is said here. The host's word for it is `Focused(true)`, whose
+/// `WM_ACTIVATE` is the one that counts: its `WM_ACTIVATEAPP` changes nothing while the client
+/// still counts the window minimized, and its `WM_SETFOCUS` tells the input what is already so. A
+/// window that lost the focus hears of getting it back from the window system, and one restored
+/// behind another window is told nothing until it gets it.
+///
+/// Only Windows reports a minimized window as a size of nothing. On macOS and Linux a minimized
+/// window keeps its size, and its focus comes and goes with the window system's own word.
+///
+/// `minimized` is whether the window's last size was nothing, and is kept up to date; `focused` is
+/// whether the window has the focus now.
+fn queue_resized(
+    queue: &mut Vec<HostEvent>,
+    minimized: &std::cell::Cell<bool>,
+    (width, height): (u32, u32),
+    focused: bool,
+) {
+    coalesce_resized(queue, width, height);
+    let shown = width > 0 && height > 0;
+    if minimized.replace(!shown) && shown && focused {
+        queue.push(HostEvent::Focused(true));
+    }
 }
 
 /// A resize on the queue: one right after another replaces it, so a drag that held the drain up
@@ -2509,6 +2542,172 @@ mod tests {
         coalesce_resized(&mut queue, 0, 0);
         coalesce_resized(&mut queue, 1100, 900);
         assert_eq!(sizes(&queue), [(1100, 900), (0, 0), (1100, 900)]);
+    }
+
+    /// What the window system tells the window, as `winit` reports it.
+    #[derive(Debug, Clone, Copy)]
+    enum Said {
+        /// The window gained or lost the focus.
+        Focus(bool),
+        /// The window's new size: nothing when it is minimized.
+        Size(u32, u32),
+    }
+
+    /// The queue the window fills as it is told `said`, starting neither shown nor focused.
+    /// `winit` keeps its own idea of the focus from the same messages it reports focus from, so at
+    /// each size the window has the focus it was last said to have.
+    fn heard(said: &[Said]) -> Vec<HostEvent> {
+        let minimized = Cell::new(false);
+        let mut focused = false;
+        let mut queue = Vec::new();
+        for s in said {
+            match *s {
+                Said::Focus(f) => {
+                    focused = f;
+                    queue.push(HostEvent::Focused(f));
+                }
+                Said::Size(width, height) => {
+                    queue_resized(&mut queue, &minimized, (width, height), focused);
+                }
+            }
+        }
+        queue
+    }
+
+    /// Whether the client's window procedure counts the window the active application once it
+    /// has read `events`, and how far apart the client then starts its frames, in microseconds:
+    /// the active window's pace while it is, the background's otherwise.
+    fn paced(events: &[HostEvent]) -> (bool, u64) {
+        let mut pump = crate::pump::Pump::new();
+        let mut shown = false;
+        for (time_ms, event) in (0..).zip(events) {
+            if let HostEvent::Resized { width, height } = event {
+                shown = *width > 0 && *height > 0;
+            }
+            pump.on_window_event(event, time_ms);
+        }
+        let active = pump.state.is_active_app;
+        (
+            active,
+            dereth_client_contract::options::frame_rate::frame_spacing_us(active && shown, !shown),
+        )
+    }
+
+    /// The active window's pace with the limits at their defaults: no limit.
+    const ACTIVE_PACE: u64 = dereth_client_contract::options::frame_rate::spacing_us(
+        dereth_client_contract::options::frame_rate::DEFAULT,
+    );
+    /// The background's pace with the limits at their defaults: ten frames a second.
+    const BACKGROUND_PACE: u64 = dereth_client_contract::options::frame_rate::ORIGINAL_SPACING_US;
+
+    /// A window minimized and restored without the focus ever leaving it is the active one again
+    /// as soon as it is restored, and runs at the active pace, as Windows makes it by activating
+    /// the window it restores. The window system says nothing of the focus throughout.
+    ///
+    /// Behaviour: frame.pace.a-window-restored-as-the-active-one-runs-at-the-active-pace
+    #[test]
+    fn a_window_restored_while_it_keeps_the_focus_is_the_active_one_again() {
+        use Said::{Focus, Size};
+        let opened = [Size(800, 600), Focus(true)];
+        assert_eq!(paced(&heard(&opened)), (true, ACTIVE_PACE));
+
+        let minimized = [&opened[..], &[Size(0, 0)]].concat();
+        assert_eq!(
+            paced(&heard(&minimized)),
+            (false, BACKGROUND_PACE),
+            "a minimized window is not the active application"
+        );
+
+        let restored = [&minimized[..], &[Size(800, 600)]].concat();
+        let queue = heard(&restored);
+        assert_eq!(paced(&queue), (true, ACTIVE_PACE));
+        assert_eq!(
+            queue[queue.len() - 2..],
+            [
+                HostEvent::Resized {
+                    width: 800,
+                    height: 600
+                },
+                HostEvent::Focused(true)
+            ],
+            "the restore is followed by the activation"
+        );
+
+        // Every time, and at whatever size it comes back.
+        let again = [
+            &restored[..],
+            &[Size(0, 0), Size(1024, 768), Size(0, 0), Size(800, 600)],
+        ]
+        .concat();
+        assert_eq!(paced(&heard(&again)), (true, ACTIVE_PACE));
+    }
+
+    /// The player's own minimize and restore, where the window loses the focus as it is minimized
+    /// and gets it back after its new size, is active again with the focus as before, and the
+    /// window says nothing more than the window system did.
+    ///
+    /// Behaviour: frame.pace.a-window-restored-as-the-active-one-runs-at-the-active-pace
+    #[test]
+    fn a_window_that_loses_the_focus_as_it_is_minimized_is_active_again_when_it_gets_it_back() {
+        use Said::{Focus, Size};
+        let said = [
+            Size(800, 600),
+            Focus(true),
+            Focus(false),
+            Size(0, 0),
+            Size(800, 600),
+            Focus(true),
+        ];
+        let queue = heard(&said);
+        assert_eq!(
+            queue,
+            [
+                HostEvent::Resized {
+                    width: 800,
+                    height: 600
+                },
+                HostEvent::Focused(true),
+                HostEvent::Focused(false),
+                HostEvent::Resized {
+                    width: 0,
+                    height: 0
+                },
+                HostEvent::Resized {
+                    width: 800,
+                    height: 600
+                },
+                HostEvent::Focused(true),
+            ]
+        );
+        assert_eq!(paced(&queue), (true, ACTIVE_PACE));
+    }
+
+    /// A window restored behind another, without the focus, stays at the background pace until
+    /// it gets the focus, whether it lost the focus before it was minimized or while it was.
+    ///
+    /// Behaviour: frame.pace.a-window-restored-as-the-active-one-runs-at-the-active-pace
+    #[test]
+    fn a_window_restored_behind_another_stays_at_the_background_pace() {
+        use Said::{Focus, Size};
+        let opened = [Size(800, 600), Focus(true)];
+        for away in [
+            [Focus(false), Size(0, 0), Size(800, 600)],
+            [Size(0, 0), Focus(false), Size(800, 600)],
+        ] {
+            let said = [&opened[..], &away[..]].concat();
+            assert_eq!(paced(&heard(&said)), (false, BACKGROUND_PACE), "{away:?}");
+            let focused = [&said[..], &[Focus(true)]].concat();
+            assert_eq!(paced(&heard(&focused)), (true, ACTIVE_PACE), "{away:?}");
+        }
+        // A window that is resized, not restored, is told nothing more.
+        let resized = [&opened[..], &[Size(1024, 768)]].concat();
+        assert_eq!(
+            heard(&resized)
+                .iter()
+                .filter(|e| **e == HostEvent::Focused(true))
+                .count(),
+            1
+        );
     }
 
     /// In windowed mode, choosing a resolution resizes the window to it and it stays that size.

@@ -20,6 +20,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Things you've walked far away from now leave the world after a while, as in the original.
 - Objects you've left behind no longer hang frozen in the air before vanishing.
 - Slow computers no longer lose the connection while a world's update is written.
+- Fixed the game staying slow after being restored from minimized.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.
