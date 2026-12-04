@@ -371,18 +371,18 @@ fn populate(app: &mut App) {
 /// What the scene draws of its objects, the body and the sky: each object and its appearance,
 /// and the device's pictures of the objects, of the body and of the sky, every byte of every
 /// level.
-fn drawn_pictures(app: &mut App) -> (String, u64, (u64, Option<u64>)) {
+fn drawn_pictures(app: &mut App) -> (String, u64, (u64, u64, Option<u64>)) {
     let objects = dispatched(app);
     let renderer = app.renderer_mut();
     let pictures = renderer
         .server_object_digest()
         .expect("the pictures read back")
         .expect("a world");
-    let body_and_sky = renderer
-        .body_and_sky_digest()
+    let world = renderer
+        .world_pictures_digest()
         .expect("the pictures read back")
         .expect("a world");
-    (objects, pictures, body_and_sky)
+    (objects, pictures, world)
 }
 
 /// Set `Render.EnvironmentTextureDetail` to `detail`, and let the frames apply it.
@@ -440,8 +440,8 @@ fn a_texture_detail_change_makes_the_objects_the_body_and_the_sky_again_at_the_n
     assert_eq!(
         (at_low.1, at_low.2),
         (fresh_low.1, fresh_low.2),
-        "at Low after the change, the objects', the body's and the sky's pictures against a \
-         session started at Low"
+        "at Low after the change, the objects', the blocks', the body's and the sky's pictures \
+         against a session started at Low"
     );
 
     set_detail(&mut app, FULL_DETAIL);

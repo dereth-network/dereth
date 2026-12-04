@@ -476,7 +476,10 @@ mod imp {
             gpu: &mut Gpu,
             cache: &mut BakeCache,
         ) -> Result<Self, RenderError> {
-            let textures = TextureStore::new(store);
+            let textures = TextureStore::with_environment_texture_detail(
+                store,
+                cache.environment_texture_detail,
+            );
             let mut meshes: BTreeMap<DataId, Arc<Vec<PartMesh>>> = BTreeMap::new();
             let mut shapes: BTreeMap<DataId, Shape> = BTreeMap::new();
             let mut stats = SkyStats::default();

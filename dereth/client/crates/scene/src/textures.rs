@@ -78,14 +78,18 @@ pub fn interleave_rgb_planes(planes: &[u8], width: u32, height: u32) -> Option<V
 }
 
 impl<'a> TextureStore<'a> {
-    /// A store at the registered `Render.EnvironmentTextureDetail` default, which is not the
-    /// highest setting, so a two-level `SurfaceTexture` resolves to its original art.
+    /// A store at the `Render.EnvironmentTextureDetail` the world's pictures are read at
+    /// ([`RetailDatStore::picture_detail`]), or at the registered default before a world sets
+    /// one, which is not the highest setting, so a two-level `SurfaceTexture` resolves to its
+    /// original art.
     #[must_use]
     pub fn new(store: &'a RetailDatStore) -> Self {
         Self::with_environment_texture_detail(
             store,
-            dereth_client_runtime::render_prefs::RenderPreferences::default()
-                .environment_texture_detail,
+            store.picture_detail().unwrap_or(
+                dereth_client_runtime::render_prefs::RenderPreferences::default()
+                    .environment_texture_detail,
+            ),
         )
     }
 
@@ -419,6 +423,38 @@ mod tests {
             Some(vec![100, 10, 1, 200, 20, 2])
         );
         assert_eq!(interleave_rgb_planes(&planes[..5], 2, 1), None);
+    }
+
+    /// **A reader that names no detail, as the interface's previews do, reads a picture at the
+    /// detail the world set, and a picture kept at its level stays at it.** With the
+    /// high-resolution file granted, the floor of the lit interior (`0x050026A0`, whose levels are
+    /// the high-resolution `0x06003AF6` and the original `0x06003AF7`) reads as the original
+    /// before a world sets a detail, as the high-resolution level once the world's detail is the
+    /// highest, and as the original again while the original is kept.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the end-of-retail dats: --features retail-dats"
+    )]
+    fn a_reader_naming_no_detail_takes_the_worlds_and_a_kept_level_stays() {
+        const FLOOR: DataId = DataId(0x0500_26A0);
+        const HIGH: DataId = DataId(0x0600_3AF6);
+        const ORIGINAL: DataId = DataId(0x0600_3AF7);
+        let store = dereth_dat::testing::open_store_or_fail();
+        assert!(store.grant_highres().expect("client_highres.dat opens"));
+        let level = |store: &RetailDatStore| {
+            TextureStore::new(store)
+                .resolve(FLOOR)
+                .expect("the floor resolves")
+                .0
+        };
+        assert_eq!(level(&store), ORIGINAL, "the registered default");
+        store.set_picture_detail(0);
+        assert_eq!(level(&store), HIGH, "the world's detail, the highest");
+        store.keep_picture_levels([ORIGINAL].into());
+        assert_eq!(level(&store), ORIGINAL, "kept at the level it was drawn at");
+        store.keep_picture_levels(std::collections::HashSet::new());
+        assert_eq!(level(&store), HIGH, "let go, the detail's level again");
     }
 
     /// A February 2005 landscape image reads as its three planes: the grass is green over brown,

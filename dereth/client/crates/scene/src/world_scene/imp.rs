@@ -1506,6 +1506,12 @@ pub struct SceneDraw {
     /// ([`Self::make_object_chains`]), by the image scale they were made at: an appearance whose
     /// chains are all still kept is not looked through again.
     chains_of_appearance: BTreeMap<(AppearanceKey, u32), Vec<crate::mip_worker::ChainKey>>,
+    /// The pictures drawn when the texture detail last changed, kept at the level they were
+    /// drawn at while they are drawn ([`SceneDraw::let_go_kept_levels`]).
+    kept_levels: Vec<dereth_render::TextureKey>,
+    /// Whether the world drawn again for that change is still being built: until it is, a kept
+    /// picture let go meanwhile stays kept.
+    kept_levels_settling: bool,
     /// Skinned bodies' meshes per appearance, for the objects whose setups have one
     /// ([`skinned::SkinTemplate`]).
     skins: BTreeMap<AppearanceKey, Arc<skinned::SkinTemplate>>,
@@ -3196,7 +3202,7 @@ pub(crate) struct BakeCache {
     /// `Render.EnvironmentTextureDetail` itself, for texture resolution's
     /// choice between a two-level `SurfaceTexture`'s high-res and original art through
     /// [`TextureStore::with_environment_texture_detail`].
-    environment_texture_detail: u32,
+    pub(crate) environment_texture_detail: u32,
     /// The pictures of the surfaces a bake off the frame decoded, by surface, while the frame
     /// finishes that bake: a surface resolved then takes its picture from here instead of
     /// decoding it. Empty at any other time.

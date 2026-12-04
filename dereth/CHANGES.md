@@ -16,6 +16,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - The connect and patch vials now fill up, as in the original.
 
 - Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
+- Changing texture detail now applies to everything at once.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.

@@ -8,8 +8,10 @@
 //! because the client has it; an override-resolution mechanism would never be exercised.
 //! The high-resolution store is searched only after the portal store.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use dereth_primitives::{AssetError, AssetSource, DataId, DataType};
 
@@ -60,6 +62,20 @@ pub struct RetailDatStore {
     /// The world's overlay folder, once [`Self::with_overlay`] has laid it over the world files:
     /// the high-resolution file takes its overlay from here when it is granted.
     overlay: Option<(crate::overlay::OverlayDir, Option<String>)>,
+    /// Which of a picture's two levels it is read at: the texture detail now, and the levels of
+    /// the pictures a detail change found drawn. Shared by the store's clones.
+    pictures: PictureLevels,
+}
+
+/// The texture detail a picture's level is picked at ([`RetailDatStore::set_picture_detail`]),
+/// and the levels kept at the level they were drawn at
+/// ([`RetailDatStore::keep_picture_levels`]).
+#[derive(Clone, Debug, Default)]
+struct PictureLevels {
+    /// The detail plus one; zero while none is set.
+    detail: Arc<AtomicU32>,
+    // ORDER-OK: looked up by id only.
+    kept: Arc<RwLock<HashSet<DataId>>>,
 }
 
 /// Presentation records kept beside the world's files. Portal slots are independent; attaching
@@ -126,6 +142,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: Some(client_dir.to_path_buf()),
             overlay: None,
+            pictures: PictureLevels::default(),
         })
     }
 
@@ -166,6 +183,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: None,
             overlay: None,
+            pictures: PictureLevels::default(),
         })
     }
 
@@ -308,6 +326,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: None,
             overlay: None,
+            pictures: PictureLevels::default(),
         })
     }
 
@@ -381,6 +400,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: None,
             overlay: None,
+            pictures: PictureLevels::default(),
         })
     }
 
@@ -432,6 +452,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: None,
             overlay: None,
+            pictures: PictureLevels::default(),
         })
     }
 
@@ -471,6 +492,7 @@ impl RetailDatStore {
             companions: DatCompanions::default(),
             client_dir: None,
             overlay: None,
+            pictures: PictureLevels::default(),
         }
     }
 
@@ -662,6 +684,40 @@ impl RetailDatStore {
             ModernDat::Local => Some(&self.local),
             ModernDat::HighRes => self.highres(),
         }
+    }
+
+    /// Pick a picture's level at `detail` (`Render.EnvironmentTextureDetail`) from now on, for
+    /// every reader that names none of its own ([`Self::picture_detail`]).
+    pub fn set_picture_detail(&self, detail: u32) {
+        self.pictures
+            .detail
+            .store(detail.saturating_add(1), Ordering::Relaxed);
+    }
+
+    /// The texture detail [`Self::set_picture_detail`] set; `None` before it is.
+    #[must_use]
+    pub fn picture_detail(&self) -> Option<u32> {
+        self.pictures.detail.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    /// Keep each of `levels`, a picture's level as it is drawn, as the level its picture is read
+    /// at, whatever the detail; any kept before and not among them is let go. A picture's two
+    /// levels are picked once, when it is loaded: one drawn when the detail changes stays at its
+    /// level.
+    pub fn keep_picture_levels(&self, levels: HashSet<DataId>) {
+        if let Ok(mut kept) = self.pictures.kept.write() {
+            *kept = levels;
+        }
+    }
+
+    /// Whether `level`, one level of a picture, is kept as the level its picture is read at
+    /// ([`Self::keep_picture_levels`]).
+    #[must_use]
+    pub fn picture_level_kept(&self, level: DataId) -> bool {
+        self.pictures
+            .kept
+            .read()
+            .is_ok_and(|kept| kept.contains(&level))
     }
 
     /// Whether [`Self::grant_highres`] has opened the high-res dat -- the client's

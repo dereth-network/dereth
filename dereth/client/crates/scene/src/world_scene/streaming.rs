@@ -101,6 +101,8 @@ impl SceneDraw {
         // the viewer walks and two neighbouring blocks share most of their merge keys.
         let mut merge = TerrainMergeCache::new();
         merge.shift = land_texture_scale_shift(cfg.render.landscape_texture_detail);
+        // The detail pictures are read at, for every reader of the files that names none.
+        store.set_picture_detail(cfg.render.environment_texture_detail);
         let bake = BakeCache {
             surface_translucency: cfg.surface_translucency,
             // `Render.EnvironmentTextureDetail`, the same
@@ -304,6 +306,8 @@ impl SceneDraw {
             remaster_view: RefCell::new(super::remaster_view::View::default()),
             object_meshes: BTreeMap::new(),
             chains_of_appearance: BTreeMap::new(),
+            kept_levels: Vec::new(),
+            kept_levels_settling: false,
             skins: BTreeMap::new(),
             skinned_bodies: true,
             skin_costs: SkinCosts::default(),
@@ -739,6 +743,10 @@ impl SceneDraw {
         let r = self
             .stream_blocks(ws, store, gpu)
             .and_then(|()| self.hold_the_players_room(ws, store, gpu));
+        // The world drawn again for a detail change is built once nothing is left queued.
+        if self.kept_levels_settling && self.pending.is_empty() {
+            self.kept_levels_settling = false;
+        }
         #[cfg(feature = "remaster")]
         if self.world_hidden {
             self.hand_remaster_unseen(ws, gpu);
@@ -770,6 +778,7 @@ impl SceneDraw {
         // a scroll into blocks the dat does not carry), and gating the release on the arrival
         // queue would make the leak come back for exactly those frames.
         self.release_departed_blocks(gpu);
+        self.let_go_kept_levels(store, gpu);
         if let Some(c) = ws.character.as_ref() {
             self.land.land_lets_go_off_frame(c.land());
         }
@@ -1061,10 +1070,17 @@ impl SceneDraw {
                     live.environment_texture_detail,
                 ),
             );
-            // Another era's look for the objects takes the same scale, so the blocks it bakes
-            // again below are made at it.
+            // The detail itself too, which picks a picture's high-resolution level where the
+            // high-resolution file is granted, for every picture loaded from now on. One drawn
+            // now keeps the level it is drawn at, made again below at the new scale.
+            self.keep_drawn_levels(store, gpu);
+            self.land.bake.environment_texture_detail = live.environment_texture_detail;
+            store.set_picture_detail(live.environment_texture_detail);
+            // Another era's look for the objects takes the same scale and detail, so the blocks
+            // it bakes again below are made at them.
             if let Some(look) = self.land.objects.as_mut() {
                 look.cache.image_scale = self.land.bake.image_scale;
+                look.cache.environment_texture_detail = live.environment_texture_detail;
             }
             // The mip chains of any other scale go: the world's pictures and the look's are
             // made at these now.
@@ -1454,6 +1470,53 @@ impl SceneDraw {
         self.refresh_surface_stats();
         self.refresh_land_stats(ws);
         Ok(())
+    }
+
+    /// Keep every picture drawn now at the level it is drawn at, where the high-resolution file
+    /// gives pictures two: a detail change picks the level of the pictures loaded after it, and
+    /// one drawn when it comes stays at its level while it is drawn
+    /// ([`RetailDatStore::keep_picture_levels`]). Until the world drawn again for the change is
+    /// all built, a picture let go meanwhile is still kept; after that, one the device no longer
+    /// holds is let go ([`Self::let_go_kept_levels`]).
+    fn keep_drawn_levels(&mut self, store: &RetailDatStore, gpu: &Gpu) {
+        if !store.highres_granted() {
+            return;
+        }
+        self.kept_levels = gpu
+            .texture_keys()
+            .into_iter()
+            .filter(|k| k.space() == dereth_render::TextureSpace::World)
+            .collect();
+        self.kept_levels_settling = true;
+        self.hand_over_kept_levels(store);
+    }
+
+    /// [`Self::keep_drawn_levels`]'s pictures that the device no longer holds let go, once the
+    /// world drawn again for the change is built.
+    pub(super) fn let_go_kept_levels(&mut self, store: &RetailDatStore, gpu: &Gpu) {
+        if self.kept_levels.is_empty() || self.kept_levels_settling {
+            return;
+        }
+        let before = self.kept_levels.len();
+        self.kept_levels.retain(|k| gpu.has_texture_key(*k));
+        if self.kept_levels.len() != before {
+            self.hand_over_kept_levels(store);
+        }
+    }
+
+    /// The kept levels, as the world's files and another era's look read them.
+    fn hand_over_kept_levels(&self, store: &RetailDatStore) {
+        // LINT-OK: a world picture's key holds its level's id in its low half.
+        #[allow(clippy::cast_possible_truncation, clippy::as_conversions)]
+        let levels: std::collections::HashSet<DataId> = self
+            .kept_levels
+            .iter()
+            .map(|k| DataId(k.raw() as u32))
+            .collect();
+        if let Some(look) = self.land.objects.as_ref() {
+            look.files.keep_picture_levels(levels.clone());
+        }
+        store.keep_picture_levels(levels);
     }
 
     /// The sky made again at the scale the world's pictures are made at now: its pictures given

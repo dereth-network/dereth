@@ -80,13 +80,16 @@ impl<'a> TextureLookup<'a> {
                 // "Cannot get surface DID, no source levels are listed!" and `INVALID_DID`.
                 let next = match t.source_levels.as_slice() {
                     [one] => *one,
-                    [high, original] => {
-                        if self.keep_high_detail {
-                            *high
-                        } else {
-                            *original
-                        }
-                    }
+                    // A picture drawn when the detail changed keeps the level it was drawn at.
+                    [high, original] => match (
+                        self.store.picture_level_kept(*high),
+                        self.store.picture_level_kept(*original),
+                    ) {
+                        (true, false) => *high,
+                        (false, true) => *original,
+                        _ if self.keep_high_detail => *high,
+                        _ => *original,
+                    },
                     _ => return Err(LookupError::NotATexture(id)),
                 };
                 self.resolve(next)

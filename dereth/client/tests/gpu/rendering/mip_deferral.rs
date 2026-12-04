@@ -428,3 +428,149 @@ fn a_texture_detail_change_applies_to_another_eras_look_and_sky() {
     );
     scene.release_textures(&mut gpu);
 }
+
+/// `Render.EnvironmentTextureDetail` at its highest, `Very High`: a picture with a
+/// high-resolution level is loaded at it where the high-resolution file is granted.
+const HIGHEST_DETAIL: u32 = 0;
+
+/// The end-of-retail files with the high-resolution file granted, as the server's interrogation
+/// grants it, on a store of the test's own.
+fn granted() -> Arc<RetailDatStore> {
+    let store = dereth_dat::testing::open_store_or_fail();
+    assert!(
+        store.grant_highres().expect("client_highres.dat opens"),
+        "the retail install holds client_highres.dat"
+    );
+    Arc::new(store)
+}
+
+/// The pictures on the device that are a high-resolution level, by their keys.
+fn high_res_pictures(store: &RetailDatStore, gpu: &Gpu) -> std::collections::BTreeSet<u64> {
+    let highres = store.highres().expect("granted");
+    gpu.texture_keys()
+        .into_iter()
+        .filter(|k| k.space() == dereth_render::TextureSpace::World)
+        .map(dereth_render::TextureKey::raw)
+        .filter(|raw| {
+            // LINT-OK: a world picture's key holds its level's id in its low half.
+            #[allow(clippy::cast_possible_truncation)]
+            let id = *raw as u32;
+            highres.contains(dereth_primitives::DataId(id))
+        })
+        .collect()
+}
+
+/// Move the viewer `blocks` blocks east and stream until the window round it is built.
+fn walk_east(store: &RetailDatStore, scene: &mut WorldScene, gpu: &mut Gpu, blocks: f32) {
+    scene.camera.position.x += blocks * dereth_terrain::consts::BLOCK_LENGTH;
+    step(store, scene, gpu);
+    settle(store, scene, gpu);
+}
+
+/// What a fresh session draws round `block` at `detail`, with the high-resolution file granted,
+/// on a device of its own.
+fn fresh_at(block: (i32, i32), detail: u32) -> Drawn {
+    use dereth_terrain::consts::BLOCK_LENGTH;
+    let store = granted();
+    let mut gpu = device();
+    let landblock = u16::try_from((block.0 << 8) | block.1).expect("a landblock");
+    let mut cfg = SceneConfig {
+        landblock,
+        ..config(Some(Duration::from_millis(4)))
+    };
+    cfg.render.environment_texture_detail = detail;
+    let mut scene = WorldScene::load(&store, &mut gpu, cfg).expect("the fresh scene loads");
+    scene.camera.position.x = BLOCK_LENGTH * 0.5;
+    scene.camera.position.y = BLOCK_LENGTH * 0.5;
+    step(&store, &mut scene, &mut gpu);
+    settle(&store, &mut scene, &mut gpu);
+    assert_eq!(scene.viewer_block(), Some(block));
+    let seen = drawn(&scene, &mut gpu);
+    scene.release_textures(&mut gpu);
+    seen
+}
+
+/// **A texture detail change picks the level of the pictures loaded after it; a picture drawn
+/// when it comes keeps its level.** With the high-resolution file granted, Holtburg is streamed at
+/// the default detail, then set to `Very High`: the pictures drawn stay as they were, no
+/// high-resolution picture among them. Ten blocks east, the window loaded after the change draws
+/// its high-resolution pictures, what a session started there at `Very High` draws. Set back to
+/// the default, the high-resolution pictures drawn stay; ten blocks further, the window loaded
+/// after draws none, what a session started there at the default draws.
+#[test]
+fn a_texture_detail_change_picks_the_level_of_the_pictures_loaded_after_it() {
+    use dereth_terrain::consts::BLOCK_LENGTH;
+    let store = granted();
+    let mut gpu = device();
+    let mut scene = WorldScene::load(&store, &mut gpu, {
+        let mut c = config(Some(Duration::from_millis(4)));
+        c.render.environment_texture_detail = FULL_DETAIL;
+        c
+    })
+    .expect("the scene loads");
+    scene.camera.position.x = BLOCK_LENGTH * 0.5;
+    scene.camera.position.y = BLOCK_LENGTH * 0.5;
+    step(&store, &mut scene, &mut gpu);
+    settle(&store, &mut scene, &mut gpu);
+    assert!(
+        high_res_pictures(&store, &gpu).is_empty(),
+        "the default detail loads no high-resolution picture"
+    );
+
+    scene.draw.cfg.render.environment_texture_detail = HIGHEST_DETAIL;
+    scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    settle(&store, &mut scene, &mut gpu);
+    assert!(
+        high_res_pictures(&store, &gpu).is_empty(),
+        "the pictures drawn at the change keep their level"
+    );
+
+    walk_east(&store, &mut scene, &mut gpu, 10.0);
+    let east = scene.viewer_block().expect("a viewer block");
+    let loaded_after = high_res_pictures(&store, &gpu);
+    eprintln!(
+        "{} high-resolution pictures loaded after the change to Very High",
+        loaded_after.len()
+    );
+    assert!(
+        !loaded_after.is_empty(),
+        "the window loaded after the change draws high-resolution pictures"
+    );
+    assert_eq!(
+        drawn(&scene, &mut gpu),
+        fresh_at(east, HIGHEST_DETAIL),
+        "the window loaded after the change (counts, objects, pictures) against a session \
+         started there at Very High"
+    );
+
+    scene.draw.cfg.render.environment_texture_detail = FULL_DETAIL;
+    scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    settle(&store, &mut scene, &mut gpu);
+    assert_eq!(
+        high_res_pictures(&store, &gpu),
+        loaded_after,
+        "the high-resolution pictures drawn at the change back keep their level"
+    );
+
+    walk_east(&store, &mut scene, &mut gpu, 10.0);
+    let further = scene.viewer_block().expect("a viewer block");
+    assert!(
+        high_res_pictures(&store, &gpu).is_empty(),
+        "the window loaded after the change back draws no high-resolution picture"
+    );
+    assert_eq!(
+        drawn(&scene, &mut gpu),
+        fresh_at(further, FULL_DETAIL),
+        "the window loaded after the change back (counts, objects, pictures) against a session \
+         started there at the default detail"
+    );
+    assert_eq!(
+        scene.draw.stats.bake_unowned_releases, 0,
+        "every picture given back as often as it was taken"
+    );
+    scene.release_textures(&mut gpu);
+}
