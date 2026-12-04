@@ -141,6 +141,9 @@ Part = "Part"
 Other = "Other"
 
 [brush]
+follow = "Things follow the ground"
+follow_tip = "The pack's statics and spawns outdoors rise and fall with the ground the brush moves. Buildings and anything in rooms stay put."
+moved = "{n} statics and spawns moved with the ground."
 shape_brush = "Brush"
 line = "Line"
 line_tip = "Click two points: a road on every vertex on the straight line between them."

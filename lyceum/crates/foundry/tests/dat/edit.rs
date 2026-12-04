@@ -910,3 +910,104 @@ fn a_stamp_names_the_buildings_its_land_would_bury() {
     // The far south-west of the world is open sea.
     assert!(stamp.buried(&s, (0, 0)).is_empty());
 }
+
+/// A brush that raises the ground under the pack's things takes them with it in the same step:
+/// a static written to stand on the ground, one written at a height (kept as high above the new
+/// ground) and the pack's spawn; Holtburg's own statics and buildings stay where they were.
+#[test]
+fn the_packs_outdoor_things_follow_the_ground_a_brush_moves_and_nothing_else_does() {
+    use lyceum_foundry::brush::{dab, Brush};
+    use lyceum_foundry::compile::StaticOrigin;
+    use lyceum_foundry::edit::Op;
+    use lyceum_foundry::source::{Height, Place, Rotation};
+    let (_dir, world) = super::sample::sample("follow-ground");
+    let mut s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let lb = 0xA9B4u16;
+    // A stone two meters up, at the sample's stones.
+    let ground = s.ground(lb, 30.0, 28.0).unwrap();
+    s.apply(&Op::PlaceStatic {
+        landblock: lb,
+        model: DataId(0x0200_040B),
+        at: Place {
+            x: 30.0,
+            y: 28.0,
+            z: Height::At(ground + 2.0),
+        },
+        rotation: Rotation::Heading(0.0),
+        name: Some("floating".into()),
+    })
+    .unwrap();
+    let statics = |s: &Session| {
+        let info = s.statics(lb).unwrap();
+        info.objects
+            .iter()
+            .zip(s.origins(lb))
+            .map(|(o, w)| (w, o.frame.origin))
+            .collect::<Vec<_>>()
+    };
+    let buildings = |s: &Session| {
+        s.statics(lb)
+            .unwrap()
+            .buildings
+            .iter()
+            .map(|b| b.frame.origin)
+            .collect::<Vec<_>>()
+    };
+    let guide = |s: &Session| {
+        s.spawns()
+            .into_iter()
+            .find(|sp| sp.landblock() == lb && !sp.server)
+            .expect("the sample's guide")
+            .frame
+            .origin
+    };
+    let (statics_before, buildings_before, guide_before) = (statics(&s), buildings(&s), guide(&s));
+    let guide_ground = s.ground(lb, guide_before.x, guide_before.y).unwrap();
+    let steps = s.history().0;
+    // Raise the ground under the stones and the guide, A9B4 meters about (32, 22).
+    let o = pick::block_origin(lb);
+    let sets = dab(&s, Brush::Raise(6), o.x + 32.0, o.y + 22.0, 30.0);
+    let (_, moved) = s.apply_following(&Op::SetVertices(sets), false).unwrap();
+    assert_eq!(s.history().0, steps + 1, "one step");
+    let mut followed = 0;
+    for ((which, at), (_, now)) in statics_before.iter().zip(statics(&s)) {
+        match which {
+            StaticOrigin::Pack { .. } => {
+                let up = now.z - at.z;
+                if up.abs() > 0.01 {
+                    followed += 1;
+                }
+            }
+            StaticOrigin::Base(_) => assert_eq!(now, *at, "Holtburg's own static stays"),
+        }
+    }
+    assert!(followed >= 3, "the pack's stones followed: {followed}");
+    assert_eq!(
+        buildings(&s),
+        buildings_before,
+        "the buildings stay on their pads"
+    );
+    let g = guide(&s);
+    let up = g.z - guide_before.z;
+    let rose = s.ground(lb, g.x, g.y).unwrap() - guide_ground;
+    assert!(
+        rose > 0.1 && (up - rose).abs() < 0.01,
+        "the guide rose {up}, the ground {rose}"
+    );
+    // The floating stone is still two meters above the ground.
+    let floating = statics(&s)
+        .into_iter()
+        .find(|(w, _)| matches!(w, StaticOrigin::Pack { name: Some(n), .. } if n.ends_with("floating")))
+        .unwrap()
+        .1;
+    let under = s.ground(lb, floating.x, floating.y).unwrap();
+    assert!(
+        (floating.z - under - 2.0).abs() < 0.05,
+        "{} above",
+        floating.z - under
+    );
+    assert!(moved > followed, "{moved} counted");
+    s.undo().unwrap();
+    assert_eq!(statics(&s), statics_before);
+    assert_eq!(guide(&s), guide_before);
+}

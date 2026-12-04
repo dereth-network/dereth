@@ -11,6 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Statics and spawns now rise and fall with the ground a brush moves.
 - Stamps: copy an area of land with what stands on it, paste it turned, and keep stamps in a library.
 - Go to a town, a portal's destination, a landblock or a cell from the Map tab, and keep camera bookmarks with the world.
 - Draw a road as a straight line between two clicks, and fill an area of one terrain type.

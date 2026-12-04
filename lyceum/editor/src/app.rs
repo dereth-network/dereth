@@ -456,6 +456,8 @@ pub struct Panels {
     /// second.
     pub shape: Shape,
     pub line_from: Option<(f32, f32)>,
+    /// Whether the pack's outdoor statics and spawns follow the ground a brush moves.
+    pub follow: bool,
     pub radius: f32,
     pub weenie: Option<Weenie>,
     /// The spawn browser's filter, and its category when it shows only one.
@@ -716,6 +718,8 @@ pub struct EditorApp {
     /// A brush stroke in progress, which the next dab joins; whether a dab is being made now,
     /// and whether the world is to be checked when the stroke ends.
     stroke: bool,
+    /// How many of the pack's statics and spawns the stroke's dabs moved with the ground.
+    stroke_moved: usize,
     dabbing: bool,
     checks_due: bool,
     /// The scratch overlay's write going on off the frame, and whether writes go off it: in a
@@ -1259,6 +1263,7 @@ impl EditorApp {
             box_from: None,
             drag: None,
             stroke: false,
+            stroke_moved: 0,
             dabbing: false,
             writing: None,
             queued: None,
@@ -1358,6 +1363,7 @@ impl EditorApp {
                 brush: Brush::Raise(1),
                 shape: Shape::Brush,
                 line_from: None,
+                follow: true,
                 radius: 24.0,
                 weenie: None,
                 weenie_filter: String::new(),
@@ -2412,6 +2418,7 @@ impl EditorApp {
         if self.input.released {
             self.drag = None;
             self.stroke = false;
+            self.stroke_moved = 0;
             self.box_from = None;
         }
         self.settle_message();
@@ -4442,10 +4449,24 @@ impl EditorApp {
         let into = self.stroke;
         // The world is checked once, when the stroke ends, not after every dab.
         self.dabbing = true;
-        let applied = self.apply(&op, into);
+        let applied = if self.panels.follow && matches!(op, Op::SetVertices(_)) {
+            self.session
+                .apply_following(&op, into)
+                .map_err(|e| e.to_string())
+                .and_then(|(applied, moved)| {
+                    self.after(&applied.touched)?;
+                    Ok(moved)
+                })
+        } else {
+            self.apply(&op, into).map(|_| 0)
+        };
         self.dabbing = false;
-        applied?;
+        let moved = applied?;
         self.stroke = true;
+        self.stroke_moved += moved;
+        if self.stroke_moved > 0 {
+            self.panels.message = self.say_with("brush.moved", &[("n", &self.stroke_moved)]);
+        }
         Ok(())
     }
 

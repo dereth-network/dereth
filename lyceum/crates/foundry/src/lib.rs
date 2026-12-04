@@ -60,6 +60,7 @@
 pub mod ac2_kit;
 pub mod bake;
 pub mod brush;
+pub mod follow;
 pub use dereth_builder::bsp;
 pub mod buildings;
 pub mod cells;

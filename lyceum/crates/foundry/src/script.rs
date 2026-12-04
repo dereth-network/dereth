@@ -753,7 +753,9 @@ impl Session {
                     return self.apply(&Op::SetPoints(sets));
                 }
                 let sets = brush::dab(self, *brush, o.x + x, o.y + y, *radius);
-                self.apply(&Op::SetVertices(sets))
+                // The pack's outdoor statics and spawns follow the ground it moves.
+                self.apply_following(&Op::SetVertices(sets), false)
+                    .map(|(applied, _)| applied)
             }
             Action::Undo => Ok(Applied {
                 touched: self.undo()?,
