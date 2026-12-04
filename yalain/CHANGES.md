@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+- Luck now improves your chance to land a hit.
+
 ## 0.10.2 (2026-12-04)
 
 - Servers still on 0.9.0 can update straight to this release.

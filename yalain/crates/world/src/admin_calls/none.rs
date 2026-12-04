@@ -18,7 +18,6 @@ const NAMES: &[(&str, &[u32])] = &[
     ("heartbeat", &[0x68]),
     ("server parameters", &[0x2B]),
     ("sliders", &[0x01]),
-    ("luck", &[0x35]),
     ("upkeep", &[0x1A]),
     ("housekeeping", &[0x36]),
     ("appearance mutations", &[0x4C]),

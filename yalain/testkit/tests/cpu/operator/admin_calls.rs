@@ -452,6 +452,119 @@ fn never_say_die_holds_an_admins_health_at_one() {
     assert_eq!(health(&h, id), 0, "falls");
 }
 
+/// `/lucky`: an admin's with a number sets its own luck and answers with it, and its attacks land a
+/// thousandth more a point; a bare one shows it, with what its effects make of it; its client's
+/// description never carries it. A player's does nothing and is not answered.
+/// Behaviour: server.admin.lucky-sets-the-admins-luck
+#[test]
+fn an_admins_lucky_sets_its_luck_and_its_attacks_land_by_it() {
+    use auberean_protocol::wire::Field as _;
+    use yalain_world::effect_defs::{numeric, EffectDef, Kind, Scale};
+    use yalain_world::ratings::{self, Rater};
+    use yalain_world::rules::{landing_chance, Ratings};
+    const LUCKY: u32 = 0x8201_0035;
+    let mut h = Harness::new();
+    let (player, player_id) = h.player_in_world("zero", "Elara");
+    let (me, id) = admin_in_world(&mut h, "one", "Cara");
+    let world_of = |h: &Harness, id: u64| {
+        *h.server
+            .players
+            .iter()
+            .find(|(_, p)| p.character == id)
+            .map(|(w, _)| w)
+            .expect("in")
+    };
+    let (world, theirs) = (world_of(&h, id), world_of(&h, player_id));
+    let chance = |h: &Harness, w| {
+        landing_chance(Ratings {
+            accuracy: 300.0,
+            evasion: 100.0,
+            luck: ratings::luck(&h.server, Rater::Player(w)),
+        })
+    };
+    let plain = chance(&h, world);
+
+    let from = h.bots[me].inbox.len();
+    send(&mut h, me, LUCKY, &[Arg::Int(1), Arg::Int(150)]);
+    assert_eq!(answers(&h, me, from), ["Your luck is 150."]);
+    assert!((chance(&h, world) - (plain + 0.15)).abs() < 1e-12);
+    let p = &h.server.players[&world];
+    assert_eq!(quals::int(&p.qualities, quality::LUCK), Some(150));
+    let q = auberean_protocol::types::Qualities::read(&mut auberean_protocol::wire::Reader::new(
+        &p.qualities,
+    ))
+    .expect("reads");
+    let told = yalain_world::player::description(q);
+    assert!(
+        told.0.ints.entries.iter().all(|(k, _)| *k != quality::LUCK),
+        "its client is not told"
+    );
+
+    let d = EffectDef {
+        state: 0x6F00_0004,
+        kind: Kind::Numeric {
+            flags: numeric::ADD,
+            stats: vec![yalain_world::effects::LUCK],
+            magnitude: Scale(vec![(0.0, 20.0)]),
+        },
+        duration: Scale::default(),
+        priority: Scale::default(),
+        fx: 0,
+        external_flags: 0,
+        internal_flags: 0,
+        enum_value: 0,
+        eq_class: 0,
+        name: None,
+        ends_at_logout: false,
+        ends_at_teleport: false,
+    };
+    h.server.effect_table.effects.insert(d.state, d);
+    h.server
+        .players
+        .get_mut(&world)
+        .expect("in")
+        .play
+        .effects
+        .push(yalain_world::state::EffectState {
+            eid: 1,
+            state: 0x6F00_0004,
+            cast: 0.0,
+            timeout: 1.0e9,
+            caster: 0,
+            spellcraft: 1.0,
+            pk: false,
+            acting: 0,
+            skill: 0,
+            item: 0,
+            flags: 0,
+            categories: 1,
+        });
+    let from = h.bots[me].inbox.len();
+    send(&mut h, me, LUCKY, &[Arg::Int(0), Arg::Int(0)]);
+    assert_eq!(
+        answers(&h, me, from),
+        ["Your luck is 150; with your effects, 170."]
+    );
+    send(
+        &mut h,
+        me,
+        LUCKY,
+        &[Arg::Int(1), Arg::Int((-30i32).cast_unsigned())],
+    );
+    assert!(
+        (chance(&h, world) - (plain - 0.01)).abs() < 1e-12,
+        "less than none, with 20 more"
+    );
+
+    let from = h.bots[player].inbox.len();
+    send(&mut h, player, LUCKY, &[Arg::Int(1), Arg::Int(500)]);
+    assert!(answers(&h, player, from).is_empty());
+    assert!(
+        ratings::luck(&h.server, Rater::Player(theirs)) == 0.0,
+        "a player's does nothing"
+    );
+}
+
 /// The attackable setting: a creature does not notice a stealthy admin near it, nor a super one, and
 /// notices one that is normal.
 /// Behaviour: server.admin.attackable-hides-from-creatures

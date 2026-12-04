@@ -53,6 +53,7 @@ pub mod function {
     pub const RECIPE_LIST: u32 = 0x8201_0143;
     pub const RECIPE_TIMERS: u32 = 0x8201_013C;
     pub const CRAFT_LIST: u32 = 0x8201_0141;
+    pub const LUCKY: u32 = 0x8201_0035;
 }
 
 /// A call of this kind: its answer; `None` for any other.
@@ -105,6 +106,7 @@ pub(super) fn call<S: Store>(cx: &mut Cx<'_, S>, f: u32, a: &Args<'_>) -> Option
         function::RECIPE_REMOVE => recipe_remove(cx, a),
         function::RECIPE_LIST => recipe_list(cx, a),
         function::CRAFT_LIST => craft_list(cx, a),
+        function::LUCKY => lucky(cx, a),
         other::VITAE_SET | other::VITAE_RAISE | other::VITAE_LOWER => vitae(cx, a, f),
         other::CHALLENGE_SET | other::CHALLENGE_SET_OF | other::CHALLENGE_OF => challenge(cx, a, f),
         other::DEATH_XP_SET | other::DEATH_XP_SET_OF | other::DEATH_XP_OF => death_xp(cx, a, f),
@@ -465,6 +467,29 @@ fn skill_list<S: Store>(cx: &Cx<'_, S>, a: &Args<'_>, f: u32) -> Vec<String> {
 
 /// `/god <level>`: every trained skill raised to a level, as experience; 0 is refused, since this
 /// server keeps no skills to go back to.
+/// `/lucky`: with a number, set the admin's own luck to it; without, show it. The answer is its own
+/// luck, and what its effects make of it when they change it. Its client is not told: a player's
+/// luck is the server's alone.
+fn lucky<S: Store>(cx: &mut Cx<'_, S>, a: &Args<'_>) -> Vec<String> {
+    let set = a.flag(0).unwrap_or(false).then(|| a.signed(1).unwrap_or(0));
+    let world = cx.world;
+    let Some(p) = cx.s.players.get_mut(&world) else {
+        return Vec::new();
+    };
+    if let Some(n) = set {
+        quals::set_int(&mut p.qualities, quality::LUCK, n);
+    }
+    let own = quals::int(&p.qualities, quality::LUCK).unwrap_or(0);
+    let now = crate::ratings::luck(cx.s, crate::ratings::Rater::Player(world));
+    #[allow(clippy::cast_possible_truncation)]
+    let now = now.round() as i64;
+    vec![if now == i64::from(own) {
+        format!("Your luck is {own}.")
+    } else {
+        format!("Your luck is {own}; with your effects, {now}.")
+    }]
+}
+
 fn god<S: Store>(cx: &mut Cx<'_, S>, a: &Args<'_>) -> Vec<String> {
     let level = a.int(0).unwrap_or(0);
     if level == 0 {

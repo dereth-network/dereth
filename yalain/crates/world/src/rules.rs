@@ -6,7 +6,8 @@
 //! examined creatures was the roll, 49,173 of a player's basic attacks landing at the chance shown;
 //! `k` 0.0429, 0.0423 and 0.0437 per 10 points of a template's rating within a character for magic,
 //! melee and missile, and 0.0434, 0.0437 and 0.0421 for what effects add to the attack attribute;
-//! none at equal ratings at level 1; the shown chance never past 95% nor under 5%). An attack that
+//! none at equal ratings at level 1; the shown chance never past 95% nor under 5%). Its user's luck
+//! adds to that chance before it is kept within them ([`LUCK_LANDING`]). An attack that
 //! does not land is evaded, or for a ranged attack missed in the measured share; nothing is blocked
 //! (2017's results are hits, criticals, misses and evades). A player's landed attack is critical in
 //! the measured share of landed attacks, a basic attack with what its weapon adds, a special by
@@ -85,12 +86,20 @@ impl Outcome {
     }
 }
 
-/// An attack's two ratings: its user's accuracy and its target's evasion ([`crate::ratings`]).
+/// An attack's two ratings, its user's accuracy and its target's evasion, and its user's luck
+/// ([`crate::ratings`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Ratings {
     pub accuracy: f64,
     pub evasion: f64,
+    pub luck: f64,
 }
+
+/// What a point of an attacker's luck adds to its chance to land: a thousandth of a whole chance
+/// (a tenth of a point of percent), added to the chance its ratings give before the chance is kept
+/// within its least and most. Less than nothing takes as much away. Luck adds to nothing else: not
+/// to the chance of a critical, nor to a defender's evasion.
+pub const LUCK_LANDING: f64 = 0.001;
 
 /// The rule from an attack's ratings to its chance to land: the slope of the chance's logit a
 /// point of accuracy over evasion, and the least and most the chance is kept within.
@@ -111,11 +120,11 @@ pub const LANDING: Landing = Landing {
 };
 
 impl Landing {
-    /// The chance an attack at these ratings lands.
+    /// The chance an attack at these ratings lands, with what its user's luck adds.
     #[must_use]
     pub fn chance(self, r: Ratings) -> f64 {
         let p = 1.0 / (1.0 + math::exp(-self.slope * (r.accuracy - r.evasion)));
-        p.clamp(self.least, self.most)
+        (p + LUCK_LANDING * r.luck).clamp(self.least, self.most)
     }
 }
 

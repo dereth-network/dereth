@@ -23,6 +23,8 @@ const MASTERY: u32 = 10;
 const HEROIC: u32 = 5_001;
 const RAISES_ATTACK: u32 = 0x6F00_0002;
 const RAISES_DEFENSE: u32 = 0x6F00_0003;
+const LUCKY: u32 = 0x6F00_0004;
+const VERY_LUCKY: u32 = 0x6F00_0005;
 
 fn part(of: Rated, weight: f32) -> RatingPart {
     RatingPart { of, weight }
@@ -46,6 +48,18 @@ fn raises(state: u32, skill: u32, by: f32) -> EffectDef {
         name: None,
         ends_at_logout: false,
         ends_at_teleport: false,
+    }
+}
+
+/// An effect that adds to its holder's luck.
+fn lucky(state: u32, by: f32) -> EffectDef {
+    EffectDef {
+        kind: Kind::Numeric {
+            flags: numeric::ADD,
+            stats: vec![yalain_world::effects::LUCK],
+            magnitude: Scale(vec![(0.0, by)]),
+        },
+        ..raises(state, 0, by)
     }
 }
 
@@ -397,4 +411,160 @@ fn swings_and_strikes_land_by_accuracy_against_evasion() {
     let (mine, its) = shares(false);
     assert!(mine < 0.1, "the player's swings: {mine}");
     assert!(its > 0.9, "the creature's strikes: {its}");
+}
+
+/// An attack's luck is its user's: a player's own luck with what its effects add, a creature's what
+/// its effects add, and a skill the server does not know counts it all the same. The target's luck
+/// is no part of it, and it adds to the chance the ratings give.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn an_attacks_luck_is_its_users_own_with_its_effects() {
+    let mut h = Harness::new();
+    h.add_creatures(1);
+    let (b, _) = h.player_in_world("one", "Elara");
+    scene_drawn(&mut h, b);
+    let beetle = creature_of(&h, b);
+    let world = *h.server.players.keys().next().expect("in the world");
+    h.server.skill_table.skills.insert(
+        STRIKE,
+        SkillDef {
+            id: STRIKE,
+            accuracy: vec![part(Rated::Skill(ATTACK), 1.0)],
+            evasion: vec![part(Rated::Skill(DEFENSE), 1.0)],
+            ..SkillDef::default()
+        },
+    );
+    for d in [lucky(LUCKY, 20.0), lucky(VERY_LUCKY, 300.0)] {
+        h.server.effect_table.effects.insert(d.state, d);
+    }
+    {
+        let p = h.server.players.get_mut(&world).expect("the player");
+        p.play.skills.push(trained(ATTACK, 300));
+        let c = h
+            .server
+            .things
+            .get_mut(beetle)
+            .and_then(|t| t.creature.as_mut())
+            .expect("a creature");
+        c.stats.skills = vec![(DEFENSE, 100), (ATTACK, 100)];
+    }
+    let of = |h: &Harness, a: Rater, d: Rater| ratings::of(&h.server, STRIKE, a, d);
+    let (me, it) = (Rater::Player(world), Rater::Thing(beetle));
+    let plain = of(&h, me, it);
+    assert!(plain.luck == 0.0, "{plain:?}");
+
+    {
+        let p = h.server.players.get_mut(&world).expect("the player");
+        yalain_world::quals::set_int(&mut p.qualities, quality::LUCK, 5);
+        p.play.effects.push(record(1, LUCKY));
+    }
+    let r = of(&h, me, it);
+    assert!((r.luck - 25.0).abs() < 1e-9, "its own 5 and 20: {r:?}");
+    assert!(r.accuracy == plain.accuracy && r.evasion == plain.evasion);
+    let chance = yalain_world::rules::landing_chance;
+    assert!((chance(r) - (chance(plain) + 0.025)).abs() < 1e-12);
+    let back = of(&h, it, me);
+    assert!(
+        back.luck == 0.0,
+        "the player's luck is not the creature's: {back:?}"
+    );
+
+    h.server
+        .creature_effects
+        .on
+        .insert(beetle, vec![record(2, VERY_LUCKY)]);
+    let back = of(&h, it, me);
+    assert!((back.luck - 300.0).abs() < 1e-9, "{back:?}");
+    assert!((of(&h, me, it).luck - 25.0).abs() < 1e-9);
+    assert!((ratings::luck(&h.server, it) - 300.0).abs() < 1e-9);
+
+    let none = ratings::of(&h.server, STRIKE + 7, me, it);
+    assert!(
+        none.accuracy == 0.0 && (none.luck - 25.0).abs() < 1e-9,
+        "{none:?}"
+    );
+}
+
+/// A lucky player's swings land more often over a fight, and the creature's strikes at it no less:
+/// at even ratings, with 300 luck, the player's swings land about four times in five and the
+/// creature's about half the time.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn a_lucky_players_swings_land_more_often_and_strikes_at_it_no_less() {
+    let mut h = Harness::new();
+    h.add_creatures(1);
+    let (b, me) = h.player_in_world("one", "Elara");
+    scene_drawn(&mut h, b);
+    h.arm(b, me, STARTER_SWORD);
+    let beetle = creature_of(&h, b);
+    let world = *h.server.players.keys().next().expect("in the world");
+    // Every attack rates its user's attack attribute against its target's defense.
+    let mut ids: Vec<u32> = h.server.skill_table.skills.keys().copied().collect();
+    ids.extend(yalain_world::combat::MELEE_SKILLS.iter().map(|(k, _)| *k));
+    ids.extend(
+        yalain_world::missiles::CREATURE_ATTACKS
+            .iter()
+            .map(|a| a.skill),
+    );
+    for k in ids {
+        let d = h.server.skill_table.skills.entry(k).or_insert(SkillDef {
+            id: k,
+            ..SkillDef::default()
+        });
+        d.accuracy = vec![part(Rated::Skill(ATTACK), 1.0)];
+        d.evasion = vec![part(Rated::Skill(DEFENSE), 1.0)];
+    }
+    let d = lucky(VERY_LUCKY, 300.0);
+    h.server.effect_table.effects.insert(d.state, d);
+    let p = h.server.players.get_mut(&world).expect("the player");
+    // Neither side dies: the run goes on.
+    for q in [quality::HEALTH, quality::HEALTH_MAX] {
+        yalain_world::quals::set_int(&mut p.qualities, q, 1_000_000);
+    }
+    p.play.skills.push(trained(ATTACK, 200));
+    p.play.skills.push(trained(DEFENSE, 200));
+    p.play.effects.push(record(1, VERY_LUCKY));
+    let t = h.server.things.get_mut(beetle).expect("the beetle");
+    t.max_health = 1_000_000;
+    t.health = 1_000_000;
+    let c = t.creature.as_mut().expect("a creature");
+    c.stats.natural_damage = 0.0;
+    c.stats.skills.push((ATTACK, 200));
+    c.stats.skills.push((DEFENSE, 200));
+    let from = h.bots[b].inbox.len();
+    h.bots[b].send(
+        true,
+        queue::WEENIE,
+        &server_call(START_ATTACK, &[Arg::LongInt(beetle)]),
+    );
+    h.run(20_000);
+    let share = |attacker: u64, target: u64| {
+        let results: Vec<i32> = h
+            .world_messages(b, from)
+            .iter()
+            .filter_map(|m| match m {
+                ServerMessage::DoStory(e) if e.action.attacker == attacker => {
+                    Some(e.action.hooks.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .filter(|k| k.target == target && k.numbers[0] != 0)
+            .map(|k| k.numbers[0])
+            .collect();
+        assert!(results.len() > 400, "{}", results.len());
+        let landed = results
+            .iter()
+            .filter(|r| {
+                **r == Outcome::Hit.code().cast_signed()
+                    || **r == Outcome::Critical.code().cast_signed()
+            })
+            .count();
+        #[allow(clippy::cast_precision_loss)]
+        let s = landed as f64 / results.len() as f64;
+        s
+    };
+    let (mine, its) = (share(me, beetle), share(beetle, me));
+    assert!((mine - 0.8).abs() < 0.07, "the player's swings: {mine}");
+    assert!((its - 0.5).abs() < 0.08, "the creature's strikes: {its}");
 }

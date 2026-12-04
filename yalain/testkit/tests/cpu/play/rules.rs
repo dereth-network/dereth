@@ -66,6 +66,7 @@ fn an_attack_lands_half_the_time_at_equal_accuracy_and_evasion() {
         let p = rules::landing_chance(Ratings {
             accuracy: r,
             evasion: r,
+            luck: 0.0,
         });
         assert!((p - 0.5).abs() < 1e-12, "at {r}: {p}");
     }
@@ -82,6 +83,7 @@ fn ten_points_of_accuracy_over_evasion_move_the_log_odds_by_0_043() {
             rules::landing_chance(Ratings {
                 accuracy: 500.0 + base + d,
                 evasion: 500.0,
+                luck: 0.0,
             })
         };
         let step = logit(at(10.0)) - logit(at(0.0));
@@ -90,12 +92,14 @@ fn ten_points_of_accuracy_over_evasion_move_the_log_odds_by_0_043() {
             - logit(rules::landing_chance(Ratings {
                 accuracy: 500.0 + base,
                 evasion: 510.0,
+                luck: 0.0,
             }));
         assert!((less - step).abs() < 1e-9, "evasion mirrors accuracy");
     }
     let middle = rules::landing_chance(Ratings {
         accuracy: 10.0,
         evasion: 0.0,
+        luck: 0.0,
     }) - 0.5;
     assert!((0.0105..0.011).contains(&middle), "{middle}");
 }
@@ -105,7 +109,13 @@ fn ten_points_of_accuracy_over_evasion_move_the_log_odds_by_0_043() {
 /// Behaviour: server.combat.landing-chance
 #[test]
 fn an_attacks_chance_to_land_is_kept_within_5_and_95_percent() {
-    let at = |accuracy: f64, evasion: f64| rules::landing_chance(Ratings { accuracy, evasion });
+    let at = |accuracy: f64, evasion: f64| {
+        rules::landing_chance(Ratings {
+            accuracy,
+            evasion,
+            luck: 0.0,
+        })
+    };
     assert!((at(2_000.0, 0.0) - 0.95).abs() < 1e-12);
     assert!((at(0.0, 2_000.0) - 0.05).abs() < 1e-12);
     // Inside the limits the curve is its own: 600 points over is 0.93, 700 is held at 0.95.
@@ -115,6 +125,104 @@ fn an_attacks_chance_to_land_is_kept_within_5_and_95_percent() {
     assert!((at(0.0, 700.0) - 0.05).abs() < 1e-12);
     let rule = rules::LANDING;
     assert!((rule.slope, rule.least, rule.most) == (0.0043, 0.05, 0.95));
+}
+
+/// An attacker's luck adds a thousandth of a chance a point to its chance to land, on top of what
+/// its ratings give and before the chance is kept within its limits: 300 against 100 lands 0.703 of
+/// the time, two hundredths more with 20 luck and a tenth more with 100; even ratings land 0.515 with
+/// 15. An attacker far behind whose ratings alone give it under 5% lands at those and its luck
+/// together, not at 5% and its luck.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn an_attackers_luck_adds_a_thousandth_a_point_to_its_chance_to_land() {
+    assert!((rules::LUCK_LANDING - 0.001).abs() < f64::EPSILON);
+    let at = |accuracy: f64, evasion: f64, luck: f64| {
+        rules::landing_chance(Ratings {
+            accuracy,
+            evasion,
+            luck,
+        })
+    };
+    let plain = at(300.0, 100.0, 0.0);
+    assert!((plain - 0.7027).abs() < 1e-4, "{plain}");
+    assert!((at(300.0, 100.0, 20.0) - (plain + 0.02)).abs() < 1e-12);
+    assert!((at(300.0, 100.0, 100.0) - (plain + 0.1)).abs() < 1e-12);
+    assert!((at(400.0, 400.0, 15.0) - 0.515).abs() < 1e-12);
+    // Far behind: under 5% by the ratings, a tenth more with 100 luck.
+    let behind = 1.0 / (1.0 + dereth_primitives::num::math::exp(rules::LANDING.slope * 2_000.0));
+    assert!(behind < 0.001);
+    assert!((at(0.0, 2_000.0, 100.0) - (behind + 0.1)).abs() < 1e-12);
+}
+
+/// Luck never takes an attack past its limits: however lucky, an attacker lands at most nineteen
+/// times in twenty, ahead or hopelessly behind; a hopeless one with a little luck still lands one
+/// time in twenty; and luck below nothing takes away, never under one time in twenty.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn luck_keeps_an_attacks_chance_to_land_within_5_and_95_percent() {
+    let at = |accuracy: f64, evasion: f64, luck: f64| {
+        rules::landing_chance(Ratings {
+            accuracy,
+            evasion,
+            luck,
+        })
+    };
+    for (accuracy, evasion) in [(0.0, 0.0), (2_000.0, 0.0), (0.0, 2_000.0)] {
+        assert!((at(accuracy, evasion, 100_000.0) - 0.95).abs() < 1e-12);
+        assert!((at(accuracy, evasion, -100_000.0) - 0.05).abs() < 1e-12);
+    }
+    assert!(
+        (at(0.0, 2_000.0, 10.0) - 0.05).abs() < 1e-12,
+        "a hopeless attacker"
+    );
+    assert!(
+        (at(0.0, 0.0, 500.0) - 0.95).abs() < 1e-12,
+        "the Gearknight's most"
+    );
+    assert!(
+        (at(0.0, 0.0, -100.0) - 0.4).abs() < 1e-12,
+        "less than no luck"
+    );
+    assert!((at(0.0, 600.0, -100.0) - 0.05).abs() < 1e-12);
+}
+
+/// Over many swings a lucky attacker lands that much more often, and nothing else about its attacks
+/// moves: at even ratings a basic melee swing lands about half the time, with 50 luck about 0.55,
+/// and the share of those that land that are critical stays the measured one.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn a_lucky_attacker_lands_that_much_more_often_over_many_swings() {
+    let swings = |luck: f64| {
+        let mut rng = yalain_world::rng::Rng::new(1458);
+        let ratings = Ratings {
+            accuracy: 250.0,
+            evasion: 250.0,
+            luck,
+        };
+        let (mut landed, mut critical) = (0u32, 0u32);
+        let n = 200_000u32;
+        for _ in 0..n {
+            let o = rules::roll_basic(&mut rng, Kind::Melee, ratings, 0.0);
+            landed += u32::from(o.landed());
+            critical += u32::from(o == rules::Outcome::Critical);
+        }
+        (
+            f64::from(landed) / f64::from(n),
+            f64::from(critical) / f64::from(landed),
+        )
+    };
+    let (plain, plain_critical) = swings(0.0);
+    let (lucky, lucky_critical) = swings(50.0);
+    assert!((plain - 0.5).abs() < 0.005, "{plain}");
+    assert!((lucky - 0.55).abs() < 0.005, "{lucky}");
+    assert!((lucky - plain - 0.05).abs() < 0.007, "{plain} to {lucky}");
+    let measured = rules::fit(rules::Direction::PlayerOnCreature, Kind::Melee).critical;
+    for share in [plain_critical, lucky_critical] {
+        assert!(
+            (share - measured).abs() < 0.004,
+            "{share} against {measured}"
+        );
+    }
 }
 
 /// A creature's hit on a player at level 1 or 2 does its natural damage in full (2017's had no
@@ -304,6 +412,7 @@ fn a_players_arrows_and_bolts_come_out_as_2017s_over_its_still_and_moving_target
         let ratings = Ratings {
             accuracy: dereth_primitives::num::math::log(p / (1.0 - p)) / rules::LANDING.slope,
             evasion: 0.0,
+            luck: 0.0,
         };
         let n = 100_000;
         let mut got = [0.0f64; 3];

@@ -3556,3 +3556,120 @@ fn the_perks_read_by_their_kind_hold_the_installs_values() {
         );
     }
 }
+
+/// The Gearknight's Accuracy puts on its user the effect that adds to its luck, 100 at the skill's
+/// first level to 500 at its fiftieth, for 10 to 30 seconds. Put on a creature as the skill puts it,
+/// it raises the chance the creature's attacks land by a thousandth a point of luck: at level 25,
+/// 296 luck takes an attack its ratings land 0.216 of the time to 0.512; at level 1, a tenth more.
+/// Behaviour: server.combat.luck-adds-to-the-landing-chance
+#[test]
+fn the_gearknights_accuracy_raises_its_chance_to_land_through_its_luck() {
+    use auberean_protocol::{queue, ClientMessage, ServerMessage};
+    use yalain_testkit::{Harness, TEST_CREATURE};
+    use yalain_world::effects::{self, Cast, On};
+    use yalain_world::ratings::{self, Rater};
+    use yalain_world::rules::landing_chance;
+    use yalain_world::skills::{mask, Rated, RatingPart, SkillDef};
+    use yalain_world::state::SkillState;
+    const ACCURACY: u32 = 1342;
+    const ITS_LUCK: u32 = 0x6F00_0165;
+    /// An attack made up for the test, and the skills its parts rate.
+    const STRIKE: u32 = 5_000;
+    const ATTACK: u32 = 7;
+    const DEFENSE: u32 = 8;
+
+    let p = Portal::open();
+    let skills = p.skills();
+    let used = skills.skills[&ACCURACY].usage.clone().expect("used");
+    assert_eq!(used.target_effects, vec![ITS_LUCK]);
+    let table = p.effects(&[ITS_LUCK]);
+    let luck = table.get(ITS_LUCK).expect("read");
+    assert_eq!(luck.changes(1.0), vec![(effects::LUCK, false, 100.0)]);
+    assert_eq!(luck.changes(50.0), vec![(effects::LUCK, false, 500.0)]);
+    assert_eq!(luck.duration.at(1.0), Some(10.0));
+    assert_eq!(luck.duration.at(50.0), Some(30.0));
+
+    let mut h = Harness::new();
+    h.add_creatures(1);
+    let (b, _) = h.player_in_world("one", "Elara");
+    h.bots[b].send(
+        true,
+        queue::WEENIE,
+        &ClientMessage::SceneRenderingComplete(auberean_protocol::login::Empty),
+    );
+    h.run(5);
+    let it = h
+        .world_messages(b, 0)
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::CreateObject(o) if o.weenie.entity_did == TEST_CREATURE => Some(o.id),
+            _ => None,
+        })
+        .expect("the camp's creature is made");
+    let world = *h.server.players.keys().next().expect("in the world");
+    h.server.effect_table = table;
+    let part = |of| RatingPart { of, weight: 1.0 };
+    h.server.skill_table.skills.insert(
+        STRIKE,
+        SkillDef {
+            id: STRIKE,
+            accuracy: vec![part(Rated::Skill(ATTACK))],
+            evasion: vec![part(Rated::Skill(DEFENSE))],
+            ..SkillDef::default()
+        },
+    );
+    h.server
+        .players
+        .get_mut(&world)
+        .expect("the player")
+        .play
+        .skills
+        .push(SkillState {
+            skill: DEFENSE,
+            granted: 400,
+            mask: mask::TRAINED,
+            cost: 0,
+            children: 0,
+            dependents: 0,
+            spent: 0,
+        });
+    h.server
+        .things
+        .get_mut(it)
+        .and_then(|t| t.creature.as_mut())
+        .expect("a creature")
+        .stats
+        .skills = vec![(ATTACK, 100)];
+    let strike =
+        |h: &Harness| ratings::of(&h.server, STRIKE, Rater::Thing(it), Rater::Player(world));
+    let plain = strike(&h);
+    assert!(plain.luck == 0.0, "{plain:?}");
+    assert!((landing_chance(plain) - 0.216).abs() < 1e-3);
+
+    for (level, want) in [(25.0, 295.918), (1.0, 100.0)] {
+        h.server.creature_effects.on.remove(&it);
+        let clock = h.clock();
+        assert!(effects::apply_on(
+            &mut h.server,
+            &mut h.net,
+            On::Creature(it),
+            ITS_LUCK,
+            Cast {
+                caster: it,
+                spellcraft: level,
+                skill: ACCURACY,
+                ..Cast::default()
+            },
+            clock,
+        ));
+        let r = strike(&h);
+        assert!((r.luck - want).abs() < 1e-2, "at {level}: {r:?}");
+        let chance = landing_chance(r);
+        assert!(
+            (chance - (landing_chance(plain) + r.luck * 0.001)).abs() < 1e-12,
+            "at {level}: {chance}"
+        );
+    }
+    let r = strike(&h);
+    assert!((landing_chance(r) - (landing_chance(plain) + 0.1)).abs() < 1e-9);
+}

@@ -391,7 +391,7 @@ pub fn damage_pool<S: Store>(s: &Server<S>, world: ConnId, skill: u32) -> rules:
 
 /// The chance a player's basic attack lands on a creature, as examining the creature shows it, in
 /// whole percent: the landing chance of the first basic attack it may swing (a bare-handed swing
-/// without one) against the creature's evasion, kept to 5 to 95 (2017: basic attacks landed at the
+/// without one) against the creature's evasion, with the player's luck, kept to 5 to 95 (2017: basic attacks landed at the
 /// chance shown, 49,173 of them by band). A class's adept part and heroes' perks are no part of a
 /// basic attack's ratings.
 #[must_use]

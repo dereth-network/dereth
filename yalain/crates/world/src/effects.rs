@@ -325,6 +325,9 @@ pub const ARMOR_RATING: u32 = 0x4_0125;
 pub const ATTACK_SPEED: u32 = 0x3_0129;
 /// The stats of skills: this with the skill's value.
 pub const SKILL_STAT: u32 = 0x80_0000;
+/// The quality of luck (an integer, 421), as effects change it: the install's charms, Lucky Charm and
+/// the Gearknight's Accuracy add to it.
+pub const LUCK: u32 = 0x4_01A5;
 
 /// Lifestone protection: its saved state, its record's flags and categories, and the text its end
 /// shows (type 8). How long it lasts and its glow are its state's.

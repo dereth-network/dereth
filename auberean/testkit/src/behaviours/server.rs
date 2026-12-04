@@ -388,6 +388,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.admin.lucky-sets-the-admins-luck",
+        says: "An admin's /lucky with a number sets its own luck, the luck its attacks land by, and \
+               without one shows it; the answer gives its luck, and what its effects make of it. Its \
+               client is never told its luck, not even in the description it enters with.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC2-EVID-SRV-ADMIN-LUCKY"),
+        station: "yalain-testkit::cpu::operator::admin_calls::an_admins_lucky_sets_its_luck_and_its_attacks_land_by_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.admin.moderation-calls",
         says: "An admin character's moderation calls answer who an account or character is and change the \
                world's limit, and show a player a line; a call with no counterpart here is answered that \
@@ -1827,6 +1837,17 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC2-EVID-SRV-LANDING-BY-RATINGS"),
         station: "yalain-testkit::cpu::play::rules::ten_points_of_accuracy_over_evasion_move_the_log_odds_by_0_043",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "server.combat.luck-adds-to-the-landing-chance",
+        says: "An attacker's luck, its own with what its effects add, adds a thousandth a point to \
+               its chance to land before the chance is kept within 5% and 95%, for players and \
+               creatures alike; it adds nothing to criticals, and a target's luck does nothing. The \
+               install's charms and luck effects add 1 to 60, the Gearknight's Accuracy 100 to 500.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-COMBAT-LUCK-LANDING"),
+        station: "yalain-testkit::cpu::play::rules::an_attackers_luck_adds_a_thousandth_a_point_to_its_chance_to_land",
         tier: Tier::Cpu,
     },
     behaviour! {

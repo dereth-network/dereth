@@ -15,6 +15,9 @@
 //!   part is nothing.
 //! - **A player's perks** add to either ([`crate::combat_perks`]): its accuracy by the time of day
 //!   and against a creature's category, its evasion indoors or outdoors and against one.
+//!
+//! Beside them goes the attacker's luck ([`luck`]), which adds to the chance itself
+//! ([`crate::rules::LUCK_LANDING`]).
 
 use yalain_net::ConnId;
 use yalain_store::Store;
@@ -39,11 +42,16 @@ pub enum Rater {
 }
 
 /// The ratings of an attack with a skill: its user's accuracy against its target's evasion, each
-/// by the parts the skill names. A skill the server does not know rates both sides at nothing.
+/// by the parts the skill names, and its user's luck. A skill the server does not know rates both
+/// sides at nothing; its user's luck counts all the same.
 #[must_use]
 pub fn of<S: Store>(s: &Server<S>, skill: u32, attacker: Rater, defender: Rater) -> Ratings {
+    let luck = luck(s, attacker);
     let Some(d) = s.skill_table.skills.get(&skill) else {
-        return Ratings::default();
+        return Ratings {
+            luck,
+            ..Ratings::default()
+        };
     };
     let perks = |who: Rater, other: Rater, accuracy: bool| match who {
         Rater::Player(world) => s.players.get(&world).map_or(0.0, |p| {
@@ -58,7 +66,33 @@ pub fn of<S: Store>(s: &Server<S>, skill: u32, attacker: Rater, defender: Rater)
     Ratings {
         accuracy: sum(s, attacker, &d.accuracy) + perks(attacker, defender, true),
         evasion: sum(s, defender, &d.evasion) + perks(defender, attacker, false),
+        luck,
     }
+}
+
+/// The luck of an attack's user as it is now: a player's own luck quality with what its effects
+/// make of it, a creature's what its effects add (no template sets one), a creature not in the world
+/// none.
+#[must_use]
+pub fn luck<S: Store>(s: &Server<S>, who: Rater) -> f64 {
+    let (own, (add, mult)) = match who {
+        Rater::Player(world) => {
+            let Some(p) = s.players.get(&world) else {
+                return 0.0;
+            };
+            let own = crate::quals::int(&p.qualities, crate::player::quality::LUCK).unwrap_or(0);
+            (
+                own,
+                crate::effects::modifier(&s.effect_table, &p.play.effects, crate::effects::LUCK),
+            )
+        }
+        Rater::Thing(id) => (
+            0,
+            crate::effects::creature_modifier(s, id, crate::effects::LUCK),
+        ),
+        Rater::Template(_) => return 0.0,
+    };
+    (f64::from(own) + f64::from(add)) * f64::from(mult)
 }
 
 /// A side's rating by a list of parts.

@@ -62,6 +62,8 @@ pub mod quality {
     /// The most items its pack and bags hold (its template sets 78).
     pub const PACK_SIZE: u32 = 280;
     pub const UNSET: u32 = 950;
+    /// Its luck, before its effects (none unless something set it).
+    pub const LUCK: u32 = 421;
     pub const HEALTH_RATE: u32 = 262;
     pub const VIGOR_RATE: u32 = 263;
     pub const BODY: u32 = 1;
@@ -341,9 +343,10 @@ pub const fn create_player(id: u64) -> PlayerObject {
     PlayerObject { id, region: REGION }
 }
 
-/// The player's description: its qualities.
+/// The player's description: its qualities, but its luck, which its client is never told.
 #[must_use]
-pub fn description(q: Qualities) -> PlayerQualities {
+pub fn description(mut q: Qualities) -> PlayerQualities {
+    q.ints.entries.retain(|(k, _)| *k != quality::LUCK);
     PlayerQualities(q)
 }
 
