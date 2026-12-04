@@ -174,13 +174,20 @@ impl Channel {
         self.alive.load(Ordering::SeqCst)
     }
 
-    /// Sends one console command.
+    /// Sends one console command. One that fails ends the connection: how much of it went is not
+    /// known (a write that times out may still have sent it), so nothing more goes after it, and
+    /// the world is connected to again.
     fn send(&self, line: &str) -> std::io::Result<()> {
         let mut w = self
             .writer
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        writeln!(w, "{line}").and_then(|()| w.flush())
+        let sent = writeln!(w, "{line}").and_then(|()| w.flush());
+        if sent.is_err() {
+            self.alive.store(false, Ordering::SeqCst);
+            let _ = w.shutdown(std::net::Shutdown::Both);
+        }
+        sent
     }
 
     /// Adds a line to what the page shows of the world's console.
@@ -2156,6 +2163,33 @@ world_name = 'From the file'
         channel.send("save-world").unwrap();
         assert_eq!(said.recv().unwrap(), "save-world");
         assert!(channel.alive());
+    }
+
+    /// A command that cannot be written ends the admin channel, though the world's end is still
+    /// open: nothing more goes on a connection that may hold part of it, and the next look
+    /// connects again.
+    #[test]
+    fn a_command_that_cannot_be_written_ends_the_admin_channel() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let channel = connect_channel(
+            &local::AdminChannel {
+                address: listener.local_addr().unwrap(),
+                secret: "ab".repeat(32),
+                pid: 7,
+            },
+            7,
+        )
+        .expect("connected");
+        let (_world, _) = listener.accept().unwrap();
+        // The launcher's own end refuses the write.
+        channel
+            .writer
+            .lock()
+            .unwrap()
+            .shutdown(std::net::Shutdown::Write)
+            .unwrap();
+        assert!(channel.send("save-world").is_err());
+        assert!(!channel.alive());
     }
 
     /// A world that a service manager runs, and that the launcher may start, is not refused a

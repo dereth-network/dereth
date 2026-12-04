@@ -110,7 +110,7 @@ pub fn login_account(datagram: &[u8]) -> Option<String> {
     )
 }
 
-/// Whether a WebSocket error is only a read that timed out.
+/// Whether a WebSocket error is only a read that timed out, or a write that found no room.
 #[must_use]
 pub fn would_block(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))

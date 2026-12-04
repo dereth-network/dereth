@@ -38,7 +38,8 @@ use crate::session::{carry, Carry, Counts, Ended, POLL};
 /// How long one read during the handshakes waits before the deadline is looked at again.
 const HANDSHAKE_SLICE: Duration = Duration::from_millis(100);
 
-/// How long one write may wait on a page that is not reading.
+/// How long one write may wait on a page that is not reading, before its session starts (a write
+/// in the session never waits: see [`Socket`]).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most a session's frames may hold: a datagram is far shorter, a will a few of them.
@@ -82,16 +83,68 @@ struct Stream {
 }
 
 enum Inner {
-    Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
+    Plain(Socket),
+    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, Socket>>),
 }
 
 impl Stream {
     fn tcp(&self) -> &TcpStream {
         match &self.inner {
-            Inner::Plain(s) => s,
-            Inner::Tls(s) => &s.sock,
+            Inner::Plain(s) => &s.tcp,
+            Inner::Tls(s) => &s.sock.tcp,
         }
+    }
+
+    fn socket(&mut self) -> &mut Socket {
+        match &mut self.inner {
+            Inner::Plain(s) => s,
+            Inner::Tls(s) => &mut s.sock,
+        }
+    }
+}
+
+/// What a connection's socket needs of the TCP stream under it.
+trait Tcp: Read + Write {
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+}
+
+impl Tcp for TcpStream {
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        Self::set_nonblocking(self, nonblocking)
+    }
+}
+
+/// A connection's socket. Until its session starts, a write waits for room up to
+/// [`WRITE_TIMEOUT`], and one that fails ends the connection. In the session a write never waits:
+/// it sends what there is room for, and when there is none it reports would-block having sent
+/// nothing, and the frame waits in the session's queue. A write whose wait for room runs out may
+/// still have sent its bytes (on Windows it does), and the session would send them again.
+struct Socket<T = TcpStream> {
+    tcp: T,
+    writes_wait: bool,
+}
+
+impl<T: Tcp> Read for Socket<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.tcp.read(buf)
+    }
+}
+
+impl<T: Tcp> Write for Socket<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.writes_wait {
+            return self.tcp.write(buf);
+        }
+        self.tcp.set_nonblocking(true)?;
+        let wrote = self.tcp.write(buf);
+        // Back to waiting reads. Should that fail, what was written was still sent, and is
+        // reported as sent.
+        let _ = self.tcp.set_nonblocking(false);
+        wrote
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
     }
 }
 
@@ -413,6 +466,10 @@ fn connection(
         log.line(&format!("{peer}: {e}"));
         return;
     }
+    let tcp = Socket {
+        tcp,
+        writes_wait: true,
+    };
     let inner = match &shared.tls {
         Some(tls) => match rustls::ServerConnection::new(Arc::clone(tls)) {
             Ok(c) => Inner::Tls(Box::new(rustls::StreamOwned::new(c, tcp))),
@@ -517,6 +574,7 @@ fn connection(
     };
     let who = who(client, peer);
     ws.get_mut().stream.deadline = None;
+    ws.get_mut().stream.socket().writes_wait = false;
     if let Err(e) = ws.get_ref().tcp().set_read_timeout(Some(POLL)) {
         log.line(&format!("{who}: {e}"));
         return;
@@ -779,3 +837,6 @@ fn respond(
         .write_all(head.as_bytes())
         .and_then(|()| stream.write_all(body));
 }
+
+#[cfg(test)]
+mod tests;
