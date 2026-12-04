@@ -15,3 +15,4 @@ mod rows;
 mod scenery;
 mod scratch;
 mod server_spawns;
+mod stamp;

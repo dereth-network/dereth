@@ -916,6 +916,8 @@ pub struct EditorApp {
     pub rows: rows_tab::RowsView,
     /// The History tab: the session's steps, to jump to and name.
     pub history: history_tab::HistoryView,
+    /// The terrain tool's stamps.
+    pub stamps: stamps::StampView,
     /// The Rules tab: a world repository's rules at the layer edits go into.
     pub rules: rules_tab::RulesView,
     /// The Starting Areas tab: the character-creation table's starting areas.
@@ -1417,6 +1419,7 @@ impl EditorApp {
             characters,
             rows: rows_tab::RowsView::default(),
             history: history_tab::HistoryView::default(),
+            stamps: stamps::StampView::new(None),
             rules: rules_tab::RulesView::default(),
             areas: areas_tab::AreasView::default(),
             tables: tables_tab::TablesView::default(),
@@ -2366,6 +2369,9 @@ impl EditorApp {
                 0x32 => actions.push(UiAction::Mode(Mode::Place)),
                 0x33 => actions.push(UiAction::Mode(Mode::Terrain)),
                 0x34 => actions.push(UiAction::Mode(Mode::Spawn)),
+                0x52 if self.stamps.mode == StampMode::Pasting => {
+                    actions.push(UiAction::StampTurn);
+                }
                 0x52 if self.grid_shown() => actions.push(UiAction::GhostTurn),
                 0x52 if self.dropping_building() => actions.push(UiAction::BuildingTurn),
                 0x21 if self.grid_shown() => actions.push(UiAction::FloorStep(1)),
@@ -2710,6 +2716,8 @@ impl EditorApp {
                 self.selection = None;
                 self.also.clear();
                 self.panels.line_from = None;
+                self.stamps.mode = StampMode::Off;
+                self.stamps.start = None;
                 // In dungeon mode, the chosen piece, the choice of where to build and a lifted room
                 // are let go too: a click selects again.
                 if self.dungeon.is_some() {
@@ -2766,6 +2774,22 @@ impl EditorApp {
                 self.mode = Mode::Terrain;
                 Ok(())
             }
+            UiAction::StampMode(mode) => {
+                self.stamps.mode = mode;
+                if mode != StampMode::Selecting {
+                    self.stamps.start = None;
+                }
+                self.mode = Mode::Terrain;
+                Ok(())
+            }
+            UiAction::StampCopy(clone) => self.copy_stamp(clone),
+            UiAction::StampTurn => {
+                self.stamps.turns = (self.stamps.turns + 1) % 4;
+                Ok(())
+            }
+            UiAction::StampSave(name) => self.save_stamp(&name),
+            UiAction::StampLoad(name) => self.load_stamp(&name),
+            UiAction::StampDelete(name) => self.delete_stamp(&name),
             UiAction::Shape(shape) => {
                 self.panels.shape = if shape.fits(self.panels.brush) {
                     shape
@@ -3560,6 +3584,7 @@ impl EditorApp {
                     Ok(())
                 }
             }
+            Mode::Terrain if self.stamps.mode != StampMode::Off => self.stamp_pointer(p),
             Mode::Terrain => match self.panels.shape {
                 Shape::Line | Shape::Fill if self.input.pressed => self.shape_at(p),
                 Shape::Line | Shape::Fill => Ok(()),
@@ -5541,6 +5566,34 @@ impl EditorApp {
             self.panels.brush = b.brush;
             self.panels.radius = b.radius;
         }
+        if let Some(spawns) = s.stamp_spawns {
+            self.stamps.spawns = spawns;
+        }
+        if let Some(mode) = &s.stamp {
+            self.stamps.mode = match mode.as_str() {
+                "select" => StampMode::Selecting,
+                "paste" => StampMode::Pasting,
+                "off" => StampMode::Off,
+                other => {
+                    return Err(format!(
+                        "{other:?} is not what stamps do: select, paste or off"
+                    ))
+                }
+            };
+            self.mode = Mode::Terrain;
+        }
+        if let Some(how) = &s.stamp_copy {
+            self.copy_stamp(how == "clone")?;
+        }
+        if let Some(n) = s.stamp_turn {
+            self.stamps.turns = (self.stamps.turns + n) % 4;
+        }
+        if let Some(name) = &s.stamp_save {
+            self.save_stamp(name)?;
+        }
+        if let Some(name) = &s.stamp_load {
+            self.load_stamp(name)?;
+        }
         if let Some(shape) = &s.shape {
             let shape = match shape.as_str() {
                 "brush" => Shape::Brush,
@@ -5815,6 +5868,14 @@ enum UiAction {
     Brush(Brush),
     /// How the brush is put down: dabbed, along a line, or flooded.
     Shape(Shape),
+    /// What the stamps do with the pointer; an area copied (and with `true` straight to putting it
+    /// down); the stamp turned; kept in the library, taken from it, or taken out of it.
+    StampMode(StampMode),
+    StampCopy(bool),
+    StampTurn,
+    StampSave(String),
+    StampLoad(String),
+    StampDelete(String),
     /// The brush's radius a step bigger or smaller.
     Radius(i32),
     Amount(i32),
@@ -6064,6 +6125,10 @@ fn read_schema(
 
 #[path = "rows_tab.rs"]
 mod rows_tab;
+
+#[path = "stamps.rs"]
+mod stamps;
+pub use stamps::StampMode;
 
 #[path = "history_tab.rs"]
 mod history_tab;

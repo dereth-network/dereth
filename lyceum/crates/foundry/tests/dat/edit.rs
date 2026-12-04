@@ -887,3 +887,26 @@ fn the_table_tabs_creature_types_compile_as_a_build_does() {
     s.apply(&Op::WriteTables { file, text: back }).unwrap();
     assert!(v::creature_types(&read(&s)).contains(&(gone, gone_name)));
 }
+
+/// A stamp put down over Holtburg's middle would bury the buildings standing there, which it does
+/// not take; put down out at sea it buries none.
+#[test]
+fn a_stamp_names_the_buildings_its_land_would_bury() {
+    use lyceum_foundry::stamp::Stamp;
+    let (_dir, world) = super::sample::sample("stamp-buries");
+    let s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let holtburg = 0xA9B4u16;
+    let standing = s.statics(holtburg).unwrap().buildings.len();
+    assert!(standing > 0, "Holtburg has buildings");
+    // A stamp of a whole landblock: 8 steps a side on the retail land.
+    let stamp = Stamp::copy(&s, (0, 0), (8, 8), false);
+    let corner = (u32::from(holtburg >> 8) * 8, u32::from(holtburg & 0xFF) * 8);
+    let buried = stamp.buried(&s, corner);
+    assert_eq!(
+        buried.iter().filter(|(lb, _)| *lb == holtburg).count(),
+        standing,
+        "every building of the landblock"
+    );
+    // The far south-west of the world is open sea.
+    assert!(stamp.buried(&s, (0, 0)).is_empty());
+}

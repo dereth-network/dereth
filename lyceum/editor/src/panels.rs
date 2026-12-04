@@ -1284,6 +1284,7 @@ impl EditorApp {
                 }
             });
         }
+        self.stamps_panel(ui, out);
         let _ = step_brush;
     }
 
@@ -2532,6 +2533,12 @@ impl EditorApp {
         }
         if !in_world {
             self.vertex_marks.clear();
+        } else if self.mode == Mode::Terrain
+            && self.look.is_none()
+            && self.stamps.mode != super::StampMode::Off
+        {
+            self.vertex_marks.clear();
+            self.stamp_marks(painter, &view, pointer);
         } else if self.mode == Mode::Terrain
             && self.look.is_none()
             && matches!(self.panels.brush, Brush::Scenery(_))

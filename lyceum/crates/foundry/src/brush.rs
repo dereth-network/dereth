@@ -257,7 +257,7 @@ pub fn line_vertices(grid: &LandGrid, from: (f32, f32), to: (f32, f32)) -> Vec<(
 
 /// Whether grid point `(gx, gy)` can be written: every landblock it is a vertex of (two along an
 /// edge, four at a corner) is in the world's files; `held` keeps each landblock's answer.
-fn writable(
+pub(crate) fn writable(
     session: &Session,
     held: &mut std::collections::HashMap<u16, bool>,
     gx: u32,

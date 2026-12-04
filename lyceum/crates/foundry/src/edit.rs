@@ -7556,7 +7556,7 @@ impl Session {
 }
 
 /// Every key [`label_of`] gives, for an editor to have words for each.
-pub const LABELS: [&str; 30] = [
+pub const LABELS: [&str; 31] = [
     "place_static",
     "move_static",
     "remove_static",
@@ -7586,6 +7586,7 @@ pub const LABELS: [&str; 30] = [
     // What an edit makes of the vertices' changes ([`Session::apply_as`]).
     "road_line",
     "fill",
+    "paste",
     // What the history list adds: the start, and a step that said nothing of itself.
     "opened",
     "change",

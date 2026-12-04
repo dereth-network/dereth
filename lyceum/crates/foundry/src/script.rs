@@ -39,6 +39,13 @@
 //! at = [30.0, 40.0]
 //!
 //! [[edit]]
+//! do = "paste"                     # a stamp (a folder its library keeps) put down, its
+//! stamp = "stamps/gate"            # south-west corner at the vertex nearest at, turned a
+//! landblock = "A9B4"               # quarter turn clockwise turns times
+//! at = [24.0, 24.0]
+//! turns = 1
+//!
+//! [[edit]]
 //! do = "spawn"
 //! weenie = "guide"                 # a pack's weenie by its symbol, or a class id
 //! landblock = "A9B4"
@@ -144,6 +151,15 @@ pub enum Action {
         terrain: u16,
         landblock: u16,
         at: [f32; 2],
+    },
+    /// The stamp kept in folder `stamp` put down with its south-west corner at the vertex
+    /// nearest `at` (landblock meters of `landblock`), turned a quarter turn clockwise `turns`
+    /// times ([`crate::stamp`]).
+    Paste {
+        stamp: std::path::PathBuf,
+        landblock: u16,
+        at: [f32; 2],
+        turns: u32,
     },
     /// One dab of a brush, centered in landblock meters.
     Brush {
@@ -360,6 +376,24 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
                 landblock: landblock(t)?,
                 from: pair("from")?,
                 to: pair("to")?,
+            }
+        }
+        "paste" => {
+            let at =
+                place(t)?.ok_or("a paste says where its south-west corner goes: at = [x, y]")?;
+            Action::Paste {
+                stamp: t
+                    .get("stamp")
+                    .and_then(toml::Value::as_str)
+                    .map(std::path::PathBuf::from)
+                    .ok_or("a paste names its stamp's folder: stamp = \"stamps/gate\"")?,
+                landblock: landblock(t)?,
+                at: [at.x, at.y],
+                turns: t
+                    .get("turns")
+                    .and_then(toml::Value::as_integer)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0),
             }
         }
         "fill" => {
@@ -677,6 +711,17 @@ impl Session {
                     "road_line",
                     &format!("{landblock:04X}"),
                 )
+            }
+            Action::Paste {
+                stamp,
+                landblock,
+                at,
+                turns,
+            } => {
+                let s = crate::stamp::Stamp::read(stamp).map_err(Error::Refused)?;
+                let o = crate::pick::block_origin(*landblock);
+                let corner = brush::vertex_at(&self.grid(), o.x + at[0], o.y + at[1]);
+                s.turned(*turns).paste(self, corner)
             }
             Action::Fill {
                 terrain,

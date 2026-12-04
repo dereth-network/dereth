@@ -44,7 +44,10 @@
 //! square when it has no room yet, the best of a kind: `corridor`, `corner`, `tee`, `cross`, `tile`,
 //! `dead end`, `stairs`, or `any`; `dead ends` closes every doorway left free with one); `inside` (the camera put in the middle of the pack's cell of that symbol in
 //! the camera's landblock); `brush` (`kind`, `amount`, `value`, `radius`); `shape` (how the
-//! brush is put down: `brush`, `line` for the road brush, `fill` for the terrain brush); `select` (`landblock` and
+//! brush is put down: `brush`, `line` for the road brush, `fill` for the terrain brush);
+//! `stamp` (what the stamps do with the pointer: `select`, `paste` or `off`), `stamp_spawns`,
+//! `stamp_copy` (`copy` or `clone`), `stamp_turn` (quarter turns), `stamp_save` and `stamp_load`
+//! (a stamp of the library by name); `select` (`landblock` and
 //! `static` or `index`); `pointer` (pixels) or `pointer_at` (`at` with no height is `lift` meters
 //! over the ground); `press`; `drag` (`handle`: `x`, `y`, `z` or `turn`, and `by`: pixels along an
 //! arrow, degrees round the ring), which takes the frames after it; `key` (a key pressed and let
@@ -174,6 +177,15 @@ pub struct Step {
     pub brush: Option<BrushChoice>,
     /// How the brush is put down: `brush`, `line` (the road brush) or `fill` (the terrain brush).
     pub shape: Option<String>,
+    /// What the stamps do with the pointer: `select`, `paste` or `off`; the area copied (`copy`)
+    /// or cloned (`clone`), with its spawns when `stamp_spawns`; the stamp turned so many quarter
+    /// turns; kept in the library by name, or taken from it.
+    pub stamp: Option<String>,
+    pub stamp_copy: Option<String>,
+    pub stamp_spawns: Option<bool>,
+    pub stamp_turn: Option<u32>,
+    pub stamp_save: Option<String>,
+    pub stamp_load: Option<String>,
     pub select: Option<(u16, StaticName)>,
     pub pointer: Option<Pointer>,
     pub press: Option<bool>,
@@ -455,6 +467,16 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
         .get("shape")
         .and_then(toml::Value::as_str)
         .map(str::to_owned);
+    let text = |k: &str| t.get(k).and_then(toml::Value::as_str).map(str::to_owned);
+    s.stamp = text("stamp");
+    s.stamp_copy = text("stamp_copy");
+    s.stamp_spawns = t.get("stamp_spawns").and_then(toml::Value::as_bool);
+    s.stamp_turn = t
+        .get("stamp_turn")
+        .and_then(toml::Value::as_integer)
+        .and_then(|n| u32::try_from(n).ok());
+    s.stamp_save = text("stamp_save");
+    s.stamp_load = text("stamp_load");
     if let Some(sel) = table(t, "select")? {
         let name = match (sel.get("static"), sel.get("index")) {
             (Some(toml::Value::String(n)), None) => {
