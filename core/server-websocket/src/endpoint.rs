@@ -577,11 +577,49 @@ fn accept_loop(
     }
 }
 
-/// A connection's socket: until `until` is cleared, a read waits no later than it.
+/// What a connection's socket needs of the TCP stream under it.
+trait Tcp: Read + Write + Send + std::fmt::Debug {
+    fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()>;
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+impl Tcp for TcpStream {
+    fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()> {
+        Self::set_nonblocking(self, nonblocking)
+    }
+
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        Self::set_read_timeout(self, timeout)
+    }
+}
+
+/// A connection's socket: until `until` is cleared, a read waits no later than it. A write never
+/// waits: it sends what there is room for, and when there is none it reports would-block having
+/// sent nothing. A blocking write whose wait for room runs out may still have sent its bytes (on
+/// Windows it does), and the WebSocket above, holding them, would send them again.
 #[derive(Debug)]
 struct Socket {
-    tcp: TcpStream,
+    tcp: Box<dyn Tcp>,
     until: Option<Instant>,
+    /// Whether reads return at once rather than wait.
+    nonblocking: bool,
+}
+
+impl Socket {
+    fn new(tcp: impl Tcp + 'static, until: Option<Instant>) -> Self {
+        Self {
+            tcp: Box::new(tcp),
+            until,
+            nonblocking: false,
+        }
+    }
+
+    /// Makes reads return at once (`true`) or wait (`false`).
+    fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()> {
+        self.tcp.set_nonblocking(nonblocking)?;
+        self.nonblocking = nonblocking;
+        Ok(())
+    }
 }
 
 impl Read for Socket {
@@ -599,7 +637,15 @@ impl Read for Socket {
 
 impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.tcp.write(buf)
+        if self.nonblocking {
+            return self.tcp.write(buf);
+        }
+        self.tcp.set_nonblocking(true)?;
+        let wrote = self.tcp.write(buf);
+        // Back to waiting reads. Should that fail, what was written was still sent, and is
+        // reported as sent.
+        let _ = self.tcp.set_nonblocking(false);
+        wrote
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -678,15 +724,9 @@ fn connection(
     stop: &AtomicBool,
 ) -> Result<(), String> {
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
-    // A write gives way as a read does: what waits for a client never holds up what comes from it.
-    stream
-        .set_write_timeout(Some(POLL))
-        .map_err(|e| e.to_string())?;
     stream.set_nodelay(true).map_err(|e| e.to_string())?;
-    let stream = Socket {
-        tcp: stream,
-        until: Some(Instant::now() + config.handshake_timeout),
-    };
+    // A write never waits (`Socket`): what waits for a client never holds up what comes from it.
+    let stream = Socket::new(stream, Some(Instant::now() + config.handshake_timeout));
     let stream = match &config.tls {
         Some(tls) => Stream::Tls(Box::new(rustls::StreamOwned::new(
             rustls::ServerConnection::new(Arc::clone(tls)).map_err(|e| e.to_string())?,
@@ -1015,9 +1055,12 @@ fn patch_connection(
 /// A patch stream's connection as its route writes to it: each write goes as one binary message
 /// of at most [`PATCH_MESSAGE`], and no more than the client has granted ([`PATCH_WINDOW`] at
 /// first, then what its own messages grant, never more than [`PATCH_MOST_CREDIT`] held at once).
-/// A write that may send nothing waits for the client's grant; one that finds no room in the
-/// connection waits for it to take what was sent. Either fails as timed out once it has waited
-/// its stall ([`Self::set_stall`]), and as interrupted when the endpoint stops.
+/// A write first sends what an earlier one left held, waiting for room in the connection while
+/// it takes the client's grants, and then, if it may send nothing, waits for the client's grant;
+/// either wait fails as timed out once it has waited its stall ([`Self::set_stall`]). Its message
+/// then goes as the connection has room, or is held for the next write or the flush. So a write
+/// that fails has taken none of its bytes, and one tried again sends nothing twice. Once the
+/// endpoint stops, a write fails, and not as interrupted, which a writer would try again.
 pub struct PatchSocket<'a> {
     ws: &'a mut WebSocket<Stream>,
     stop: &'a AtomicBool,
@@ -1053,7 +1096,7 @@ impl<'a> PatchSocket<'a> {
         self.stall = stall;
     }
 
-    /// The stream's bytes sent so far.
+    /// The stream's bytes written so far: sent, or held to go with the next write or the flush.
     #[must_use]
     pub const fn sent(&self) -> u64 {
         self.sent
@@ -1061,10 +1104,7 @@ impl<'a> PatchSocket<'a> {
 
     fn stopped(&self) -> io::Result<()> {
         if self.stop.load(Ordering::SeqCst) {
-            Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "the endpoint stopped",
-            ))
+            Err(io::Error::other("the endpoint stopped"))
         } else {
             Ok(())
         }
@@ -1097,8 +1137,7 @@ impl<'a> PatchSocket<'a> {
 
     /// Takes every grant already waiting, without waiting for more.
     fn take_waiting(&mut self) -> io::Result<()> {
-        let tcp = &self.ws.get_mut().socket().tcp;
-        tcp.set_nonblocking(true)?;
+        self.ws.get_mut().socket().set_nonblocking(true)?;
         let taken = loop {
             match self.take_one() {
                 Ok(true) => {}
@@ -1106,7 +1145,7 @@ impl<'a> PatchSocket<'a> {
                 Err(e) => break Err(e),
             }
         };
-        self.ws.get_mut().socket().tcp.set_nonblocking(false)?;
+        self.ws.get_mut().socket().set_nonblocking(false)?;
         taken
     }
 
@@ -1125,7 +1164,8 @@ impl<'a> PatchSocket<'a> {
         Ok(())
     }
 
-    /// Writes out what the connection holds, waiting for room.
+    /// Writes out what the connection holds, waiting for room: while there is none, it waits on
+    /// the client, taking what it grants.
     fn drain(&mut self) -> io::Result<()> {
         let since = Instant::now();
         loop {
@@ -1139,6 +1179,7 @@ impl<'a> PatchSocket<'a> {
                             format!("the client took nothing for {} s", self.stall.as_secs()),
                         ));
                     }
+                    self.take_one()?;
                 }
                 Err(e) => return Err(io::Error::other(e.to_string())),
             }
@@ -1151,6 +1192,8 @@ impl Write for PatchSocket<'_> {
         if buf.is_empty() {
             return Ok(0);
         }
+        self.stopped()?;
+        self.drain()?;
         if self.allowance < PATCH_WINDOW / 2 {
             self.take_waiting()?;
         }
@@ -1165,9 +1208,11 @@ impl Write for PatchSocket<'_> {
             Err(e) if would_block(&e) => {}
             Err(e) => return Err(io::Error::other(e.to_string())),
         }
-        self.drain()?;
         self.allowance -= n as u64;
         self.sent += n as u64;
+        // The message is taken. What the connection has no room for now, or fails to send, waits
+        // for the next write or the flush, which wait for room or report the failure.
+        let _ = self.ws.flush();
         Ok(n)
     }
 
@@ -1175,3 +1220,6 @@ impl Write for PatchSocket<'_> {
         self.drain()
     }
 }
+
+#[cfg(test)]
+mod tests;
