@@ -161,6 +161,19 @@ pub fn int(world: &World, id: ObjectId, key: u32) -> Option<i64> {
     }
 }
 
+/// The container or wielder an object's description names, `None` for none: the game keeps "held
+/// by nothing" as a zero id, which an object loose in the world is given again each time its
+/// description is sent anew while the client holds it.
+pub(crate) fn holder(id: Option<ObjectId>) -> Option<ObjectId> {
+    id.filter(|c| c.0 != 0)
+}
+
+/// Where an object is worn or wielded, `None` where it is not: the game keeps "no slot" as a zero,
+/// given to an object loose in the world as its description is sent anew.
+pub(crate) fn slot(location: Option<u32>) -> Option<u32> {
+    location.filter(|l| *l != 0)
+}
+
 fn extra_int(w: &Weenie, a: Option<&AppraisalProfile>, n: u32) -> Option<i64> {
     let d = &w.pwd;
     let opt = |v: Option<u32>| v.map(i64::from);
@@ -168,13 +181,13 @@ fn extra_int(w: &Weenie, a: Option<&AppraisalProfile>, n: u32) -> Option<i64> {
     match n {
         0 => Some(i64::from(d.obj_type)),
         1 => Some(i64::from(d.icon_id)),
-        2 => d.container_id.map(|c| i64::from(c.0)),
+        2 => holder(d.container_id).map(|c| i64::from(c.0)),
         4 => d.items_capacity.map(i64::from),
         5 => d.containers_capacity.map(i64::from),
         6 => d.stack_size.map(i64::from),
         7 => d.max_stack_size.map(i64::from),
         8 => d.spell_id.map(i64::from),
-        10 => d.wielder_id.map(|c| i64::from(c.0)),
+        10 => holder(d.wielder_id).map(|c| i64::from(c.0)),
         11 => opt(d.location),
         13 => opt(d.priority),
         14 => opt(d.valid_locations),
@@ -487,8 +500,8 @@ pub fn properties(world: &World, id: ObjectId, only: Option<&str>) -> Value {
         }
     }
     for (k, v) in [
-        (2, d.container_id),
-        (3, d.wielder_id),
+        (2, holder(d.container_id)),
+        (3, holder(d.wielder_id)),
         (26, d.monarch),
         (32, d.house_owner_iid),
         (44, d.pet_owner),

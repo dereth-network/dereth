@@ -1543,11 +1543,37 @@ pub static ROWS: &[Behaviour] = &[
         says: "A plugin hears which of an object's properties changed and that it walked more than \
                a metre; reads its 64-bit, float, string, boolean and data-id properties and what \
                the client knows of a creature's health; and finds objects by property conditions, \
-               class, nearness and a predicate of its own.",
+               class, nearness and a predicate of its own, but not one out of the world, though \
+               still held by id, until it stands in the world again.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-OBJECTS"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.objects.a-search-finds-a-server-object-only-while-it-is-drawn",
+        says: "On every frame, a plugin's search of the world's objects finds a server object \
+               standing in the world exactly while it is drawn: not one left behind when its \
+               landblock is let go, one waiting for a landblock still loading, or one sent and \
+               not yet standing, and always one drawn, after a walk away and back however long \
+               it took.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1690-FOUND-AS-DRAWN"),
+        station: "dereth-client-runtime::lib::app::tests::found_as_drawn::a_search_finds_a_server_object_on_every_frame_exactly_while_it_is_drawn",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.objects.an-object-sent-again-while-held-is-still-loose-in-the-world",
+        says: "An object on the ground that the server sends again while the client holds it, as \
+               it does when the player comes back after it forgot the object, still reads to a \
+               plugin as having no container, wielder or slot: a search for what is loose in the \
+               world finds it, and the plugin hears no change to any of them.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1690-SENT-AGAIN-LOOSE"),
+        station: "dereth-testkit::cpu::plugins::scenario_an_object_sent_again_while_held_is_still_loose_in_the_world",
         tier: Tier::Cpu,
     },
     behaviour! {

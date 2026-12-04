@@ -367,8 +367,8 @@ impl Call<'_, '_> {
             "icon" => Value::from(d.icon_id),
             "type" => Value::from(d.obj_type),
             "wcid" => Value::from(d.wcid),
-            "container" => Value::from(d.container_id.map(|c| c.0)),
-            "wielder" => Value::from(d.wielder_id.map(|c| c.0)),
+            "container" => Value::from(crate::reads::holder(d.container_id).map(|c| c.0)),
+            "wielder" => Value::from(crate::reads::holder(d.wielder_id).map(|c| c.0)),
             "stack" => Value::from(d.stack_size.map(u32::from)),
             "value" => Value::from(d.value),
             "burden" => Value::from(d.burden.map(u32::from)),
@@ -382,7 +382,7 @@ impl Call<'_, '_> {
             "uses" => Value::from(d.structure.map(u32::from)),
             "max_uses" => Value::from(d.max_structure.map(u32::from)),
             "max_stack" => Value::from(d.max_stack_size.map(u32::from)),
-            "slot" => Value::from(d.location),
+            "slot" => Value::from(crate::reads::slot(d.location)),
             "material" => Value::from(d.material_type),
             "workmanship" => Value::from(d.workmanship.map(f64::from)),
             "plural" => Value::from(d.plural_name.clone()),
@@ -484,10 +484,14 @@ impl Call<'_, '_> {
                     && contains
                         .as_deref()
                         .is_none_or(|c| d.name.to_lowercase().contains(c))
-                    && container.is_none_or(|c| d.container_id.map(|x| i64::from(x.0)) == Some(c))
+                    && container.is_none_or(|c| {
+                        crate::reads::holder(d.container_id).map(|x| i64::from(x.0)) == Some(c)
+                    })
                     && kind.is_none_or(|t| i64::from(d.obj_type) == t)
                     && wcid.is_none_or(|c| i64::from(d.wcid) == c)
-                    && wielder.is_none_or(|c| d.wielder_id.map(|x| i64::from(x.0)) == Some(c))
+                    && wielder.is_none_or(|c| {
+                        crate::reads::holder(d.wielder_id).map(|x| i64::from(x.0)) == Some(c)
+                    })
                     && match class {
                         Value::Nil => true,
                         Value::Str(s) => crate::reads::class_of(w).1.eq_ignore_ascii_case(s),
@@ -504,6 +508,8 @@ impl Call<'_, '_> {
                     })
             })
             .filter(|(k, _)| Some(*k) != player || monster.is_none())
+            // What is out of the world is not drawn, and is not found until it stands in it again.
+            .filter(|(k, _)| !f.places.out_of_world(*k))
             .filter(|(k, _)| parity.as_ref().is_none_or(|p| p.contains(k)))
             .filter(|(k, _)| {
                 within.is_none_or(|r| {

@@ -1,5 +1,5 @@
 -- Objects: what changed about one, where one walked, every property type, what the client knows of
--- a creature's health, and finding objects by their properties.
+-- a creature's health, finding objects by their properties, and not finding one out of the world.
 local RING, DRUDGE = 0x80000011, 0x80000021
 on("world.object_changed", function(e)
 	print("changed", string.format("0x%08X", e.id), table.concat(e.changed, ","))
@@ -33,4 +33,8 @@ commands.add("look", "appraise and read", function()
 		local ok, err = pcall(function() return game.world:find{ where = { { type = "colour", key = 1 } } } end)
 		print("bad", ok, string.find(tostring(err), "type is one of", 1, true) ~= nil)
 	end)
+end)
+-- Whether the creature is found, and whether it is still held by id.
+commands.add("near", "find the creature", function()
+	print("near", ids(game.world:find{ name = "Drudge Skulker" }), game.world:get(DRUDGE) ~= nil)
 end)

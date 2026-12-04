@@ -247,7 +247,7 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | function | answers |
 |---|---|
 | `game.world:get(id)` | the object with that id, or nil |
-| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (metres from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them |
+| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (metres from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them. An object out of the world (left behind when the client lets its landblock go, or waiting for a landblock still loading) is not found until it stands in the world again, as it is not drawn; `get` still answers it by id |
 | `game.world:find(filter, pred)` | as `find`, keeping only the objects for which `pred(obj)` is true (the filter may be left out: `game.world:find(pred)`) |
 | `game.world:first(filter, pred)` | the first object `find` answers, or nil |
 | `game.selection()` | the selected object, or nil |
@@ -283,6 +283,9 @@ profiles store it).
 | `obj:health()` | what the client knows of its health: `{ current, max, fraction }` for the player, a fellow (the fellowship's figures) or a creature it has appraised; `{ fraction }` for the selected object's health bar alone; nil when it knows nothing |
 | `obj:appraisal()` | the last appraisal, or nil: `{ success, ints, int64s, floats, strings, bools, spells }`, each table keyed by property number, `spells` a list of spell ids |
 | `obj:properties([type])` | every property the client knows of it, `{ ints, int64s, floats, strings, bools, dids, iids }`, each table keyed by property number: what its public description told every client, under the game's own property numbers (its type 1, burden 5, stack 12, value 19, icon 8, container 2, …), then what the last appraisal added, then its own qualities (the character's); with `type` (`int`, `string`, …), that type's table alone; nil once it is gone |
+
+`obj.container` and `obj.wielder` are nil for an object loose in the world, and so is
+`obj.slot` for one not worn or wielded, however often the server sends the object again.
 
 Its fields also give `obj.uses` and `obj.max_uses` (a kit's or a tool's), `obj.max_stack`,
 `obj.slot` (where it is worn or wielded), `obj.material`, `obj.workmanship`, `obj.plural`,

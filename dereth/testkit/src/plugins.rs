@@ -201,6 +201,8 @@ pub struct ScriptedPlaces {
     /// steps off one, moving across it, but no walking route takes it, and a journey that only a
     /// drop off it would carry on fails, naming the drop.
     pub ledges: Vec<(Position, Position, f64)>,
+    /// The objects out of the world: held by id, but standing in no cell, so not drawn.
+    pub out_of_world: std::collections::BTreeSet<u32>,
 }
 
 /// How near a closed door's middle the character comes before it stops the character, metres.
@@ -260,6 +262,10 @@ impl Places for ScriptedPlaces {
 
     fn object(&self, id: ObjectId) -> Option<Position> {
         self.objects.get(&id.0).copied()
+    }
+
+    fn out_of_world(&self, id: ObjectId) -> bool {
+        self.out_of_world.contains(&id.0)
     }
 
     fn autorun(&self) -> bool {
@@ -1537,6 +1543,17 @@ impl PluginRun {
     pub fn move_object(&mut self, id: u32, ns: f64, ew: f64) {
         if let Some(p) = dereth_plugin_host::places::from_coords(ns, ew, 0.0) {
             self.places.objects.insert(id, p);
+        }
+        self.frame();
+    }
+
+    /// Object `id` leaves the world while the client still holds it (its cell let go), or, with
+    /// `out` false, stands in it again.
+    pub fn out_of_world(&mut self, id: u32, out: bool) {
+        if out {
+            self.places.out_of_world.insert(id);
+        } else {
+            self.places.out_of_world.remove(&id);
         }
         self.frame();
     }

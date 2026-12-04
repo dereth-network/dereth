@@ -179,6 +179,7 @@ dereth_testkit::scenarios! {
     scenario_follow_brings_another_client_to_the_leader => follow_brings_another_client_to_the_leader ["plugins.samples.follow-brings-another-client-to-the-leader"],
     scenario_a_plugin_reads_each_message_decoded_and_can_send_none => a_plugin_reads_each_message_decoded_and_can_send_none ["plugins.messages.a-plugin-reads-each-message-decoded-and-can-send-none"],
     scenario_a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties => a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties ["plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties"],
+    scenario_an_object_sent_again_while_held_is_still_loose_in_the_world => an_object_sent_again_while_held_is_still_loose_in_the_world ["plugins.objects.an-object-sent-again-while-held-is-still-loose-in-the-world"],
     scenario_a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options => a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options ["plugins.character.a-plugin-reads-the-characters-fellowship-titles-augmentations-bars-and-options"],
     scenario_utilitybelts_additions_to_the_expression_language_evaluate_as_documented => utilitybelts_additions_to_the_expression_language_evaluate_as_documented ["plugins.automation.utilitybelts-additions-to-the-expression-language-evaluate-as-documented"],
     scenario_a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world => a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world ["plugins.overlay.a-plugin-draws-lines-rings-squares-text-and-nametags-in-the-world"],
@@ -2725,6 +2726,88 @@ fn a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties() {
         "objects",
         "plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties",
     );
+}
+
+/// A life stone on the ground, created once and then sent again with the same instance while the
+/// client holds it, as a server does when the player comes back after it forgot the stone: a
+/// plugin reads it as loose in the world each time, with no container, wielder or slot, finds it
+/// by that, and hears no change to any of them.
+fn an_object_sent_again_while_held_is_still_loose_in_the_world() {
+    use dereth_client_model::RecordingSink;
+    use dereth_primitives::{ObjectId, ServerTime};
+    use dereth_protocol::objects::ObjectCreatePayload;
+    use dereth_protocol::types::{physicsdesc, PositionWire};
+
+    const STONE: u32 = 0x7000_0301;
+    const MAIN: &str = r#"
+on("world.object_changed", function(e)
+	print("changed", table.concat(e.changed, ","))
+end)
+commands.add("check", "is the stone loose in the world", function()
+	local loose = game.world:find(function(o) return o.container == nil and o.wielder == nil end)
+	local found = false
+	for _, o in ipairs(loose) do
+		found = found or o.id == 0x70000301
+	end
+	local o = game.world:get(0x70000301)
+	print("stone", tostring(o.container), tostring(o.wielder), tostring(o.slot), found,
+		#game.world:find({ container = 0 }), #game.world:find({ wielder = 0 }))
+end)
+"#;
+    let stone = || {
+        let mut p = ObjectCreatePayload {
+            id: ObjectId(STONE),
+            ..ObjectCreatePayload::default()
+        };
+        p.wdesc.name = "Life Stone".into();
+        p.physicsdesc.bitfield |= physicsdesc::flags::POSITION;
+        p.physicsdesc.position = Some(PositionWire {
+            objcell_id: 0xA9B4_0021,
+            frame: dereth_protocol::types::Frame::default(),
+        });
+        p.physicsdesc.timestamps.instance = 1;
+        p
+    };
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "stone".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.stone\"\nname = \"Stone\"\nversion = \"1.0.0\"\napi = \"0.7\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), MAIN.as_bytes().to_vec()),
+        ]
+        .into(),
+    });
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    let mut sink = RecordingSink::default();
+    run.world_mut()
+        .create_or_merge(&stone(), ServerTime(1.0), &mut sink)
+        .expect("the stone is created");
+    run.advance(0.5);
+    run.type_line("/check");
+    run.advance(0.5);
+    assert!(
+        run.world_mut()
+            .create_or_merge(&stone(), ServerTime(30.0), &mut sink)
+            .is_err(),
+        "the second create merges into the stone the client holds"
+    );
+    run.advance(0.5);
+    run.type_line("/check");
+    run.advance(0.5);
+    assert_eq!(
+        run.console("test.stone"),
+        [
+            "stone\tnil\tnil\tnil\ttrue\t0\t0",
+            "stone\tnil\tnil\tnil\ttrue\t0\t0"
+        ],
+        "the stone, created and then sent again"
+    );
+    note_asserted("plugins.objects.an-object-sent-again-while-held-is-still-loose-in-the-world");
 }
 
 fn a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options() {

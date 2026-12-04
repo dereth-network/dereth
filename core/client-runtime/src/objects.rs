@@ -1095,6 +1095,40 @@ impl ObjectStream {
         self.presences.get(&id)
     }
 
+    /// Whether server object `id` is out of the world: the server placed it in the world, but it
+    /// stands in no cell now (its cell was let go and it waits for it to come back, its block is
+    /// not whole yet, or its body has not entered yet), so it is not drawn. An object a holder
+    /// carries goes with its holder. The player is never out of it here, nor is anything the
+    /// player holds or anything in a container.
+    ///
+    /// The cell is the one the object's body was last published in
+    /// ([`Self::publish_physics_cells`], and every release of a cell), which is the cell the draw
+    /// asks of the body (`WorldState::object_draw_cell`): so a frame hook, run before the frame's
+    /// object sync, reads what the last frame drew.
+    #[must_use]
+    pub fn out_of_world(&self, id: ObjectId) -> bool {
+        let mut id = id;
+        for _ in 0..=self.presences.len() {
+            if self.world.player == Some(id) {
+                return false;
+            }
+            let Some(p) = self.world.physics(id) else {
+                return false;
+            };
+            match p.parent {
+                Some((holder, _)) => id = holder,
+                None => {
+                    return p.cell.is_none()
+                        && self
+                            .presences
+                            .get(&id)
+                            .is_some_and(|e| e.position.is_some());
+                }
+            }
+        }
+        false
+    }
+
     /// The whole physics state word, from the one place
     /// it is stored.
     ///

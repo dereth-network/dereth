@@ -84,6 +84,9 @@ say = "/xp reset"          # typed in the chat bar
 # map_click = { ns = 42.3, ew = 33.8, button = "right", shift = true }
                            # the player presses the game's map there (left, no modifier, by default)
 # select = 0x80000051      # the object is selected, as a click on it in the world selects it
+# leave_world = 0x80000051 # the object leaves the world but is still held by id, as when the
+                           # client lets its cell go: it is not drawn
+# enter_world = 0x80000051 # it stands in the world again
 # choose = "main.log"      # the player chooses rows of a list (from 1), or a tab of a tabs node, ...
 # rows = [2]               # ... these
 # hear = { kind = "tell", from = "Bob", id = 0x50000002, text = "hi" }

@@ -25,11 +25,11 @@ use super::*;
 
 /// The forget time of the server's create set: an object out of it this long is forgotten, and
 /// created afresh when it comes back into it.
-const FORGET: f64 = 21.0;
+pub(super) const FORGET: f64 = 21.0;
 /// How far round the player's outdoor cell the server's create set reaches, squared, in cells.
 const CREATE_SET_CELLS_SQ: i32 = 13;
 /// How often the server looks at the player's create set.
-const SERVER_TICK: f64 = 0.25;
+pub(super) const SERVER_TICK: f64 = 0.25;
 
 /// A small seeded generator: the same seed draws the same rounds.
 struct Draws(u64);
@@ -97,7 +97,7 @@ fn ground(app: &App<NullShell>, block: u16, x: f32, y: f32) -> f32 {
         .expect("the ground")
 }
 
-fn on_ground(app: &App<NullShell>, block: u16, x: f32, y: f32) -> Position {
+pub(super) fn on_ground(app: &App<NullShell>, block: u16, x: f32, y: f32) -> Position {
     outdoors(block, x, y, ground(app, block, x, y))
 }
 
@@ -108,7 +108,7 @@ fn block_xy(cell: CellId) -> (i32, i32) {
 
 /// Whether the server would count `obj` in the create set of a player at `player`: an object in
 /// a dungeon only from that dungeon, an outdoor one from outdoors within the round window.
-fn in_create_set(player: Position, obj: Position) -> bool {
+pub(super) fn in_create_set(player: Position, obj: Position) -> bool {
     let inside = |p: Position| p.cell.0 & 0xFFFF >= 0x100;
     if inside(obj) || inside(player) {
         return inside(obj) && inside(player) && obj.cell.landblock() == player.cell.landblock();

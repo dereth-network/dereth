@@ -234,6 +234,13 @@ pub trait Places {
     fn moving(&self, _id: dereth_primitives::ObjectId) -> Option<bool> {
         None
     }
+    /// Whether an object the server placed in the world is out of it now: it stands in no cell
+    /// (its cell was let go and it waits for it to come back, or its block is not whole yet), so
+    /// it is not drawn, and neither is what it holds. `false` for one in a container, for the
+    /// player and what the player holds, and where it cannot tell.
+    fn out_of_world(&self, _id: dereth_primitives::ObjectId) -> bool {
+        false
+    }
     /// Whether the run lock (autorun) is on.
     fn autorun(&self) -> bool;
     /// Whether a straight line from `from` to `to` is clear of the world (its walls, the ground,
@@ -291,6 +298,10 @@ impl Places for StreamPlaces<'_> {
 
     fn moving(&self, id: dereth_primitives::ObjectId) -> Option<bool> {
         self.objects.presence(id).and_then(|p| p.moving)
+    }
+
+    fn out_of_world(&self, id: dereth_primitives::ObjectId) -> bool {
+        self.objects.out_of_world(id)
     }
 
     fn autorun(&self) -> bool {

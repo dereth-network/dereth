@@ -1776,7 +1776,8 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         Kind::Move { item, container } => {
             let arrived = container_of(item) == Some(container)
                 || (Some(container) == player
-                    && weenie(item).is_some_and(|x| x.pwd.wielder_id.is_none())
+                    && weenie(item)
+                        .is_some_and(|x| crate::reads::holder(x.pwd.wielder_id).is_none())
                     && container_of(item)
                         .is_some_and(|c| c == container || container_of(c) == Some(container))
                     && s.frames > 1
@@ -1789,7 +1790,9 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         }
         Kind::Drop(item) => {
             let on_ground = weenie(item).is_none_or(|x| {
-                x.pwd.container_id.is_none() && x.pwd.wielder_id.is_none() && !x.waiting
+                crate::reads::holder(x.pwd.container_id).is_none()
+                    && crate::reads::holder(x.pwd.wielder_id).is_none()
+                    && !x.waiting
             }) && s.frames > 1;
             item_request(s, item, on_ground)
         }
