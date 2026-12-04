@@ -516,19 +516,40 @@ pub fn local_land<'a>(lands: &'a [PathBuf], world: &str) -> Option<&'a Path> {
 /// A world folder started from a land this computer built: every file of the land's folder
 /// `land` copied into `to`, so a server serving that land sends only what it serves over it.
 ///
+/// Each file is copied beside its place first, in order of name, and put in place once every one
+/// has copied, so a copy that fails (a full disk) leaves `to` as it was, and the next start tries
+/// again.
+///
 /// # Errors
 /// A file that won't copy.
 pub fn seed_from_land(land: &Path, to: &Path) -> std::io::Result<usize> {
+    const PART: &str = "part";
     std::fs::create_dir_all(to)?;
-    let mut copied = 0;
+    let mut files = Vec::new();
     for e in std::fs::read_dir(land)? {
         let path = e?.path();
         if path.is_file() {
-            std::fs::copy(&path, to.join(path.file_name().unwrap_or_default()))?;
-            copied += 1;
+            let name = path.file_name().unwrap_or_default().to_owned();
+            files.push((path, to.join(&name)));
         }
     }
-    Ok(copied)
+    files.sort();
+    let copied = files.iter().try_for_each(|(from, dest)| {
+        std::fs::copy(from, dest.with_added_extension(PART)).map(drop)
+    });
+    if let Err(e) = copied {
+        for (_, dest) in &files {
+            let part = dest.with_added_extension(PART);
+            if part.is_file() {
+                let _ = std::fs::remove_file(part);
+            }
+        }
+        return Err(e);
+    }
+    for (_, dest) in &files {
+        std::fs::rename(dest.with_added_extension(PART), dest)?;
+    }
+    Ok(files.len())
 }
 
 /// When a world's folder was last written: the newest of its files' times.
@@ -1030,5 +1051,36 @@ mod tests {
         );
         assert_eq!(local_land(&reversed, &world(1003)), None);
         assert_eq!(local_land(&reversed, "World"), None, "not a land's world");
+    }
+
+    /// Behaviour: none (tooling: a world on a land this computer built starts from it)
+    /// A world's folder is started from a land whole or not at all: a file that won't copy leaves
+    /// none of the land's files in the folder, so the next start finds it empty and tries again.
+    #[test]
+    fn a_start_from_a_land_that_fails_leaves_the_folder_as_it_was() {
+        let scratch = dereth_dat::testing::ScratchDir::new("overlay-seed-fails").expect("scratch");
+        let land = scratch.path().join("land");
+        std::fs::create_dir_all(&land).unwrap();
+        for name in ["overlay_cell.dat", "overlay_portal.dat", "world.toml"] {
+            std::fs::write(land.join(name), name).unwrap();
+        }
+        let to = scratch.path().join("world");
+        // A copy that cannot be written, after the containers have copied: something already
+        // stands where the last file is copied to.
+        std::fs::create_dir_all(to.join("world.toml.part")).unwrap();
+        assert!(seed_from_land(&land, &to).is_err());
+        assert!(
+            ["overlay_cell.dat", "overlay_portal.dat", "world.toml"]
+                .iter()
+                .all(|name| !to.join(name).exists() && !to.join(format!("{name}.part")).is_file()),
+            "nothing of the land is left"
+        );
+        assert!(open_folder(&to).unwrap().containers().is_empty());
+        std::fs::remove_dir(to.join("world.toml.part")).unwrap();
+        assert_eq!(seed_from_land(&land, &to).unwrap(), 3);
+        for name in ["overlay_cell.dat", "overlay_portal.dat", "world.toml"] {
+            assert_eq!(std::fs::read_to_string(to.join(name)).unwrap(), name);
+            assert!(!to.join(format!("{name}.part")).exists());
+        }
     }
 }

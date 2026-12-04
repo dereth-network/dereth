@@ -1142,10 +1142,29 @@ impl DddPatcher {
             )
         };
         if target.world_key == world {
-            return match target.dir.world_key() {
-                Some(held) if held != world => Err(other_world(target.dir.path(), held)),
-                _ => Ok(()),
-            };
+            if let Some(held) = target.dir.world_key().filter(|h| *h != world) {
+                return Err(other_world(target.dir.path(), held));
+            }
+            // The run started on the world's own folder, and it holds nothing: the land built
+            // here starts it now, as it would have when the world first named itself (a start
+            // that failed, or a folder emptied since), and the files are read through it.
+            if target.dir.containers().is_empty() && self.created.is_empty() {
+                let path = target.dir.path().to_path_buf();
+                match start_from_land(&self.dat_overlays, &world, &path) {
+                    Some(true) => {
+                        target.dir = crate::world_overlay::open_folder(&path).map_err(|e| {
+                            (
+                                Refusal::from_error(&e),
+                                format!("{} cannot hold the world's overlay: {e}", path.display()),
+                            )
+                        })?;
+                        self.switched = true;
+                    }
+                    Some(false) => {}
+                    None => self.land_hint = land_hint(&self.dat_overlays, &world),
+                }
+            }
+            return Ok(());
         }
         let to = crate::world_overlay::world_folder(&root, &world);
         // A world on a land this computer built starts from it, when its folder holds nothing yet
@@ -1157,21 +1176,8 @@ impl DddPatcher {
                 .iter()
                 .all(|p| self.created.iter().any(|c| target.dir.container(*c) == *p));
         let empty = crate::world_overlay::open_folder(&to).is_ok_and(|d| d.containers().is_empty());
-        if empty && !wrote_ahead {
-            match crate::world_overlay::local_land(&self.dat_overlays, &world) {
-                Some(land) => match crate::world_overlay::seed_from_land(land, &to) {
-                    Ok(n) => tracing::info!(
-                        "DDD the world {world:?} starts from the land built here, {} ({n} file(s))",
-                        land.display()
-                    ),
-                    Err(e) => tracing::warn!(
-                        "DDD the land built here, {}, could not start {}: {e}",
-                        land.display(),
-                        to.display()
-                    ),
-                },
-                None => self.land_hint = land_hint(&self.dat_overlays, &world),
-            }
+        if empty && !wrote_ahead && start_from_land(&self.dat_overlays, &world, &to).is_none() {
+            self.land_hint = land_hint(&self.dat_overlays, &world);
         }
         let next = crate::world_overlay::open_folder(&to).map_err(|e| {
             (
@@ -2154,6 +2160,29 @@ fn entry_date(time: Option<std::time::Duration>) -> u32 {
     time.map_or(0, |duration| duration.as_secs() as u32)
 }
 
+/// Start the folder `to` of the world `world` from the land this computer built of it, the first
+/// of `lands` that is that world: whether it did; `None` when none of them is.
+fn start_from_land(lands: &[PathBuf], world: &str, to: &Path) -> Option<bool> {
+    let land = crate::world_overlay::local_land(lands, world)?;
+    Some(match crate::world_overlay::seed_from_land(land, to) {
+        Ok(n) => {
+            tracing::info!(
+                "DDD the world {world:?} starts from the land built here, {} ({n} file(s))",
+                land.display()
+            );
+            true
+        }
+        Err(e) => {
+            tracing::warn!(
+                "DDD the land built here, {}, could not start {}: {e}",
+                land.display(),
+                to.display()
+            );
+            false
+        }
+    })
+}
+
 /// Which side is behind, in the player's words, when a server's world is the land `world` and this
 /// computer built another land of the same world among `lands`: a later converter's land (the
 /// thousands of a land's number) is a newer Dereth's, and a later recipe a newer world's; a land
@@ -2938,6 +2967,74 @@ mod tests {
             "an older land goes"
         );
         assert!(kept("Elsewhere land 5"), "another world's lands stay");
+        drop(p);
+        drop(scratch);
+    }
+
+    /// Behaviour: none (tooling: a world on a land this computer built starts from it)
+    /// A run that starts on the folder of the land's world, noted as the one its server served
+    /// last, finds it empty (a start from the land that failed, or a folder emptied since): the
+    /// world naming itself starts that folder from the land built here, and the files are read
+    /// through it, so the land is not sent again.
+    #[test]
+    fn an_empty_folder_of_the_land_world_played_last_starts_from_the_land_built_here() {
+        const ADDRESS: &str = "127.0.0.1:9000";
+        const RECORD: u32 = 0x2100_0003;
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-land-again").expect("scratch");
+        let base = language_file(&scratch.path().join("base"), [0x2100_0001, 0x2100_0002], 1);
+        let body = vec![5u8; 24];
+        let world = dereth_dat::overlay::land_world("World", 1001);
+        let built = scratch.path().join("library/newdereth/overlay");
+        land_overlay(&built, &base, &world, RECORD, &body);
+        let says = dereth_pack::land::BuiltLand {
+            format: 1,
+            revision: 1,
+            recipe: "aa".into(),
+            recipe_generation: 1,
+            land: 1001,
+            world: world.clone(),
+            content: "bb".into(),
+        };
+        std::fs::write(built.join(dereth_pack::land::BUILT), says.text()).expect("land.toml");
+        let root = scratch.path().join("server");
+        crate::world_overlay::remember_world(&root, &world).expect("noted");
+        let own = crate::world_overlay::world_folder(&root, &world);
+        let mut p = DddPatcher::new(Some(
+            OverlayTarget::with_bases(
+                OverlayDir::new(&own).expect("a folder"),
+                [(DatTarget::Local, base.clone())],
+                &world,
+            )
+            .for_each_world_in(&root, ADDRESS, &world),
+        ));
+        p.set_dat_overlays(vec![built]);
+        p.on_interrogation();
+        p.answered_for(None);
+        p.on_manifest(&DddOverlayManifest {
+            world_key: world.clone(),
+            total_bytes: 0,
+            files: Vec::new(),
+            part: None,
+        });
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+        assert!(p.take_switched(), "the files are read through the land now");
+        assert_eq!(p.dir(), Some(own.as_path()));
+        let layer = OverlayDir::new(&own)
+            .unwrap()
+            .layer_over(DatTarget::Local, &base, Some(&world))
+            .expect("the land built here")
+            .expect("a container");
+        assert_eq!(layer.read(DataId(RECORD)).unwrap(), body);
+        // Asked again, the folder holds the land: it is not started again.
+        p.on_interrogation();
+        p.answered_for(Some(&world));
+        p.on_manifest(&DddOverlayManifest {
+            world_key: world.clone(),
+            total_bytes: 0,
+            files: Vec::new(),
+            part: None,
+        });
+        assert!(!p.take_switched());
         drop(p);
         drop(scratch);
     }

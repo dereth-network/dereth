@@ -1045,6 +1045,8 @@ struct Turn {
     named: Vec<String>,
     asked: usize,
     records: usize,
+    /// The bytes of the records it sent.
+    bytes: usize,
     /// Whether the server turned the client away.
     booted: bool,
 }
@@ -1141,6 +1143,7 @@ fn take_a_turn_with(
             .collect(),
         asked: ts.received::<DddInterrogation>(id).len(),
         records: 0,
+        bytes: 0,
         booted: ts.received_raw(id).iter().any(|m| m.opcode == 0xF7DC),
     };
     if let Some(begin) = ts.received::<DddBeginDdd>(id).first() {
@@ -1157,7 +1160,9 @@ fn take_a_turn_with(
         patcher.on_end();
     }
     assert_eq!(patcher.refused(), None, "{:?}", patcher.notices());
-    turn.records = ts.received::<DddData>(id).len();
+    let data = ts.received::<DddData>(id);
+    turn.records = data.len();
+    turn.bytes = data.iter().map(|d| d.data.len()).sum();
     turn
 }
 
@@ -1296,6 +1301,65 @@ fn a_player_who_built_the_servers_land_is_sent_only_what_is_served_over_it() {
         false,
     );
     assert_eq!((turn.records, turn.booted), (0, true), "{turn:?}");
+}
+
+/// A player whose client noted the land's world as the one served last, and whose folder for it
+/// holds nothing (a start from the land that failed, a disk that filled, or a folder emptied
+/// since), is sent only what is served over the land when it built that land: the world naming
+/// itself starts the folder from the land. A player who built another land of the world, or none,
+/// is sent the land as well, as on a first visit.
+#[test]
+fn a_player_whose_folder_for_the_land_is_empty_and_who_built_it_is_sent_only_what_is_served_over_it(
+) {
+    use dereth_client_runtime::world_overlay as wo;
+    let scratch = dereth_dat::testing::ScratchDir::new("empyrean-land-empty").expect("scratch");
+    let base_dir = dereth_dat::testing::dat_dir();
+    let base = RetailDatStore::open_dir(&base_dir).expect("the retail dats");
+    let world = empyrean_dat::data_overlay::land_world("New World", 1001);
+    let served = scratch.path().join("served");
+    land_world(&base, &served, &world, &[1; 16], true, Says::Records);
+    let dats = overlaid(&base_dir, &served, dereth_primitives::ContainerEra::Modern);
+    let same = scratch.path().join("built-same");
+    land_world(&base, &same, &world, &[1; 16], false, Says::Records);
+    let other = scratch.path().join("built-other");
+    let older = empyrean_dat::data_overlay::land_world("New World", 1000);
+    land_world(&base, &other, &older, &[2; 16], false, Says::Records);
+    // The land's world noted as the one played last at the address, its folder empty.
+    let emptied = |name: &str| {
+        let root = scratch.path().join(name);
+        wo::remember_world(&root, &world).expect("noted");
+        std::fs::create_dir_all(wo::world_folder(&root, &world)).expect("its folder");
+        root
+    };
+    let turn = take_a_turn_with(
+        &dats,
+        &base,
+        &emptied("same"),
+        std::slice::from_ref(&same),
+        true,
+    );
+    assert_eq!(turn.named.last(), Some(&world));
+    assert_eq!(
+        (turn.records, turn.bytes),
+        (1, 32),
+        "the record served over the land alone: {turn:?}"
+    );
+    // The land, what land it is, its places and what is served over it.
+    let whole = take_a_turn(&dats, &base, &scratch.path().join("first-visit"));
+    assert_eq!(whole.records, 4, "{whole:?}");
+    assert!(whole.bytes > 32, "{whole:?}");
+    let turn = take_a_turn_with(&dats, &base, &emptied("other"), &[other], true);
+    assert_eq!(
+        (turn.records, turn.bytes),
+        (whole.records, whole.bytes),
+        "{turn:?}"
+    );
+    let turn = take_a_turn_with(&dats, &base, &emptied("none"), &[], true);
+    assert_eq!(
+        (turn.records, turn.bytes),
+        (whole.records, whole.bytes),
+        "{turn:?}"
+    );
 }
 
 /// A land streamed to a player who didn't build it carries what land it is and its places: the
