@@ -140,6 +140,11 @@ pub(super) struct ObjectSkin {
 }
 
 impl ObjectSkin {
+    /// Whether this is a copy of `template`.
+    pub(super) fn made_from(&self, template: &Arc<SkinTemplate>) -> bool {
+        Arc::ptr_eq(&self.template, template)
+    }
+
     fn new(template: Arc<SkinTemplate>) -> Self {
         // The fullest level's copy now; a coarser one's when it is first drawn.
         let meshes = template

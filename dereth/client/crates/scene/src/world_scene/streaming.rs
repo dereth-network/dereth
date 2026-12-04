@@ -1055,6 +1055,7 @@ impl SceneDraw {
             self.land.merge.shift = land_texture_scale_shift(live.landscape_texture_detail);
             // The environment texture scale shared by clip-map, RGBA, and indexed uploads;
             // the preference poll copies this into the current scale used by texture creation.
+            let before = self.land.bake.image_scale;
             self.land.bake.image_scale = dereth_render::texture::image_scale_from_shift(
                 dereth_client_runtime::render_prefs::RenderPreferences::image_scale(
                     live.environment_texture_detail,
@@ -1075,7 +1076,12 @@ impl SceneDraw {
                 .collect();
             self.land.mip_worker.keep_scales(&scales);
             self.flush_graphics_resources(ws, gpu);
-            self.remake_other_sky(ws, store, gpu)?;
+            // Every picture made at the old scale is made again at the new one, as the blocks'
+            // are: the server objects', the body's and the sky's.
+            if self.land.bake.image_scale != before {
+                self.remake_appearances(ws, store, gpu)?;
+                self.remake_sky(ws, store, gpu)?;
+            }
         }
         // Changing the middle radius releases the whole
         // landblock array, sets the new radius, and then updates the viewpoint with the
@@ -1450,27 +1456,105 @@ impl SceneDraw {
         Ok(())
     }
 
-    /// Another era's sky, when it is drawn, made again at the scale the world's pictures are made
-    /// at now: its pictures given back, and made again, scrolled as far as they were.
+    /// The sky made again at the scale the world's pictures are made at now: its pictures given
+    /// back first (another era's all at once with its cache, the world's own one link a mesh), and
+    /// made again, scrolled as far as they were.
     ///
     /// # Errors
     /// [`WorldError`] when a sky texture will not upload.
-    fn remake_other_sky(
+    fn remake_sky(
         &mut self,
         ws: &mut WorldState,
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
-        let Some(mut cache) = self.sky_cache.take() else {
-            return Ok(());
-        };
         let old = self.sky.take();
-        release_bake_cache(&mut cache, gpu);
+        match self.sky_cache.take() {
+            Some(mut cache) => {
+                release_bake_cache(&mut cache, gpu);
+            }
+            None => {
+                for slot in old.iter().flat_map(|s| s.textures()).flatten() {
+                    self.land.bake.release_group_texture(gpu, slot);
+                }
+            }
+        }
         self.load_sky(store, gpu)?;
         if let (Some(sky), Some(old)) = (self.sky.as_mut(), old.as_ref()) {
             sky.go_on_from(old);
         }
         self.update_sky(ws, 0.0);
+        Ok(())
+    }
+
+    /// Every server object's appearance, its skinned body and the body made again at the scale
+    /// the pictures are made at now, each object keeping its place and its parts. What they drew
+    /// gives its links back first, so no picture is taken again at the old scale.
+    ///
+    /// # Errors
+    /// [`WorldError`] when a rebuild cannot make a device resource.
+    fn remake_appearances(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+    ) -> Result<(), WorldError> {
+        let shared = std::mem::take(&mut self.object_meshes);
+        let body = std::mem::take(&mut self.character_parts);
+        // An object that shares no appearance holds its meshes alone.
+        let own: Vec<Arc<Vec<PartLevels>>> = self
+            .object_draws
+            .values()
+            .filter(|o| o.appearance.is_none())
+            .map(|o| Arc::clone(&o.meshes))
+            .collect();
+        let parts: Vec<(bool, Option<TextureSlot>)> = shared
+            .values()
+            .chain(&own)
+            .flat_map(|m| m.iter())
+            .chain(&body)
+            .flat_map(|p| p.all().map(move |mesh| (p.from_look, mesh.texture)))
+            .collect();
+        for (from_look, slot) in parts {
+            if let Some(slot) = slot {
+                self.release_look_texture(gpu, slot, from_look);
+            }
+        }
+        let skins = std::mem::take(&mut self.skins);
+        for t in skins.values() {
+            for slot in t.meshes().filter_map(|m| m.texture) {
+                self.release_look_texture(gpu, slot, false);
+            }
+        }
+        // Their chains made together first, as an arrival's are.
+        self.make_all_object_chains(ws, store, gpu);
+        self.rebuild_appearances(ws, store, gpu, BTreeMap::new(), Vec::new(), true)?;
+        // Each skinned object's body made again under the appearance it was made under.
+        let skinned: Vec<(ObjectId, DataId, AppearanceKey)> = self
+            .object_draws
+            .iter()
+            .filter_map(|(id, o)| {
+                let key = skins
+                    .iter()
+                    .find(|(_, t)| o.skin.as_ref().is_some_and(|s| s.made_from(t)))?
+                    .0;
+                Some((*id, o.setup, key.clone()))
+            })
+            .collect();
+        for (id, setup, key) in skinned {
+            let Some(array) = ws
+                .objects
+                .get(&id)
+                .map(|o| o.sim.driver.borrow().part_array.parts.clone())
+            else {
+                continue;
+            };
+            let skin = self.skin_for(store, gpu, setup, &key, &array)?;
+            if let Some(o) = self.object_draws.get_mut(&id) {
+                o.skin = skin;
+            }
+        }
+        self.stats.upload_bytes = self.worst_case_upload_bytes();
         Ok(())
     }
 

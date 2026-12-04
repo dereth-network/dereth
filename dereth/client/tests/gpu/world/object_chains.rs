@@ -105,17 +105,24 @@ fn delete(id: ObjectId) -> SessionEvent {
 
 /// An `App` logged in at Holtburg, its pictures' chains taken from those kept or not (`keep`).
 fn logged_in(keep: bool) -> App {
+    logged_in_at(
+        keep,
+        SceneConfig::default().render.environment_texture_detail,
+    )
+}
+
+/// [`logged_in`] with `Render.EnvironmentTextureDetail` at `detail`.
+fn logged_in_at(keep: bool, detail: u32) -> App {
     let store = crate::common::dats();
     let mut app = app();
+    let mut cfg = SceneConfig {
+        landblock: 0xA9B4,
+        character: true,
+        ..SceneConfig::default()
+    };
+    cfg.render.environment_texture_detail = detail;
     app.probe_mut()
-        .load_world(
-            &store,
-            SceneConfig {
-                landblock: 0xA9B4,
-                character: true,
-                ..SceneConfig::default()
-            },
-        )
+        .load_world(&store, cfg)
         .expect("Holtburg loads");
     app.world_scene_mut()
         .expect("a world")
@@ -328,5 +335,128 @@ fn making_chains_ahead_changes_nothing_a_dispatch_does() {
     assert_eq!(
         seen[0].0, seen[1].0,
         "the dispatch's effects, made ahead and not"
+    );
+}
+
+/// `Render.EnvironmentTextureDetail` at its default, full-size pictures, and at `Low`, a quarter
+/// of the size each way.
+const FULL_DETAIL: u32 = 1;
+const LOW_DETAIL: u32 = 3;
+const FULL: u32 = dereth_render::texture::ImageScale::FullRes as u32;
+
+/// The server objects of a Holtburg scene: [`SETUPS`] (a portal among them), a creature and the
+/// item it holds.
+fn populate(app: &mut App) {
+    create_all(app);
+    apply(
+        app,
+        &[
+            create(
+                ObjectId(0x7100_0001),
+                HOLDER,
+                Vec3::new(90.0, 92.0, 0.0),
+                None,
+            ),
+            create(
+                ObjectId(0x7100_0002),
+                HELD,
+                Vec3::new(0.0, 0.0, 0.0),
+                Some(ObjectId(0x7100_0001)),
+            ),
+        ],
+    );
+    frames(app, 2);
+}
+
+/// What the scene draws of its objects, the body and the sky: each object and its appearance,
+/// and the device's pictures of the objects, of the body and of the sky, every byte of every
+/// level.
+fn drawn_pictures(app: &mut App) -> (String, u64, (u64, Option<u64>)) {
+    let objects = dispatched(app);
+    let renderer = app.renderer_mut();
+    let pictures = renderer
+        .server_object_digest()
+        .expect("the pictures read back")
+        .expect("a world");
+    let body_and_sky = renderer
+        .body_and_sky_digest()
+        .expect("the pictures read back")
+        .expect("a world");
+    (objects, pictures, body_and_sky)
+}
+
+/// Set `Render.EnvironmentTextureDetail` to `detail`, and let the frames apply it.
+fn set_detail(app: &mut App, detail: u32) {
+    app.world_scene_mut()
+        .expect("a world")
+        .draw
+        .cfg
+        .render
+        .environment_texture_detail = detail;
+    frames(app, 3);
+}
+
+/// **A texture detail change makes the server objects, the body and the sky again at the new
+/// scale: at `Low` they draw what a session started at `Low` draws, back at full detail what they
+/// drew before, and the same objects stand in the same places throughout.** Holtburg with the
+/// body, six objects (a portal among them), a creature and the item it holds, and the sky: at
+/// `Low`, every object's appearance and the pictures of the objects, the body and the sky, every
+/// byte of every level, are those of a fresh session at `Low` on a device of its own, and no
+/// full-size chain is kept.
+#[test]
+fn a_texture_detail_change_makes_the_objects_the_body_and_the_sky_again_at_the_new_scale() {
+    let mut app = logged_in_at(true, FULL_DETAIL);
+    populate(&mut app);
+    let before = drawn_pictures(&mut app);
+    let (builds, made) = {
+        let draw = &app.world_scene().expect("a world").draw;
+        (draw.stats.appearance_builds, draw.kept_chain_stats())
+    };
+
+    set_detail(&mut app, LOW_DETAIL);
+    let at_low = drawn_pictures(&mut app);
+    let draw = &app.world_scene().expect("a world").draw;
+    let kept = draw.kept_chains_by_scale();
+    let after = draw.kept_chain_stats();
+    eprintln!(
+        "a detail change at Holtburg: {} objects drawn; {} appearances built again; {} chains \
+         made together, {} one at a time, {} taken as kept",
+        draw.drawn_object_appearances().len(),
+        draw.stats.appearance_builds - builds,
+        after.built_ahead - made.built_ahead,
+        after.built_on_frame - made.built_on_frame,
+        after.reused - made.reused,
+    );
+    assert_eq!(kept.get(&FULL), None, "no full-size chain kept: {kept:?}");
+    assert_eq!(
+        at_low.0, before.0,
+        "the same objects, with the same appearances"
+    );
+
+    let mut fresh = logged_in_at(true, LOW_DETAIL);
+    populate(&mut fresh);
+    let fresh_low = drawn_pictures(&mut fresh);
+    drop(fresh);
+    assert_eq!(
+        (at_low.1, at_low.2),
+        (fresh_low.1, fresh_low.2),
+        "at Low after the change, the objects', the body's and the sky's pictures against a \
+         session started at Low"
+    );
+
+    set_detail(&mut app, FULL_DETAIL);
+    assert_eq!(
+        drawn_pictures(&mut app),
+        before,
+        "back at full detail, everything as before the change"
+    );
+    assert_eq!(
+        app.world_scene()
+            .expect("a world")
+            .draw
+            .stats
+            .bake_unowned_releases,
+        0,
+        "every picture given back as often as it was taken"
     );
 }

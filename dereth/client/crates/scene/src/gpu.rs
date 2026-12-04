@@ -1387,6 +1387,21 @@ mod imp {
             world.server_object_digest(&mut self.gpu).map(Some)
         }
 
+        /// [`crate::world_scene::SceneDraw::body_digest`] and
+        /// [`crate::world_scene::SceneDraw::sky_pictures_digest`] on this renderer's scene and
+        /// device; `None` with no scene.
+        ///
+        /// # Errors
+        /// The device's own, reading a picture back.
+        pub fn body_and_sky_digest(&mut self) -> Result<Option<(u64, Option<u64>)>, RenderError> {
+            let Some(world) = self.world.as_ref() else {
+                return Ok(None);
+            };
+            let body = world.body_digest(&mut self.gpu)?;
+            let sky = world.sky_pictures_digest(&mut self.gpu)?;
+            Ok(Some((body, sky)))
+        }
+
         /// How many compressed mip chains this renderer's device has built in its uploads.
         #[must_use]
         pub fn system_chains_built(&self) -> u64 {

@@ -161,6 +161,47 @@ impl SceneDraw {
         crate::mip_worker::build_chains(&mut self.land.mip_worker, jobs, threads)
     }
 
+    /// The mip chains building every server object and the body again would make, made together
+    /// across the machine's threads and kept, every thread joined before this returns, as
+    /// [`Self::make_object_chains`] makes a dispatch's. Returns how many were made.
+    pub(super) fn make_all_object_chains(
+        &mut self,
+        ws: &WorldState,
+        store: &RetailDatStore,
+        gpu: &Gpu,
+    ) -> usize {
+        if !self.land.keep_object_chains {
+            return 0;
+        }
+        let mut jobs = Vec::new();
+        let objects: Vec<(DataId, bool, Vec<dereth_animation::parts::PhysicsPart>)> = self
+            .object_draws
+            .iter()
+            .filter_map(|(id, o)| {
+                let parts = ws
+                    .objects
+                    .get(id)?
+                    .sim
+                    .driver
+                    .borrow()
+                    .part_array
+                    .parts
+                    .clone();
+                Some((o.setup, o.appearance.is_none(), parts))
+            })
+            .chain(
+                ws.character
+                    .as_ref()
+                    .map(|c| (c.setup_id(), true, c.driver().part_array.parts.clone())),
+            )
+            .collect();
+        for (setup, is_player, parts) in objects {
+            self.object_chain_jobs(store, gpu, setup, &parts, is_player, &mut jobs);
+        }
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        crate::mip_worker::build_chains(&mut self.land.mip_worker, jobs, threads)
+    }
+
     /// The chains [`Self::build_object_meshes`] would make building `array`, in `jobs`: each part
     /// through the files and cache its build reads.
     fn object_chain_jobs(

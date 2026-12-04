@@ -1300,6 +1300,34 @@ impl SceneDraw {
         self.land.mip_worker.kept_stats()
     }
 
+    /// A digest of the body's drawing: each part's meshes, level by level, with every byte of
+    /// every level of each mesh's picture as the device holds it.
+    ///
+    /// # Errors
+    /// The device's own, reading a picture back.
+    pub fn body_digest(&self, gpu: &mut Gpu) -> Result<u64, RenderError> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::hash::DefaultHasher::new();
+        for part in &self.character_parts {
+            for mesh in part.all() {
+                mesh.key.hash(&mut h);
+                mesh.vertices.hash(&mut h);
+                let Some(slot) = mesh.texture else {
+                    false.hash(&mut h);
+                    continue;
+                };
+                true.hash(&mut h);
+                for level in 0u16.. {
+                    let Ok(t) = gpu.capture_texture_level_data(slot, level) else {
+                        break;
+                    };
+                    (t.format as u32, t.width, t.height, &t.levels).hash(&mut h);
+                }
+            }
+        }
+        Ok(h.finish())
+    }
+
     /// How many of the resident blocks' object batches another era's look draws.
     #[must_use]
     pub fn baked_batches_from_look(&self) -> usize {
