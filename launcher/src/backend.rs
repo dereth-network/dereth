@@ -3334,7 +3334,7 @@ impl Backend {
         remember_land: &dyn Fn(&Path, &Path),
     ) -> Result<String, String> {
         use dereth_launch::newdereth::{self as nd, Built};
-        let (tool, lyceum_world, dats, ac2, library, of) = {
+        let (tool, lyceum_world, dats, ac2, library, of, hosts) = {
             let mut b = lock(shared);
             if !b.new_dereth {
                 return Err(NEW_DERETH_HIDDEN.into());
@@ -3379,7 +3379,15 @@ impl Backend {
                 steps: 0,
                 of,
             });
-            (tool, lyceum_world, dats, ac2, b.library_dir(), of)
+            (
+                tool,
+                lyceum_world,
+                dats,
+                ac2,
+                b.library_dir(),
+                of,
+                b.folders.data.join("hosts"),
+            )
         };
         let staging = library.join(nd::BUILDING);
         let set = library.join(nd::FOLDER);
@@ -3427,6 +3435,11 @@ impl Backend {
             let record = serde_json::to_vec_pretty(&built).map_err(|e| e.to_string())?;
             std::fs::write(staging.join(nd::MARKER), record).map_err(|e| e.to_string())?;
             crate::newdereth::place(&staging, &set, &library.join(nd::REPLACED))?;
+            // Each world that plays it as a system service is given read on it again: on Windows
+            // such a service runs as an account of its own, and the new folder has given it none.
+            for said in crate::host_service::grant_land(&hosts, &built.overlay) {
+                eprintln!("dereth-launcher: {said}");
+            }
             if let Some(w) = lyceum_world.as_deref().filter(|w| built.serves(w)) {
                 remember_land(w, &built.overlay);
             }

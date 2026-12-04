@@ -89,7 +89,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
                 std::thread::park_timeout(std::time::Duration::from_secs(5));
             }
         });
-        let result = host_runtime::run(dir, &STOP, None);
+        let result = check_land(dir).and_then(|()| host_runtime::run(dir, &STOP, None));
         finished.store(true, Ordering::SeqCst);
         progress.thread().unpark();
         let _ = progress.join();
@@ -324,7 +324,8 @@ fn set_logon(account: &str, enabled: bool) -> Result<(), String> {
 fn revoke_access(dir: &Path, account: &str) -> Result<(), String> {
     if let Ok(bytes) = std::fs::read(dir.join("service-dats.json")) {
         let paths: Vec<PathBuf> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        for path in paths {
+        // Nothing is left to take away from what is gone, as a land deleted since.
+        for path in paths.into_iter().filter(|p| p.exists()) {
             run(
                 "icacls.exe",
                 &[
@@ -429,7 +430,16 @@ pub fn install_elevated(dir: &Path, remove: bool) -> Result<(), String> {
         for path in &permissions {
             reject_redirected_path(path)?;
         }
-        host_runtime::write_json(&dir.join("service-dats.json"), &permissions)?;
+        // The land it plays from outside its folder, with everything in it. One not built yet is
+        // given when it is.
+        let land = land(dir)?.filter(|l| l.is_dir());
+        if let Some(land) = &land {
+            validate_service_tree(land)?;
+        }
+        host_runtime::write_json(
+            &dir.join("service-dats.json"),
+            &permissions.iter().chain(&land).collect::<Vec<_>>(),
+        )?;
         for path in &permissions {
             run(
                 "icacls.exe",
@@ -440,6 +450,9 @@ pub fn install_elevated(dir: &Path, remove: bool) -> Result<(), String> {
                     "/Q",
                 ],
             )?;
+        }
+        if let Some(land) = &land {
+            grant_read(land, &account)?;
         }
         let owner =
             std::fs::read_to_string(dir.join("service-owner.txt")).map_err(|e| e.to_string())?;
@@ -491,6 +504,84 @@ fn game_data(dir: &Path) -> Result<(PathBuf, Vec<dereth_launch::datset::DatFileS
         return Err("The game data files could not be read.".into());
     }
     Ok((dats, files))
+}
+
+/// The land the world in `dir` plays from outside its folder ([`super::land_outside`]), as an
+/// Empyrean world's configuration names it.
+fn land(dir: &Path) -> Result<Option<PathBuf>, String> {
+    if host_runtime::read_definition(dir)?.game == dereth_launch::world::Game::Auberean {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
+    Ok(super::land_outside(&text, dir))
+}
+
+/// Give `account` read on the folder `path` and everything in it, now and later.
+fn grant_read(path: &Path, account: &str) -> Result<(), String> {
+    run(
+        "icacls.exe",
+        &[
+            path.to_str().ok_or("Invalid land path")?,
+            "/grant",
+            &format!("{account}:(OI)(CI)RX"),
+            "/Q",
+        ],
+    )
+}
+
+/// Add `path` to what the service of the world in `dir` was given read on, which turning running
+/// in the background off takes away again ([`revoke_access`]).
+fn record_grant(dir: &Path, path: &Path) -> Result<(), String> {
+    let file = dir.join("service-dats.json");
+    let mut paths: Vec<PathBuf> = match std::fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(_) => Vec::new(),
+    };
+    if paths.iter().any(|p| p == path) {
+        return Ok(());
+    }
+    paths.push(path.to_path_buf());
+    host_runtime::write_json(&file, &paths)
+}
+
+/// Give the service of the world in `dir` read on the land `land` it plays, as a land built anew in
+/// the old one's place needs, and record it with the rest the service was given. The launcher runs
+/// as the land's owner, who may give it without elevation.
+pub fn grant_land(dir: &Path, land: &Path) -> Result<(), String> {
+    if !owns_service(dir)? {
+        return Ok(());
+    }
+    let definition = host_runtime::read_definition(dir)?;
+    let account = format!("NT SERVICE\\{}", super::name(&definition.id));
+    validate_service_tree(land)?;
+    record_grant(dir, land)?;
+    grant_read(land, &account)
+}
+
+/// Whether the service of the world in `dir` can read the land it plays from outside its folder.
+/// Empyrean stops at once on a land it can't read, without saying why.
+///
+/// # Errors
+/// The land does not read, in words for a person.
+fn check_land(dir: &Path) -> Result<(), String> {
+    let Some(land) = land(dir)? else {
+        return Ok(());
+    };
+    std::fs::read_dir(&land)
+        .map(drop)
+        .map_err(|e| unreadable_land(&land, &e))
+}
+
+/// What a person is told when the land `land` does not read, with `error`.
+fn unreadable_land(land: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        "Running in the background can't read this world's land. Turn running in the background off and on again.".into()
+    } else {
+        format!(
+            "This world's land can't be read ({}): {error}",
+            land.display()
+        )
+    }
 }
 
 pub fn elevated(dir: &Path, remove: bool) -> Result<(), String> {
@@ -556,5 +647,69 @@ mod tests {
         assert_eq!(quote("a b"), "\"a b\"");
         assert_eq!(quote("a\\"), "\"a\\\\\"");
         assert_eq!(quote("a\"b"), "\"a\\\"b\"");
+    }
+
+    /// A land given again is kept once with what the service was given before, so turning running
+    /// in the background off takes it away with the game data.
+    ///
+    /// Behaviour: none (tooling: what the launcher gives a world's background service).
+    #[test]
+    fn a_land_given_again_is_recorded_once_beside_the_game_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let given = vec![
+            dir.join("dats"),
+            dir.join("dats")
+                .join(dereth_dat::locate::ModernDat::Portal.file_name()),
+        ];
+        host_runtime::write_json(&dir.join("service-dats.json"), &given).unwrap();
+        let land = dir.join("library").join("newdereth").join("overlay");
+        record_grant(dir, &land).unwrap();
+        record_grant(dir, &land).unwrap();
+        let recorded: Vec<PathBuf> =
+            serde_json::from_slice(&std::fs::read(dir.join("service-dats.json")).unwrap()).unwrap();
+        assert_eq!(recorded, [given[0].clone(), given[1].clone(), land]);
+    }
+
+    /// A world run in the background whose land does not read says so before Empyrean starts: one
+    /// its service may not read is told how to give it read, and one that is gone is named.
+    ///
+    /// Behaviour: none (tooling: what the launcher gives a world's background service).
+    #[test]
+    fn a_service_that_cannot_read_its_land_says_so_before_the_world_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("host-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        host_runtime::write_json(
+            &dir.join("host.json"),
+            &host_runtime::Definition {
+                id: "host-1".into(),
+                version: "1.0.0".into(),
+                program: dir.join("server.exe"),
+                wrapper: dir.join("launcher.exe"),
+                checkout: false,
+                game: dereth_launch::world::Game::Dereth,
+            },
+        )
+        .unwrap();
+        let land = temp
+            .path()
+            .join("library")
+            .join("newdereth")
+            .join("overlay");
+        let config = |text: String| std::fs::write(dir.join("empyrean.toml"), text).unwrap();
+        config(format!("[dat_overlay]\npath = '{}'\n", land.display()));
+        let gone = check_land(&dir).unwrap_err();
+        assert!(gone.contains(&land.display().to_string()), "{gone}");
+        std::fs::create_dir_all(&land).unwrap();
+        assert_eq!(check_land(&dir), Ok(()));
+        config("[server]\nworld_name = 'Mine'\n".into());
+        assert_eq!(check_land(&dir), Ok(()), "no land of its own to read");
+
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            unreadable_land(&land, &denied),
+            "Running in the background can't read this world's land. Turn running in the background off and on again."
+        );
     }
 }

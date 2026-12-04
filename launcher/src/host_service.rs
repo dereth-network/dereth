@@ -74,6 +74,56 @@ fn gui_domain() -> Result<String, String> {
 pub fn installed(dir: &Path) -> bool {
     dir.join("service.json").is_file()
 }
+
+/// The data overlay folder the world in `dir`, configured by `text`, plays when it lies outside
+/// the world's folder, as the New Dereth land the Library builds does; `None` when it plays none,
+/// or one of its own in its folder. A Windows service runs under an account of its own, which is
+/// given read on this folder beside the game data.
+#[must_use]
+pub fn land_outside(text: &str, dir: &Path) -> Option<PathBuf> {
+    let land = dir.join(crate::host_config::plays(text, dir).dat_overlay?);
+    (!land.starts_with(dir)).then_some(land)
+}
+
+/// The worlds in `hosts`, the launcher's folder of Empyrean's worlds, that run as a system service
+/// and play the land `land` from outside their folders ([`land_outside`]), in folder order.
+#[must_use]
+pub fn service_worlds_playing(hosts: &Path, land: &Path) -> Vec<PathBuf> {
+    let mut worlds: Vec<PathBuf> = std::fs::read_dir(hosts)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|dir| installed(dir))
+        .filter(|dir| {
+            std::fs::read_to_string(dir.join("empyrean.toml"))
+                .is_ok_and(|text| land_outside(&text, dir).as_deref() == Some(land))
+        })
+        .collect();
+    worlds.sort();
+    worlds
+}
+
+/// Give each world in `hosts` that runs as a system service and plays the land `land` read on it
+/// again, as a land built anew in the old one's place needs. What could not be given, in words for
+/// the launcher's log.
+pub fn grant_land(hosts: &Path, land: &Path) -> Vec<String> {
+    service_worlds_playing(hosts, land)
+        .iter()
+        .filter_map(|dir| {
+            grant_land_to(dir, land)
+                .err()
+                .map(|e| format!("{} was not given read on its land: {e}", dir.display()))
+        })
+        .collect()
+}
+#[cfg(windows)]
+use windows::grant_land as grant_land_to;
+/// Elsewhere a service runs as the player, who reads the land already.
+#[cfg(not(windows))]
+fn grant_land_to(_: &Path, _: &Path) -> Result<(), String> {
+    Ok(())
+}
 fn owned_unit(dir: &Path, definition: &Definition, linux: bool) -> Result<PathBuf, String> {
     let path: PathBuf = serde_json::from_slice(
         &std::fs::read(dir.join("service.json")).map_err(|e| e.to_string())?,
@@ -273,5 +323,98 @@ mod tests {
         assert!(plist.contains("/Users/A &amp; B/host</string><string>--run-host</string>"));
         assert!(plist.contains("<key>Label</key><string>dereth-host-123</string>"));
         assert!(plist.contains("<key>ExitTimeOut</key><integer>0</integer>"));
+    }
+
+    /// The New Dereth data set the Library built at `library`, its land folder.
+    fn data_set(library: &Path) -> PathBuf {
+        let set = library.join(dereth_launch::newdereth::FOLDER);
+        let land = set.join(dereth_launch::newdereth::OVERLAY);
+        std::fs::create_dir_all(&land).unwrap();
+        std::fs::write(set.join(dereth_launch::newdereth::MARKER), "{}").unwrap();
+        land
+    }
+
+    /// The configuration of a world of `era` in `dir`, playing the data set's land `land`.
+    fn config(era: &str, dir: &Path, land: &Path) -> String {
+        let plain = crate::host_config::Settings {
+            era: era.into(),
+            dats: std::env::temp_dir(),
+            ..crate::host_config::Settings::default()
+        }
+        .update_config("")
+        .unwrap();
+        crate::host_config::with_data_set(&plain, dir, Some(land)).unwrap()
+    }
+
+    /// A world run as a service under an account of its own is given read on the land it plays
+    /// from outside its folder, the New Dereth land the Library built; a world whose overlay is in
+    /// its own folder, as a published Lyceum world's is, or that plays none, is given nothing
+    /// more.
+    ///
+    /// Behaviour: none (tooling: what the launcher gives a world's background service).
+    #[test]
+    fn a_service_is_given_read_on_the_land_it_plays_from_outside_its_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let land = data_set(&temp.path().join("library"));
+        let dir = temp.path().join("hosts").join("host-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let new_dereth = config("newdereth", &dir, &land);
+        assert_eq!(land_outside(&new_dereth, &dir), Some(land.clone()));
+
+        let plain = config("eor", &dir, &land);
+        assert_eq!(land_outside(&plain, &dir), None, "no overlay");
+        let published = format!(
+            "{}\n[dat_overlay]\npath = 'published/snapshot-0/overlay'\n",
+            plain.trim_end()
+        );
+        let plays = |text: &str| crate::host_config::plays(text, &dir).dat_overlay;
+        assert!(plays(&published).is_some());
+        assert_eq!(land_outside(&published, &dir), None, "its own, by name");
+        let inside = dir.join("published").join("snapshot-0").join("overlay");
+        let named_whole = format!(
+            "{}\n[dat_overlay]\npath = '{}'\n",
+            plain.trim_end(),
+            inside.display()
+        );
+        assert!(plays(&named_whole).is_some());
+        assert_eq!(land_outside(&named_whole, &dir), None, "its own, whole");
+    }
+
+    /// A land built again is given to each world that runs as a service and plays it, and to no
+    /// other: not one run only while the launcher is open, nor a service playing another land, its
+    /// own overlay or none.
+    ///
+    /// Behaviour: none (tooling: what the launcher gives a world's background service).
+    #[test]
+    fn a_land_built_again_is_given_to_exactly_the_service_worlds_playing_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let land = data_set(&temp.path().join("library"));
+        let other = data_set(&temp.path().join("elsewhere"));
+        let hosts = temp.path().join("hosts");
+        let world = |id: &str, service: bool, text: &dyn Fn(&Path) -> String| {
+            let dir = hosts.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("empyrean.toml"), text(&dir)).unwrap();
+            if service {
+                std::fs::write(dir.join("service.json"), "\"dereth-host\"").unwrap();
+            }
+            dir
+        };
+        let a = world("host-a", true, &|dir| config("newdereth", dir, &land));
+        world("host-b", false, &|dir| config("newdereth", dir, &land));
+        world("host-c", true, &|dir| config("newdereth", dir, &other));
+        world("host-d", true, &|dir| {
+            format!(
+                "{}\n[dat_overlay]\npath = 'published/snapshot-0/overlay'\n",
+                config("eor", dir, &land).trim_end()
+            )
+        });
+        world("host-e", true, &|dir| config("eor", dir, &land));
+        let f = world("host-f", true, &|dir| config("newdereth", dir, &land));
+        std::fs::create_dir_all(hosts.join("host-g")).unwrap();
+        std::fs::write(hosts.join("host-g").join("service.json"), "\"x\"").unwrap();
+
+        assert_eq!(service_worlds_playing(&hosts, &land), [a, f]);
+        assert!(service_worlds_playing(&temp.path().join("none"), &land).is_empty());
     }
 }
