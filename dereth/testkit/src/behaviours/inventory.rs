@@ -436,6 +436,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "inventory.body.something-taken-off-no-longer-reads-as-wielded",
+        says: "Something the player takes off, into the pack or onto the ground, no longer reads \
+               as wielded when it is examined, though the client keeps its wielder as a zero id; \
+               something wielded, again or for the first time, reads as wielded.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1697-TAKEN-OFF"),
+        station: "dereth-testkit::cpu::inventory::something_taken_off_no_longer_reads_as_wielded",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "inventory.body.something-that-could-be-worn-or-wielded-is-still-worn-on-the-picture",
         says: "The gate a drop on the picture makes asks whether the thing could be worn \
                anywhere and not whether it could be worn everywhere: something whose list of \

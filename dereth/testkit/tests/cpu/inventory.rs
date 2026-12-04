@@ -4322,3 +4322,166 @@ fn service_baskets_complete_on_successful_refresh_but_not_after_use_done_refusal
         assert_eq!(c.view().world().shop.sell_list, [(MY_KEY, 1)]);
     }
 }
+
+// =============================================================================================
+// Taken off, and no longer wielded.
+//
+// The client keeps "wielded by nobody" as a zero id once the shard has moved something off the
+// player, so the examine panel's question is whether that id is a wielder, not whether one is
+// written down at all.
+// =============================================================================================
+
+/// The weapon the player puts on and takes off.
+const WORN_BLADE: ObjectId = ObjectId(0x8000_0C01);
+/// The melee weapon place, which is where the shard wields it.
+const MELEE_PLACE: u32 = 0x0010_0000;
+
+/// The examine panel's answer to "is it wielded?", from the view every front end reads.
+fn reads_wielded(c: &HeadlessClient) -> bool {
+    use dereth_client_contract::GameView as _;
+    let v = c.view();
+    v.hud()
+        .view(v.objects())
+        .appraisal(WORN_BLADE)
+        .expect("the blade was appraised")
+        .wielded
+}
+
+/// What the shard sends when the player wields the blade: the wielder and place written back
+/// as nobody and nowhere, then the wield itself.
+fn the_shard_wields_it(c: &mut HeadlessClient, sequence: u8) {
+    use dereth_protocol::qualities::{PublicUpdate, QualitiesUpdateInstanceId, QualitiesUpdateInt};
+    c.when(Inbound::message(&QualitiesUpdateInstanceId(PublicUpdate {
+        sequence,
+        object: WORN_BLADE,
+        property_id: 3,
+        value: ObjectId(0),
+    })));
+    c.when(Inbound::message(&QualitiesUpdateInt(PublicUpdate {
+        sequence,
+        object: WORN_BLADE,
+        property_id: 10,
+        value: 0,
+    })));
+    c.when(Inbound::message(&dereth_protocol::objects::ItemWearItem {
+        item: WORN_BLADE,
+        slot: MELEE_PLACE,
+    }));
+}
+
+/// What the shard sends first when the player takes the blade off, wherever it goes next.
+fn the_shard_unwields_it(c: &mut HeadlessClient, sequence: u8) {
+    use dereth_protocol::qualities::{PublicUpdate, QualitiesUpdateInstanceId, QualitiesUpdateInt};
+    c.when(Inbound::message(&QualitiesUpdateInstanceId(PublicUpdate {
+        sequence,
+        object: WORN_BLADE,
+        property_id: 3,
+        value: ObjectId(0),
+    })));
+    c.when(Inbound::message(&QualitiesUpdateInt(PublicUpdate {
+        sequence,
+        object: WORN_BLADE,
+        property_id: 10,
+        value: 0,
+    })));
+}
+
+/// Behaviour: inventory.body.something-taken-off-no-longer-reads-as-wielded
+#[test]
+fn something_taken_off_no_longer_reads_as_wielded() {
+    use dereth_protocol::qualities::{PublicUpdate, QualitiesUpdateInstanceId};
+    let mut c = HeadlessClient::model();
+    a_player(&mut c);
+    put(
+        c.world_mut(),
+        WORN_BLADE,
+        "Blade",
+        PublicWeenieDesc {
+            obj_type: item_type::MELEE_WEAPON,
+            valid_locations: Some(MELEE_PLACE),
+            ..PublicWeenieDesc::default()
+        },
+    );
+    c.when(Inbound::message(
+        &dereth_protocol::objects::ItemServerSaysContainId {
+            item: WORN_BLADE,
+            container: PLAYER,
+            slot: 0,
+            container_properties: 0,
+        },
+    ));
+    c.when(Inbound::message(
+        &dereth_protocol::objects::ItemSetAppraiseInfo {
+            object: WORN_BLADE,
+            profile: dereth_protocol::types::appraisal::AppraisalProfile {
+                success_flag: 1,
+                ..Default::default()
+            },
+        },
+    ));
+    assert!(!reads_wielded(&c), "carried in the pack, it is not wielded");
+
+    the_shard_wields_it(&mut c, 1);
+    assert_eq!(
+        c.view()
+            .world()
+            .weenie(WORN_BLADE)
+            .expect("held")
+            .pwd
+            .wielder_id,
+        Some(PLAYER)
+    );
+    assert!(reads_wielded(&c), "wielded, it reads as wielded");
+
+    // Taken off into the pack.
+    the_shard_unwields_it(&mut c, 2);
+    c.when(Inbound::message(&QualitiesUpdateInstanceId(PublicUpdate {
+        sequence: 1,
+        object: WORN_BLADE,
+        property_id: 2,
+        value: PLAYER,
+    })));
+    c.when(Inbound::message(
+        &dereth_protocol::objects::ItemServerSaysContainId {
+            item: WORN_BLADE,
+            container: PLAYER,
+            slot: 0,
+            container_properties: 0,
+        },
+    ));
+    assert_eq!(
+        c.view()
+            .world()
+            .weenie(WORN_BLADE)
+            .expect("held")
+            .pwd
+            .wielder_id,
+        Some(ObjectId(0)),
+        "the client keeps the wielder it took the blade off as a zero id"
+    );
+    assert!(
+        !reads_wielded(&c),
+        "taken off into the pack, it no longer reads as wielded"
+    );
+
+    // Wielded again, then dropped on the ground straight from the hand.
+    the_shard_wields_it(&mut c, 3);
+    assert!(reads_wielded(&c), "wielded again, it reads as wielded");
+    the_shard_unwields_it(&mut c, 4);
+    c.when(Inbound::message(
+        &dereth_protocol::objects::ItemServerSaysMoveItem { item: WORN_BLADE },
+    ));
+    assert_eq!(
+        c.view()
+            .world()
+            .weenie(WORN_BLADE)
+            .expect("held")
+            .pwd
+            .wielder_id,
+        Some(ObjectId(0))
+    );
+    assert!(
+        !reads_wielded(&c),
+        "dropped from the hand, it no longer reads as wielded"
+    );
+}

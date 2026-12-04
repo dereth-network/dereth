@@ -568,7 +568,8 @@ end
 
 local function in_range(r)
 	local o = requester(r)
-	return o ~= nil and o:distance() <= B.get("Range"), o
+	local d = o and o:distance()
+	return d ~= nil and d <= B.get("Range"), o
 end
 
 -- Wait up to `secs` for `cond()`, a quarter second at a time; answers whether it came true.

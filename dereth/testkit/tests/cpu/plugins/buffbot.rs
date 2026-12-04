@@ -642,3 +642,26 @@ buff = \"allow\"
         "plugins.samples.the-buffbot-casts-its-own-buffs-by-a-self-profile-and-keeps-them-up",
     );
 }
+
+/// A player the client knows by its id but whose place it does not know (the object's distance
+/// answers nil) is out of range, and is asked to come closer, without an error.
+/// Behaviour: plugins.samples.the-buffbot-casts-a-fizzle-again-and-waits-for-a-player-out-of-range
+#[test]
+fn the_buffbot_takes_a_player_it_cannot_place_for_one_out_of_range() {
+    let mut run = buffbot(
+        PluginRun::new(),
+        vec![ScriptedObject {
+            place: None,
+            ..player(FAR, "Far", 90.0)
+        }],
+    );
+    tell(&mut run, "Far", FAR, "test");
+    until(&mut run, "Far is out of range: waiting 60 s", 10.0);
+    run.advance(2.0);
+    assert!(told(
+        &run,
+        "Far",
+        "Please come within 20 m of me; I'll wait 60 seconds."
+    ));
+    no_errors(&run);
+}

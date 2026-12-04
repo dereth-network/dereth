@@ -478,3 +478,26 @@ fn the_tank_goes_back_to_its_corpse_after_a_death_and_takes_everything_again() {
         "plugins.samples.the-tank-goes-back-to-its-corpse-after-a-death-and-takes-everything-again",
     );
 }
+
+/// A buffbot the client still knows by its id but whose place it does not know (the object's
+/// distance answers nil) is not taken for one standing near: the Tank goes to where it was set,
+/// without an error.
+/// Behaviour: plugins.samples.the-tank-gives-up-on-a-buffbot-that-is-absent-or-silent-and-carries-on
+#[test]
+fn the_tank_takes_a_buffbot_it_knows_by_id_but_cannot_place_for_one_not_seen() {
+    let mut run = with_buffbot(20.0);
+    run.remove(BUD);
+    run.spawn(vec![ScriptedObject {
+        place: None,
+        ..buffbot_at(20.0)
+    }]);
+    run.type_line("/tank start");
+    until(
+        &mut run,
+        "buffbot trip to Bud (no buffs from Bud yet), 20 m away",
+        5.0,
+    );
+    run.advance(10.0);
+    assert_eq!(run.status(TANK), "running");
+    no_errors(&run);
+}

@@ -192,7 +192,9 @@ function T.bot_object(bot)
 			return string.lower((string.gsub(p.name or "", "^%+", ""))) == want
 		end)
 	end
-	if o ~= nil and o:distance() <= SEEN then
+	-- Known by its id but not where it stands (its distance is nil) is not seen.
+	local d = o and o:distance()
+	if d ~= nil and d <= SEEN then
 		return o
 	end
 	return nil

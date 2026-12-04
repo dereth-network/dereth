@@ -2410,7 +2410,8 @@ impl GameView for HudView<'_> {
         Some(dereth_client_contract::AppraisalView {
             launch_wording: self.hud.era.era == dereth_primitives::EraId::Launch,
             obj_type: w.map_or(0, |w| w.pwd.obj_type),
-            wielded: w.is_some_and(|w| w.pwd.wielder_id.is_some()),
+            // Something taken off keeps a zero wielder, which is nobody.
+            wielded: w.is_some_and(|w| w.pwd.wielder_id.is_some_and(|x| x.0 != 0)),
             delivery: self.world.appraisal.delivery(id),
             creature: p.creature_profile.is_some(),
             template: am::inq::string(p, 5).is_some(),
