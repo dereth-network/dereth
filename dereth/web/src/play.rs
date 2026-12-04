@@ -487,6 +487,16 @@ impl Play {
         }
     }
 
+    /// Why the client ended, as the player is told, when it ended on an error: a data record the
+    /// world sent that it could not save, read or write. The page shows it where the player chose
+    /// the world.
+    #[must_use]
+    pub fn ended_with(&self) -> Option<String> {
+        self.app
+            .ended_on_record()
+            .map(|(ending, _)| ending.message())
+    }
+
     /// The application, for a caller that reads its state.
     #[must_use]
     pub fn app(&self) -> &App {

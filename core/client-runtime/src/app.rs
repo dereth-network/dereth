@@ -925,6 +925,9 @@ pub struct App<S: Shell> {
     /// What the device said of why it was lost, once the graphics device is gone. See
     /// [`App::device_lost`].
     device_lost: Option<String>,
+    /// How the run ended on a data record the world sent, and why the record was refused, once it
+    /// has. See [`App::ended_on_record`].
+    record_ended: Option<(crate::ddd::DddEnding, String)>,
     /// The object tables and the render facts that go with them.
     pub objects: crate::objects::ObjectStream,
     /// Whether the client is blocking for the cells round the player: from a portal trip's

@@ -520,9 +520,11 @@ server, and never writes the player's data files:
 - **Persistent storage.** Playing or adding files asks the browser to keep the page's files
   (`navigator.storage.persist()`). A browser that declines may clear them when it runs short of
   space; the Library says which, and how much of the browser's allowance is used.
-- **When the storage is full,** the browser refuses the write: the record is not kept, its revision
-  is not recorded, and the world offers it again on the next visit. Adding data files that do not
-  fit says so and keeps nothing of them.
+- **When the storage is full,** the browser refuses the write, and the game ends as the original
+  did when a disk filled: the page goes back to the launcher saying "Failed to save data. Out of
+  disk space? The game will now end." The record is not kept and its revision is not recorded, so
+  the world offers it again on the next visit. Adding data files that do not fit says so and keeps
+  nothing of them.
 - **Removing and refusing.** The world's page removes its overlay, or refuses it: a refused world is
   on the client's overlay blocklist (kept with its settings), its overlay is not read, and its
   updates are not kept. The Library lists every overlay kept, with its size.

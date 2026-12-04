@@ -342,6 +342,7 @@ impl<S: Shell> App<S> {
             dialog,
             connect_failure: None,
             device_lost: None,
+            record_ended: None,
             objects,
             pending_scene: None,
             blocking_for_cells: false,

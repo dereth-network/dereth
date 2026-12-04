@@ -578,6 +578,46 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-record-that-cannot-be-saved-ends-the-game",
+        says: "A data record the update sends that the client cannot save (no data file is open \
+               for it, its version is 0, or writing it fails, as when the disk is full) ends the \
+               game: the player is told \"Failed to save data. Out of disk space? The game will \
+               now end.\" and the client closes, writing nothing after it. A record that is saved \
+               ends nothing, and the last one the patch waits for ends the patch.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-DDD-FAILED-SAVE"),
+        station: "dereth-client-runtime::lib::app::tests::a_record_that_cannot_be_saved_ends_the_run_with_string_207",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.dat-patch.a-record-the-client-cannot-read-ends-the-game",
+        says: "A data record the update sends that the client cannot read (its payload is shorter \
+               or longer than it says, its compressed flag is neither 0 nor 1, or, sent in parts, \
+               its parts make another record or none) ends the game: the player is told \"This \
+               world sent data the game can't read. The game will now end.\" and the client \
+               closes, writing nothing after it. The records of a world whose overlay the client \
+               refused end nothing: the refusal ends the session.",
+        since: THIS_CLIENT,
+        divergence: "CD-unreadable-update-ends-the-game",
+        evidence: Evidence::Private("AC-EVID-DDD-UNREADABLE-ENDS"),
+        station: "dereth-client-runtime::lib::app::tests::refused_records::a_record_the_client_cannot_read_ends_the_run_in_its_own_words",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.dat-patch.a-record-the-client-will-not-write-ends-the-game",
+        says: "A data record the update sends that the original would have saved but this client \
+               will not write (its compressed data does not inflate, it belongs in another data \
+               file, it is one of the overlay's own records, its version is too large, or its \
+               bytes are not the ones the world's overlay manifest names) ends the game the same \
+               way: the player is told \"This world sent data the game can't read. The game will \
+               now end.\" and the client closes, writing nothing after it.",
+        since: THIS_CLIENT,
+        divergence: "CD-refused-update-ends-the-game",
+        evidence: Evidence::Private("AC-EVID-DDD-REFUSED-ENDS"),
+        station: "dereth-client-runtime::lib::app::tests::refused_records::a_record_the_client_will_not_write_ends_the_run_in_its_own_words",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.a-record-the-manifest-does-not-name-is-refused",
         says: "With the world's overlay manifest in hand, a downloaded record whose bytes are not \
                the ones the manifest names is refused and not written, and the one it names is.",

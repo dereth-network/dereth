@@ -740,6 +740,11 @@ impl<S: Shell> App<S> {
                 SessionEvent::Ddd(d) if self.ddd.refusal().is_some() => {
                     tracing::debug!("DDD {d:?} after the world's data was refused");
                 }
+                // Nor of a patch one of whose records ended the game: it ends at this frame's
+                // end, and nothing more is written.
+                SessionEvent::Ddd(d) if self.ddd.ending().is_some() => {
+                    tracing::debug!("DDD {d:?} after a record ended the game");
+                }
                 // A record waits for the frame's share of the patch ([`Self::apply_waiting_records`]),
                 // so a backlog never holds one frame for long: the frame goes on reading the
                 // socket and answering the server while the patch is written.
@@ -1226,6 +1231,10 @@ impl<S: Shell> App<S> {
         while let Some(m) = download.next_record() {
             let bytes = m.data.len() as u64;
             let (outcome, action) = self.ddd.on_decoded(m);
+            if action.ends_game {
+                // The game ends on it at the frame's end; nothing more is written.
+                return;
+            }
             if action.send_end {
                 if let Some(link) = self.link.as_mut() {
                     link.net.session.send_ddd_end();
@@ -2178,7 +2187,8 @@ fn players_said(connections: i32, max_connections: i32) -> Option<u32> {
 /// (`send_end`) when it was the last download pending, and its bytes told to the patch screen
 /// (`screen`), so the count the player watches is of bytes that reached the files, unless its
 /// parts told them as they came. The reported size is the payload's, whether or not it was
-/// compressed.
+/// compressed. None is applied once a record has ended the game
+/// ([`crate::ddd::DddPatcher::ending`]).
 fn apply_waiting(
     ddd: &mut crate::ddd::DddPatcher,
     waiting: &mut std::collections::VecDeque<WaitingRecord>,
@@ -2186,9 +2196,16 @@ fn apply_waiting(
     mut send_end: impl FnMut(),
     mut more: impl FnMut() -> bool,
 ) {
+    if ddd.ending().is_some() {
+        return;
+    }
     while let Some(WaitingRecord { record: m, joined }) = waiting.pop_front() {
         let started = web_time::Instant::now();
         let (outcome, action) = ddd.on_data(&m);
+        if action.ends_game {
+            // The game ends on it at the frame's end; nothing more is written.
+            return;
+        }
         if action.send_end {
             // Removing the last pending download sends the end request.
             send_end();

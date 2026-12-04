@@ -632,6 +632,13 @@ impl WebPlay {
         }
     }
 
+    /// Why the client ended, when it ended on an error: see [`crate::play::Play::ended_with`].
+    #[wasm_bindgen(js_name = endedWith)]
+    #[must_use]
+    pub fn ended_with(&self) -> Option<String> {
+        self.play.as_ref().and_then(crate::play::Play::ended_with)
+    }
+
     /// How many players the world said it has at login, once each time it says so; the page tells
     /// the hub.
     #[wasm_bindgen(js_name = takeWorldPlayers)]

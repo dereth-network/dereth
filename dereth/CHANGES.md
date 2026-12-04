@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Web: a world's update now downloads much faster.
+- A world update that can't be saved or read now ends the game with a message.
 - The connect and patch vials now fill up, as in the original.
 - Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
 - Changing texture detail now applies to everything at once.

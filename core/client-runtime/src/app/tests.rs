@@ -636,6 +636,7 @@ mod backdrop_vista;
 mod bulk_patch;
 mod found_as_drawn;
 mod patch_rebuild;
+mod refused_records;
 mod rooms_held;
 mod teleport_arrival;
 mod travel_rounds;
@@ -2126,6 +2127,74 @@ impl crate::platform::dialog::ErrorDialogHost for RecordingDialog {
     fn show_modal(&mut self, popup: &crate::connect_failure::ErrorPopup) {
         self.0.borrow_mut().push(popup.clone());
     }
+}
+
+/// A data record the client cannot save ends the game as the final client's does: the frame that
+/// applies it shows one box with string 207, the loop ends, and the run keeps the reason for its
+/// error exit. Records after it are not written.
+///
+/// Behaviour: net.dat-patch.a-record-that-cannot-be-saved-ends-the-game
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn a_record_that_cannot_be_saved_ends_the_run_with_string_207() {
+    let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap());
+    let cfg = Config {
+        headless: true,
+        connect: false,
+        sound: false,
+        ..Config::default()
+    };
+    let shown = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let dialog = RecordingDialog(shown.clone());
+    let mut app = App::<NullShell>::bring_up_with_store(
+        cfg,
+        Some(store),
+        move |_| {
+            let mut platform = Platform::headless(64, 64);
+            platform.dialog = Box::new(dialog);
+            Ok(platform)
+        },
+        |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+    )
+    .unwrap();
+    let mut shell = NullShell;
+    assert!(app.frame(&mut shell), "the first frame draws");
+    // A record for a file no type names, then one that would be written.
+    let record = |dat_file_type: u32, id: u32| crate::app::WaitingRecord {
+        record: Box::new(dereth_protocol::admin::DddData {
+            dat_file_type,
+            dat_file_id: 3,
+            resource_type: 0x21,
+            resource_id: id,
+            iteration: 2,
+            compressed: 0,
+            version: 1,
+            data_size: 44,
+            data: vec![7; 40],
+        }),
+        joined: false,
+    };
+    app.waiting_records.push_back(record(9, 0x2100_0001));
+    app.waiting_records.push_back(record(1, 0x2100_0002));
+    let more = app.frame(&mut shell);
+    assert!(!more, "the loop ends on the frame the save failed");
+    assert_eq!(app.state, AppState::ShuttingDown);
+    assert_eq!(
+        app.ended_on_record(),
+        Some((
+            crate::ddd::DddEnding::FailedSave,
+            "no dat file is open for (0x9, 3)"
+        )),
+        "the reason kept"
+    );
+    assert_eq!(app.waiting_records.len(), 1, "nothing after it is written");
+    let popups = shown.borrow().clone();
+    assert_eq!(popups.len(), 1, "one box: {popups:?}");
+    assert_eq!(popups[0].caption, crate::corestrings::CAPTION_ERROR);
+    assert_eq!(
+        popups[0].text,
+        "Failed to save data. Out of disk space? The game will now end."
+    );
 }
 
 /// A frame whose end finds the graphics device gone ends the loop: the player is shown one box

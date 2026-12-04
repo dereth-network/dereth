@@ -743,6 +743,20 @@ pub static DIVERGENCES: &[Divergence] = &[
               back where he was or frozen out of the world.",
     },
     Divergence {
+        id: "CD-refused-update-ends-the-game",
+        title: "A world update the client won't write ends the game",
+        change: "A record of a world's update that the client won't write, though the final \
+                 client would have saved it (its compressed data does not inflate, it belongs in \
+                 another data file, it is one of the overlay's own records, its version is too \
+                 large, or it is not the record the world's overlay manifest names), ends the \
+                 game with an error box saying the world sent data the game can't read; in a \
+                 browser the page goes back to the launcher with that message. The final client \
+                 saved such a record as it came, and one that did not inflate failed only when it \
+                 came to be read.",
+        why: "Nothing the client can't trust is written, and the player learns why at once \
+              instead of from a failure later on.",
+    },
+    Divergence {
         id: "CD-report-commands",
         title: "Commands to copy a report of the view and record a performance capture",
         change: "/report (or @report) prints one line and puts it on the clipboard: where the \
@@ -774,6 +788,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                  window to it. A screen held at the login size cannot \
                  be dragged. The final client's window kept the size its resolution named.",
         why: "A Mac window is expected to resize.",
+    },
+    Divergence {
+        id: "CD-unreadable-update-ends-the-game",
+        title: "A world update the client can't read ends the game",
+        change: "A record of a world's update that the client can't read (its payload is shorter \
+                 or longer than it says, its compressed flag is neither 0 nor 1, or, sent in \
+                 parts, its parts make another record or none) ends the game with an error box \
+                 saying the world sent data the game can't read; in a browser the page goes back \
+                 to the launcher with that message. The final client dropped such a record \
+                 without a word and waited for it on the patch screen forever.",
+        why: "The world sends the same record every time, so the wait could never end.",
     },
     Divergence {
         id: "CD-use-waits-for-arrival",

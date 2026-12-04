@@ -79,6 +79,21 @@
 //!    notify.
 //! 4. The overlay's own records (`0xFFFF0002` tombstones, `0xFFFF0003` manifest) are never taken
 //!    from the wire.
+//!
+//! # A refused record ends the game
+//!
+//! Native ends a patch only once every pending record has saved, and never asks for one again, so
+//! a record that is not written would leave the patch screen up forever. A record whose save
+//! fails as native's does (no file is open for it, its version is 0, the write fails) ends the game
+//! with string 207, as native's does. A record this client can't read (a short payload, a
+//! compressed flag past 1: native drops the message and waits; or, sent in parts, parts that do not
+//! make the record they name), and one native would save but this client refuses (an id that
+//! belongs in another file, one of the overlay's own records, a version too large for the entry, a
+//! stream that does not inflate, bytes the world's manifest does not name), end it too, in this
+//! client's own words (`UNREADABLE_DATA`; client divergences CD-unreadable-update-ends-the-game
+//! and CD-refused-update-ends-the-game): the world sends the same bytes every time, and nothing this
+//! client cannot trust is written. Nothing is written after the record that ends it. A refused
+//! world's records end nothing: its refusal ends the session. See `DddRefusal::ending`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -123,7 +138,7 @@ pub fn target_from_wire(dat_file_type: u32, dat_file_id: u32) -> Option<DatTarge
     }
 }
 
-/// Why a `DDD_DataMessage` was not written.
+/// Why a `DDD_DataMessage`, or a record sent in parts, was not written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DddRefusal {
@@ -159,9 +174,87 @@ pub enum DddRefusal {
     /// The world's overlay was refused (blocked, made against another base, another world's
     /// folder, or no overlay folder at all), so nothing of this world is written.
     OverlayRefused(String),
-    /// `DatWriter::save` refused or failed — including [`DatError::RetailDatRefused`], which is
-    /// what a normal run gets for every record.
+    /// The overlay's writer failed: the disk or the browser's storage is full, or the file could
+    /// not be written. Native's save fails the same way ([`Self::ending`]).
     Write(String),
+    /// The file is in a read-only retail install, which this client never writes
+    /// ([`DatError::RetailDatRefused`]).
+    RetailInstallKept(String),
+    /// Every part of the record `id`, sent in `parts` parts, has come, and together they do not
+    /// read as a record ([`DddPatcher::on_data_part`]).
+    PartsUnreadable { id: u32, parts: u32, why: String },
+    /// Every part of the record `id`, sent in `parts` parts, has come, and together they make the
+    /// record `made`, not the one they name.
+    PartsMakeAnother { id: u32, parts: u32, made: u32 },
+}
+
+/// What the player is told when the world sent a record this client can't read, or one it won't
+/// write ([`DddEnding::Unreadable`]).
+pub const UNREADABLE_DATA: &str =
+    "This world sent data the game can't read. The game will now end.";
+
+/// How a refused record ends the game (`DddRefusal::ending`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DddEnding {
+    /// Native's save of the record fails too, and the game ends as native's does, with string 207.
+    FailedSave,
+    /// The world sent a record this client can't read, or one native would save but this client
+    /// won't write: the game ends in this client's own words (`UNREADABLE_DATA`).
+    Unreadable,
+}
+
+impl DddEnding {
+    /// What the player is told as the game ends.
+    #[must_use]
+    pub fn message(self) -> String {
+        match self {
+            Self::FailedSave => {
+                crate::corestrings::display_string(crate::corestrings::ID_FAILED_TO_SAVE_DATA, &[])
+            }
+            Self::Unreadable => UNREADABLE_DATA.to_owned(),
+        }
+    }
+
+    /// The error the run ends with, for the error stream and the crash report: what ended it, and
+    /// `why`, the refusal.
+    #[must_use]
+    pub fn exit_message(self, why: &str) -> String {
+        match self {
+            Self::FailedSave => format!("a data record could not be saved: {why}"),
+            Self::Unreadable => format!("the world sent a data record the game can't read: {why}"),
+        }
+    }
+}
+
+impl DddRefusal {
+    /// How the record's refusal ends the game, as it does whenever the record is the world's to
+    /// fix: waiting for it would never end. Native's save fails too when no file is open for the
+    /// record, its version is 0, or the write fails ([`DddEnding::FailedSave`]). A record native
+    /// could not read, and one native would save but this client refuses, end it in this client's
+    /// own words ([`DddEnding::Unreadable`]). The world's overlay refused, which ends the session
+    /// itself, and a read-only retail install are not the record's doing, and do not.
+    #[must_use]
+    pub fn ending(&self) -> Option<DddEnding> {
+        match self {
+            Self::UnknownDatFile { .. } | Self::ZeroVersion | Self::Write(_) => {
+                Some(DddEnding::FailedSave)
+            }
+            // A message native drops unread, or parts that do not make the record they name
+            // (client divergence CD-unreadable-update-ends-the-game).
+            Self::BadLength { .. }
+            | Self::BadCompressedFlag(_)
+            | Self::PartsUnreadable { .. }
+            | Self::PartsMakeAnother { .. } => Some(DddEnding::Unreadable),
+            // A record native would save as it came (client divergence
+            // CD-refused-update-ends-the-game).
+            Self::VersionTooLarge(_)
+            | Self::WrongDatFile { .. }
+            | Self::Decompress(_)
+            | Self::ReservedId(_)
+            | Self::HashMismatch { .. } => Some(DddEnding::Unreadable),
+            Self::OverlayRefused(_) | Self::RetailInstallKept(_) => None,
+        }
+    }
 }
 
 impl std::fmt::Display for DddRefusal {
@@ -202,7 +295,21 @@ impl std::fmt::Display for DddRefusal {
                 "{id:#010X} is not the record the world's overlay manifest names"
             ),
             Self::OverlayRefused(why) => write!(f, "the world's overlay is refused: {why}"),
+            Self::RetailInstallKept(path) => {
+                write!(
+                    f,
+                    "{path} is in a read-only retail install, which is never written"
+                )
+            }
             Self::Decompress(e) | Self::Write(e) => write!(f, "{e}"),
+            Self::PartsUnreadable { id, parts, why } => write!(
+                f,
+                "record {id:#010X}'s {parts} part(s) do not read as a record ({why})"
+            ),
+            Self::PartsMakeAnother { id, parts, made } => write!(
+                f,
+                "record {id:#010X}'s {parts} part(s) make record {made:#010X}"
+            ),
         }
     }
 }
@@ -263,6 +370,9 @@ pub struct DddAction {
     /// the pending-downloads list empties, and begin-request completion does
     /// it when there was nothing to download in the first place.
     pub send_end: bool,
+    /// The record was refused in a way that ends the game (`DddRefusal::ending`,
+    /// [`DddPatcher::ending`]): nothing more is to be written.
+    pub ends_game: bool,
 }
 
 /// One revision the server says this client is missing.
@@ -497,6 +607,9 @@ pub struct DddPatcher {
     changed: BTreeSet<DatTarget>,
     applied: u32,
     refused: u32,
+    /// How the first record whose refusal ends the game ends it, and why it was refused
+    /// (`DddRefusal::ending`).
+    ending: Option<(DddEnding, String)>,
     stale: u32,
     notices: Vec<String>,
 }
@@ -642,6 +755,7 @@ impl DddPatcher {
             changed: BTreeSet::new(),
             applied: 0,
             refused: 0,
+            ending: None,
             stale: 0,
             notices: Vec::new(),
         }
@@ -693,6 +807,13 @@ impl DddPatcher {
     #[must_use]
     pub fn refused(&self) -> Option<&str> {
         self.overlay_refused.as_deref()
+    }
+
+    /// How the game ends on the first record whose refusal ends it, and why that record was
+    /// refused, once one has been (`DddRefusal::ending`).
+    #[must_use]
+    pub fn ending(&self) -> Option<(DddEnding, &str)> {
+        self.ending.as_ref().map(|(e, why)| (*e, why.as_str()))
     }
 
     /// Why this world's overlay is refused, as the player is told it.
@@ -824,7 +945,10 @@ impl DddPatcher {
         self.end_held = false;
         self.end_held_since = None;
         self.phase = DddPhase::EndSent;
-        DddAction { send_end: true }
+        DddAction {
+            send_end: true,
+            ..DddAction::default()
+        }
     }
 
     fn take_manifest_part(&mut self, m: &DddOverlayManifest) {
@@ -864,7 +988,9 @@ impl DddPatcher {
     /// ([`Self::on_data`]). A part naming an index past its count, or a count past
     /// [`MOST_RECORD_PARTS`], is noted and dropped; one of another count than the parts held of its
     /// record starts that record afresh; parts past [`MOST_RECORD_BYTES`], or that do not read as
-    /// that record whole, are noted and dropped with the rest of their record's.
+    /// that record whole, are noted and dropped with the rest of their record's. Those that do not
+    /// read as that record end the game ([`DddRefusal::PartsUnreadable`],
+    /// [`DddRefusal::PartsMakeAnother`], [`Self::ending`]).
     pub fn on_data_part(&mut self, p: &DddDataPart) -> Option<DddData> {
         let key = (p.dat_file_type, p.dat_file_id, p.resource_id);
         if p.index >= p.count || p.count > MOST_RECORD_PARTS {
@@ -902,23 +1028,23 @@ impl DddPatcher {
         for bytes in parts.parts.into_values() {
             body.extend_from_slice(&bytes);
         }
-        match dereth_protocol::read_body::<DddData>(&body) {
-            Ok(m) if (m.dat_file_type, m.dat_file_id, m.resource_id) == key => Some(m),
-            Ok(m) => {
-                self.note(format!(
-                    "0xF7F3 record {:#010X}'s {} part(s) make record {:#010X}: dropped",
-                    p.resource_id, p.count, m.resource_id
-                ));
-                None
-            }
-            Err(e) => {
-                self.note(format!(
-                    "0xF7F3 record {:#010X}'s {} part(s) do not read as a record ({e}): dropped",
-                    p.resource_id, p.count
-                ));
-                None
-            }
-        }
+        let refusal = match dereth_protocol::read_body::<DddData>(&body) {
+            Ok(m) if (m.dat_file_type, m.dat_file_id, m.resource_id) == key => return Some(m),
+            Ok(m) => DddRefusal::PartsMakeAnother {
+                id: p.resource_id,
+                parts: p.count,
+                made: m.resource_id,
+            },
+            Err(e) => DddRefusal::PartsUnreadable {
+                id: p.resource_id,
+                parts: p.count,
+                why: e.to_string(),
+            },
+        };
+        // The world sends the same parts again, so the record never comes.
+        self.note(format!("0xF7F3 {refusal}: dropped"));
+        self.take_ending(&refusal);
+        None
     }
 
     /// `0xF7EC`, the world's overlay manifest: check it names this client's bases and a world it
@@ -1387,7 +1513,13 @@ impl DddPatcher {
             // Nothing of a refused world is written, so nothing is waited for either: the patch
             // ends now and the world is played over the locked files alone.
             self.phase = DddPhase::EndSent;
-            return (0, DddAction { send_end: true });
+            return (
+                0,
+                DddAction {
+                    send_end: true,
+                    ..DddAction::default()
+                },
+            );
         }
 
         for rev in &m.revisions {
@@ -1446,6 +1578,7 @@ impl DddPatcher {
             expected,
             DddAction {
                 send_end: self.pending.is_empty() && self.end_now(),
+                ..DddAction::default()
             },
         )
     }
@@ -1524,6 +1657,7 @@ impl DddPatcher {
             DataOutcome::Refused(r) => {
                 self.refused += 1;
                 self.note(format!("0xF7E2 refused: {r}"));
+                action.ends_game = self.take_ending(r);
             }
         }
         (outcome, action)
@@ -1693,7 +1827,7 @@ impl DddPatcher {
             ));
         };
         match self.writer(target) {
-            Err(e) => DataOutcome::Refused(DddRefusal::Write(e.to_string())),
+            Err(e) => self.write_refused(e),
             Ok(w) => match if exact {
                 // The world numbers its iterations its own way: its record is its own.
                 w.put_hashed(id, &payload, hash, version, iteration, date)
@@ -1716,9 +1850,32 @@ impl DddPatcher {
                     bytes,
                     save,
                 },
-                Err(e) => DataOutcome::Refused(DddRefusal::Write(e.to_string())),
+                Err(e) => self.write_refused(e),
             },
         }
+    }
+
+    /// Keep how `r` ends the game, when it does and no record has ended it yet ([`Self::ending`]).
+    /// A refused world's records are written nowhere whatever they hold, and end nothing: its
+    /// refusal ends the session, with its own reason. Whether `r` ends the game.
+    fn take_ending(&mut self, r: &DddRefusal) -> bool {
+        let Some(ending) = r.ending().filter(|_| self.overlay_refused.is_none()) else {
+            return false;
+        };
+        self.ending.get_or_insert_with(|| (ending, r.to_string()));
+        true
+    }
+
+    /// What a failed write is: the world's overlay refused as it was opened (another world's
+    /// folder, a blocked world), a read-only retail install, or the write itself failing.
+    fn write_refused(&self, e: DatError) -> DataOutcome {
+        DataOutcome::Refused(match (&self.overlay_refused, e) {
+            (Some(why), _) => DddRefusal::OverlayRefused(why.clone()),
+            (None, DatError::RetailDatRefused(path)) => {
+                DddRefusal::RetailInstallKept(path.display().to_string())
+            }
+            (None, e) => DddRefusal::Write(e.to_string()),
+        })
     }
 
     /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while a manifest sent in
@@ -2332,6 +2489,309 @@ mod tests {
         let reader = DatFile::open(&overlay.container(DatTarget::Local)).expect("the overlay");
         assert_eq!(reader.read(a).unwrap(), plain);
         assert_eq!(reader.read(b).unwrap(), plain);
+    }
+
+    /// The record the world's manifest names in [`language_patch`]'s patch, and its bytes.
+    const NAMED: u32 = 0x2100_0010;
+    const NAMED_BODY: [u8; 40] = [7; 40];
+
+    /// The record `id` of the language file at iteration 2 and `version`, carrying `data`
+    /// uncompressed.
+    fn language_record(id: u32, version: u32, data: Vec<u8>) -> DddData {
+        DddData {
+            dat_file_type: 1,
+            dat_file_id: 3,
+            resource_type: 0x21,
+            resource_id: id,
+            iteration: 2,
+            compressed: 0,
+            version,
+            data_size: u32::try_from(data.len() + 4).unwrap(),
+            data,
+        }
+    }
+
+    /// A patch into a fresh overlay in `dir`, over a language file of its own: its interrogation
+    /// answered, the world's manifest in hand naming [`NAMED`] as [`NAMED_BODY`], and the patch
+    /// begun with `pending` to download. The overlay folder it writes comes with it.
+    fn language_patch(dir: &Path, pending: &[u32]) -> (DddPatcher, OverlayDir) {
+        let base = language_file(&dir.join("base"), [], 1);
+        let overlay = OverlayDir::new(&dir.join("overlay")).expect("an overlay folder");
+        let mut patcher = DddPatcher::new(Some(OverlayTarget::with_bases(
+            overlay.clone(),
+            [(DatTarget::Local, base.clone())],
+            "a world",
+        )));
+        patcher.on_interrogation();
+        patcher.on_manifest(&DddOverlayManifest {
+            world_key: "a world".into(),
+            total_bytes: 0,
+            files: vec![dereth_protocol::admin::OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![2],
+                records: vec![dereth_protocol::admin::OverlayRecord {
+                    id: NAMED,
+                    iteration: 2,
+                    size: 40,
+                    sha256: dereth_dat::overlay::record_hash(&NAMED_BODY),
+                }],
+                tombstones: Vec::new(),
+            }],
+            part: None,
+        });
+        assert_eq!(patcher.refused(), None, "{:?}", patcher.notices());
+        let (_, action) = patcher.on_begin(&DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![dereth_protocol::admin::PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 2,
+                ids_to_download: pending.to_vec(),
+                ids_to_purge: Vec::new(),
+            }],
+        });
+        assert!(!action.send_end, "the patch waits for its records");
+        (patcher, overlay)
+    }
+
+    /// One case of [`assert_each_ends`]: its name, the record, and whether a refusal is the one
+    /// the record is to meet.
+    type EndingCase<'a> = (&'a str, DddData, fn(&DddRefusal) -> bool);
+
+    /// Each of `cases`, a record the patch is to download, applied in a patch of its own under
+    /// `scratch`: refused as its case says, and ending the game as `ending` says, with the refusal
+    /// kept as the reason.
+    fn assert_each_ends(scratch: &Path, ending: DddEnding, cases: Vec<EndingCase<'_>>) {
+        for (name, m, refused_as) in cases {
+            let (mut patcher, _) = language_patch(&scratch.join(name), &[m.resource_id]);
+            let (outcome, action) = patcher.on_data(&m);
+            let DataOutcome::Refused(r) = &outcome else {
+                panic!("{name}: {outcome:?}")
+            };
+            assert!(refused_as(r), "{name}: {r:?}");
+            assert!(action.ends_game, "{name}: {r}");
+            assert!(!action.send_end, "{name}");
+            assert_eq!(
+                patcher.ending(),
+                Some((ending, r.to_string().as_str())),
+                "{name}"
+            );
+        }
+    }
+
+    /// Behaviour: net.dat-patch.a-record-that-cannot-be-saved-ends-the-game
+    /// A record whose save fails as native's would (no file open for it, version 0, the write
+    /// failing) ends the game as native's does, with string 207, and the first one's reason is kept
+    /// for the game's end. A refusal that is not the record's doing (the world's overlay refused, a
+    /// read-only retail install) ends nothing.
+    #[test]
+    fn a_record_whose_save_fails_as_natives_would_ends_the_game_with_string_207() {
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-failed-save").expect("scratch directory");
+        let mut unknown = language_record(0x2100_0004, 1, vec![7; 40]);
+        unknown.dat_file_type = 9;
+        assert_each_ends(
+            scratch.path(),
+            DddEnding::FailedSave,
+            vec![
+                ("unknown", unknown, |r| {
+                    matches!(r, DddRefusal::UnknownDatFile { .. })
+                }),
+                (
+                    "version",
+                    language_record(0x2100_0005, 0, vec![7; 40]),
+                    |r| matches!(r, DddRefusal::ZeroVersion),
+                ),
+            ],
+        );
+        assert_eq!(
+            DddEnding::FailedSave.message(),
+            "Failed to save data. Out of disk space? The game will now end."
+        );
+
+        // The write fails: a folder stands where the overlay's file goes.
+        let (mut patcher, overlay) =
+            language_patch(&scratch.path().join("write"), &[0x2100_0006, 0x2100_0007]);
+        std::fs::create_dir_all(overlay.container(DatTarget::Local)).expect("a folder in the way");
+        let (outcome, action) = patcher.on_data(&language_record(0x2100_0006, 1, vec![7; 40]));
+        assert!(
+            matches!(outcome, DataOutcome::Refused(DddRefusal::Write(_))),
+            "{outcome:?}"
+        );
+        assert!(action.ends_game);
+        let first = patcher.ending().map(|(e, why)| (e, why.to_owned()));
+        assert_eq!(first.as_ref().map(|(e, _)| *e), Some(DddEnding::FailedSave));
+        // Only the first is kept.
+        let _ = patcher.on_data(&language_record(0x2100_0007, 1, vec![7; 2]));
+        assert_eq!(patcher.ending().map(|(e, why)| (e, why.to_owned())), first);
+
+        for kept in [
+            DddRefusal::RetailInstallKept("an install".into()),
+            DddRefusal::OverlayRefused("blocked".into()),
+        ] {
+            assert_eq!(kept.ending(), None, "{kept}");
+        }
+    }
+
+    /// `body` cut into `count` parts of the record [`NAMED`], in index order.
+    fn named_parts(body: &[u8], count: u32) -> Vec<DddDataPart> {
+        let size = body.len().div_ceil(count as usize);
+        (0u32..)
+            .zip(body.chunks(size))
+            .map(|(index, bytes)| DddDataPart {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                resource_id: NAMED,
+                index,
+                count,
+                bytes: bytes.to_vec(),
+            })
+            .collect()
+    }
+
+    /// Behaviour: net.dat-patch.a-record-the-client-cannot-read-ends-the-game
+    /// A record native could not read (a payload shorter or longer than it says, a compressed flag
+    /// other than 0 or 1), which native drops and waits forever on, ends the game in this
+    /// client's own words; so do the parts of a record sent in parts that, every one come, make
+    /// another record or none. A refused world's records end nothing: its refusal ends the session.
+    #[test]
+    fn a_record_the_client_cannot_read_ends_the_game_in_its_own_words() {
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-unreadable").expect("scratch directory");
+        let mut short = language_record(NAMED, 1, NAMED_BODY.to_vec());
+        short.data_size += 1;
+        let mut long = language_record(NAMED, 1, NAMED_BODY.to_vec());
+        long.data_size -= 1;
+        let mut flag = language_record(NAMED, 1, NAMED_BODY.to_vec());
+        flag.compressed = 2;
+        assert_each_ends(
+            scratch.path(),
+            DddEnding::Unreadable,
+            vec![
+                ("short", short, |r| {
+                    matches!(r, DddRefusal::BadLength { .. })
+                }),
+                ("long", long, |r| matches!(r, DddRefusal::BadLength { .. })),
+                ("flag", flag.clone(), |r| {
+                    matches!(r, DddRefusal::BadCompressedFlag(2))
+                }),
+            ],
+        );
+        assert_eq!(
+            DddEnding::Unreadable.message(),
+            "This world sent data the game can't read. The game will now end."
+        );
+
+        // Parts that, every one come, make another record, or none.
+        let another =
+            dereth_protocol::write_body(&language_record(NAMED + 1, 1, NAMED_BODY.to_vec()))
+                .expect("a body");
+        for (name, body, refusal) in [
+            (
+                "parts-another",
+                another.clone(),
+                "record 0x21000010's 2 part(s) make record 0x21000011",
+            ),
+            (
+                "parts-unreadable",
+                vec![1, 2, 3, 4, 5],
+                "record 0x21000010's 2 part(s) do not read as a record",
+            ),
+        ] {
+            let (mut patcher, _) = language_patch(&scratch.path().join(name), &[NAMED]);
+            let parts = named_parts(&body, 2);
+            assert_eq!(patcher.on_data_part(&parts[1]), None, "{name}");
+            assert_eq!(patcher.ending(), None, "{name}: not every part has come");
+            assert_eq!(patcher.on_data_part(&parts[0]), None, "{name}");
+            let (ending, why) = patcher.ending().expect(name);
+            assert_eq!(ending, DddEnding::Unreadable, "{name}: {why}");
+            assert!(why.starts_with(refusal), "{name}: {why}");
+        }
+
+        // A refused world.
+        let (mut patcher, _) = language_patch(&scratch.path().join("refused"), &[NAMED]);
+        patcher.refuse_for(Refusal::Blocked {
+            world: "a world".into(),
+        });
+        let (outcome, action) = patcher.on_data(&flag);
+        assert!(
+            matches!(
+                outcome,
+                DataOutcome::Refused(DddRefusal::BadCompressedFlag(2))
+            ),
+            "{outcome:?}"
+        );
+        assert!(!action.ends_game);
+        for part in named_parts(&another, 2) {
+            assert_eq!(patcher.on_data_part(&part), None);
+        }
+        assert_eq!(patcher.ending(), None);
+    }
+
+    /// Behaviour: net.dat-patch.a-record-the-client-will-not-write-ends-the-game
+    /// A record native would save but this client will not write (a stream that does not inflate,
+    /// a compressed record under the floor, an id that belongs in another file, one of the
+    /// overlay's own records, a version too large for the entry, bytes the world's manifest does
+    /// not name) ends the game in this client's own words. The record the manifest names, as it
+    /// names it, is written and completes the patch, and ends nothing.
+    #[test]
+    fn a_record_the_client_will_not_write_ends_the_game_in_its_own_words() {
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-not-written").expect("scratch directory");
+        let compressed = |data: Vec<u8>| DddData {
+            compressed: 1,
+            ..language_record(NAMED, 1, data)
+        };
+        // An inflated length, then twenty bytes that are no zlib stream.
+        let mut corrupt = vec![0x60, 0, 0, 0, 0x78, 0xDA];
+        corrupt.extend([0xFF; 20]);
+        assert_each_ends(
+            scratch.path(),
+            DddEnding::Unreadable,
+            vec![
+                ("inflate", compressed(corrupt), |r| {
+                    matches!(r, DddRefusal::Decompress(_))
+                }),
+                ("floor", compressed(vec![0x60, 0, 0, 0, 1, 2]), |r| {
+                    matches!(r, DddRefusal::Decompress(_))
+                }),
+                (
+                    "file",
+                    language_record(0x0600_0001, 1, NAMED_BODY.to_vec()),
+                    |r| matches!(r, DddRefusal::WrongDatFile { .. }),
+                ),
+                (
+                    "reserved",
+                    language_record(
+                        dereth_dat::overlay::TOMBSTONES.raw(),
+                        1,
+                        NAMED_BODY.to_vec(),
+                    ),
+                    |r| matches!(r, DddRefusal::ReservedId(_)),
+                ),
+                (
+                    "version",
+                    language_record(NAMED, 70_000, NAMED_BODY.to_vec()),
+                    |r| matches!(r, DddRefusal::VersionTooLarge(70_000)),
+                ),
+                ("manifest", language_record(NAMED, 1, vec![8; 40]), |r| {
+                    matches!(r, DddRefusal::HashMismatch { id: NAMED })
+                }),
+            ],
+        );
+
+        let (mut patcher, _) = language_patch(&scratch.path().join("named"), &[NAMED]);
+        let (outcome, action) = patcher.on_data(&language_record(NAMED, 1, NAMED_BODY.to_vec()));
+        assert!(outcome.wrote(), "{outcome:?}");
+        assert!(action.send_end, "the patch's one download is in");
+        assert!(!action.ends_game);
+        assert_eq!(patcher.ending(), None);
     }
 
     /// Behaviour: net.dat-patch.a-record-sent-in-parts-is-joined-in-any-order

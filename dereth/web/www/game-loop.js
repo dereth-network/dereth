@@ -7,9 +7,10 @@
 //
 // A module's client, `play`, answers `frame`, `receive`, `takeMessages`, `takeCopied`, `takeOpenedUrls`,
 // `clientSize`, `renderScale`, `cursorChange`, `pointerLock`, `audio`, `backend`, the input calls below,
-// `setPage`, `logOff` and `shutDown`, and `will` when it keeps the server a copy of its goodbye. One
-// that reads a world's update over a second connection to the server answers `patchStream`,
-// `takePatchHello`, `patchBytes`, `takePatchGrant` and `patchClosed`.
+// `setPage`, `logOff` and `shutDown`, `will` when it keeps the server a copy of its goodbye, and
+// `endedWith` when it can say why it ended. One that reads a world's update over a second
+// connection to the server answers `patchStream`, `takePatchHello`, `patchBytes`,
+// `takePatchGrant` and `patchClosed`.
 
 const log = (text) => postMessage({ log: String(text) });
 
@@ -225,8 +226,10 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
       if (alive) {
         raf(tick);
       } else {
-        log('the client shut down');
-        finish();
+        // A client that ended on an error says why; the page shows it with the launcher.
+        const why = play.endedWith?.();
+        log(why ? `the client ended: ${why}` : 'the client shut down');
+        finish(why);
       }
     };
     raf(tick);

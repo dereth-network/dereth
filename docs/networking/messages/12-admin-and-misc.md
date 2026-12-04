@@ -104,6 +104,14 @@ dword, which is the same convention the containers use. A compressed payload is 
 bytes of payload): it stores nothing, and the retail client stops with an error. A record that
 compresses smaller than that has to go uncompressed.
 
+The client ends the patch only once every record the begin message names is stored, and never asks
+for one again, so a record it does not store ends the game rather than leave the patch waiting. One
+whose save fails (no container for it, version 0, a full disk) ends it with the retail client's own
+error. One it cannot read (a payload of another length than declared, a compression byte other than
+0 or 1) or will not store (a stream that does not inflate, an id that belongs in another container)
+ends it with a message that the world sent data the game can't read; the retail client dropped the
+first kind without a word and waited forever, and stored the second.
+
 ### 5.2 The overlay extension (this client and Empyrean only)
 
 This client never writes the data files a player installed. What a server patches goes into that
@@ -131,8 +139,8 @@ server's patch logic works unchanged. A server that knows the extension can do m
   patch at once when a file's base is not the one it holds (neither the fingerprint named nor, when
   named, the records), when the world is on its blocklist, or when its overlay folder holds another
   world's overlay. Otherwise it refuses any record whose inflated bytes do not have the manifest's
-  SHA-256, and applies the single-record deletions only the manifest can say (a cell purge takes a
-  whole landblock).
+  SHA-256, which ends the game as a record it will not store does (5.1), and applies the
+  single-record deletions only the manifest can say (a cell purge takes a whole landblock).
 - **What the server does.** It refuses, with the reason, a client holding another base: one whose
   fingerprint is neither the one the overlay was written over nor the server's own file's, unless
   the client checks records and the overlay names them, when the client checks for itself. The

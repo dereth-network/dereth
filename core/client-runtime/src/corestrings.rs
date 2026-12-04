@@ -36,6 +36,8 @@ pub const ID_ALREADY_RUNNING: u32 = 204;
 pub const ID_LAUNCHER_ONLY: u32 = 205;
 /// The dat layer, when a container is structurally bad.
 pub const ID_DATA_FILE_CORRUPT: u32 = 206;
+/// A data record the update sent could not be saved; the game ends.
+pub const ID_FAILED_TO_SAVE_DATA: u32 = 207;
 /// Device initialization uses this when `RegisterClass` or `CreateWindowEx` fails.
 pub const ID_FATAL_WINDOWS_API: u32 = 127;
 

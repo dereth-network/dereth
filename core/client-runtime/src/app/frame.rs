@@ -562,6 +562,12 @@ impl<S: Shell> App<S> {
             offset: crate::platform::clock::take_offset_cost(),
         };
 
+        // A data record the world sent that could not be saved ends the game, as the final
+        // client's does; so does one this client can't read or won't write.
+        if self.end_on_refused_record() {
+            return false;
+        }
+
         // `--enter-world` ends the loop when its script has run: `0x0013` made the session
         // playable, the log-off went out and the server answered. The retail equivalent is
         // Shift+Escape -> EXIT -> Yes, so the account is not left logged in until the server's own timeout.
@@ -600,6 +606,43 @@ impl<S: Shell> App<S> {
             self.device_lost = Some(e.message.clone());
         }
         true
+    }
+
+    /// A data record whose refusal ends the game ([`crate::ddd::DddPatcher::ending`]) ends the
+    /// run: its message in an error box, once (string 207 for a save that failed, as the final
+    /// client's does; this client's own words for a record it can't read or won't write), then the
+    /// loop ends, and the ending is kept for the run's exit ([`Self::ended_on_record`]). Whether it
+    /// ended.
+    fn end_on_refused_record(&mut self) -> bool {
+        let Some((ending, why)) = self.ddd.ending().map(|(e, why)| (e, why.to_owned())) else {
+            return false;
+        };
+        if self.record_ended.is_none() {
+            let text = ending.message();
+            tracing::error!("{text} ({why})");
+            self.dialog.show_modal(&crate::connect_failure::ErrorPopup {
+                mode: crate::corestrings::DisplayStringMode::Error,
+                caption: crate::corestrings::CAPTION_ERROR.to_owned(),
+                text,
+                style: crate::connect_failure::ERROR_BOX_STYLE,
+            });
+            self.record_ended = Some((ending, why));
+        }
+        self.pump.done();
+        if let Some(effect) = self.resolution.cancel() {
+            self.apply_resolution_effect(effect);
+        }
+        self.state = AppState::ShuttingDown;
+        true
+    }
+
+    /// How the run ended on a data record the world sent, and why the record was refused, once it
+    /// has ([`Self::end_on_refused_record`]); its host exits with an error.
+    #[must_use]
+    pub fn ended_on_record(&self) -> Option<(crate::ddd::DddEnding, &str)> {
+        self.record_ended
+            .as_ref()
+            .map(|(ending, why)| (*ending, why.as_str()))
     }
 
     /// End the loop on a lost device, outside the frame bracket.

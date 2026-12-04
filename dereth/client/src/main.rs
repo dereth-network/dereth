@@ -277,7 +277,12 @@ fn run_with(
     // so the crash report keeps it.
     let lost = app
         .device_lost()
-        .map(dereth_client_runtime::device_lost::exit_message);
+        .map(dereth_client_runtime::device_lost::exit_message)
+        // So does one that ended on a data record it could not save, read or write.
+        .or_else(|| {
+            app.ended_on_record()
+                .map(|(ending, why)| ending.exit_message(why))
+        });
 
     if let Some(path) = capture.filter(|_| !captured && lost.is_none()) {
         if !headless {
