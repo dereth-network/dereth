@@ -95,7 +95,7 @@ fn placements_kept_in_a_file_read_back_as_they_were() {
     assert_eq!(Placements::load(&file).as_ref(), Some(&p));
     // Another layout's file is not read as one.
     assert_eq!(
-        Placements::from_text(&text.replacen("placements 1", "placements 0", 1)),
+        Placements::from_text(&text.replacen("placements 2", "placements 1", 1)),
         None
     );
     // The same names either way.
@@ -202,4 +202,32 @@ fn a_scene_the_import_changes_grows_the_imports_models() {
     let now = s.scenery(1);
     assert!(now[value].contains(&model), "{model:?} in {:?}", now[value]);
     assert!(!grassland[value].contains(&model));
+}
+
+/// What a model's own record makes it is a tag a search finds: a jointed setup is a creature, one
+/// with a light and a flame's script a light and an emitter, a model placed as a building a
+/// building; a door is none of them.
+#[test]
+fn a_models_structure_tags_it_and_a_search_finds_the_tags() {
+    use lyceum_foundry::models::Trait;
+    let (_dir, world) = sample("model-traits");
+    let s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let names = ModelNames::new(
+        &Placements::read(s.base(), s.region(), &town),
+        &s.weenies_by_setup(),
+    );
+    let traits = |id: u32| names.traits(DataId(id));
+    // The drudge (its parts four deep) and a person (nine).
+    assert_eq!(traits(0x0200_07DD), [Trait::Creature]);
+    assert!(traits(0x0200_0001).contains(&Trait::Creature));
+    // A door: five parts, none holding another.
+    assert_eq!(traits(0x0200_0DD2), []);
+    // A torch: a light, and a script whose hooks make particles.
+    assert_eq!(traits(0x0200_01E5), [Trait::Light, Trait::Emitter]);
+    let building = s.statics(HOLTBURG).unwrap().buildings[0].id;
+    assert!(names.traits(building).contains(&Trait::Building));
+    assert!(names.matches(DataId(0x0200_07DD), "creature", &[]));
+    assert!(names.matches(DataId(0x0200_01E5), "emitter", &[]));
+    assert!(names.matches(DataId(0x0200_01E5), "light", &[]));
+    assert!(!names.matches(DataId(0x0200_0DD2), "creature", &[]));
 }

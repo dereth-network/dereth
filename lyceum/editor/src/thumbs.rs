@@ -10,6 +10,10 @@
 //! The pictures are read and drawn on a thread of their own ([`Worker`]), on its own device, so
 //! the editor's frame never waits on one: a picture asked for is shown in a later frame.
 //!
+//! Each model's picture gives it its colors ([`colors`]): the one or two that most of what it
+//! draws is, words a search finds it by. The worker reads them from every picture it hands back,
+//! and, while nothing is asked of it, from each picture already in the cache.
+//!
 //! The worker also draws a setup dressed in an object description, as the client dresses one a
 //! server describes ([`Worker::get_look`]): the weenie editor's clothing pictures. Those are kept
 //! by a key the asker gives, which names the setup and the description.
@@ -73,18 +77,132 @@ impl Ask {
 }
 
 /// A picture the worker answers with: read from the cache, or drawn; `None` for a model that
-/// will not draw.
+/// will not draw. A model's comes with its colors.
 struct Answer {
     key: Key,
     picture: Option<TextureData>,
     drawn: bool,
+    colors: Vec<&'static str>,
+}
+
+/// What the worker sends back: a picture asked for, or the colors of a model whose picture it
+/// found in the cache while it had nothing to do.
+enum Reply {
+    Picture(Answer),
+    Colors(u32, Vec<&'static str>),
+}
+
+/// A picture's pixel that is the black it is drawn on, not the model: none of its channels
+/// brighter than this.
+const BACKGROUND: u8 = 16;
+
+/// How much of a model's picture a color must be to be one of its colors, and the most it has.
+const DOMINANT: f32 = 0.25;
+const MOST_COLORS: usize = 2;
+
+/// The color a pixel is, as a word: by its saturation and brightness a white, gray or black, else
+/// by its hue (a dark orange or yellow is a brown).
+fn color_word(r: u8, g: u8, b: u8) -> &'static str {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let v = f32::from(max) / 255.0;
+    let s = f32::from(max - min) / f32::from(max.max(1));
+    if s < 0.2 {
+        return if v > 0.75 {
+            "white"
+        } else if v > 0.3 {
+            "gray"
+        } else {
+            "black"
+        };
+    }
+    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+    let d = f32::from(max - min);
+    let mut hue = if (r - f32::from(max)).abs() < f32::EPSILON {
+        60.0 * ((g - b) / d)
+    } else if (g - f32::from(max)).abs() < f32::EPSILON {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    if hue < 0.0 {
+        hue += 360.0;
+    }
+    match hue {
+        h if !(15.0..345.0).contains(&h) => "red",
+        h if h < 70.0 && v < 0.55 => "brown",
+        h if h < 45.0 => "orange",
+        h if h < 70.0 => "yellow",
+        h if h < 165.0 => "green",
+        h if h < 200.0 => "cyan",
+        h if h < 260.0 => "blue",
+        h if h < 300.0 => "purple",
+        _ => "pink",
+    }
+}
+
+/// The colors most of picture `t` (BGRA, the model on black) is, the most first: each that is at
+/// least [`DOMINANT`] of the model's pixels, [`MOST_COLORS`] at most, else the one it is most
+/// when that is half as much. None for a picture with next to nothing drawn.
+#[must_use]
+pub fn colors(t: &TextureData) -> Vec<&'static str> {
+    let mut counts: BTreeMap<&'static str, u32> = BTreeMap::new();
+    let mut drawn = 0u32;
+    for [b, g, r, _] in t.levels.first().map_or(&[][..], |l| l.as_chunks::<4>().0) {
+        if r.max(g).max(b) < &BACKGROUND {
+            continue;
+        }
+        drawn += 1;
+        *counts.entry(color_word(*r, *g, *b)).or_default() += 1;
+    }
+    if drawn < 16 {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(&'static str, u32)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    #[allow(clippy::cast_precision_loss)] // a picture's pixels, a few thousand
+    let share = |n: u32| n as f32 / drawn as f32;
+    let mut out: Vec<&'static str> = ranked
+        .iter()
+        .filter(|(_, n)| share(*n) >= DOMINANT)
+        .take(MOST_COLORS)
+        .map(|(c, _)| *c)
+        .collect();
+    if out.is_empty() {
+        out.extend(
+            ranked
+                .first()
+                .filter(|(_, n)| share(*n) >= DOMINANT / 2.0)
+                .map(|(c, _)| *c),
+        );
+    }
+    out
+}
+
+/// The models whose pictures the cache folder `dir` holds, and where.
+fn cached(dir: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(u32, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let stem = name.to_str()?.strip_suffix(".png")?;
+            (stem.len() == 8)
+                .then(|| u32::from_str_radix(stem, 16).ok())
+                .flatten()
+                .map(|id| (id, e.path()))
+        })
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 /// The pictures of one set of files, read and drawn on a thread of their own and held here as
 /// they come back.
 pub struct Worker {
     asks: Option<mpsc::Sender<Ask>>,
-    answers: mpsc::Receiver<Result<Answer, String>>,
+    answers: mpsc::Receiver<Result<Reply, String>>,
     thread: Option<std::thread::JoinHandle<()>>,
     dir: PathBuf,
     ready: BTreeMap<Key, TextureData>,
@@ -95,6 +213,9 @@ pub struct Worker {
     /// How many pictures were drawn, and how many read from the cache.
     pub drawn: u64,
     pub read: u64,
+    /// Each model's colors, from its picture, as they are found; and how many models have each.
+    colors: BTreeMap<u32, Vec<&'static str>>,
+    color_counts: BTreeMap<&'static str, usize>,
 }
 
 impl std::fmt::Debug for Worker {
@@ -120,6 +241,7 @@ impl Worker {
         let thread = std::thread::Builder::new()
             .name("lyceum pictures".into())
             .spawn(move || {
+                let mut scan = cached(&at);
                 let mut thumbs = match Thumbs::open(store, backend, at) {
                     Ok(t) => t,
                     Err(e) => {
@@ -127,17 +249,41 @@ impl Worker {
                         return;
                     }
                 };
-                for ask in asked {
+                loop {
+                    // What is asked comes first; with nothing asked, the next cached picture's
+                    // colors; with those all read, wait for an ask.
+                    let ask = match asked.try_recv() {
+                        Ok(ask) => ask,
+                        Err(mpsc::TryRecvError::Disconnected) => return,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            if let Some((id, path)) = scan.pop() {
+                                let found = read_png(&path).map(|p| colors(&p));
+                                if let Some(c) = found {
+                                    if answer.send(Ok(Reply::Colors(id, c))).is_err() {
+                                        return;
+                                    }
+                                }
+                                continue;
+                            }
+                            match asked.recv() {
+                                Ok(ask) => ask,
+                                Err(_) => return,
+                            }
+                        }
+                    };
                     let key = ask.key();
                     let (picture, drawn) = thumbs.picture(ask);
-                    if answer
-                        .send(Ok(Answer {
-                            key,
-                            picture,
-                            drawn,
-                        }))
-                        .is_err()
-                    {
+                    let colors = match key {
+                        Key::Model(_) => picture.as_ref().map(colors).unwrap_or_default(),
+                        Key::Look(_) => Vec::new(),
+                    };
+                    let reply = Reply::Picture(Answer {
+                        key,
+                        picture,
+                        drawn,
+                        colors,
+                    });
+                    if answer.send(Ok(reply)).is_err() {
                         return;
                     }
                 }
@@ -154,7 +300,40 @@ impl Worker {
             problem: None,
             drawn: 0,
             read: 0,
+            colors: BTreeMap::new(),
+            color_counts: BTreeMap::new(),
         }
+    }
+
+    /// Model `id`'s colors, once its picture has been seen.
+    #[must_use]
+    pub fn colors_of(&self, id: DataId) -> &[&'static str] {
+        self.colors.get(&id.raw()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every color found so far, with how many models are it.
+    #[must_use]
+    pub fn color_counts(&self) -> &BTreeMap<&'static str, usize> {
+        &self.color_counts
+    }
+
+    /// The colors found since the last frame taken in.
+    pub fn take_colors(&mut self) {
+        self.take_answers();
+    }
+
+    fn note_colors(&mut self, id: u32, colors: Vec<&'static str>) {
+        if let Some(old) = self.colors.insert(id, colors.clone()) {
+            for c in old {
+                if let Some(n) = self.color_counts.get_mut(c) {
+                    *n -= 1;
+                }
+            }
+        }
+        for c in colors {
+            *self.color_counts.entry(c).or_default() += 1;
+        }
+        self.color_counts.retain(|_, n| *n > 0);
     }
 
     /// Where model `id`'s picture is kept.
@@ -220,9 +399,15 @@ impl Worker {
         }
     }
 
-    fn take(&mut self, a: Result<Answer, String>) {
+    fn take(&mut self, a: Result<Reply, String>) {
         match a {
-            Ok(a) => {
+            Ok(Reply::Colors(id, colors)) => self.note_colors(id, colors),
+            Ok(Reply::Picture(a)) => {
+                if let Key::Model(id) = a.key {
+                    if a.picture.is_some() {
+                        self.note_colors(id, a.colors);
+                    }
+                }
                 self.asked.remove(&a.key);
                 match a.picture {
                     Some(p) => {
@@ -467,4 +652,59 @@ fn write_png(path: &Path, t: &TextureData) -> std::io::Result<()> {
     let mut w = e.write_header().map_err(std::io::Error::other)?;
     w.write_image_data(&rgba).map_err(std::io::Error::other)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod color_tests {
+    //! Behaviour: none (tooling: the colors the model browser reads from a model's picture)
+
+    use super::*;
+
+    /// A 48-pixel-square picture on black, with `n` pixels of each `(r, g, b)` given drawn.
+    fn picture(drawn: &[((u8, u8, u8), usize)]) -> TextureData {
+        let mut px = Vec::new();
+        for ((r, g, b), n) in drawn {
+            for _ in 0..*n {
+                px.extend([*b, *g, *r, 255]);
+            }
+        }
+        px.resize(48 * 48 * 4, 0);
+        for a in px.iter_mut().skip(3).step_by(4) {
+            *a = 255;
+        }
+        TextureData {
+            width: 48,
+            height: 48,
+            format: TextureFormat::Bgra8,
+            levels: vec![px],
+        }
+    }
+
+    #[test]
+    fn a_picture_is_the_colors_most_of_its_model_is_and_its_black_is_not_counted() {
+        // Mostly red with a little blue, on a picture mostly black.
+        assert_eq!(
+            colors(&picture(&[((200, 30, 20), 300), ((20, 40, 200), 40)])),
+            ["red"]
+        );
+        // Half green, half white: both, the most first.
+        assert_eq!(
+            colors(&picture(&[((240, 240, 235), 200), ((40, 160, 50), 260)])),
+            ["green", "white"]
+        );
+        // A dark orange is brown; a mid gray is gray.
+        assert_eq!(colors(&picture(&[((110, 60, 20), 100)])), ["brown"]);
+        assert_eq!(colors(&picture(&[((120, 120, 125), 100)])), ["gray"]);
+        // Four colors a quarter each: each is at the line, so the first two by name.
+        let even = colors(&picture(&[
+            ((200, 30, 20), 50),
+            ((20, 40, 200), 50),
+            ((40, 160, 50), 50),
+            ((220, 200, 30), 50),
+        ]));
+        assert_eq!(even, ["blue", "green"]);
+        // Next to nothing drawn: no colors.
+        assert!(colors(&picture(&[((200, 30, 20), 10)])).is_empty());
+        assert!(colors(&picture(&[])).is_empty());
+    }
 }

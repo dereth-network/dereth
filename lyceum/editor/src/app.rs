@@ -4650,18 +4650,13 @@ impl EditorApp {
                     .gallery()
                     .into_iter()
                     .filter(|e| {
-                        self.names.matches_lower(e.model, &f, self.tags.of(e.model))
+                        self.answers(e.model, &f)
                             || building_drop::building_name(e, None)
                                 .to_lowercase()
                                 .contains(&f)
                     })
                     .map(|e| e.model)
-                    .filter(|m| {
-                        self.panels
-                            .tag
-                            .as_ref()
-                            .is_none_or(|t| self.tags.of(*m).contains(t))
-                    })
+                    .filter(|m| self.panels.tag.as_ref().is_none_or(|t| self.has_tag(*m, t)))
                     .collect();
                 self.shelve(&mut gallery);
                 if self.panels.kinds.len() == 1 {
@@ -4685,7 +4680,7 @@ impl EditorApp {
             )
             .filter(|m| self.in_shelf(*m))
             .filter(|m| !self.panels.own_models || self.own_model(*m))
-            .filter(|m| self.names.matches_lower(*m, &f, self.tags.of(*m)))
+            .filter(|m| self.answers(*m, &f))
             .collect();
         self.shelve(&mut list);
         let (mut named, rest): (Vec<DataId>, Vec<DataId>) = list
@@ -4814,11 +4809,56 @@ impl EditorApp {
     fn in_shelf(&self, m: DataId) -> bool {
         let k = self.names.category(m);
         (self.panels.kinds.is_empty() || self.panels.kinds.contains(&k))
-            && self
-                .panels
-                .tag
-                .as_ref()
-                .is_none_or(|t| self.tags.of(m).contains(t))
+            && self.panels.tag.as_ref().is_none_or(|t| self.has_tag(m, t))
+    }
+
+    /// Model `m`'s colors, once its picture has been seen.
+    pub(crate) fn colors_of(&self, m: DataId) -> &[&'static str] {
+        self.thumbs.as_ref().map_or(&[], |w| w.colors_of(m))
+    }
+
+    /// The tags the editor finds of model `m` itself, beside those the user gives it: what its
+    /// record makes it, then its picture's colors.
+    pub(crate) fn seen_tags(&self, m: DataId) -> Vec<&'static str> {
+        self.names
+            .traits(m)
+            .into_iter()
+            .map(lyceum_foundry::models::Trait::name)
+            .chain(self.colors_of(m).iter().copied())
+            .collect()
+    }
+
+    /// Whether model `m` has tag `tag`, the user's or one the editor finds.
+    pub(crate) fn has_tag(&self, m: DataId, tag: &str) -> bool {
+        self.tags.of(m).iter().any(|t| t == tag) || self.seen_tags(m).contains(&tag)
+    }
+
+    /// Whether model `m` answers the browser's search `f` (trimmed, in lower case): as
+    /// [`ModelNames::matches_lower`] finds it, or by one of its picture's colors.
+    pub(crate) fn answers(&self, m: DataId, f: &str) -> bool {
+        self.names.matches_lower(m, f, self.tags.of(m))
+            || (!f.is_empty() && self.colors_of(m).iter().any(|c| c.contains(f)))
+    }
+
+    /// The tags the editor finds of the models, with how many have each: the traits', then the
+    /// colors'.
+    pub(crate) fn seen_tag_counts(&self) -> Vec<(&'static str, usize)> {
+        let traits = self
+            .names
+            .trait_counts()
+            .iter()
+            .map(|(t, n)| (t.name(), *n));
+        let colors = self
+            .thumbs
+            .as_ref()
+            .map(|w| {
+                w.color_counts()
+                    .iter()
+                    .map(|(c, n)| (*c, *n))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        traits.chain(colors).collect()
     }
 
     /// Every weenie the spawn tool can place, from the packs' SQL and the server's: the packs'
@@ -5058,7 +5098,10 @@ impl EditorApp {
             self.tags.add(m, tag)?;
         } else {
             self.tags.remove(m, tag)?;
-            if self.panels.tag.as_deref() == Some(tag) && !self.tags.all().contains_key(tag) {
+            if self.panels.tag.as_deref() == Some(tag)
+                && !self.tags.all().contains_key(tag)
+                && !self.seen_tag_counts().iter().any(|(t, _)| *t == tag)
+            {
                 self.panels.tag = None;
             }
         }

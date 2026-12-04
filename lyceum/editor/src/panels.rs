@@ -868,6 +868,10 @@ impl EditorApp {
         // one dropdown, and Clear.
         let counts = self.category_counts();
         let tags = self.tags.all();
+        if let Some(w) = self.thumbs.as_mut() {
+            w.take_colors();
+        }
+        let seen = self.seen_tag_counts();
         ui.horizontal_wrapped(|ui| {
             ui.label(t.get("models.filters"));
             let name_of = |c: Category| {
@@ -906,7 +910,7 @@ impl EditorApp {
                     }
                 });
             self.panels.category_combo = Some(combo.response.rect);
-            if !tags.is_empty() {
+            if !tags.is_empty() || !seen.is_empty() {
                 let shown = self
                     .panels
                     .tag
@@ -926,6 +930,18 @@ impl EditorApp {
                             let on = self.panels.tag.as_deref() == Some(g.as_str());
                             if ui.selectable_label(on, format!("#{g} ({n})")).clicked() {
                                 out.push(UiAction::Tag(Some(g.clone())));
+                            }
+                        }
+                        // The tags the editor finds itself: what each model is, and its colors.
+                        if !seen.is_empty() {
+                            ui.separator();
+                            ui.weak(t.get("models.seen_tags"))
+                                .on_hover_text(t.get("models.seen_tags_tip"));
+                            for (g, n) in &seen {
+                                let on = self.panels.tag.as_deref() == Some(*g);
+                                if ui.selectable_label(on, format!("#{g} ({n})")).clicked() {
+                                    out.push(UiAction::Tag(Some((*g).to_owned())));
+                                }
                             }
                         }
                     });
@@ -1055,6 +1071,7 @@ impl EditorApp {
         );
         painter.galley(at, galley, egui::Color32::WHITE);
         let tags = self.tags.of(m).to_vec();
+        let seen = self.seen_tags(m);
         let t = self.text.table();
         // The star in the top-right corner: filled for a favorite; a click keeps it or lets it go.
         let favorite = self.browser_state.favorites.contains(&m.raw());
@@ -1125,6 +1142,14 @@ impl EditorApp {
             if !tags.is_empty() {
                 ui.label(
                     tags.iter()
+                        .map(|t| format!("#{t}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+            if !seen.is_empty() {
+                ui.weak(
+                    seen.iter()
                         .map(|t| format!("#{t}"))
                         .collect::<Vec<_>>()
                         .join(" "),

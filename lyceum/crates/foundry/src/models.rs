@@ -3,13 +3,18 @@
 //! town). From those, the category the world editor's model browser files it under and the few
 //! words it shows beside it. The data files name no model.
 //!
+//! What a setup's own record makes it, its [`Trait`]s: whether it can walk as a creature does,
+//! is placed as a building, gives light, or sends out particles.
+//!
 //! The tags a user gives models are kept beside the world, in [`Tags`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use dereth_assets::geometry::{GfxObj, Setup};
+use dereth_assets::hook::HookData;
 use dereth_assets::material::Surface;
+use dereth_assets::motion::PhysicsScript;
 use dereth_assets::world::{EnvCell, LandblockInfo, Scene};
 use dereth_assets::Region;
 use dereth_primitives::DataId;
@@ -113,6 +118,99 @@ impl Category {
     }
 }
 
+/// What a model's own record, or the world's placing of it, makes it: a tag of its structure,
+/// beside the tags a user gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Trait {
+    /// A setup jointed as a creature is: parts hanging from parts at least [`SKELETON`] deep.
+    Creature,
+    /// A model the world places as a building.
+    Building,
+    /// A setup that carries a light.
+    Light,
+    /// A setup whose own script sends out particles.
+    Emitter,
+}
+
+impl Trait {
+    /// Every trait, in the browser's order.
+    pub const ALL: [Self; 4] = [Self::Creature, Self::Building, Self::Light, Self::Emitter];
+
+    /// The trait's name, the word a search finds it by.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Creature => "creature",
+            Self::Building => "building",
+            Self::Light => "light",
+            Self::Emitter => "emitter",
+        }
+    }
+
+    /// The trait's bit in a placements file.
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// How many parts deep a setup's parts hang from one another for it to be jointed as a creature
+/// is (a drudge's hang four deep, a person's nine; a door's and a chair's not at all).
+pub const SKELETON: usize = 3;
+
+/// How many parts deep setup `s`'s parts hang from one another: the longest chain from a part to
+/// the part nothing holds. A setup whose parts are all free is 0.
+fn joint_depth(s: &Setup) -> usize {
+    let Some(parents) = &s.parent_index else {
+        return 0;
+    };
+    (0..parents.len())
+        .map(|mut i| {
+            let mut depth = 0;
+            // A parent past the list is none; the walk stops at a loop's length.
+            while let Some(p) = parents.get(i).and_then(|p| usize::try_from(*p).ok()) {
+                if p >= parents.len() || depth >= parents.len() {
+                    break;
+                }
+                i = p;
+                depth += 1;
+            }
+            depth
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The traits a setup's record gives it: [`Trait::Creature`], [`Trait::Light`] and
+/// [`Trait::Emitter`], each as a bit. `scripts` keeps what each script was found to do, as many
+/// setups share one.
+fn setup_traits(set: &DatSet, s: &Setup, scripts: &mut BTreeMap<u32, bool>) -> u8 {
+    let particles = |id: DataId| {
+        set.read_portal(id)
+            .and_then(|b| set.decode::<PhysicsScript>(id, &b).ok())
+            .is_some_and(|p| {
+                p.script_data
+                    .iter()
+                    .any(|step| matches!(step.hook.data, HookData::CreateParticle(_)))
+            })
+    };
+    let mut out = 0;
+    if joint_depth(s) >= SKELETON {
+        out |= Trait::Creature.bit();
+    }
+    if !s.lights.is_empty() {
+        out |= Trait::Light.bit();
+    }
+    let script = s.default_script_id;
+    if script.raw() != 0
+        && *scripts
+            .entry(script.raw())
+            .or_insert_with(|| particles(script))
+    {
+        out |= Trait::Emitter.bit();
+    }
+    out
+}
+
 /// How the world uses one model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelUse {
@@ -140,6 +238,9 @@ pub struct ModelUse {
     pub towns: Vec<String>,
     /// The setups it is a part of.
     pub parents: Vec<u32>,
+    /// What its own record makes it, a [`Trait`]'s bit each ([`Trait::Building`] is read from
+    /// [`Self::buildings`] instead).
+    pub traits: u8,
 }
 
 /// Every model's use, and from it each one's category and label.
@@ -152,6 +253,8 @@ pub struct ModelNames {
     /// [`Self::matches`] reads them), in lower case, one to a line.
     lower_labels: BTreeMap<u32, String>,
     words: BTreeMap<u32, String>,
+    /// How many models have each trait.
+    trait_counts: BTreeMap<Trait, usize>,
 }
 
 /// What the data files say of every model: where the world places it, the scenery it is and
@@ -163,7 +266,7 @@ pub struct Placements {
 }
 
 /// The first line of a placements file, which names its layout.
-const PLACEMENTS_HEADER: &str = "# model placements 1";
+const PLACEMENTS_HEADER: &str = "# model placements 2";
 
 /// A terrain type's name as the region writes it (`LushGrass`, `sand-yellow`) in words
 /// (`Lush grass`, `Sand-yellow`).
@@ -362,7 +465,8 @@ impl Placements {
                 u.towns = t.into_iter().map(|(n, _)| n).collect();
             }
         }
-        // The setups each model is a part of.
+        // The setups each model is a part of, and what each setup's record makes it.
+        let mut scripts = BTreeMap::new();
         for id in set.portal.iter_ids() {
             if id.raw() >> 24 != 0x02 {
                 continue;
@@ -373,6 +477,10 @@ impl Placements {
             else {
                 continue;
             };
+            let traits = setup_traits(set, &s, &mut scripts);
+            if traits != 0 {
+                uses.entry(id.raw()).or_default().traits = traits;
+            }
             let parts: BTreeSet<u32> = s.parts.iter().map(|p| p.raw()).collect();
             for p in parts {
                 if p != id.raw() {
@@ -385,7 +493,7 @@ impl Placements {
 
     /// The placements as a file's text: a header line, then a line a model, its fields
     /// separated by tabs and its lists by `|` (the flags are whether it is aligned and whether it
-    /// is cut out, `0` or `1` each).
+    /// is cut out, `0` or `1` each; its traits are their bits, in decimal).
     #[must_use]
     pub fn to_text(&self) -> String {
         let mut out = String::from(PLACEMENTS_HEADER);
@@ -396,7 +504,7 @@ impl Placements {
                 .map_or_else(|| "\t".to_owned(), |[w, h]| format!("{w}\t{h}"));
             let parents: Vec<String> = u.parents.iter().map(|p| format!("{p:08X}")).collect();
             out.push_str(&format!(
-                "{m:08X}\t{}{}\t{size}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{m:08X}\t{}{}\t{size}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 u8::from(u.aligned),
                 u8::from(u.cut_out),
                 u.landblocks,
@@ -406,6 +514,7 @@ impl Placements {
                 u.scenery.join("|"),
                 u.towns.join("|"),
                 parents.join("|"),
+                u.traits,
             ));
         }
         out
@@ -428,7 +537,7 @@ impl Placements {
         let mut uses = BTreeMap::new();
         for line in lines {
             let f: Vec<&str> = line.split('\t').collect();
-            let [m, flags, w, h, landblocks, buildings, outdoors, inside, scenery, towns, parents] =
+            let [m, flags, w, h, landblocks, buildings, outdoors, inside, scenery, towns, parents, traits] =
                 f[..]
             else {
                 return None;
@@ -454,6 +563,7 @@ impl Placements {
                     scenery: list(scenery),
                     towns: list(towns),
                     parents,
+                    traits: traits.parse().ok()?,
                     ..ModelUse::default()
                 },
             );
@@ -590,6 +700,7 @@ impl ModelNames {
             labels: BTreeMap::new(),
             lower_labels: BTreeMap::new(),
             words: BTreeMap::new(),
+            trait_counts: BTreeMap::new(),
         };
         out.resolve();
         out
@@ -648,7 +759,12 @@ impl ModelNames {
         for (m, u) in &self.uses {
             let c = self.category(DataId(*m));
             let label = self.labels.get(m).filter(|_| c != Category::Part);
+            let traits = self.traits(DataId(*m));
+            for t in &traits {
+                *self.trait_counts.entry(*t).or_default() += 1;
+            }
             let words: Vec<&str> = std::iter::once(c.name())
+                .chain(traits.iter().map(|t| t.name()))
                 .chain(label.map(String::as_str))
                 .chain(u.weenies.iter().map(String::as_str))
                 .chain(u.scenery.iter().map(String::as_str))
@@ -701,6 +817,27 @@ impl ModelNames {
             .get(&id.raw())
             .copied()
             .unwrap_or(Category::Other)
+    }
+
+    /// What model `id`'s record and the world's placing of it make it, in [`Trait::ALL`]'s order.
+    #[must_use]
+    pub fn traits(&self, id: DataId) -> Vec<Trait> {
+        let Some(u) = self.uses.get(&id.raw()) else {
+            return Vec::new();
+        };
+        Trait::ALL
+            .into_iter()
+            .filter(|t| match t {
+                Trait::Building => u.buildings > 0,
+                t => u.traits & t.bit() != 0,
+            })
+            .collect()
+    }
+
+    /// How many models have each trait, for each trait some model has.
+    #[must_use]
+    pub fn trait_counts(&self) -> &BTreeMap<Trait, usize> {
+        &self.trait_counts
     }
 
     /// The few words the browser shows beside model `id`: its weenie's name (or the word most of

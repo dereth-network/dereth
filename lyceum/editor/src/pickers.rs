@@ -937,7 +937,7 @@ impl EditorApp {
                 Shelf::Recent => recent.contains(&m.raw()),
                 Shelf::Favorites => self.browser_state.favorites.contains(&m.raw()),
             })
-            .filter(|m| self.names.matches_lower(*m, &f, self.tags.of(*m)))
+            .filter(|m| self.answers(*m, &f))
             .collect();
         if p.shelf == Shelf::Recent {
             list.sort_by_key(|m| recent.iter().position(|id| *id == m.raw()));
