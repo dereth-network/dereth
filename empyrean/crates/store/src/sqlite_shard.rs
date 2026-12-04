@@ -38,6 +38,11 @@ pub const SHARD_SCHEMA: Schema = Schema {
 pub struct SqliteShard {
     conn: Connection,
     in_batch: bool,
+    /// Why the open batch's transaction ended early, once it has: its later writes are refused
+    /// and its commit fails with this.
+    abandoned: Option<StoreError>,
+    /// The open batch is one job tried again alone ([`ShardDatabase::begin_retry`]).
+    alone: bool,
 }
 
 impl std::fmt::Debug for SqliteShard {
@@ -102,6 +107,8 @@ impl SqliteShard {
         Ok(Self {
             conn,
             in_batch: false,
+            abandoned: None,
+            alone: false,
         })
     }
 
@@ -116,6 +123,8 @@ impl SqliteShard {
         Ok(Self {
             conn,
             in_batch: false,
+            abandoned: None,
+            alone: false,
         })
     }
 
@@ -129,6 +138,45 @@ impl SqliteShard {
     #[must_use]
     pub fn in_batch(&self) -> bool {
         self.in_batch
+    }
+
+    /// Runs one write in a savepoint. Inside a batch, a write never runs outside the batch's
+    /// transaction: when the disk fills, or SQLite has rolled the transaction back on its own (as
+    /// it may on a full disk or an I/O error), the batch is abandoned. This write fails with
+    /// [`StoreError::BatchAbandoned`] (with its own error in a job tried alone), and every later
+    /// one in the batch is refused with it until the batch ends.
+    fn batch_write<T>(
+        &mut self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        if self.in_batch && self.abandoned.is_none() && self.conn.is_autocommit() {
+            self.abandoned = Some(StoreError::BatchAbandoned {
+                cause: "SQLite rolled the batch's transaction back".to_owned(),
+                disk_full: false,
+            });
+        }
+        if let (true, Some(cause)) = (self.in_batch, &self.abandoned) {
+            return Err(StoreError::BatchAbandoned {
+                cause: cause.to_string(),
+                disk_full: cause.is_disk_full(),
+            });
+        }
+        let result = in_savepoint(&self.conn, f);
+        if self.in_batch {
+            if let Err(e) = &result {
+                if e.is_disk_full() || self.conn.is_autocommit() {
+                    let (cause, disk_full) = (e.to_string(), e.is_disk_full());
+                    self.abandoned = Some(StoreError::BatchAbandoned {
+                        cause: cause.clone(),
+                        disk_full,
+                    });
+                    if !self.alone {
+                        return Err(StoreError::BatchAbandoned { cause, disk_full });
+                    }
+                }
+            }
+        }
+        result
     }
 }
 
@@ -497,13 +545,13 @@ impl ShardDatabase for SqliteShard {
 
     fn write_biota(&mut self, biota: &mut Biota) -> Result<(), StoreError> {
         let mut work = biota.clone();
-        in_savepoint(&self.conn, |c| write_biota_rows(c, &mut work))?;
+        self.batch_write(|c| write_biota_rows(c, &mut work))?;
         *biota = work;
         Ok(())
     }
 
     fn delete_biota(&mut self, id: u32) -> Result<(), StoreError> {
-        in_savepoint(&self.conn, |c| {
+        self.batch_write(|c| {
             c.prepare_cached("DELETE FROM biota WHERE id = ?1")?
                 .execute([id])?;
             Ok(())
@@ -639,19 +687,37 @@ impl ShardDatabase for SqliteShard {
     }
 
     fn write_character(&mut self, character: &Character) -> Result<(), StoreError> {
-        in_savepoint(&self.conn, |c| write_character_rows(c, character))
+        self.batch_write(|c| write_character_rows(c, character))
     }
 
     fn begin_batch(&mut self) -> Result<(), StoreError> {
+        self.abandoned = None;
+        self.alone = false;
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         self.in_batch = true;
         Ok(())
     }
 
+    fn begin_retry(&mut self) -> Result<(), StoreError> {
+        self.begin_batch()?;
+        self.alone = true;
+        Ok(())
+    }
+
+    /// Commits the batch, unless it was abandoned: then it is rolled back, if SQLite has not
+    /// already, and the error that ended it is returned.
     fn commit_batch(&mut self) -> Result<(), StoreError> {
         self.in_batch = false;
+        if let Some(cause) = self.abandoned.take() {
+            if !self.conn.is_autocommit() {
+                let _ = self.conn.execute_batch("ROLLBACK");
+            }
+            return Err(cause);
+        }
         if let Err(e) = self.conn.execute_batch("COMMIT") {
-            let _ = self.conn.execute_batch("ROLLBACK");
+            if !self.conn.is_autocommit() {
+                let _ = self.conn.execute_batch("ROLLBACK");
+            }
             return Err(e.into());
         }
         Ok(())
@@ -659,11 +725,14 @@ impl ShardDatabase for SqliteShard {
 
     fn rollback_batch(&mut self) {
         self.in_batch = false;
-        let _ = self.conn.execute_batch("ROLLBACK");
+        self.abandoned = None;
+        if !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
     }
 
     fn delete_character(&mut self, id: u32) -> Result<(), StoreError> {
-        in_savepoint(&self.conn, |c| {
+        self.batch_write(|c| {
             c.prepare_cached("DELETE FROM \"character\" WHERE id = ?1")?
                 .execute([id])?;
             Ok(())

@@ -213,15 +213,29 @@ pub trait ShardDatabase: Send {
     fn write_character(&mut self, character: &Character) -> Result<(), StoreError>;
 
     /// Starts a transaction that groups the following writes (the database thread's batch).
+    /// Inside it, no write runs outside the transaction: once the transaction has ended early
+    /// (the disk filled, or the backend rolled it back), the write that ended it and every later
+    /// one fail with [`StoreError::BatchAbandoned`], the later ones without running.
     ///
     /// # Errors
     /// A backend failure.
     fn begin_batch(&mut self) -> Result<(), StoreError>;
 
+    /// [`ShardDatabase::begin_batch`] for one job tried again alone after its batch found the disk
+    /// full: the write that ends the transaction fails with its own error, as a save's last try
+    /// reports it. The default is `begin_batch`.
+    ///
+    /// # Errors
+    /// A backend failure.
+    fn begin_retry(&mut self) -> Result<(), StoreError> {
+        self.begin_batch()
+    }
+
     /// Commits the batch transaction.
     ///
     /// # Errors
-    /// A backend failure; the batch is rolled back.
+    /// A backend failure, or the error that abandoned the batch; the batch is rolled back.
+    /// [`StoreError::is_disk_full`] says whether trying it again once there is room may succeed.
     fn commit_batch(&mut self) -> Result<(), StoreError>;
 
     /// Abandons the batch transaction (after a failed commit or a panic).
@@ -395,6 +409,9 @@ pub trait ShardDatabase: Send {
 
         let first_exception = match self.write_biota(biota) {
             Ok(()) => return true,
+            // DIVERGE (V55): the batch this write is part of found the disk full; its jobs are
+            // tried again alone, which is this save's one retry.
+            Err(StoreError::BatchAbandoned { .. }) => return false,
             Err(e) => e,
         };
 
@@ -476,6 +493,9 @@ pub trait ShardDatabase: Send {
 
         let first_exception = match self.delete_biota(id) {
             Ok(()) => return true,
+            // DIVERGE (V55): the batch this write is part of found the disk full; its jobs are
+            // tried again alone, which is this save's one retry.
+            Err(StoreError::BatchAbandoned { .. }) => return false,
             Err(e) => e,
         };
 
@@ -700,6 +720,9 @@ pub trait ShardDatabase: Send {
     fn save_character(&mut self, character: &Character) -> bool {
         let first_exception = match self.write_character(character) {
             Ok(()) => return true,
+            // DIVERGE (V55): the batch this write is part of found the disk full; its jobs are
+            // tried again alone, which is this save's one retry.
+            Err(StoreError::BatchAbandoned { .. }) => return false,
             Err(e) => e,
         };
 
@@ -808,6 +831,9 @@ pub trait ShardDatabase: Send {
 
         let first_exception = match self.write_character(character) {
             Ok(()) => return true,
+            // DIVERGE (V55): the batch this write is part of found the disk full; its jobs are
+            // tried again alone, which is this save's one retry.
+            Err(StoreError::BatchAbandoned { .. }) => return false,
             Err(e) => e,
         };
 

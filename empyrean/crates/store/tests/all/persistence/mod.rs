@@ -4,6 +4,7 @@ pub(crate) mod biota_roundtrip;
 pub(crate) mod character_file;
 pub(crate) mod characters;
 pub(crate) mod database_thread;
+pub(crate) mod disk_full;
 pub(crate) mod kill_point_durability;
 pub(crate) mod name_collation;
 pub(crate) mod shard_caching;

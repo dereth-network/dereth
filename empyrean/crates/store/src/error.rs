@@ -14,6 +14,16 @@ pub enum StoreError {
     /// A fault injected by a test (in-memory store).
     #[error("injected fault: {0}")]
     Injected(&'static str),
+    /// Not ACE: a batch transaction ended early (the disk filled, or SQLite rolled the transaction
+    /// back on its own), so the write that ended it fails with this, the batch's remaining writes
+    /// are not run, and its commit fails with this. `cause` is the error that ended it.
+    #[error("{cause}")]
+    BatchAbandoned {
+        /// The error that ended the transaction.
+        cause: String,
+        /// Whether that error was the disk being full ([`StoreError::is_disk_full`]).
+        disk_full: bool,
+    },
     /// Not ACE: the database's schema is newer than this build knows: a newer release wrote it.
     #[error("{}", newer_schema_message(database, path.as_ref(), *found, *known, backup.as_ref()))]
     NewerSchema {
@@ -51,6 +61,24 @@ pub enum StoreError {
         /// Why the backup failed.
         reason: String,
     },
+}
+
+impl StoreError {
+    /// Whether this is the disk (or the database file) having no room: SQLite's `SQLITE_FULL`,
+    /// which its file layer reports for a write that finds no space (ENOSPC, or Windows'
+    /// disk-full errors), or a failure to grow the write-ahead log's shared-memory file. Such a
+    /// failure passes once there is room again.
+    #[must_use]
+    pub fn is_disk_full(&self) -> bool {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => {
+                e.code == rusqlite::ErrorCode::DiskFull
+                    || e.extended_code == rusqlite::ffi::SQLITE_IOERR_SHMSIZE
+            }
+            Self::BatchAbandoned { disk_full, .. } => *disk_full,
+            _ => false,
+        }
+    }
 }
 
 fn newer_schema_message(

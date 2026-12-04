@@ -12,6 +12,12 @@
 //! * A failed commit stops the writer: the batch is rolled back, its write callbacks get `false`, and
 //!   every later write is refused with `false` without running. Reads still run. ACE logs the
 //!   exception and carries on (`DoWork` swallows it), which can lose writes silently.
+//! * DIVERGE (V55): a batch that finds the disk full is not a failed commit. It is rolled back
+//!   whole, and each of its jobs is tried once more, alone, in a transaction of its own, as ACE
+//!   tries a failed save once more: a job that commits reports its result, and one that fails
+//!   again reports `false` (the player is booted, as ACE boots for `BiotaSaveFailed`), with nothing
+//!   of it written. The writer goes on, and the next batch runs as usual. Nothing of a batch or a
+//!   job is ever written outside its transaction.
 //! * A job that panics (ACE: throws) is logged and its callback is dropped, as in ACE's `DoWork`.
 //! * The queue is unbounded, as ACE's `BlockingCollection` is.
 //! * [`ShardHandle::synchronous`] runs each job inline, in its own batch, and queues the callback:
@@ -33,6 +39,7 @@ use empyrean_common::dotnet::datetime::TimeSpan;
 use empyrean_entity::enums::AccessLevel;
 
 use crate::entity::PossessedBiotas;
+use crate::error::StoreError;
 use crate::models::shard::{Biota, Character};
 use crate::shard_database::ShardDatabase;
 
@@ -59,13 +66,32 @@ enum Outcome<W> {
     },
 }
 
-type JobFn<W> = Box<dyn FnOnce(&mut dyn ShardDatabase) -> Outcome<W> + Send>;
+/// A job's database work. It runs again, alone, when its batch finds the disk full, so it keeps
+/// its inputs; only the try that ends it has its outcome delivered.
+type JobFn<W> = Box<dyn FnMut(&mut dyn ShardDatabase) -> Outcome<W> + Send>;
 
 struct Job<W> {
     is_write: bool,
     run: JobFn<W>,
     /// The callback with `false`, for a write refused by a stopped writer.
     refuse: Option<Completed<W>>,
+}
+
+/// A callback waiting for its job's result; taken by whichever completion is delivered.
+type Slot<W, R> = Arc<Mutex<Option<Callback<W, R>>>>;
+
+/// The completion that runs the callback in `slot` with `result`, if it is still there.
+fn deliver<W: 'static, R: Send + 'static>(slot: &Slot<W, R>, result: R) -> Completed<W> {
+    let slot = Arc::clone(slot);
+    Box::new(move |w: &mut W| {
+        let cb = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(cb) = cb {
+            cb(w, result);
+        }
+    })
 }
 
 struct Shared {
@@ -136,16 +162,32 @@ fn lock(db: &SharedShard) -> MutexGuard<'_, Box<dyn ShardDatabase>> {
     db.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Runs one batch: begin, every job (a panicking job is logged and dropped), commit. Returns the
-/// completions in job order.
-fn run_batch<W>(db: &SharedShard, shared: &Shared, jobs: Vec<Job<W>>) -> Vec<Completed<W>> {
-    let mut guard = lock(db);
-    let mut out: Vec<Outcome<W>> = Vec::with_capacity(jobs.len());
-    let dead = shared.dead.load(Ordering::SeqCst);
+/// What one try at a batch left for a job.
+enum Ran<W> {
+    Refused,
+    Ran(Outcome<W>),
+}
 
-    let mut refused: Vec<(usize, Completed<W>)> = Vec::new();
-    let began = match guard.begin_batch() {
+/// One try at a batch: begin, every job (a panicking job is logged and dropped), commit. Returns
+/// the completions in job order. A batch (not `alone`) that finds the disk full returns the error
+/// instead, with nothing of it written and nothing delivered: its jobs are to be tried again, each
+/// `alone`, and a job tried alone always ends.
+fn attempt<W>(
+    db: &mut dyn ShardDatabase,
+    shared: &Shared,
+    jobs: &mut [Job<W>],
+    alone: bool,
+) -> Result<Vec<Completed<W>>, StoreError> {
+    let dead = shared.dead.load(Ordering::SeqCst);
+    let tried_alone_next = |e: &StoreError| !alone && !dead && e.is_disk_full();
+
+    let began = match if alone {
+        db.begin_retry()
+    } else {
+        db.begin_batch()
+    } {
         Ok(()) => true,
+        Err(e) if tried_alone_next(&e) => return Err(e),
         Err(e) => {
             log::error!("[DATABASE] could not begin a transaction: {e}");
             false
@@ -153,18 +195,14 @@ fn run_batch<W>(db: &SharedShard, shared: &Shared, jobs: Vec<Job<W>>) -> Vec<Com
     };
     shared.in_transaction.store(began, Ordering::SeqCst);
 
-    for (i, job) in jobs.into_iter().enumerate() {
-        shared.queue_count.fetch_sub(1, Ordering::SeqCst);
+    let mut out: Vec<Ran<W>> = Vec::with_capacity(jobs.len());
+    for job in jobs.iter_mut() {
         if job.is_write && (dead || !began) {
-            if let Some(r) = job.refuse {
-                refused.push((i, r));
-            }
-            out.push(Outcome::Read(None));
+            out.push(Ran::Refused);
             continue;
         }
-        let db_ref: &mut dyn ShardDatabase = guard.as_mut();
-        match catch_unwind(AssertUnwindSafe(|| (job.run)(db_ref))) {
-            Ok(outcome) => out.push(outcome),
+        match catch_unwind(AssertUnwindSafe(|| (job.run)(&mut *db))) {
+            Ok(outcome) => out.push(Ran::Ran(outcome)),
             Err(panic) => {
                 let msg = panic
                     .downcast_ref::<String>()
@@ -174,14 +212,26 @@ fn run_batch<W>(db: &SharedShard, shared: &Shared, jobs: Vec<Job<W>>) -> Vec<Com
                 // perhaps add failure callbacks?
                 // swallow for now.  can't block other db work because 1 fails.
                 log::error!("[DATABASE] DoWork task failed with exception: {msg}");
-                out.push(Outcome::Read(None));
+                out.push(Ran::Ran(Outcome::Read(None)));
             }
         }
     }
 
     let committed = if began {
-        match guard.commit_batch() {
+        match db.commit_batch() {
             Ok(()) => true,
+            Err(e) if tried_alone_next(&e) => {
+                shared.in_transaction.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+            Err(e) if alone && e.is_disk_full() => {
+                // A save that found the disk full has logged its own failure; the commit's own
+                // failure has not.
+                if !matches!(e, StoreError::BatchAbandoned { .. }) {
+                    log::error!("[DATABASE] commit failed: {e}");
+                }
+                false
+            }
             Err(e) => {
                 log::error!("[DATABASE] commit failed, the database writer is stopped: {e}");
                 shared.dead.store(true, Ordering::SeqCst);
@@ -192,23 +242,37 @@ fn run_batch<W>(db: &SharedShard, shared: &Shared, jobs: Vec<Job<W>>) -> Vec<Com
         false
     };
     shared.in_transaction.store(false, Ordering::SeqCst);
-    drop(guard);
 
     let mut completions = Vec::with_capacity(out.len());
-    let mut refused = refused.into_iter().peekable();
-    for (i, outcome) in out.into_iter().enumerate() {
-        if refused.peek().is_some_and(|(j, _)| *j == i) {
-            completions.push(refused.next().unwrap_or_else(|| unreachable!()).1);
-            continue;
-        }
-        match outcome {
-            Outcome::Read(c) => completions.extend(c),
-            Outcome::Write { ok, failed } => {
-                completions.extend(if committed { ok } else { failed })
+    for (job, ran) in jobs.iter_mut().zip(out) {
+        match ran {
+            Ran::Refused => completions.extend(job.refuse.take()),
+            Ran::Ran(Outcome::Read(c)) => completions.extend(c),
+            Ran::Ran(Outcome::Write { ok, failed }) => {
+                completions.extend(if committed { ok } else { failed });
             }
         }
     }
-    completions
+    Ok(completions)
+}
+
+/// Runs one batch. When it finds the disk full, its jobs are tried once more, each alone, in
+/// order (ACE saves each save on its own and tries a failed one once more). Returns the
+/// completions in job order.
+fn run_batch<W>(db: &SharedShard, shared: &Shared, mut jobs: Vec<Job<W>>) -> Vec<Completed<W>> {
+    shared.queue_count.fetch_sub(jobs.len(), Ordering::SeqCst);
+    let tried = attempt(lock(db).as_mut(), shared, &mut jobs, false);
+    match tried {
+        Ok(completions) => completions,
+        Err(_) => {
+            let mut completions = Vec::with_capacity(jobs.len());
+            for job in jobs.chunks_mut(1) {
+                let tried = attempt(lock(db).as_mut(), shared, job, true);
+                completions.extend(tried.unwrap_or_else(|_| unreachable!("a job alone ends")));
+            }
+            completions
+        }
+    }
 }
 
 fn worker_loop<W>(
@@ -386,14 +450,14 @@ impl<W: 'static> ShardHandle<W> {
 
     fn read<R: Send + 'static>(
         &self,
-        f: impl FnOnce(&mut dyn ShardDatabase) -> R + Send + 'static,
+        mut f: impl FnMut(&mut dyn ShardDatabase) -> R + Send + 'static,
         callback: Option<Callback<W, R>>,
     ) {
+        let has_callback = callback.is_some();
+        let slot: Slot<W, R> = Arc::new(Mutex::new(callback));
         let run: JobFn<W> = Box::new(move |db| {
             let result = f(db);
-            Outcome::Read(
-                callback.map(|cb| -> Completed<W> { Box::new(move |w: &mut W| cb(w, result)) }),
-            )
+            Outcome::Read(has_callback.then(|| deliver(&slot, result)))
         });
         self.enqueue(Job {
             is_write: false,
@@ -402,45 +466,20 @@ impl<W: 'static> ShardHandle<W> {
         });
     }
 
+    /// Queues a write. `f` may run twice (a batch that finds the disk full is tried again, a job
+    /// at a time), so it works on copies of what it saves.
     fn write(
         &self,
-        f: impl FnOnce(&mut dyn ShardDatabase) -> bool + Send + 'static,
+        mut f: impl FnMut(&mut dyn ShardDatabase) -> bool + Send + 'static,
         callback: Option<Callback<W, bool>>,
     ) {
-        let shared_cb = Arc::new(Mutex::new(callback));
-        let refuse_cb = Arc::clone(&shared_cb);
-        let refuse: Completed<W> = Box::new(move |w: &mut W| {
-            if let Some(cb) = refuse_cb
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            {
-                cb(w, false);
-            }
-        });
+        let slot: Slot<W, bool> = Arc::new(Mutex::new(callback));
+        let refuse = deliver(&slot, false);
         let run: JobFn<W> = Box::new(move |db| {
             let result = f(db);
-            let ok_cb = Arc::clone(&shared_cb);
-            let failed_cb = shared_cb;
             Outcome::Write {
-                ok: Some(Box::new(move |w: &mut W| {
-                    if let Some(cb) = ok_cb
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take()
-                    {
-                        cb(w, result);
-                    }
-                })),
-                failed: Some(Box::new(move |w: &mut W| {
-                    if let Some(cb) = failed_cb
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take()
-                    {
-                        cb(w, false);
-                    }
-                })),
+                ok: Some(deliver(&slot, result)),
+                failed: Some(deliver(&slot, false)),
             }
         });
         self.enqueue(Job {
@@ -492,24 +531,20 @@ impl<W: 'static> ShardHandle<W> {
 
     // ACE: SerializedShardDatabase.SaveBiota
     /// Saves a snapshot of an entity biota.
-    pub fn save_biota(
-        &self,
-        mut biota: empyrean_entity::Biota,
-        callback: Option<Callback<W, bool>>,
-    ) {
-        self.write(move |db| db.save_biota(&mut biota, false), callback);
+    pub fn save_biota(&self, biota: empyrean_entity::Biota, callback: Option<Callback<W, bool>>) {
+        self.write(move |db| db.save_biota(&mut biota.clone(), false), callback);
     }
 
     // ACE: SerializedShardDatabase.SaveBiotasInParallel
     /// Saves snapshots of several entity biotas.
     pub fn save_biotas_in_parallel(
         &self,
-        mut biotas: Vec<empyrean_entity::Biota>,
+        biotas: Vec<empyrean_entity::Biota>,
         callback: Option<Callback<W, bool>>,
         do_not_add_to_cache: bool,
     ) {
         self.write(
-            move |db| db.save_biotas_in_parallel(&mut biotas, do_not_add_to_cache),
+            move |db| db.save_biotas_in_parallel(&mut biotas.clone(), do_not_add_to_cache),
             callback,
         );
     }
@@ -658,12 +693,12 @@ impl<W: 'static> ShardHandle<W> {
     /// renames the shared object); the caller sets the name on its copy.
     pub fn rename_character(
         &self,
-        mut character: Character,
+        character: Character,
         new_name: String,
         callback: Option<Callback<W, bool>>,
     ) {
         self.write(
-            move |db| db.rename_character(&mut character, &new_name),
+            move |db| db.rename_character(&mut character.clone(), &new_name),
             callback,
         );
     }
@@ -687,13 +722,19 @@ impl<W: 'static> ShardHandle<W> {
     /// Saves a new character: its biota, its possessions, then the character (all snapshots).
     pub fn add_character_in_parallel(
         &self,
-        mut biota: empyrean_entity::Biota,
-        mut possessions: Vec<empyrean_entity::Biota>,
+        biota: empyrean_entity::Biota,
+        possessions: Vec<empyrean_entity::Biota>,
         character: Character,
         callback: Option<Callback<W, bool>>,
     ) {
         self.write(
-            move |db| db.add_character_in_parallel(&mut biota, &mut possessions, &character),
+            move |db| {
+                db.add_character_in_parallel(
+                    &mut biota.clone(),
+                    &mut possessions.clone(),
+                    &character,
+                )
+            },
             callback,
         );
     }

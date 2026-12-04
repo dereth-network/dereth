@@ -75,7 +75,7 @@ the evidence behind each row. Edit the register, not this file.
 | V52 | arch | Retired: concurrent caches are maps behind a mutex with the same behaviour. | - |
 | V53 | arch | Character saves rewrite a biota's rows in one savepoint instead of tracking changes. | - |
 | V54 | arch | Retired: lock parameters on the shard helpers are dropped in favour of owned snapshots. | - |
-| V55 | fix | Save callbacks run on the world thread after the batch commits, and a failed commit stops the writer, so an acknowledged save is never lost. | - |
+| V55 | fix | Save callbacks run on the world thread after the batch commits, so an acknowledged save is never lost; a save that finds the disk full is tried once more on its own and, as in ACE, disconnects its player if it fails again; any other failed commit stops the writer. | `empyrean-store::all::persistence::disk_full::a_disk_full_batch_tries_each_job_once_alone_and_reports_the_ones_that_still_fail_false`, `empyrean-store::all::persistence::disk_full::a_save_that_fails_on_a_full_disk_logs_aces_two_failure_lines_and_nothing_more`, `empyrean-store::all::persistence::disk_full::a_transaction_lost_for_another_reason_stops_the_writer_and_nothing_is_written_outside_it`, `empyrean-store::all::persistence::database_thread::a_failed_commit_stops_the_writer_and_reports_false` |
 | V56 | arch | Each database read returns a fresh copy, and saving a character always upserts. | - |
 | V57 | arch | Retired: a rename changes the snapshot and the world's own copy; the result is the same. | - |
 | V58 | arch | Parallel loops run sequentially in a fixed order (an item, then its contents). | - |

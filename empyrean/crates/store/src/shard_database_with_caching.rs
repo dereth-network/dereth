@@ -205,6 +205,9 @@ impl<S: ShardDatabase> ShardDatabase for ShardDatabaseWithCaching<S> {
     fn begin_batch(&mut self) -> Result<(), StoreError> {
         self.base.begin_batch()
     }
+    fn begin_retry(&mut self) -> Result<(), StoreError> {
+        self.base.begin_retry()
+    }
     fn commit_batch(&mut self) -> Result<(), StoreError> {
         let result = self.base.commit_batch();
         if result.is_err() {
