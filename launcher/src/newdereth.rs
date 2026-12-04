@@ -60,6 +60,29 @@ pub struct View {
     pub progress: Option<Progress>,
     /// Why the last build failed, until the next one.
     pub failed: Option<String>,
+    /// The land this launcher's converter makes, as it says; kept to compare with Dereth's newest
+    /// release ([`note_newer_land`]), not shown.
+    #[serde(skip)]
+    pub tool_land: Option<dereth_launch::newdereth::ToolLand>,
+    /// The revision of a newer land than the converter's that Dereth's newest release makes: the
+    /// page says to update Dereth and build the set again.
+    pub newer_land: Option<u32>,
+    /// The converter's land revision, when it is a later one than the set holds and the host has
+    /// not put it off ([`dereth_launch::newdereth::rebuild_offer`]): each hosted world playing the
+    /// set asks to build it again, now or later.
+    pub rebuild_offer: Option<u32>,
+}
+
+/// `view`'s newer land: the one Dereth's newest release among `components` says it makes, when
+/// it is newer than this launcher's converter's ([`dereth_launch::newdereth::newer_land`]). None
+/// while GitHub has not been asked, or there is no converter.
+pub fn note_newer_land(view: &mut View, components: &[crate::components::View]) {
+    view.newer_land = view.tool_land.as_ref().and_then(|tool| {
+        let dereth = components
+            .iter()
+            .find(|c| c.product == dereth_launch::components::Product::Dereth)?;
+        dereth_launch::newdereth::newer_land(tool, &dereth.latest_notes)
+    });
 }
 
 /// The art tool run for a build of the data set: [`crate::ac2_look::run_tool`], its failures said

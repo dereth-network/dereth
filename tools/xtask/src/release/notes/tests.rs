@@ -1150,3 +1150,22 @@ fn a_release_after_abandoned_ones_counts_from_the_last_published_release() {
         Ok(text.as_str())
     );
 }
+
+/// Dereth's notes name the land its art tool makes by the tool's own constants, in the words the
+/// launcher reads back; a source without them is refused rather than left out.
+#[test]
+fn dereth_notes_name_the_land_the_art_tool_makes() {
+    let source = "/// The land format.\npub const LAND_FORMAT: u32 = 1;\n\n\
+                  /// The revision.\npub const LAND_REVISION: u32 = 5;\n";
+    assert_eq!(
+        land_line(source).unwrap(),
+        "New Dereth land revision 5 (land format 1).\n"
+    );
+    assert!(land_line("pub const LAND_FORMAT: u32 = 1;\n").is_err());
+    // The tree's own source says both.
+    let ws = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tree = std::fs::read_to_string(ws.join(CONVERTER_SOURCE)).unwrap();
+    assert!(land_line(&tree)
+        .unwrap()
+        .starts_with("New Dereth land revision "));
+}

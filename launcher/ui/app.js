@@ -666,6 +666,19 @@ function serverPrimary(h) {
   return `<button class="btn" data-srv-start="${h.id}" ${busy ? "disabled" : ""}>Start</button>`;
 }
 
+// A world that plays the New Dereth data set, once its converter makes a newer land than the set
+// holds: asked once for each such land, Rebuild now (the worlds playing the set stop while it
+// builds, and start again after) or Later. While it builds, how far it has got.
+function landRebuild(h) {
+  const n = ui.snap.newdereth;
+  if (!h.plays?.data_set || !n) return "";
+  if (n.progress) return `<div class="sub muted small">Building New Dereth's land: step ${n.progress.steps}, ${esc(n.progress.doing)}…</div>`;
+  if (!n.rebuild_offer) return "";
+  return `<div class="sub warn">New Dereth's land has a new revision. Rebuild now? The world stops while it builds.
+      <button class="btn mini-btn" data-act="newdereth-rebuild-now">Rebuild now</button>
+      <button class="btn mini-btn" data-act="newdereth-rebuild-later">Later</button></div>`;
+}
+
 // A world on the list: its facts in a line, and under them only what it is doing now or why it
 // stopped; everything else is on its page.
 function serverRow(h) {
@@ -673,7 +686,7 @@ function serverRow(h) {
   const note = h.busy ?? (h.status.phase === "failed" ? h.status.message : null);
   return `<div class="row" data-srv-open="${h.id}">${bead(dot)}
       <div class="grow"><div class="name">${esc(h.settings.name)}</div><div class="sub">${esc(serverFacts(h))}</div>
-      ${note ? `<div class="sub ${h.status.phase === "failed" ? "bad" : ""}">${esc(note)}</div>` : ""}</div>
+      ${note ? `<div class="sub ${h.status.phase === "failed" ? "bad" : ""}">${esc(note)}</div>` : ""}${landRebuild(h)}</div>
       <div class="btns">${serverPrimary(h)}<button class="btn" data-srv-play="${h.id}" ${h.status.phase === "running" ? "" : "disabled"}>Play</button></div><span class="chev">${CHEVRON_RIGHT}</span></div>`;
 }
 
@@ -2472,6 +2485,9 @@ function newDereth() {
   const why = !n.tool ? "This Dereth has no art tool." : !n.ac1 ? "Add your Asheron's Call data files first." : "";
   // Each file the land needs that either game's files lack, with where it comes from.
   const missing = (n.missing ?? []).map((m) => `<div class="sub warn">${esc(m)}</div>`).join("");
+  // Dereth's newest release makes a newer land than this Dereth's art tool: updating Dereth brings
+  // the tool that makes it.
+  const newer = n.newer_land ? `<div class="sub warn">A newer land is available: update Dereth, then ${n.built ? "Rebuild" : "Build"}.</div>` : "";
   const label = !n.built ? "Build Data Set" : n.stale ? "Rebuild" : "";
   const button = label ? `<button class="btn" data-act="newdereth-build" ${p || why || missing || !n.ac2_ok ? "disabled" : ""}>${label}</button>` : "";
   const bar = p ? `<div class="get-bar">${stepBar(p)}</div>` : "";
@@ -2480,7 +2496,7 @@ function newDereth() {
         <div class="sub muted small path" title="${esc(n.ac2)}">${esc(n.ac2)}</div>${n.ac2_ok ? "" : `<div class="sub bad">These files do not check.</div>`}</div></div>
       <div class="row static"><div class="grow"><div class="name"${from}>${setTitle}${said ? ` <span class="muted small">${said}</span>` : ""}</div>
         ${n.built ? `<div class="sub muted small path" title="${esc(n.built.overlay)}">${esc(n.built.overlay)}</div>` : ""}${bar}
-        ${why ? `<div class="sub warn">${why}</div>` : missing}
+        ${why ? `<div class="sub warn">${why}</div>` : missing}${newer}
         ${n.failed && !p ? `<div class="sub bad small said">The last build failed: ${esc(n.failed)}</div>` : ""}</div>
         <div class="btns">${button}</div></div></div>${setBelow("auberean")}`;
 }
@@ -2496,6 +2512,19 @@ function stepBar(p) {
 async function buildNewDereth() {
   try {
     const said = await api("build_newdereth");
+    if (said) toast(said);
+  } catch (e) {
+    toast(String(e), true);
+  }
+  await pull();
+  render();
+}
+
+// Build the New Dereth data set again for a new land revision, from a hosted world's row: the
+// worlds playing it stop for the build and start again after.
+async function rebuildForHosts() {
+  try {
+    const said = await api("rebuild_newdereth_for_hosts");
     if (said) toast(said);
   } catch (e) {
     toast(String(e), true);
@@ -3402,6 +3431,8 @@ document.addEventListener("click", async (ev) => {
     case "ac2-look-build": await artFetch("build_ac2_look", {}); break;
     case "ac2-look-folder": await pickAc2LookFolder(); break;
     case "newdereth-build": await buildNewDereth(); break;
+    case "newdereth-rebuild-now": await rebuildForHosts(); break;
+    case "newdereth-rebuild-later": await api("put_off_newdereth_rebuild"); await pull(); render(); break;
     case "plugin-source-add": await addPluginSource(false); break;
     case "plugin-source-confirm": await addPluginSource(true); break;
     case "plugin-source-cancel": ui.plugin.confirm = false; render(); break;
@@ -4158,6 +4189,14 @@ async function demoJump() {
       if (arg === "advanced") { await api("check_host_update", { id, latest: true }); await window.demoBackend("demo_list", { id }); }
       ui.serverId = id;
     }
+    // `#server=landrebuild`: a running New Dereth world on the list, asked to build its land again.
+    if (arg === "landrebuild") {
+      const id = await api("create_host", { settings: newServerDraft().settings });
+      await api("prepare_host", { id });
+      await window.demoBackend("demo_plays_data_set", { id });
+      await api("start_host", { id });
+      window.demoRebuildOffer = 5;
+    }
     if (["others", "service", "folder", "channel"].includes(arg)) await api("scan_local_worlds", { force: true });
     await api("check_sharing", { ports: [9000], force: false });
     if (arg === "running") await api("check_from_outside", { port: 9000 });
@@ -4261,6 +4300,13 @@ async function demoJump() {
     ui.screen = "library";
   }
   // `#library=ask-<set>` a Download's explainer folded out, `#library=get-<set>` that set downloading.
+  else if (what === "library" && arg === "newdereth-newer") {
+    // The New Dereth set opened, its line saying Dereth's newest release makes a newer land.
+    window.demoNewerLand = 5;
+    await api("set_library_open", { key: `${realmGame()}.sets.newdereth`, open: true });
+    await pull();
+    ui.screen = "library";
+  }
   else if (what === "library" && arg === "newdereth-refused") { ui.screen = "library"; window.demoNewDerethRefused = true; await buildNewDereth(); }
   else if (what === "library" && arg?.startsWith("ask-")) { ui.libGet = arg.slice(4); ui.screen = "library"; }
   else if (what === "library" && arg?.startsWith("get-")) { await api("get_dats", { id: arg.slice(4) }); ui.screen = "library"; }

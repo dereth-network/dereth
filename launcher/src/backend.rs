@@ -3284,10 +3284,11 @@ impl Backend {
         let world = self.newdereth_recipe();
         let built = self.newdereth_built();
         // Out of date when the newest release asks for a land the set is not, or this launcher's
-        // converter makes other land than the set holds: a later revision, or other content.
-        let tool_land = built
-            .and(world.as_ref())
-            .and_then(|_| self.newdereth_tool_land());
+        // converter makes other land than the set holds: a later revision, or other content. What
+        // it makes is compared with Dereth's newest release too ([`crate::newdereth::note_newer_land`]).
+        let tool_land = (self.new_dereth || built.and(world.as_ref()).is_some())
+            .then(|| self.newdereth_tool_land())
+            .flatten();
         let stale = built
             .zip(world.as_deref())
             .is_some_and(|(b, w)| b.wants_building(w, tool_land.as_ref()));
@@ -3312,6 +3313,22 @@ impl Backend {
             }),
             progress: self.newdereth_progress.clone(),
             failed: self.newdereth_failed.clone(),
+            rebuild_offer: dereth_launch::newdereth::rebuild_offer(
+                built,
+                tool_land.as_ref(),
+                self.state.newdereth_rebuild_later,
+            ),
+            tool_land,
+            newer_land: None,
+        }
+    }
+
+    /// Put off building the data set again for the converter's land revision a host is asked
+    /// about ([`crate::newdereth::View::rebuild_offer`]): it is not asked again until a later one.
+    pub fn put_off_newdereth_rebuild(&mut self) {
+        if let Some(revision) = self.newdereth_view().rebuild_offer {
+            self.state.newdereth_rebuild_later = Some(revision);
+            self.save();
         }
     }
 

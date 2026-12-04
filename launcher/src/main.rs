@@ -134,9 +134,12 @@ fn snapshot(
     for v in &mut local {
         v.listed = hosts::listed(v.federation_slug.as_deref(), &hub);
     }
+    let components = components::views(&c);
+    let mut snapshot = snapshot;
+    newdereth::note_newer_land(&mut snapshot.newdereth, &components);
     PageSnapshot {
         snapshot,
-        components: components::views(&c),
+        components,
         hosts,
         local,
         sharing: share::view(&s),
@@ -360,6 +363,59 @@ async fn build_newdereth(b: State<'_, Shared>, h: State<'_, hosts::Shared>) -> C
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Build the New Dereth data set again for its converter's new land revision, as a hosted
+/// world's row offers: each hosted world playing the set that runs is stopped first (a build is
+/// refused while one does) and started again afterwards, on the new set when it was built and on
+/// the one it had when it failed.
+#[tauri::command]
+async fn rebuild_newdereth_for_hosts(
+    b: State<'_, Shared>,
+    h: State<'_, hosts::Shared>,
+    sharing: State<'_, share::Shared>,
+) -> Cmd<String> {
+    let running: Vec<(String, PathBuf)> = hosts::views(&h)
+        .into_iter()
+        .filter(|v| v.plays.data_set && host_runtime::active(&v.folder))
+        .map(|v| (v.id, v.folder))
+        .collect();
+    for (_, dir) in &running {
+        host_runtime::request_stop(dir)?;
+    }
+    let dirs: Vec<PathBuf> = running.iter().map(|(_, dir)| dir.clone()).collect();
+    let stopped = tauri::async_runtime::spawn_blocking(move || {
+        // A world stops once its players are saved; two minutes is far more than that takes.
+        let until = std::time::Instant::now() + Duration::from_secs(120);
+        while dirs.iter().any(|d| host_runtime::active(d)) {
+            if std::time::Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        true
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if !stopped {
+        return Err(
+            "A world playing the New Dereth data set did not stop. Stop it, then Rebuild.".into(),
+        );
+    }
+    let built = build_newdereth(b.clone(), h.clone()).await;
+    for (id, _) in running {
+        if let Err(e) = hosts::start_host(h.clone(), sharing.clone(), b.clone(), id) {
+            eprintln!("dereth-launcher: a world stopped for the rebuild did not start again: {e}");
+        }
+    }
+    built
+}
+
+/// Put off building the New Dereth data set again for the land revision a hosted world's row
+/// asks about, until a later one.
+#[tauri::command]
+fn put_off_newdereth_rebuild(b: State<'_, Shared>) {
+    lock(&b).put_off_newdereth_rebuild();
 }
 
 /// Tick or untick a part of the AC2 look for the next build.
@@ -1362,6 +1418,8 @@ fn main() {
             add_art_file,
             build_ac2_look,
             build_newdereth,
+            rebuild_newdereth_for_hosts,
+            put_off_newdereth_rebuild,
             set_ac2_look_part,
             set_ac2_look_creature,
             pick_ac2_look_folder,

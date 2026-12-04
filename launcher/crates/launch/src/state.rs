@@ -535,6 +535,10 @@ pub struct LauncherState {
     /// The New Dereth data set built on this computer, and what it was built from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newdereth: Option<crate::newdereth::Built>,
+    /// The converter's land revision a host answered Later to building the data set again for
+    /// ([`crate::newdereth::rebuild_offer`]); none until one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newdereth_rebuild_later: Option<u32>,
 }
 
 /// A set removed from the Library: its id, and what its files were.
@@ -607,6 +611,7 @@ impl Default for LauncherState {
             hide_built_in_worlds: false,
             forgotten_sets: Vec::new(),
             newdereth: None,
+            newdereth_rebuild_later: None,
         }
     }
 }

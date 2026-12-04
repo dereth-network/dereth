@@ -500,8 +500,13 @@
   const newDerethView = () => {
     const set = (state.auberean?.dat_sets ?? []).find((d) => d.origin.kind === "shared");
     return {
-      tool: true, ac2: set?.path ?? null, ac2_ok: !!set, ac1: state.dat_sets.some((d) => d.kind === "modern"), missing: [],
-      world: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth-release\\world.toml", world_from: "New Dereth v0.1.0", built: newDerethBuilt, stale: false, progress: null,
+      // `#library=newdereth-newer` plays with Asheron's Call 2's files and a land built.
+      tool: true, ac2: set?.path ?? (window.demoNewerLand ? "C:\\Games\\Asheron's Call 2" : null), ac2_ok: !!set || !!window.demoNewerLand, ac1: state.dat_sets.some((d) => d.kind === "modern"), missing: [],
+      world: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth-release\\world.toml", world_from: "New Dereth v0.1.0", built: newDerethBuilt ?? (window.demoNewerLand ? { generation: 4002, converter: "0123456789abcdef", overlay: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth\\overlay" } : null), stale: false, progress: null,
+      // `#library=newdereth-newer`: Dereth's newest release makes a newer land than this one's tool.
+      newer_land: window.demoNewerLand ?? null,
+      // `#server=landrebuild`: the converter makes a later land revision than the set holds.
+      rebuild_offer: window.demoRebuildOffer ?? null,
       failed: newDerethFailed,
     };
   };
@@ -535,6 +540,14 @@
     : location.hash === "#join-auberean" ? { host: "203.0.113.7", port: 9200, name: "A friend's Auberean world", game: "auberean" } : null;
   const handlers = {
     choose_host_dats: () => "C:\\Turbine\\Asheron's Call",
+    // A hosted world that plays the Library's New Dereth data set.
+    demo_plays_data_set: ({ id }) => {
+      const h = hostBy(id);
+      h.settings.era = "newdereth";
+      Object.assign(h.plays, { data_set: true, dat_overlay: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\newdereth\\overlay" });
+    },
+    put_off_newdereth_rebuild: () => { window.demoRebuildOffer = null; },
+    rebuild_newdereth_for_hosts: () => { window.demoRebuildOffer = null; return "Built the New Dereth data set, generation 5004."; },
     create_host: ({ settings }) => {
       const id = `host-${hosts.length + 1}`;
       const c = components[0];

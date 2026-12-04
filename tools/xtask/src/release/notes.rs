@@ -35,6 +35,11 @@
 //! "Other changes" rather than a guess. A product's first release, with no earlier release to
 //! count from, has its highlights alone.
 //!
+//! **Dereth's notes end by naming New Dereth's land** its art tool makes ([`land_line`]): the land
+//! format and revision the tool's source says, from the same tree as the highlights (a tree
+//! without the converter says none). The launcher reads that line from Dereth's newest release to
+//! tell a player a newer land is there.
+//!
 //! `cargo xtask release-notes <product> [--since <tag>] [--version <v>] [--out <file>]`, for
 //! `dereth`, `empyrean`, `lyceum`, `auberean`, `yalain` or `athenaeum`, prints the notes (or writes them to `<file>`); each product's
 //! release workflow runs it on the tag and puts the file at the start of the release's
@@ -1344,6 +1349,39 @@ pub fn source_env(product: Product) -> &'static str {
     }
 }
 
+/// The art tool's source, whose constants say the land format and revision its New Dereth
+/// converter makes.
+pub const CONVERTER_SOURCE: &str = "tools/art/src/ac2_world/mod.rs";
+
+/// The line Dereth's notes end with: the New Dereth land the release's art tool makes, as the
+/// tool's source `source` says (its `LAND_FORMAT` and `LAND_REVISION`). The launcher reads it back
+/// by these words.
+///
+/// # Errors
+/// The source does not say both.
+pub fn land_line(source: &str) -> Result<String, String> {
+    let constant = |name: &str| {
+        source.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix(&format!("pub const {name}: u32 = "))?
+                .strip_suffix(';')?
+                .trim()
+                .parse::<u32>()
+                .ok()
+        })
+    };
+    match (constant("LAND_FORMAT"), constant("LAND_REVISION")) {
+        // The land format is the land's own (a world's `[land] land_format`), not a world's
+        // source format, which is another number: it is named in full, after the revision.
+        (Some(format), Some(revision)) => Ok(format!(
+            "New Dereth land revision {revision} (land format {format}).\n"
+        )),
+        _ => Err(format!(
+            "{CONVERTER_SOURCE} says no LAND_FORMAT and LAND_REVISION for the notes' land line"
+        )),
+    }
+}
+
 /// `product`'s notes for `request`, read from the repository at `ws`; `releases` says which
 /// releases were published, unless `request.since` names the one to count from.
 pub fn notes(
@@ -1404,8 +1442,35 @@ pub fn notes(
         base.version.as_deref(),
         request.version.as_deref(),
     );
+    // Dereth's ends with the land its art tool makes, from the same tree as its highlights; a
+    // tree without the converter makes none, and says none.
+    let land = match product {
+        Product::Dereth => {
+            let source = match tagged {
+                Some(t) => {
+                    let at = format!("{t}:{CONVERTER_SOURCE}");
+                    git(ws, &["cat-file", "-e", &at])
+                        .is_ok()
+                        .then(|| git(ws, &["show", &at]))
+                        .transpose()?
+                }
+                None => {
+                    let path = ws.join(CONVERTER_SOURCE);
+                    path.is_file()
+                        .then(|| std::fs::read_to_string(&path))
+                        .transpose()
+                        .map_err(|e| format!("reading {CONVERTER_SOURCE}: {e}"))?
+                }
+            };
+            match source {
+                Some(s) => format!("\n{}", land_line(&s)?),
+                None => String::new(),
+            }
+        }
+        _ => String::new(),
+    };
     let Some(since) = base.tag else {
-        return Ok(render_first(product, highlights.as_deref()));
+        return Ok(render_first(product, highlights.as_deref()) + &land);
     };
     let commits = commits(ws, product, &format!("{since}..{end}"))?;
     let source = request
@@ -1425,7 +1490,7 @@ pub fn notes(
         &grouped(product, &commits),
         &since,
         Some(&compare),
-    ))
+    ) + &land)
 }
 
 const USAGE: &str = "usage: cargo xtask release-notes \

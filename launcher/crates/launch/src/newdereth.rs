@@ -145,6 +145,45 @@ impl ToolLand {
     }
 }
 
+/// The land a Dereth release's art tool makes, as the release's notes end by saying it, on their
+/// line `New Dereth land revision <r> (land format <f>).`: its land format and revision. `None`
+/// for notes without the line (a release from before it).
+#[must_use]
+pub fn release_land(notes: &str) -> Option<(u32, u32)> {
+    notes.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("New Dereth land revision ")?;
+        let (revision, format) = rest.strip_suffix(").")?.split_once(" (land format ")?;
+        Some((format.trim().parse().ok()?, revision.trim().parse().ok()?))
+    })
+}
+
+/// The revision of the newer land a Dereth release makes than this launcher's converter `tool`
+/// does, as the release's `notes` say ([`release_land`]): a later revision of the same land format,
+/// or any revision of a later format. `None` when the release makes the same land or older, or its
+/// notes don't say.
+#[must_use]
+pub fn newer_land(tool: &ToolLand, notes: &str) -> Option<u32> {
+    let (format, revision) = release_land(notes)?;
+    (format > tool.format || (format == tool.format && revision > tool.revision))
+        .then_some(revision)
+}
+
+/// The land revision a host is asked to build the data set again for: its converter's, when that
+/// makes a later revision of the land format the set `built` holds, and the host has not answered
+/// Later to it (`later`, the revision last put off). Asked once a revision: a later one asks again.
+/// `None` for a set that pins its exact content, or a converter of another land format (a world
+/// release that needs it says so itself).
+#[must_use]
+pub fn rebuild_offer(
+    built: Option<&Built>,
+    tool: Option<&ToolLand>,
+    later: Option<u32>,
+) -> Option<u32> {
+    let (land, tool) = (built?.land.as_ref()?, tool?);
+    (tool.format == land.format && tool.revision > land.revision && later != Some(tool.revision))
+        .then_some(tool.revision)
+}
+
 /// A build the converter refused because the world needs another land format than it makes, as
 /// it says on its line `refused format <the world's> <the converter's>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -585,6 +624,88 @@ pub fn stats_file(overlay: &Path, staging: &Path) -> Option<PathBuf> {
 mod tests {
     //! Behaviour: none (the launcher's half of building the New Dereth data set)
     use super::*;
+
+    /// A host is asked to build the set again once for each later revision of the set's own land
+    /// format the converter makes: not for the same or an older one, another format, a set that
+    /// pins its exact content, or a revision it answered Later to; a newer revision after Later
+    /// asks again.
+    #[test]
+    fn a_host_is_asked_once_for_each_later_land_revision_of_its_sets_format() {
+        let built = |land: Option<(u32, u32)>| Built {
+            overlay: PathBuf::from("set"),
+            content: "c".into(),
+            generation: 4004,
+            files: std::collections::BTreeMap::new(),
+            converter: String::new(),
+            pinned: String::new(),
+            steps: 0,
+            land: land.map(|(format, revision)| Land {
+                format,
+                revision,
+                recipe: "r".into(),
+                land: 4004,
+                world: "w".into(),
+            }),
+        };
+        let tool = |format, revision| ToolLand {
+            format,
+            revision,
+            pinned: None,
+        };
+        let set = built(Some((1, 4)));
+        assert_eq!(rebuild_offer(Some(&set), Some(&tool(1, 5)), None), Some(5));
+        assert_eq!(rebuild_offer(Some(&set), Some(&tool(1, 4)), None), None);
+        assert_eq!(rebuild_offer(Some(&set), Some(&tool(1, 3)), None), None);
+        assert_eq!(rebuild_offer(Some(&set), Some(&tool(2, 9)), None), None);
+        assert_eq!(
+            rebuild_offer(Some(&built(None)), Some(&tool(1, 5)), None),
+            None
+        );
+        assert_eq!(rebuild_offer(None, Some(&tool(1, 5)), None), None);
+        assert_eq!(rebuild_offer(Some(&set), None, None), None);
+        // Later puts that revision off; the next one asks again.
+        assert_eq!(rebuild_offer(Some(&set), Some(&tool(1, 5)), Some(5)), None);
+        assert_eq!(
+            rebuild_offer(Some(&set), Some(&tool(1, 6)), Some(5)),
+            Some(6)
+        );
+    }
+
+    /// A Dereth release whose notes name a later land revision of the converter's format, or a
+    /// later format, makes a newer land than the converter here; the same or older, or notes
+    /// without the line, do not.
+    #[test]
+    fn a_dereth_release_naming_a_later_land_is_a_newer_land_than_the_converters() {
+        let notes = |line: &str| {
+            format!("## Highlights\n\n- Faster.\n\n**Full changes:** https://x\n\n{line}\n")
+        };
+        assert_eq!(
+            release_land(&notes("New Dereth land revision 5 (land format 1).")),
+            Some((1, 5))
+        );
+        let tool = ToolLand {
+            format: 1,
+            revision: 4,
+            pinned: None,
+        };
+        let newer = |line: &str| newer_land(&tool, &notes(line));
+        assert_eq!(
+            newer("New Dereth land revision 5 (land format 1)."),
+            Some(5)
+        );
+        assert_eq!(
+            newer("New Dereth land revision 1 (land format 2)."),
+            Some(1)
+        );
+        assert_eq!(newer("New Dereth land revision 4 (land format 1)."), None);
+        assert_eq!(newer("New Dereth land revision 3 (land format 1)."), None);
+        assert_eq!(newer("New Dereth land revision 9 (land format 0)."), None);
+        assert_eq!(newer("Nothing about the land."), None);
+        assert_eq!(
+            newer("New Dereth land revision five (land format 1)."),
+            None
+        );
+    }
 
     /// Every file the tool reads is looked for in its own game's files, and each one missing is
     /// named with its game and where to get it: the high-resolution textures as well.

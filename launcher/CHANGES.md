@@ -9,6 +9,7 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- The launcher says when a newer New Dereth land is out, and asks hosts to rebuild.
 
 ## 0.5.16 (2026-12-04)
 - Map places now follow each era's hosted world.
