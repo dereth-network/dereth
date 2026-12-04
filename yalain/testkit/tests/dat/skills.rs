@@ -3673,3 +3673,140 @@ fn the_gearknights_accuracy_raises_its_chance_to_land_through_its_luck() {
     let r = strike(&h);
     assert!((landing_chance(r) - (landing_chance(plain) + 0.1)).abs() < 1e-9);
 }
+
+/// Of the skills the install's creatures hold, those whose names mark no buff but which they put on
+/// themselves for a fight, by what their effects raise, are the Chaos Berserkers' and the Sangogs'
+/// Fury's Focus, the Chaos Juggernauts' (and a Scriptorium Guardian's) Harden Skin, and a Tesara
+/// sister's Bulwark; Fury's Focus and Harden Skin played as 2017's creatures played them on
+/// themselves. Dash, which speeds its user's running alone, is none. The Gearknight's Accuracy,
+/// which no template holds, would be one: a creature holding it at 25 puts it on itself, its luck
+/// up by 296 and its chance to land with it.
+/// Behaviour: server.creatures.buffs-itself-by-what-its-effects-raise
+#[test]
+fn the_installs_creatures_buff_themselves_with_what_raises_their_fight_by_its_effects() {
+    use auberean_protocol::{queue, ClientMessage, ServerMessage};
+    use yalain_testkit::{Harness, TEST_CREATURE};
+    use yalain_world::missiles;
+    use yalain_world::ratings::{self, Rater};
+    use yalain_world::rules::landing_chance;
+    const DASH: u32 = 206;
+    const BULWARK: u32 = 989;
+    const BERSERKERS_FURYS_FOCUS: u32 = 1241;
+    const HARDEN_SKIN: u32 = 1252;
+    const SANGOGS_FURYS_FOCUS: u32 = 1270;
+    const ACCURACY: u32 = 1342;
+
+    let p = Portal::open();
+    let skills = p.skills();
+    let states: Vec<u32> = skills
+        .skills
+        .values()
+        .filter_map(|d| d.usage.as_ref())
+        .flat_map(|u| u.target_effects.iter().copied())
+        .collect();
+    let table = p.effects(&states);
+    let mut held: std::collections::BTreeMap<u32, Vec<(u32, i64)>> =
+        std::collections::BTreeMap::new();
+    for (template, props) in p.every_template_props() {
+        if let Some(stats) = yalain_content::CreatureStats::from_props(&props) {
+            for (skill, rating) in stats.skills {
+                held.entry(skill).or_default().push((template, rating));
+            }
+        }
+    }
+    let taken: Vec<u32> = held
+        .iter()
+        .filter(|(skill, holders)| {
+            skills.skills.get(skill).is_some_and(|d| {
+                !d.helps
+                    && **skill >= missiles::FIRST_USED_SKILL
+                    && d.usage.as_ref().is_some_and(|u| {
+                        holders
+                            .iter()
+                            .any(|(_, r)| missiles::raises_in_a_fight(u, &table, *r))
+                    })
+            })
+        })
+        .map(|(skill, _)| *skill)
+        .collect();
+    assert_eq!(
+        taken,
+        vec![
+            BULWARK,
+            BERSERKERS_FURYS_FOCUS,
+            HARDEN_SKIN,
+            SANGOGS_FURYS_FOCUS
+        ]
+    );
+    let holders = |skill: u32| -> Vec<u32> { held[&skill].iter().map(|(t, _)| *t).collect() };
+    assert_eq!(
+        holders(BERSERKERS_FURYS_FOCUS),
+        vec![0x4700_277B, 0x4700_277D]
+    );
+    assert_eq!(
+        holders(HARDEN_SKIN),
+        vec![0x4700_2778, 0x4700_277A, 0x4700_277F, 0x4700_2781]
+    );
+    assert_eq!(holders(SANGOGS_FURYS_FOCUS), vec![0x4700_346D, 0x4700_346F]);
+    assert_eq!(holders(BULWARK), vec![0x4700_3471]);
+    for skill in [BERSERKERS_FURYS_FOCUS, HARDEN_SKIN, SANGOGS_FURYS_FOCUS] {
+        let u = skills.skills[&skill].usage.as_ref().expect("used");
+        assert_eq!(u.behavior_self[0], 0x4100_009D, "{skill}");
+    }
+    let dash = skills.skills[&DASH].usage.as_ref().expect("used");
+    assert!(!missiles::raises_in_a_fight(dash, &table, 50));
+    let accuracy = skills.skills[&ACCURACY].usage.as_ref().expect("used");
+    assert!(missiles::raises_in_a_fight(accuracy, &table, 1));
+    assert!(!held.contains_key(&ACCURACY), "no template holds it");
+
+    let mut h = Harness::new();
+    h.add_creatures(1);
+    let (b, _) = h.player_in_world("one", "Elara");
+    h.bots[b].send(
+        true,
+        queue::WEENIE,
+        &ClientMessage::SceneRenderingComplete(auberean_protocol::login::Empty),
+    );
+    h.run(5);
+    let it = h
+        .world_messages(b, 0)
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::CreateObject(o) if o.weenie.entity_did == TEST_CREATURE => Some(o.id),
+            _ => None,
+        })
+        .expect("the camp's creature is made");
+    let world = *h.server.players.keys().next().expect("in the world");
+    h.server.skill_table = skills;
+    h.server.effect_table = table;
+    h.server
+        .things
+        .get_mut(it)
+        .and_then(|t| t.creature.as_mut())
+        .expect("a creature")
+        .stats
+        .skills = vec![(ACCURACY, 25)];
+    // A strike the server does not know: rated at nothing on either side, its luck counting.
+    let strike = |h: &Harness| {
+        landing_chance(ratings::of(
+            &h.server,
+            5_000,
+            Rater::Thing(it),
+            Rater::Player(world),
+        ))
+    };
+    assert!((strike(&h) - 0.5).abs() < 1e-12);
+    let from = h.bots[b].inbox.len();
+    let clock = h.clock();
+    assert!(
+        (0..2_000).any(|_| missiles::helps(&mut h.server, &mut h.net, it, clock)),
+        "it puts it on itself"
+    );
+    h.run(30);
+    assert!(h.world_messages(b, from).iter().any(|m| matches!(m,
+        ServerMessage::DoStory(e) if e.action.attacker == it && e.action.skill == ACCURACY
+            && e.action.hooks.iter().any(|k| k.target == it))));
+    let luck = ratings::luck(&h.server, Rater::Thing(it));
+    assert!((luck - 295.918).abs() < 1e-2, "{luck}");
+    assert!((strike(&h) - (0.5 + luck * 0.001)).abs() < 1e-12);
+}

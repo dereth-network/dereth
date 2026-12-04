@@ -947,6 +947,9 @@ pub struct HelpSkill {
     pub heals: bool,
     /// It restores its user's vigor, and helps no other way.
     pub restores: bool,
+    /// It is used on its user alone: a buff its name does not mark, taken for what its effects
+    /// raise ([`raises_in_a_fight`]).
+    pub own: bool,
 }
 
 /// The chance a creature at or below its warning level of health heals itself at one of its turns
@@ -997,8 +1000,54 @@ pub const HELP_RECOVERY: f64 = 2.3;
 /// animation hook.
 pub const SELF_HOOK: u32 = 0x381;
 
+/// The qualities a fight reads that effects change (each `type << 16 | quality`): luck, armor,
+/// attack speed and the damage added to hits. The stats of a creature's combat ratings, its skills
+/// numbered under [`FIRST_USED_SKILL`], are read as well ([`read_in_a_fight`]).
+pub const FIGHT_QUALITIES: [u32; 4] = [
+    crate::effects::LUCK,
+    crate::effects::ARMOR_RATING,
+    crate::effects::ATTACK_SPEED,
+    crate::effects::DAMAGE_ADD,
+];
+
+/// Does a fight read this quality: one of [`FIGHT_QUALITIES`], or the stat of a combat rating?
+#[must_use]
+pub fn read_in_a_fight(stat: u32) -> bool {
+    let skill_stat = crate::effects::SKILL_STAT;
+    FIGHT_QUALITIES.contains(&stat)
+        || (stat & skill_stat != 0 && stat & !skill_stat < FIRST_USED_SKILL)
+}
+
+/// Is a skill a buff its user may put on itself for a fight, by what it does: one that harms
+/// nothing and may be used on its user, an effect of which raises a quality a fight reads
+/// ([`read_in_a_fight`]) at the user's rating (adds to it, or multiplies it by more than one).
+#[must_use]
+pub fn raises_in_a_fight(
+    u: &crate::skills::Usage,
+    effects: &crate::effect_defs::EffectTable,
+    rating: i64,
+) -> bool {
+    use crate::skill_use::{target_bit, ui_flag};
+    if u.ui_flags & ui_flag::NON_DAMAGING == 0 || u.valid_targets & target_bit::SELF == 0 {
+        return false;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let spellcraft = rating.max(1) as f32;
+    u.target_effects.iter().any(|e| {
+        effects.get(*e).is_some_and(|d| {
+            d.changes(spellcraft)
+                .into_iter()
+                .any(|(stat, multiplies, v)| {
+                    read_in_a_fight(stat) && if multiplies { v > 1.0 } else { v > 0.0 }
+                })
+        })
+    })
+}
+
 /// A creature's heals, buffs and restores of vigor: its skills (numbered 100 and up) that help, with
-/// their effects. A restore of focus alone is none of them.
+/// their effects. A restore of focus alone is none of them. Beside those its name marks, a skill
+/// that buffs its user for a fight by what its effects raise ([`raises_in_a_fight`]) is a buff the
+/// creature uses on itself alone.
 #[must_use]
 pub fn helps_of(
     table: &crate::skills::SkillTable,
@@ -1012,8 +1061,21 @@ pub fn helps_of(
         .filter_map(|(skill, rating)| {
             let d = table.skills.get(skill)?;
             let u = d.usage.as_ref()?;
-            if !d.helps || u.target_effects.is_empty() {
+            if u.target_effects.is_empty() {
                 return None;
+            }
+            if !d.helps {
+                return raises_in_a_fight(u, effects, *rating).then(|| HelpSkill {
+                    skill: *skill,
+                    behavior: u.behavior_self[0],
+                    behavior_other: u.behavior_other[0],
+                    range: u.max_range,
+                    effects: u.target_effects.clone(),
+                    rating: *rating,
+                    heals: false,
+                    restores: false,
+                    own: true,
+                });
             }
             let restores_only = |vital: u32| {
                 u.target_effects.iter().all(|e| {
@@ -1044,6 +1106,7 @@ pub fn helps_of(
                 rating: *rating,
                 heals,
                 restores,
+                own: false,
             })
         })
         .collect()
@@ -1116,7 +1179,7 @@ fn kin_near<S: Store>(s: &Server<S>, id: u64, range: f32) -> Vec<(u64, f32, bool
 /// At one of a creature's turns, it may heal or buff instead of attacking: again on the kin it
 /// helped at its last turn, by its chance; a healer its most wounded kin when that one is badly
 /// hurt; a protector a kin of its in a fight, by one chance for how many are near, the kin drawn
-/// evenly; else itself, a heal when its health is at or below
+/// evenly, with a buff that may go on another; else itself, a heal when its health is at or below
 /// its warning level, a buff otherwise, by one chance for how many of its buffs are free. Each by
 /// its chance; a use on itself is barred 40 s after,
 /// a use on kin bars nothing. Returns whether it did (its turn is spent).
@@ -1179,7 +1242,7 @@ pub fn helps<S: Store>(s: &mut Server<S>, net: &mut ServerNet, id: u64, clock: C
     if protector {
         let buffs: Vec<HelpSkill> = all
             .iter()
-            .filter(|h| !h.heals && !h.restores)
+            .filter(|h| !h.heals && !h.restores && !h.own)
             .cloned()
             .collect();
         if !buffs.is_empty() {

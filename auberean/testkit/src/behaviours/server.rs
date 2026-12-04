@@ -3930,6 +3930,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "server.creatures.buffs-itself-by-what-its-effects-raise",
+        says: "A creature uses on itself, as it does its other buffs, a skill it holds that harms \
+               nothing, may be used on itself and puts on an effect raising what a fight reads \
+               (its luck, armor, attack speed, damage added or combat ratings), though the \
+               skill's name marks no buff: the Chaos Berserkers' and Sangogs' Fury's Focus, the \
+               Chaos Juggernauts' Harden Skin. Such a buff is never put on its kin, and one that \
+               raises nothing a fight reads is never used so.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC2-EVID-SRV-CREATURE-OWN-BUFFS"),
+        station: "yalain-testkit::cpu::play::creature_tactics::a_creature_buffs_itself_with_a_skill_whose_effect_raises_its_luck",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "server.creatures.camp-movement-settings",
         says: "A camp's movement settings stand over its creatures' template's: it may make them \
                stationary (they neither move nor fight), stop or start their wandering and give \

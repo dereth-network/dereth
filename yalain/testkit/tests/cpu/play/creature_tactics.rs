@@ -1743,6 +1743,219 @@ fn a_creature_buffs_itself_by_one_chance_for_how_many_of_its_buffs_are_free() {
     assert!(!each.contains_key(&CREATURE_ABSORB), "not the barred one");
 }
 
+/// A buff of a creature's own that its name does not mark (made up for the tests), its effect, and
+/// one of each kind that is no buff for a fight: an effect that speeds its holder's running, one
+/// that takes from its luck.
+const OWN_BUFF: u32 = 5_100;
+const OWN_BUFF_EFFECT: u32 = 0x6F00_7401;
+const SPEEDS_EFFECT: u32 = 0x6F00_7402;
+const UNLUCKY_EFFECT: u32 = 0x6F00_7403;
+
+/// An effect that changes one quality by so much for twenty seconds: added, or multiplying.
+fn changes(state: u32, stat: u32, multiplies: bool, by: f32) -> EffectDef {
+    EffectDef {
+        duration: Scale(vec![(0.0, 20.0)]),
+        ..effect_of(
+            state,
+            Kind::Numeric {
+                flags: if multiplies {
+                    yalain_world::effect_defs::numeric::MULTIPLY
+                } else {
+                    yalain_world::effect_defs::numeric::ADD
+                },
+                stats: vec![stat],
+                magnitude: Scale(vec![(0.0, by)]),
+            },
+        )
+    }
+}
+
+/// A skill used on its user alone that harms nothing, putting on this effect (as the install's
+/// self buffs are: their user's own behavior, one hook), with a reach that would take in its kin
+/// (the install's Accuracy names 2 m).
+fn own_skill(effect: u32) -> yalain_world::skills::SkillDef {
+    use yalain_world::skill_use::{target_bit, ui_flag};
+    use yalain_world::skills::{Hook, SkillDef, Usage};
+    SkillDef {
+        id: OWN_BUFF,
+        usage: Some(Usage {
+            min_range: -1.0,
+            max_range: 5.0,
+            min_vigor: -1.0,
+            implements_right: -1,
+            implements_left: -1,
+            valid_targets: target_bit::SELF,
+            behavior_other: [0x4100_009D; 3],
+            behavior_self: [0x4100_009D; 2],
+            target_effects: vec![effect],
+            hooks: vec![Hook {
+                flags: 0x2008,
+                mult: 1.0,
+                chance: 1.0,
+                anim_hook: 1,
+                ..Hook::default()
+            }],
+            ui_flags: ui_flag::NON_DAMAGING | ui_flag::SELF_TARGETED,
+            ..Usage::default()
+        }),
+        ..SkillDef::default()
+    }
+}
+
+const HOLDS_OWN: [(&str, Prop); 2] = [
+    ("NPC_StartingSkill1", Prop::Word(OWN_BUFF)),
+    ("NPC_StartingSkill1Level", Prop::Int(20)),
+];
+
+/// A creature's chance to land a strike the server rates at nothing on either side: a half, with
+/// what its luck adds.
+fn its_landing(h: &Harness, id: u64, me: u64) -> f64 {
+    yalain_world::rules::landing_chance(yalain_world::ratings::of(
+        &h.server,
+        OWN_BUFF + 1,
+        yalain_world::ratings::Rater::Thing(id),
+        yalain_world::ratings::Rater::Player(conn(h, me)),
+    ))
+}
+
+/// A creature holding a buff its name does not mark, whose effect raises what a fight reads (here
+/// its luck by 300), uses it on itself in its fight by a buff's chance (0.155 at its first turn
+/// with it free): its story on itself, then the effect on it, its luck up by 300 and its chance to
+/// land up by three tenths.
+/// Behaviour: server.creatures.buffs-itself-by-what-its-effects-raise
+#[test]
+fn a_creature_buffs_itself_with_a_skill_whose_effect_raises_its_luck() {
+    let (mut h, b, me, one, _) = pair(&HOLDS_OWN);
+    h.server
+        .skill_table
+        .skills
+        .insert(OWN_BUFF, own_skill(OWN_BUFF_EFFECT));
+    h.server.effect_table.effects.insert(
+        OWN_BUFF_EFFECT,
+        changes(OWN_BUFF_EFFECT, effects::LUCK, false, 300.0),
+    );
+    let c = h.server.things.get(one).and_then(|t| t.creature.as_ref());
+    let all = missiles::helps_of(
+        &h.server.skill_table,
+        &h.server.effect_table,
+        &c.expect("a creature").stats,
+    );
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(all[0].own && !all[0].heals && !all[0].restores, "{all:?}");
+
+    let plain = its_landing(&h, one, me);
+    assert!((plain - 0.5).abs() < 1e-12, "{plain}");
+    let from = h.bots[b].inbox.len();
+    let clock = h.clock();
+    assert!(
+        (0..2_000).any(|_| missiles::helps(&mut h.server, &mut h.net, one, clock)),
+        "it buffs itself"
+    );
+    let luck = |h: &Harness| {
+        yalain_world::ratings::luck(&h.server, yalain_world::ratings::Rater::Thing(one))
+    };
+    assert!(luck(&h) == 0.0, "not before it lands");
+    h.run(30);
+    let msgs = h.world_messages(b, from);
+    let ServerMessage::DoStory(e) = msgs
+        .iter()
+        .find(|m| {
+            matches!(m, ServerMessage::DoStory(e) if e.action.attacker == one
+            && e.action.skill == OWN_BUFF)
+        })
+        .expect("its story")
+    else {
+        unreachable!()
+    };
+    assert_eq!(e.action.attacker_behavior.behavior, 0x4100_009D);
+    assert!(e.action.hooks.iter().any(|k| k.target == one), "on itself");
+    assert!((luck(&h) - 300.0).abs() < 1e-9, "{}", luck(&h));
+    assert!((its_landing(&h, one, me) - 0.8).abs() < 1e-12);
+
+    let (got, each) = self_turns(&mut h, one, &[], true, 20_000);
+    assert!((got - 0.155).abs() < 0.01, "a buff's chance: {got}");
+    assert_eq!(each.keys().copied().collect::<Vec<_>>(), vec![OWN_BUFF]);
+}
+
+/// A protector never puts a buff its name does not mark on its kin: such a buff is its own alone.
+/// Behaviour: server.creatures.buffs-itself-by-what-its-effects-raise
+#[test]
+fn a_protector_keeps_a_buff_its_name_does_not_mark_to_itself() {
+    let extra = [
+        HOLDS_OWN[0].clone(),
+        HOLDS_OWN[1].clone(),
+        ("AI_AISubClass", Prop::Word(missiles::PROTECTOR)),
+    ];
+    let (mut h, _, _, ids) = pack(&extra, 3);
+    h.server
+        .skill_table
+        .skills
+        .insert(OWN_BUFF, own_skill(OWN_BUFF_EFFECT));
+    h.server.effect_table.effects.insert(
+        OWN_BUFF_EFFECT,
+        changes(OWN_BUFF_EFFECT, effects::LUCK, false, 300.0),
+    );
+    let (share, on) = kin_turns(&mut h, &ids, 2, true, 5_000);
+    assert!(share == 0.0, "never on kin: {on:?}");
+    let (got, _) = self_turns(&mut h, ids[0], &[], true, 5_000);
+    assert!(got > 0.1, "on itself: {got}");
+}
+
+/// A creature holding a skill used on itself alone never uses it under this rule when its effect
+/// raises nothing a fight reads (its running speed), when it takes from what a fight reads (its
+/// luck), or when the skill does harm.
+/// Behaviour: server.creatures.buffs-itself-by-what-its-effects-raise
+#[test]
+fn a_creature_does_not_buff_itself_with_a_skill_that_raises_nothing_a_fight_reads() {
+    let (mut h, _, _, one, _) = pair(&HOLDS_OWN);
+    let mut harms = own_skill(OWN_BUFF_EFFECT);
+    if let Some(u) = harms.usage.as_mut() {
+        u.ui_flags = yalain_world::skill_use::ui_flag::HARMFUL;
+    }
+    for (skill, effect) in [
+        (
+            own_skill(SPEEDS_EFFECT),
+            changes(SPEEDS_EFFECT, effects::speed::VELOCITY, true, 1.4),
+        ),
+        (
+            own_skill(UNLUCKY_EFFECT),
+            changes(UNLUCKY_EFFECT, effects::LUCK, false, -300.0),
+        ),
+        (harms, changes(OWN_BUFF_EFFECT, effects::LUCK, false, 300.0)),
+    ] {
+        h.server.effect_table.effects.insert(effect.state, effect);
+        h.server.skill_table.skills.insert(OWN_BUFF, skill);
+        let c = h.server.things.get(one).and_then(|t| t.creature.as_ref());
+        let all = missiles::helps_of(
+            &h.server.skill_table,
+            &h.server.effect_table,
+            &c.expect("a creature").stats,
+        );
+        assert!(all.is_empty(), "{all:?}");
+        let (got, _) = self_turns(&mut h, one, &[], true, 5_000);
+        assert!(got == 0.0, "{got}");
+    }
+    // What a fight reads: luck, armor, attack speed, damage added and the combat ratings' stats;
+    // not running speed, nor the stat of a skill it uses.
+    for stat in [
+        effects::LUCK,
+        effects::ARMOR_RATING,
+        effects::ATTACK_SPEED,
+        effects::DAMAGE_ADD,
+        effects::SKILL_STAT | 7,
+        effects::SKILL_STAT | 13,
+    ] {
+        assert!(missiles::read_in_a_fight(stat), "{stat:#x}");
+    }
+    for stat in [
+        effects::speed::VELOCITY,
+        effects::speed::JUMP,
+        effects::SKILL_STAT | missiles::FIRST_USED_SKILL,
+    ] {
+        assert!(!missiles::read_in_a_fight(stat), "{stat:#x}");
+    }
+}
+
 /// Set a creature's greatest vigor and its vigor now.
 fn vigor(h: &mut Harness, id: u64, now: i32, most: i32) {
     if let Some(t) = h.server.things.get_mut(id) {
