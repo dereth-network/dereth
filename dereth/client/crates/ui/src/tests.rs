@@ -71,7 +71,7 @@ impl Element for Recorder {
     }
 }
 
-fn desc(id: u32, ty: u32, x: i32, y: i32, w: i32, h: i32) -> ElementDesc {
+pub(crate) fn desc(id: u32, ty: u32, x: i32, y: i32, w: i32, h: i32) -> ElementDesc {
     ElementDesc {
         base: StateDesc {
             incorporation: incorporation::LEGACY_ALL_GEOMETRY,
@@ -87,7 +87,7 @@ fn desc(id: u32, ty: u32, x: i32, y: i32, w: i32, h: i32) -> ElementDesc {
     }
 }
 
-fn layout(did: u32, roots: Vec<ElementDesc>) -> LayoutDesc {
+pub(crate) fn layout(did: u32, roots: Vec<ElementDesc>) -> LayoutDesc {
     LayoutDesc {
         did: DataId(did),
         display_width: 800,
@@ -97,7 +97,7 @@ fn layout(did: u32, roots: Vec<ElementDesc>) -> LayoutDesc {
 }
 
 /// Build a tree from a layout already in the library, with no dat.
-fn build(ui: &mut UiSystem, l: &LayoutDesc, id: ElementId) -> ElemHandle {
+pub(crate) fn build(ui: &mut UiSystem, l: &LayoutDesc, id: ElementId) -> ElemHandle {
     let d = l.access_element(id).cloned().expect("root exists");
     let h = ui
         .create_element_recursive_from_full_desc(&NoAssets, l, &d)

@@ -2,15 +2,17 @@
 //! There is no credential-entry screen: account, host, port and credential come from the command
 //! line and user preferences, so connecting is decided by `Config` (connecting is the default, and
 //! only credentials make it happen). The data-patch screen's two meters and two status lines show
-//! the connection and the five patch events with their string-table text; its text rasterises only
-//! inside the glyph rectangles the shipped `Font` metrics predict, covering both outline arms; and
-//! walking the opening screens reuses descriptor slots rather than accumulating them.
+//! the connection and the five patch events with their string-table text, and the two vials fill to
+//! their levels on screen; its text rasterizes only inside the glyph rectangles the shipped `Font`
+//! metrics predict, covering both outline arms; and walking the opening screens reuses descriptor
+//! slots rather than accumulating them.
 //! Fixture: the retail dats, a headless `UiShell` driven with `HostState`, and an offline headless
 //! `App` on a software device compared pixel by pixel between runs.
 
 #![cfg(gpu)]
 
 use crate::common::client_dir;
+use crate::common::gpu_lock;
 
 use dereth_client::app::App;
 use dereth_client_runtime::config::Config;
@@ -211,6 +213,184 @@ fn the_data_patch_screen_shows_the_documented_states() {
 
     assert_eq!(shell.stats.screen_create_failures, 0);
     assert_eq!(shell.stats.unregistered_mode_requests, 0);
+}
+
+/// The pixels of `bgra` (`w` wide) inside `b` that differ from `base`, as `(x, y)` relative to the
+/// box's corner.
+fn changed_in(
+    base: &[u8],
+    bgra: &[u8],
+    w: u32,
+    b: dereth_ui::Box2D,
+) -> std::collections::BTreeSet<(i32, i32)> {
+    let mut out = std::collections::BTreeSet::new();
+    for y in b.y0..=b.y1 {
+        for x in b.x0..=b.x1 {
+            let i = (y as usize * w as usize + x as usize) * 4;
+            if base[i..i + 4] != bgra[i..i + 4] {
+                out.insert((x - b.x0, y - b.y0));
+            }
+        }
+    }
+    out
+}
+
+/// Behaviour: login.patch.the-data-patch-screen-shows-the-documented-states
+///
+/// Oracle: the frame. Each vial is a meter whose fill is revealed from the left as far as its
+/// level, and the screen writes the levels: the connect vial goes to full when the link comes up
+/// and the patch vial to the share of the download received. Three renders of one screen --
+/// connecting with nothing downloaded, connected with a quarter downloaded, and patching done --
+/// and inside each vial's rectangle the pixels that differ from the first render are its fill:
+/// the patch vial's whole fill once patching is done; exactly that fill's first 81 of 325 columns
+/// at a quarter; and once connected, the same whole fill in the connect vial. A vial that ignores
+/// the level the screen writes changes no pixel at all.
+#[test]
+fn the_connect_and_patch_vials_fill_to_their_levels() {
+    use dereth_ui_screens::screens::datapatch::DddEvent;
+
+    let _gpu = gpu_lock();
+    let store = store();
+    let mut app = App::new(base_config())
+        .unwrap_or_else(|e| panic!("a headless App on the test device: {e}"));
+    app.start_shell()
+        .unwrap_or_else(|e| panic!("the shell starts over the retail dats: {e}"));
+    app.load_first_pixel_scene()
+        .unwrap_or_else(|e| panic!("the first scene loads: {e}"));
+    let mut pump = dereth_ui::NullInputPump;
+
+    // The application's own shell, driven with a host state this test owns, as the test above
+    // drives its own: a transport that has not delivered the character list holds the screen up.
+    // Every frame is at the same moment: the vials' glass is itself an animation, and a clock
+    // that stands still shows the same picture of it in every render.
+    let mut host = HostState {
+        has_packet_controller: true,
+        ..HostState::default()
+    };
+    let shell = app.ui_mut().expect("the shell is up");
+    shell.frame(at(0), &host, &mut pump);
+    shell.frame(at(0), &host, &mut pump);
+    assert_eq!(shell.flow.current_mode(), Some(mode::DATA_PATCH));
+    let vial = |shell: &UiShell, id: u32| {
+        let h = shell
+            .ui
+            .get_element(dereth_ui::ElementId(id))
+            .expect("the vial is in the shipped layout");
+        shell.ui.screen_box(h)
+    };
+    let (connect, patch) = (vial(shell, 0x1000_041E), vial(shell, 0x1000_041F));
+    assert_eq!(
+        (
+            connect.width(),
+            connect.height(),
+            patch.width(),
+            patch.height()
+        ),
+        (325, 46, 325, 46),
+        "the two vials are the same size"
+    );
+
+    // One render of the shell's current draw list, through the same bracket each time so every
+    // capture reads the same back buffer.
+    let shot = |app: &mut App| {
+        let list = app.ui_mut().expect("the shell is up").draw_list();
+        app.renderer_mut().prepare_ui(&store, &list);
+        for _ in 0..2 {
+            app.renderer_mut().start_frame().expect("a frame starts");
+            app.probe_mut().draw_world_scene().expect("the scene draws");
+            app.renderer_mut().draw_ui(&list).expect("the UI draws");
+            app.renderer_mut().end_frame().expect("the frame presents");
+        }
+        app.renderer_mut().capture_bgra().expect("a capture")
+    };
+
+    // Connecting, nothing downloaded: both vials empty.
+    let (w, _, empty) = shot(&mut app);
+
+    // The link comes up and a quarter of the download arrives.
+    host.connected = true;
+    host.ddd = vec![
+        DddEvent::PatchtimeBegin {
+            expected: 4 * 1024 * 1024,
+        },
+        DddEvent::DataDownloaded { bytes: 1024 * 1024 },
+    ];
+    let shell = app.ui_mut().expect("the shell is up");
+    shell.frame(at(0), &host, &mut pump);
+    let (_, _, quarter) = shot(&mut app);
+
+    // Patching ends.
+    host.ddd = vec![DddEvent::PatchtimeEnd];
+    let shell = app.ui_mut().expect("the shell is up");
+    shell.frame(at(0), &host, &mut pump);
+    assert_eq!(
+        shell.flow.current_mode(),
+        Some(mode::DATA_PATCH),
+        "still waiting for the character list"
+    );
+    let (_, _, done) = shot(&mut app);
+
+    let connected = changed_in(&empty, &quarter, w, connect);
+    let full_patch = changed_in(&empty, &done, w, patch);
+    let quarter_patch = changed_in(&empty, &quarter, w, patch);
+    eprintln!(
+        "vial pixels changed: connected {}, patch at a quarter {}, patch done {}",
+        connected.len(),
+        quarter_patch.len(),
+        full_patch.len()
+    );
+
+    // The full fill is much of the vial and runs nearly its whole length; the fill picture's
+    // first and last few columns are clear.
+    let full_columns: std::collections::BTreeSet<i32> = full_patch.iter().map(|p| p.0).collect();
+    assert!(
+        full_patch.len() > 325 * 46 / 4,
+        "the full patch vial changed only {} pixels",
+        full_patch.len()
+    );
+    let span = full_columns.first().zip(full_columns.last());
+    assert!(
+        span.is_some_and(|(a, b)| b - a >= 300),
+        "the full fill runs the vial's length: columns {span:?}"
+    );
+
+    // Connected: the connect vial is full, the same picture, pixel for pixel, as the full patch
+    // vial.
+    assert!(
+        connected.len() > 325 * 46 / 4,
+        "the connect vial changed only {} pixels when the link came up",
+        connected.len()
+    );
+    assert_eq!(
+        connected, full_patch,
+        "the connected vial shows the whole fill, the pixels the full patch vial changes"
+    );
+    let px = |img: &[u8], b: dereth_ui::Box2D, x: i32, y: i32| {
+        let i = ((b.y0 + y) as usize * w as usize + (b.x0 + x) as usize) * 4;
+        img[i..i + 4].to_vec()
+    };
+    for y in 0..46 {
+        for x in 0..325 {
+            assert_eq!(
+                px(&quarter, connect, x, y),
+                px(&done, patch, x, y),
+                "the two full vials differ at ({x}, {y})"
+            );
+        }
+    }
+
+    // A quarter: exactly the full fill's pixels in its first 81 columns, and nothing beyond them.
+    let cut = 325 / 4;
+    let expected: std::collections::BTreeSet<(i32, i32)> =
+        full_patch.iter().copied().filter(|p| p.0 < cut).collect();
+    assert!(
+        full_columns.contains(&(cut - 1)) && full_columns.range(cut..).next().is_some(),
+        "the full fill has pixels on both sides of the quarter"
+    );
+    assert_eq!(
+        quarter_patch, expected,
+        "the patch vial at a quarter shows its first {cut} columns of fill and nothing beyond"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

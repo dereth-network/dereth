@@ -281,7 +281,9 @@ pub static ROWS: &[Behaviour] = &[
         says: "The first screen reads Connecting... until the link is up and Connected! after, and \
                its patch line walks through the shipped sentences -- Looking for data to patch..., \
                a percentage of so many kilobytes complete, Patching Done! -- and it moves on to \
-               the intro only once both are done and the character list has arrived.",
+               the intro only once both are done and the character list has arrived. Its two \
+               vials fill to match: the connect vial is full once the link is up, and the patch \
+               vial fills as far as the download has come.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-CONNECT-PATCH"),
         station: "dereth-client::gpu::login::connect_and_patch_screens::the_data_patch_screen_shows_the_documented_states",

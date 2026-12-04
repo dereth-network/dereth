@@ -127,7 +127,9 @@ impl DataPatchScreen {
 
     /// Write the connect-meter level and refresh the text beside it.
     ///
-    /// The data-patch meters use attribute **`0x66`**, not the `0x69` every other meter uses.
+    /// The data-patch meters use attribute **`0x66`**, the meter's goal position, not the `0x69`
+    /// position every other meter is written through. Neither vial moves smoothly, so a goal
+    /// fills it to the level at once.
     pub fn set_connect_level(&mut self, ui: &mut UiSystem, level: f32) {
         self.connect_level = level;
         if let Some(h) = self.bound.get("connect_meter") {

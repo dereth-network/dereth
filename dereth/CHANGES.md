@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- The connect and patch vials now fill up, as in the original.
 
 - Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
 

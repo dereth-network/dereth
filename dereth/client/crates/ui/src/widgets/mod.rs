@@ -296,9 +296,10 @@ pub mod menu;
 /// `Meter` (7) — a progress or vital bar.
 ///
 /// Two modes: continuous (a child image, id **2**, revealed a fraction at a time) and
-/// frame meter (a frame index into a strip). Animates between the animation's start and end
-/// positions over its start and end times using the shared UI easing table, and
-/// broadcasts **0x2D** when the animation starts and **0x2E** when it ends.
+/// frame meter (a frame index into a strip). Its position is `0x69`; setting its goal, `0x66`,
+/// moves the position there at once, or, with smooth movement (`0x6A`), in a straight line over
+/// `0x6B` seconds. A position that moves broadcasts **0x2D**, and one at the goal broadcasts
+/// **0x2E**.
 ///
 /// # How a continuous meter actually fills
 ///

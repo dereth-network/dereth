@@ -173,10 +173,10 @@ pub mod id {
     pub const DEACTIVATED: MessageId = MessageId(0x2A);
     /// 0x2C — tab page changed.
     pub const TAB_PAGE_CHANGED: MessageId = MessageId(0x2C);
-    /// 0x2D — meter animation started.
-    pub const METER_ANIM_START: MessageId = MessageId(0x2D);
-    /// 0x2E — meter animation finished.
-    pub const METER_ANIM_END: MessageId = MessageId(0x2E);
+    /// 0x2D — a meter's position moved by more than 0.0002 since it last said so.
+    pub const METER_MOVED: MessageId = MessageId(0x2D);
+    /// 0x2E — a meter's position is at its goal position, within 0.0002.
+    pub const METER_AT_GOAL: MessageId = MessageId(0x2E);
     /// 0x2F — **focus changed**. `p1 = 1 gained / 0 lost`.
     pub const FOCUS_CHANGED: MessageId = MessageId(0x2F);
     /// 0x30 — colour chosen. `p1 = RGBA`.
