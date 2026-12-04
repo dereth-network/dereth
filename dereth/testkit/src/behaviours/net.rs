@@ -691,6 +691,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.records-that-come-one-at-a-time-are-applied-a-frame-share-at-a-time",
+        says: "Records that come as update messages wait for the frame's share of the patch: a \
+               frame applies them only for its share, by the clock it is given, and at least one, \
+               each told to the patch screen, and the end request goes once the last is applied; \
+               another of the patch's messages that comes while records wait has them all \
+               applied first.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-RECORDS-FRAME-SHARE"),
+        station: "dereth-client-runtime::lib::app::tests::bulk_patch::records_that_come_one_at_a_time_are_applied_a_frames_share_at_a_time",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.the-iteration-list-counts-as-delivered",
         says: "When the shard sends its copy of a data file's version list during an update, the \
                client counts it as delivered so the update can finish, but keeps its own list plus \

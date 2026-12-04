@@ -629,6 +629,20 @@ impl<S: Shell> App<S> {
         }
 
         for e in events {
+            // Every record that came before another of the patch's messages is applied before
+            // it, as each was when it came: the patch's messages keep their order.
+            if matches!(&e, SessionEvent::Ddd(d)
+                if !matches!(d, dereth_client_net::client_session::DddEvent::Data(_)
+                    | dereth_client_net::client_session::DddEvent::DataPart(_)))
+            {
+                apply_waiting(
+                    &mut self.ddd,
+                    &mut self.waiting_records,
+                    &mut self.pending_ddd,
+                    || link.net.session.send_ddd_end(),
+                    || true,
+                );
+            }
             match e {
                 SessionEvent::CharacterSet(set) => {
                     // The persistent-data object's character-set notice is the hinge between
@@ -720,6 +734,15 @@ impl<S: Shell> App<S> {
                 // session ends once this frame's events are through.
                 SessionEvent::Ddd(d) if self.ddd.refusal().is_some() => {
                     tracing::debug!("DDD {d:?} after the world's data was refused");
+                }
+                // A record waits for the frame's share of the patch ([`Self::apply_waiting_records`]),
+                // so a backlog never holds one frame for long: the frame goes on reading the
+                // socket and answering the server while the patch is written.
+                SessionEvent::Ddd(dereth_client_net::client_session::DddEvent::Data(m)) => {
+                    self.waiting_records.push_back(WaitingRecord {
+                        record: m,
+                        joined: false,
+                    });
                 }
                 SessionEvent::Ddd(dereth_client_net::client_session::DddEvent::Interrogation(
                     interrogation,
@@ -818,37 +841,24 @@ impl<S: Shell> App<S> {
                             }
                             (expected != 0).then_some(UiDdd::PatchtimeBegin { expected })
                         }
-                        dereth_client_net::client_session::DddEvent::Data(m) => {
-                            let (outcome, action) = self.ddd.on_data(m);
-                            if action.send_end {
-                                // Removing the last pending download sends the end request.
-                                link.net.session.send_ddd_end();
-                            }
-                            tracing::debug!("DDD applied {outcome:?}");
-                            // The reported compressed size is the payload size minus 4, the wire
-                            // payload length whether or not the body was compressed.
-                            Some(UiDdd::DataDownloaded {
-                                bytes: m.data.len() as u64,
-                            })
-                        }
-                        // A part of a record too long for one `0xF7E2`: the record is taken as a
-                        // `0xF7E2` once its last part comes, and each part counts its bytes as it
-                        // comes, so the progress moves through a long record.
+                        // Queued above, and applied a frame's share at a time.
+                        dereth_client_net::client_session::DddEvent::Data(_) => None,
+                        // A part of a record too long for one `0xF7E2`: the record joins the
+                        // waiting records once its last part comes, and waits its turn; each part
+                        // counts its bytes as it comes, so the progress moves through a long
+                        // record, and the record's own are not counted again when it is applied.
                         dereth_client_net::client_session::DddEvent::DataPart(p) => {
                             if let Some(m) = self.ddd.on_data_part(p) {
-                                let started = web_time::Instant::now();
-                                let (outcome, action) = self.ddd.on_data(&m);
-                                if action.send_end {
-                                    link.net.session.send_ddd_end();
-                                }
                                 tracing::info!(
-                                    "DDD record {:#010X} joined from {} parts, {} bytes, applied \
-                                     in {:.0} ms: {outcome:?}",
+                                    "DDD record {:#010X} joined from {} parts, {} bytes",
                                     m.resource_id,
                                     p.count,
-                                    m.data.len(),
-                                    started.elapsed().as_secs_f64() * 1000.0
+                                    m.data.len()
                                 );
+                                self.waiting_records.push_back(WaitingRecord {
+                                    record: Box::new(m),
+                                    joined: true,
+                                });
                             }
                             Some(UiDdd::DataDownloaded {
                                 bytes: p.bytes.len() as u64,
@@ -1108,6 +1118,36 @@ impl<S: Shell> App<S> {
                 self.script = EnterWorldScript::Done;
             }
         }
+    }
+
+    /// Apply the patch's `0xF7E2` records that are waiting, oldest first, for as long as this
+    /// frame's share of them lasts (the frame's whole spacing, at least [`App::patch_share`], by
+    /// [`App::patch_clock`]), as the stream's are, and at least one: a backlog, on a machine that
+    /// writes records more slowly than the server sends them, is applied over several frames, and
+    /// each frame goes on reading the socket and answering the server.
+    pub(super) fn apply_waiting_records(&mut self) {
+        if self.waiting_records.is_empty() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let share = crate::bulk_patch::frame_share(self.patch_share, self.frame_spacing());
+        // The browser paces the page's frames itself: the share is the floor alone.
+        #[cfg(target_arch = "wasm32")]
+        let share = self.patch_share;
+        let clock = &mut self.patch_clock;
+        let began = clock.now();
+        let link = &mut self.link;
+        apply_waiting(
+            &mut self.ddd,
+            &mut self.waiting_records,
+            &mut self.pending_ddd,
+            || {
+                if let Some(link) = link.as_mut() {
+                    link.net.session.send_ddd_end();
+                }
+            },
+            || clock.now().saturating_sub(began) < share,
+        );
     }
 
     /// CD-bulk-patch: apply the records the patch stream has brought, as the `0xF7E2`s they stand
@@ -2086,6 +2126,44 @@ fn players_said(connections: i32, max_connections: i32) -> Option<u32> {
         return (connections > 0).then_some(players);
     }
     (connections <= max_connections).then_some(players)
+}
+
+/// Apply the `0xF7E2` records `waiting`, oldest first, while `more` says there is time, and at
+/// least one: each as the record it is ([`crate::ddd::DddPatcher::on_data`]), the end request sent
+/// (`send_end`) when it was the last download pending, and its bytes told to the patch screen
+/// (`screen`), so the count the player watches is of bytes that reached the files, unless its
+/// parts told them as they came. The reported size is the payload's, whether or not it was
+/// compressed.
+fn apply_waiting(
+    ddd: &mut crate::ddd::DddPatcher,
+    waiting: &mut std::collections::VecDeque<WaitingRecord>,
+    screen: &mut Vec<dereth_client_contract::pregame::DddEvent>,
+    mut send_end: impl FnMut(),
+    mut more: impl FnMut() -> bool,
+) {
+    while let Some(WaitingRecord { record: m, joined }) = waiting.pop_front() {
+        let started = web_time::Instant::now();
+        let (outcome, action) = ddd.on_data(&m);
+        if action.send_end {
+            // Removing the last pending download sends the end request.
+            send_end();
+        }
+        if joined {
+            tracing::info!(
+                "DDD record {:#010X}, joined from parts, applied in {:.0} ms: {outcome:?}",
+                m.resource_id,
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        } else {
+            tracing::debug!("DDD applied {outcome:?}");
+            screen.push(dereth_client_contract::pregame::DddEvent::DataDownloaded {
+                bytes: m.data.len() as u64,
+            });
+        }
+        if !more() {
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

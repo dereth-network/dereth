@@ -386,6 +386,7 @@ impl<S: Shell> App<S> {
             bulk_asked: false,
             patch_share: crate::bulk_patch::FRAME_SHARE,
             patch_clock: crate::bulk_patch::WorkClock::default(),
+            waiting_records: std::collections::VecDeque::new(),
             ddd,
             ddd_invalidation: None,
             store_generation: 0,

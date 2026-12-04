@@ -14,12 +14,12 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - The connect and patch vials now fill up, as in the original.
-
 - Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
 - Changing texture detail now applies to everything at once.
 - Web: New Dereth's patch no longer stalls near the end.
 - Things you've walked far away from now leave the world after a while, as in the original.
 - Objects you've left behind no longer hang frozen in the air before vanishing.
+- Slow computers no longer lose the connection while a world's update is written.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.

@@ -20,7 +20,7 @@ use dereth_client_net::client_session::{DddState, SessionEvent};
 use dereth_dat::RetailDatStore;
 use dereth_primitives::{DataId, IncomingMessage, NetBlobId, NetQueue, RecipientId};
 use dereth_protocol::admin::{
-    DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddEndDdd, DddInterrogation,
+    DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddDataPart, DddEndDdd, DddInterrogation,
     DddInterrogationResponse, DddOverlayManifest, OverlayFileManifest, OverlayRecord,
     PatchRevision,
 };
@@ -100,7 +100,8 @@ fn blob<M: Message>(m: &M) -> Vec<u8> {
 }
 
 /// The client in one frame of `blobs` from the server: each goes through the queue-5 dispatcher,
-/// whose own `0xF7EA` the session would send, and the events go to the frame loop.
+/// whose own `0xF7EA` the session would send, and the events go to the frame loop; then every
+/// `0xF7E2` record waiting is applied, over as many frames' shares as it takes.
 fn frame(app: &mut App<NullShell>, state: &mut DddState, blobs: &[Vec<u8>]) {
     let mut events = Vec::new();
     for b in blobs {
@@ -112,6 +113,9 @@ fn frame(app: &mut App<NullShell>, state: &mut DddState, blobs: &[Vec<u8>]) {
         events.push(event);
     }
     app.process_logon_event_queue(&mut NullShell, events);
+    while !app.waiting_records.is_empty() {
+        app.apply_waiting_records();
+    }
 }
 
 /// What the client sent, as `[opcode][body]` blobs.
@@ -749,6 +753,182 @@ fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_st
             d.resource_id
         );
     }
+}
+
+/// Behaviour: net.dat-patch.records-that-come-one-at-a-time-are-applied-a-frame-share-at-a-time
+/// Records that come as `0xF7E2`s wait for the frame's share of the patch: ten taken in at once
+/// are applied three a frame with a 3 ms share and a clock that moves a millisecond at each look,
+/// each told to the patch screen, and the end request goes once, after the last. Another of the
+/// patch's messages that comes while records wait (the server's end, here) has them all applied
+/// first, as each was when it came.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn records_that_come_one_at_a_time_are_applied_a_frames_share_at_a_time() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("records-frame-share").expect("scratch");
+    let (manifest, begin, records) = world(&store, 10);
+    // The client takes in `records`, all in one batch of the frame's messages, and `then`.
+    let taken_in = |name: &str, then: &[Vec<u8>]| {
+        let settings = scratch.path().join(format!("{name}-settings"));
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join(name), false);
+        let ticks = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&ticks);
+        app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+            Duration::from_millis(clock.fetch_add(1, Ordering::Relaxed))
+        });
+        app.patch_share = Duration::from_millis(3);
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        frame(&mut app, &mut state, &[blob(&manifest), blob(&begin)]);
+        let _ = downloaded(&mut app);
+        let _ = sent(&mut app);
+        let events = records
+            .iter()
+            .map(blob)
+            .chain(then.iter().cloned())
+            .map(|b| dispatch(&mut state, &incoming(&b)).event)
+            .collect();
+        app.process_logon_event_queue(&mut NullShell, events);
+        app
+    };
+    let ends = |app: &mut App<NullShell>| {
+        sent(app)
+            .iter()
+            .filter(|b| opcode(b) == DddEndDdd::OPCODE.0)
+            .count()
+    };
+
+    let mut app = taken_in("a-backlog", &[]);
+    assert_eq!(
+        app.waiting_records.len(),
+        10,
+        "nothing is applied as they come"
+    );
+    assert_eq!(app.ddd().pending(), 10);
+    let mut per_frame = Vec::new();
+    let mut ended = Vec::new();
+    while !app.waiting_records.is_empty() {
+        app.apply_waiting_records();
+        per_frame.push(downloaded(&mut app));
+        ended.push(ends(&mut app));
+    }
+    assert_eq!(
+        per_frame,
+        [3, 3, 3, 1],
+        "three a frame, the last frame what is left"
+    );
+    assert_eq!(
+        ended,
+        [0, 0, 0, 1],
+        "the end request goes after the last record"
+    );
+    assert_eq!(app.ddd().pending(), 0, "every record is applied");
+
+    // The server's end behind them: they are applied before it, and the patch ends.
+    let mut app = taken_in("an-end-behind", &[blob(&DddEndDdd)]);
+    assert!(app.waiting_records.is_empty());
+    assert_eq!(app.ddd().pending(), 0);
+    assert_eq!(downloaded(&mut app), 10);
+    assert!(app.host_state().patch_finished);
+}
+
+/// Behaviour: net.dat-patch.records-that-come-one-at-a-time-are-applied-a-frame-share-at-a-time
+/// A record joined from parts waits its turn with the others: between two records that come
+/// whole, its parts join it in the waiting records in the order it came, one is applied a frame
+/// with a share that lasts one look, and the patch screen is told its bytes once, part by part as
+/// the parts came, never again when it is applied.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_record_joined_from_parts_waits_its_turn_with_the_others() {
+    use dereth_client_contract::pregame::DddEvent as UiDdd;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("parts-wait-their-turn").expect("scratch");
+    let (manifest, begin, records) = world(&store, 3);
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let mut app = app(&store, &settings, scratch.path().join("overlay"), false);
+    let ticks = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&ticks);
+    app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+        Duration::from_millis(clock.fetch_add(1, Ordering::Relaxed))
+    });
+    app.patch_share = Duration::from_millis(1);
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    frame(&mut app, &mut state, &[blob(&manifest), blob(&begin)]);
+    let _ = std::mem::take(&mut app.pending_ddd);
+    // The middle record in two parts, between the other two whole.
+    let body = write_body(&records[1]).unwrap();
+    let half = body.len() / 2;
+    let parts: Vec<Vec<u8>> = [&body[..half], &body[half..]]
+        .iter()
+        .zip(0u32..)
+        .map(|(bytes, index)| {
+            blob(&DddDataPart {
+                dat_file_type: 0,
+                dat_file_id: 1,
+                resource_id: records[1].resource_id,
+                index,
+                count: 2,
+                bytes: bytes.to_vec(),
+            })
+        })
+        .collect();
+    let blobs = [vec![blob(&records[0])], parts, vec![blob(&records[2])]].concat();
+    let events = blobs
+        .iter()
+        .map(|b| dispatch(&mut state, &incoming(b)).event)
+        .collect();
+    app.process_logon_event_queue(&mut NullShell, events);
+    let told = |app: &mut App<NullShell>| -> Vec<u64> {
+        std::mem::take(&mut app.pending_ddd)
+            .into_iter()
+            .filter_map(|e| match e {
+                UiDdd::DataDownloaded { bytes } => Some(bytes),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        app.waiting_records
+            .iter()
+            .map(|w| (w.record.resource_id, w.joined))
+            .collect::<Vec<_>>(),
+        records
+            .iter()
+            .zip([false, true, false])
+            .map(|(r, joined)| (r.resource_id, joined))
+            .collect::<Vec<_>>(),
+        "in the order they came"
+    );
+    let as_parts = told(&mut app);
+    assert_eq!(as_parts, [half as u64, (body.len() - half) as u64]);
+    let mut pending = Vec::new();
+    let mut applied = Vec::new();
+    while !app.waiting_records.is_empty() {
+        app.apply_waiting_records();
+        pending.push(app.ddd().pending());
+        applied.push(told(&mut app));
+    }
+    assert_eq!(pending, [2, 1, 0], "one a frame");
+    assert_eq!(
+        applied,
+        [
+            vec![records[0].data.len() as u64],
+            vec![],
+            vec![records[2].data.len() as u64]
+        ],
+        "the joined record's bytes are told once, by its parts"
+    );
 }
 
 /// Behaviour: net.dat-patch.a-bulk-stream-is-applied-a-frame-share-at-a-time

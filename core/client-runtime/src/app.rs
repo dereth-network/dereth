@@ -704,6 +704,14 @@ impl Platform {
     }
 }
 
+/// A patch record waiting for its frame's share ([`App::waiting_records`]): the record, and whether
+/// it was joined from parts, which told the patch screen their bytes as they came.
+#[derive(Debug)]
+pub struct WaitingRecord {
+    pub record: Box<dereth_protocol::admin::DddData>,
+    pub joined: bool,
+}
+
 /// The application: everything the frame needs that is not drawing, a device, a UI or an OS
 /// window, and the frame loop over it.
 ///
@@ -1029,6 +1037,10 @@ pub struct App<S: Shell> {
     pub patch_share: std::time::Duration,
     /// The clock [`Self::patch_share`] is measured by.
     pub patch_clock: crate::bulk_patch::WorkClock,
+    /// The patch's `0xF7E2` records received and not yet applied, oldest first, a record joined
+    /// from parts among them in its turn: each frame applies them for its share of the frame, as
+    /// the stream's ([`Self::patch_share`]).
+    pub waiting_records: std::collections::VecDeque<WaitingRecord>,
     /// The shared asset cache's DDD patch state, and the writers it patches through.
     ///
     /// Aimed at [`crate::config::Config::dat_dir`], which in a normal run is the retail
