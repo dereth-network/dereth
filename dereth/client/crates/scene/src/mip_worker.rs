@@ -25,6 +25,10 @@
 //! about to be built will need (those the frame's waiting object messages create, and a dispatch's
 //! new objects) are made together first, across threads, and joined before the first of them is
 //! built ([`build_chains`]); a chain kept from before is taken as it is.
+//!
+//! When the image scale changes, the chains of every other scale are let go
+//! ([`MipWorker::keep_scales`]): nothing asks for them any more. A chain still being made is
+//! made, and handed to nobody's store once it is done.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -159,7 +163,9 @@ pub fn build_chains(
     for (key, chain) in made {
         match chain {
             Some(c) => {
-                worker.ready.entry(key).or_insert_with(|| Arc::new(c));
+                if worker.keeps(key) {
+                    worker.ready.entry(key).or_insert_with(|| Arc::new(c));
+                }
                 n += 1;
             }
             None => {
@@ -187,6 +193,9 @@ pub struct MipWorker {
     requested: Vec<ChainKey>,
     /// What the server objects' chains have counted.
     kept_stats: KeptChainStats,
+    /// The image scales chains are kept at, once they are named ([`Self::keep_scales`]); a chain
+    /// of any other is made and handed out, and not kept.
+    scales: Option<Vec<u32>>,
 }
 
 impl MipWorker {
@@ -213,6 +222,7 @@ impl MipWorker {
             in_flight: HashSet::new(),
             requested: Vec::new(),
             kept_stats: KeptChainStats::default(),
+            scales: None,
         }
     }
 
@@ -236,9 +246,10 @@ impl MipWorker {
         while let Ok((key, chain)) = self.done.try_recv() {
             self.in_flight.remove(&key);
             match chain {
-                Some(c) => {
+                Some(c) if self.keeps(key) => {
                     self.ready.insert(key, Arc::new(c));
                 }
+                Some(_) => {}
                 None => {
                     self.failed.insert(key);
                 }
@@ -280,7 +291,7 @@ impl MipWorker {
 
     /// Take `chain`, built elsewhere from the same level, as the chain for `key`.
     pub fn offer(&mut self, key: ChainKey, chain: Arc<TextureData>) {
-        if !self.failed.contains(&key) {
+        if !self.failed.contains(&key) && self.keeps(key) {
             self.ready.entry(key).or_insert(chain);
         }
     }
@@ -312,8 +323,33 @@ impl MipWorker {
                 .flatten()?,
         );
         self.kept_stats.built_on_frame += 1;
-        self.ready.insert(key, Arc::clone(&chain));
+        if self.keeps(key) {
+            self.ready.insert(key, Arc::clone(&chain));
+        }
         Some(chain)
+    }
+
+    /// Keep chains of the image scales `scales` only, from now on: every kept chain of another
+    /// scale goes now. One being made is left to finish, and is not kept when it is done.
+    pub fn keep_scales(&mut self, scales: &[u32]) {
+        self.ready.retain(|k, _| scales.contains(&k.1));
+        self.scales = Some(scales.to_vec());
+    }
+
+    /// Whether a chain made under `key` is kept: its scale is one [`Self::keep_scales`] named, or
+    /// none was named.
+    fn keeps(&self, key: ChainKey) -> bool {
+        self.scales.as_ref().is_none_or(|s| s.contains(&key.1))
+    }
+
+    /// How many chains are kept at each image scale.
+    #[must_use]
+    pub fn kept_by_scale(&self) -> std::collections::BTreeMap<u32, usize> {
+        let mut by = std::collections::BTreeMap::new();
+        for k in self.ready.keys() {
+            *by.entry(k.1).or_insert(0) += 1;
+        }
+        by
     }
 
     /// Whether a chain for `key` is kept.
@@ -353,9 +389,10 @@ impl MipWorker {
         let (key, chain) = self.done.recv().expect("the worker answers");
         self.in_flight.remove(&key);
         match chain {
-            Some(c) => {
+            Some(c) if self.keeps(key) => {
                 self.ready.insert(key, Arc::new(c));
             }
+            Some(_) => {}
             None => {
                 self.failed.insert(key);
             }
@@ -464,5 +501,37 @@ mod tests {
             (direct.width, direct.height, direct.format)
         );
         assert_eq!(chain.levels, direct.levels);
+    }
+
+    /// **When the image scale changes, every kept chain of another scale goes, and one still
+    /// being made at the old scale is made, counted as done, and not kept.** A chain made after
+    /// the change at the new scale is kept. Without the drop the old chain stays; with the chain
+    /// being made dropped too, the bake waiting on it would be told it is done before it is.
+    #[test]
+    fn a_scale_change_lets_the_old_scales_chains_go_and_one_being_made_goes_when_done() {
+        let full = |n| (n, ImageScale::FullRes as u32);
+        let quarter = |n| (n, ImageScale::QuarterRes as u32);
+        let mut w = MipWorker::new();
+        let data = bc1(64, 64, 9);
+        w.offer(full(1), Arc::new(bc1(16, 16, 1)));
+        w.offer(quarter(2), Arc::new(bc1(16, 16, 2)));
+        assert!(matches!(w.prepare(full(3), &data), Prepared::Pending));
+        w.keep_scales(&[ImageScale::QuarterRes as u32]);
+        assert!(!w.has_chain(full(1)), "the old scale's chain goes");
+        assert!(w.has_chain(quarter(2)), "the new scale's stays");
+        assert!(
+            !w.all_done(&[full(3)]),
+            "the old scale's chain being made is still being made"
+        );
+        w.wait_one();
+        assert!(w.all_done(&[full(3)]), "and done once it is");
+        assert!(!w.has_chain(full(3)), "but not kept");
+        w.offer(full(4), Arc::new(bc1(16, 16, 4)));
+        w.offer(quarter(5), Arc::new(bc1(16, 16, 5)));
+        assert_eq!(
+            w.kept_by_scale(),
+            [(ImageScale::QuarterRes as u32, 2)].into(),
+            "only the new scale's chains are kept"
+        );
     }
 }

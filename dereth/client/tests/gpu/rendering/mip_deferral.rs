@@ -197,3 +197,131 @@ fn a_block_whose_chains_are_still_built_is_drawn_at_once_and_takes_them_when_don
         "the same batches, drawn the same way"
     );
 }
+
+/// One step of a scene: its update, and its streaming.
+fn step(store: &RetailDatStore, scene: &mut WorldScene, gpu: &mut Gpu) {
+    scene.update(
+        dereth_client_runtime::camera::CameraInput::default(),
+        dereth_client_runtime::character::CharacterInput::default(),
+        dereth_primitives::LocalTime(0.0),
+        0.0,
+    );
+    scene.stream(store, gpu).expect("streams");
+}
+
+/// Stream `scene` until nothing is queued, then a few frames more.
+fn settle(store: &RetailDatStore, scene: &mut WorldScene, gpu: &mut Gpu) {
+    // A guard against a hang, not a measure.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    while scene.pending_slot_count() > 0 {
+        assert!(Instant::now() < deadline, "the scene never finished");
+        step(store, scene, gpu);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..3 {
+        step(store, scene, gpu);
+    }
+}
+
+/// What a settled scene holds and draws: its census's counts, its baked objects' digest, and
+/// every byte of every level of their pictures on the device.
+fn drawn(scene: &WorldScene, gpu: &mut Gpu) -> ((usize, usize, usize, usize, usize), u64, u64) {
+    let c = scene.census();
+    (
+        (
+            c.blocks_meshed,
+            c.scenery_objects,
+            c.buildings,
+            c.static_objects,
+            c.object_triangles,
+        ),
+        scene.draw.baked_objects_digest(),
+        scene
+            .draw
+            .baked_pictures_digest(gpu)
+            .expect("the pictures read back"),
+    )
+}
+
+/// `Render.EnvironmentTextureDetail` at its default, full-size pictures.
+const FULL_DETAIL: u32 = 1;
+/// `Render.EnvironmentTextureDetail` at `Low`: pictures a quarter of the size each way.
+const LOW_DETAIL: u32 = 3;
+const FULL: u32 = dereth_render::texture::ImageScale::FullRes as u32;
+const QUARTER: u32 = dereth_render::texture::ImageScale::QuarterRes as u32;
+
+/// **A texture detail change lets the old scale's mip chains go; the new scale draws what a
+/// session started at it draws, and the old scale come back to makes its chains again and draws
+/// what it drew.** Holtburg streamed at full detail keeps full-size chains; at `Low` it keeps only
+/// quarter-size ones and draws, picture byte for byte, what a scene loaded at `Low` draws; back at
+/// full detail it keeps only full-size ones again, made anew, and draws what it drew before.
+#[test]
+fn a_texture_detail_change_lets_the_old_scales_chains_go_and_draws_as_a_fresh_session() {
+    let store = store();
+    let mut gpu = device();
+    let budget = Some(Duration::from_millis(4));
+    let mut scene = WorldScene::load(&store, &mut gpu, config(budget)).expect("the scene loads");
+    settle(&store, &mut scene, &mut gpu);
+    let at_full = scene.draw.kept_chains_by_scale();
+    assert!(
+        at_full.get(&FULL).copied().unwrap_or(0) > 0,
+        "full detail keeps full-size chains: {at_full:?}"
+    );
+    let full_drawn = drawn(&scene, &mut gpu);
+
+    scene.draw.cfg.render.environment_texture_detail = LOW_DETAIL;
+    let work = scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    assert!(work.flushed, "the change flushed the world");
+    settle(&store, &mut scene, &mut gpu);
+    let at_low = scene.draw.kept_chains_by_scale();
+    assert_eq!(
+        at_low.get(&FULL),
+        None,
+        "no full-size chain kept after the change: {at_low:?}"
+    );
+    assert!(
+        at_low.get(&QUARTER).copied().unwrap_or(0) > 0,
+        "the quarter-size chains are kept: {at_low:?}"
+    );
+    let low_drawn = drawn(&scene, &mut gpu);
+
+    let mut fresh = WorldScene::load(&store, &mut gpu, {
+        let mut c = config(budget);
+        c.render.environment_texture_detail = LOW_DETAIL;
+        c
+    })
+    .expect("the fresh scene loads");
+    settle(&store, &mut fresh, &mut gpu);
+    let fresh_drawn = drawn(&fresh, &mut gpu);
+    fresh.release_textures(&mut gpu);
+    drop(fresh);
+    assert_eq!(
+        low_drawn, fresh_drawn,
+        "at Low after the change (counts, objects, pictures) against a session started at Low"
+    );
+
+    scene.draw.cfg.render.environment_texture_detail = FULL_DETAIL;
+    scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    settle(&store, &mut scene, &mut gpu);
+    let back = scene.draw.kept_chains_by_scale();
+    assert_eq!(
+        back.get(&QUARTER),
+        None,
+        "no quarter-size chain kept once back: {back:?}"
+    );
+    assert_eq!(
+        back.get(&FULL),
+        at_full.get(&FULL),
+        "back at full detail, its chains made again, as many as before: {back:?}"
+    );
+    assert_eq!(
+        drawn(&scene, &mut gpu),
+        full_drawn,
+        "back at full detail (counts, objects, pictures) against before the change"
+    );
+    scene.release_textures(&mut gpu);
+}

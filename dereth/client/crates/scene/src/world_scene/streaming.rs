@@ -1060,6 +1060,15 @@ impl SceneDraw {
                     live.environment_texture_detail,
                 ),
             );
+            // The mip chains of any other scale go: the world's pictures and the look's are
+            // made at these now.
+            // LINT-OK: the image scale's shift count, as the chains' own keys cast it.
+            #[allow(clippy::as_conversions)]
+            let scales: Vec<u32> = std::iter::once(&self.land.bake)
+                .chain(self.land.objects.as_ref().map(|l| &l.cache))
+                .map(|c| c.image_scale as u32)
+                .collect();
+            self.land.mip_worker.keep_scales(&scales);
             self.flush_graphics_resources(ws, gpu);
         }
         // Changing the middle radius releases the whole

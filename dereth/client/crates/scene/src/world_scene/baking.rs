@@ -1300,6 +1300,52 @@ impl SceneDraw {
         self.land.mip_worker.kept_stats()
     }
 
+    /// How many mip chains the scene keeps at each image scale.
+    #[must_use]
+    pub fn kept_chains_by_scale(&self) -> std::collections::BTreeMap<u32, usize> {
+        self.land.mip_worker.kept_by_scale()
+    }
+
+    /// A digest of the pictures every resident block's baked objects draw, as the device holds
+    /// them, for the tests that compare two bakes: every byte of every level of each batch's
+    /// picture, in [`Self::baked_objects_digest`]'s order, and each interior cell's.
+    ///
+    /// # Errors
+    /// The device's own, reading a picture back.
+    pub fn baked_pictures_digest(&self, gpu: &mut Gpu) -> Result<u64, RenderError> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::hash::DefaultHasher::new();
+        let mut picture = |slot: Option<TextureSlot>, h: &mut std::hash::DefaultHasher| {
+            let Some(slot) = slot else {
+                false.hash(h);
+                return;
+            };
+            true.hash(h);
+            for level in 0u16.. {
+                let Ok(t) = gpu.capture_texture_level_data(slot, level) else {
+                    break;
+                };
+                (t.format as u32, t.width, t.height, &t.levels).hash(h);
+            }
+        };
+        for (block, b) in &self.blocks {
+            block.hash(&mut h);
+            for batch in b.opaque.iter().chain(&b.blended) {
+                picture(batch.texture, &mut h);
+            }
+            for c in &b.env_cells {
+                c.id.hash(&mut h);
+                for batch in c.statics.iter().chain(&c.statics_blended) {
+                    picture(batch.texture, &mut h);
+                }
+                for m in &c.meshes {
+                    picture(m.texture, &mut h);
+                }
+            }
+        }
+        Ok(h.finish())
+    }
+
     /// How many mip chains the scene keeps for the session, and their bytes.
     #[must_use]
     pub fn kept_chain_bytes(&self) -> (usize, usize) {
