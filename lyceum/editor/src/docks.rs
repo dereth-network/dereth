@@ -60,16 +60,19 @@ pub enum Tab {
     Areas,
     /// The game's tables (skills, heritages, the experience curve): optional, floating at first.
     Tables,
+    /// The session's steps, to jump to and name: optional, floating at first.
+    History,
 }
 
 /// The tabs a layout may hold or not.
-pub const OPTIONAL: [Tab; 6] = [
+pub const OPTIONAL: [Tab; 7] = [
     Tab::Editor,
     Tab::Characters,
     Tab::Rows,
     Tab::Rules,
     Tab::Areas,
     Tab::Tables,
+    Tab::History,
 ];
 
 /// The layout's version: a kept layout of another is not taken, but for the one before, whose

@@ -630,6 +630,92 @@ fn a_brush_stroke_dragged_over_several_frames_is_one_undo() {
     assert_same_as_full(&s);
 }
 
+/// The history lists each step with what it was and where: a placed static by its landblock, a
+/// stroke of the brush as one terrain step. The point after a step can be named. Jumping to a
+/// point undoes or does again every step between, the files then as they stood at that point; a
+/// new step after jumping back drops the steps after it, as an undo does, and their names with
+/// them.
+#[test]
+fn the_history_jumps_to_any_point_and_names_the_points_it_is_given() {
+    use lyceum_foundry::script::{actions, Action};
+    let f = Fixture::new("edit-history");
+    let world = f.world();
+    let mut s = open(&f, &world);
+    let place = |x| Op::PlaceStatic {
+        landblock: 0x0102,
+        model: DataId(SETUP),
+        at: at(x, 34.5, 56.0),
+        rotation: Rotation::Heading(0.0),
+        name: None,
+    };
+    let raise = |gx, value| {
+        Op::SetVertices(vec![VertexSet {
+            gx,
+            gy: 8 + 4,
+            field: Field::Height,
+            value,
+        }])
+    };
+    s.apply(&place(12.0)).unwrap();
+    s.apply(&raise(8 + 3, 40)).unwrap();
+    s.apply_into_last(&raise(8 + 4, 41)).unwrap();
+    assert!(s.name_checkpoint(Some("raised".into())));
+    s.apply(&place(20.0)).unwrap();
+    let listed = |s: &Session| {
+        let (done, undone) = s.history_steps();
+        let row = |st: &dereth_pack::session::Step| {
+            (st.label.clone(), st.detail.clone(), st.checkpoint.clone())
+        };
+        (
+            done.iter().map(row).collect::<Vec<_>>(),
+            undone.into_iter().map(row).collect::<Vec<_>>(),
+        )
+    };
+    let step =
+        |l: &str, d: &str, c: Option<&str>| (l.to_owned(), d.to_owned(), c.map(str::to_owned));
+    assert_eq!(
+        listed(&s).0,
+        [
+            step("place_static", "0102", None),
+            step("terrain", "", Some("raised")),
+            step("place_static", "0102", None),
+        ]
+    );
+    // To the start, then to the named point.
+    s.jump_to(0).unwrap();
+    assert_eq!(s.history(), (0, 3));
+    assert!(s.statics(0x0102).is_none(), "nothing placed at the start");
+    assert_same_as_full(&s);
+    let back = s.act(&Action::JumpTo(2)).unwrap();
+    assert!(back.touched.landblocks.contains(&0x0102));
+    assert_eq!(s.history(), (2, 1));
+    assert_eq!(
+        s.statics(0x0102).unwrap().objects.len(),
+        1,
+        "the first static only"
+    );
+    assert_eq!(s.terrain(HOME).unwrap().height[4 * 9 + 4], 41, "the stroke");
+    assert_eq!(listed(&s).1, [step("place_static", "0102", None)]);
+    s.jump_to(99).unwrap();
+    assert_eq!(s.history(), (3, 0), "past the last is the last");
+    // Back to the start, and a new step drops the three, with the name.
+    s.jump_to(0).unwrap();
+    s.apply(&place(30.0)).unwrap();
+    assert_eq!(
+        listed(&s),
+        (vec![step("place_static", "0102", None)], Vec::new())
+    );
+    // As a script says it.
+    assert_eq!(
+        actions(
+            "[[edit]]\ndo = \"jump\"\nto = 2\n\n[[edit]]\ndo = \"checkpoint\"\nname = \"hills\"\n",
+            "sample"
+        )
+        .unwrap(),
+        [Action::JumpTo(2), Action::Checkpoint(Some("hills".into()))]
+    );
+}
+
 #[test]
 fn edits_written_as_text_read_and_one_that_does_not_read_says_which() {
     use lyceum_foundry::brush::Brush;

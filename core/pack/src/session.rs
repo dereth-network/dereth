@@ -152,11 +152,19 @@ impl Sources {
     }
 }
 
-/// One step of the history: the text of each file it changed, before and after.
+/// One step of the history: the text of each file it changed, before and after, what the step
+/// was, and the name of the point it reaches, when one was given.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Step {
     pub before: Texts,
     pub after: Texts,
+    /// What the step was, for a list of the history: the editor's words for it. Empty when
+    /// nothing has said.
+    pub label: String,
+    /// What it was done to (a landblock, a file), shown beside the label; empty for nothing.
+    pub detail: String,
+    /// The name given to the point this step reaches, a checkpoint, when one was.
+    pub checkpoint: Option<String>,
 }
 
 /// The steps a session can take back (undo) and do again (redo).
@@ -246,7 +254,39 @@ impl History {
                 merged.before.entry(p).or_insert(t);
             }
             merged.after.extend(s.after);
+            // What the first said it was, and the last name given.
+            if merged.label.is_empty() {
+                merged.label = s.label;
+                merged.detail = s.detail;
+            }
+            if s.checkpoint.is_some() {
+                merged.checkpoint = s.checkpoint;
+            }
         }
         self.undo.push(merged);
+    }
+
+    /// The steps taken, oldest first, and the steps taken back, the next to be done again first:
+    /// the whole history in the order it was made, with the point it stands at between the two.
+    pub fn steps(&self) -> (&[Step], impl Iterator<Item = &Step> + '_) {
+        (&self.undo, self.redo.iter().rev())
+    }
+
+    /// Say what the last step taken was, `label` and `detail`, unless something already has.
+    pub fn label_last(&mut self, label: &str, detail: &str) {
+        if let Some(s) = self.undo.last_mut().filter(|s| s.label.is_empty()) {
+            label.clone_into(&mut s.label);
+            detail.clone_into(&mut s.detail);
+        }
+    }
+
+    /// Name the point the history stands at, the last step taken, a checkpoint: `None` takes the
+    /// name away. False when no step has been taken, so there is no point to name.
+    pub fn name_last(&mut self, name: Option<String>) -> bool {
+        let Some(s) = self.undo.last_mut() else {
+            return false;
+        };
+        s.checkpoint = name.filter(|n| !n.trim().is_empty());
+        true
     }
 }

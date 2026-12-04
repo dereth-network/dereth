@@ -132,6 +132,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Rules => t.get("tabs.rules").into(),
             Tab::Areas => t.get("tabs.areas").into(),
             Tab::Tables => t.get("tabs.tables").into(),
+            Tab::History => t.get("tabs.history").into(),
             Tab::Quests => t.get("quests.tab").into(),
             Tab::Loot => t.get("loot.tab").into(),
             Tab::Log => {
@@ -176,6 +177,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Rules => self.app.rules_tab(ui),
             Tab::Areas => self.app.areas_tab(ui),
             Tab::Tables => self.app.tables_tab(ui),
+            Tab::History => self.app.history_tab(ui, out),
         }
     }
 
@@ -379,6 +381,16 @@ impl EditorApp {
                     .clicked()
                     {
                         out.push(UiAction::Redo);
+                    }
+                    if tip(
+                        ui.add(
+                            egui::Button::selectable(false, t.get("top.history")).min_size(BUTTON),
+                        ),
+                        t.get("top.history_tip"),
+                    )
+                    .clicked()
+                    {
+                        out.push(UiAction::OpenTab(Tab::History));
                     }
                     ui.separator();
                     if self.server_sql.is_none() {

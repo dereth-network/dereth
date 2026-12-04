@@ -21,7 +21,8 @@
 //! `walk` (true walks with a body, false flies); `mode`; `model` (the static the place tool
 //! places); `filter` (what the model browser is typed to find); `shelf` (the browser's category
 //! by name, `Tree`, `Building piece`, or `all`); `show` (a tab brought forward: `definition`,
-//! `characters`, `quests`, `loot`, `rows`, `rules`, `areas`, `tables`, `dungeons` or `grid`);
+//! `characters`, `quests`, `loot`, `rows`, `rules`, `areas`, `tables`, `history`, `dungeons` or
+//! `grid`);
 //! `dungeons_shown` (which game's dungeons the Dungeons tab lists: `ac2`, `ac1` or `all`);
 //! `pull_find` (what its list of AC1's dungeons to pull is narrowed to); `rows_item` (the Rows tab's item found by its name
 //! and chosen); `add_area` (a starting area of that name given a place where the camera is);
@@ -122,7 +123,7 @@ pub struct Step {
     pub model: Option<u32>,
     pub filter: Option<String>,
     pub shelf: Option<String>,
-    /// A tab brought forward: `weenie`.
+    /// A tab brought forward: `weenie`, `history`.
     pub show: Option<String>,
     /// The Rows tab's item, found by its name and chosen.
     pub rows_item: Option<String>,

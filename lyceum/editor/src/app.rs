@@ -886,6 +886,8 @@ pub struct EditorApp {
     pub characters: crate::characters::Characters,
     /// The Rows tab: a world repository's rows, read only.
     pub rows: rows_tab::RowsView,
+    /// The History tab: the session's steps, to jump to and name.
+    pub history: history_tab::HistoryView,
     /// The Rules tab: a world repository's rules at the layer edits go into.
     pub rules: rules_tab::RulesView,
     /// The Starting Areas tab: the character-creation table's starting areas.
@@ -1383,6 +1385,7 @@ impl EditorApp {
             },
             characters,
             rows: rows_tab::RowsView::default(),
+            history: history_tab::HistoryView::default(),
             rules: rules_tab::RulesView::default(),
             areas: areas_tab::AreasView::default(),
             tables: tables_tab::TablesView::default(),
@@ -2489,6 +2492,8 @@ impl EditorApp {
             }
             UiAction::Undo => self.edit(&Edit::Undo).map(|_| ()),
             UiAction::Redo => self.edit(&Edit::Redo).map(|_| ()),
+            UiAction::JumpTo(steps) => self.edit(&Edit::JumpTo(steps)).map(|_| ()),
+            UiAction::NameCheckpoint(name) => self.edit(&Edit::Checkpoint(name)).map(|_| ()),
             UiAction::Piece(i) => self.choose_piece(i),
             UiAction::DungeonGame(lb, game) => self.choose_dungeon_game(lb, game),
             UiAction::ChooseCell(lb, n) => self.choose_cell(lb, n),
@@ -2630,6 +2635,7 @@ impl EditorApp {
                     Tab::Rules => self.open_rules(),
                     Tab::Areas => self.open_areas(),
                     Tab::Tables => self.open_tables(),
+                    Tab::History => self.open_history(),
                     _ => {}
                 }
                 Ok(())
@@ -5241,6 +5247,7 @@ impl EditorApp {
                 "rules" => self.open_rules(),
                 "areas" => self.open_areas(),
                 "tables" => self.open_tables(),
+                "history" => self.open_history(),
                 "quests" => self.show_tab(Tab::Quests),
                 "loot" => self.show_tab(Tab::Loot),
                 "dungeons" => self.show_tab(Tab::Dungeons),
@@ -5657,6 +5664,10 @@ enum UiAction {
     Mode(Mode),
     Undo,
     Redo,
+    /// The world taken to the point after the history's first steps, this many ([`Edit::JumpTo`]).
+    JumpTo(usize),
+    /// The point the world stands at named, or its name taken away.
+    NameCheckpoint(Option<String>),
     Save,
     Delete,
     Deselect,
@@ -5916,6 +5927,9 @@ fn read_schema(
 
 #[path = "rows_tab.rs"]
 mod rows_tab;
+
+#[path = "history_tab.rs"]
+mod history_tab;
 
 #[path = "rules_tab.rs"]
 mod rules_tab;

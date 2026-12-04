@@ -527,6 +527,7 @@ fn a_session_holds_text_against_the_store_undoes_and_redoes_as_text_and_saves_on
     history.record(Step {
         before,
         after: after.clone(),
+        ..Step::default()
     });
     assert!(sources.unsaved() && sources.differs(&a));
     assert_eq!(sources.stored(&store, &a).as_deref(), Some("one\n"));
@@ -564,6 +565,7 @@ fn steps_merged_are_one_step_holding_the_text_before_the_first_and_after_the_las
         after: [(a.clone(), Some(after.to_owned()))]
             .into_iter()
             .collect::<Texts>(),
+        ..Step::default()
     };
     let mut h = History::default();
     h.record(step("0", "1"));
@@ -575,6 +577,51 @@ fn steps_merged_are_one_step_holding_the_text_before_the_first_and_after_the_las
     h.merge_since(0);
     let merged = h.take_undo().unwrap();
     assert_eq!(merged, step("0", "3"));
+}
+
+/// Each step says what it was, and the point after it may be named: steps merged keep the first's
+/// words and the last name; the list runs from the oldest step taken through the next to be done
+/// again; and a name is put on the last step taken, or taken off, but not before the first.
+#[test]
+fn the_history_lists_its_steps_in_order_with_what_each_was_and_the_names_given() {
+    use dereth_pack::session::{History, Step};
+    let step = |n: u32| Step {
+        after: [(PathBuf::from("a"), Some(n.to_string()))]
+            .into_iter()
+            .collect(),
+        ..Step::default()
+    };
+    let mut h = History::default();
+    assert!(!h.name_last(Some("start".into())), "no step to name yet");
+    h.record(step(1));
+    h.label_last("terrain", "A9B4");
+    h.label_last("place_static", "A9B5");
+    assert!(h.name_last(Some("hills".into())));
+    let start = h.len();
+    h.push(step(2));
+    h.label_last("scenery", "A9B4");
+    h.push(step(3));
+    h.label_last("terrain", "A9B4");
+    h.merge_since(start);
+    h.record(step(4));
+    let s4 = h.take_undo().unwrap();
+    h.undone(s4);
+    let (done, undone) = h.steps();
+    let done: Vec<(&str, &str, Option<&str>)> = done
+        .iter()
+        .map(|s| (s.label.as_str(), s.detail.as_str(), s.checkpoint.as_deref()))
+        .collect();
+    assert_eq!(
+        done,
+        [
+            ("terrain", "A9B4", Some("hills")),
+            ("scenery", "A9B4", None)
+        ],
+        "the first words stay, and a merged stroke keeps its first dab's"
+    );
+    assert_eq!(undone.count(), 1);
+    assert!(h.name_last(Some("  ".into())), "a blank name");
+    assert_eq!(h.steps().0[1].checkpoint, None, "is none");
 }
 
 #[test]

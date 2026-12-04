@@ -12,6 +12,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- A History list of every change: jump to any point, or name one as a checkpoint.
 - Worlds can no longer make dungeon cells the client can't load.
 
 ## 0.3.4 (2026-12-04)

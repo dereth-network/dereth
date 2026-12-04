@@ -57,6 +57,14 @@
 //!
 //! [[edit]]
 //! do = "undo"                      # or "redo", "save"
+//!
+//! [[edit]]
+//! do = "jump"                      # the history taken to the point after its first steps
+//! to = 2
+//!
+//! [[edit]]
+//! do = "checkpoint"                # the point the history stands at named; no name takes its
+//! name = "hills"                   # name away
 //! ```
 
 use dereth_primitives::{DataId, Vec3};
@@ -119,6 +127,11 @@ pub enum Action {
     },
     Undo,
     Redo,
+    /// The history taken to the point after its first `to` steps ([`Session::jump_to`]).
+    JumpTo(usize),
+    /// The point the history stands at named, or its name taken away
+    /// ([`Session::name_checkpoint`]).
+    Checkpoint(Option<String>),
     Save,
 }
 
@@ -440,6 +453,17 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
         }
         "undo" => Action::Undo,
         "redo" => Action::Redo,
+        "jump" => Action::JumpTo(
+            t.get("to")
+                .and_then(toml::Value::as_integer)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("a jump names the steps it goes to, as to = 3")?,
+        ),
+        "checkpoint" => Action::Checkpoint(
+            t.get("name")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
+        ),
         "save" => Action::Save,
         other => return Err(format!("{other:?} is not an edit")),
     })
@@ -604,6 +628,14 @@ impl Session {
                 touched: self.redo()?,
                 ..Applied::default()
             }),
+            Action::JumpTo(steps) => Ok(Applied {
+                touched: self.jump_to(*steps)?,
+                ..Applied::default()
+            }),
+            Action::Checkpoint(name) => {
+                self.name_checkpoint(name.clone());
+                Ok(Applied::default())
+            }
             Action::Save => {
                 self.save()?;
                 Ok(Applied::default())

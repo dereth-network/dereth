@@ -4352,6 +4352,10 @@ impl Session {
         let applied = self.apply_steps(op)?;
         self.history.merge_since(start);
         self.history.clear_redo();
+        if self.history.len() > start {
+            let (label, detail) = label_of(op);
+            self.history.label_last(label, &detail);
+        }
         Ok(applied)
     }
 
@@ -4365,6 +4369,9 @@ impl Session {
         let applied = self.apply_steps(op)?;
         self.history.merge_since(start);
         self.history.clear_redo();
+        // The step it went into keeps what it said it was; a first one says this.
+        let (label, detail) = label_of(op);
+        self.history.label_last(label, &detail);
         Ok(applied)
     }
 
@@ -4412,6 +4419,7 @@ impl Session {
         self.history.push(Step {
             before,
             after: texts,
+            ..Step::default()
         });
         let placed = placed.map(|(lb, name)| {
             let origin = self
@@ -4459,6 +4467,7 @@ impl Session {
         self.history.push(Step {
             before,
             after: texts,
+            ..Step::default()
         });
         Ok(Applied {
             touched,
@@ -4530,6 +4539,37 @@ impl Session {
     #[must_use]
     pub fn history(&self) -> (usize, usize) {
         self.history.counts()
+    }
+
+    /// The history's steps in the order they were made: the steps taken, oldest first, then the
+    /// steps taken back, the next to be done again first. The session stands after the first
+    /// list.
+    #[must_use]
+    pub fn history_steps(&self) -> (&[Step], Vec<&Step>) {
+        let (done, undone) = self.history.steps();
+        (done, undone.collect())
+    }
+
+    /// Take the history to the point after its first `steps` steps, undoing or doing again a step
+    /// at a time: what they touched. A point past the last step is the last.
+    ///
+    /// # Errors
+    /// As [`Self::undo`]; the history stays at the step that failed.
+    pub fn jump_to(&mut self, steps: usize) -> Result<Touched, Error> {
+        let mut touched = Touched::default();
+        while self.history.len() > steps {
+            touched.add(self.undo()?);
+        }
+        while self.history.len() < steps && self.history.counts().1 > 0 {
+            touched.add(self.redo()?);
+        }
+        Ok(touched)
+    }
+
+    /// Name the point the session stands at, the last step taken, a checkpoint; `None` or a blank
+    /// name takes its name away. False when no step has been taken.
+    pub fn name_checkpoint(&mut self, name: Option<String>) -> bool {
+        self.history.name_last(name)
     }
 
     /// Whether any file differs from the disk's.
@@ -7491,5 +7531,90 @@ impl Session {
             }
         }
         Ok(out)
+    }
+}
+
+/// Every key [`label_of`] gives, for an editor to have words for each.
+pub const LABELS: [&str; 28] = [
+    "place_static",
+    "move_static",
+    "remove_static",
+    "terrain",
+    "scenery",
+    "place_spawn",
+    "place_cell_static",
+    "move_spawn",
+    "remove_spawn",
+    "link",
+    "write_sql",
+    "write_spawn_rows",
+    "write_rows",
+    "write_tables",
+    "place_cell",
+    "remove_cell",
+    "change_cell",
+    "move_cell_static",
+    "remove_cell_static",
+    "move_cell",
+    "set_dungeon",
+    "add_dungeon",
+    "add_building",
+    "move_building",
+    "remove_building",
+    "batch",
+    // What the history list adds: the start, and a step that said nothing of itself.
+    "opened",
+    "change",
+];
+
+/// What a step made by `op` was, as a key of the editor's words for it (the [`Op`]'s own name),
+/// and what it was done to: the landblock, as four hex digits, or the file's name; nothing for a
+/// change of the land's vertices or scenery. A batch is what its first operation is.
+#[must_use]
+pub fn label_of(op: &Op) -> (&'static str, String) {
+    let block = |lb: &u16| format!("{lb:04X}");
+    let file = |f: &Path| {
+        f.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    match op {
+        Op::PlaceStatic { landblock, .. } => ("place_static", block(landblock)),
+        Op::MoveStatic { landblock, .. } => ("move_static", block(landblock)),
+        Op::RemoveStatic { landblock, .. } => ("remove_static", block(landblock)),
+        Op::SetVertices(_) | Op::UnsetVertices(_) => ("terrain", String::new()),
+        Op::SetPoints(_) | Op::UnsetPoints(_) => ("scenery", String::new()),
+        Op::PlaceSpawn { landblock, .. } | Op::PlaceSpawnInCell { landblock, .. } => {
+            ("place_spawn", block(landblock))
+        }
+        Op::PlaceCellStatic { landblock, .. } | Op::AddCellStatic { landblock, .. } => {
+            ("place_cell_static", block(landblock))
+        }
+        Op::MoveSpawn { file: f, .. } => ("move_spawn", file(f)),
+        Op::RemoveSpawn { file: f } | Op::RemoveServerSpawn { file: f, .. } => {
+            ("remove_spawn", file(f))
+        }
+        Op::Link { file: f, .. } => ("link", file(f)),
+        Op::WriteSql { file: f, .. } => ("write_sql", file(f)),
+        Op::WriteSpawnRows { .. } => ("write_spawn_rows", String::new()),
+        Op::WriteRows { file: f, .. } => ("write_rows", file(f)),
+        Op::WriteTables { file: f, .. } => ("write_tables", file(f)),
+        Op::PlaceCell { landblock, .. } | Op::PlacePieces { landblock, .. } => {
+            ("place_cell", block(landblock))
+        }
+        Op::RemoveCell { landblock, .. } | Op::TakeCells { landblock, .. } => {
+            ("remove_cell", block(landblock))
+        }
+        Op::DressCell { landblock, .. }
+        | Op::ReplaceCell { landblock, .. }
+        | Op::SetCellSurfaces { landblock, .. } => ("change_cell", block(landblock)),
+        Op::MoveCellStatic { landblock, .. } => ("move_cell_static", block(landblock)),
+        Op::RemoveCellStatic { landblock, .. } => ("remove_cell_static", block(landblock)),
+        Op::MoveCell { landblock, .. } => ("move_cell", block(landblock)),
+        Op::SetDungeon { landblock, .. } => ("set_dungeon", block(landblock)),
+        Op::AddDungeon { landblock, .. } => ("add_dungeon", block(landblock)),
+        Op::AddBuilding { landblock, .. } => ("add_building", block(landblock)),
+        Op::MoveBuilding { landblock, .. } => ("move_building", block(landblock)),
+        Op::RemoveBuilding { landblock, .. } => ("remove_building", block(landblock)),
+        Op::Batch(ops) => ops.first().map_or(("batch", String::new()), label_of),
     }
 }
