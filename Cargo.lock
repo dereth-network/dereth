@@ -1994,6 +1994,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-gfx",
  "dereth-primitives",
+ "dereth-render-cpu",
  "glam",
 ]
 

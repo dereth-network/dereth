@@ -687,4 +687,266 @@ mod tests {
         // dereth-dat and dereth-assets are pure decode: nothing there is enumerated into a visible order.
         assert!(!ORDER_CONTRACT.contains(&"dereth-dat"));
     }
+
+    /// The glam release [`GLAM_HOST_MATH`] was read from.
+    const GLAM: &str = "0.30.10";
+
+    /// Each glam type's methods that reach the host C runtime's `sin`, `cos`, `tan`, `atan2`,
+    /// `exp`, `ln` or `powf`, themselves or through another of them, as glam 0.30.10 has them.
+    const GLAM_HOST_MATH: &[(&str, &[&str])] = &[
+        (
+            "Vec2",
+            &[
+                "exp",
+                "exp2",
+                "from_angle",
+                "ln",
+                "log2",
+                "powf",
+                "rotate_towards",
+                "to_angle",
+            ],
+        ),
+        (
+            "Vec3",
+            &[
+                "exp",
+                "exp2",
+                "ln",
+                "log2",
+                "powf",
+                "rotate_axis",
+                "rotate_towards",
+                "rotate_x",
+                "rotate_y",
+                "rotate_z",
+                "slerp",
+            ],
+        ),
+        (
+            "Vec3A",
+            &[
+                "exp",
+                "exp2",
+                "ln",
+                "log2",
+                "powf",
+                "rotate_axis",
+                "rotate_towards",
+                "rotate_x",
+                "rotate_y",
+                "rotate_z",
+                "slerp",
+            ],
+        ),
+        ("Vec4", &["exp", "exp2", "ln", "log2", "powf"]),
+        ("Mat2", &["from_angle", "from_scale_angle"]),
+        (
+            "Mat3",
+            &[
+                "from_angle",
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "from_scale_angle_translation",
+                "to_euler",
+            ],
+        ),
+        (
+            "Mat3A",
+            &[
+                "from_angle",
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "from_scale_angle_translation",
+                "to_euler",
+            ],
+        ),
+        (
+            "Mat4",
+            &[
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "perspective_infinite_lh",
+                "perspective_infinite_reverse_lh",
+                "perspective_infinite_reverse_rh",
+                "perspective_infinite_rh",
+                "perspective_lh",
+                "perspective_rh",
+                "perspective_rh_gl",
+                "to_euler",
+            ],
+        ),
+        (
+            "Quat",
+            &[
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_arc",
+                "from_rotation_arc_colinear",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "from_scaled_axis",
+                "rotate_towards",
+                "slerp",
+                "to_axis_angle",
+                "to_euler",
+                "to_scaled_axis",
+            ],
+        ),
+        (
+            "Affine2",
+            &[
+                "from_angle",
+                "from_angle_translation",
+                "from_scale_angle_translation",
+                "to_scale_angle_translation",
+            ],
+        ),
+        (
+            "Affine3A",
+            &[
+                "from_axis_angle",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+            ],
+        ),
+        (
+            "DVec2",
+            &[
+                "exp",
+                "exp2",
+                "from_angle",
+                "ln",
+                "log2",
+                "powf",
+                "rotate_towards",
+                "to_angle",
+            ],
+        ),
+        (
+            "DVec3",
+            &[
+                "exp",
+                "exp2",
+                "ln",
+                "log2",
+                "powf",
+                "rotate_axis",
+                "rotate_towards",
+                "rotate_x",
+                "rotate_y",
+                "rotate_z",
+                "slerp",
+            ],
+        ),
+        ("DVec4", &["exp", "exp2", "ln", "log2", "powf"]),
+        ("DMat2", &["from_angle", "from_scale_angle"]),
+        (
+            "DMat3",
+            &[
+                "from_angle",
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "from_scale_angle_translation",
+                "to_euler",
+            ],
+        ),
+        (
+            "DMat4",
+            &[
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "perspective_infinite_lh",
+                "perspective_infinite_reverse_lh",
+                "perspective_infinite_reverse_rh",
+                "perspective_infinite_rh",
+                "perspective_lh",
+                "perspective_rh",
+                "perspective_rh_gl",
+                "to_euler",
+            ],
+        ),
+        (
+            "DQuat",
+            &[
+                "from_axis_angle",
+                "from_euler",
+                "from_rotation_arc",
+                "from_rotation_arc_colinear",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+                "from_scaled_axis",
+                "rotate_towards",
+                "slerp",
+                "to_axis_angle",
+                "to_euler",
+                "to_scaled_axis",
+            ],
+        ),
+        (
+            "DAffine2",
+            &[
+                "from_angle",
+                "from_angle_translation",
+                "from_scale_angle_translation",
+                "to_scale_angle_translation",
+            ],
+        ),
+        (
+            "DAffine3",
+            &[
+                "from_axis_angle",
+                "from_rotation_x",
+                "from_rotation_y",
+                "from_rotation_z",
+            ],
+        ),
+    ];
+
+    /// **The workspace's clippy bans every glam method that reaches the host's math**: each of
+    /// glam's rotations, projections, angles and powers that calls the host C runtime is a
+    /// disallowed method, as `std`'s `sin` and the rest are, and the glam locked is the release the
+    /// list was read from, so a new glam is read again before it is taken.
+    #[test]
+    fn clippy_bans_every_glam_method_that_reaches_the_hosts_math() {
+        let ws = crate::util::workspace_root();
+        let lock = std::fs::read_to_string(ws.join("Cargo.lock")).expect("Cargo.lock");
+        assert!(
+            lock.contains(&format!("name = \"glam\"\nversion = \"{GLAM}\"")),
+            "glam is no longer {GLAM}: read its host math again and update GLAM_HOST_MATH"
+        );
+        let config: toml::Table =
+            toml::from_str(&std::fs::read_to_string(ws.join("clippy.toml")).expect("clippy.toml"))
+                .expect("clippy.toml reads");
+        let banned: std::collections::BTreeSet<&str> = config["disallowed-methods"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|m| m.get("path")?.as_str())
+            .collect();
+        let missing: Vec<String> = GLAM_HOST_MATH
+            .iter()
+            .flat_map(|(ty, methods)| methods.iter().map(move |m| format!("glam::{ty}::{m}")))
+            .filter(|p| !banned.contains(p.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "not banned: {missing:?}");
+    }
 }

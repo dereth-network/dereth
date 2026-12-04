@@ -2065,7 +2065,7 @@ mod tests {
 
     #[test]
     fn the_near_and_far_planes_come_back_out_of_the_projection() {
-        let p = glam::Mat4::perspective_lh(1.0, 1.5, 0.25, 900.0);
+        let p = dereth_render::glam_math::mat4::perspective_lh(1.0, 1.5, 0.25, 900.0);
         let (near, far) = planes(p);
         assert!((near - 0.25).abs() < 1e-4, "{near}");
         assert!((far - 900.0).abs() < 0.5, "{far}");

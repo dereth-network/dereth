@@ -2096,7 +2096,7 @@ detail_strength = 0
             .enumerate()
             .map(|(k, b)| {
                 #[allow(clippy::cast_precision_loss)]
-                let turn = glam::Mat4::from_rotation_x(0.45 * (k % 3) as f32);
+                let turn = dereth_render::glam_math::mat4::from_rotation_x(0.45 * (k % 3) as f32);
                 b.map_or(glam::Mat4::IDENTITY, |b| turn * b.inverse())
             })
             .collect();

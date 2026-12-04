@@ -219,7 +219,7 @@ pub(super) fn grow_row(
                     let scale = cover.scale.0 + (cover.scale.1 - cover.scale.0) * unit(h4);
                     let turn = unit(hash(h, 5, 0, 0)) * std::f32::consts::TAU;
                     let frame = glam::Mat4::from_translation(glam::Vec3::new(x, y, z))
-                        * glam::Mat4::from_rotation_z(turn);
+                        * dereth_render::glam_math::mat4::from_rotation_z(turn);
                     // LINT-OK: block coordinates, far inside f32's exact range.
                     #[allow(clippy::cast_precision_loss)]
                     let lifted = lifts(

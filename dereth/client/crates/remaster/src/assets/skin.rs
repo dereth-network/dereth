@@ -461,7 +461,10 @@ fn blend_bones(a: &[(Quat, Vec3)], b: &[(Quat, Vec3)], t: f32) -> Vec<(Quat, Vec
         .zip(b)
         .map(|(&(qa, pa), &(qb, pb))| {
             let qb = if qa.dot(qb) < 0.0 { -qb } else { qb };
-            (qa.slerp(qb, t).normalize(), pa.lerp(pb, t))
+            (
+                dereth_render::glam_math::quat::slerp(qa, qb, t).normalize(),
+                pa.lerp(pb, t),
+            )
         })
         .collect()
 }

@@ -1521,7 +1521,7 @@ mod tests {
     /// the frames are drawn by.
     #[test]
     fn the_depth_factors_give_back_the_distance() {
-        let p = glam::Mat4::perspective_lh(1.0, 1.5, 0.5, 1000.0);
+        let p = dereth_render::glam_math::mat4::perspective_lh(1.0, 1.5, 0.5, 1000.0);
         let f = device_to_view(p);
         for z in [0.5f32, 2.0, 40.0, 900.0] {
             let c = p * glam::Vec4::new(0.0, 0.0, z, 1.0);

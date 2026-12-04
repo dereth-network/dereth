@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn the_sky_sees_four_times_as_far() {
         let c = Camera {
-            projection: Mat4::perspective_lh(1.0, 1.5, 0.5, 100.0),
+            projection: dereth_render::glam_math::mat4::perspective_lh(1.0, 1.5, 0.5, 100.0),
             near: 0.5,
             far: 100.0,
             ..Camera::default()

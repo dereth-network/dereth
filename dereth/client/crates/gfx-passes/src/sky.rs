@@ -588,7 +588,7 @@ mod tests {
     fn light() -> SkyLight {
         SkyLight {
             view: Mat4::IDENTITY,
-            projection: Mat4::perspective_rh(1.0, 1.5, 0.1, 1000.0),
+            projection: dereth_render_cpu::glam_math::mat4::perspective_rh(1.0, 1.5, 0.1, 1000.0),
             eye: Vec3::new(1.0, 2.0, 30.0),
             extent: (640, 480),
             sun: Vec3::new(0.3, 0.0, 0.9),

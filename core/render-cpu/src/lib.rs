@@ -14,7 +14,8 @@
 //! It holds the codecs (`jpeg`, `dxt`, `d3dx_bc`, `block_codec`, `mip`, `pixel_format`, `palette`,
 //! `texture`), the descriptions a device is configured from (`pso`, `vertex`, `surface`,
 //! `sampler`, `descriptor`), the bitmap-font atlas (`font`), the 2D UI quad path (`ui`), the
-//! projection and view matrices (`camera`) and the recording backend (`mock`).
+//! projection and view matrices (`camera`), glam's rotations and projections with the same bits on
+//! every host (`glam_math`) and the recording backend (`mock`).
 
 #![doc(html_no_source)]
 
@@ -25,6 +26,7 @@ mod d3dx_bc;
 pub mod descriptor;
 pub mod dxt;
 pub mod font;
+pub mod glam_math;
 pub mod jpeg;
 pub mod mip;
 pub mod palette;

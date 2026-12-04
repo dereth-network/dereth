@@ -714,7 +714,8 @@ mod tests {
     /// (taken through the frame's space in single precision, it was 0.17 pixels off).
     #[test]
     fn a_turning_view_finds_a_far_pixels_last_place_whatever_its_depth() {
-        let projection = Mat4::perspective_lh(1.0, 16.0 / 9.0, 0.1, 4000.0);
+        let projection =
+            dereth_render::glam_math::mat4::perspective_lh(1.0, 16.0 / 9.0, 0.1, 4000.0);
         let eye = glam::Vec3::new(96.0, 124.8, 141.0);
         let view_of = |yaw: f32, pitch: f32| {
             Mat4::look_to_lh(

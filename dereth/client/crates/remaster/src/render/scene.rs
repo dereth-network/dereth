@@ -2036,7 +2036,7 @@ mod tests {
     fn an_instances_row_laid_out_in_place_is_its_row_lifted() {
         let transform = Mat4::from_scale_rotation_translation(
             Vec3::new(1.0, 2.0, 3.0),
-            glam::Quat::from_rotation_z(0.7),
+            dereth_render::glam_math::quat::from_rotation_z(0.7),
             Vec3::new(10.0, -4.0, 2.5),
         );
         let scale = Vec3::new(1.0, 2.0, 3.0);

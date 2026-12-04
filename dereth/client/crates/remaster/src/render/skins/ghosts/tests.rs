@@ -1,7 +1,7 @@
 //! Behaviour: none (experimental)
 use std::sync::Arc;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 
 use super::super::Skins;
 use super::{CORPSE_REACH, CORPSE_WITHIN, GHOST_MOST};
@@ -34,7 +34,12 @@ fn body(skin: u32, die: f32) -> Arc<SkinModel> {
         }],
         ..Mesh::default()
     };
-    let turned = |deg: f32| vec![(Quat::from_rotation_x(deg.to_radians()), Vec3::ZERO)];
+    let turned = |deg: f32| {
+        vec![(
+            dereth_render::glam_math::quat::from_rotation_x(deg.to_radians()),
+            Vec3::ZERO,
+        )]
+    };
     let clip = |from: f32, to: f32, seconds: f32| Clip {
         steps: Arc::new(vec![turned(from), turned(to)]),
         scales: Arc::new(Vec::new()),

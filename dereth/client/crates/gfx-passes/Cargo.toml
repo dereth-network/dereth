@@ -18,6 +18,8 @@ dereth-gfx.workspace = true
 [dev-dependencies]
 # The tests' trigonometry, as the workspace takes it.
 dereth-primitives.workspace = true
+# The tests' cameras' projections, with the same bits on every host.
+dereth-render-cpu.workspace = true
 
 [lints]
 workspace = true

@@ -53,7 +53,12 @@ pub fn way(k: usize, eye: Vec3, near: f32, far: f32) -> Camera {
     let (forward, up) = WAYS[k];
     Camera {
         view: Mat4::look_to_lh(eye, forward, up),
-        projection: Mat4::perspective_lh(std::f32::consts::FRAC_PI_2, 1.0, near, far),
+        projection: dereth_render::glam_math::mat4::perspective_lh(
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            near,
+            far,
+        ),
         previous_view_projection: None,
         eye,
         viewport: [0, 0, SIDE, SIDE],

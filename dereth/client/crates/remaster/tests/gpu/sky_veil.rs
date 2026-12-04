@@ -112,7 +112,7 @@ fn frame(veil: f32) -> FrameDelta {
         clock: 40.0,
         camera: Camera {
             view: Mat4::look_to_lh(EYE, Vec3::new(0.0, 0.866, 0.5).normalize(), Vec3::Z),
-            projection: Mat4::perspective_lh(1.0, aspect, 0.3, 1000.0),
+            projection: dereth_render::glam_math::mat4::perspective_lh(1.0, aspect, 0.3, 1000.0),
             previous_view_projection: None,
             eye: EYE,
             viewport: [0, 0, SIZE.0, SIZE.1],

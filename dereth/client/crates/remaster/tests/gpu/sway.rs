@@ -189,7 +189,7 @@ fn frame(clock: f64) -> FrameDelta {
         clock,
         camera: Camera {
             view: Mat4::look_to_lh(EYE, Vec3::Y, Vec3::Z),
-            projection: Mat4::perspective_lh(1.2, aspect, 0.3, 1000.0),
+            projection: dereth_render::glam_math::mat4::perspective_lh(1.2, aspect, 0.3, 1000.0),
             previous_view_projection: None,
             eye: EYE,
             viewport: [0, 0, SIZE.0, SIZE.1],
@@ -284,7 +284,8 @@ fn traced(sway: bool) -> Vec<(f64, f64)> {
     r.set_rt_ao(RtAoSettings { on: true, rays: 8 });
     let mut src = Source { bent: true };
     // Turned a quarter clockwise, the card's face looks west, at the eye and the sun.
-    let placed = Mat4::from_translation(TRACED_AT) * Mat4::from_rotation_z(-90f32.to_radians());
+    let placed = Mat4::from_translation(TRACED_AT)
+        * dereth_render::glam_math::mat4::from_rotation_z(-90f32.to_radians());
     let mut deltas = vec![SceneDelta::BlockIn(Box::new(block_with(placed)))];
     let mut out = Vec::new();
     for k in 0..16u8 {

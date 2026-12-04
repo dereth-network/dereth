@@ -554,7 +554,7 @@ pub fn turn(n: u32) -> Mat3 {
     };
     let axis =
         Vec3::new(h(1) * 2.0 - 1.0, h(2) * 2.0 - 1.0, h(3) * 2.0 - 1.0).normalize_or(Vec3::Z);
-    Mat3::from_axis_angle(axis, h(4) * std::f32::consts::TAU)
+    dereth_render::glam_math::mat3::from_axis_angle(axis, h(4) * std::f32::consts::TAU)
 }
 
 impl GiPlan {

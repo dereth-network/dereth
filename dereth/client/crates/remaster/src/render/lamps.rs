@@ -1457,7 +1457,12 @@ mod tests {
     fn view() -> View {
         View {
             view: Mat4::IDENTITY,
-            projection: Mat4::perspective_lh(1.0, 16.0 / 9.0, 0.25, 1000.0),
+            projection: dereth_render::glam_math::mat4::perspective_lh(
+                1.0,
+                16.0 / 9.0,
+                0.25,
+                1000.0,
+            ),
             extent: (1600, 900),
         }
     }

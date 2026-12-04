@@ -619,7 +619,7 @@ mod tests {
                 scale: Vec3::ONE,
             },
             Joint {
-                frame: at(1.0) * Mat4::from_rotation_z(0.5),
+                frame: at(1.0) * dereth_render_cpu::glam_math::mat4::from_rotation_z(0.5),
                 scale: Vec3::splat(2.0),
             },
             Joint {

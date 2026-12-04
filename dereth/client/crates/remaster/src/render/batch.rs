@@ -175,7 +175,12 @@ mod tests {
     /// A view down +y from the frame's origin, as the remaster draws one: left-handed, 90 degrees.
     fn looking_north() -> Mat4 {
         let view = Mat4::look_at_lh(Vec3::ZERO, Vec3::Y, Vec3::Z);
-        Mat4::perspective_lh(std::f32::consts::FRAC_PI_2, 1.0, 0.25, 900.0) * view
+        dereth_render::glam_math::mat4::perspective_lh(
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            0.25,
+            900.0,
+        ) * view
     }
 
     /// Items of one mesh are drawn as one draw, each its own instance, in the walk's order; another
@@ -219,7 +224,7 @@ mod tests {
             None,
         ];
         let view = gfx_planes(looking_north());
-        let back = Mat4::from_rotation_z(std::f32::consts::PI);
+        let back = dereth_render::glam_math::mat4::from_rotation_z(std::f32::consts::PI);
         let mirrored = gfx_planes(looking_north() * back);
         let seen = batch(&[0, 1, 2], 3, &buckets, &draws, &spheres, &view);
         assert_eq!(seen.remap, vec![0, 2]);

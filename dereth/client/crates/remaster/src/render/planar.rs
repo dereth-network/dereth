@@ -379,7 +379,7 @@ mod tests {
         let eye = Vec3::new(0.0, 0.0, 12.0);
         Camera {
             view: Mat4::look_to_lh(eye, Vec3::new(0.0, 1.0, -0.3).normalize(), Vec3::Z),
-            projection: Mat4::perspective_lh(1.0, 1.5, 0.5, 1000.0),
+            projection: dereth_render::glam_math::mat4::perspective_lh(1.0, 1.5, 0.5, 1000.0),
             previous_view_projection: None,
             eye,
             viewport: [0, 0, 640, 480],

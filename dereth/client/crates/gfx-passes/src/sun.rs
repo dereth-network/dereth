@@ -514,7 +514,7 @@ mod tests {
         let to_eye = Mat4::look_to_lh(eye, forward, Vec3::Z);
         Camera {
             view: to_eye,
-            projection: Mat4::perspective_lh(1.0, 1.5, 0.5, 2000.0),
+            projection: dereth_render_cpu::glam_math::mat4::perspective_lh(1.0, 1.5, 0.5, 2000.0),
             eye,
             near: 0.5,
             far: 2000.0,

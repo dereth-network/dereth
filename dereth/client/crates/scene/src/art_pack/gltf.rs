@@ -750,7 +750,10 @@ impl Track {
             if qa.dot(qb) < 0.0 {
                 qb = -qb;
             }
-            return qa.slerp(qb, f).normalize().to_array().to_vec();
+            return dereth_render::glam_math::quat::slerp(qa, qb, f)
+                .normalize()
+                .to_array()
+                .to_vec();
         }
         a.iter().zip(b).map(|(x, y)| x + (y - x) * f).collect()
     }
@@ -1446,7 +1449,7 @@ mod tests {
         for t in [0.0f32, 1.0] {
             bin.extend(t.to_le_bytes());
         }
-        let quarter = Quat::from_rotation_x(90f32.to_radians());
+        let quarter = dereth_render::glam_math::quat::from_rotation_x(90f32.to_radians());
         for q in [Quat::IDENTITY, quarter] {
             for c in q.to_array() {
                 bin.extend(c.to_le_bytes());
@@ -1504,11 +1507,19 @@ mod tests {
         // At its end the hip has turned the knee forward (AC's y) under it, the turn upright too.
         let (hip, knee) = (kick.steps[30][1], kick.steps[30][2]);
         assert!(near(knee.1, Vec3::new(0.0, 0.8, 1.0)), "{knee:?}");
-        assert!(hip.0.dot(Quat::from_rotation_x(90f32.to_radians())).abs() > 0.9999);
+        assert!(
+            hip.0
+                .dot(dereth_render::glam_math::quat::from_rotation_x(
+                    90f32.to_radians()
+                ))
+                .abs()
+                > 0.9999
+        );
         // Half way, half turned.
         let mid = kick.steps[15][2].1;
         let want = Vec3::new(0.0, 0.0, 1.0)
-            + Quat::from_rotation_x(45f32.to_radians()) * Vec3::new(0.0, 0.0, -0.8);
+            + dereth_render::glam_math::quat::from_rotation_x(45f32.to_radians())
+                * Vec3::new(0.0, 0.0, -0.8);
         assert!(near(mid, want), "{mid:?}");
         // It scales nothing; the blink shrinks the hip, and the knee under it, by half by its
         // end, the knee drawn half as far below.

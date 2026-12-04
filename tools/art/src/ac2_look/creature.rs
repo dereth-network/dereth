@@ -1602,7 +1602,7 @@ mod tests {
 
     #[test]
     fn a_matrix_turns_as_its_rotation_whatever_its_scale_and_one_scaled_to_nothing_not_at_all() {
-        let q = DQuat::from_rotation_y(0.7);
+        let q = dereth_render_cpu::glam_math::dquat::from_rotation_y(0.7);
         for s in [1.0, 3.0, 1e-7] {
             let m = DMat4::from_scale_rotation_translation(DVec3::splat(s), q, DVec3::X);
             let r = rot(&m);

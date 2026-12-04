@@ -70,7 +70,8 @@ fn a_body_is_drawn_through_the_first_part_it_names_and_hides_the_parts_it_names(
 #[test]
 fn a_body_stands_at_rest_wherever_its_parts_move() {
     let b = two_parts();
-    let anywhere = Mat4::from_rotation_z(0.7) * Mat4::from_translation(Vec3::new(3.0, 4.0, 5.0));
+    let anywhere = dereth_render::glam_math::mat4::from_rotation_z(0.7)
+        * Mat4::from_translation(Vec3::new(3.0, 4.0, 5.0));
     for lifted in [1.0, 2.0, -3.0] {
         let parts = [
             Mat4::IDENTITY,
@@ -205,7 +206,10 @@ fn a_vertex_shared_across_a_bent_joint_keeps_its_distance_with_dual_quaternions(
     let bent = clip(
         vec![vec![
             (Quat::IDENTITY, Vec3::ZERO),
-            (Quat::from_rotation_x(90f32.to_radians()), Vec3::ZERO),
+            (
+                dereth_render::glam_math::quat::from_rotation_x(90f32.to_radians()),
+                Vec3::ZERO,
+            ),
         ]],
         1.0,
     );
@@ -274,7 +278,10 @@ fn leg(clips: Vec<(Slot, Clip)>) -> SkinModel {
 
 /// The leg turned `deg` degrees forward about the hip.
 fn turned(deg: f32) -> Vec<(Quat, Vec3)> {
-    vec![(Quat::from_rotation_x(deg.to_radians()), Vec3::ZERO)]
+    vec![(
+        dereth_render::glam_math::quat::from_rotation_x(deg.to_radians()),
+        Vec3::ZERO,
+    )]
 }
 
 /// A clip turning the leg from `from` to `to` degrees over `seconds`.
@@ -651,7 +658,7 @@ fn a_body_stands_as_high_as_its_clip_for_a_slot_reaches() {
 fn a_clip_plays_where_the_object_stands() {
     let b = leg(vec![(Slot::Idle, held(90.0))]);
     let turned_object = Motion {
-        frame: Mat4::from_rotation_z(90f32.to_radians()),
+        frame: dereth_render::glam_math::mat4::from_rotation_z(90f32.to_radians()),
         ..motion(Some(Slot::Idle))
     };
     let live = Live {
@@ -659,7 +666,7 @@ fn a_clip_plays_where_the_object_stands() {
         state: &mut PoseState::default(),
         motion: Some(turned_object),
     };
-    let parts = [Mat4::from_rotation_y(1.0)];
+    let parts = [dereth_render::glam_math::mat4::from_rotation_y(1.0)];
     let joints = b.joints_live(&parts, Some(live)).expect("joints");
     let foot = parts[0].transform_point3(Vec3::from(b.posed(&joints)[0].0));
     assert!(foot.distance(Vec3::new(-0.8, 0.0, 0.0)) < 1e-4, "{foot}");
@@ -892,7 +899,7 @@ fn a_body_bent_by_its_parts_follows_each_part_where_the_frame_places_it() {
     // Part 1 (the anchor) where the bind holds it; part 2 lifted two meters and turned a
     // quarter about the third axis.
     let turned = Mat4::from_rotation_translation(
-        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        dereth_render::glam_math::quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
         Vec3::new(0.0, 0.0, 3.0),
     );
     let parts = [Mat4::IDENTITY, Mat4::IDENTITY, turned];
