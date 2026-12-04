@@ -25,6 +25,7 @@
 //!             A world repository is edited at its newest layer, over its land (--on), with the
 //!             server's schema of rows (--schema, or empyrean-import's from --empyrean or beside
 //!             the command): its spawns are written as the layer's placement rows.
+//! lyceum heightmap export <world.toml> <landblock> [<landblock>] --dats <dir> [--out <dir>] [--on <overlay>]
 //! lyceum template --world <sql> --class <n> --name <symbol> [--blank] [--out <file>]
 //! lyceum bake --overlay <dir> --dats <dir> --to <dir> [--touched-only]
 //! lyceum export <world.toml> --dats <dir> --for empyrean|ace|gdle --out <dir>
@@ -97,6 +98,7 @@ lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>] [--schema <json>]
 lyceum edit <world.toml> --dats <dir> --edits <file> [--pack <name>] [--weenies <sql>] [--on <overlay>] [--schema <json> | --empyrean <dir>] [--dry-run]
 lyceum edit <world.toml> --dats <dir> --weenies <sql> add-building <model> <landblock> <x> <y> <heading> [--layout <n>] [--furnished <XXYY/n> | --bare] [--plain] [--pack <name>] [--on <overlay>] [--schema <json> | --empyrean <dir>] [--dry-run]
+lyceum heightmap export <world.toml> <landblock> [<landblock>] --dats <dir> [--out <dir>] [--on <overlay>]
 lyceum template --world <sql> --class <n> --name <symbol> [--blank] [--out <file>]
 lyceum bake --overlay <dir> --dats <dir> --to <dir> [--touched-only]
 lyceum export <world.toml> --dats <dir> --for empyrean|ace|gdle --out <dir> [--era launch|infiltration|eor] [--world-sql <dump>] [--empyrean <dir>] [--gdle-quests <quests.json>] [--on <overlay>]
@@ -748,32 +750,14 @@ fn run_edit(args: &Args) -> ExitCode {
     if verb.is_some() == edits.is_some() {
         return usage("edit takes --edits, or one edit (add-building ...)");
     }
-    // A world repository is edited at its newest layer, as the editor edits it: its spawns are
-    // that layer's placement rows, which takes the server's schema of rows.
+    // A world repository is edited at its newest layer, as the editor edits it.
     let repository = lyceum_foundry::repo_world::is_repository(Path::new(world));
     let built = std::env::temp_dir().join(format!("lyceum-edit-{}", std::process::id()));
-    let mut session = if repository {
-        let opened = edit_schema(args).and_then(|schema| {
-            lyceum_foundry::repo_world::open_to_edit(
-                Path::new(world),
-                &dats,
-                args.path("on").as_deref(),
-                &built,
-                args.value("pack"),
-                schema,
-            )
-        });
-        match opened {
-            Ok(s) => s,
-            Err(why) => {
-                eprintln!("lyceum: {why}");
-                return ExitCode::from(2);
-            }
-        }
-    } else {
-        match lyceum_foundry::edit::Session::open(Path::new(world), &dats, args.value("pack")) {
-            Ok(s) => s,
-            Err(e) => return fail(&e),
+    let mut session = match open_world(args, Path::new(world), &dats, &built) {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("lyceum: {why}");
+            return ExitCode::from(2);
         }
     };
     let mut server = None;
@@ -880,6 +864,100 @@ fn edit_with(
             ExitCode::SUCCESS
         }
         Err(e) => fail(&e),
+    }
+}
+
+/// World `world` opened to edit over the files in `dats`: a world repository at its newest layer,
+/// as the editor edits it, its spawns that layer's placement rows (which takes the server's
+/// schema of rows; built in `built`), else a world folder.
+fn open_world(
+    args: &Args,
+    world: &Path,
+    dats: &Path,
+    built: &Path,
+) -> Result<lyceum_foundry::edit::Session, String> {
+    if lyceum_foundry::repo_world::is_repository(world) {
+        edit_schema(args).and_then(|schema| {
+            lyceum_foundry::repo_world::open_to_edit(
+                world,
+                dats,
+                args.path("on").as_deref(),
+                built,
+                args.value("pack"),
+                schema,
+            )
+        })
+    } else {
+        lyceum_foundry::edit::Session::open(world, dats, args.value("pack"))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// `heightmap export`: the land of the landblocks from `<from>` to `<to>` (`<from>` alone when
+/// there is none) written as its heights and terrain images, in the world's heightmaps folder
+/// or `--out`.
+fn run_heightmap(args: &Args) -> ExitCode {
+    use lyceum_foundry::heightmap::{files, Heightmap, Range, FOLDER};
+    if let Err(why) = args.known(&["dats", "out", "on", "pack", "schema", "empyrean"]) {
+        return usage(&why);
+    }
+    let block = |s: &str| {
+        u16::from_str_radix(s, 16)
+            .ok()
+            .filter(|lb| s.len() == 4 && lb >> 8 < 0xFF && lb & 0xFF < 0xFF)
+    };
+    let (world, from, to) = match args.words.as_slice() {
+        [verb, world, from, rest @ ..] if verb == "export" && rest.len() <= 1 => {
+            (world, from, rest.first().unwrap_or(from))
+        }
+        _ => return usage("heightmap export takes a world file, a landblock and maybe another"),
+    };
+    let (Some(a), Some(b)) = (block(from), block(to)) else {
+        return usage("a landblock is four hex digits, as A9B4");
+    };
+    let Some(dats) = args.path("dats") else {
+        return usage("heightmap export takes --dats");
+    };
+    let world = Path::new(world);
+    let built = std::env::temp_dir().join(format!("lyceum-heightmap-{}", std::process::id()));
+    let opened = open_world(args, world, &dats, &built);
+    let _ = std::fs::remove_dir_all(&built);
+    let session = match opened {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("lyceum: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let range = Range::new(a, b);
+    let map = Heightmap::export(&session, range);
+    let dir = args.path("out").unwrap_or_else(|| {
+        world
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(FOLDER)
+    });
+    let (heights, terrain) = files(&dir, range);
+    let written = std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+        .and_then(|()| {
+            for (path, bytes) in [
+                (&heights, map.heights_png()?),
+                (&terrain, map.terrain_png(&[])?),
+            ] {
+                std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            Ok(())
+        });
+    match written {
+        Ok(()) => {
+            println!("{}\n{}", heights.display(), terrain.display());
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("lyceum: {why}");
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -1680,6 +1758,10 @@ fn main() -> ExitCode {
                 _ => run_import(&args),
             }
         }
+        "heightmap" => match parsed(rest) {
+            Ok(a) => run_heightmap(&a),
+            Err(why) => usage(&why),
+        },
         "layer" => match parsed(rest) {
             Ok(a) => client_layer(&a),
             Err(why) => usage(&why),

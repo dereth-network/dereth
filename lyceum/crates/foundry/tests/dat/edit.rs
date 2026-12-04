@@ -1011,3 +1011,130 @@ fn the_packs_outdoor_things_follow_the_ground_a_brush_moves_and_nothing_else_doe
     assert_eq!(statics(&s), statics_before);
     assert_eq!(guide(&s), guide_before);
 }
+
+/// Holtburg's four landblocks, A9B3 to AAB4, exported as images and imported again through an
+/// edits file change nothing, the vertices their edges share included; a painted pixel on the
+/// edge two landblocks share sets that vertex in both.
+#[test]
+fn holtburgs_heightmap_round_trips_through_an_edits_file() {
+    use lyceum_foundry::heightmap::{Heightmap, Range};
+    let (dir, world) = super::sample::sample("heightmap");
+    let mut s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let range = Range::new(0xAAB4, 0xA9B3);
+    let all = |s: &Session| {
+        (0xA9 * 8..=0xAB * 8)
+            .flat_map(|gx| (0xB3 * 8..=0xB5 * 8).map(move |gy| (gx, gy)))
+            .map(|(gx, gy)| s.vertex(gx, gy))
+            .collect::<Vec<_>>()
+    };
+    let map = Heightmap::export(&s, range);
+    assert_eq!((map.width, map.height), (17, 17));
+    let (heights, terrain) = (dir.path().join("h.png"), dir.path().join("t.png"));
+    std::fs::write(&heights, map.heights_png().unwrap()).unwrap();
+    std::fs::write(&terrain, map.terrain_png(&[]).unwrap()).unwrap();
+    let edits = format!(
+        "[[edit]]\ndo = \"heightmap\"\nlandblock = \"A9B3\"\nto = \"AAB4\"\nheights = {:?}\nterrain = {:?}\n",
+        heights.display().to_string(),
+        terrain.display().to_string()
+    );
+    let before = all(&s);
+    let steps = s.history().0;
+    for a in lyceum_foundry::script::actions(&edits, "w").unwrap() {
+        s.act(&a).unwrap();
+    }
+    assert_eq!(all(&s), before, "nothing changed");
+    assert_eq!(s.history().0, steps);
+    // Pixel (8, 4) is on the edge landblocks A9B4 and AAB4 share, four vertices up.
+    let mut painted = map.clone();
+    painted.heights[4 * 17 + 8] = 200;
+    std::fs::write(&heights, painted.heights_png().unwrap()).unwrap();
+    for a in lyceum_foundry::script::actions(&edits, "w").unwrap() {
+        s.act(&a).unwrap();
+    }
+    assert_eq!(s.history().0, steps + 1);
+    let (gx, gy) = (0xA9 * 8 + 8, 0xB3 * 8 + 12);
+    assert_eq!(s.vertex(gx, gy).unwrap().height, 200);
+    let edge = |lb: u16, x: usize| {
+        let t = s.terrain(lb).unwrap();
+        lyceum_foundry::land::vertex(&t, x, 4).unwrap().0
+    };
+    assert_eq!(
+        (edge(0xA9B4, 8), edge(0xAAB4, 0)),
+        (200, 200),
+        "both copies"
+    );
+    assert_eq!(Heightmap::export(&s, range), painted);
+}
+
+/// A heightmap that raises the ground under the pack's stones and guide takes them with it in the
+/// import's one step, as a brush does; with following off they stay where they stood.
+#[test]
+fn a_heightmap_import_carries_the_packs_things_with_the_ground_when_they_follow() {
+    use lyceum_foundry::compile::StaticOrigin;
+    use lyceum_foundry::heightmap::{Heightmap, Range};
+    let (_dir, world) = super::sample::sample("heightmap-follow");
+    let mut s = Session::open(&world, &dereth_dat::testing::dat_dir(), None).unwrap();
+    let lb = 0xA9B4u16;
+    let range = Range::new(lb, lb);
+    let pack_statics = |s: &Session| {
+        let info = s.statics(lb).unwrap();
+        info.objects
+            .iter()
+            .zip(s.origins(lb))
+            .filter(|(_, w)| matches!(w, StaticOrigin::Pack { .. }))
+            .map(|(o, _)| o.frame.origin)
+            .collect::<Vec<_>>()
+    };
+    let guide = |s: &Session| {
+        s.spawns()
+            .into_iter()
+            .find(|sp| sp.landblock() == lb && !sp.server)
+            .expect("the sample's guide")
+            .frame
+            .origin
+    };
+    let (stones, gribble) = (pack_statics(&s), guide(&s));
+    assert!(!stones.is_empty());
+    // Every vertex inside A9B4 ten height-table steps higher.
+    let mut map = Heightmap::export(&s, range);
+    for py in 1..8 {
+        for px in 1..8 {
+            let i = py * 9 + px;
+            map.heights[i] = map.heights[i].saturating_add(10);
+        }
+    }
+    let png = map.heights_png().unwrap();
+    let steps = s.history().0;
+    let (_, moved) = s.import_heightmap(range, &png, None, true).unwrap();
+    assert_eq!(s.history().0, steps + 1, "one step");
+    assert!(moved > stones.len(), "the stones and the guide: {moved}");
+    for (now, was) in pack_statics(&s).iter().zip(&stones) {
+        assert!(
+            now.z > was.z + 1.0,
+            "a stone rose from {} to {}",
+            was.z,
+            now.z
+        );
+    }
+    let g = guide(&s);
+    let ground = |s: &Session, at: Vec3| s.ground(lb, at.x, at.y).unwrap();
+    assert!(
+        g.z > gribble.z + 1.0,
+        "the guide rose from {} to {}",
+        gribble.z,
+        g.z
+    );
+    s.undo().unwrap();
+    let before_ground = ground(&s, gribble);
+    assert_eq!((pack_statics(&s), guide(&s)), (stones.clone(), gribble));
+    // Following off: the ground rises and they stay.
+    let (_, moved) = s.import_heightmap(range, &png, None, false).unwrap();
+    assert_eq!(moved, 0);
+    assert!(ground(&s, gribble) > before_ground + 1.0);
+    assert_eq!(guide(&s), gribble);
+    for (now, was) in pack_statics(&s).iter().zip(&stones) {
+        // A stone written to stand on the ground follows it when its landblock compiles again,
+        // whatever the setting; one written at a height stays.
+        assert!(now.z >= was.z);
+    }
+}

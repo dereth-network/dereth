@@ -139,13 +139,26 @@ impl Session {
     /// # Errors
     /// As [`Self::apply`]; nothing changes then.
     pub fn apply_following(&mut self, op: &Op, into_last: bool) -> Result<(Applied, usize), Error> {
+        self.following(op, |s| {
+            if into_last {
+                s.apply_into_last(op)
+            } else {
+                s.apply(op)
+            }
+        })
+    }
+
+    /// `op` made a step by `apply` (an [`Self::apply`] of it, or one with its own label), the
+    /// target pack's outdoor statics and spawns on the land it moves following the ground in the
+    /// same step; and how many moved.
+    pub(crate) fn following(
+        &mut self,
+        op: &Op,
+        apply: impl FnOnce(&mut Self) -> Result<Applied, Error>,
+    ) -> Result<(Applied, usize), Error> {
         let reached = heights_reached(self, op);
         let before = standing_on(self, &reached);
-        let mut applied = if into_last {
-            self.apply_into_last(op)?
-        } else {
-            self.apply(op)?
-        };
+        let mut applied = apply(self)?;
         let mut moved = 0;
         let mut ops = Vec::new();
         for s in before {

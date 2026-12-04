@@ -922,6 +922,8 @@ pub struct EditorApp {
     pub history: history_tab::HistoryView,
     /// The terrain tool's stamps.
     pub stamps: stamps::StampView,
+    /// The terrain tool's heightmap range.
+    pub heightmaps: heightmaps::HeightmapView,
     /// The Rules tab: a world repository's rules at the layer edits go into.
     pub rules: rules_tab::RulesView,
     /// The Starting Areas tab: the character-creation table's starting areas.
@@ -1426,6 +1428,7 @@ impl EditorApp {
             rows: rows_tab::RowsView::default(),
             history: history_tab::HistoryView::default(),
             stamps: stamps::StampView::new(None),
+            heightmaps: heightmaps::HeightmapView::default(),
             rules: rules_tab::RulesView::default(),
             areas: areas_tab::AreasView::default(),
             tables: tables_tab::TablesView::default(),
@@ -2797,6 +2800,8 @@ impl EditorApp {
             UiAction::StampSave(name) => self.save_stamp(&name),
             UiAction::StampLoad(name) => self.load_stamp(&name),
             UiAction::StampDelete(name) => self.delete_stamp(&name),
+            UiAction::HeightmapExport => self.export_heightmap(),
+            UiAction::HeightmapImport => self.import_heightmap(),
             UiAction::Shape(shape) => {
                 self.panels.shape = if shape.fits(self.panels.brush) {
                     shape
@@ -5615,6 +5620,15 @@ impl EditorApp {
         if let Some(name) = &s.stamp_load {
             self.load_stamp(name)?;
         }
+        if let Some((how, from, to)) = &s.heightmap {
+            from.clone_into(&mut self.heightmaps.from);
+            to.clone_into(&mut self.heightmaps.to);
+            if how == "export" {
+                self.export_heightmap()?;
+            } else {
+                self.import_heightmap()?;
+            }
+        }
         if let Some(shape) = &s.shape {
             let shape = match shape.as_str() {
                 "brush" => Shape::Brush,
@@ -5897,6 +5911,9 @@ enum UiAction {
     StampSave(String),
     StampLoad(String),
     StampDelete(String),
+    /// The heightmap range's land written as its images, or set from them.
+    HeightmapExport,
+    HeightmapImport,
     /// The brush's radius a step bigger or smaller.
     Radius(i32),
     Amount(i32),
@@ -6149,6 +6166,9 @@ mod rows_tab;
 
 #[path = "stamps.rs"]
 mod stamps;
+
+#[path = "heightmaps.rs"]
+mod heightmaps;
 pub use stamps::StampMode;
 
 #[path = "history_tab.rs"]

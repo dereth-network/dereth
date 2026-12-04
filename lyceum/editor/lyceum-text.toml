@@ -142,7 +142,7 @@ Other = "Other"
 
 [brush]
 follow = "Things follow the ground"
-follow_tip = "The pack's statics and spawns outdoors rise and fall with the ground the brush moves. Buildings and anything in rooms stay put."
+follow_tip = "The pack's statics and spawns outdoors rise and fall with the ground a height brush or a heightmap import moves. Buildings and anything in rooms stay put."
 moved = "{n} statics and spawns moved with the ground."
 shape_brush = "Brush"
 line = "Line"
@@ -1838,6 +1838,7 @@ batch = "Changes"
 road_line = "Road line"
 fill = "Fill"
 paste = "Paste"
+heightmap = "Import a heightmap"
 
 [stamp]
 title = "Stamps"
@@ -1863,6 +1864,21 @@ bad_name = "A stamp's name needs a letter or a digit."
 no_library = "There is no settings folder to keep stamps in."
 buries_one = "Covers a building at {at}. A click puts it down anyway."
 buries_n = "Covers {n} buildings at {at}. A click puts it down anyway."
+
+[heightmap]
+title = "Heightmap"
+from = "From"
+to = "to"
+to_hint = "same"
+export = "Export"
+export_tip = "Write this range's land as two images in the world's heightmaps folder: heights as grayscale, terrain types as indexed colors."
+import = "Import"
+import_tip = "Set this range's land from its images in the heightmaps folder, as one change."
+bad = "{text} is not a landblock: four hex digits, as A9B4."
+exported = "Wrote {file}, {w} by {h}, and its terrain image."
+imported = "Set the land of {range} from its heightmap."
+imported_moved = "Set the land of {range} from its heightmap; {n} statics and spawns moved with the ground."
+unchanged = "The heightmap changes nothing."
 
 [goto]
 hint = "Go to: landblock, cell or place"

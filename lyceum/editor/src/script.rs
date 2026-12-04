@@ -47,7 +47,8 @@
 //! brush is put down: `brush`, `line` for the road brush, `fill` for the terrain brush);
 //! `stamp` (what the stamps do with the pointer: `select`, `paste` or `off`), `stamp_spawns`,
 //! `stamp_copy` (`copy` or `clone`), `stamp_turn` (quarter turns), `stamp_save` and `stamp_load`
-//! (a stamp of the library by name); `select` (`landblock` and
+//! (a stamp of the library by name); `heightmap_export` and `heightmap_import` (a landblock, or
+//! `[from, to]`: the range's images in the world's `heightmaps` folder); `select` (`landblock` and
 //! `static` or `index`); `pointer` (pixels) or `pointer_at` (`at` with no height is `lift` meters
 //! over the ground); `press`; `drag` (`handle`: `x`, `y`, `z` or `turn`, and `by`: pixels along an
 //! arrow, degrees round the ring), which takes the frames after it; `key` (a key pressed and let
@@ -186,6 +187,8 @@ pub struct Step {
     pub stamp_turn: Option<u32>,
     pub stamp_save: Option<String>,
     pub stamp_load: Option<String>,
+    /// `export` or `import`, and the heightmap range's corners.
+    pub heightmap: Option<(String, String, String)>,
     pub select: Option<(u16, StaticName)>,
     pub pointer: Option<Pointer>,
     pub press: Option<bool>,
@@ -477,6 +480,21 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
         .and_then(|n| u32::try_from(n).ok());
     s.stamp_save = text("stamp_save");
     s.stamp_load = text("stamp_load");
+    for how in ["export", "import"] {
+        match t.get(&format!("heightmap_{how}")) {
+            None => {}
+            Some(toml::Value::String(lb)) => {
+                s.heightmap = Some((how.into(), lb.clone(), String::new()));
+            }
+            Some(toml::Value::Array(a)) => match a.as_slice() {
+                [toml::Value::String(from), toml::Value::String(to)] => {
+                    s.heightmap = Some((how.into(), from.clone(), to.clone()));
+                }
+                _ => return Err(format!("heightmap_{how} = [\"A9B4\", \"AAB5\"]")),
+            },
+            Some(_) => return Err(format!("heightmap_{how} = \"A9B4\"")),
+        }
+    }
     if let Some(sel) = table(t, "select")? {
         let name = match (sel.get("static"), sel.get("index")) {
             (Some(toml::Value::String(n)), None) => {

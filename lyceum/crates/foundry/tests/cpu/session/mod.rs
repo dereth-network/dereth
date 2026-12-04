@@ -4,6 +4,7 @@ mod contracts;
 mod delete_weenie;
 mod edit;
 mod fit;
+mod heightmap;
 mod links;
 mod loot;
 mod map;

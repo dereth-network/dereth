@@ -1284,11 +1284,11 @@ impl EditorApp {
                 }
             });
         }
-        if !b.by_vertex() && !matches!(b, Brush::Scenery(_)) {
-            ui.checkbox(&mut self.panels.follow, t.get("brush.follow"))
-                .on_hover_text(t.get("brush.follow_tip"));
-        }
+        // The height brushes and a heightmap import both move the ground.
+        ui.checkbox(&mut self.panels.follow, t.get("brush.follow"))
+            .on_hover_text(t.get("brush.follow_tip"));
         self.stamps_panel(ui, out);
+        self.heightmap_panel(ui, out);
         let _ = step_brush;
     }
 

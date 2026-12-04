@@ -161,6 +161,17 @@ pub enum Action {
         at: [f32; 2],
         turns: u32,
     },
+    /// The land of the landblocks from `landblock` to `to` set from the heights image at
+    /// `heights` and, when given, the terrain image at `terrain` ([`crate::heightmap`]).
+    Heightmap {
+        landblock: u16,
+        to: u16,
+        heights: std::path::PathBuf,
+        terrain: Option<std::path::PathBuf>,
+        /// Whether the pack's outdoor statics and spawns follow the ground (`follow = false`
+        /// leaves them; they follow otherwise).
+        follow: bool,
+    },
     /// One dab of a brush, centered in landblock meters.
     Brush {
         brush: Brush,
@@ -376,6 +387,32 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
                 landblock: landblock(t)?,
                 from: pair("from")?,
                 to: pair("to")?,
+            }
+        }
+        "heightmap" => {
+            let path = |key: &str| {
+                t.get(key)
+                    .and_then(toml::Value::as_str)
+                    .map(std::path::PathBuf::from)
+            };
+            let from = landblock(t)?;
+            let to = match t.get("to") {
+                None => from,
+                Some(_) => {
+                    let mut end = t.clone();
+                    end.insert("landblock".into(), t["to"].clone());
+                    landblock(&end)?
+                }
+            };
+            Action::Heightmap {
+                landblock: from,
+                to,
+                heights: path("heights")
+                    .ok_or("a heightmap names its heights image: heights = \"land.png\"")?,
+                terrain: path("terrain"),
+                follow: t
+                    .get("follow")
+                    .map_or(Ok(true), |v| v.as_bool().ok_or("follow is true or false"))?,
             }
         }
         "paste" => {
@@ -722,6 +759,20 @@ impl Session {
                 let o = crate::pick::block_origin(*landblock);
                 let corner = brush::vertex_at(&self.grid(), o.x + at[0], o.y + at[1]);
                 s.turned(*turns).paste(self, corner)
+            }
+            Action::Heightmap {
+                landblock,
+                to,
+                heights,
+                terrain,
+                follow,
+            } => {
+                let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| Error::io(p, e));
+                let heights = read(heights)?;
+                let terrain = terrain.as_deref().map(read).transpose()?;
+                let range = crate::heightmap::Range::new(*landblock, *to);
+                self.import_heightmap(range, &heights, terrain.as_deref(), *follow)
+                    .map(|(applied, _)| applied)
             }
             Action::Fill {
                 terrain,

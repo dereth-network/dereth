@@ -82,6 +82,7 @@ pub mod floor;
 pub mod footprint;
 pub mod format;
 pub mod grid;
+pub mod heightmap;
 pub mod import;
 pub mod kit;
 pub mod land;

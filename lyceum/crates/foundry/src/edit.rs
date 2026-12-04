@@ -7556,7 +7556,7 @@ impl Session {
 }
 
 /// Every key [`label_of`] gives, for an editor to have words for each.
-pub const LABELS: [&str; 31] = [
+pub const LABELS: [&str; 32] = [
     "place_static",
     "move_static",
     "remove_static",
@@ -7587,6 +7587,7 @@ pub const LABELS: [&str; 31] = [
     "road_line",
     "fill",
     "paste",
+    "heightmap",
     // What the history list adds: the start, and a step that said nothing of itself.
     "opened",
     "change",

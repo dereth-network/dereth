@@ -28,6 +28,7 @@ fn the_command_answers_its_usage_and_refuses_what_is_not_a_command() {
         "lyceum facts",
         "lyceum layer",
         "lyceum fit",
+        "lyceum heightmap export",
     ] {
         assert!(text.contains(command), "{command}: {text}");
     }
@@ -364,4 +365,35 @@ fn edit_of_a_world_repository_without_the_servers_schema_is_refused() {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(error.contains("the server's schema of rows"), "{error}");
     assert!(!error.contains("absent"), "{error}");
+}
+
+#[test]
+fn heightmap_export_refuses_a_range_it_cannot_read_before_opening_files() {
+    for (args, says) in [
+        (
+            &["heightmap", "import", "w.toml", "A9B4"][..],
+            "heightmap export takes",
+        ),
+        (
+            &["heightmap", "export", "w.toml"][..],
+            "heightmap export takes",
+        ),
+        (
+            &["heightmap", "export", "w.toml", "A9B"][..],
+            "four hex digits",
+        ),
+        (
+            &["heightmap", "export", "w.toml", "A9B4", "FFB4"][..],
+            "four hex digits",
+        ),
+        (
+            &["heightmap", "export", "w.toml", "A9B4"][..],
+            "takes --dats",
+        ),
+    ] {
+        let out = lyceum(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(says), "{args:?}: {err}");
+    }
 }
