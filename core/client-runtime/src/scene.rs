@@ -312,6 +312,20 @@ pub struct SceneConfig {
     /// blocks, as the game does at full detail. Setting it is the control the differential needs:
     /// what is built and drawn, and when an arrival can act, are the same on both arms.
     pub outer_rooms_solid: bool,
+    /// Hold every room of a block that holds its rooms, and keep the nearest blocks' rooms while the
+    /// player is in a dungeon.
+    ///
+    /// Off in the client, which holds rooms as the game does: a block at full detail holds only
+    /// the rooms its buildings' doorways name; the room the player stands in and every room it
+    /// sees are held wherever they are; and in a room that does not see outside, those are the
+    /// only rooms held. Setting it is the control the differential needs (the same arrivals
+    /// either way), and a world builder's view, which draws every room, sets it.
+    pub whole_blocks_held: bool,
+    /// Read the rooms the player may step into next, and make their meshes ready, off the frame,
+    /// so the step that takes them in puts them in rather than making them on its frame. On in
+    /// the client: the rooms held and drawn are the same either way, and only when the work is
+    /// done moves. Off is the control the differential needs.
+    pub rooms_made_ahead: bool,
     /// Carry the server's `PhysicsState` word to the *parts* —
     /// applying the `NODRAW_PS` and `HIDDEN_PS` reactions to the part array.
     ///
@@ -509,6 +523,8 @@ impl Default for SceneConfig {
             part_depth_sort: true,
             release_interiors: true,
             outer_rooms_solid: false,
+            whole_blocks_held: false,
+            rooms_made_ahead: true,
             object_state_draw: true,
             // **`true` matches the client's behavior**, backed by a pixel differential (0 of
             // 307 200 pixels over eleven stations, control 0, 177-579 of 579 parts culled per

@@ -509,11 +509,16 @@ impl LandContext {
         // builds their meshes, and their scripted ones join this block's `emitters` — a
         // dungeon brazier's flame comes exactly as a lamp post's
         // does outdoors.
+        let keep = self
+            .rooms_held
+            .as_ref()
+            .and_then(|l| l.rooms_to_hold(dereth_primitives::LandblockId(block)));
         let (env_cells, cell_statics, cell_lights) = self.bake_env_cells(
             store,
             gpu,
             (block, lb, cells, rooms),
             (shell_list, &shells),
+            keep.as_ref(),
             cell_statics,
             part_degrades,
             degrade_levels,
@@ -620,6 +625,7 @@ impl LandContext {
             Option<ReadyRooms>,
         ),
         shells: (&[dereth_assets::world::BuildInfo], &[bool]),
+        keep: Option<&std::collections::BTreeSet<u32>>,
         want_statics: bool,
         part_degrades: bool,
         degrade_levels: bool,
@@ -635,10 +641,13 @@ impl LandContext {
         WorldError,
     > {
         // The cells as a bake off the frame read them, else read now.
-        let decoded = read.unwrap_or_else(|| self.cells.load_block(store, block));
-        if decoded.is_empty() {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
-        }
+        let mut decoded = read.unwrap_or_else(|| self.cells.load_block(store, block));
+        // A block holds the rooms its rule keeps, not every room it has: its buildings' rooms and
+        // the player's, as the game holds them.
+        let keeps = |d: &dereth_world_data::env_cells::DecodedCell| {
+            keep.is_none_or(|k| k.contains(&d.id.0))
+        };
+        let kept_at: Vec<bool> = decoded.iter().map(keeps).collect();
         // Each cell's mesh made ready off the frame, where it was made for these cells in the
         // light the rooms are lit by now.
         let knobs = ObjectKnobs {
@@ -650,6 +659,17 @@ impl LandContext {
         let mut ready = rooms
             .map(|r| r.for_cells(decoded.len(), self.bake.room_light.as_ref(), knobs))
             .unwrap_or_default();
+        if kept_at.iter().any(|k| !k) {
+            let mut at = kept_at.iter();
+            decoded.retain(|_| at.next().copied().unwrap_or(false));
+            if !ready.is_empty() {
+                let mut at = kept_at.iter();
+                ready.retain(|_| at.next().copied().unwrap_or(false));
+            }
+        }
+        if decoded.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
+        }
         // The interior half of the house barrier and every cell's statics are the world
         // builder's (`interior_content`); this bake draws the cells and the statics.
         let (interior_restrictions, per_cell_statics) = interior_content(&decoded, want_statics);
@@ -717,10 +737,12 @@ impl LandContext {
                 }
                 _ => None,
             };
-            let defer = if self.defer_mips {
-                Some(&mut self.mip_worker)
+            let chains = if self.chains_kept {
+                crate::mip_worker::Chains::Kept(&mut self.mip_worker)
+            } else if self.defer_mips {
+                crate::mip_worker::Chains::Deferred(&mut self.mip_worker)
             } else {
-                None
+                crate::mip_worker::Chains::Inline
             };
             let mut ready_room = ready.get_mut(i).and_then(Option::take);
             let lit = ready_room.as_ref().map(|r| r.lit);
@@ -750,12 +772,12 @@ impl LandContext {
                         &groups,
                         None,
                         Some(&d.cell.frame),
-                        defer.into(),
+                        chains,
                     )
                 }
                 _ => match ready_room {
                     Some(r) => {
-                        build_ready_meshes(store, &mut self.bake, &textures, gpu, r.groups, defer)
+                        build_ready_meshes(store, &mut self.bake, &textures, gpu, r.groups, chains)
                     }
                     None => {
                         let groups = dereth_client_runtime::models::triangulate_cell(
@@ -770,7 +792,7 @@ impl LandContext {
                             &groups,
                             None,
                             Some(&d.cell.frame),
-                            defer.into(),
+                            chains,
                         )
                     }
                 },
@@ -917,11 +939,12 @@ impl LandContext {
                     ),
                 };
                 baker.from_look = side_look;
-                baker.defer = if self.defer_mips {
+                baker.defer = if self.defer_mips || self.chains_kept {
                     Some(&mut self.mip_worker)
                 } else {
                     None
                 };
+                baker.kept_chains = self.chains_kept;
                 for (i, s) in mine.into_iter().filter(|_| !placed) {
                     // LINT-OK: an index into one cell's statics. Not a float.
                     #[allow(clippy::cast_possible_truncation)]
@@ -1140,7 +1163,7 @@ pub(super) struct ReadyRooms {
 /// One cell's mesh made ready: its groups, and whether the room light lit them; the room's own
 /// light as the remaster takes it; and its statics placed.
 #[derive(Debug)]
-struct ReadyRoom {
+pub(super) struct ReadyRoom {
     groups: Vec<ReadyGroup>,
     lit: bool,
     #[cfg(feature = "remaster")]
@@ -1216,6 +1239,31 @@ impl ReadyRooms {
                 }
             })
             .collect();
+        Self {
+            light,
+            knobs,
+            rooms,
+        }
+    }
+
+    /// The rooms' meshes one by one, with the light and the switches they were made with.
+    pub(super) fn into_rooms(
+        self,
+    ) -> (
+        Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+        Option<ObjectKnobs>,
+        Vec<ReadyRoom>,
+    ) {
+        (self.light, self.knobs, self.rooms)
+    }
+
+    /// [`Self::into_rooms`]'s parts put back together, the rooms in the order of the cells they
+    /// will be taken with.
+    pub(super) fn from_rooms(
+        light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+        knobs: Option<ObjectKnobs>,
+        rooms: Vec<ReadyRoom>,
+    ) -> Self {
         Self {
             light,
             knobs,

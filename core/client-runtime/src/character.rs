@@ -1831,6 +1831,9 @@ impl Character {
     /// putting the player back (the force-position blip) does when the distance is within the
     /// body's autonomy blip distance.
     pub fn set_position_simple(&mut self, pos: Position) {
+        // The room it is put in, and the rooms that room sees, held first, as the game takes the
+        // cell it moves the player to.
+        self.land.hold_rooms_for(pos.cell);
         let mut cell = pos.cell;
         let mut origin = pos.frame.origin;
         // **Only for an outdoor position.** The outside-cell conversion also accepts an

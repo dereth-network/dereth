@@ -1034,9 +1034,12 @@ fn every_training_dungeon_placement_is_accounted_for() {
     let store = store();
     let mut gpu = crate::common::test_gpu(800, 600);
     let region = dereth_world_data::landblock::load_region(&store).expect("the region decodes");
+    // The whole dungeon's rooms held, not only the body's room and what it sees, so every
+    // placement of the dungeon is offered.
     let cfg = SceneConfig {
         landblock: TRAINING_DUNGEON,
         start_cell: Some(CellId(0x8602_0102)),
+        whole_blocks_held: true,
         ..SceneConfig::default()
     };
     let mut scene = WorldScene::load(&store, &mut gpu, cfg).expect("the scene loads");

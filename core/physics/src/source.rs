@@ -385,6 +385,13 @@ pub trait LandSource: Send + Sync {
         false
     }
 
+    /// **Is this cell loaded ahead of what stands in it?** Its block's cells are
+    /// ([`Self::cells_loaded_ahead`]), or the cell is a room taken in on its own whose static
+    /// objects are still to be made. Another object that would enter it waits.
+    fn cell_loaded_ahead(&self, cell: CellId) -> bool {
+        self.cells_loaded_ahead(cell.landblock())
+    }
+
     /// The 256-entry land height table from the Region file. Must already have been validated:
     /// rejects the table if any entry is negative or
     /// greater than 800.

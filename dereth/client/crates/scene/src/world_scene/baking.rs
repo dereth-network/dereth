@@ -1,5 +1,6 @@
 //! Building views, object batches and mesh cache residency.
 
+use super::land::{ObjectKnobs, ReadyRooms};
 use super::*;
 
 /// Sutherland–Hodgman against the single plane `w > ε`, in homogeneous clip space.
@@ -1013,77 +1014,456 @@ impl SceneDraw {
         self.blocks.get(&block).is_some_and(|b| b.baked)
     }
 
-    /// Hold the player's room, and every room it sees, when the window holds the room's block
-    /// without its rooms: a room authored far from its own block, which the window, standing
-    /// where the player stands, has left beyond the scenery it grows.
+    /// Draw the rooms the body's land holds, and no others, as the game draws only the rooms it
+    /// holds: on a change of the rooms held (the player's room and the rooms it sees, a block's
+    /// buildings' rooms let go in a dungeon and taken back on leaving it), or of a block's build.
     ///
-    /// Whenever the player's cell changes to a room, the room and its list of the cells it sees
-    /// are taken into the table the client draws and collides with, whichever block they belong
-    /// to; a block held at full detail adds its buildings' rooms on top. So the player always
-    /// stands in a room the client can draw from the inside. Here the rooms are made as a bake of
-    /// the block would make them, its pictures made on the frame, and kept with the block until
-    /// it is built again or released. Their statics are made solid, their scripted and animated
-    /// statics come to life at the next object sync on those bodies, and their house barriers
-    /// fence them, as the block's own bake would have them; the body's physics lets go of the
-    /// bodies and the barriers with the rooms ([`world_build::hold_the_players_rooms`]).
-    ///
-    /// A block still to be built, or one built with its objects, makes its rooms itself, so
-    /// neither is touched: an arrival is built exactly as before.
-    pub(super) fn hold_the_players_room(
+    /// A room the land no longer holds is taken out of its block's drawing with its lights, its
+    /// statics' placements and what they play, and kept a while ([`KeptDraws`]); one it holds that
+    /// no block draws is put in, taken back from those kept or made on the frame, its statics given
+    /// their bodies and their scripts played, and its house barrier written. A block the land is
+    /// still taking its rooms in for, made off the frame, is left as its bake made it until the
+    /// land has them.
+    pub(super) fn hold_the_rooms_held(
         &mut self,
         ws: &mut WorldState,
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
-        self.let_go_of_the_players_rooms(ws, gpu);
+        let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) else {
+            return Ok(());
+        };
+        self.trim_kept_rooms(ws.last_object_time, gpu);
+        self.take_rooms_made_ahead(&land);
+        self.draw_rooms_ahead(store, gpu, ws.last_object_time)?;
+        let key = self.rooms_check_key(&land);
+        if self.rooms_checked == Some(key) {
+            self.rooms_statics_made(&land);
+            return Ok(());
+        }
+        let held: HashSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
+        // The rooms no longer held, out of their blocks and kept.
+        let now = ws.last_object_time;
+        let keys: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
+        for k in &keys {
+            let Some(id) = block_landblock(*k) else {
+                continue;
+            };
+            let Some(b) = self.blocks.get_mut(k) else {
+                continue;
+            };
+            if b.baked && !land.rooms_settled(id) {
+                continue;
+            }
+            let dead: Vec<CellId> = b
+                .env_cells
+                .iter()
+                .map(|c| c.id)
+                .filter(|c| !held.contains(&c.0))
+                .collect();
+            for room in dead {
+                if let Some(r) = take_room_out(b, room) {
+                    self.stats.rooms_undrawn += 1;
+                    self.kept_rooms.keep(room.0, *k, r, now);
+                }
+            }
+        }
+        self.free_evicted_rooms(gpu);
+        // The rooms held that no block draws: kept, or made now.
+        let drawn: HashSet<u32> = self
+            .blocks
+            .values()
+            .flat_map(|b| b.env_cells.iter().map(|c| c.id.0))
+            .collect();
+        let mut put_in = false;
+        let mut wanted: BTreeMap<(i32, i32), Vec<CellId>> = BTreeMap::new();
+        for id in &held {
+            if drawn.contains(id) {
+                continue;
+            }
+            let c = CellId(*id);
+            let block = c.landblock().0;
+            let k = (i32::from(block >> 8), i32::from(block & 0xFF));
+            if self.pending.contains_key(&k) || !self.blocks.contains_key(&k) {
+                continue;
+            }
+            wanted.entry(k).or_default().push(c);
+        }
+        for (k, rooms) in wanted {
+            let mut made_now = Vec::new();
+            let mut back = Vec::new();
+            for room in rooms {
+                if let Some(r) = self.ready_draws.take(room.0) {
+                    self.stats.rooms_drawn_made_ahead += r.draws.len() as u64;
+                    back.push(r);
+                    continue;
+                }
+                // Made ahead and not yet made ready to draw: made ready now, from what the
+                // thread made, rather than made again.
+                if let Some(r) = self.draw_one_made_ahead(store, gpu, room.0)? {
+                    self.stats.rooms_drawn_made_ahead += r.draws.len() as u64;
+                    back.push(r);
+                    continue;
+                }
+                match self.kept_rooms.take(room.0) {
+                    Some(r) => {
+                        self.stats.rooms_drawn_back += r.draws.len() as u64;
+                        back.push(r);
+                    }
+                    None => made_now.push(room),
+                }
+            }
+            if !made_now.is_empty() {
+                if let Some(r) = self.make_rooms(store, gpu, k, &made_now)? {
+                    self.stats.rooms_held_for_the_player += r.draws.len() as u64;
+                    back.push(r);
+                }
+            }
+            for r in back {
+                self.put_rooms_in(ws, store, k, r);
+                put_in = true;
+            }
+        }
+        // A block whose statics were not made yet makes them now, the rooms put in among them.
+        if put_in {
+            self.init_cell_statics(ws, store);
+            self.init_cell_restrictions(ws);
+        }
+        self.stats.rooms_kept = self.kept_rooms.len();
+        self.rooms_checked = Some(self.rooms_check_key(&land));
+        self.rooms_statics_made(&land);
+        self.ask_rooms_ahead(ws, store, &land);
+        Ok(())
+    }
+
+    /// A share of the rooms made ahead made ready to draw on this frame, a few a frame
+    /// ([`ROOMS_DRAWN_AHEAD_A_FRAME`]), so the step that takes them in only puts them in: the
+    /// same work, spread over the frames before the step.
+    fn draw_rooms_ahead(
+        &mut self,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        now: f64,
+    ) -> Result<(), WorldError> {
+        for _ in 0..ROOMS_DRAWN_AHEAD_A_FRAME {
+            let Some(id) = self.made_ahead.first() else {
+                break;
+            };
+            let block = CellId(id).landblock().0;
+            let k = (i32::from(block >> 8), i32::from(block & 0xFF));
+            if let Some(out) = self.draw_one_made_ahead(store, gpu, id)? {
+                self.stats.rooms_made_ahead_on_frames += out.draws.len() as u64;
+                self.ready_draws.keep(id, k, out, now);
+            }
+        }
+        if self.made_ahead.first().is_none() {
+            self.ahead_pictures.clear();
+        }
+        self.free_evicted_rooms(gpu);
+        Ok(())
+    }
+
+    /// Room `id`, made ahead, made ready to draw from what the rooms-ahead thread made; `None`
+    /// where none was made ahead for it, or what was made no longer fits (another land's, or its
+    /// block not in the scene).
+    fn draw_one_made_ahead(
+        &mut self,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        id: u32,
+    ) -> Result<Option<RoomsOut>, WorldError> {
+        let Some((f, d, r, light, knobs)) = self.made_ahead.take(id) else {
+            return Ok(None);
+        };
+        let from = self.current_bake_from();
+        if !from.as_ref().is_some_and(|from| Arc::ptr_eq(&f, from)) {
+            return Ok(None);
+        }
+        let block = d.id.landblock().0;
+        let k = (i32::from(block >> 8), i32::from(block & 0xFF));
+        if !self.blocks.contains_key(&k) {
+            return Ok(None);
+        }
+        let ready = ReadyRooms::from_rooms(light, knobs, vec![r]);
+        self.make_rooms_from(store, gpu, k, d.id.landblock(), vec![d], Some(ready))
+    }
+
+    /// What the rooms-ahead thread has made, taken: each room's mesh kept for the step that takes
+    /// it in, and its geometry handed to the body's land.
+    fn take_rooms_made_ahead(&mut self, land: &dereth_world_data::land_source::DatLandSource) {
+        let Some(worker) = self.land.rooms_ahead.as_ref() else {
+            return;
+        };
+        for made in worker.take() {
+            self.keep_made_ahead(land, made);
+        }
+    }
+
+    fn keep_made_ahead(
+        &mut self,
+        land: &dereth_world_data::land_source::DatLandSource,
+        (asked, from, pictures, rooms, light, knobs): bake_worker::RoomsAheadMade,
+    ) {
+        self.rooms_ahead_answered = self.rooms_ahead_answered.max(asked);
+        for (surface, t) in pictures {
+            self.ahead_pictures.insert(surface, Arc::new(t));
+        }
+        land.offer_rooms_ahead(
+            rooms
+                .iter()
+                .map(|(d, g, _)| (d.id.0, Arc::clone(g)))
+                .collect(),
+        );
+        for (d, _, r) in rooms {
+            self.made_ahead
+                .keep(d.id.0, (Arc::clone(&from), d, r, light.clone(), knobs));
+        }
+    }
+
+    /// Ask the rooms-ahead thread for the rooms the player may step into next: the rooms each
+    /// neighbour of the player's room sees, and the neighbour, that are not held, kept or made
+    /// ahead already. Asked again on each change of the player's room.
+    fn ask_rooms_ahead(
+        &mut self,
+        ws: &WorldState,
+        store: &RetailDatStore,
+        land: &dereth_world_data::land_source::DatLandSource,
+    ) {
+        if !self.cfg.rooms_made_ahead || !land.rooms_by_sight() || self.land.objects.is_some() {
+            return;
+        }
         let Some(cell) = ws.character.as_ref().map(|c| c.position().cell) else {
-            return Ok(());
+            return;
         };
-        if dereth_physics::landdefs::is_outdoors(cell) || cell.0 == 0 {
-            return Ok(());
+        if cell.0 & 0xFFFF < 0x100 || self.rooms_ahead_for == Some(cell) {
+            return;
         }
-        #[allow(clippy::cast_possible_truncation)]
-        // LINT-OK: the top half of a cell id. Not a float conversion.
-        let block = (cell.0 >> 16) as u16;
-        let key = (i32::from(block >> 8), i32::from(block & 0xFF));
-        if self.pending.contains_key(&key) {
-            return Ok(());
-        }
-        let Some(held) = self.blocks.get(&key) else {
-            return Ok(());
+        let Some(own) = dereth_physics::LandSource::env_cell(land, cell) else {
+            return;
         };
-        if held.baked || held.env_cells.iter().any(|c| c.id == cell) {
-            return Ok(());
-        }
-        if self.players_room_held == Some((cell, held.cells_serial)) {
-            return Ok(());
-        }
-        self.players_room_held = Some((cell, held.cells_serial));
-        let decoded = self.land.cells.load_block(store, block);
-        let Some(own) = decoded.iter().find(|d| d.id == cell) else {
-            return Ok(());
-        };
+        self.rooms_ahead_for = Some(cell);
+        self.rooms_ahead_next.clear();
         let base = cell.0 & 0xFFFF_0000;
-        let mut wanted: HashSet<u32> = own
-            .cell
-            .visible_cells
-            .iter()
-            .map(|&c| base | u32::from(c))
-            .collect();
-        wanted.insert(cell.0);
-        for c in &held.env_cells {
-            wanted.remove(&c.id.0);
+        let mut wanted: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        for p in &own.portals {
+            if p.other_cell_id == 0xFFFF_FFFF {
+                continue;
+            }
+            let next = if p.other_cell_id <= 0xFFFF {
+                base | p.other_cell_id
+            } else {
+                p.other_cell_id
+            };
+            self.rooms_ahead_next.insert(next);
+            wanted.insert(next);
+            if let Some(g) = dereth_physics::LandSource::env_cell(land, CellId(next)) {
+                wanted.extend(g.stab_list.iter().map(|c| c.0));
+            }
         }
-        let picked: Vec<dereth_world_data::env_cells::DecodedCell> = decoded
-            .into_iter()
-            .filter(|d| wanted.contains(&d.id.0))
+        let drawn: HashSet<u32> = self
+            .blocks
+            .values()
+            .flat_map(|b| b.env_cells.iter().map(|c| c.id.0))
             .collect();
-        let Some(lb) =
-            read_landblock_on(store, &self.land.region.land_defs.land_grid(), key.0, key.1)
-        else {
-            return Ok(());
+        // A kept drawing the next step may want is kept afresh: otherwise its time can run out
+        // before the step, and it is made again on the step's frame.
+        for k in &wanted {
+            self.kept_rooms.keep_afresh(*k, ws.last_object_time);
+        }
+        let rooms: Vec<CellId> = wanted
+            .into_iter()
+            // A room the land still keeps is read, not drawn: its drawing is made ahead too.
+            .filter(|k| {
+                !drawn.contains(k)
+                    && !self.kept_rooms.holds(*k)
+                    && !self.ready_draws.holds(*k)
+                    && !self.made_ahead.holds(*k)
+            })
+            .map(CellId)
+            .collect();
+        if rooms.is_empty() {
+            return;
+        }
+        if self.land.rooms_ahead.is_none() && !self.land.rooms_ahead_failed {
+            self.land.rooms_ahead = bake_worker::RoomsAheadWorker::start();
+            self.land.rooms_ahead_failed = self.land.rooms_ahead.is_none();
+        }
+        let knobs = ObjectKnobs {
+            part_degrades: self.cfg.part_degrades,
+            degrade_levels: self.cfg.degrade_levels,
+            static_billboards: self.cfg.static_billboards,
+            lod_object_guard: self.cfg.lod_object_guard,
         };
-        let info = dereth_client_runtime::world_build::read_lbi(store, key.0, key.1);
+        let from = self.bake_from(store, knobs);
+        let known: HashSet<DataId> = self
+            .land
+            .bake
+            .surfaces
+            .keys()
+            .filter(|k| k.appearance == SurfaceAppearance::default())
+            .filter_map(|k| k.surface)
+            .chain(self.ahead_pictures.keys().copied())
+            .collect();
+        if let Some(worker) = self.land.rooms_ahead.as_ref() {
+            let block = cell.landblock().0;
+            self.stats.rooms_asked_ahead += 1;
+            worker.ask(
+                (i32::from(block >> 8), i32::from(block & 0xFF)),
+                rooms,
+                from,
+                self.stats.rooms_asked_ahead,
+                Arc::new(known),
+            );
+        }
+    }
+
+    /// A step into a room next to the one the rooms ahead were asked for, taken before the
+    /// rooms-ahead thread answered, waits for its answer: otherwise the land reads those rooms and
+    /// the frame makes them again beside the thread, which was making the same rooms (on a slow
+    /// machine one step's frame made a hundred rooms so, for nearly two seconds). The thread is
+    /// partway through them, so the wait is never longer than the frame's own making.
+    pub(super) fn wait_for_the_steps_rooms(&mut self, ws: &WorldState) {
+        if self.rooms_ahead_answered >= self.stats.rooms_asked_ahead {
+            return;
+        }
+        let Some(cell) = ws.character.as_ref().map(|c| c.position().cell) else {
+            return;
+        };
+        if self.rooms_ahead_for == Some(cell) || !self.rooms_ahead_next.contains(&cell.0) {
+            return;
+        }
+        self.stats.steps_waited_for_rooms_ahead += 1;
+        self.wait_for_rooms_made_ahead(ws);
+    }
+
+    /// Wait for the rooms-ahead thread to make what it was asked for last, and take it: for a
+    /// caller that must know the rooms are there before the player steps (the tests).
+    pub fn wait_for_rooms_made_ahead(&mut self, ws: &WorldState) {
+        let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) else {
+            return;
+        };
+        self.take_rooms_made_ahead(&land);
+        // The ask made last always runs; one it took the place of never answers.
+        while self.rooms_ahead_answered < self.stats.rooms_asked_ahead {
+            let Some(made) = self.land.rooms_ahead.as_ref().and_then(|w| w.wait()) else {
+                return;
+            };
+            self.keep_made_ahead(&land, made);
+        }
+    }
+
+    /// The rooms the land took in that wait for their static objects have them once their block
+    /// draws them with its statics made, or where no block of the scene could make any.
+    fn rooms_statics_made(&self, land: &dereth_world_data::land_source::DatLandSource) {
+        let ahead = land.rooms_ahead();
+        if ahead.is_empty() {
+            return;
+        }
+        let made: Vec<CellId> = ahead
+            .into_iter()
+            .filter(|r| {
+                let block = r.landblock().0;
+                let k = (i32::from(block >> 8), i32::from(block & 0xFF));
+                match self.blocks.get(&k) {
+                    None => !self.pending.contains_key(&k),
+                    Some(b) => {
+                        (b.sim.statics_registered || !self.cfg.cell_statics)
+                            && b.env_cells.iter().any(|c| c.id == *r)
+                    }
+                }
+            })
+            .collect();
+        land.statics_made_for(&made);
+    }
+
+    /// What [`Self::hold_the_rooms_held`] last looked at: the land's rooms held, and the blocks
+    /// and their builds.
+    fn rooms_check_key(
+        &self,
+        land: &dereth_world_data::land_source::DatLandSource,
+    ) -> (u64, u64, usize) {
+        let builds = self
+            .blocks
+            .values()
+            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b.cells_serial));
+        (land.held_serial(), builds, self.blocks.len())
+    }
+
+    /// Rooms `rooms` of block `k` made on the frame, as a bake of the block would make them, its
+    /// pictures made now. `None` for a block the files do not hold.
+    fn make_rooms(
+        &mut self,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        k: (i32, i32),
+        rooms: &[CellId],
+    ) -> Result<Option<RoomsOut>, WorldError> {
+        let Some(block) = block_landblock(k) else {
+            return Ok(None);
+        };
+        // The rooms made ahead, from what the frame would make them from now, with their meshes;
+        // the rest read and made on the frame.
+        let from = self.current_bake_from();
+        let mut ahead = Vec::new();
+        let mut light = None;
+        let mut knobs = None;
+        let mut picked: Vec<dereth_world_data::env_cells::DecodedCell> = Vec::new();
+        for c in rooms {
+            match self.made_ahead.take(c.0) {
+                Some((f, d, r, l, kn))
+                    if from.as_ref().is_some_and(|from| Arc::ptr_eq(&f, from)) =>
+                {
+                    light = l;
+                    knobs = kn;
+                    ahead.push((d, r));
+                }
+                _ => {
+                    if let Some(d) = self.land.cells.load_cell(store, *c) {
+                        picked.push(d);
+                    }
+                }
+            }
+        }
+        let made_ahead = if ahead.is_empty() {
+            None
+        } else {
+            self.stats.rooms_taken_made_ahead += ahead.len() as u64;
+            let (cells, ready): (Vec<_>, Vec<_>) = ahead.into_iter().unzip();
+            Some((cells, ReadyRooms::from_rooms(light, knobs, ready)))
+        };
+        let mut out: Option<RoomsOut> = None;
+        if let Some((cells, ready)) = made_ahead {
+            out = self.make_rooms_from(store, gpu, k, block, cells, Some(ready))?;
+        }
+        if picked.is_empty() {
+            return Ok(out);
+        }
+        let more = self.make_rooms_from(store, gpu, k, block, picked, None)?;
+        Ok(match (out, more) {
+            (Some(mut a), Some(b)) => {
+                a.append(b);
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        })
+    }
+
+    /// Rooms `picked` of block `k` made on the frame, their meshes taken from `ready` where they
+    /// were made ahead.
+    fn make_rooms_from(
+        &mut self,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+        k: (i32, i32),
+        block: dereth_primitives::LandblockId,
+        picked: Vec<dereth_world_data::env_cells::DecodedCell>,
+        ready: Option<ReadyRooms>,
+    ) -> Result<Option<RoomsOut>, WorldError> {
+        let Some(lb) = read_landblock_on(store, &self.land.region.land_defs.land_grid(), k.0, k.1)
+        else {
+            return Ok(None);
+        };
+        let info = dereth_client_runtime::world_build::read_lbi(store, k.0, k.1);
         let shell_list = info.as_ref().map_or(&[][..], |i| &i.buildings[..]);
         let shells: Vec<bool> = shell_list
             .iter()
@@ -1095,14 +1475,26 @@ impl SceneDraw {
             })
             .collect();
         // Made whole on the frame: there is no bake of the block to queue again for pictures
-        // still being made.
+        // still being made. The pictures made ahead for these rooms are taken rather than made.
         let defer = std::mem::replace(&mut self.land.defer_mips, false);
+        // Pictures made ahead bring their chains, which the worker keeps for the upload to take.
+        self.land.chains_kept = ready.is_some();
+        self.land.bake.prefetched.clear();
+        if ready.is_some() {
+            for (surface, t) in &self.ahead_pictures {
+                if let Some((key, chain)) = &t.chain {
+                    self.land.mip_worker.offer(*key, Arc::clone(chain));
+                }
+                self.land.bake.prefetched.insert(*surface, Arc::clone(t));
+            }
+        }
         let (mut emitters, mut restrictions) = (Vec::new(), Vec::new());
         let made = self.land.bake_env_cells(
             store,
             gpu,
-            (block, &lb, Some(picked), None),
+            (block.0, &lb, Some(picked), ready),
             (shell_list, &shells),
+            None,
             self.cfg.cell_statics,
             self.cfg.part_degrades,
             self.cfg.degrade_levels,
@@ -1111,120 +1503,150 @@ impl SceneDraw {
             &mut restrictions,
         );
         self.land.defer_mips = defer;
+        self.land.chains_kept = false;
+        self.land.bake.prefetched.clear();
         self.land.bake.forget_provisional();
         if let Some(look) = self.land.objects.as_mut() {
             look.cache.forget_provisional();
         }
-        let (rooms, statics, lights) = made?;
-        let count = rooms.len() as u64;
-        // The rooms' statics made solid, a room whose statics already have bodies (kept from the
-        // block's own bake) keeping those; and each scripted one's live object on its body.
-        let bodies = {
-            let WorldState {
-                character,
-                cell_static_objects,
-                ..
-            } = &mut *ws;
-            character.as_mut().map_or_else(Vec::new, |c| {
-                cell_static_objects.init(store, &mut c.world, &statics)
-            })
-        };
-        for p in &mut emitters {
-            if let crate::particles::StaticSlot::Cell(i) = p.slot {
-                p.body = bodies.get(i).copied().flatten();
-            }
-        }
-        if let Some(b) = self.blocks.get_mut(&key) {
-            b.env_cells.extend(rooms);
-            b.cell_lights.extend(lights);
-            // Hosts for the rooms' scripted statics at the next object sync, after those already
-            // offered one; the rooms' house barriers, registered below.
-            b.emitters.extend(emitters);
-            if !restrictions.is_empty() {
-                b.sim.cell_restrictions.extend(restrictions);
-                b.sim.restrictions_registered = false;
-            }
-            b.cells_serial = super::next_cells_serial();
-            b.levels_chosen = None;
-            #[cfg(feature = "remaster")]
-            {
-                b.remaster_generation = next_remaster_generation();
-            }
-            self.players_room_held = Some((cell, b.cells_serial));
-        }
-        self.stats.rooms_held_for_the_player += count;
-        // Not left to a frame that builds a block: a frame of standing still builds none.
-        self.init_cell_restrictions(ws);
-        Ok(())
+        let (draws, statics, lights) = made?;
+        Ok(Some(RoomsOut {
+            draws,
+            lights,
+            statics,
+            emitters,
+            restrictions,
+        }))
     }
 
-    /// Let go of the drawing of the rooms held for the player that the player no longer stands
-    /// in or sees: those the body's physics has let go of
-    /// ([`world_build::hold_the_players_rooms`]), as the game lets go of the last cell's rooms on a
-    /// change of the player's cell. Only a block held without its rooms holds such rooms.
-    fn let_go_of_the_players_rooms(&mut self, ws: &WorldState, gpu: &mut Gpu) {
-        let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) else {
+    /// Rooms `r` put into block `k`'s drawing, their statics given bodies and their house
+    /// barriers written in the body's world.
+    fn put_rooms_in(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        k: (i32, i32),
+        r: RoomsOut,
+    ) {
+        let Some(b) = self.blocks.get_mut(&k) else {
+            let mut gone = vec![r];
+            self.release_rooms(&mut gone);
             return;
         };
-        let wanted: HashSet<u32> = land.players_rooms().iter().map(|c| c.0).collect();
-        let mut gone: Vec<EnvCellDraw> = Vec::new();
-        for b in self.blocks.values_mut().filter(|b| !b.baked) {
-            if b.env_cells.iter().all(|c| wanted.contains(&c.id.0)) {
-                continue;
+        let RoomsOut {
+            draws,
+            lights,
+            statics,
+            emitters,
+            restrictions,
+        } = r;
+        let first_static = b.sim.cell_statics.len();
+        let first_emitter = b.emitters.len();
+        b.sim.cell_statics.extend(statics);
+        for mut e in emitters {
+            if let crate::particles::StaticSlot::Cell(i) = e.slot {
+                e.slot = crate::particles::StaticSlot::Cell(first_static + i);
             }
-            let (keep, drop): (Vec<_>, Vec<_>) = std::mem::take(&mut b.env_cells)
-                .into_iter()
-                .partition(|c| wanted.contains(&c.id.0));
-            b.env_cells = keep;
-            b.cell_lights.retain(|l| wanted.contains(&l.cell.0));
-            // Their house barriers, which the body's physics has let go of with the rooms, and
-            // their scripted statics with the hosts brought to life for them.
-            b.sim
-                .cell_restrictions
-                .retain(|(c, _)| wanted.contains(&c.0));
-            let kept: Vec<bool> = b
-                .emitters
-                .iter()
-                .map(|p| wanted.contains(&p.cell.0))
-                .collect();
-            if kept.contains(&false) {
-                let mut moved_to = Vec::with_capacity(kept.len());
-                let mut n = 0;
-                for &k in &kept {
-                    moved_to.push(n);
-                    n += usize::from(k);
-                }
-                b.hosts_spawned = kept.iter().take(b.hosts_spawned).filter(|k| **k).count();
-                let mut at = 0;
-                b.emitters.retain(|_| {
-                    at += 1;
-                    kept[at - 1]
-                });
-                b.hosts
-                    .retain(|h| kept.get(h.placement).copied().unwrap_or(false));
-                for h in &mut b.hosts {
-                    h.placement = moved_to[h.placement];
-                }
-            }
-            b.cells_serial = super::next_cells_serial();
-            b.levels_chosen = None;
-            #[cfg(feature = "remaster")]
-            {
-                b.remaster_generation = next_remaster_generation();
-            }
-            gone.extend(drop);
+            e.body = None;
+            b.emitters.push(e);
         }
+        b.env_cells.extend(draws);
+        b.cell_lights.extend(lights);
+        b.sim.cell_restrictions.extend(restrictions.iter().copied());
+        b.cells_serial = super::next_cells_serial();
+        b.levels_chosen = None;
+        #[cfg(feature = "remaster")]
+        {
+            b.remaster_generation = next_remaster_generation();
+        }
+        // The body's world: their statics' bodies and their house barriers.
+        let WorldState {
+            character,
+            cell_static_objects,
+            ..
+        } = ws;
+        let Some(c) = character.as_mut() else {
+            return;
+        };
+        if self.cfg.cell_statics && b.sim.statics_registered {
+            cell_static_objects.mesh_collision = self.cfg.mesh_collision;
+            let bodies =
+                cell_static_objects.init(store, &mut c.world, &b.sim.cell_statics[first_static..]);
+            for e in &mut b.emitters[first_emitter..] {
+                if let crate::particles::StaticSlot::Cell(i) = e.slot {
+                    e.body = bodies.get(i - first_static).copied().flatten();
+                }
+            }
+        }
+        if b.sim.restrictions_registered {
+            for &(cell, obj) in &restrictions {
+                c.world.set_cell_restriction(cell, Some(obj));
+            }
+        }
+        // What their statics play, brought to life now where the block's are already (else at
+        // the next object sync, with the block's).
+        if b.hosts_spawned >= first_emitter {
+            if let Some(assets) = ws.anim_assets.as_ref() {
+                b.hosts_spawned = b.emitters.len();
+                let assets: Arc<dyn dereth_animation::data::AnimAssets> = Arc::clone(assets) as _;
+                #[allow(clippy::cast_precision_loss)] // a block index, 0..=254
+                let origin = (
+                    k.0 as f32 * dereth_terrain::consts::BLOCK_LENGTH,
+                    k.1 as f32 * dereth_terrain::consts::BLOCK_LENGTH,
+                );
+                for slot in first_emitter..b.emitters.len() {
+                    if let Some(host) = crate::particles::EmitterHost::spawn(
+                        &assets,
+                        &b.emitters[slot],
+                        slot,
+                        origin,
+                    ) {
+                        b.hosts.push(host);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Free the kept rooms past what is kept: their pictures' links given back.
+    fn trim_kept_rooms(&mut self, now: f64, gpu: &mut Gpu) {
+        self.kept_rooms.use_time(now);
+        self.free_evicted_rooms(gpu);
+    }
+
+    /// The rooms [`KeptDraws`] has let go of, their pictures' links given back.
+    fn free_evicted_rooms(&mut self, gpu: &mut Gpu) {
+        let mut gone = self.kept_rooms.take_evicted();
+        gone.extend(self.ready_draws.take_evicted());
         if gone.is_empty() {
             return;
         }
-        self.players_room_held = None;
-        let (_, inside) = Self::slots_of(&[], &[], &gone);
+        // A room the next step may want can be among them: what is made ahead is asked again.
+        self.rooms_ahead_for = None;
+        self.release_rooms_on(gpu, &mut gone);
+    }
+
+    /// Give back the links of every room kept: the scene's drawing goes.
+    pub(super) fn release_kept_rooms(&mut self, gpu: &mut Gpu) {
+        let mut gone = self.kept_rooms.take_all();
+        gone.extend(self.ready_draws.take_all());
+        self.release_rooms_on(gpu, &mut gone);
+    }
+
+    fn release_rooms_on(&mut self, gpu: &mut Gpu, gone: &mut Vec<RoomsOut>) {
+        let draws: Vec<EnvCellDraw> = gone.drain(..).flat_map(|r| r.draws).collect();
+        let (_, inside) = Self::slots_of(&[], &[], &draws);
         for (slot, from_look) in inside {
             self.stats.block_texture_releases += 1;
             if self.release_look_texture(gpu, slot, from_look) {
                 self.stats.block_textures_freed += 1;
             }
         }
+    }
+
+    /// Rooms put in for a block no longer there go with the next release.
+    fn release_rooms(&mut self, gone: &mut Vec<RoomsOut>) {
+        self.kept_rooms.evicted.append(gone);
     }
 
     pub(super) fn wants_objects(&self, ws: &WorldState, xi: u32, yi: u32) -> bool {
@@ -1719,5 +2141,303 @@ impl AppearanceKey {
                 .map(|x| (x.part_index, x.part_id))
                 .collect(),
         }
+    }
+}
+
+/// The landblock of window block `(x, y)`.
+fn block_landblock((x, y): (i32, i32)) -> Option<dereth_primitives::LandblockId> {
+    let x = u16::try_from(x).ok().filter(|v| *v <= 0xFE)?;
+    let y = u16::try_from(y).ok().filter(|v| *v <= 0xFE)?;
+    Some(dereth_primitives::LandblockId((x << 8) | y))
+}
+
+/// Rooms out of a block's drawing, or made for it: their drawing, their lights, their statics'
+/// placements, the placements among those that play a script (each naming its static by its
+/// place in `statics`), and their house barriers.
+#[derive(Debug, Default)]
+pub(super) struct RoomsOut {
+    draws: Vec<EnvCellDraw>,
+    lights: Vec<CellLightObj>,
+    statics: Vec<dereth_world_data::env_cells::CellStatic>,
+    emitters: Vec<EmitterPlacement>,
+    restrictions: Vec<(CellId, dereth_primitives::ObjectId)>,
+}
+
+impl RoomsOut {
+    /// `other` after these: its statics' places among them moved past these.
+    fn append(&mut self, other: RoomsOut) {
+        let first = self.statics.len();
+        self.draws.extend(other.draws);
+        self.lights.extend(other.lights);
+        self.statics.extend(other.statics);
+        for mut e in other.emitters {
+            if let crate::particles::StaticSlot::Cell(i) = e.slot {
+                e.slot = crate::particles::StaticSlot::Cell(first + i);
+            }
+            self.emitters.push(e);
+        }
+        self.restrictions.extend(other.restrictions);
+    }
+}
+
+/// One room made ahead: what it was made from, the room read, its mesh made ready, and the light
+/// and switches that was made with.
+pub(super) type MadeAheadRoom = (
+    Arc<super::bake_worker::BakeFrom>,
+    dereth_world_data::env_cells::DecodedCell,
+    super::land::ReadyRoom,
+    Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+    Option<super::land::ObjectKnobs>,
+);
+
+/// The rooms made ahead and not yet taken in, at most
+/// [`dereth_world_data::land_source::ROOMS_READ_AHEAD_MOST`]: past that, the one made longest ago
+/// goes.
+#[derive(Default)]
+pub(super) struct MadeAhead {
+    rooms: BTreeMap<u32, (u64, MadeAheadRoom)>,
+    next: u64,
+}
+
+impl std::fmt::Debug for MadeAhead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MadeAhead")
+            .field("rooms", &self.rooms.len())
+            .finish()
+    }
+}
+
+impl MadeAhead {
+    fn keep(&mut self, id: u32, room: MadeAheadRoom) {
+        self.next += 1;
+        self.rooms.insert(id, (self.next, room));
+        while self.rooms.len() > dereth_world_data::land_source::ROOMS_READ_AHEAD_MOST {
+            let Some(oldest) = self
+                .rooms
+                .iter()
+                .min_by_key(|(_, (seq, _))| *seq)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            self.rooms.remove(&oldest);
+        }
+    }
+
+    fn take(&mut self, id: u32) -> Option<MadeAheadRoom> {
+        self.rooms.remove(&id).map(|(_, r)| r)
+    }
+
+    fn holds(&self, id: u32) -> bool {
+        self.rooms.contains_key(&id)
+    }
+
+    /// The room made ahead longest ago.
+    fn first(&self) -> Option<u32> {
+        self.rooms
+            .iter()
+            .min_by_key(|(_, (seq, _))| *seq)
+            .map(|(k, _)| *k)
+    }
+}
+
+/// How many rooms made ahead are made ready to draw on one frame.
+pub(super) const ROOMS_DRAWN_AHEAD_A_FRAME: usize = 8;
+
+/// Room `room` taken out of block `b`'s drawing, with what is its: its lights, its statics'
+/// placements and the scripts they play (their hosts stopped), and its house barrier. `None`
+/// where the block does not draw it.
+fn take_room_out(b: &mut BlockDraw, room: CellId) -> Option<RoomsOut> {
+    let at = b.env_cells.iter().position(|c| c.id == room)?;
+    let draw = b.env_cells.remove(at);
+    let (lights, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut b.cell_lights)
+        .into_iter()
+        .partition(|l| l.cell == room);
+    b.cell_lights = rest;
+    // Its statics out of the block's list, the rest renumbered.
+    let mut new_index: Vec<Option<usize>> = Vec::with_capacity(b.sim.cell_statics.len());
+    let mut theirs_index: Vec<Option<usize>> = Vec::with_capacity(b.sim.cell_statics.len());
+    let mut statics = Vec::new();
+    let mut kept = Vec::new();
+    for s in std::mem::take(&mut b.sim.cell_statics) {
+        if s.cell == room {
+            new_index.push(None);
+            theirs_index.push(Some(statics.len()));
+            statics.push(s);
+        } else {
+            new_index.push(Some(kept.len()));
+            theirs_index.push(None);
+            kept.push(s);
+        }
+    }
+    b.sim.cell_statics = kept;
+    // Its scripts out of the block's, the rest renumbered, and their hosts with them.
+    let mut emitter_index: Vec<Option<usize>> = Vec::with_capacity(b.emitters.len());
+    let mut emitters = Vec::new();
+    let mut staying = Vec::new();
+    for mut e in std::mem::take(&mut b.emitters) {
+        let mine = e.cell == room
+            || matches!(e.slot, crate::particles::StaticSlot::Cell(i) if theirs_index.get(i).copied().flatten().is_some());
+        if mine {
+            if let crate::particles::StaticSlot::Cell(i) = e.slot {
+                e.slot = crate::particles::StaticSlot::Cell(
+                    theirs_index.get(i).copied().flatten().unwrap_or(0),
+                );
+            }
+            e.body = None;
+            emitter_index.push(None);
+            emitters.push(e);
+        } else {
+            if let crate::particles::StaticSlot::Cell(i) = e.slot {
+                e.slot = crate::particles::StaticSlot::Cell(
+                    new_index.get(i).copied().flatten().unwrap_or(0),
+                );
+            }
+            emitter_index.push(Some(staying.len()));
+            staying.push(e);
+        }
+    }
+    b.emitters = staying;
+    // Of those already offered a host, the ones staying: the next spawn starts after them.
+    b.hosts_spawned = emitter_index
+        .iter()
+        .take(b.hosts_spawned)
+        .filter(|i| i.is_some())
+        .count();
+    b.hosts.retain_mut(
+        |h| match emitter_index.get(h.placement).copied().flatten() {
+            Some(i) => {
+                h.placement = i;
+                true
+            }
+            None => false,
+        },
+    );
+    let (restrictions, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut b.sim.cell_restrictions)
+        .into_iter()
+        .partition(|(c, _)| *c == room);
+    b.sim.cell_restrictions = rest;
+    b.cells_serial = super::next_cells_serial();
+    b.levels_chosen = None;
+    #[cfg(feature = "remaster")]
+    {
+        b.remaster_generation = next_remaster_generation();
+    }
+    Some(RoomsOut {
+        draws: vec![draw],
+        lights,
+        statics,
+        emitters,
+        restrictions,
+    })
+}
+
+/// Rooms taken out of the drawing and kept, as the game keeps a released room a while: one drawn
+/// again soon is put back rather than made again. At most
+/// [`dereth_world_data::land_source::KEPT_ROOMS_MOST`], and past
+/// [`dereth_world_data::land_source::KEPT_ROOMS_SETTLED`] each goes once it has been kept
+/// [`dereth_world_data::land_source::KEPT_ROOMS_SECONDS`], one at a time; what goes waits in
+/// [`Self::evicted`] for its links to be given back.
+#[derive(Debug, Default)]
+pub(super) struct KeptDraws {
+    rooms: BTreeMap<u32, (u64, f64, RoomsOut)>,
+    order: BTreeMap<u64, u32>,
+    next: u64,
+    evicted: Vec<RoomsOut>,
+    /// The most kept, where it is not [`dereth_world_data::land_source::KEPT_ROOMS_MOST`].
+    most: Option<usize>,
+}
+
+impl KeptDraws {
+    /// Rooms made ahead and not drawn yet, kept the same way but at most `most`, and never for
+    /// time alone.
+    pub(super) fn made_ahead(most: usize) -> Self {
+        Self {
+            most: Some(most),
+            ..Self::default()
+        }
+    }
+
+    fn keep(&mut self, id: u32, _block: (i32, i32), r: RoomsOut, now: f64) {
+        let most = self
+            .most
+            .unwrap_or(dereth_world_data::land_source::KEPT_ROOMS_MOST);
+        if let Some((seq, _, old)) = self.rooms.remove(&id) {
+            self.order.remove(&seq);
+            self.evicted.push(old);
+        }
+        self.next += 1;
+        self.rooms.insert(id, (self.next, now, r));
+        self.order.insert(self.next, id);
+        while self.rooms.len() > most {
+            if let Some((_, oldest)) = self.order.pop_first() {
+                if let Some((_, _, r)) = self.rooms.remove(&oldest) {
+                    self.evicted.push(r);
+                }
+            }
+        }
+    }
+
+    /// Room `id`, if kept, counted as let go at `now`: the last to go.
+    fn keep_afresh(&mut self, id: u32, now: f64) {
+        let Some(entry) = self.rooms.get_mut(&id) else {
+            return;
+        };
+        self.order.remove(&entry.0);
+        self.next += 1;
+        entry.0 = self.next;
+        entry.1 = now;
+        self.order.insert(self.next, id);
+    }
+
+    fn take(&mut self, id: u32) -> Option<RoomsOut> {
+        let (seq, _, r) = self.rooms.remove(&id)?;
+        self.order.remove(&seq);
+        Some(r)
+    }
+
+    fn use_time(&mut self, now: f64) {
+        use dereth_world_data::land_source::{KEPT_ROOMS_SECONDS, KEPT_ROOMS_SETTLED};
+        if self.rooms.len() <= KEPT_ROOMS_SETTLED {
+            return;
+        }
+        let Some((&seq, &id)) = self.order.first_key_value() else {
+            return;
+        };
+        if self
+            .rooms
+            .get(&id)
+            .is_some_and(|(_, at, _)| at + KEPT_ROOMS_SECONDS < now)
+        {
+            self.order.remove(&seq);
+            if let Some((_, _, r)) = self.rooms.remove(&id) {
+                self.evicted.push(r);
+            }
+        }
+    }
+
+    fn take_evicted(&mut self) -> Vec<RoomsOut> {
+        std::mem::take(&mut self.evicted)
+    }
+
+    pub(super) fn take_all(&mut self) -> Vec<RoomsOut> {
+        self.order.clear();
+        let mut out = self.take_evicted();
+        out.extend(
+            std::mem::take(&mut self.rooms)
+                .into_values()
+                .map(|(_, _, r)| r),
+        );
+        out
+    }
+
+    /// How many rooms are kept.
+    pub(super) fn len(&self) -> usize {
+        self.rooms.len()
+    }
+
+    /// Whether room `id` is kept.
+    pub(super) fn holds(&self, id: u32) -> bool {
+        self.rooms.contains_key(&id)
     }
 }

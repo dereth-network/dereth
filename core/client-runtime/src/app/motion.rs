@@ -83,9 +83,11 @@ pub(super) fn apply_player_teleport_at(
     // LINT-OK: a cell id's top 16 bits are its landblock. Not a float conversion.
     let block = dereth_primitives::LandblockId((pos.cell.0 >> 16) as u16);
     character.land().load_block_cells_ahead(block);
+    // The room it is put in, and the rooms that room sees, at once, as the game takes them.
+    character.land().hold_rooms_for(pos.cell);
     // A block whose static objects are not in yet is, for the body, a block not loaded: it waits
     // out of the world for them, and enters at its destination once they are.
-    if dereth_physics::LandSource::cells_loaded_ahead(character.land().as_ref(), block) {
+    if dereth_physics::LandSource::cell_loaded_ahead(character.land().as_ref(), pos.cell) {
         character.wait_for_cells_at(pos);
     } else {
         character.teleport(pos);
@@ -132,6 +134,7 @@ pub fn complete_player_blip_at(
     // LINT-OK: a cell id's top 16 bits are its landblock. Not a float conversion.
     let block = dereth_primitives::LandblockId((pos.cell.0 >> 16) as u16);
     character.land().load_block_cells_ahead(block);
+    character.land().hold_rooms_for(pos.cell);
     character.set_position_simple(pos);
     let far = character
         .world

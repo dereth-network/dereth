@@ -1,0 +1,323 @@
+//! A dungeon's rooms drawn as they are held, room to room: a walk through Drudge Hideout's
+//! portals to its far end and back. The rooms the player may step into next made ahead change no room held or
+//! drawn and no pixel, and spare the step's frame the making; and a room taken in on a step brings
+//! its furniture's bodies, which go with it when it is let go.
+//! Fixture: the retail dats' Drudge Hideout (landblock 0x019E) and a hardware device.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use dereth_client_runtime::objects::ObjectStream;
+use dereth_client_runtime::scene::SceneConfig;
+use dereth_dat::RetailDatStore;
+use dereth_primitives::{CellId, Frame, LocalTime, Position, Quat};
+use dereth_render::device::Gpu;
+use dereth_scene::world_scene::{SceneReads, SceneWrites, WorldScene};
+
+const DRUDGE: u16 = 0x019E;
+const START: CellId = CellId(0x019E_0114);
+/// Frames run after each step, as a walk across a room takes them.
+const FRAMES_A_STEP: usize = 20;
+
+fn store() -> Arc<RetailDatStore> {
+    Arc::new(crate::common::dat_store())
+}
+
+/// The hideout with a body standing in its room 0x0114; `ahead` makes the next rooms ahead.
+fn scene(store: &Arc<RetailDatStore>, gpu: &mut Gpu, ahead: bool) -> WorldScene {
+    let cfg = SceneConfig {
+        landblock: DRUDGE,
+        start_cell: Some(START),
+        particles: false,
+        rooms_made_ahead: ahead,
+        ..SceneConfig::default()
+    };
+    let mut scene = WorldScene::load(store, gpu, cfg).expect("the scene loads");
+    let region = dereth_world_data::landblock::load_region(store).expect("the region");
+    scene
+        .attach_character(store, &region, gpu)
+        .expect("the body is created");
+    scene
+}
+
+/// One frame in the app's order; the frame's picture.
+fn frame(
+    store: &Arc<RetailDatStore>,
+    gpu: &mut Gpu,
+    scene: &mut WorldScene,
+    stream: &mut ObjectStream,
+    t: &mut f64,
+) -> Vec<u8> {
+    *t += 1.0 / 30.0;
+    scene
+        .sync_objects(store, gpu, stream)
+        .expect("sync_objects");
+    scene.update(
+        Default::default(),
+        Default::default(),
+        LocalTime(*t),
+        1.0 / 30.0,
+    );
+    scene.stream(store, gpu).expect("stream");
+    scene.reserve_upload_arena(gpu).expect("the arena");
+    gpu.begin_frame().expect("begin");
+    scene.draw(gpu).expect("draw");
+    gpu.end_frame().expect("end");
+    gpu.capture().expect("capture").to_rgba()
+}
+
+/// A walk from 0x0114 through the hideout's portals to the room the most portals away and back.
+fn path(store: &RetailDatStore) -> (Vec<CellId>, Vec<dereth_world_data::env_cells::DecodedCell>) {
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(store, DRUDGE);
+    let neighbours = |c: CellId| -> Vec<CellId> {
+        decoded
+            .iter()
+            .find(|d| d.id == c)
+            .map(|d| {
+                d.cell
+                    .portals
+                    .iter()
+                    .filter(|p| p.flags & 4 == 0)
+                    .map(|p| CellId((c.0 & 0xFFFF_0000) | (p.other_cell_id & 0xFFFF)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // Breadth first from the start: each room's way back.
+    let mut from: std::collections::BTreeMap<CellId, CellId> = std::collections::BTreeMap::new();
+    let mut todo = std::collections::VecDeque::from([START]);
+    let mut last = START;
+    from.insert(START, START);
+    while let Some(c) = todo.pop_front() {
+        last = c;
+        for n in neighbours(c) {
+            if let std::collections::btree_map::Entry::Vacant(e) = from.entry(n) {
+                e.insert(c);
+                todo.push_back(n);
+            }
+        }
+    }
+    let mut there = vec![last];
+    while let Some(&c) = there.last() {
+        let back = from[&c];
+        if back == c {
+            break;
+        }
+        there.push(back);
+    }
+    there.pop();
+    there.reverse();
+    let mut out = there.clone();
+    out.extend(there.iter().rev().skip(1).copied());
+    out.push(START);
+    (out, decoded)
+}
+
+/// The middle of room `cell`'s corners, a point inside it.
+fn middle(
+    decoded: &[dereth_world_data::env_cells::DecodedCell],
+    cell: CellId,
+) -> dereth_primitives::Vec3 {
+    let d = decoded.iter().find(|d| d.id == cell).expect("the room");
+    let v = &d.structure.vertex_array.vertices;
+    #[allow(clippy::cast_precision_loss)]
+    let n = v.len().max(1) as f32;
+    let (x, y, z) = v.iter().fold((0.0, 0.0, 0.0), |(x, y, z), p| {
+        (x + p.position.x, y + p.position.y, z + p.position.z)
+    });
+    dereth_primitives::frame::localtoglobal(
+        &d.cell.frame,
+        dereth_primitives::Vec3::new(x / n, y / n, z / n),
+    )
+}
+
+/// What one step leaves: the rooms held, the rooms drawn of them, and the picture.
+#[derive(Debug, PartialEq)]
+struct After {
+    held: BTreeSet<u32>,
+    drawn: BTreeSet<u32>,
+    picture: Vec<u8>,
+}
+
+/// The walk on `scene`: each step's [`After`], and how many rooms the steps' own frames made.
+/// `unhurried`: the rooms asked ahead are there before each step, as a walk across a room gives
+/// them time to be; otherwise each step is taken on the frame after the last.
+fn walk(
+    store: &Arc<RetailDatStore>,
+    gpu: &mut Gpu,
+    scene: &mut WorldScene,
+    steps: &[CellId],
+    decoded: &[dereth_world_data::env_cells::DecodedCell],
+    unhurried: bool,
+) -> (Vec<After>, u64) {
+    let mut stream = ObjectStream::new();
+    let mut t = 1000.0;
+    for _ in 0..FRAMES_A_STEP {
+        frame(store, gpu, scene, &mut stream, &mut t);
+    }
+    let mut out = Vec::new();
+    let mut made_on_steps = 0;
+    for &next in steps {
+        if unhurried {
+            let WorldScene { world, draw } = &mut *scene;
+            draw.wait_for_rooms_made_ahead(world);
+            for _ in 0..FRAMES_A_STEP {
+                frame(store, gpu, scene, &mut stream, &mut t);
+            }
+        }
+        let origin = middle(decoded, next);
+        scene
+            .character
+            .as_mut()
+            .expect("a body")
+            .set_position_simple(Position::new(next, Frame::new(origin, Quat::IDENTITY)));
+        let made = scene.draw.stats.rooms_held_for_the_player;
+        let picture = frame(store, gpu, scene, &mut stream, &mut t);
+        made_on_steps += scene.draw.stats.rooms_held_for_the_player - made;
+        let land = scene.character.as_ref().expect("a body").land();
+        let held: BTreeSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
+        let drawn = held
+            .iter()
+            .copied()
+            .filter(|c| scene.cell_block_origin(CellId(*c)).is_some())
+            .collect();
+        out.push(After {
+            held,
+            drawn,
+            picture,
+        });
+    }
+    (out, made_on_steps)
+}
+
+/// Behaviour: none (an equivalence of two ways of making the same rooms inside the client, not a
+/// retail claim)
+///
+/// **The rooms made ahead change no room held or drawn and no pixel, and spare the steps' frames
+/// the making.** The same walk with the next rooms made ahead and without: after every step the
+/// rooms held, the rooms drawn and the picture are the same; with them made ahead, the steps'
+/// own frames make fewer rooms, and rooms made ahead are put in.
+#[test]
+fn rooms_made_ahead_change_no_room_held_or_drawn_and_spare_the_steps_frames() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let (steps, decoded) = path(&store);
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut on = scene(&store, &mut gpu, true);
+    let (ahead, made_ahead) = walk(&store, &mut gpu, &mut on, &steps, &decoded, true);
+    let put_in_ahead = on.draw.stats.rooms_drawn_made_ahead;
+    drop(on);
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut off = scene(&store, &mut gpu, false);
+    let (made_now, made_on_frames) = walk(&store, &mut gpu, &mut off, &steps, &decoded, true);
+    for (i, (a, b)) in ahead.iter().zip(&made_now).enumerate() {
+        assert_eq!(a.held, b.held, "step {i}: the rooms held");
+        assert_eq!(a.drawn, b.drawn, "step {i}: the rooms drawn");
+        assert_eq!(a.held, a.drawn, "step {i}: every room held is drawn");
+        assert!(a.picture == b.picture, "step {i}: the picture differs");
+    }
+    eprintln!(
+        "rooms made on the steps' frames: {made_ahead} made ahead, {made_on_frames} without; \
+         {put_in_ahead} put in made ahead"
+    );
+    assert!(made_on_frames > 0, "the walk took no room in");
+    assert!(put_in_ahead > 0, "no room made ahead was put in");
+    assert!(
+        made_ahead < made_on_frames,
+        "made ahead, the steps' frames made {made_ahead} rooms of {made_on_frames}"
+    );
+}
+
+/// Behaviour: none (an equivalence of two ways of making the same rooms inside the client, not a
+/// retail claim)
+///
+/// **A step taken before the rooms made ahead are there waits for them, and its frame makes
+/// none.** The walk again, each step on the frame after the last, so that the rooms asked ahead
+/// are still being made when the player steps: every step's rooms held, rooms drawn and picture
+/// are those of the walk with nothing made ahead, the steps wait for the rooms asked, and the
+/// steps' frames make no room of their own.
+#[test]
+fn a_step_taken_before_the_rooms_ahead_are_made_waits_for_them_and_makes_none_on_its_frame() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let (steps, decoded) = path(&store);
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut on = scene(&store, &mut gpu, true);
+    let (ahead, made_ahead) = walk(&store, &mut gpu, &mut on, &steps, &decoded, false);
+    let waited = on.draw.stats.steps_waited_for_rooms_ahead;
+    drop(on);
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut off = scene(&store, &mut gpu, false);
+    let (made_now, made_on_frames) = walk(&store, &mut gpu, &mut off, &steps, &decoded, false);
+    for (i, (a, b)) in ahead.iter().zip(&made_now).enumerate() {
+        assert_eq!(a.held, b.held, "step {i}: the rooms held");
+        assert_eq!(a.drawn, b.drawn, "step {i}: the rooms drawn");
+        assert_eq!(a.held, a.drawn, "step {i}: every room held is drawn");
+        assert!(a.picture == b.picture, "step {i}: the picture differs");
+    }
+    eprintln!(
+        "steps taken at once: {waited} waited, {made_ahead} rooms made on their frames made ahead, \
+         {made_on_frames} without"
+    );
+    assert!(made_on_frames > 0, "the walk took no room in");
+    assert_eq!(made_ahead, 0, "the steps' frames made rooms of their own");
+    assert!(waited > 0, "no step waited for the rooms asked ahead");
+}
+
+/// Behaviour: world.landblock-detail.a-room-taken-in-brings-its-furniture-and-lets-it-go-with-the-room
+///
+/// **A room taken in on a step has its furniture solid, and a room let go takes its furniture's
+/// bodies with it.** On the walk, every room with placed furniture that a step takes in holds
+/// bodies for it after the step, and every such room a step lets go holds none.
+#[test]
+fn a_room_taken_in_has_its_furniture_solid_and_one_let_go_takes_it_away() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let (steps, decoded) = path(&store);
+    let furnished: BTreeSet<u32> = decoded
+        .iter()
+        .filter(|d| d.cell.static_objects.iter().any(|o| o.id.0 >> 24 == 0x02))
+        .map(|d| d.id.0)
+        .collect();
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut scene = scene(&store, &mut gpu, true);
+    let mut stream = ObjectStream::new();
+    let mut t = 1000.0;
+    for _ in 0..FRAMES_A_STEP {
+        frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+    }
+    let held_now = |scene: &WorldScene| -> BTreeSet<u32> {
+        let land = scene.character.as_ref().expect("a body").land();
+        land.held_rooms().into_iter().map(|c| c.0).collect()
+    };
+    let (mut taken, mut let_go) = (0, 0);
+    let mut before = held_now(&scene);
+    for &next in &steps {
+        let origin = middle(&decoded, next);
+        scene
+            .character
+            .as_mut()
+            .expect("a body")
+            .set_position_simple(Position::new(next, Frame::new(origin, Quat::IDENTITY)));
+        for _ in 0..2 {
+            frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+        }
+        let after = held_now(&scene);
+        for room in after.difference(&before).filter(|r| furnished.contains(r)) {
+            taken += 1;
+            assert!(
+                !scene.cell_static_handles(CellId(*room)).is_empty(),
+                "{room:#010X} was taken in with no furniture"
+            );
+        }
+        for room in before.difference(&after).filter(|r| furnished.contains(r)) {
+            let_go += 1;
+            assert!(
+                scene.cell_static_handles(CellId(*room)).is_empty(),
+                "{room:#010X} was let go and its furniture stayed"
+            );
+        }
+        before = after;
+    }
+    assert!(taken > 0 && let_go > 0, "taken in {taken}, let go {let_go}");
+}

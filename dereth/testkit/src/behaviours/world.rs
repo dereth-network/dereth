@@ -1949,17 +1949,68 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.landblock-detail.a-nearest-block-holds-only-its-buildings-rooms",
+        says: "A landblock at full detail holds the rooms its buildings' doorways name, not every \
+               room it has: outdoors at a town over a dungeon of 2,457 rooms, the client holds the \
+               town's 11 building rooms and none of the dungeon's.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1661-BUILDING-ROOMS"),
+        station: "dereth-client-runtime::lib::world_build::rooms_tests::outdoors_a_town_over_a_dungeon_holds_its_buildings_rooms_alone",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.landblock-detail.a-room-taken-in-brings-its-furniture-and-lets-it-go-with-the-room",
+        says: "A room taken in as the player moves has its furniture solid and its scripts \
+               playing, and a room let go takes its furniture's bodies with it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1661-ROOM-FURNITURE"),
+        station: "dereth-client::gpu::world::dungeon_rooms_held::a_room_taken_in_has_its_furniture_solid_and_one_let_go_takes_it_away",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "world.landblock-detail.each-step-between-rooms-takes-in-and-lets-go-only-the-difference",
+        says: "On each change of the player's room the client takes in the rooms the new room \
+               sees that it did not hold, each on its own, and lets go of those the old room saw \
+               that the new one does not; the rooms in both stay as they are, and no block's \
+               rooms are read whole.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1661-ROOM-STEP"),
+        station: "dereth-client-runtime::lib::world_build::rooms_tests::each_step_between_rooms_takes_in_and_lets_go_only_the_difference",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.landblock-detail.in-a-dungeon-only-the-players-room-and-the-rooms-it-sees-are-held",
+        says: "In a room that does not see outside, the client holds that room and the rooms on \
+               its list of the rooms it sees, and no others: not the dungeon's other rooms, nor \
+               the rooms of the blocks beside it, nor the buildings' rooms of the blocks round it, \
+               which it holds again when the player comes out.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1661-DUNGEON-HELD"),
+        station: "dereth-client-runtime::lib::world_build::rooms_tests::in_a_dungeon_the_rooms_held_are_the_players_room_and_the_rooms_it_sees",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.landblock-detail.only-the-nearest-blocks-and-the-players-room-hold-their-rooms",
         says: "The rooms a body or the camera can be in are the rooms the client draws: the rooms \
-               of the nearest landblocks, the player's own and the ring round it, and the room \
-               the player stands in with every room it sees, wherever its block is. Round \
-               Holtburg that is 152 rooms whatever the draw distance, and a block further out \
-               holds none until it comes into the nearest blocks, when its rooms come in with \
-               its drawing.",
+               the buildings of the nearest landblocks name, the player's own block and the ring \
+               round it, and the room the player stands in with every room it sees, wherever its \
+               block is. Round Holtburg that is 152 rooms whatever the draw distance, and a block \
+               further out holds none until it comes into the nearest blocks, when its rooms come \
+               in with its drawing.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1655-ROOMS-HELD"),
         station: "dereth-client-runtime::lib::world_build::rooms_tests::the_rooms_held_solid_are_the_rooms_of_the_nearest_blocks",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.landblock-detail.rooms-let-go-are-kept-and-freed-as-the-game-frees-them",
+        says: "A room the client lets go is kept, and one held again soon is taken back rather \
+               than read again: at most 144, the one let go longest ago going first, and past 20, \
+               the one let go longest ago is freed once it has been kept 30 seconds, one a frame.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1661-KEPT-ROOMS"),
+        station: "dereth-world-data::lib::land_source::kept_tests::rooms_let_go_are_kept_up_to_the_most_the_one_let_go_longest_ago_going_first",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "world.landblock-release.a-returning-parent-rescues-its-held-child",

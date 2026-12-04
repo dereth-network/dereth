@@ -36,7 +36,7 @@ use std::sync::{mpsc, Condvar, Mutex, PoisonError};
 use dereth_primitives::LandblockId;
 use dereth_world_data::land_source::{DatLandSource, PreparedCells};
 
-use super::land::{self, ObjectKnobs, PreparedObjects, ReadyRooms};
+use super::land::{self, ObjectKnobs, PreparedObjects, ReadyRoom, ReadyRooms};
 use super::*;
 
 /// What every bake off the frame is made from: the files, the land's region and ground, and the
@@ -474,6 +474,125 @@ impl RoomsWorker {
     }
 }
 
+/// Rooms the player may step into next, read and their meshes made ready off the frame
+/// ([`RoomsAheadWorker`]).
+struct RoomsAheadJob {
+    block: (i32, i32),
+    rooms: Vec<CellId>,
+    from: Arc<BakeFrom>,
+    asked: u64,
+    /// The pictures the frame holds already, which are not made again.
+    known: Arc<HashSet<DataId>>,
+}
+
+impl ForBlock for RoomsAheadJob {
+    fn block(&self) -> (i32, i32) {
+        self.block
+    }
+}
+
+/// Rooms made ahead: which ask they answer, what they were made from, and each room read, its
+/// geometry for the body's physics, and its mesh made ready.
+pub(super) type RoomsAheadMade = (
+    u64,
+    Arc<BakeFrom>,
+    Vec<(DataId, PrefetchedTexture)>,
+    Vec<(
+        dereth_world_data::env_cells::DecodedCell,
+        Arc<dereth_physics::source::EnvCellGeometry>,
+        ReadyRoom,
+    )>,
+    Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+    Option<ObjectKnobs>,
+);
+
+/// The thread that reads the rooms the player may step into next and makes their meshes ready,
+/// so the step that takes them in puts them in rather than making them on its frame: the same
+/// work, done before it is needed.
+pub(super) struct RoomsAheadWorker(Pool<RoomsAheadJob, RoomsAheadMade>);
+
+impl std::fmt::Debug for RoomsAheadWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomsAheadWorker").finish_non_exhaustive()
+    }
+}
+
+impl RoomsAheadWorker {
+    /// Start the thread; `None` where it cannot be started, and the rooms are made when taken in.
+    pub(super) fn start() -> Option<Self> {
+        Pool::start_at(
+            "rooms ahead",
+            1,
+            true,
+            BakeCache::default,
+            |job: RoomsAheadJob, cache| {
+                let mut loader = dereth_world_data::env_cells::EnvCellLoader::new();
+                let cells: Vec<dereth_world_data::env_cells::DecodedCell> = job
+                    .rooms
+                    .iter()
+                    .filter_map(|c| loader.load_cell(&job.from.store, *c))
+                    .collect();
+                let ready = ReadyRooms::of(
+                    &cells,
+                    job.from.room_light.clone(),
+                    Some((&job.from.store, cache, job.from.knobs)),
+                );
+                // Their pictures too, but those the frame holds already.
+                let mut surfaces = room_surfaces(&job.from.store, &cells);
+                surfaces.sort_unstable_by_key(|id| id.0);
+                surfaces.dedup();
+                let pictures: Vec<(DataId, PrefetchedTexture)> = surfaces
+                    .into_iter()
+                    .filter(|s| !job.known.contains(s))
+                    .filter_map(|s| prefetch(&job.from, s).map(|t| (s, t)))
+                    .collect();
+                let (light, knobs, rooms) = ready.into_rooms();
+                let made = cells
+                    .into_iter()
+                    .zip(rooms)
+                    .map(|(d, r)| {
+                        let g = Arc::new(dereth_world_data::env_cells::physics_geometry(&d));
+                        (d, g, r)
+                    })
+                    .collect();
+                (job.asked, job.from, pictures, made, light, knobs)
+            },
+        )
+        .map(Self)
+    }
+
+    /// Ask for `rooms` of `block`, from `from`, in place of anything asked for that block before.
+    pub(super) fn ask(
+        &self,
+        block: (i32, i32),
+        rooms: Vec<CellId>,
+        from: Arc<BakeFrom>,
+        asked: u64,
+        known: Arc<HashSet<DataId>>,
+    ) {
+        self.0.ask(
+            RoomsAheadJob {
+                block,
+                rooms,
+                from,
+                asked,
+                known,
+            },
+            block,
+        );
+    }
+
+    /// What it has made since asked.
+    pub(super) fn take(&self) -> Vec<RoomsAheadMade> {
+        self.0.done.try_iter().collect()
+    }
+
+    /// What it has made, waiting for the next to be done. `None` where the thread has gone.
+    pub(super) fn wait(&self) -> Option<RoomsAheadMade> {
+        self.0.done.recv().ok()
+    }
+}
+
 /// The thread that lets go of what the frame is done with, so that freeing it takes no share of
 /// the frame: a dungeon block's decoded cells are many small pieces, and freeing them on the frame
 /// takes tens of milliseconds. What it is given is dropped there as it comes, in order.
@@ -556,7 +675,6 @@ fn bake(
     // The surfaces of the block's indoor cells too: a dungeon's walls are most of its pictures.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let block = ((bx as u16) << 8) | (by as u16);
-    let mut models: HashSet<DataId> = HashSet::new();
     let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
     let cells = cell_loader.load_block(&from.store, block);
     // The same cells for the body's physics, which the frame would otherwise decode again: none
@@ -568,34 +686,7 @@ fn bake(
             !dereth_physics::LandSource::landblock_resident(land.as_ref(), LandblockId(block))
         })
         .map(|land| land.prepare_decoded_cells(LandblockId(block), &cells, cell_loader.stats));
-    for d in &cells {
-        surfaces.extend(d.cell.surfaces.iter().copied());
-        models.extend(d.cell.static_objects.iter().map(|o| o.id));
-    }
-    // And of what stands in them: each setup's parts, or the graphics object itself.
-    let mut parts: HashSet<DataId> = HashSet::new();
-    for m in models {
-        match dereth_dat::divine_type(m) {
-            Some(DbType::Setup) => {
-                if let Some(setup) = from.store.read_typed(DbType::Setup, m).ok().and_then(|b| {
-                    dereth_assets::Setup::decode_payload_in(from.store.era_of(m), m, &b).ok()
-                }) {
-                    parts.extend(setup.parts);
-                }
-            }
-            Some(DbType::GfxObj) => {
-                parts.insert(m);
-            }
-            _ => {}
-        }
-    }
-    for p in parts {
-        if let Some(o) = from.store.read_typed(DbType::GfxObj, p).ok().and_then(|b| {
-            dereth_assets::GfxObj::decode_payload_in(from.store.era_of(p), p, &b).ok()
-        }) {
-            surfaces.extend(o.surfaces);
-        }
-    }
+    surfaces.extend(room_surfaces(&from.store, &cells));
     surfaces.sort_unstable_by_key(|id| id.0);
     surfaces.dedup();
     let wanted: Vec<DataId> = surfaces
@@ -640,6 +731,47 @@ fn bake(
         },
         physics_cells,
     })
+}
+
+/// The pictures `cells` draw with: their own surfaces and those of the parts of what stands in
+/// them.
+fn room_surfaces(
+    store: &RetailDatStore,
+    cells: &[dereth_world_data::env_cells::DecodedCell],
+) -> Vec<DataId> {
+    let mut surfaces: Vec<DataId> = Vec::new();
+    let mut models: HashSet<DataId> = HashSet::new();
+    for d in cells {
+        surfaces.extend(d.cell.surfaces.iter().copied());
+        models.extend(d.cell.static_objects.iter().map(|o| o.id));
+    }
+    // And of what stands in them: each setup's parts, or the graphics object itself.
+    let mut parts: HashSet<DataId> = HashSet::new();
+    for m in models {
+        match dereth_dat::divine_type(m) {
+            Some(DbType::Setup) => {
+                if let Some(setup) = store.read_typed(DbType::Setup, m).ok().and_then(|b| {
+                    dereth_assets::Setup::decode_payload_in(store.era_of(m), m, &b).ok()
+                }) {
+                    parts.extend(setup.parts);
+                }
+            }
+            Some(DbType::GfxObj) => {
+                parts.insert(m);
+            }
+            _ => {}
+        }
+    }
+    for p in parts {
+        if let Some(o) = store
+            .read_typed(DbType::GfxObj, p)
+            .ok()
+            .and_then(|b| dereth_assets::GfxObj::decode_payload_in(store.era_of(p), p, &b).ok())
+        {
+            surfaces.extend(o.surfaces);
+        }
+    }
+    surfaces
 }
 
 /// `f` of each of `items`, in their order, made on up to `threads` background threads at once, each taking
@@ -993,7 +1125,11 @@ impl SceneDraw {
     }
 
     /// What bakes off the frame are made from now, made again when it has changed.
-    fn bake_from(&mut self, store: &RetailDatStore, knobs: ObjectKnobs) -> Arc<BakeFrom> {
+    pub(super) fn bake_from(
+        &mut self,
+        store: &RetailDatStore,
+        knobs: ObjectKnobs,
+    ) -> Arc<BakeFrom> {
         let land = &mut self.land;
         let pictures = (
             land.bake.environment_texture_detail,

@@ -845,7 +845,7 @@ impl ObjectStream {
             .filter_map(|(cell, _)| {
                 (!cell.is_outdoor()
                     && world.land().env_cell(cell).is_some()
-                    && !world.land().cells_loaded_ahead(cell.landblock()))
+                    && !world.land().cell_loaded_ahead(cell))
                 .then_some(cell)
             })
             .collect();
@@ -1072,7 +1072,7 @@ impl ObjectStream {
             }
             if let Some(cell) = cell {
                 assert!(
-                    !world.land().cells_loaded_ahead(cell.landblock()),
+                    !world.land().cell_loaded_ahead(*cell),
                     "object {:#010X} stands in cell {:#010X} at {:?}, in a block whose static \
                      objects are not in",
                     id.0,

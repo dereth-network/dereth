@@ -168,6 +168,7 @@ impl SceneDraw {
             }
         };
         let land = LandContext {
+            rooms_held: None,
             region: Box::new(region),
             ground,
             ground_store,
@@ -182,6 +183,7 @@ impl SceneDraw {
             gpu_merge_sources: HashMap::new(),
             mip_worker: crate::mip_worker::MipWorker::new(),
             defer_mips: cfg.stream_budget.is_some(),
+            chains_kept: false,
             keep_object_chains: true,
             bakes: None,
             bake_threads: None,
@@ -198,6 +200,8 @@ impl SceneDraw {
             rooms_asked: None,
             rooms_made: None,
             arrival_rooms: None,
+            rooms_ahead: None,
+            rooms_ahead_failed: false,
             rooms_wanted: true,
             rooms_taken: 0,
             objects_baked: (0, 0),
@@ -339,7 +343,16 @@ impl SceneDraw {
             cell_records: std::cell::RefCell::new(CellRecords::default()),
             frame_building_cells: std::cell::Cell::new(0),
             frame_room_not_held: std::cell::Cell::new(None),
-            players_room_held: None,
+            rooms_checked: None,
+            kept_rooms: baking::KeptDraws::default(),
+            rooms_ahead_for: None,
+            rooms_ahead_next: std::collections::BTreeSet::new(),
+            made_ahead: baking::MadeAhead::default(),
+            ahead_pictures: HashMap::new(),
+            ready_draws: baking::KeptDraws::made_ahead(
+                dereth_world_data::land_source::ROOMS_READ_AHEAD_MOST,
+            ),
+            rooms_ahead_answered: 0,
             frame_costs: std::cell::Cell::new(FrameCosts::default()),
             world_hidden: false,
             tunnel_shown: false,
@@ -745,10 +758,12 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
+        self.land.rooms_held = ws.character.as_ref().map(|c| Arc::clone(c.land()));
         let r = self.stream_blocks(ws, store, gpu).and_then(|()| {
-            let released = world_build::hold_the_players_rooms(ws);
+            self.wait_for_the_steps_rooms(ws);
+            let released = world_build::hold_the_players_rooms(ws, &self.cfg);
             self.count_rooms_let_go(released);
-            self.hold_the_players_room(ws, store, gpu)
+            self.hold_the_rooms_held(ws, store, gpu)
         });
         // The world drawn again for a detail change is built once nothing is left queued.
         if self.kept_levels_settling && self.pending.is_empty() {
@@ -1857,6 +1872,11 @@ impl SceneDraw {
     }
 
     pub(super) fn flush_graphics_resources(&mut self, ws: &mut WorldState, gpu: &mut Gpu) {
+        self.release_kept_rooms(gpu);
+        self.made_ahead = baking::MadeAhead::default();
+        self.ahead_pictures.clear();
+        self.rooms_ahead_for = None;
+        self.rooms_checked = None;
         self.awaiting.clear();
         self.upgrading.clear();
         self.awaiting_pictures.clear();
@@ -1990,6 +2010,9 @@ impl SceneDraw {
     /// Returns how many pairs were handed back.
     pub fn release_textures(&mut self, gpu: &mut Gpu) -> u32 {
         let mut n = 0;
+        // The rooms kept name slots the loop below gives back whole.
+        let _ = self.kept_rooms.take_all();
+        let _ = self.ready_draws.take_all();
         // **One release per owned SLOT, not per memo entry.** The memo holds
         // exactly one image-texture link per slot however many `GroupKey`s name it and however
         // many consumers it has handed a `TextureSlot` to, so `by_slot`'s keys are the

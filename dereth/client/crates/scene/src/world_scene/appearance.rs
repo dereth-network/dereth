@@ -135,6 +135,13 @@ impl SceneDraw {
             .map(|&b| (b, self.has_its_statics(b)))
             .collect();
         world_build::place_body(ws, &self.cfg, character, resident);
+        world_build::stand_at_start_cell(ws, store, &self.cfg);
+        // The blocks were baked with every room, there being no body to hold rooms for; the rooms
+        // the body's land does not hold go now, before their statics are made, and the ones it
+        // holds that no bake drew come in.
+        let released = world_build::hold_the_players_rooms(ws, &self.cfg);
+        self.count_rooms_let_go(released);
+        self.hold_the_rooms_held(ws, store, gpu)?;
         // For the same reason: the blocks already in the window were baked with no
         // physics world to add their cells' objects to.
         self.init_cell_statics(ws, store);
@@ -143,7 +150,6 @@ impl SceneDraw {
         // `--no-cell-statics` is the control for the solidity of the landscape, not for
         // who may walk onto a property.
         self.init_cell_restrictions(ws);
-        world_build::stand_at_start_cell(ws, store, &self.cfg);
         self.stats.upload_bytes = self.worst_case_upload_bytes();
         self.refresh_surface_stats();
         ws.follow_character();

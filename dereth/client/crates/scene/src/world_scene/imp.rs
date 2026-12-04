@@ -1682,9 +1682,24 @@ pub struct SceneDraw {
     /// from outdoors, with the block the window stood on.
     pub(super) frame_room_not_held:
         std::cell::Cell<Option<dereth_client_runtime::present::RoomNotDrawn>>,
-    /// The player's room [`Self::hold_the_players_room`] last made the rooms of, and the build of
-    /// its block's rooms that came of it: asked again only when either changes.
-    pub(super) players_room_held: Option<(CellId, u64)>,
+    /// What [`Self::hold_the_rooms_held`] last drew the rooms held to: the land's rooms held and
+    /// the blocks' builds. Looked at again only when either changes.
+    pub(super) rooms_checked: Option<(u64, u64, usize)>,
+    /// Rooms taken out of the drawing and kept a while ([`baking::KeptDraws`]).
+    kept_rooms: baking::KeptDraws,
+    /// The player's room the rooms made ahead were last asked for.
+    rooms_ahead_for: Option<CellId>,
+    /// The rooms next to it, any of which a step into waits for what was asked
+    /// ([`SceneDraw::wait_for_the_steps_rooms`]).
+    rooms_ahead_next: std::collections::BTreeSet<u32>,
+    /// The rooms made ahead, not yet taken in ([`baking::MadeAhead`]).
+    made_ahead: baking::MadeAhead,
+    /// Rooms made ahead and made ready to draw, a few a frame, not yet taken in.
+    ready_draws: baking::KeptDraws,
+    /// The pictures the rooms made ahead draw with, made with them.
+    ahead_pictures: HashMap<DataId, Arc<PrefetchedTexture>>,
+    /// The last ask the rooms-ahead thread has answered.
+    rooms_ahead_answered: u64,
     /// What the scene's own parts of the last frame took on the processor.
     pub(super) frame_costs: std::cell::Cell<FrameCosts>,
     /// The world is hidden (the portal tunnel, a load): nothing of it is drawn, so the viewer's
@@ -2694,9 +2709,27 @@ pub struct SceneStats {
     /// Blocks built, ever: each mesh [`SceneDraw::stream`] generated and put in a window slot,
     /// whether the block was new to the window or built again.
     pub blocks_built: u64,
-    /// Rooms made for the player's room alone, ever: the player's room and the rooms it sees,
-    /// of a block the window holds without its rooms ([`SceneDraw::hold_the_players_room`]).
+    /// Rooms made on the frame, ever, because the land holds them and no block's bake drew them:
+    /// the player's room and the rooms it sees, and a block's buildings' rooms held again on
+    /// leaving a dungeon ([`SceneDraw::hold_the_rooms_held`]).
     pub rooms_held_for_the_player: u64,
+    /// Of those, rooms put back from the rooms kept rather than made, ever.
+    pub rooms_drawn_back: u64,
+    /// Rooms taken out of the drawing because the land no longer holds them, ever.
+    pub rooms_undrawn: u64,
+    /// Rooms taken out of the drawing and kept, now.
+    pub rooms_kept: usize,
+    /// Times the rooms the player may step into next were asked to be made ahead, ever.
+    pub rooms_asked_ahead: u64,
+    /// Rooms put in made ahead, their meshes made off the frame, ever.
+    pub rooms_taken_made_ahead: u64,
+    /// Rooms made ahead made ready to draw, a few a frame, ever.
+    pub rooms_made_ahead_on_frames: u64,
+    /// Of those, rooms put in when the player stepped, ever.
+    pub rooms_drawn_made_ahead: u64,
+    /// Steps into a room that waited for the rooms-ahead thread's answer, ever
+    /// ([`SceneDraw::wait_for_the_steps_rooms`]).
+    pub steps_waited_for_rooms_ahead: u64,
     /// Resident blocks whose vertex lighting was re-baked in place, ever, as a change of the
     /// landscape's light does without building them again.
     pub blocks_relit: u64,
@@ -2878,6 +2911,10 @@ pub use dereth_client_runtime::anim_hooks::EtherealStats;
 /// and decoded object geometry. The block builder gets both from their shared
 /// caches rather than reading them again from disk.
 struct LandContext {
+    /// The body's land, whose rule says which of a block's rooms a bake keeps
+    /// ([`dereth_world_data::land_source::DatLandSource::rooms_to_hold`]); `None` with no body,
+    /// when a bake keeps them all.
+    rooms_held: Option<Arc<dereth_world_data::land_source::DatLandSource>>,
     region: Box<dereth_assets::Region>,
     /// The region whose land surface draws the ground, when it is not [`Self::region`]'s: the
     /// world's region with another era's land surface in it (`[Render] Ground`). Mesh
@@ -2917,6 +2954,9 @@ struct LandContext {
     /// Whether a bake may leave textures pending on the worker: set with a streaming budget,
     /// that is on a connected client. Offline runs, captures and the tests bake synchronously.
     defer_mips: bool,
+    /// Whether a bake on the frame takes compressed pictures' mip chains from those the worker
+    /// keeps (made off the frame with the pictures), rather than making them in the upload.
+    chains_kept: bool,
     /// Whether the server objects', the body's and the emitters' pictures take their mip chains
     /// from those [`Self::mip_worker`] keeps, made together ahead of a dispatch's new objects
     /// ([`crate::mip_worker::Chains::Kept`]), rather than each in its upload.
@@ -2955,6 +2995,11 @@ struct LandContext {
     rooms_made: Option<bake_worker::RoomsMade>,
     /// What it made, for that block's bake on the frame to take ([`LandContext::bake`]).
     arrival_rooms: Option<bake_worker::RoomsMade>,
+    /// The thread that makes the rooms the player may step into next ready
+    /// ([`SceneDraw::hold_the_rooms_held`]); `None` before it is first wanted, or where it could
+    /// not be started.
+    rooms_ahead: Option<bake_worker::RoomsAheadWorker>,
+    rooms_ahead_failed: bool,
     /// Whether it is asked at all ([`SceneDraw::make_arrival_rooms_off_frame`]).
     rooms_wanted: bool,
     /// How many blocks took what it made.
@@ -3569,6 +3614,9 @@ struct ObjectBaker<'a> {
     /// Where compressed textures' mip chains come from; `None` builds them in the upload. See
     /// [`crate::mip_worker`].
     defer: Option<&'a mut crate::mip_worker::MipWorker>,
+    /// Whether a chain is taken from those [`Self::defer`]'s worker keeps, made now where it
+    /// keeps none, rather than asked of it ([`crate::mip_worker::Chains::Kept`]).
+    kept_chains: bool,
     /// Whether `store` and `cache` are another era's look ([`StaticBatch::from_look`]).
     from_look: bool,
     /// How many objects this bake has placed; the current one's index is
@@ -3629,6 +3677,7 @@ impl<'a> ObjectBaker<'a> {
             order: Vec::new(),
             placements: Vec::new(),
             defer: None,
+            kept_chains: false,
             from_look: false,
             instances: 0,
             parts: None,
@@ -4012,7 +4061,18 @@ impl<'a> ObjectBaker<'a> {
             };
             let chunks = if degrades { chunks } else { Vec::new() };
             let honour = self.cache.surface_translucency;
+            let kept = self.kept_chains;
             let resolved = match self.defer.as_deref_mut() {
+                Some(w) if kept => match self.cache.resolve_with(
+                    self.store,
+                    &textures,
+                    gpu,
+                    key.material,
+                    crate::mip_worker::Chains::Kept(w),
+                )? {
+                    Some(r) => r,
+                    None => continue,
+                },
                 Some(w) => match self.cache.resolve_with(
                     self.store,
                     &textures,

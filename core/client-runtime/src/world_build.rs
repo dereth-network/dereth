@@ -660,6 +660,13 @@ pub fn place_body(
     character: crate::character::Character,
     resident: impl IntoIterator<Item = ((i32, i32), bool)>,
 ) {
+    character
+        .land()
+        .set_rooms_by_sight(!cfg.whole_blocks_held && !cfg.outer_rooms_solid);
+    character
+        .land()
+        .set_rooms_wait_for_statics(cfg.cell_statics);
+    character.land().hold_rooms_for(character.position().cell);
     for ((bx, by), built) in resident {
         if let Some(id) = block_id(bx, by) {
             let id = dereth_primitives::LandblockId(id);
@@ -684,6 +691,9 @@ pub fn stand_at_start_cell(ws: &mut WorldState, store: &RetailDatStore, cfg: &Sc
     let Some(cell) = cfg.start_cell else {
         return;
     };
+    if let Some(c) = ws.character.as_ref() {
+        c.land().hold_rooms_for(cell);
+    }
     let Some(p) = ws.standable_point(cell) else {
         tracing::warn!(
             "--start-cell {:#010X} is not a resident interior cell with \
@@ -779,6 +789,8 @@ pub fn hold_block(
     else {
         return InteriorRelease::default();
     };
+    land.set_rooms_by_sight(!cfg.whole_blocks_held && !cfg.outer_rooms_solid);
+    land.set_rooms_wait_for_statics(cfg.cell_statics);
     if with_objects {
         land.load_built_block_cells(block);
         return InteriorRelease::default();
@@ -846,7 +858,7 @@ fn let_rooms_go(
         }
     }
     let shells = land.building_stats().released;
-    let gone = land.let_rooms_go(block, &keep);
+    let gone = land.let_rooms_go(block, &keep, ws.last_object_time);
     out.buildings_released += land.building_stats().released - shells;
     out.rooms_let_go += gone.len() as u64;
     if let Some(c) = ws.character.as_mut() {
@@ -859,17 +871,38 @@ fn let_rooms_go(
     out
 }
 
-/// Hold the player's own room and the rooms it sees when its block does not hold its rooms, and
-/// let go of those held for the player before that it no longer stands in or sees, as the game
-/// does on every change of the player's cell. Their objects leave the world at the next object
-/// sync.
-pub fn hold_the_players_rooms(ws: &mut WorldState) -> InteriorRelease {
+/// Hold the player's own room and the rooms it sees, and let go of those held for the player
+/// before that it no longer stands in or sees, as the game does on every change of the player's
+/// cell. Held as the game holds them (unless [`SceneConfig::whole_blocks_held`]), they are held
+/// wherever they are; and in a room that does not see outside they are the only rooms held: every
+/// block lets its buildings' rooms go, and holds them again when the player leaves. The rooms let
+/// go are kept a while, as the game keeps them, so one held again soon is not read again. Their
+/// objects leave the world at the next object sync.
+pub fn hold_the_players_rooms(ws: &mut WorldState, cfg: &SceneConfig) -> InteriorRelease {
     let Some(c) = ws.character.as_ref() else {
         return InteriorRelease::default();
     };
     let land = std::sync::Arc::clone(c.land());
+    land.set_rooms_by_sight(!cfg.whole_blocks_held && !cfg.outer_rooms_solid);
+    land.set_rooms_wait_for_statics(cfg.cell_statics);
+    let by_sight = land.rooms_by_sight();
+    let now = ws.last_object_time;
+    land.use_time(now);
     let cell = c.position().cell;
-    let gone = land.hold_the_players_rooms((cell.0 != 0).then_some(cell));
+    let mut gone = land.hold_the_players_rooms((cell.0 != 0).then_some(cell), now);
+    let in_a_dungeon = by_sight
+        && cell.0 & 0xFFFF >= 0x100
+        && dereth_physics::LandSource::env_cell(land.as_ref(), cell)
+            .is_some_and(|g| !g.seen_outside);
+    land.set_in_a_dungeon(in_a_dungeon);
+    if in_a_dungeon {
+        let keep = land.players_rooms();
+        for block in land.blocks_holding_rooms() {
+            gone.extend(land.let_building_rooms_go(block, &keep, now));
+        }
+    } else if by_sight {
+        land.hold_building_rooms_again();
+    }
     let mut out = InteriorRelease::default();
     if gone.is_empty() {
         return out;
@@ -1019,6 +1052,8 @@ pub struct BlockResidency {
     blocks: BTreeMap<(i32, i32), ResidentBlock>,
     /// What streaming has let go of rooms while their blocks stayed in the window. Cumulative.
     pub rooms_released: InteriorRelease,
+    /// The body's land's rooms held when [`Self::register`] last looked.
+    rooms_registered: Option<u64>,
 }
 
 impl BlockResidency {
@@ -1032,6 +1067,7 @@ impl BlockResidency {
             pending: BTreeMap::new(),
             blocks: BTreeMap::new(),
             rooms_released: InteriorRelease::default(),
+            rooms_registered: None,
         }
     }
 
@@ -1196,7 +1232,8 @@ impl BlockResidency {
         cfg: &SceneConfig,
         mut take: impl FnMut((i32, i32)) -> bool,
     ) {
-        self.rooms_released += hold_the_players_rooms(ws);
+        self.rooms_released += hold_the_players_rooms(ws, cfg);
+        self.register_rooms_taken_in(ws, store, cfg);
         let (order, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|(block, _)| take(*block));
@@ -1228,7 +1265,7 @@ impl BlockResidency {
                 );
             }
         }
-        self.rooms_released += hold_the_players_rooms(ws);
+        self.rooms_released += hold_the_players_rooms(ws, cfg);
         self.register(ws, store, cfg);
     }
 
@@ -1237,6 +1274,61 @@ impl BlockResidency {
     pub fn register(&mut self, ws: &mut WorldState, store: &RetailDatStore, cfg: &SceneConfig) {
         init_cell_statics(ws, store, cfg, self.statics_mut());
         init_cell_restrictions(ws, self.statics_mut());
+        self.register_rooms_taken_in(ws, store, cfg);
+    }
+
+    /// The statics and house barriers of rooms the body's land has taken in since their blocks'
+    /// were registered (the player's room and the rooms it sees, a block's buildings' rooms held
+    /// again), registered now; a room registered already is left as it is.
+    fn register_rooms_taken_in(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        cfg: &SceneConfig,
+    ) {
+        let Some(serial) = ws.character.as_ref().map(|c| c.land().held_serial()) else {
+            return;
+        };
+        let waiting = ws
+            .character
+            .as_ref()
+            .is_some_and(|c| !c.land().rooms_ahead().is_empty());
+        if self.rooms_registered == Some(serial) && !waiting {
+            return;
+        }
+        self.rooms_registered = Some(serial);
+        let WorldState {
+            character,
+            cell_static_objects,
+            ..
+        } = ws;
+        let Some(c) = character.as_mut() else {
+            return;
+        };
+        for b in self.blocks.values().map(|b| &b.statics) {
+            if cfg.cell_statics && b.statics_registered {
+                cell_static_objects.init(store, &mut c.world, &b.cell_statics);
+            }
+            if b.restrictions_registered {
+                for &(cell, obj) in &b.cell_restrictions {
+                    c.world.set_cell_restriction(cell, Some(obj));
+                }
+            }
+        }
+        // The rooms waiting for their statics have them now, where their block's are made.
+        let land = std::sync::Arc::clone(c.land());
+        let made: Vec<CellId> = land
+            .rooms_ahead()
+            .into_iter()
+            .filter(|r| {
+                let block = r.landblock().0;
+                let key = (i32::from(block >> 8), i32::from(block & 0xFF));
+                self.blocks
+                    .get(&key)
+                    .is_none_or(|b| b.statics.statics_registered || !cfg.cell_statics)
+            })
+            .collect();
+        land.statics_made_for(&made);
     }
 
     fn build(

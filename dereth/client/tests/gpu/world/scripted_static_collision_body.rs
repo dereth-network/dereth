@@ -327,8 +327,11 @@ mod scene {
     const SCALE_SETUP: u32 = 0x0200_161A;
 
     fn scene(gpu: &mut Gpu, store: &Arc<RetailDatStore>, landblock: u16) -> WorldScene {
+        // Every room of the block held, wherever the body stands: the hosts asked about stand in
+        // rooms the body's own would not hold.
         let cfg = SceneConfig {
             landblock,
+            whole_blocks_held: true,
             ..SceneConfig::default()
         };
         let mut scene = WorldScene::load(store, gpu, cfg).expect("the landscape loads");

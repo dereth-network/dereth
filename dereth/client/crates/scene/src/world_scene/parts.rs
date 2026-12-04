@@ -1329,7 +1329,7 @@ pub(crate) fn build_ready_meshes(
     textures: &TextureStore<'_>,
     gpu: &mut Gpu,
     groups: Vec<ReadyGroup>,
-    mut defer: Option<&mut crate::mip_worker::MipWorker>,
+    mut chains: crate::mip_worker::Chains<'_>,
 ) -> Result<Vec<PartMesh>, RenderError> {
     let mut out = Vec::with_capacity(groups.len());
     for g in groups {
@@ -1337,7 +1337,7 @@ pub(crate) fn build_ready_meshes(
             (store, cache, textures, gpu),
             (g.surface, g.two_sided, g.tiled),
             None,
-            defer.as_deref_mut().into(),
+            chains.reborrow(),
         )?
         else {
             continue;

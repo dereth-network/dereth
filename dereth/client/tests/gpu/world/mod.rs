@@ -5,6 +5,7 @@
 mod cell_statics;
 mod coarse_block_objects;
 mod dungeon_landblock_window;
+mod dungeon_rooms_held;
 mod house_barrier;
 mod interiors;
 mod landblock_interior_release;

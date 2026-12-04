@@ -150,10 +150,18 @@ fn read(scene: &WorldScene) -> Reading {
 
 /// Build the scene with a body in it, settled on its starting block.
 fn embodied(store: &Arc<RetailDatStore>, gpu: &mut Gpu, release: bool) -> WorldScene {
-    let cfg = SceneConfig {
-        release_interiors: release,
-        ..SceneConfig::default()
-    };
+    embodied_with(
+        store,
+        gpu,
+        SceneConfig {
+            release_interiors: release,
+            ..SceneConfig::default()
+        },
+    )
+}
+
+/// [`embodied`] with `cfg`.
+fn embodied_with(store: &Arc<RetailDatStore>, gpu: &mut Gpu, cfg: SceneConfig) -> WorldScene {
     let mut scene = WorldScene::load(store, gpu, cfg).expect("the scene loads");
     let region = dereth_world_data::landblock::load_region(store).expect("the region decodes");
     scene
@@ -1088,7 +1096,17 @@ fn confining_room(scene: &WorldScene, block: LandblockId) -> Option<(CellId, Vec
 fn the_walls_of_a_released_block_no_longer_stop_a_body() {
     let store = store();
     let mut gpu = crate::common::test_gpu(800, 600);
-    let mut scene = embodied(&store, &mut gpu, true);
+    // Whole blocks held: a body put in a room holds that room and what it sees wherever its
+    // block is, as the game takes the room it moves the player to, so the room put back into
+    // here would be held again.
+    let mut scene = embodied_with(
+        &store,
+        &mut gpu,
+        SceneConfig {
+            whole_blocks_held: true,
+            ..SceneConfig::default()
+        },
+    );
     let home = LandblockId(DEFAULT_LANDBLOCK);
 
     // A room of the starting block that **confines a body** -- not merely one that contains a

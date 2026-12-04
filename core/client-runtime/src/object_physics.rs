@@ -386,7 +386,7 @@ impl ObjectPhysics {
         let block = position.cell.landblock();
         if !placed
             && world.land().landblock_resident(block)
-            && !world.land().cells_loaded_ahead(block)
+            && !world.land().cell_loaded_ahead(position.cell)
         {
             world.enter_cell(handle, position.cell);
             if let Some(body) = world.get_mut(handle) {
@@ -709,7 +709,7 @@ impl ObjectPhysics {
                     world.constrain_to(h, &here);
                 }
                 arm.placed()
-            } else if world.land().cells_loaded_ahead(pos.cell.landblock()) {
+            } else if world.land().cell_loaded_ahead(pos.cell) {
                 // A block whose cells the local body's arrival loaded before the window built
                 // it has none of its static objects yet. Retail never has such a block: a block's
                 // static objects are in before any other object enters it, and an object sent

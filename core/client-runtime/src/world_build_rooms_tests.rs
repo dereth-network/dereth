@@ -1,10 +1,13 @@
-//! The rooms the body's physics holds are the rooms the window draws: the rooms of the nearest
-//! blocks, the ones it grows objects for, and the player's own room and the rooms it sees wherever
-//! its block is. Counted at Holtburg and at a town with many rooms, on a walk that brings a block
-//! into the nearest ones, off a dungeon whose window has walked off its block, and for a position
-//! naming a room two blocks out.
-//! Fixture: the retail dats (Holtburg 0xA9B4, 0x7D64, the training academy 0x8602), a body built
-//! with no device.
+//! The rooms the body's physics holds are the rooms the window draws: the rooms the buildings of
+//! the nearest blocks name, the ones it grows objects for, and the player's own room and the rooms
+//! it sees wherever its block is; in a room that does not see outside, those alone. Counted at
+//! Holtburg and at a town with many rooms, on a walk that brings a block into the nearest ones, off
+//! a dungeon whose window has walked off its block, for a position naming a room two blocks out,
+//! in a dungeon, room to room through one, at a town over a dungeon going down into it and back,
+//! and on converted lands of two converter revisions.
+//! Fixture: the retail dats (Holtburg 0xA9B4, 0x7D64, the training academy 0x8602, Drudge
+//! Hideout 0x019E, the town over a dungeon 0x200F), overlays of a land record made for the test,
+//! a body built with no device.
 
 use super::*;
 use dereth_physics::LandSource as _;
@@ -149,11 +152,12 @@ fn the_rooms_held_solid_are_the_rooms_of_the_nearest_blocks() {
 
 /// Behaviour: world.landblock-detail.only-the-nearest-blocks-and-the-players-room-hold-their-rooms
 ///
-/// **A block coming into the nearest blocks holds its rooms from the step that builds it, with
-/// its drawing, and the body is a block away from them then.** Walking south from Holtburg into
-/// 0xA9B3 brings 0xA9B2, two buildings and 27 rooms, into the nearest blocks: before the walk none
-/// of its rooms is solid, after it every one is, and the body, just over the block line, stands
-/// at least 100 m from every one of them.
+/// **A block coming into the nearest blocks holds its buildings' rooms from the step that builds
+/// it, with its drawing, and the body is a block away from them then.** Walking south from
+/// Holtburg into 0xA9B3 brings 0xA9B2, two buildings and 27 rooms, into the nearest blocks: before
+/// the walk none of its rooms is solid, after it the 25 its buildings' doorways name are, and the
+/// two no building names are not; the body, just over the block line, stands at least 100 m from
+/// every one of them.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
@@ -189,7 +193,12 @@ fn a_block_coming_into_the_nearest_blocks_holds_its_rooms_from_its_build() {
         "the window followed the walk"
     );
     let solid = solid_rooms(&land, PROMOTED);
-    assert_eq!(solid.len(), 27, "0xA9B2's rooms are solid once it is built");
+    assert_eq!(
+        solid,
+        *land.building_rooms_of(PROMOTED),
+        "0xA9B2's buildings' rooms are solid once it is built"
+    );
+    assert_eq!(solid.len(), 25, "the rooms its buildings name");
     // Where the body stands and where each room is, in the same world coordinates.
     let global = |block: u16, p: Vec3| {
         (
@@ -273,9 +282,16 @@ fn the_players_room_and_what_it_sees_are_solid_off_the_nearest_blocks() {
         Frame::new(other.cell.frame.origin, Quat::IDENTITY),
     );
     walk(&mut ws, &mut residency, &store, &cfg, to);
+    // The point is found in the room that holds it among the room sent to and the rooms it sees.
+    let now = ws.character.as_ref().expect("a body").position().cell;
+    assert!(
+        room_and_what_it_sees(&store, other.id).contains(&now.0),
+        "the body stands in {now:x?}, a room {:x?} does not see",
+        other.id
+    );
     assert_eq!(
         solid_rooms(&land, ACADEMY),
-        room_and_what_it_sees(&store, other.id),
+        room_and_what_it_sees(&store, now),
         "the academy's solid rooms are the new room and what it sees"
     );
     assert!(
@@ -415,5 +431,342 @@ fn an_object_sent_into_a_room_beyond_the_nearest_blocks_waits_and_enters_when_th
         room_and_what_it_sees(&store, room.cell).contains(&stood.0),
         "the portal stands in {stood:?}, not by its room {:?}",
         room.cell
+    );
+}
+
+/// The rooms of `block` held, as full ids.
+fn held_in(land: &DatLandSource, block: u16) -> std::collections::BTreeSet<u32> {
+    land.held_rooms_in(LandblockId(block))
+        .into_iter()
+        .map(|c| c.0)
+        .collect()
+}
+
+/// Every room held, as full ids.
+fn held_all(land: &DatLandSource) -> std::collections::BTreeSet<u32> {
+    land.held_rooms().into_iter().map(|c| c.0).collect()
+}
+
+/// Put the body on a point of room `cell`'s floor (the middle of its corners where it has none)
+/// and let the window settle on it.
+fn step_into(
+    ws: &mut WorldState,
+    residency: &mut BlockResidency,
+    store: &RetailDatStore,
+    cfg: &SceneConfig,
+    decoded: &[dereth_world_data::env_cells::DecodedCell],
+    cell: CellId,
+) -> CellId {
+    let d = decoded
+        .iter()
+        .find(|d| d.id == cell)
+        .expect("the room is in the dat");
+    land_of(ws).hold_rooms_for(cell);
+    let at = ws.standable_point(cell).unwrap_or_else(|| {
+        let v = &d.structure.vertex_array.vertices;
+        #[allow(clippy::cast_precision_loss)]
+        let n = v.len().max(1) as f32;
+        let sum = v.iter().fold(Vec3::ZERO, |s, p| {
+            Vec3::new(s.x + p.position.x, s.y + p.position.y, s.z + p.position.z)
+        });
+        dereth_primitives::frame::localtoglobal(
+            &d.cell.frame,
+            Vec3::new(sum.x / n, sum.y / n, sum.z / n),
+        )
+    });
+    let to = Position::new(cell, Frame::new(at, Quat::IDENTITY));
+    walk(ws, residency, store, cfg, to);
+    ws.character.as_ref().expect("a body").position().cell
+}
+
+/// Drudge Hideout's room 0x0114, and the dungeon's block.
+const DRUDGE: LandblockId = LandblockId(0x019E);
+const DRUDGE_ROOM: CellId = CellId(0x019E_0114);
+
+/// Behaviour: world.landblock-detail.in-a-dungeon-only-the-players-room-and-the-rooms-it-sees-are-held
+///
+/// **In a dungeon the rooms held are the player's room and the rooms it sees, and no others.**
+/// Standing in a room of Drudge Hideout, which sees no outside, the body's land holds that room
+/// and every room on its list, in every block: not the dungeon's other rooms, nor the rooms of
+/// the dungeons in the blocks beside it.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn in_a_dungeon_the_rooms_held_are_the_players_room_and_the_rooms_it_sees() {
+    let store = retail_store();
+    let cfg = SceneConfig {
+        landblock: DRUDGE.0,
+        character: true,
+        start_cell: Some(DRUDGE_ROOM),
+        land_radius: 2,
+        scenery_radius: 1,
+        ..SceneConfig::default()
+    };
+    let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+    stand_at_start_cell(&mut ws, &store, &cfg);
+    residency.stream(&mut ws, &store, &cfg);
+    let land = land_of(&ws);
+    let at = ws.character.as_ref().expect("a body").position().cell;
+    assert_eq!(at.landblock(), DRUDGE, "the body stands in the dungeon");
+    assert!(land.in_a_dungeon(), "its room sees no outside");
+    assert_eq!(held_all(&land), room_and_what_it_sees(&store, at));
+}
+
+/// Behaviour: world.landblock-detail.each-step-between-rooms-takes-in-and-lets-go-only-the-difference
+///
+/// **Each step from room to room takes in the rooms the new room sees that were not held, and
+/// lets go of those the old room saw that the new one does not, and reads no block whole.** A walk
+/// of twenty steps through Drudge Hideout's portals: after each, the rooms held are the new room
+/// and its list; the rooms taken in are the difference, each read on its own or taken back from
+/// those kept; the rooms let go are the other difference; and the land reads no block's rooms
+/// whole.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn each_step_between_rooms_takes_in_and_lets_go_only_the_difference() {
+    let store = retail_store();
+    let cfg = SceneConfig {
+        landblock: DRUDGE.0,
+        character: true,
+        start_cell: Some(DRUDGE_ROOM),
+        land_radius: 2,
+        scenery_radius: 1,
+        ..SceneConfig::default()
+    };
+    let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+    stand_at_start_cell(&mut ws, &store, &cfg);
+    residency.stream(&mut ws, &store, &cfg);
+    let land = land_of(&ws);
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, DRUDGE.0);
+    let neighbours = |c: CellId| -> Vec<CellId> {
+        decoded
+            .iter()
+            .find(|d| d.id == c)
+            .map(|d| {
+                d.cell
+                    .portals
+                    .iter()
+                    .filter(|p| p.flags & 4 == 0)
+                    .map(|p| CellId((c.0 & 0xFFFF_0000) | (p.other_cell_id & 0xFFFF)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let blocks_read = land.cell_stats().blocks;
+    let mut at = ws.character.as_ref().expect("a body").position().cell;
+    let mut been = std::collections::BTreeSet::from([at]);
+    let mut moved = 0;
+    for step in 0..20 {
+        let options = neighbours(at);
+        let Some(next) = options
+            .iter()
+            .copied()
+            .find(|n| !been.contains(n))
+            .or_else(|| options.first().copied())
+        else {
+            break;
+        };
+        let before = held_all(&land);
+        let (read, back) = land.rooms_read_and_taken_back();
+        let let_go = land.rooms_let_go();
+        let now = step_into(&mut ws, &mut residency, &store, &cfg, &decoded, next);
+        been.insert(now);
+        let after = held_all(&land);
+        let wanted = room_and_what_it_sees(&store, now);
+        assert_eq!(after, wanted, "step {step} into {now:x?}: the rooms held");
+        let (read2, back2) = land.rooms_read_and_taken_back();
+        assert_eq!(
+            (read2 - read) + (back2 - back),
+            wanted.difference(&before).count() as u64,
+            "step {step}: the rooms taken in are those not held before"
+        );
+        assert_eq!(
+            land.rooms_let_go() - let_go,
+            before.difference(&wanted).count() as u64,
+            "step {step}: the rooms let go are those the new room does not see"
+        );
+        moved += usize::from(now != at);
+        at = now;
+    }
+    assert!(moved >= 10, "the walk moved {moved} times");
+    assert_eq!(
+        land.cell_stats().blocks,
+        blocks_read,
+        "a block's rooms were read whole"
+    );
+}
+
+/// The town over a dungeon in 0x200F, its one building's rooms, and a room of its dungeon.
+const TOWN: LandblockId = LandblockId(0x200F);
+
+/// Behaviour: world.landblock-detail.a-nearest-block-holds-only-its-buildings-rooms
+///
+/// **Outdoors, a block at full detail holds the rooms its buildings' doorways name, and not the
+/// dungeon beneath it.** At 0x200F, a town over a dungeon of 2,457 rooms, the body standing
+/// outdoors holds the block's 11 building rooms and none of the dungeon's.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn outdoors_a_town_over_a_dungeon_holds_its_buildings_rooms_alone() {
+    let store = retail_store();
+    let cfg = SceneConfig {
+        landblock: TOWN.0,
+        character: true,
+        land_radius: 2,
+        scenery_radius: 1,
+        ..SceneConfig::default()
+    };
+    let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+    residency.stream(&mut ws, &store, &cfg);
+    let land = land_of(&ws);
+    assert!(
+        ws.character.as_ref().expect("a body").position().cell.0 & 0xFFFF < 0x100,
+        "the body stands outdoors"
+    );
+    let buildings = (*land.building_rooms_of(TOWN)).clone();
+    assert_eq!(buildings.len(), 11, "the town's building rooms");
+    assert_eq!(held_in(&land, TOWN.0), buildings);
+}
+
+/// Behaviour: world.landblock-detail.in-a-dungeon-only-the-players-room-and-the-rooms-it-sees-are-held
+///
+/// **Going down into a dungeon lets the buildings' rooms go, and coming back up holds them
+/// again.** At 0x200F, put in a room of the dungeon under the town, the town's building rooms go
+/// but those the room sees; put back outdoors, they are held again, and the dungeon's rooms go.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn building_rooms_go_while_the_player_is_in_a_dungeon_and_come_back_on_leaving() {
+    let store = retail_store();
+    let cfg = SceneConfig {
+        landblock: TOWN.0,
+        character: true,
+        land_radius: 2,
+        scenery_radius: 1,
+        ..SceneConfig::default()
+    };
+    let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+    residency.stream(&mut ws, &store, &cfg);
+    let land = land_of(&ws);
+    let outdoors = ws.character.as_ref().expect("a body").position();
+    let buildings = (*land.building_rooms_of(TOWN)).clone();
+    assert_eq!(held_in(&land, TOWN.0), buildings);
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, TOWN.0);
+    let down = decoded
+        .iter()
+        .find(|d| {
+            d.cell.flags & 1 == 0 && !buildings.contains(&d.id.0) && !d.cell.portals.is_empty()
+        })
+        .expect("a dungeon room")
+        .id;
+    let now = step_into(&mut ws, &mut residency, &store, &cfg, &decoded, down);
+    assert!(land.in_a_dungeon(), "{now:x?} sees no outside");
+    assert_eq!(held_all(&land), room_and_what_it_sees(&store, now));
+    walk(&mut ws, &mut residency, &store, &cfg, outdoors);
+    assert!(!land.in_a_dungeon());
+    assert_eq!(
+        held_in(&land, TOWN.0),
+        buildings,
+        "the building rooms are held again"
+    );
+}
+
+/// A store of the retail files with an overlay whose land record says converter revision
+/// `revision`, laid over them in `dir`.
+fn store_on_a_land_of_revision(
+    dir: &std::path::Path,
+    revision: u32,
+) -> std::sync::Arc<RetailDatStore> {
+    let world = dereth_dat::overlay::land_world("World", revision * 1000 + 4);
+    let folder = dereth_dat::overlay::OverlayDir::new(dir).expect("a folder");
+    let portal = dereth_dat::ModernDat::Portal;
+    let base = dereth_dat::DatFile::open(&dereth_dat::testing::dat_dir().join(portal.file_name()))
+        .expect("the portal file");
+    let mut w = dereth_dat::overlay::OverlayWriter::open_or_create(
+        &folder.container(dereth_dat::ModernDat::Portal),
+        &base,
+        portal.file_name(),
+        &world,
+        0,
+    )
+    .expect("an overlay");
+    let record = dereth_pack::land::BuiltLand {
+        format: 1,
+        revision,
+        recipe: "aa".into(),
+        recipe_generation: 4,
+        land: revision * 1000 + 4,
+        world: world.clone(),
+        content: "bb".into(),
+    }
+    .record();
+    w.put(
+        dereth_primitives::DataId(dereth_world_data::land_source::LAND_RECORD),
+        &record,
+        1,
+        2,
+        0,
+    )
+    .expect("the record");
+    w.add_iteration(2, 0).expect("its iteration");
+    w.flush(0).expect("written");
+    drop(w);
+    let folder = dereth_dat::overlay::OverlayDir::new(dir).expect("a folder");
+    std::sync::Arc::new(
+        RetailDatStore::open_dir(&dereth_dat::testing::dat_dir())
+            .expect("the retail files")
+            .with_overlay(&folder, None)
+            .expect("the overlay lays over them"),
+    )
+}
+
+/// The land source over `store`.
+fn land_over(store: std::sync::Arc<RetailDatStore>) -> DatLandSource {
+    let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+    DatLandSource::new(store, &region).expect("the land")
+}
+
+/// Behaviour: none (which rule a converted land's rooms follow is this client's guard on a
+/// converted world's own lists, not a claim about the game)
+///
+/// **The game's own world holds its rooms as the game does, and so does a converted land from the
+/// converter's revision 5, whose dungeon rooms list every room in their sight; one of revision 4
+/// holds every room of a block that holds its rooms.**
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn the_rule_for_rooms_held_follows_the_lands_converter_revision() {
+    let retail = land_over(retail_store());
+    assert!(retail.land_holds_rooms_by_sight(), "the game's own world");
+    retail.set_rooms_by_sight(true);
+    assert!(retail.rooms_by_sight());
+
+    let five = dereth_dat::testing::ScratchDir::new("rooms-rule-5").expect("scratch");
+    let land = land_over(store_on_a_land_of_revision(five.path(), 5));
+    assert!(land.land_holds_rooms_by_sight(), "a land of revision 5");
+    land.set_rooms_by_sight(true);
+    assert!(land.rooms_by_sight());
+
+    let four = dereth_dat::testing::ScratchDir::new("rooms-rule-4").expect("scratch");
+    let land = land_over(store_on_a_land_of_revision(four.path(), 4));
+    assert!(!land.land_holds_rooms_by_sight(), "a land of revision 4");
+    land.set_rooms_by_sight(true);
+    assert!(
+        !land.rooms_by_sight(),
+        "asked for, but its land does not allow it"
+    );
+    assert!(
+        land.rooms_to_hold(DRUDGE).is_none(),
+        "every room of a block"
     );
 }

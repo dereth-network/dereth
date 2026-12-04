@@ -170,9 +170,12 @@ fn recorded_corpse_destroy_then_delete_retires_every_app_owner() {
             >> 16,
     )
     .unwrap();
+    // The recorded corpse lies in a dungeon room, and the body stands outdoors at the block's
+    // middle: the block's every room is held so the corpse has its room.
     let mut app = app_with_scene(Some(SceneConfig {
         landblock,
         character: true,
+        whole_blocks_held: true,
         cell_statics: false,
         mesh_collision: false,
         land_radius: 1,

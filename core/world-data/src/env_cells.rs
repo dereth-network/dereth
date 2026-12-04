@@ -1022,6 +1022,10 @@ impl CellStaticObjects {
             // A missing landscape block is exactly `LandSource::landblock` answering `None`.
             if !cell_is_resident(world, s.cell) {
                 self.stats.unplaced += 1;
+                // A room not held yet is not done: its statics are made when it is held.
+                if s.cell.0 & 0xFFFF >= 0x100 {
+                    self.done.remove(&s.cell.0);
+                }
                 continue;
             }
             // A setup with no spheres but a part BSP is **not** intangible. Object-collision

@@ -532,7 +532,7 @@ impl SceneDraw {
         // The viewer's room, where it is one the scene holds no drawing of: a room of a block
         // the window holds without its rooms (beyond the scenery it grows, or still being made)
         // that the camera stands in all the same. The player's own room is held wherever it is
-        // (`hold_the_players_room`), so it is the camera's room, or one still being made. Walked
+        // (`hold_the_rooms_held`), so it is the camera's room, or one still being made. Walked
         // from, it would draw nothing at all, so the world is drawn as from outdoors instead.
         let room_not_held = ws
             .viewer_cell()

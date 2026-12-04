@@ -243,9 +243,9 @@ impl Round {
         };
         // The local body too, once it has arrived: never in a block whose statics are missing.
         if let Some(cell) = c.world.get(c.handle).and_then(|b| b.cell) {
-            if dereth_physics::LandSource::cells_loaded_ahead(c.land().as_ref(), cell.landblock()) {
+            if dereth_physics::LandSource::cell_loaded_ahead(c.land().as_ref(), cell) {
                 fail(format!(
-                    "the player stands in {:#010X}, whose block's statics are missing",
+                    "the player stands in {:#010X}, whose statics are missing",
                     cell.0
                 ));
             }
@@ -253,12 +253,9 @@ impl Round {
         for s in &self.served {
             let body = c.world.by_object_id(s.id).and_then(|h| c.world.get(h));
             if let Some(cell) = body.and_then(|b| b.cell) {
-                if dereth_physics::LandSource::cells_loaded_ahead(
-                    c.land().as_ref(),
-                    cell.landblock(),
-                ) {
+                if dereth_physics::LandSource::cell_loaded_ahead(c.land().as_ref(), cell) {
                     fail(format!(
-                        "{:#010X} stands in {:#010X}, whose block's statics are missing",
+                        "{:#010X} stands in {:#010X}, whose statics are missing",
                         s.id.0, cell.0
                     ));
                 }
