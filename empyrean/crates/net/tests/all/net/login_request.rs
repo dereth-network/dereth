@@ -410,3 +410,23 @@ fn shutdown_disconnects_every_session() {
         vec![SessionTerminationReason::ServerShuttingDown; 2]
     );
 }
+
+/// Divergence: V437
+/// A session whose login came over a stream (the WebSocket endpoint) is marked as one that comes
+/// over a stream; one whose login came over UDP is not.
+#[test]
+fn a_session_whose_datagrams_come_over_a_stream_is_marked_so() {
+    let mut net = server(NetConfig::default());
+    let now = ClockSnapshot::at_seconds(5.0);
+    let datagram = login_request_datagram("streamed", "secret", "1802");
+    net.on_stream_datagram(PortKind::C2S, client_addr(7, 40_001), &datagram, now);
+    let datagram = login_request_datagram("datagram", "secret", "1802");
+    net.on_datagram(PortKind::C2S, client_addr(8, 40_002), &datagram, now);
+    let marked: Vec<(std::net::SocketAddr, bool)> = net
+        .sessions()
+        .map(|s| (s.core.end_point_c2s, s.core.over_stream))
+        .collect();
+    assert_eq!(marked.len(), 2, "{marked:?}");
+    assert!(marked.contains(&(client_addr(7, 40_001), true)));
+    assert!(marked.contains(&(client_addr(8, 40_002), false)));
+}

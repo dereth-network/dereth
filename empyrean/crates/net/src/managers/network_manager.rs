@@ -317,6 +317,19 @@ impl ServerNet {
         (s.core.id == session).then_some(i)
     }
 
+    /// Not ACE (V437): mark the session whose client-to-server endpoint is `end_point` as one whose
+    /// datagrams come over a stream.
+    pub fn mark_over_stream(&mut self, end_point: SocketAddr) {
+        if let Some(s) = self
+            .session_map
+            .iter_mut()
+            .flatten()
+            .find(|s| s.core.end_point_c2s == end_point)
+        {
+            s.core.over_stream = true;
+        }
+    }
+
     fn session_mut(&mut self, session: SessionId) -> Option<&mut Session> {
         let i = self.resolve(session)?;
         self.session_map[i].as_mut()

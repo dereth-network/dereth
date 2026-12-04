@@ -1382,7 +1382,7 @@ impl NetDriver for UdpWire {
         }
         if let Some(ws) = &self.websocket {
             while let Some(d) = ws.try_recv() {
-                net.on_datagram(d.port_kind, d.from, &d.bytes, now);
+                net.on_stream_datagram(d.port_kind, d.from, &d.bytes, now);
             }
         }
     }

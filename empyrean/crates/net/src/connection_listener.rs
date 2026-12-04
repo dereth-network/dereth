@@ -50,4 +50,18 @@ impl ServerNet {
             self.process_packet(local_port_kind, packet, from, now);
         }
     }
+
+    /// Not ACE (V437): [`Self::on_datagram`] for a datagram that came over a stream (the WebSocket
+    /// endpoint), whose session is marked as one that comes over a stream
+    /// (`SessionCore::over_stream`).
+    pub fn on_stream_datagram(
+        &mut self,
+        local_port_kind: PortKind,
+        from: SocketAddr,
+        bytes: &[u8],
+        now: ClockSnapshot,
+    ) {
+        self.on_datagram(local_port_kind, from, bytes, now);
+        self.mark_over_stream(from);
+    }
 }

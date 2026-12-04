@@ -423,6 +423,86 @@ fn a_client_that_joins_no_parts_is_booted_and_told_why_when_a_record_is_too_long
     assert!(ts.received::<LoginAccountBooted>(id).is_empty());
 }
 
+/// Divergence: V437
+/// The patch's byte window carries what a message cost past it: at 1 MiB a second, a tenth's
+/// budget is 104,858 bytes, and a 2 MiB send holds the next until less than a tenth's budget is
+/// owed, 19 tenths later, not one; the window moves on by whole tenths, its fraction kept toward the
+/// next.
+#[test]
+fn the_patch_window_carries_what_a_message_cost_past_its_budget() {
+    use empyrean_common::dotnet::DotNetDateTime;
+    use empyrean_world::sessions::paced_window;
+    let budget = (1u64 << 20).div_ceil(10);
+    let t0 = DotNetDateTime::MIN_VALUE.add_seconds(1000.0);
+    // A new window starts owing nothing; a send of 2 MiB is then owed.
+    let w = paced_window((DotNetDateTime::MIN_VALUE, 0), t0, budget);
+    assert_eq!(w, (t0, 0));
+    let w = (w.0, w.1 + (2 << 20));
+    // The first tenth after it at which less than a tenth's budget is owed, the next send's.
+    let next = (1..1000u32)
+        .map(|k| f64::from(k) / 100.0)
+        .find(|&dt| paced_window(w, t0.add_seconds(dt), budget).1 < budget)
+        .expect("the debt is paid");
+    assert!((1.85..=1.95).contains(&next), "the next send at {next} s");
+    // A fraction of a tenth moves nothing.
+    assert_eq!(paced_window(w, t0.add_seconds(0.05), budget), w);
+}
+
+/// A patch of a 2 MiB record and a small one, at the overlay rate of 1 MiB a second, to a client
+/// over UDP or over a stream: the seconds of the server's time between the two records' arrivals.
+fn gap_between_records(over_stream: bool) -> f64 {
+    use empyrean_common::clock::Clock as _;
+    let mut ts = server_with(server_dats_with(noise(2 << 20)));
+    let (id, session) = login(&mut ts);
+    ddd_handler::ddd_interrogation_response_with(
+        &mut ts.world,
+        &mut Payload::new(&blob(&response(
+            MostlyConsecutiveIntSet {
+                iterations: 1,
+                ints: vec![1],
+            },
+            1,
+            1,
+        ))),
+        session,
+        true,
+    )
+    .expect("handled");
+    // The rate a client that keeps overlays is sent at.
+    let s = ts.world.sessions.get_mut(session).expect("game half");
+    s.overlay_records_per_minute = 60_000;
+    s.overlay_bytes_per_second = 1 << 20;
+    if over_stream {
+        let end_point = ts
+            .world
+            .net
+            .session(session)
+            .expect("the session")
+            .core
+            .end_point_c2s;
+        ts.world.net.mark_over_stream(end_point);
+    }
+    assert!(ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() == 1));
+    let first = ts.clock.monotonic();
+    assert!(ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() == 2));
+    (ts.clock.monotonic() - first).as_secs_f64()
+}
+
+/// Divergence: V437
+/// Over UDP, a 2 MiB record holds the record after it back by its size at the rate, about two
+/// seconds at 1 MiB a second, where the budget once forgot it a tenth of a second later. A client
+/// over a stream (the WebSocket endpoint) is not held to the byte budget.
+#[test]
+fn a_large_record_holds_the_next_back_by_its_size_over_udp_and_not_over_a_stream() {
+    let udp = gap_between_records(false);
+    assert!(udp >= 1.8, "over UDP the next record waits {udp} s");
+    let stream = gap_between_records(true);
+    assert!(
+        stream < 0.5,
+        "over a stream the next record waits {stream} s"
+    );
+}
+
 /// Divergence: V590
 /// A client whose `BeginDDD` is longer than one message can carry is booted and told why, and is
 /// sent nothing of the patch, so it is not left waiting for a patch that never begins; one exactly

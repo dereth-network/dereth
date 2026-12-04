@@ -499,12 +499,41 @@ pub fn process_ddd_queue(w: &mut World, session: SessionId) {
     }
 }
 
+/// Not ACE (V437): the patch's byte window `window` (when the tenth of a second being counted
+/// began, and the bytes owed) at `now`, `budget` bytes a tenth of a second: each tenth past its
+/// start pays `budget` off what is owed, and the window moves on by those tenths. A message that
+/// cost more than a tenth's budget leaves the rest owed, and holds the sends after it back by its
+/// own size at the rate, rather than the next tenth sending as if it had cost nothing.
+#[must_use]
+pub fn paced_window(
+    window: (DotNetDateTime, u64),
+    now: DotNetDateTime,
+    budget: u64,
+) -> (DotNetDateTime, u64) {
+    let (start, owed) = window;
+    if start == DotNetDateTime::MIN_VALUE || now < start {
+        return (now, 0);
+    }
+    let elapsed = (now - start).total_seconds();
+    // Whole tenths since the window began; the fraction stays counted toward the next.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // LINT-OK: a non-negative count of tenths of a second, far below u64's range.
+    let tenths = (elapsed * 10.0).floor() as u64;
+    if tenths == 0 {
+        return window;
+    }
+    #[allow(clippy::cast_precision_loss)] // a count of tenths of a second
+    let moved = start.add_seconds(tenths as f64 / 10.0);
+    (moved, owed.saturating_sub(budget.saturating_mul(tenths)))
+}
+
 /// Not ACE (V597): the most bytes of a record's `0xF7E2` body one `0xF7F3` part carries, and so the
 /// longest `0xF7E2` a client that joins parts is sent whole: 8 MiB, under a third of what one
 /// message can carry (`MAX_MESSAGE_BYTES`, about 28 MiB). A part is then about 18,700 fragments,
 /// so a lost fragment holds up at most 8 MiB of the record behind it, a part goes in about eight
 /// seconds at the patch's default 1 MiB a second, the progress moves within a long record, and
-/// every record a world holds now but its region (the largest textures are 4 MiB) goes whole, as
+/// every record a world holds now but New Dereth's room-light record (the largest textures are
+/// 4 MiB) goes whole, as
 /// before.
 pub const RECORD_PART_BYTES: usize = 8 << 20;
 
@@ -645,13 +674,15 @@ fn process_overlay_ddd_queue(w: &mut World, session: SessionId, clock: &Snapshot
         if limiter.get_seconds_to_wait_before_next_event(clock) > 0.0 {
             return;
         }
-        if s.overlay_window.0 == DotNetDateTime::MIN_VALUE
-            || now >= s.overlay_window.0.add_seconds(0.1)
-        {
-            s.overlay_window = (now, 0);
-        }
         let budget = u64::from(s.overlay_bytes_per_second.max(1)).div_ceil(10);
-        if s.overlay_window.1 >= budget {
+        s.overlay_window = paced_window(s.overlay_window, now, budget);
+        // DIVERGE (V437): a client over a stream loses no datagram and has no receive buffer to
+        // overrun: it is held to the records a minute alone.
+        let over_stream = w.net.session(session).is_some_and(|t| t.core.over_stream);
+        let Some(s) = w.sessions.get_mut(session) else {
+            return;
+        };
+        if !over_stream && s.overlay_window.1 >= budget {
             return;
         }
         let Some(msg) = next_ddd_message(w, session) else {

@@ -61,6 +61,9 @@ pub struct SessionCore {
     /// The login request, kept for the world's `AccountSelectCallback` (ACE passes it along the
     /// `DoLogin` task).
     pub login_request: Option<PacketInboundLoginRequest>,
+    /// Not ACE (V437): the client's datagrams come over a stream (the WebSocket endpoint), which
+    /// loses none and has no receive buffer of the client's to overrun.
+    pub over_stream: bool,
 }
 
 impl SessionCore {
@@ -132,6 +135,7 @@ impl Session {
                 clean_disconnect_waiting_for_world: false,
                 player_active: false,
                 login_request: None,
+                over_stream: false,
             },
             network: NetworkSession::new(id.client_id, server_id, utc_now, rand),
         }
