@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-command"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "crossterm",
  "dereth-dat",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-common"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-primitives",
  "dereth-protocol",
@@ -2988,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-content"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "blake3",
  "empyrean-common",
@@ -3005,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-dat"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-assets",
  "dereth-dat",
@@ -3021,7 +3021,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-entity"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-animation",
  "dereth-physics",
@@ -3034,7 +3034,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-import"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-assets",
  "dereth-dat",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-net"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-client-net",
  "dereth-network-protocol",
@@ -3075,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-relay"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-dat",
  "dereth-primitives",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-server"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "ctrlc",
  "dereth-assets",
@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-store"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "empyrean-common",
  "empyrean-entity",
@@ -3149,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-tables"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "empyrean-common",
  "empyrean-entity",
@@ -3158,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-testkit"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-assets",
  "dereth-client-net",
@@ -3184,7 +3184,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-world"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-world-db"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "blake3",
  "dereth-assets",
