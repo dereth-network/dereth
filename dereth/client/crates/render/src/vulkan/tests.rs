@@ -985,6 +985,251 @@ fn work_outside_an_open_frame_is_refused() {
     });
 }
 
+/// A draw made before anything is bound in its frame shows its own color, in the device's first
+/// frame and in a frame after one that drew through a texture: each frame begins with both stages
+/// on opaque white, so the draw neither reads sets nothing bound nor samples the texture an
+/// earlier frame bound. Checked by the validation layer where it is installed.
+///
+/// Behaviour: rendering.draw.a-draw-before-any-texture-is-bound-shows-its-own-color
+#[test]
+fn a_draw_before_any_texture_is_bound_shows_its_own_color() {
+    crate::device_thread::run(move || {
+        let cfg = DeviceConfig {
+            width: 16,
+            height: 16,
+            debug: true,
+            ..DeviceConfig::default()
+        };
+        let Ok(mut gpu) = Gpu::new(None, &cfg) else {
+            eprintln!("skipping: no Vulkan device available");
+            return;
+        };
+        let _ = gpu.debug_messages();
+        // Blue, so a stage left as the textured frame had it turns the green draws black.
+        let blue = gpu
+            .upload_texture(&TextureData {
+                levels: vec![vec![0xFF, 0x00, 0x00, 0xFF]],
+                ..white()
+            })
+            .expect("upload");
+        let frames = [
+            (None, 0xFF00_FF00, [0, 255, 0]),
+            (Some(blue), 0xFFFF_FFFF, [0, 0, 255]),
+            (None, 0xFF00_FF00, [0, 255, 0]),
+        ];
+        for (i, (tex, argb, want)) in frames.into_iter().enumerate() {
+            gpu.begin_frame().expect("begin");
+            if let Some(tex) = tex {
+                gpu.bind_texture(tex, 0);
+            }
+            gpu.draw_dynamic(
+                &opaque_key(),
+                &crate::DrawConstants::default(),
+                &identity_frame(),
+                &PerDrawConstants::identity(),
+                &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, argb),
+            )
+            .expect("draw");
+            gpu.end_frame().expect("end");
+            let image = gpu.capture().expect("capture").to_rgba();
+            let wrong = image.as_chunks::<4>().0.iter().find(|p| p[..3] != want);
+            assert_eq!(wrong, None, "frame {i} is not {want:?} everywhere");
+        }
+        let messages = gpu.debug_messages();
+        assert!(
+            messages.is_empty(),
+            "the validation layer objected:{messages}"
+        );
+        gpu.release_texture(blue);
+        gpu.wait_idle().expect("idle");
+    });
+}
+
+/// A world hook that binds a descriptor set of a layout of its own, as a renderer drawing the
+/// world does, which disturbs every texture and sampler set the frame had bound, then hands the
+/// frame's images back as [`world_hook::Untouched`] does.
+#[cfg(all(feature = "remaster", feature = "test-support"))]
+#[derive(Default)]
+struct Disturbing {
+    untouched: world_hook::Untouched,
+    /// Its device, set layout, pipeline layout, pool and set, made on the first frame.
+    own: Option<(
+        ash::Device,
+        vk::DescriptorSetLayout,
+        vk::PipelineLayout,
+        vk::DescriptorPool,
+        vk::DescriptorSet,
+    )>,
+}
+
+#[cfg(all(feature = "remaster", feature = "test-support"))]
+impl world_hook::WorldHook for Disturbing {
+    fn record(
+        &mut self,
+        frame: &world_hook::WorldFrame<'_>,
+    ) -> Result<(), world_hook::WorldHookError> {
+        let failed = |e: vk::Result| world_hook::WorldHookError(e.to_string());
+        if self.own.is_none() {
+            let device = frame.device;
+            // SAFETY: live locals; everything made here is destroyed in `drop`, which runs before
+            // the device goes and once it is idle.
+            let own = unsafe {
+                let set_layout = device
+                    .create_descriptor_set_layout(
+                        &vk::DescriptorSetLayoutCreateInfo::default(),
+                        None,
+                    )
+                    .map_err(failed)?;
+                let layouts = [set_layout];
+                let layout = device
+                    .create_pipeline_layout(
+                        &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
+                        None,
+                    )
+                    .map_err(failed)?;
+                let sizes = [vk::DescriptorPoolSize {
+                    ty: vk::DescriptorType::SAMPLER,
+                    descriptor_count: 1,
+                }];
+                let pool = device
+                    .create_descriptor_pool(
+                        &vk::DescriptorPoolCreateInfo::default()
+                            .max_sets(1)
+                            .pool_sizes(&sizes),
+                        None,
+                    )
+                    .map_err(failed)?;
+                let set = device
+                    .allocate_descriptor_sets(
+                        &vk::DescriptorSetAllocateInfo::default()
+                            .descriptor_pool(pool)
+                            .set_layouts(&layouts),
+                    )
+                    .map_err(failed)?[0];
+                (device.clone(), set_layout, layout, pool, set)
+            };
+            self.own = Some(own);
+        }
+        if let Some((device, _, layout, _, set)) = &self.own {
+            // SAFETY: the frame's buffer is recording outside any pass; the set and its layout
+            // are alive until this hook is dropped.
+            unsafe {
+                device.cmd_bind_descriptor_sets(
+                    frame.cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    *layout,
+                    0,
+                    &[*set],
+                    &[],
+                );
+            }
+        }
+        self.untouched.record(frame)
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(all(feature = "remaster", feature = "test-support"))]
+impl Drop for Disturbing {
+    fn drop(&mut self) {
+        if let Some((device, set_layout, layout, pool, _)) = self.own.take() {
+            // SAFETY: a hook is dropped before its device and once it is idle, so nothing pending
+            // uses these.
+            unsafe {
+                device.destroy_descriptor_pool(pool, None);
+                device.destroy_pipeline_layout(layout, None);
+                device.destroy_descriptor_set_layout(set_layout, None);
+            }
+        }
+    }
+}
+
+/// After the world hook, whose own layouts disturb the frame's texture and sampler sets, a draw
+/// with nothing bound samples what the frame bound before the hook: the last texture bound, or
+/// the white stand-in in a frame that bound none, so it shows its own color. Checked by the
+/// validation layer where it is installed.
+///
+/// Behaviour: rendering.draw.a-draw-before-any-texture-is-bound-shows-its-own-color
+#[cfg(all(feature = "remaster", feature = "test-support"))]
+#[test]
+fn a_draw_with_nothing_bound_after_the_world_hook_samples_what_the_frame_bound_before_it() {
+    crate::device_thread::run(move || {
+        let cfg = DeviceConfig {
+            width: 16,
+            height: 16,
+            debug: true,
+            remaster: true,
+            ..DeviceConfig::default()
+        };
+        let Ok(mut gpu) = Gpu::new(None, &cfg) else {
+            eprintln!("skipping: no Vulkan device available");
+            return;
+        };
+        if !gpu.remaster_supported() {
+            eprintln!("skipping: {} cannot take a world hook", gpu.adapter_name);
+            return;
+        }
+        let _ = gpu.debug_messages();
+        let blue = gpu
+            .upload_texture(&TextureData {
+                levels: vec![vec![0xFF, 0x00, 0x00, 0xFF]],
+                ..white()
+            })
+            .expect("upload");
+        gpu.install_world_hook(Box::new(Disturbing::default()))
+            .expect("installs");
+        let world = crate::camera::Viewport {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+        };
+        // A white quad drawn through the blue texture bound before the hook is blue; a green
+        // quad in a frame that bound nothing is green.
+        let frames = [
+            (Some(blue), 0xFFFF_FFFF, [0, 0, 255]),
+            (None, 0xFF00_FF00, [0, 255, 0]),
+        ];
+        for (i, (tex, argb, want)) in frames.into_iter().enumerate() {
+            gpu.begin_frame().expect("begin");
+            if let Some(tex) = tex {
+                gpu.bind_texture(tex, 0);
+            }
+            gpu.world_end(world);
+            gpu.draw_dynamic(
+                &opaque_key(),
+                &crate::DrawConstants::default(),
+                &identity_frame(),
+                &PerDrawConstants::identity(),
+                &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, argb),
+            )
+            .expect("draw");
+            gpu.end_frame().expect("end");
+            let image = gpu.capture().expect("capture").to_rgba();
+            let wrong = image.as_chunks::<4>().0.iter().find(|p| p[..3] != want);
+            assert_eq!(wrong, None, "frame {i} is not {want:?} everywhere");
+        }
+        assert!(gpu.world_hook_failed().is_none());
+        let handed = gpu
+            .world_hook_mut()
+            .expect("installed")
+            .as_any_mut()
+            .downcast_mut::<Disturbing>()
+            .map(|d| d.untouched.handed);
+        assert_eq!(handed, Some(2), "the hook was handed both frames");
+        let messages = gpu.debug_messages();
+        assert!(
+            messages.is_empty(),
+            "the validation layer objected:{messages}"
+        );
+        gpu.release_texture(blue);
+        gpu.wait_idle().expect("idle");
+    });
+}
+
 /// A draw that fails inside a frame (here, vertex data that is not whole vertices) is skipped and
 /// counted, and the frame goes on: the next draw is recorded and the frame ends and presents. One
 /// bad draw never takes the rest of the frame with it.

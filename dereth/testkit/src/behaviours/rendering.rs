@@ -405,6 +405,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.draw.a-draw-before-any-texture-is-bound-shows-its-own-color",
+        says: "Something drawn without a picture of its own shows in its own color on every kind \
+               of graphics device, even when it is the first thing drawn in a frame: never black, \
+               and never in a picture an earlier frame used.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1698-UNBOUND-STAGES"),
+        station: "dereth-render::lib::vulkan::tests::a_draw_before_any_texture_is_bound_shows_its_own_color",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.draw.a-draw-that-fails-is-skipped-and-the-rest-of-the-frame-is-drawn",
         says: "A draw the graphics device cannot make (its vertices are not whole vertices, a \
                picture it names is not held, a state the device cannot make) draws nothing, and \

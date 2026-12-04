@@ -395,6 +395,10 @@ pub struct Gpu {
     /// [`DeviceConfig::force_shader_lod_bias`].
     shader_lod_bias: bool,
     bound_sampler: Cell<Option<u32>>,
+    /// The texture and sampler sets (sets 1 to 3) the last legacy bind bound, so the pass that
+    /// resumes the frame after the world hook, whose own layouts disturb them, can put them back.
+    /// A frame begins with them on the white stand-in ([`Self::bind_unbound_stages`]).
+    legacy_sets: Cell<[vk::DescriptorSet; 3]>,
     /// One descriptor set per texture slot, allocated on first use of the slot and rewritten
     /// each time the slot is reissued -- which the free list only does behind the timeline.
     texture_pool: vk::DescriptorPool,
@@ -452,6 +456,10 @@ pub struct Gpu {
     gamma: f32,
     /// The 1x1 opaque-white texture the pre-transformed portal stamp samples, created on first use.
     stamp_texture: Option<TextureSlot>,
+    /// What both texture stages hold when a frame begins: a 1x1 opaque-white texture and the set
+    /// that views it, so a draw made before anything is bound shows its own color. Made with the
+    /// device, its set one past the texture budget's and outside its accounting.
+    unbound_texture: Option<(Texture, vk::DescriptorSet)>,
     /// How many portal depth stamps this device has issued.
     pub portal_stamps: u64,
     /// How many `draw_dynamic` batches this device has issued.
@@ -902,12 +910,13 @@ impl Gpu {
         let srv_descriptors = cfg.srv_descriptors.unwrap_or(SRV_HEAP_SIZE);
         let descriptors = DescriptorAllocator::new(srv_descriptors, DESCRIPTORS_PER_TEXTURE);
         let slots = descriptors.capacity().max(1);
+        // One set more than the texture budget: the unbound stages' white texture.
         let texture_pool = Self::descriptor_pool(
             &device,
-            slots,
+            slots + 1,
             &[vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: slots,
+                descriptor_count: slots + 1,
             }],
         )?;
         let pairs = samplers::DESCRIPTOR_COUNT * samplers::DESCRIPTOR_COUNT;
@@ -1025,6 +1034,7 @@ impl Gpu {
             inset: Cell::new(None),
             shader_lod_bias,
             bound_sampler: Cell::new(None),
+            legacy_sets: Cell::new([vk::DescriptorSet::null(); 3]),
             texture_pool,
             texture_sets: vec![None; slots as usize],
             textures: HashMap::new(),
@@ -1049,6 +1059,7 @@ impl Gpu {
             last_present_sync_interval: None,
             gamma: 0.0,
             stamp_texture: None,
+            unbound_texture: None,
             portal_stamps: 0,
             draw_calls: 0,
             request,
@@ -1062,6 +1073,7 @@ impl Gpu {
             gpu.remake_swapchain()?;
         }
         gpu.create_samplers()?;
+        gpu.create_unbound_texture()?;
         Ok(gpu)
     }
 
@@ -2686,7 +2698,55 @@ impl Gpu {
         self.reset_viewport();
         // At scene begin, not when the filter mode is set: normal bias changes at the scene edge.
         self.sharp_lod_bias = self.texture_filtering == 2;
+        self.bind_unbound_stages();
         Ok(())
+    }
+
+    /// Put [`Self::unbound_texture`] in both stages, with the samplers a bind of request 0 takes,
+    /// as a frame begins: a draw made before anything is bound then samples white and shows its
+    /// own color, as on the `wgpu` device, instead of reading sets nothing bound. It is not a bind
+    /// the census or the digest counts, and it leaves the bound sampler as it was.
+    fn bind_unbound_stages(&self) {
+        self.legacy_sets.set([vk::DescriptorSet::null(); 3]);
+        let Some((_, set)) = &self.unbound_texture else {
+            return;
+        };
+        let sampler = self.sampler_descriptor_index(0);
+        let Ok(pair) = self.sampler_pair_set(sampler, sampler + 1) else {
+            return;
+        };
+        self.bind_legacy_sets(1, &[*set, *set, pair]);
+    }
+
+    /// Bind `sets` from set `first` on, among the texture and sampler sets (1 to 3), and keep
+    /// them as [`Self::legacy_sets`].
+    fn bind_legacy_sets(&self, first: u32, sets: &[vk::DescriptorSet]) {
+        let mut kept = self.legacy_sets.get();
+        kept[first as usize - 1..][..sets.len()].copy_from_slice(sets);
+        self.legacy_sets.set(kept);
+        let cmd = self.frames[self.frame_index].cmd;
+        // SAFETY: the buffer is recording (every caller is inside an open frame) and every set
+        // is live.
+        unsafe {
+            self.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                first,
+                sets,
+                &[],
+            );
+        }
+    }
+
+    /// Bind [`Self::legacy_sets`] again: the last legacy bind's, or the white stand-in's when
+    /// the frame has bound nothing. Not a bind the census or the digest counts.
+    #[cfg(feature = "remaster")]
+    fn restore_legacy_sets(&self) {
+        let sets = self.legacy_sets.get();
+        if !sets.contains(&vk::DescriptorSet::null()) {
+            self.bind_legacy_sets(1, &sets);
+        }
     }
 
     /// End a frame: close, submit, present, advance the ring, and bump the frame stamp.
@@ -3602,8 +3662,18 @@ impl Gpu {
         }
         // The client builds the compressed system chain before the video-memory copy.
         // Keep this after the real cache hit and on the explicit image-texture owner only.
-        let mut upload = crate::device::PreparedUpload::new(t, imgtex, false)?;
+        let upload = crate::device::PreparedUpload::new(t, imgtex, false)?;
         self.texture_book.count_system_chain(upload.built_chain());
+        let texture = self.upload_image(upload)?;
+        self.register_texture(key, texture)
+    }
+
+    /// Make `upload`'s texture on the device and start copying its levels in: the texture, with
+    /// no set viewing it yet.
+    fn upload_image(
+        &mut self,
+        mut upload: crate::device::PreparedUpload<'_>,
+    ) -> Result<Texture, RenderError> {
         let t = upload.texture();
         // A device without BC support gets the blocks decoded on the CPU. Declared divergence:
         // `capture_texture_level_data` then reports BGRA8 for what the source had as BC.
@@ -3774,8 +3844,7 @@ impl Gpu {
             self.destroy_texture(texture);
             return Err(e);
         }
-
-        self.register_texture(key, texture)
+        Ok(texture)
     }
 
     /// Give a finished texture a descriptor slot and, under a non-zero `key`, a cache entry.
@@ -3837,18 +3906,33 @@ impl Gpu {
         let set = match self.texture_sets[index] {
             Some(s) => s,
             None => {
-                let layouts = [self.texture_set_layout];
-                let alloc = vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(self.texture_pool)
-                    .set_layouts(&layouts);
-                // SAFETY: the pool holds one set per slot of the budget.
-                let s = vkr("vkAllocateDescriptorSets(texture)", unsafe {
-                    self.device.allocate_descriptor_sets(&alloc)
-                })?[0];
+                let s = self.allocate_texture_set()?;
                 self.texture_sets[index] = Some(s);
                 s
             }
         };
+        // The slot came off the free list, so no pending command buffer binds this set (the fence
+        // gate in `collect_retired` is exactly that guarantee).
+        self.point_texture_set(set, view);
+        Ok(())
+    }
+
+    /// A new set viewing one texture, from the pool that holds one per slot of the budget and one
+    /// for [`Self::unbound_texture`].
+    fn allocate_texture_set(&self) -> Result<vk::DescriptorSet, RenderError> {
+        let layouts = [self.texture_set_layout];
+        let alloc = vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(self.texture_pool)
+            .set_layouts(&layouts);
+        // SAFETY: the pool and layout are owned by `self`, and no caller takes more sets than the
+        // pool holds.
+        Ok(vkr("vkAllocateDescriptorSets(texture)", unsafe {
+            self.device.allocate_descriptor_sets(&alloc)
+        })?[0])
+    }
+
+    /// Point `set`, which no pending command buffer binds, at `view`.
+    fn point_texture_set(&self, set: vk::DescriptorSet, view: vk::ImageView) {
         let info = [vk::DescriptorImageInfo {
             sampler: vk::Sampler::null(),
             image_view: view,
@@ -3859,9 +3943,29 @@ impl Gpu {
             .dst_binding(0)
             .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
             .image_info(&info);
-        // SAFETY: the slot came off the free list, so no pending command buffer binds this set
-        // (the fence gate in `collect_retired` is exactly that guarantee); the view is live.
+        // SAFETY: nothing pending binds `set` (the caller's word); the view is live.
         unsafe { self.device.update_descriptor_sets(&[write], &[]) };
+    }
+
+    /// Make [`Self::unbound_texture`] and its set, once, as the device is made.
+    fn create_unbound_texture(&mut self) -> Result<(), RenderError> {
+        let white = TextureData {
+            width: 1,
+            height: 1,
+            format: TextureFormat::Bgra8,
+            levels: vec![vec![0xFF; 4]],
+        };
+        let upload = crate::device::PreparedUpload::new(&white, false, false)?;
+        let texture = self.upload_image(upload)?;
+        let set = match self.allocate_texture_set() {
+            Ok(set) => set,
+            Err(e) => {
+                self.retire_unregistered(texture);
+                return Err(e);
+            }
+        };
+        self.point_texture_set(set, texture.view);
+        self.unbound_texture = Some((texture, set));
         Ok(())
     }
 
@@ -4030,19 +4134,7 @@ impl Gpu {
         let Ok(pair) = self.sampler_pair_set(descriptor, descriptor + 1) else {
             return;
         };
-        let cmd = self.frames[self.frame_index].cmd;
-        // SAFETY: the buffer is recording (this is called between begin_frame and end_frame),
-        // every set is live, and the slot was bounds-checked above.
-        unsafe {
-            self.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_layout,
-                1,
-                &[set, set, pair],
-                &[],
-            );
-        }
+        self.bind_legacy_sets(1, &[set, set, pair]);
     }
 
     /// Put a **second** texture in stage 1,
@@ -4072,18 +4164,7 @@ impl Gpu {
         let Ok(pair) = self.sampler_pair_set(stage0, descriptor) else {
             return;
         };
-        let cmd = self.frames[self.frame_index].cmd;
-        // SAFETY: as in `bind_texture`.
-        unsafe {
-            self.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_layout,
-                2,
-                &[set, pair],
-                &[],
-            );
-        }
+        self.bind_legacy_sets(2, &[set, pair]);
         self.stage1_binds.set(self.stage1_binds.get() + 1);
     }
 
@@ -4272,6 +4353,9 @@ impl Drop for Gpu {
         unsafe {
             let _ = self.device.device_wait_idle();
             for (_, t) in std::mem::take(&mut self.textures) {
+                self.destroy_texture(t);
+            }
+            if let Some((t, _)) = self.unbound_texture.take() {
                 self.destroy_texture(t);
             }
             for (_, cmd, keep) in std::mem::take(&mut self.pending_uploads) {

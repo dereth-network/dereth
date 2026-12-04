@@ -228,7 +228,7 @@ pub struct Gpu {
     terrain_splat: Option<terrain::TerrainSplatState>,
     /// The four texture and sampler tables (root parameters 2 to 5) the last legacy bind set, so a
     /// splat draw, which changes the root signature and with it every root binding, can put them
-    /// back. Cleared when a frame begins.
+    /// back. A frame begins with them on the white stand-in ([`Self::bind_unbound_stages`]).
     legacy_tables: std::cell::Cell<[Option<u64>; 4]>,
     /// Live texture resources, keyed by the descriptor slot that views them. An entry lives exactly
     /// as long as [`TextureTable`] says something still links to it.
@@ -293,6 +293,12 @@ pub struct Gpu {
     /// The 1x1 opaque-white texture the pre-transformed portal stamp samples, created on first use.
     /// See [`Gpu::draw_portal_poly`] for why a draw that writes no colour still needs one.
     stamp_texture: Option<TextureSlot>,
+    /// What both texture stages hold when a frame begins: a 1x1 opaque-white texture, so a draw
+    /// made before anything is bound shows its own color. Made with the device; its one view is
+    /// the heap's last descriptor, past the texture budget and outside its accounting.
+    unbound_texture: Option<ID3D12Resource>,
+    /// Where in the shader-visible heap [`Self::unbound_texture`]'s view is.
+    unbound_descriptor: u32,
     /// How many portal depth stamps this device has issued.
     ///
     /// **Not** the client's own portal-stamp counter, which counts only the indoor arm, because
@@ -380,10 +386,11 @@ impl Gpu {
         )?;
         let dsv_heap = Self::heap(&device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1, false)?;
         let srv_descriptors = cfg.srv_descriptors.unwrap_or(SRV_HEAP_SIZE);
+        // One more than the texture budget: the unbound stages' white view.
         let srv_heap = Self::heap(
             &device,
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            srv_descriptors,
+            srv_descriptors + 1,
             true,
         )?;
         let sampler_heap = Self::heap(
@@ -521,6 +528,8 @@ impl Gpu {
             window_hidden: false,
             gamma: 0.0,
             stamp_texture: None,
+            unbound_texture: None,
+            unbound_descriptor: srv_descriptors,
             portal_stamps: 0,
             draw_calls: 0,
             #[cfg(feature = "remaster")]
@@ -528,6 +537,7 @@ impl Gpu {
         };
         gpu.create_views()?;
         gpu.create_samplers();
+        gpu.create_unbound_texture()?;
         Ok(gpu)
     }
 
@@ -671,10 +681,12 @@ impl Gpu {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ..Default::default()
         };
+        // The frame's own clear (`begin_frame`), so clearing it is the fast clear the debug layer
+        // expects and it has no mismatch to report.
         let clear = D3D12_CLEAR_VALUE {
             Format: BACK_BUFFER_FORMAT,
             Anonymous: D3D12_CLEAR_VALUE_0 {
-                Color: [0.0, 0.0, 0.0, 0.0],
+                Color: [0.0, 0.0, 0.0, 0.4],
             },
         };
         let mut texture: Option<ID3D12Resource> = None;
@@ -1368,7 +1380,6 @@ impl Gpu {
                 bottom: self.config.height as i32,
             }]);
             self.list.SetGraphicsRootSignature(&self.root_signature);
-            self.legacy_tables.set([None; 4]);
             self.list.SetDescriptorHeaps(&[
                 Some(self.srv_heap.clone()),
                 Some(self.sampler_heap.clone()),
@@ -1378,6 +1389,7 @@ impl Gpu {
         }
         // At scene begin, not when the filter mode is set: normal bias changes at the scene edge.
         self.sharp_lod_bias = self.texture_filtering == 2;
+        self.bind_unbound_stages();
         #[cfg(feature = "remaster")]
         self.world_begins();
         Ok(())
@@ -2120,6 +2132,16 @@ impl Gpu {
         // Keep this after the real cache hit and on the explicit image-texture owner only.
         let upload = crate::device::PreparedUpload::new(t, imgtex, false)?;
         self.texture_book.count_system_chain(upload.built_chain());
+        let (texture, format, levels) = self.upload_image(&upload)?;
+        self.register_texture(key, texture, format, levels)
+    }
+
+    /// Make `upload`'s texture on the device and start copying its levels in: the texture, its
+    /// format and its level count, with no view of it anywhere yet.
+    fn upload_image(
+        &mut self,
+        upload: &crate::device::PreparedUpload<'_>,
+    ) -> Result<(ID3D12Resource, DXGI_FORMAT, u16), RenderError> {
         let t = upload.texture();
         let (format, block) = match t.format {
             TextureFormat::Bgra8 => (DXGI_FORMAT_B8G8R8A8_UNORM, false),
@@ -2295,8 +2317,7 @@ impl Gpu {
             _staging: staging,
             _mip_views: mip_views,
         });
-
-        self.register_texture(key, texture, format, levels)
+        Ok((texture, format, levels))
     }
 
     /// Give a finished texture (every level in `PIXEL_SHADER_RESOURCE`) its SRV pair and, under a
@@ -2330,6 +2351,23 @@ impl Gpu {
             // to the heap.
             return Err(self.texture_book.exhausted("fence"));
         };
+        self.write_texture_view(&texture, format, levels, slot);
+        // Stage 1 defaults to the same texture, so a single-texture draw has a valid t1.
+        self.write_texture_view(&texture, format, levels, slot + 1);
+        self.textures.insert(slot, texture);
+        self.texture_book.insert(key, slot);
+        Ok(TextureSlot(slot))
+    }
+
+    /// Write a view of `texture`, `levels` levels of `format`, into the shader-visible heap at
+    /// `index`, which must be inside it.
+    fn write_texture_view(
+        &self,
+        texture: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        levels: u16,
+        index: u32,
+    ) {
         let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: format,
             ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
@@ -2343,21 +2381,53 @@ impl Gpu {
                 },
             },
         };
-        // SAFETY: both handles are inside the heap (checked above) and `texture` is a live 2D
-        // texture in the pixel-shader-resource state.
+        // SAFETY: the handle is inside the heap (every caller's index is) and `texture` is a live
+        // 2D texture in the pixel-shader-resource state.
         unsafe {
             let mut h = self.srv_heap.GetCPUDescriptorHandleForHeapStart();
-            h.ptr += slot as usize * self.srv_size as usize;
-            self.device
-                .CreateShaderResourceView(&texture, Some(&srv), h);
-            // Stage 1 defaults to the same texture, so a single-texture draw has a valid t1.
-            h.ptr += self.srv_size as usize;
-            self.device
-                .CreateShaderResourceView(&texture, Some(&srv), h);
+            h.ptr += index as usize * self.srv_size as usize;
+            self.device.CreateShaderResourceView(texture, Some(&srv), h);
         }
-        self.textures.insert(slot, texture);
-        self.texture_book.insert(key, slot);
-        Ok(TextureSlot(slot))
+    }
+
+    /// Make [`Self::unbound_texture`] and its view, once, as the device is made.
+    fn create_unbound_texture(&mut self) -> Result<(), RenderError> {
+        let white = TextureData {
+            width: 1,
+            height: 1,
+            format: TextureFormat::Bgra8,
+            levels: vec![vec![0xFF; 4]],
+        };
+        let upload = crate::device::PreparedUpload::new(&white, false, false)?;
+        let (texture, format, levels) = self.upload_image(&upload)?;
+        self.write_texture_view(&texture, format, levels, self.unbound_descriptor);
+        self.unbound_texture = Some(texture);
+        Ok(())
+    }
+
+    /// Put [`Self::unbound_texture`] in both stages, with the samplers a bind of request 0 takes,
+    /// as a frame begins: a draw made before anything is bound then samples white and shows its
+    /// own color, as on the `wgpu` device, instead of reading tables nothing wrote. It is not a
+    /// bind the census counts, and it leaves the bound sampler as it was.
+    fn bind_unbound_stages(&self) {
+        let sampler = self.sampler_descriptor_index(0);
+        // SAFETY: the list is open with this device's heaps set, and every offset is inside its
+        // heap: the white view is the heap's last descriptor, and the sampler pair stays inside its
+        // bank, as in `bind_texture`.
+        unsafe {
+            let mut srv = self.srv_heap.GetGPUDescriptorHandleForHeapStart();
+            srv.ptr += u64::from(self.unbound_descriptor) * u64::from(self.srv_size);
+            let mut s0 = self.sampler_heap.GetGPUDescriptorHandleForHeapStart();
+            s0.ptr += u64::from(sampler) * u64::from(self.sampler_size);
+            let s1 = D3D12_GPU_DESCRIPTOR_HANDLE {
+                ptr: s0.ptr + u64::from(self.sampler_size),
+            };
+            let tables = [srv, s0, srv, s1];
+            for (i, t) in tables.iter().enumerate() {
+                self.list.SetGraphicsRootDescriptorTable(2 + i as u32, *t);
+            }
+            self.legacy_tables.set(tables.map(|t| Some(t.ptr)));
+        }
     }
 
     /// Take another link on a texture the caller already holds, so two
@@ -3254,11 +3324,7 @@ mod tests {
 
             refuse_all(&mut gpu);
             let before = gpu.draw_calls;
-            // A texture bound, as for every other draw: a draw with none reads descriptor tables
-            // nothing wrote, and the software rasterizer loses the device for it.
-            let tex = gpu.upload_texture(&white()).expect("upload");
             gpu.begin_frame().expect("begin");
-            gpu.bind_texture(tex, 0);
             gpu.draw_dynamic(
                 &opaque_key(),
                 &crate::DrawConstants::default(),
@@ -3274,7 +3340,6 @@ mod tests {
             );
             gpu.end_frame().expect("end");
             refuse_all(&mut gpu);
-            gpu.release_texture(tex);
         });
     }
 
@@ -3354,6 +3419,198 @@ mod tests {
             );
         });
         assert!(!crate::device_thread::run(test_requires_software));
+    }
+
+    /// A draw made before anything is bound in its frame shows its own color, in the device's
+    /// first frame and in a frame after one that drew through a texture: each frame begins with
+    /// both stages on opaque white, so the draw neither reads tables nothing wrote nor samples the
+    /// texture an earlier frame bound.
+    ///
+    /// Behaviour: rendering.draw.a-draw-before-any-texture-is-bound-shows-its-own-color
+    #[test]
+    fn a_draw_before_any_texture_is_bound_shows_its_own_color() {
+        crate::device_thread::run(move || {
+            let cfg = DeviceConfig {
+                width: 16,
+                height: 16,
+                debug: true,
+                ..DeviceConfig::default()
+            };
+            let mut gpu = Gpu::new(None, &cfg).expect("a D3D12 device");
+            let _ = gpu.debug_messages();
+            // Blue, so a stage left as the textured frame had it turns the green draws black.
+            let blue = gpu
+                .upload_texture(&TextureData {
+                    levels: vec![vec![0xFF, 0x00, 0x00, 0xFF]],
+                    ..white()
+                })
+                .expect("upload");
+            let frames = [
+                (None, 0xFF00_FF00, [0, 255, 0]),
+                (Some(blue), 0xFFFF_FFFF, [0, 0, 255]),
+                (None, 0xFF00_FF00, [0, 255, 0]),
+            ];
+            for (i, (tex, argb, want)) in frames.into_iter().enumerate() {
+                gpu.begin_frame().expect("begin");
+                if let Some(tex) = tex {
+                    gpu.bind_texture(tex, 0);
+                }
+                gpu.draw_dynamic(
+                    &opaque_key(),
+                    &crate::DrawConstants::default(),
+                    &identity_frame(),
+                    &PerDrawConstants::identity(),
+                    &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, argb),
+                )
+                .expect("draw");
+                gpu.end_frame().expect("end");
+                let image = gpu.capture().expect("capture").to_rgba();
+                let wrong = image.as_chunks::<4>().0.iter().find(|p| p[..3] != want);
+                assert_eq!(wrong, None, "frame {i} is not {want:?} everywhere");
+            }
+            let messages = gpu.debug_messages();
+            assert!(messages.is_empty(), "the debug layer objected:{messages}");
+            gpu.release_texture(blue);
+            gpu.wait_idle().expect("idle");
+        });
+    }
+
+    /// A world hook that sets a root signature of its own, with no parameters, as a renderer
+    /// drawing the world does, which leaves none of the frame's tables bound.
+    #[cfg(feature = "remaster")]
+    #[derive(Default)]
+    struct Disturbing {
+        handed: u64,
+        root: Option<ID3D12RootSignature>,
+    }
+
+    #[cfg(feature = "remaster")]
+    impl crate::vulkan::world_hook::WorldHook for Disturbing {
+        fn record(
+            &mut self,
+            _frame: &crate::vulkan::world_hook::WorldFrame<'_>,
+        ) -> Result<(), crate::vulkan::world_hook::WorldHookError> {
+            Err(crate::vulkan::world_hook::WorldHookError(
+                "this hook draws on Direct3D 12 only".to_owned(),
+            ))
+        }
+
+        fn record_d3d12(
+            &mut self,
+            frame: &world_hook::WorldFrame<'_>,
+        ) -> Result<(), crate::vulkan::world_hook::WorldHookError> {
+            let failed =
+                |e: windows::core::Error| crate::vulkan::world_hook::WorldHookError(e.to_string());
+            self.handed += 1;
+            if self.root.is_none() {
+                let desc = D3D12_ROOT_SIGNATURE_DESC::default();
+                let mut blob: Option<ID3DBlob> = None;
+                // SAFETY: the list is the device's own and open; `desc` names no parameters, and
+                // the blob's buffer is read only while the blob is alive.
+                let root: ID3D12RootSignature = unsafe {
+                    let mut device: Option<ID3D12Device> = None;
+                    frame.list.GetDevice(&mut device).map_err(failed)?;
+                    let device = device.expect("the list's device");
+                    D3D12SerializeRootSignature(
+                        &desc,
+                        D3D_ROOT_SIGNATURE_VERSION_1,
+                        &mut blob,
+                        None,
+                    )
+                    .map_err(failed)?;
+                    let blob = blob.expect("a serialized root signature");
+                    let bytes = std::slice::from_raw_parts(
+                        blob.GetBufferPointer().cast::<u8>(),
+                        blob.GetBufferSize(),
+                    );
+                    device.CreateRootSignature(0, bytes).map_err(failed)?
+                };
+                self.root = Some(root);
+            }
+            // SAFETY: the list is open; the signature is alive until this hook is dropped, which
+            // is after the device has finished with every frame.
+            unsafe { frame.list.SetGraphicsRootSignature(self.root.as_ref()) };
+            Ok(())
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// After the world hook, which leaves none of the frame's tables bound, a draw with nothing
+    /// bound samples what the frame bound before the hook: the last texture bound, or the white
+    /// stand-in in a frame that bound none, so it shows its own color.
+    ///
+    /// Behaviour: rendering.draw.a-draw-before-any-texture-is-bound-shows-its-own-color
+    #[cfg(feature = "remaster")]
+    #[test]
+    fn a_draw_with_nothing_bound_after_the_world_hook_samples_what_the_frame_bound_before_it() {
+        crate::device_thread::run(move || {
+            let cfg = DeviceConfig {
+                width: 16,
+                height: 16,
+                debug: true,
+                ..DeviceConfig::default()
+            };
+            let mut gpu = Gpu::new(None, &cfg).expect("a D3D12 device");
+            if !gpu.remaster_supported() {
+                eprintln!("skipping: {} cannot take a world hook", gpu.adapter_name);
+                return;
+            }
+            let _ = gpu.debug_messages();
+            let blue = gpu
+                .upload_texture(&TextureData {
+                    levels: vec![vec![0xFF, 0x00, 0x00, 0xFF]],
+                    ..white()
+                })
+                .expect("upload");
+            gpu.install_world_hook(Box::new(Disturbing::default()))
+                .expect("installs");
+            let world = crate::camera::Viewport {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            };
+            // A white quad drawn through the blue texture bound before the hook is blue; a green
+            // quad in a frame that bound nothing is green.
+            let frames = [
+                (Some(blue), 0xFFFF_FFFF, [0, 0, 255]),
+                (None, 0xFF00_FF00, [0, 255, 0]),
+            ];
+            for (i, (tex, argb, want)) in frames.into_iter().enumerate() {
+                gpu.begin_frame().expect("begin");
+                if let Some(tex) = tex {
+                    gpu.bind_texture(tex, 0);
+                }
+                gpu.world_end(world);
+                gpu.draw_dynamic(
+                    &opaque_key(),
+                    &crate::DrawConstants::default(),
+                    &identity_frame(),
+                    &PerDrawConstants::identity(),
+                    &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, argb),
+                )
+                .expect("draw");
+                gpu.end_frame().expect("end");
+                let image = gpu.capture().expect("capture").to_rgba();
+                let wrong = image.as_chunks::<4>().0.iter().find(|p| p[..3] != want);
+                assert_eq!(wrong, None, "frame {i} is not {want:?} everywhere");
+            }
+            assert!(gpu.world_hook_failed().is_none());
+            let handed = gpu
+                .world_hook_mut()
+                .expect("installed")
+                .as_any_mut()
+                .downcast_mut::<Disturbing>()
+                .map(|d| d.handed);
+            assert_eq!(handed, Some(2), "the hook was handed both frames");
+            let messages = gpu.debug_messages();
+            assert!(messages.is_empty(), "the debug layer objected:{messages}");
+            gpu.release_texture(blue);
+            gpu.wait_idle().expect("idle");
+        });
     }
 
     /// Oracle: the portal depth stamp runs with a mask of 7 —

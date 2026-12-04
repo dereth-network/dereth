@@ -537,7 +537,7 @@ impl Gpu {
 
     /// The world of the open frame has been drawn: with a hook installed, end the frame's pass,
     /// let the hook draw the world into the frame's images, and resume the frame for the
-    /// interface. With none, nothing.
+    /// interface with the textures it had bound. With none, nothing.
     pub fn world_end(&mut self, viewport: Viewport) {
         let (Some(hook), Some((_, resume))) = (self.remaster.hook.as_mut(), self.remaster.passes)
         else {
@@ -660,6 +660,9 @@ impl Gpu {
             self.device
                 .cmd_begin_render_pass(cmd, &info, vk::SubpassContents::INLINE);
         }
+        // The hook's own layouts disturb the texture and sampler sets the interface's draws rely
+        // on: put back what the frame last bound, as the Direct3D 12 device puts back its tables.
+        self.restore_legacy_sets();
         if recorded.is_err() {
             self.clear_world(viewport);
         }

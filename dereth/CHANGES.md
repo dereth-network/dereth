@@ -28,6 +28,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Dereth: rebuild your land to see every room of the converted dungeons.
 - Launch: examining something you've taken off no longer tells you to take it off.
 - Tank and Buffbot: a player they know of but can't place no longer causes errors.
+- Fixed things without a texture sometimes drawing black on Direct3D 12 and Vulkan.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.
