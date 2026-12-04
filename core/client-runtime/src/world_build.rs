@@ -1382,6 +1382,10 @@ pub fn attach_body(
 mod rooms_tests;
 
 #[cfg(test)]
+#[path = "world_build_draw_tests.rs"]
+mod draw_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1982,9 +1982,9 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "world.placement.an-unplaceable-outdoor-object-is-destroyed-after-twenty-five-seconds",
-        says: "An outdoor object the client cannot place in any cell is kept for a while and then \
-               destroyed about twenty-five seconds after it was created: it is gone from the \
-               world's object table and is no longer drawn.",
+        says: "An outdoor object the client cannot place in any cell is kept for a while, not \
+               drawn, and then destroyed about twenty-five seconds after it was created: it is \
+               gone from the world's object table.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P122-PLACEMENT"),
         station: "dereth-client::gpu::world::unplaceable_object_lifetime::an_unplaceable_outdoor_cell_object_is_destroyed_after_twenty_five_seconds",

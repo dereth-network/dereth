@@ -11,6 +11,7 @@ mod frame_phase_ordering;
 mod held_objects_draw;
 mod hidden_state;
 mod leave_return_churn;
+mod lost_objects_undrawn;
 mod marker_parts;
 mod nodraw_state;
 mod parked_attachments;

@@ -778,10 +778,9 @@ impl ObjectPhysics {
                 // The `objcell_id != 0` half is already this loop's own gate, and
                 // [`Self::place`]'s `o.cell.is_some()` is the other half verbatim.
                 //
-                // The object is **drawn** the whole time it is in this state, because
-                // `SceneObject::position` is the wire's and never asked physics whether the
-                // placement was accepted — and it is drawn in the pass its *wire* cell selects,
-                // which for the observed Holtburg door is the outdoor half.
+                // The object is **not drawn** while it is in this state: it is in no cell's object
+                // list, and the draw asks whether its body stands in a cell
+                // (`WorldState::object_draw_cell`).
                 if self.lost.insert(id) {
                     self.verdicts.push((id, true));
                 }

@@ -41,6 +41,8 @@ use dereth_world_data::anim_assets::DatAnimAssets;
 /// part geometry and the per-frame level choices) is `WorldScene`'s, keyed by the same id.
 #[derive(Debug)]
 pub struct WorldObject {
+    /// The server's id for the object, which its physics body is also known by.
+    pub id: ObjectId,
     /// The simulation half — driver, body handle, position, parent, state, clock and
     /// dimensions (`crate::object_step::ObjectSim`); the fields kept
     /// here are the ones that draw this object.
@@ -686,9 +688,16 @@ impl WorldState {
     /// here, so follow its holder chain until reaching a positioned remote object or the local
     /// character. `Self::place_held_objects` supports the same nested chains. The bounded
     /// walk leaves a malformed parent cycle unresolved instead of looping forever.
+    ///
+    /// **Only an object standing in a cell is drawn.** The game draws a server object through the
+    /// object lists of the cells its body is registered in, so an object in no cell, one lost
+    /// when its cell was let go or one whose block is not whole yet, is not drawn at all, and is
+    /// drawn again on the frame it re-enters a cell. So an object whose physics body is in no cell
+    /// answers `None` here, and so does everything it holds. An object with no body (no body was
+    /// made for it, or there is no physics world) is drawn where the server put it.
     pub fn object_draw_cell(&self, object: &WorldObject) -> Option<CellId> {
         if let Some(position) = object.sim.position {
-            return Some(position.cell);
+            return self.stands_in_a_cell(object.id).then_some(position.cell);
         }
         let mut parent = object.sim.parent.map(|(id, _)| id);
         for _ in 0..=self.objects.len() {
@@ -713,16 +722,29 @@ impl WorldState {
                 // Falling through to his own `SceneObject` below is the native behavior for
                 // that configuration.
                 if let Some(c) = self.character.as_ref() {
-                    return Some(c.position().cell);
+                    let in_a_cell = c.world.get(c.handle).is_some_and(|b| b.cell.is_some());
+                    return in_a_cell.then(|| c.position().cell);
                 }
             }
             let holder = self.objects.get(&id)?;
             if let Some(position) = holder.sim.position {
-                return Some(position.cell);
+                return self.stands_in_a_cell(id).then_some(position.cell);
             }
             parent = holder.sim.parent.map(|(id, _)| id);
         }
         None
+    }
+
+    /// Whether server object `id` stands in a cell: its physics body is in one, or it has no body
+    /// to ask (no body was made for it, or there is no physics world).
+    fn stands_in_a_cell(&self, id: ObjectId) -> bool {
+        let Some(c) = self.character.as_ref() else {
+            return true;
+        };
+        c.world
+            .by_object_id(id)
+            .and_then(|h| c.world.get(h))
+            .is_none_or(|b| b.cell.is_some())
     }
 
     /// One object's part frames in render space, for the tests — what part updating last wrote.

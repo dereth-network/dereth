@@ -333,6 +333,7 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         ws.objects.insert(
             id,
             WorldObject {
+                id,
                 sim: ObjectSim {
                     driver: Rc::new(RefCell::new(driver)),
                     physics_handle: None,

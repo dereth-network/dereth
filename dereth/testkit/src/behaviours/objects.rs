@@ -421,6 +421,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "objects.draw.only-an-object-standing-in-a-cell-is-drawn",
+        says: "An object the server has sent is drawn only while it stands somewhere the client \
+               holds: one left behind when its landblock moves out of the nearest blocks, or one \
+               sent into a landblock still loading, is not drawn at all, and is drawn again from \
+               the frame it stands there.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1663-ONLY-PLACED-OBJECTS-DRAWN"),
+        station: "dereth-client::gpu::objects::lost_objects_undrawn::a_portal_left_out_of_every_cell_is_not_drawn_until_it_stands_again",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "objects.effects.a-level-up-on-the-player-plays-on-his-own-body",
         says: "A level-up effect the shard plays on the player makes the shipped level-up \
                particles appear on the player's own body.",

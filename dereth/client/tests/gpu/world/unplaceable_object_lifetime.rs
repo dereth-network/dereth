@@ -5,8 +5,9 @@
 //! The outdoor-cell placement arm does not descend into a building, and the land-cell insertion
 //! runs before the other-cell checks, so the enclosed room rejects the placement. The create
 //! handler keeps an object that found a cell; for a nonzero position cell whose body found none it
-//! sets a destruction deadline of now plus 25.0 seconds. The early reading counts submitted door
-//! parts only (not the pass or pixels); the late reading checks the object table and draw list.
+//! sets a destruction deadline of now plus 25.0 seconds; in no cell meanwhile, it is not drawn. The
+//! early reading counts submitted door parts only (not the pass or pixels); the late reading
+//! checks the object table and draw list.
 //!
 //! Fixture: a recorded door (`0x0200_024F`) at Holtburg's room `0xA9B4_0143`, created through
 //! `ObjectStream::apply_event` (no socket), on the retail dats and a software device.
@@ -253,8 +254,9 @@ fn a_door_in_the_cell_that_contains_it_keeps_its_cell_and_keeps_drawing() {
 /// Behaviour: world.placement.an-unplaceable-outdoor-object-is-destroyed-after-twenty-five-seconds
 ///
 /// **Rejected placement.** At this selected point, a door created with the outdoor land cell has
-/// no assigned cell. The early reading checks that state, table presence, and first sampled draw;
-/// the same run's late reading checks that it is absent from the table and final draw list.
+/// no assigned cell. The early reading checks that state, table presence, and that the first
+/// sampled draw submits none of it; the same run's late reading checks that it is absent from the
+/// table and final draw list.
 #[test]
 fn an_unplaceable_outdoor_cell_object_is_destroyed_after_twenty_five_seconds() {
     let store = Arc::new(dereth_dat::testing::open_store_or_fail());
@@ -269,9 +271,10 @@ fn an_unplaceable_outdoor_cell_object_is_destroyed_after_twenty_five_seconds() {
         "the outdoor-cell station is absent from the object table in the early sample, so absence at {:.0} s would not establish later destruction",
         DESTRUCTION_TIME + 5.0
     );
-    assert!(
-        early.first_frame_parts > 0,
-        "the outdoor-cell station submitted no parts in its first sampled draw; this check proves submission only for source cell {OWNER_CELL:#010X}"
+    // In no cell, it is in no cell's object list, so it is not drawn while it is kept.
+    assert_eq!(
+        early.first_frame_parts, 0,
+        "the outdoor-cell station submitted parts in its first sampled draw while it stands in no cell"
     );
     // Late sample: after roughly 30 seconds it is absent from the table and final draw list.
     assert!(
