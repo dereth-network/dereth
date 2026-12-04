@@ -1,7 +1,8 @@
 //! AC2's dungeons as AC1's: every AC2 block's cells that no building takes as its rooms, written
 //! as AC1 cells under an AC1 block ([`every`]). Each AC2 cell mesh is an AC1 environment of one
-//! cell shape, as AC2's rooms in buildings are ([`rooms`]); each cell keeps its place, its links to
-//! its neighbors and the cells it sees.
+//! cell shape, as AC2's rooms in buildings are ([`rooms`]); each cell keeps its place and its links
+//! to its neighbors, and its list of the cells it sees is made by sight
+//! ([`rooms::lists_by_sight`]).
 //!
 //! **Where:** a dungeon the list names (`--vaults LIST`) goes where it says (Arwic's vault under
 //! its entrance); every other goes under a free AC1 block, one holding no cells and lying wholly
@@ -512,6 +513,9 @@ pub fn make(
             restriction_obj: None,
         });
     }
+    // Each cell's list of the cells it sees, made by sight from their shapes rather than taken
+    // from AC2's, which can leave out a cell in plain sight.
+    rooms::lists_by_sight(&mut cells, out);
     Ok(Made {
         cells_left: lows.len() - kept.len(),
         ac2: v.ac2,

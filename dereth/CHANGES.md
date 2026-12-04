@@ -24,6 +24,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed the game staying slow after being restored from minimized.
 - New Dereth: fixed the whole land downloading again when you already have it.
 - Plugins: finding objects now matches what the world shows.
+- New Dereth: rebuild your land to see every room of the converted dungeons.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.

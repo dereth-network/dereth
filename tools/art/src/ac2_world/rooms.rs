@@ -7,8 +7,9 @@
 //! origin stands on a room seen from outside; its rooms are that room and every room joined to
 //! it. A group of rooms that another shell also stands on is left as statics (a castle's passage
 //! runs under several), as is a shell AC2 scales. A shell joined to more than eight rooms stands
-//! over a dungeon: the dungeon is its interior, each room seeing the rooms AC2 has it see and lit
-//! by AC2's lights in it, as a dungeon on its own is ([`super::vaults`]).
+//! over a dungeon: the dungeon is its interior, each room's list of the rooms it sees made by sight
+//! ([`lists_by_sight`]) and lit by AC2's lights in it, as a dungeon on its own is
+//! ([`super::vaults`]).
 //!
 //! **A room** is AC2's cell mesh as one AC1 cell shape: its most detailed level's triangles, each
 //! material drawn as the statics draw theirs ([`super::steep::surface_of`]); its doorways, each the
@@ -62,7 +63,7 @@ const FLOOR_Z: f32 = 0.664_174;
 /// How near a shell's origin stands to its room's.
 const ON_ROOM: f32 = 0.5;
 /// The most rooms a building of rooms that all see each other takes: more joined to a shell's room
-/// are a dungeon under its entrance, whose rooms see as AC2 has them see.
+/// are a dungeon under its entrance, whose rooms' lists are made by sight ([`lists_by_sight`]).
 pub(crate) const MOST_ROOMS: usize = 8;
 
 /// The surfaces a cell mesh's environment draws with in each look a cell dresses it in, by the
@@ -307,7 +308,7 @@ pub fn make(
             .enumerate()
             .map(|(k, &low)| (low, u16::try_from(k).unwrap_or(u16::MAX)))
             .collect();
-        // A dungeon under its entrance: its rooms see as AC2 has them see, lit by AC2's lights.
+        // A dungeon under its entrance: its rooms' lists made by sight, lit by AC2's lights.
         let dungeon = rooms.len() > MOST_ROOMS;
         let moved = |o: Vec3| {
             let (wx, wy) = (
@@ -462,7 +463,7 @@ pub fn make(
                 frame: Frame::new(at, r),
                 portals,
                 // A building's room seen from outside sees every other room of its building; a
-                // dungeon's sees what AC2 has it see.
+                // dungeon's list is made by sight below, once all its rooms stand.
                 visible_cells: if dungeon {
                     c.visible
                         .iter()
@@ -483,6 +484,9 @@ pub fn make(
                 .entry("a room whose mesh does not convert")
                 .or_default() += 1;
             continue;
+        }
+        if dungeon {
+            lists_by_sight(&mut cells, out);
         }
         // AC1 meets a building's doorways only from the land cell holding its origin, and a
         // shell's origin can stand a cell or more from its doorway (a hall whose shell stands over
@@ -1126,6 +1130,56 @@ pub fn add_cells(info: &mut LandblockInfo, cells: &[EnvCell]) -> Vec<(DataId, Ve
         .collect()
 }
 
+/// Each of `cells`' lists of the rooms it sees made again by sight from the rooms' shapes, as the
+/// world's own lists are: the rooms seen from it through the portals between them, and the rooms
+/// seen from those, nearest first ([`dereth_world_data::stab::lists`]). AC2's own lists name the
+/// rooms AC2 draws from a room, which can leave out a room in plain sight; AC1 holds and draws a
+/// room's list alone, so such a room would be missing. The cells are numbered among themselves,
+/// their portals leading to each other, and their environments are read from `records`. A cell
+/// whose environment `records` does not hold keeps the list it has. Answers how many cells were
+/// given a list by sight.
+pub(crate) fn lists_by_sight(cells: &mut [EnvCell], records: &Records) -> usize {
+    lists_by_sight_in(cells, &|id| {
+        records
+            .0
+            .get(&id)
+            .and_then(|b| dereth_assets::Environment::decode_payload(id, b).ok())
+    })
+}
+
+/// [`lists_by_sight`], each environment from `environment`.
+fn lists_by_sight_in(
+    cells: &mut [EnvCell],
+    environment: &dyn Fn(DataId) -> Option<dereth_assets::Environment>,
+) -> usize {
+    use dereth_world_data::stab;
+    let mut envs: BTreeMap<DataId, Option<dereth_assets::Environment>> = BTreeMap::new();
+    let mut shapes: BTreeMap<u16, stab::CellShape> = BTreeMap::new();
+    for c in cells.iter() {
+        let id = if c.environment.raw() >> 24 == 0 {
+            DataId(0x0D00_0000 | c.environment.raw())
+        } else {
+            c.environment
+        };
+        let env = envs.entry(id).or_insert_with(|| environment(id));
+        if let Some(sh) = env.as_ref().and_then(|e| stab::shape(c, e)) {
+            shapes.insert(sh.id, sh);
+        }
+    }
+    let which: BTreeSet<u16> = shapes.keys().copied().collect();
+    let lists = stab::lists(&shapes, &[], &which);
+    let mut made = 0;
+    for c in cells.iter_mut() {
+        #[allow(clippy::cast_possible_truncation)] // LINT-OK: a cell's low half.
+        let me = (c.id.raw() & 0xFFFF) as u16;
+        if let Some((list, _)) = lists.get(&me) {
+            c.visible_cells.clone_from(list);
+            made += 1;
+        }
+    }
+    made
+}
+
 /// `v` turned by `q`.
 pub(crate) fn turn(q: Quat, v: Vec3) -> Vec3 {
     let (w, x, y, z) = (q.w, q.x, q.y, q.z);
@@ -1192,6 +1246,124 @@ mod tests {
     use super::*;
     use dereth_assets::Setup;
     use statics::Collision;
+
+    /// A room 10 m long down x, its doorways the square ends of a 10 m box: polygon 0 at its start,
+    /// polygon 1 at its end.
+    fn box_room() -> dereth_assets::Environment {
+        let corner = |x: f32, y: f32, z: f32| SwVertex {
+            id: 0,
+            position: Vec3::new(x, y, z),
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            uvs: Vec::new(),
+        };
+        let square = |ids: Vec<u16>| Polygon {
+            poly_id: 0,
+            num_pts: 4,
+            stippling: 0,
+            sides_type: 0,
+            pos_surface: 0,
+            neg_surface: 0,
+            vertex_ids: ids,
+            pos_uv_indices: None,
+            neg_uv_indices: None,
+        };
+        let mut vertices = Vec::new();
+        for x in [0.0, 10.0] {
+            for (y, z) in [(-5.0, 0.0), (5.0, 0.0), (5.0, 10.0), (-5.0, 10.0)] {
+                vertices.push(corner(x, y, z));
+            }
+        }
+        dereth_assets::Environment {
+            id: DataId(0x0D00_0001),
+            cells: vec![dereth_assets::geometry::CellStruct {
+                cellstruct_id: 0,
+                vertex_array: dereth_assets::VertexArray {
+                    vertex_type: 1,
+                    vertices,
+                },
+                polygons: vec![square(vec![0, 1, 2, 3]), square(vec![4, 5, 6, 7])],
+                portals: vec![0, 1],
+                cell_bsp: BspTree::default(),
+                physics_polygons: Vec::new(),
+                physics_bsp: BspTree::default(),
+                drawing_bsp: None,
+            }],
+        }
+    }
+
+    /// Four box rooms in a row down x, each joined to the next by its end, with the lists `seen`.
+    fn row_of_rooms(seen: [Vec<u16>; 4]) -> Vec<EnvCell> {
+        seen.into_iter()
+            .enumerate()
+            .map(|(k, visible_cells)| {
+                let k16 = u16::try_from(k).unwrap();
+                let mut portals = Vec::new();
+                if k > 0 {
+                    portals.push(CellPortal {
+                        flags: 0,
+                        polygon_id: 0,
+                        other_cell_id: u32::from(k16 - 1),
+                        other_portal_id: 1,
+                    });
+                }
+                if k < 3 {
+                    portals.push(CellPortal {
+                        flags: 0,
+                        polygon_id: 1,
+                        other_cell_id: u32::from(k16 + 1),
+                        other_portal_id: 0,
+                    });
+                }
+                EnvCell {
+                    id: DataId(u32::from(k16)),
+                    flags: 0,
+                    cell_id_repeat: u32::from(k16),
+                    surfaces: Vec::new(),
+                    environment: DataId(0x0D00_0001),
+                    cell_struct: 0,
+                    #[allow(clippy::cast_precision_loss)]
+                    frame: Frame::new(
+                        Vec3::new(10.0 * k as f32, 0.0, 0.0),
+                        Quat {
+                            w: 1.0,
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                    ),
+                    portals,
+                    visible_cells,
+                    static_objects: Vec::new(),
+                    restriction_obj: None,
+                }
+            })
+            .collect()
+    }
+
+    /// AC2 can list only a room's neighbor while the rooms beyond it stand in a straight line
+    /// down the same hall; made by sight, each room's list holds every room it sees and every
+    /// room those see, nearest first, so none in plain sight is left out.
+    #[test]
+    fn a_converted_room_lists_every_room_in_its_sight_that_ac2_left_out() {
+        let mut cells = row_of_rooms([vec![1], vec![0, 2], vec![1, 3], vec![2]]);
+        let env = box_room();
+        let made = lists_by_sight_in(&mut cells, &|id| (id == env.id).then(|| env.clone()));
+        assert_eq!(made, 4);
+        let lists: Vec<Vec<u16>> = cells.iter().map(|c| c.visible_cells.clone()).collect();
+        assert_eq!(
+            lists,
+            [vec![1, 2, 3], vec![0, 2, 3], vec![1, 3, 0], vec![2, 1, 0]]
+        );
+    }
+
+    /// A room whose environment is not to be read keeps the list it has.
+    #[test]
+    fn a_room_whose_shape_is_unknown_keeps_its_list() {
+        let mut cells = row_of_rooms([vec![1], vec![0, 2], vec![1, 3], vec![2]]);
+        let made = lists_by_sight_in(&mut cells, &|_| None);
+        assert_eq!(made, 0);
+        assert_eq!(cells[0].visible_cells, [1]);
+    }
 
     /// A vault entrance's plinth: a step 7 m out from its origin, which stands 4 m inside its
     /// 24 m land cell, so the step reaches 3 m into the cell beside it.

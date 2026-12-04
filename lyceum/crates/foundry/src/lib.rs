@@ -115,7 +115,8 @@ pub mod script;
 pub mod source;
 pub mod sql;
 pub mod sql_ids;
-pub mod stab;
+/// The stab lists, made by sight: the rule the land converter shares.
+pub use dereth_world_data::stab;
 pub mod start_points;
 pub mod starter_areas;
 pub mod symbol;

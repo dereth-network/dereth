@@ -39,3 +39,6 @@ pub mod physics_setup;
 
 /// A setup record's collision half: spheres and heights, and the parts with their BSPs and bounds.
 pub mod setup;
+
+/// The indoor cells' lists of the cells seen from them, made by sight from the cells' shapes.
+pub mod stab;
