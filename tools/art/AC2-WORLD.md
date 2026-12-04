@@ -40,10 +40,11 @@ dereth-art newdereth-world --world <checkout>/world.toml --dats <your AC1 instal
 ```
 
 It reads its options, the ledger and the files they name from the repository, and refuses a land
-that isn't the one the repository pins. On its standard output it says first which converter it
-is, `converter <version>`, its land format and revision and the content it is pinned to make
-(`--version` says only those), then what it is doing a line at a time,
-`step <what>`, and last `built <folder> <generation>`.
+that isn't the one the repository pins. It refuses installs whose files are not the expected ones
+unless given `--any-install`; the world it makes may then match no one else's. On its standard
+output it says first which converter it is, `converter <version>`, its land format and revision
+and the content it is pinned to make (`--version` says only those), then what it is doing a line
+at a time, `step <what>`, and last `built <folder> <generation>`.
 
 It writes the overlay folder `ac2-world/overlay`:
 
@@ -87,8 +88,7 @@ The repository's `converter_args` choose these options:
   vault under its entrance), and `--placements <file>` writes the things the world places itself
   as `placements.tsv`, which the server places.
 - `--start <file>` puts the starting area near the point the file gives.
-- `--any-install` builds from other files than the expected ones; the world it makes may then
-  match no one else's.
+- `--any-install` builds from other files than the expected ones, as on the command line.
 
 ### A new land: the ledger
 

@@ -405,8 +405,7 @@ impl Numbered {
 pub const CONVERTER: &str = env!("DERETH_ART_CONVERTER");
 
 /// The usage line of `dereth-art newdereth-world`.
-pub const WORLD_USAGE: &str =
-    "dereth-art newdereth-world --world FILE --dats DIR --ac2-dats DIR --out DIR [--new-land]";
+pub const WORLD_USAGE: &str = "dereth-art newdereth-world --world FILE --dats DIR --ac2-dats DIR --out DIR [--new-land] [--any-install]";
 
 /// The options a world repository's `converter_args` may not give: the command line gives them,
 /// or `[land]` does.
@@ -429,19 +428,23 @@ impl Args {
     /// The arguments after `newdereth-world`: the world repository's `world.toml` (`--world`),
     /// whose `[land]` gives the converter's arguments, the ledger and the land it pins; the AC1
     /// install (`--dats`), the AC2 install (`--ac2-dats`) and the overlay folder (`--out`); and
-    /// `--new-land` to build land the repository does not pin yet, and `--reports off` to write
-    /// none of the build's reports. The files `[land]` names are read from the repository's
-    /// folder.
+    /// `--new-land` to build land the repository does not pin yet, `--any-install` to build from
+    /// installs whose files are not the expected ones, and `--reports off` to write none of the
+    /// build's reports. The files `[land]` names are read from the repository's folder.
     ///
     /// # Errors
     /// An argument missing or unknown, or a `world.toml` that does not read or has no `[land]`.
     pub fn parse_world(args: &[String]) -> Result<Self, String> {
         let (mut world, mut dats, mut ac2, mut out, mut new_land) = (None, None, None, None, false);
-        let mut reports = true;
+        let (mut reports, mut any_install) = (true, false);
         let mut a = args.iter();
         while let Some(k) = a.next() {
             if k == "--new-land" {
                 new_land = true;
+                continue;
+            }
+            if k == "--any-install" {
+                any_install = true;
                 continue;
             }
             let v = a
@@ -522,6 +525,9 @@ impl Args {
                     flags.push(from_folder(&v));
                 }
             }
+        }
+        if any_install {
+            flags.push("--any-install".into());
         }
         let mut parsed = Self::parse(&flags)?;
         parsed.pin = match (
@@ -4052,6 +4058,43 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
         let w = world_toml("land-new", "ledger = \"l.tsv\"\n");
         assert_eq!(world_args(&w, &[]).expect("reads").pin, None);
         let _ = std::fs::remove_dir_all(w.parent().expect("folder"));
+    }
+
+    /// An install whose files are not the expected ones is refused with a flag to build from it
+    /// anyway, and the command line takes that flag.
+    #[test]
+    fn the_flag_an_unexpected_install_is_refused_with_is_one_the_command_line_takes() {
+        let w = world_toml("land-any-install", "ledger = \"l.tsv\"\n");
+        let folder = w.parent().expect("folder").to_path_buf();
+        for side in ["ac1", "ac2"] {
+            std::fs::create_dir_all(folder.join(side)).expect("folder");
+        }
+        for input in &INPUTS {
+            let side = if input.side == Side::Ac1 {
+                "ac1"
+            } else {
+                "ac2"
+            };
+            std::fs::write(folder.join(side).join(input.name), "not the expected file")
+                .expect("writes");
+        }
+        let at = |extra: &[&str]| {
+            let mut a = world_args(&w, extra)?;
+            a.ac1 = folder.join("ac1");
+            a.ac2 = folder.join("ac2");
+            Ok::<_, String>(a)
+        };
+        let plain = at(&[]).expect("reads");
+        assert!(!plain.any_install);
+        let refused = check_inputs(&plain).expect_err("refused");
+        let flag = refused
+            .split_whitespace()
+            .find(|w| w.starts_with("--"))
+            .expect("a flag in the refusal");
+        let anyway = at(&[flag]).expect("the suggested command line reads");
+        assert!(anyway.any_install, "{refused}");
+        assert_eq!(check_inputs(&anyway).map(|l| l.len()), Ok(INPUTS.len()));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A world repository of source format 2 asks for its land by format and recipe: no ledger

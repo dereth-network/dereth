@@ -9,7 +9,7 @@
 //! dereth-art ac2-look --ac2 <dir> [--ac1 <dir>] [--out <file>] [--parts <part>,...] [--keep-folder]
 //! dereth-art ac2-look --versions
 //! dereth-art newdereth-world --world <world.toml> --dats <dir> --ac2-dats <dir> --out <dir>
-//!                            [--new-land]
+//!                            [--new-land] [--any-install]
 //! dereth-art newdereth-world --version
 //! dereth-art ac2-creature --ac1 <dir> --ac2 <dir> --table <file> --out <dir> [--ids <hex>]
 //!                         [--world <key>] [--replace] [--weenies <dir>]
@@ -48,7 +48,8 @@
 //! built so far (`ledger`), and the land it pins (`content_sha256`, `generation`). A build that is
 //! not that land is refused, before the ledger changes, unless `--new-land` says it is a new one;
 //! the ledger then numbers it the next generation. The installs' files are checked by their
-//! SHA-256 and others refused, so every build from the same files is the same land. It says first
+//! SHA-256 and others refused unless `--any-install`, so every build from the same files is the
+//! same land. It says first
 //! which converter it is, `converter <version>` (a hash of its own code and tables), its land
 //! format and revision, `land format <f> revision <r>`, and the content it is pinned to make of
 //! the test sets, `pinned content <digest>` (`--version` says those three alone), then what it is
@@ -82,7 +83,7 @@ const USAGE: &str = "dereth-art survey [--dat-dir <dir>] [--out <dir>] [--spawns
        dereth-art skeleton <setup> [--dat-dir <dir>] [--out <dir>] [--anim <id>@<fps>,...]
        dereth-art ac2-look --ac2 <dir> [--ac1 <dir>] [--out <file>] [--parts <part>,...] [--keep-folder]
        dereth-art ac2-look --versions
-       dereth-art newdereth-world --world <world.toml> --dats <dir> --ac2-dats <dir> --out <dir> [--new-land]
+       dereth-art newdereth-world --world <world.toml> --dats <dir> --ac2-dats <dir> --out <dir> [--new-land] [--any-install]
        dereth-art newdereth-world --version
        dereth-art ac2-creature --ac1 <dir> --ac2 <dir> --table <file> --out <dir> [--ids <hex>] [--world <key>] [--replace] [--weenies <dir>]
        dereth-art ac2-creature-probe --ac2 <dir> (--entity <hex> | --setup <hex> | --looks <hex>)";
