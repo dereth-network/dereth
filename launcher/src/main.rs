@@ -1233,21 +1233,30 @@ fn main() {
             pad::watch(app.handle().clone());
             app.manage(shared);
             // Lyceum's worlds go in a Lyceum folder in the person's Documents unless they choose
-            // another; the editor's New world starts there too.
+            // another, or the variable Lyceum reads names one; the editor's New world starts there
+            // too. Athenaeum's go in its own folder, or the one its variable names.
             let documents = app.path().document_dir().ok().or_else(|| {
                 app.path()
                     .home_dir()
                     .ok()
                     .map(|home| home.join("Documents"))
             });
-            let lyceum_home = documents
-                .as_ref()
-                .map(|d| d.join(components::WORLDS_FOLDER));
+            let lyceum_home = dereth_launch::folders::worlds_home(
+                &|name| std::env::var_os(name),
+                dereth_launch::folders::LYCEUM_WORLDS_VAR,
+                documents.as_deref(),
+                components::WORLDS_FOLDER,
+            );
             lock(app.state::<Shared>().inner()).set_worlds_home(lyceum_home.clone());
             components::set_worlds_home(app.state::<components::Shared>().inner(), lyceum_home);
             auberean::set_worlds_home(
                 app.state::<auberean::Shared>().inner(),
-                documents.map(|d| d.join(auberean::WORLDS_FOLDER)),
+                dereth_launch::folders::worlds_home(
+                    &|name| std::env::var_os(name),
+                    dereth_launch::folders::ATHENAEUM_WORLDS_VAR,
+                    documents.as_deref(),
+                    auberean::WORLDS_FOLDER,
+                ),
             );
             update::check(app.handle(), is_release, defaults.updates);
             hosts::watch(app.state::<hosts::Shared>().inner().clone());

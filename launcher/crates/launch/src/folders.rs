@@ -25,6 +25,30 @@ use std::path::PathBuf;
 /// The variable that puts both folders in one named directory, for development and tests.
 pub const STATE_DIR_VAR: &str = "DERETH_STATE_DIR";
 
+/// The variable that names the folder Lyceum's new worlds go in, in place of its folder in the
+/// person's Documents: Lyceum reads it too, so the launcher shows the folder Lyceum uses.
+pub const LYCEUM_WORLDS_VAR: &str = "LYCEUM_WORLDS_DIR";
+
+/// The variable that names the folder Athenaeum's new worlds go in, in place of its folder in the
+/// person's Documents.
+pub const ATHENAEUM_WORLDS_VAR: &str = "ATHENAEUM_WORLDS_DIR";
+
+/// The folder new worlds go in when the person chooses none: the one the variable `name` names
+/// in `var` (a relative value taken against the working directory), else `folder` in
+/// `documents`.
+#[must_use]
+pub fn worlds_home(
+    var: &dyn Fn(&str) -> Option<OsString>,
+    name: &str,
+    documents: Option<&std::path::Path>,
+    folder: &str,
+) -> Option<PathBuf> {
+    var(name)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| std::path::absolute(v).ok())
+        .or_else(|| documents.map(|d| d.join(folder)))
+}
+
 /// The folder, under each system's settings and data folders, that is the Dereth product's.
 const PRODUCT_DIR: &str = "Dereth";
 
@@ -168,6 +192,44 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| OsString::from(v))
         }
+    }
+
+    /// Lyceum's worlds go where its variable names, as Lyceum's own default does, and Athenaeum's
+    /// where its own does; unset or empty, each in its folder in Documents. The environment is the
+    /// test's own.
+    #[test]
+    fn each_editors_worlds_variable_names_its_folder_in_place_of_documents() {
+        let docs = Path::new("/home/a/Documents");
+        let home = |pairs: &[(&str, &str)]| {
+            worlds_home(&env(pairs), LYCEUM_WORLDS_VAR, Some(docs), "Lyceum")
+        };
+        assert_eq!(home(&[]), Some(docs.join("Lyceum")));
+        assert_eq!(home(&[(LYCEUM_WORLDS_VAR, "")]), Some(docs.join("Lyceum")));
+        let elsewhere = std::env::temp_dir().join("run-worlds");
+        assert_eq!(
+            home(&[(LYCEUM_WORLDS_VAR, elsewhere.to_str().unwrap())]),
+            Some(elsewhere)
+        );
+        assert_eq!(
+            home(&[(LYCEUM_WORLDS_VAR, "run")]),
+            Some(std::env::current_dir().unwrap().join("run"))
+        );
+        assert_eq!(
+            worlds_home(&env(&[]), LYCEUM_WORLDS_VAR, None, "Lyceum"),
+            None
+        );
+        // Athenaeum's is its own: Lyceum's variable doesn't move it, and its own does.
+        let athenaeum = |pairs: &[(&str, &str)]| {
+            worlds_home(&env(pairs), ATHENAEUM_WORLDS_VAR, Some(docs), "Athenaeum")
+        };
+        assert_eq!(
+            athenaeum(&[(LYCEUM_WORLDS_VAR, "run")]),
+            Some(docs.join("Athenaeum"))
+        );
+        assert_eq!(
+            athenaeum(&[(ATHENAEUM_WORLDS_VAR, "ac2")]),
+            Some(std::env::current_dir().unwrap().join("ac2"))
+        );
     }
 
     #[test]

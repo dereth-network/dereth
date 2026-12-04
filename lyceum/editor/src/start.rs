@@ -264,9 +264,14 @@ pub fn roots() -> Vec<PathBuf> {
 /// Dereth launcher shows the same one.
 pub const WORLDS_FOLDER: &str = "Lyceum";
 
-/// Where new worlds go when the person has not chosen: [`WORLDS_FOLDER`] in their Documents.
+/// The variable that names the folder new worlds go in, in place of [`WORLDS_FOLDER`] in the
+/// person's Documents; the Dereth launcher reads it too, so both show the same folder.
+pub const WORLDS_DIR_ENV: &str = "LYCEUM_WORLDS_DIR";
+
+/// Where new worlds go when the person has not chosen: the folder [`WORLDS_DIR_ENV`] names, else
+/// [`WORLDS_FOLDER`] in their Documents.
 pub fn worlds_home() -> Option<PathBuf> {
-    dereth_desktop::folders::documents_dir().map(|d| d.join(WORLDS_FOLDER))
+    dereth_desktop::folders::default_worlds_dir(WORLDS_DIR_ENV, WORLDS_FOLDER)
 }
 
 /// The person's home folder, where a picker starts when nothing better is known.

@@ -191,6 +191,28 @@ fn xdg_documents(env: Env<'_>, user_dirs: Option<&str>) -> Option<PathBuf> {
     )
 }
 
+/// **The folder new worlds go in when the person chooses none**: the directory the variable
+/// `env_name` names, outright, as [`SETTINGS_DIR_ENV`] names a settings directory (a relative value
+/// taken against the working directory); else `folder` in [`documents_dir`]. A test, a script or
+/// a live run sets the variable to keep the worlds it makes out of the person's Documents.
+#[must_use]
+pub fn default_worlds_dir(env_name: &str, folder: &str) -> Option<PathBuf> {
+    worlds_dir_in(&process_env, env_name, folder, documents_dir)
+}
+
+/// [`default_worlds_dir`] in environment `env`, with `documents` the Documents folder.
+fn worlds_dir_in(
+    env: Env<'_>,
+    env_name: &str,
+    folder: &str,
+    documents: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    env(env_name)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| std::path::absolute(v).ok())
+        .or_else(|| documents().map(|d| d.join(folder)))
+}
+
 /// The folder Dereth's launcher and client keep their settings under, on this platform. `None`
 /// when the environment names no home at all, in which case the client saves nothing.
 #[must_use]
@@ -595,6 +617,41 @@ mod tests {
             Some(PathBuf::from(elsewhere))
         );
         assert_eq!(xdg_documents(&env_of(&[]), None), None);
+    }
+
+    /// Behaviour: none (the world editors' default folder for new worlds)
+    ///
+    /// The variable names the folder outright, a relative value against the working directory;
+    /// unset or empty, the folder is the one in Documents. The environment is the test's own, so
+    /// no other test's variables reach it.
+    #[test]
+    fn a_variable_names_the_default_worlds_folder_in_place_of_documents() {
+        let documents = || Some(PathBuf::from("/home/a/Documents"));
+        let worlds = |env: &[(&str, &str)]| worlds_dir_in(&env_of(env), "W", "Lyceum", documents);
+        assert_eq!(worlds(&[]), Some(PathBuf::from("/home/a/Documents/Lyceum")));
+        assert_eq!(
+            worlds(&[("W", "")]),
+            Some(PathBuf::from("/home/a/Documents/Lyceum"))
+        );
+        let elsewhere = std::env::temp_dir().join("run-worlds");
+        assert_eq!(
+            worlds(&[("W", elsewhere.to_str().unwrap())]),
+            Some(elsewhere)
+        );
+        assert_eq!(
+            worlds(&[("W", "run")]),
+            Some(std::env::current_dir().unwrap().join("run"))
+        );
+        // Another variable is not this one.
+        assert_eq!(
+            worlds(&[("X", "run")]),
+            Some(PathBuf::from("/home/a/Documents/Lyceum"))
+        );
+        // Named, it is taken without asking for Documents at all.
+        let named = worlds_dir_in(&env_of(&[("W", "/w")]), "W", "Lyceum", || {
+            panic!("Documents asked for")
+        });
+        assert!(named.is_some_and(|p| p.ends_with("w")));
     }
 
     /// On Windows the Documents folder is the one the system names, wherever it was moved.
