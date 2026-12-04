@@ -7,6 +7,9 @@ not how it was done.
 
 ## Unreleased
 
+## 0.1.19 (2026-12-04)
+- No changes of its own; built with the latest shared code.
+
 ## 0.1.18 (2026-12-03)
 - Horizon's fonts and the remaster use less memory.
 - Names over heads no longer show for things you have not seen yet.
