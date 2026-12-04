@@ -152,6 +152,27 @@ impl ObjectAppearance for NoAppearance {
     fn creates_done(&mut self, _: &WorldState) {}
 }
 
+/// Release the objects standing in the rooms, and on the land, of the blocks the window has just
+/// moved out of the nearest blocks, and in the rooms held for the player that the player has
+/// left ([`WorldState::released_rooms`], [`WorldState::released_land`]): they leave the world
+/// and wait for their cells to come back. Called as soon as the window has let them go, so that
+/// nothing stands in a block that is waiting for its static objects, and again before the object
+/// dispatch for whatever is left.
+pub fn release_objects_let_go(ws: &mut WorldState, stream: &mut ObjectStream) {
+    if ws.released_rooms.is_empty() && ws.released_land.is_empty() {
+        return;
+    }
+    let now = dereth_primitives::LocalTime(ws.last_object_time);
+    let rooms = std::mem::take(&mut ws.released_rooms);
+    let blocks = std::mem::take(&mut ws.released_land);
+    if let Some(c) = ws.character.as_mut() {
+        stream.release_room_obj_cells_with_physics(&rooms, now, &mut c.world);
+        for b in blocks {
+            stream.release_land_obj_cells_with_physics(b, now, &mut c.world);
+        }
+    }
+}
+
 /// Materialize pending removals and creates, and the local player's setup and appearance, before
 /// any movement is dispatched: a create must install its movement manager before a later movement
 /// event, and a target created earlier in the batch must exist when a move-to resolves it.
@@ -182,6 +203,7 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
             }
         }
     }
+    release_objects_let_go(ws, stream);
     for id in stream.take_removed() {
         ws.objects.remove(&id);
         hooks.removed(ws, id);

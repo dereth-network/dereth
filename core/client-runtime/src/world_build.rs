@@ -70,6 +70,8 @@ impl WorldState {
                 cfg.window_spec(),
             ),
             released_interiors: Vec::new(),
+            released_rooms: Vec::new(),
+            released_land: Vec::new(),
             entering_world: Vec::new(),
             sweeps_seen: None,
             character: None,
@@ -650,10 +652,11 @@ pub fn body_sound_table(c: &crate::character::Character) -> Option<DataId> {
 /// restrictions next, because those were built with no physics world to add them to.
 ///
 /// Each block comes with whether the window has built it with its static objects: a block whose
-/// objects are still being made, or one beyond the scenery radius that grows none, is loaded ahead
-/// of them, and the server's objects wait to enter it until they are in.
+/// objects are still being made, or one beyond the scenery radius that grows none, is held without
+/// its rooms, and the server's objects wait to enter it until they are in.
 pub fn place_body(
     ws: &mut WorldState,
+    cfg: &SceneConfig,
     character: crate::character::Character,
     resident: impl IntoIterator<Item = ((i32, i32), bool)>,
 ) {
@@ -663,7 +666,10 @@ pub fn place_body(
             if built {
                 character.land().load_built_block_cells(id);
             } else {
-                character.land().load_block_cells_before_statics(id);
+                character.land().hold_block_without_rooms(id);
+                if cfg.outer_rooms_solid {
+                    character.land().load_block_cells(id);
+                }
             }
         }
     }
@@ -726,13 +732,164 @@ pub fn stand_at_start_cell(ws: &mut WorldState, store: &RetailDatStore, cfg: &Sc
     );
 }
 
-/// What [`release_block_interiors`] released.
+/// What [`release_block_interiors`] released, and what [`hold_block`] and
+/// [`hold_the_players_rooms`] let go.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct InteriorRelease {
     pub cell_statics_destroyed: u64,
     pub cells_released: u64,
     pub buildings_released: u64,
     pub blocks_released: u64,
+    /// Rooms let go while their block stayed in the window.
+    pub rooms_let_go: u64,
+}
+
+impl std::ops::AddAssign for InteriorRelease {
+    fn add_assign(&mut self, o: Self) {
+        self.cell_statics_destroyed += o.cell_statics_destroyed;
+        self.cells_released += o.cells_released;
+        self.buildings_released += o.buildings_released;
+        self.blocks_released += o.blocks_released;
+        self.rooms_let_go += o.rooms_let_go;
+    }
+}
+
+/// Give the body's physics `block` as the window has just built it.
+///
+/// The game holds a block's rooms, and the buildings and static objects in them, only while the
+/// block is one of the nearest blocks, at full detail, and lets them go when it moves out of
+/// them; a cell lookup never brings a room in. So: a block built with its objects
+/// (`with_objects`) has its rooms loaded with them; one of the nearest blocks whose objects are
+/// still being made is held without loading anything more; and one beyond them lets its rooms go,
+/// all but the player's own room and what it sees, and is held without them. The rooms that are
+/// solid are then the rooms that are drawn.
+///
+/// With [`SceneConfig::outer_rooms_solid`] every block's rooms are loaded, the control.
+pub fn hold_block(
+    ws: &mut WorldState,
+    cfg: &SceneConfig,
+    block: dereth_primitives::LandblockId,
+    with_objects: bool,
+    nearest: bool,
+) -> InteriorRelease {
+    let Some(land) = ws
+        .character
+        .as_ref()
+        .map(|c| std::sync::Arc::clone(c.land()))
+    else {
+        return InteriorRelease::default();
+    };
+    if with_objects {
+        land.load_built_block_cells(block);
+        return InteriorRelease::default();
+    }
+    if cfg.outer_rooms_solid {
+        land.hold_block_without_rooms(block);
+        land.load_block_cells(block);
+        return InteriorRelease::default();
+    }
+    let mut out = InteriorRelease::default();
+    if !nearest && cfg.release_interiors && land.holds_rooms_of(block) {
+        out = let_rooms_go(ws, &land, block);
+    }
+    land.hold_block_without_rooms(block);
+    out
+}
+
+/// The player's room and the rooms it sees, when the player stands in a room of `block`.
+fn players_rooms_in(
+    ws: &WorldState,
+    land: &dereth_world_data::land_source::DatLandSource,
+    block: u16,
+) -> Vec<CellId> {
+    let Some(cell) = ws.character.as_ref().map(|c| c.position().cell) else {
+        return Vec::new();
+    };
+    if cell.0 & 0xFFFF < 0x100 || cell.landblock().0 != block {
+        return Vec::new();
+    }
+    let mut keep = vec![cell];
+    if let Some(g) = dereth_physics::LandSource::env_cell(land, cell) {
+        keep.extend(g.stab_list.iter().copied());
+    }
+    keep
+}
+
+/// Let `block`'s rooms go while it stays in the window, all but the player's own room and what it
+/// sees: their static objects' bodies first, as a body may not outlive its cell, then the rooms,
+/// their building shells and wiring, then their house restrictions. The objects standing in them
+/// and on the block's land leave the world at the next object sync, and the block waits for its
+/// static objects again, as the game releases a block's rooms, objects, buildings and statics
+/// when it leaves full detail and takes them back only when it returns to it. Its land's statics
+/// keep their bodies meanwhile, and are not made twice when it returns.
+fn let_rooms_go(
+    ws: &mut WorldState,
+    land: &dereth_world_data::land_source::DatLandSource,
+    block: dereth_primitives::LandblockId,
+) -> InteriorRelease {
+    let keep = players_rooms_in(ws, land, block.0);
+    let base = u32::from(block.0) << 16;
+    let mut out = InteriorRelease::default();
+    {
+        let WorldState {
+            character,
+            cell_static_objects,
+            ..
+        } = ws;
+        if let Some(c) = character.as_mut() {
+            let rooms: Vec<CellId> = cell_static_objects
+                .registered_cells()
+                .into_iter()
+                .filter(|r| r.0 & 0xFFFF_0000 == base && r.0 & 0xFFFF >= 0x100 && !keep.contains(r))
+                .collect();
+            out.cell_statics_destroyed += cell_static_objects.release_cells(&mut c.world, &rooms);
+        }
+    }
+    let shells = land.building_stats().released;
+    let gone = land.let_rooms_go(block, &keep);
+    out.buildings_released += land.building_stats().released - shells;
+    out.rooms_let_go += gone.len() as u64;
+    if let Some(c) = ws.character.as_mut() {
+        for &room in &gone {
+            c.world.set_cell_restriction(room, None);
+        }
+    }
+    ws.released_rooms.extend(gone);
+    ws.released_land.push(block);
+    out
+}
+
+/// Hold the player's own room and the rooms it sees when its block does not hold its rooms, and
+/// let go of those held for the player before that it no longer stands in or sees, as the game
+/// does on every change of the player's cell. Their objects leave the world at the next object
+/// sync.
+pub fn hold_the_players_rooms(ws: &mut WorldState) -> InteriorRelease {
+    let Some(c) = ws.character.as_ref() else {
+        return InteriorRelease::default();
+    };
+    let land = std::sync::Arc::clone(c.land());
+    let cell = c.position().cell;
+    let gone = land.hold_the_players_rooms((cell.0 != 0).then_some(cell));
+    let mut out = InteriorRelease::default();
+    if gone.is_empty() {
+        return out;
+    }
+    {
+        let WorldState {
+            character,
+            cell_static_objects,
+            ..
+        } = ws;
+        if let Some(c) = character.as_mut() {
+            out.cell_statics_destroyed += cell_static_objects.release_cells(&mut c.world, &gone);
+            for &room in &gone {
+                c.world.set_cell_restriction(room, None);
+            }
+        }
+    }
+    out.rooms_let_go += gone.len() as u64;
+    ws.released_rooms.extend(gone);
+    out
 }
 
 /// Release the departed blocks' visible cells and their static objects: the middle step of
@@ -860,6 +1017,8 @@ pub struct BlockResidency {
     cells: dereth_world_data::env_cells::EnvCellLoader,
     pending: BTreeMap<(i32, i32), BlockWork>,
     blocks: BTreeMap<(i32, i32), ResidentBlock>,
+    /// What streaming has let go of rooms while their blocks stayed in the window. Cumulative.
+    pub rooms_released: InteriorRelease,
 }
 
 impl BlockResidency {
@@ -872,6 +1031,7 @@ impl BlockResidency {
             cells: dereth_world_data::env_cells::EnvCellLoader::new(),
             pending: BTreeMap::new(),
             blocks: BTreeMap::new(),
+            rooms_released: InteriorRelease::default(),
         }
     }
 
@@ -883,6 +1043,14 @@ impl BlockResidency {
     /// The resident blocks, ascending.
     pub fn resident(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.blocks.keys().copied()
+    }
+
+    /// The resident blocks built with their objects, ascending.
+    pub fn with_objects(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.blocks
+            .iter()
+            .filter(|(_, b)| b.with_objects)
+            .map(|(k, _)| *k)
     }
 
     /// Whether any block is still waiting to be built.
@@ -1028,6 +1196,7 @@ impl BlockResidency {
         cfg: &SceneConfig,
         mut take: impl FnMut((i32, i32)) -> bool,
     ) {
+        self.rooms_released += hold_the_players_rooms(ws);
         let (order, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|(block, _)| take(*block));
@@ -1043,24 +1212,23 @@ impl BlockResidency {
             touched.push(block);
             self.build(ws, store, cfg, xi, yi, work);
         }
-        if let Some(land) = ws
-            .character
-            .as_ref()
-            .map(|c| std::sync::Arc::clone(c.land()))
-        {
-            for (bx, by) in touched {
-                if let Some(id) = block_id(bx, by) {
-                    let id = dereth_primitives::LandblockId(id);
-                    // A block beyond the scenery radius grows no statics, so the server's objects
-                    // do not enter it.
-                    if self.blocks.get(&(bx, by)).is_some_and(|b| b.with_objects) {
-                        land.load_built_block_cells(id);
-                    } else {
-                        land.load_block_cells_before_statics(id);
-                    }
-                }
+        for (bx, by) in touched {
+            if let Some(id) = block_id(bx, by) {
+                // A block beyond the scenery radius grows no statics, so the server's objects do
+                // not enter it, and it holds no rooms.
+                let with_objects = self.blocks.get(&(bx, by)).is_some_and(|b| b.with_objects);
+                let nearest = Self::slot_of_block(ws, (bx, by))
+                    .is_some_and(|(xi, yi)| Self::wants_objects(ws, cfg, xi, yi));
+                self.rooms_released += hold_block(
+                    ws,
+                    cfg,
+                    dereth_primitives::LandblockId(id),
+                    with_objects,
+                    nearest,
+                );
             }
         }
+        self.rooms_released += hold_the_players_rooms(ws);
         self.register(ws, store, cfg);
     }
 
@@ -1202,12 +1370,16 @@ pub fn attach_body(
         .iter()
         .map(|(&b, r)| (b, r.with_objects))
         .collect();
-    place_body(ws, character, resident);
+    place_body(ws, cfg, character, resident);
     residency.register(ws, store, cfg);
     stand_at_start_cell(ws, store, cfg);
     ws.follow_character();
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "world_build_rooms_tests.rs"]
+mod rooms_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1596,7 +1768,7 @@ mod tests {
 
     /// `Item_CreateObject` (`0xF745`) for a portal at `pos`, as the server describes one: its own
     /// setup, ethereal, falling, lit.
-    fn portal_created_at(
+    pub(super) fn portal_created_at(
         id: ObjectId,
         pos: dereth_primitives::Position,
     ) -> dereth_client_net::client_session::SessionEvent {
@@ -1737,12 +1909,12 @@ mod tests {
             dais.frame.origin.z - floor.frame.origin.z
         );
 
-        // The window can later hold the block without drawing its objects, beyond the scenery
-        // radius, or while they are made again; the bodies it gave them stay until it lets the
-        // block go, so the block stays whole, and a second portal sent then stands on the dais.
+        // The window can later hold the block while its objects are made again; the bodies it
+        // gave them stay meanwhile, so the block stays whole, and a second portal sent then stands
+        // on the dais.
         const SECOND: ObjectId = ObjectId(0x7000_0002);
         let land = std::sync::Arc::clone(ws.character.as_ref().expect("a body").land());
-        land.load_block_cells_before_statics(REDOUBT);
+        land.hold_block_without_rooms(REDOUBT);
         assert!(
             !land.cells_loaded_ahead(REDOUBT),
             "the block lost its whole state"
@@ -1874,18 +2046,22 @@ mod tests {
         );
     }
 
-    /// A portal standing on the dais of the Holtburg Redoubt's hall stays on the dais while the
-    /// player walks two blocks away and back. The window then holds the Redoubt beyond the scenery
-    /// radius, without drawing its objects, but the dais keeps its body until the block is let go,
-    /// so the block stays whole: nothing under the portal goes, and the portal is not moved.
+    /// A portal standing on the dais of the Holtburg Redoubt's hall leaves the world while the
+    /// player walks two blocks away, and stands on the dais again when the player comes back
+    /// within the client's 25 s. Two blocks away the Redoubt is no longer one of the nearest
+    /// blocks: as the game does when a block leaves full detail, the window lets its rooms go, the
+    /// dais's body and the objects standing in them with them, and the portal waits out of the
+    /// world where it stood, never put down on the floor under the missing dais. Back in the
+    /// Redoubt, the block is built with its objects again and the portal comes back to its spot.
     ///
-    /// Behaviour: world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics
+    /// Behaviour: world.landblock-detail.a-block-that-leaves-the-nearest-blocks-lets-its-rooms-go-with-what-stands-in-them
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
         ignore = "reads the retail dats: --features retail-dats"
     )]
-    fn a_portal_on_a_dais_stays_on_it_while_the_player_walks_out_of_the_scenery_radius_and_back() {
+    fn a_portal_on_a_dais_leaves_the_world_with_its_room_when_the_player_walks_away_and_stands_on_it_again_on_return(
+    ) {
         use dereth_physics::LandSource as _;
         use dereth_primitives::{Frame, LandblockId, LocalTime, Position, Quat};
 
@@ -1984,19 +2160,35 @@ mod tests {
             "the Redoubt is held without its objects"
         );
         assert!(
-            !land.cells_loaded_ahead(REDOUBT),
-            "the Redoubt still has its statics' bodies, and is whole"
+            land.env_cell(dais.cell).is_none() && land.env_cell(floor.cell).is_none(),
+            "the Redoubt's rooms are let go"
+        );
+        assert!(
+            ws.cell_static_objects.handles(dais.cell).is_empty(),
+            "the dais's body went with its room"
+        );
+        assert!(
+            land.cells_loaded_ahead(REDOUBT),
+            "the Redoubt waits for its static objects again"
         );
         frames(&mut ws, &mut stream, 100);
         assert_eq!(
             portal(&ws),
-            Some(stood),
-            "the portal moved while the player was away"
+            None,
+            "the portal still stands in a room that is let go"
+        );
+        assert!(
+            stream.presence(PORTAL).is_some(),
+            "the portal was forgotten before its 25 s were up"
         );
 
         // And back.
         walk(&mut ws, &mut residency, floor);
         frames(&mut ws, &mut stream, 40);
-        assert_eq!(portal(&ws), Some(stood), "the portal moved on the way back");
+        assert_eq!(
+            portal(&ws),
+            Some(stood),
+            "the portal did not come back to the dais"
+        );
     }
 }

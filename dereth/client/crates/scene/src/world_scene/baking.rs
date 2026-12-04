@@ -1033,6 +1033,7 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
+        self.let_go_of_the_players_rooms(ws, gpu);
         let Some(cell) = ws.character.as_ref().map(|c| c.position().cell) else {
             return Ok(());
         };
@@ -1127,6 +1128,46 @@ impl SceneDraw {
         }
         self.stats.rooms_held_for_the_player += count;
         Ok(())
+    }
+
+    /// Let go of the drawing of the rooms held for the player that the player no longer stands
+    /// in or sees: those the body's physics has let go of
+    /// ([`world_build::hold_the_players_rooms`]), as the game lets go of the last cell's rooms on a
+    /// change of the player's cell. Only a block held without its rooms holds such rooms.
+    fn let_go_of_the_players_rooms(&mut self, ws: &WorldState, gpu: &mut Gpu) {
+        let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) else {
+            return;
+        };
+        let wanted: HashSet<u32> = land.players_rooms().iter().map(|c| c.0).collect();
+        let mut gone: Vec<EnvCellDraw> = Vec::new();
+        for b in self.blocks.values_mut().filter(|b| !b.baked) {
+            if b.env_cells.iter().all(|c| wanted.contains(&c.id.0)) {
+                continue;
+            }
+            let (keep, drop): (Vec<_>, Vec<_>) = std::mem::take(&mut b.env_cells)
+                .into_iter()
+                .partition(|c| wanted.contains(&c.id.0));
+            b.env_cells = keep;
+            b.cell_lights.retain(|l| wanted.contains(&l.cell.0));
+            b.cells_serial = super::next_cells_serial();
+            b.levels_chosen = None;
+            #[cfg(feature = "remaster")]
+            {
+                b.remaster_generation = next_remaster_generation();
+            }
+            gone.extend(drop);
+        }
+        if gone.is_empty() {
+            return;
+        }
+        self.players_room_held = None;
+        let (_, inside) = Self::slots_of(&[], &[], &gone);
+        for (slot, from_look) in inside {
+            self.stats.block_texture_releases += 1;
+            if self.release_look_texture(gpu, slot, from_look) {
+                self.stats.block_textures_freed += 1;
+            }
+        }
     }
 
     pub(super) fn wants_objects(&self, ws: &WorldState, xi: u32, yi: u32) -> bool {

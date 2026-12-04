@@ -1,7 +1,8 @@
 //! A landblock that leaves the streaming window releases its resident interiors and baked physics
 //! objects. Release removes the block's objects, releases the visible interiors on the block's
 //! cell list, then releases the block itself; the window's scroll does this on each edge it
-//! leaves, and flushing a released interior also removes its baked objects.
+//! leaves, and flushing a released interior also removes its baked objects. A block's rooms go
+//! already when it moves out of the nearest blocks, and are counted with the releases.
 //!
 //! The walk goes out five blocks on the diagonal and back, and is run with both arms of
 //! `SceneConfig::release_interiors`: the disabled arm keeps every departed block resident, which
@@ -137,8 +138,9 @@ fn read(scene: &WorldScene) -> Reading {
         object_triangles: scene.draw.stats.object_triangles_resident,
         slots: scene.draw.stats.textures_uploaded,
         blocks_released: scene.draw.stats.blocks_released,
-        cells_released: scene.draw.stats.cells_released,
-        bodies_destroyed: scene.draw.stats.cell_statics_destroyed,
+        cells_released: scene.draw.stats.cells_released + scene.draw.stats.rooms_let_go,
+        bodies_destroyed: scene.draw.stats.cell_statics_destroyed
+            + scene.draw.stats.room_statics_let_go,
         loaded: cs.loaded,
         released: cs.released,
         registered: bs.registered,
@@ -1206,7 +1208,7 @@ fn the_walls_of_a_released_block_no_longer_stop_a_body() {
         go_to(&mut scene, &store, &mut gpu, block_at(hx + d, hy + d));
     }
     assert!(
-        scene.draw.stats.cells_released > 0,
+        scene.draw.stats.cells_released + scene.draw.stats.rooms_let_go > 0,
         "the walk released no cell"
     );
     assert!(
@@ -1342,7 +1344,7 @@ fn the_round_trip_changes_the_frame_at_home_by_the_same_pixels_in_both_arms() {
             go_to(&mut scene, &store, gpu, block_at(hx + dx, hy + dy));
         }
         assert_eq!(
-            scene.draw.stats.cells_released > 0,
+            scene.draw.stats.cells_released + scene.draw.stats.rooms_let_go > 0,
             release,
             "the arm's release counter disagrees with its switch"
         );

@@ -138,6 +138,15 @@ pub struct WorldState {
     /// recorded and settled at the next `sync_objects`, which is the same frame step in
     /// `App::frame` and at most one frame later.
     pub released_interiors: Vec<dereth_primitives::LandblockId>,
+    /// Rooms let go while their block stayed in the window
+    /// (`world_build::let_rooms_go`), waiting, as [`Self::released_interiors`] does, for
+    /// `WorldScene::sync_objects` to release the objects standing in them.
+    pub released_rooms: Vec<dereth_primitives::CellId>,
+    /// Landblocks that moved out of the nearest blocks while staying in the window
+    /// ([`crate::world_build::hold_block`]), waiting for `WorldScene::sync_objects` to release the
+    /// objects standing on their land, as the game releases a block's objects when it leaves full
+    /// detail.
+    pub released_land: Vec<dereth_primitives::LandblockId>,
     /// Objects `WorldScene::prepare_object_dispatch` has just built and that
     /// `WorldScene::sync_objects` still owes to.
     ///

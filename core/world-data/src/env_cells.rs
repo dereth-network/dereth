@@ -1109,6 +1109,26 @@ impl CellStaticObjects {
         destroyed
     }
 
+    /// Release the bodies of the static objects of `cells` when those rooms go while their block
+    /// stays: the game destroys a block's static objects when the block leaves full detail, and
+    /// its rooms go with them. A cell let go here is made again when its block is built with its
+    /// objects once more.
+    ///
+    /// Returns how many bodies were destroyed.
+    pub fn release_cells(&mut self, world: &mut PhysicsWorld, cells: &[CellId]) -> u64 {
+        let mut gone = Vec::new();
+        for c in cells {
+            if self.done.remove(&c.0) {
+                self.stats.cells_released += 1;
+            }
+            gone.extend(self.handles.remove(&c.0).unwrap_or_default());
+        }
+        world.destroy_all(&gone);
+        let destroyed = u64::try_from(gone.len()).unwrap_or(u64::MAX);
+        self.stats.destroyed += destroyed;
+        destroyed
+    }
+
     /// One placement's collision half, memoised, or `None` for anything that cannot produce one.
     fn setup_geometry(
         &mut self,

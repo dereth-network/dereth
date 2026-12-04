@@ -173,6 +173,9 @@ impl NavProof {
         land: &Arc<DatLandSource>,
         store: &Arc<RetailDatStore>,
     ) -> Result<(), String> {
+        // Read beside the body's land, as the travel planner does: the blocks it reads are never
+        // rooms the body can stand in.
+        let land = &Arc::new(DatLandSource::beside(land));
         let start = self.spec.start;
         let end = self.spec.goal.unwrap_or(start);
         crate::travel::preload(land, start, start);

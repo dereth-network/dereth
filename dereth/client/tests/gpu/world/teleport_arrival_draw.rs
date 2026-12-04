@@ -358,7 +358,7 @@ fn physics_after_teleport(
     loop {
         assert!(app.frame(), "the app's own frame loop ended early");
         let world = app.world_scene().expect("a world");
-        if world.pending_slot_count() == 0 && world.draw.cells_waiting() == 0 {
+        if world.pending_slot_count() == 0 {
             break;
         }
         assert!(
@@ -475,7 +475,7 @@ fn settle_streaming(app: &mut App, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
     let settled = |app: &App| {
         let world = app.world_scene().expect("a world");
-        world.pending_slot_count() == 0 && world.draw.cells_waiting() == 0
+        world.pending_slot_count() == 0
     };
     while !settled(app) {
         assert!(app.frame(), "the app's own frame loop ended early");

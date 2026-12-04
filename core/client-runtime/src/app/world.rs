@@ -269,6 +269,11 @@ impl<S: Shell> App<S> {
                 .push(FrameEvent::StreamFailed(StreamStage::Landblocks));
             tracing::warn!("landblock streaming failed: {e}");
         }
+        // A block the window has just moved out of the nearest blocks lets its rooms and its
+        // objects go at once, as the game does on the change that moves it.
+        if let Some(ws) = self.world.as_mut() {
+            crate::world_objects::release_objects_let_go(ws, &mut self.objects);
+        }
         let Some(world) = self.present.scene(self.world.as_ref()) else {
             return;
         };

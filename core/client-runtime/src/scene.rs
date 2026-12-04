@@ -297,12 +297,21 @@ pub struct SceneConfig {
     /// instead of leaving its interior cells, their walls and their furniture resident for the
     /// life of the session.
     ///
-    /// Always on in the client: every block pushed off an edge is released unconditionally.
+    /// Always on in the client: every block pushed off an edge is released unconditionally, and
+    /// a block that moves out of the nearest blocks lets its rooms go.
     /// Clearing it keeps the interiors resident — the block's
     /// draw data is dropped by the same `retain` either way, and nothing else is — which is
     /// the control the leak differential needs, and the only honest way to state a leak is
     /// against the same walk in the same binary with the release off.
     pub release_interiors: bool,
+    /// Hold the rooms of every block in the window solid, not only of the nearest blocks: the
+    /// building shells and rooms of the blocks beyond the scenery radius are loaded for the body's
+    /// physics though they are not drawn.
+    ///
+    /// Always off in the client, which holds a block's rooms only while it is one of the nearest
+    /// blocks, as the game does at full detail. Setting it is the control the differential needs:
+    /// what is built and drawn, and when an arrival can act, are the same on both arms.
+    pub outer_rooms_solid: bool,
     /// Carry the server's `PhysicsState` word to the *parts* —
     /// applying the `NODRAW_PS` and `HIDDEN_PS` reactions to the part array.
     ///
@@ -499,6 +508,7 @@ impl Default for SceneConfig {
             part_alpha_lists: true,
             part_depth_sort: true,
             release_interiors: true,
+            outer_rooms_solid: false,
             object_state_draw: true,
             // **`true` matches the client's behavior**, backed by a pixel differential (0 of
             // 307 200 pixels over eleven stations, control 0, 177-579 of 579 parts culled per

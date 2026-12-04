@@ -43,23 +43,18 @@
 //!
 //! # What the retail client does with that silence
 //!
-//! Nothing. The client queues an object for its 25 s destruction only for a create it could not
-//! place, placeholders for a blob about an unknown ID, a container's contents, and preparation to
-//! leave visibility. The last is reached from the object-cell release chain, which starts with a
-//! **cell or landblock release**, and from two internal-placement null-cell arms. None of those
-//! is a distance test.
+//! The client queues an object for its 25 s destruction for a create it could not place,
+//! placeholders for a blob about an unknown ID, a container's contents, and preparation to leave
+//! visibility. The last is reached from the object-cell release chain, which starts with a cell
+//! or landblock release, and from two internal-placement null-cell arms. None of those is a
+//! distance test.
 //!
-//! The client's landscape window has a registered radius of **8**
-//! (`Render.LandscapeDrawDistance`), and its smallest shipped preset is **3** (the five quality
-//! presets are 3, 5, 8, 11, and 15). A scrolling window releases only the blocks pushed off an
-//! edge.
-//!
-//! So ACE stops talking about an object at Chebyshev block distance **2**, and the retail client
-//! cannot forget it until block distance **landscape radius + 1**, i.e. 4 at the cheapest setting
-//! and 9 at the default. In the band between, a retail client on an ACE server holds a corpse
-//! the server has already destroyed, for as long as the player stays in the band. The ghost is
-//! **parity** with retail, and the tests below measure that this client sits at exactly the same
-//! boundaries.
+//! A landblock leaving full detail is one of those releases: only the viewer's block and the
+//! ring round it are at full detail, whatever the landscape radius, and a block that moves out of
+//! them releases the objects on its land and in its rooms. So at Chebyshev block distance **2**,
+//! where ACE stops talking about an object, the client lets it go too, and forgets it 25 s later
+//! unless the player comes back first. The silence leaves a corpse on screen only while the
+//! observer stays within one block of it.
 //!
 //! Socket-free: every blob is admitted through the encrypted replay endpoint and the ordinary
 //! `App::frame` order, and the 25 s deadline is crossed with a real `TimeSync` optional header
@@ -876,7 +871,7 @@ fn a_return_inside_the_deadline_rescues_a_corpse_the_server_may_already_have_des
 }
 
 // =================================================================================================
-// 5. The band itself: ACE's 3x3 window against the client's landscape window
+// 5. ACE's 3x3 window against the client's nearest blocks
 // =================================================================================================
 
 fn block_at(x: i32, y: i32) -> LandblockId {
@@ -918,21 +913,25 @@ fn walk_to(
     scene
         .sync_objects(store, gpu, stream)
         .expect("the objects synchronise");
+    // The frame's object physics: the bodies placed, and their cells told to the object table.
+    let c = scene.character.as_mut().expect("a body");
+    stream.sync_physics_at(store, &mut c.world, LocalTime(now));
+    stream.publish_physics_cells(&c.world);
 }
 
-/// **The measurement that makes the incident a parity statement rather than a guess.**
+/// Behaviour: objects.corpse.a-corpse-whose-block-leaves-the-nearest-blocks-is-let-go-and-sent-again-on-return
 ///
-/// ACE stops sending a player anything about an object at Chebyshev landblock distance **2**
-/// (outdoor visibility is distance `<= 1`). The client cannot forget that object until its
-/// landblock leaves the landscape window, i.e. distance **landscape radius + 1**: 4 at the
-/// cheapest shipped preset and 9 at `Render.LandscapeDrawDistance`'s registered default of 8.
-///
-/// This scrolls the window through its four edge releases, rather than the whole-array release
-/// used by a teleport, to both sides of that boundary and reads the production verdict.
-/// `SceneConfig::default()`'s `land_radius` is 3, the smallest shipped preset, so the band measured
-/// here -- distance 2 and 3 -- is the **narrowest** a retail player can configure.
+/// **The client lets go of an object whose block leaves the nearest blocks, as ACE stops talking
+/// about it.** ACE stops sending a player anything about an outdoor object at Chebyshev landblock
+/// distance **2**; at the same distance the object's block leaves the client's nearest blocks,
+/// which release the objects on their land: the corpse leaves the world, is queued for
+/// destruction 25 s later, and a return inside that time puts it back with nothing sent. Away
+/// longer, the client forgets it, and on the return the server's create brings it back. Measured
+/// at the smallest shipped landscape radius, 3, through the window's scrolls rather than a
+/// teleport's whole release.
 #[test]
-fn the_ghost_band_is_the_gap_between_aces_pvs_and_the_clients_landblock_window() {
+fn a_corpse_whose_block_leaves_the_nearest_blocks_is_let_go_culled_at_25_s_and_back_when_sent_again(
+) {
     use dereth_protocol::types::{physicsdesc::flags, ObjDesc, PhysicsDesc};
 
     let store = retail_store();
@@ -945,32 +944,31 @@ fn the_ghost_band_is_the_gap_between_aces_pvs_and_the_clients_landblock_window()
     // The recorded corpse, standing on the terrain of `home`, fed through the same
     // `ObjectStream::apply_event` seam the network takes.
     let cell: CellId = home.cell(0x0001);
-    let payload = ObjectCreatePayload {
-        id: CORPSE,
-        objdesc: ObjDesc::default(),
-        physicsdesc: PhysicsDesc {
-            bitfield: flags::POSITION | flags::SETUP,
-            setup_id: recorded.create.physicsdesc.setup_id,
-            position: Some(PositionWire {
-                objcell_id: cell.0,
-                frame: dereth_protocol::types::Frame::default(),
-            }),
-            ..PhysicsDesc::default()
-        },
-        // The recorded weenie, so this is the recorded corpse and not a generic body: the `CORPSE`
-        // bit and the name come off the wire.
-        wdesc: recorded.create.wdesc.clone(),
+    let create = || {
+        let payload = ObjectCreatePayload {
+            id: CORPSE,
+            objdesc: ObjDesc::default(),
+            physicsdesc: PhysicsDesc {
+                bitfield: flags::POSITION | flags::SETUP,
+                setup_id: recorded.create.physicsdesc.setup_id,
+                position: Some(PositionWire {
+                    objcell_id: cell.0,
+                    frame: dereth_protocol::types::Frame::default(),
+                }),
+                ..PhysicsDesc::default()
+            },
+            // The recorded weenie, so this is the recorded corpse and not a generic body: the
+            // `CORPSE` bit and the name come off the wire.
+            wdesc: recorded.create.wdesc.clone(),
+        };
+        dereth_client_net::client_session::SessionEvent::WorldObject {
+            opcode: dereth_protocol::Opcode::ITEM_CREATE_OBJECT,
+            body: dereth_protocol::write_body(&ItemCreateObject(payload)).expect("encode"),
+        }
     };
-    let body = dereth_protocol::write_body(&ItemCreateObject(payload)).expect("encode");
 
     let mut stream = ObjectStream::new();
-    stream.apply_event(
-        &dereth_client_net::client_session::SessionEvent::WorldObject {
-            opcode: dereth_protocol::Opcode::ITEM_CREATE_OBJECT,
-            body,
-        },
-        LocalTime(0.0),
-    );
+    stream.apply_event(&create(), LocalTime(0.0));
 
     let cfg = SceneConfig {
         release_interiors: true,
@@ -986,6 +984,12 @@ fn the_ghost_band_is_the_gap_between_aces_pvs_and_the_clients_landblock_window()
     scene
         .attach_character(&store, &region, &mut gpu)
         .expect("the body is created");
+    // The cell the corpse's body stands in.
+    let body_cell = |scene: &WorldScene| {
+        let c = scene.character.as_ref()?;
+        c.world.get(c.world.by_object_id(CORPSE)?)?.cell
+    };
+    let doomed = |stream: &ObjectStream| stream.world.tables.doomed.get(CORPSE).map(|d| d.0);
 
     walk_to(
         &mut scene,
@@ -996,88 +1000,92 @@ fn the_ghost_band_is_the_gap_between_aces_pvs_and_the_clients_landblock_window()
         0.0,
     );
     assert_eq!(
-        stream
-            .world
-            .physics(CORPSE)
-            .expect("the create reached the game table")
-            .cell,
+        body_cell(&scene),
         Some(cell),
         "the premise: the corpse is standing in an outdoor cell of its own block"
     );
     assert!(
         scene.server_object_frame(CORPSE).is_some(),
-        "and the scene is drawing it"
+        "and the scene holds it"
     );
 
-    // --- inside the band: ACE has stopped talking, the client has not released anything -------
-    let mut evidence = Vec::new();
-    for distance in (ACE_PVS_BLOCK_RADIUS + 1)..=radius {
-        walk_to(
-            &mut scene,
-            &store,
-            &mut gpu,
-            &mut stream,
-            block_at(hx + distance, hy),
-            1.0,
-        );
-        let cell_now = stream.world.physics(CORPSE).unwrap().cell;
-        let queued = stream.world.tables.doomed.contains_key(CORPSE);
-        assert_eq!(
-            cell_now,
-            Some(cell),
-            "at block distance {distance} the corpse's block is still inside the window \
-         (landscape radius {radius}), so landscape block refresh released nothing and the \
-         corpse keeps its cell -- while ACE stopped sending anything about it at distance 2"
-        );
-        assert!(
-            !queued,
-            "and nothing queued it for destruction at distance {distance}"
-        );
-        assert!(
-            scene.server_object_frame(CORPSE).is_some(),
-            "and it is still drawn at distance {distance}: the ghost band"
-        );
-        evidence.push(format!(
-            "distance {distance}: cell kept, doomed false, drawn true"
-        ));
-        walk_to(
-            &mut scene,
-            &store,
-            &mut gpu,
-            &mut stream,
-            block_at(hx, hy),
-            1.0,
-        );
-    }
-
-    // --- past it: the window scroll releases the block and the client culls on its own --------
-    let out = radius + 1;
+    // One block away the corpse's block is still one of the nearest blocks: nothing changes.
     walk_to(
         &mut scene,
         &store,
         &mut gpu,
         &mut stream,
-        block_at(hx + out, hy),
+        block_at(hx + ACE_PVS_BLOCK_RADIUS, hy),
         1.0,
     );
     assert_eq!(
-        stream.world.physics(CORPSE).unwrap().cell,
+        body_cell(&scene),
+        Some(cell),
+        "one block away the corpse keeps its cell"
+    );
+    assert_eq!(doomed(&stream), None, "and nothing queues it");
+
+    // Two blocks away, where ACE stops talking: the block leaves the nearest blocks and lets the
+    // corpse go, queued for the client's 25 s.
+    let away = ACE_PVS_BLOCK_RADIUS + 1;
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx + away, hy),
+        2.0,
+    );
+    assert_eq!(
+        body_cell(&scene),
         None,
-        "at block distance {out} the block left the window: whole-landblock release reached \
-         object-cell release and queued the corpse for destruction"
+        "at block distance {away} the corpse's block left the nearest blocks and let it go"
     );
-    let deadline = stream
-        .world
-        .tables
-        .doomed
-        .get(CORPSE)
-        .expect("queued by lifecycle insertion")
-        .0;
+    let deadline = doomed(&stream).expect("queued by leaving visibility");
     assert!(
-        (deadline - 1.0 - DESTRUCTION_TIME).abs() < 0.01,
-        "now + 25.0, from a clock this test set to 1.0: {deadline}"
+        (deadline - 2.0 - DESTRUCTION_TIME).abs() < 0.01,
+        "now + 25.0, from a clock this test set to 2.0: {deadline}"
     );
-    let dead = 1.0 + DESTRUCTION_TIME + 5.0;
+    assert!(
+        stream.presence(CORPSE).is_some(),
+        "and the client still holds it"
+    );
+
+    // Back inside the 25 s: it stands where it stood again, with nothing sent. Two frames: the
+    // block is built with its objects on the first, and the corpse put back on the next.
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx, hy),
+        7.0,
+    );
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx, hy),
+        7.1,
+    );
+    assert_eq!(
+        body_cell(&scene),
+        Some(cell),
+        "back in time, the corpse stands again"
+    );
+    assert_eq!(doomed(&stream), None, "and its deadline is cancelled");
+
+    // Away past the 25 s: the client forgets it.
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx + away, hy),
+        8.0,
+    );
+    let dead = 8.0 + DESTRUCTION_TIME + 5.0;
     stream.use_time::<dereth_client_net::client_session::testing::MockTransport>(
         ServerTime(dead),
         None,
@@ -1092,15 +1100,35 @@ fn the_ghost_band_is_the_gap_between_aces_pvs_and_the_clients_landblock_window()
         1.0 / 30.0,
     );
     assert!(
-        scene.server_object_frame(CORPSE).is_none(),
-        "and 25 s later it is off the screen: the cull ACE relies on"
+        stream.presence(CORPSE).is_none() && scene.server_object_frame(CORPSE).is_none(),
+        "25 s after its block let it go the client has forgotten the corpse"
     );
-    evidence.push(format!(
-        "distance {out}: cell released, doomed at {deadline:.1}, culled"
-    ));
 
-    eprintln!("corpse decay, ghost band (ACE PVS radius 1, client landscape radius {radius}):");
-    for line in &evidence {
-        eprintln!("  {line}");
-    }
+    // Home again, and the server, which forgot the corpse too, creates it again.
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx, hy),
+        dead + 1.0,
+    );
+    stream.apply_event(&create(), LocalTime(dead + 1.0));
+    walk_to(
+        &mut scene,
+        &store,
+        &mut gpu,
+        &mut stream,
+        block_at(hx, hy),
+        dead + 2.0,
+    );
+    assert_eq!(
+        body_cell(&scene),
+        Some(cell),
+        "the corpse the server sent again stands"
+    );
+    assert!(
+        scene.server_object_frame(CORPSE).is_some(),
+        "and the scene holds it"
+    );
 }

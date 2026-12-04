@@ -191,8 +191,6 @@ impl SceneDraw {
             bakes_asked: HashMap::new(),
             bakes_done: HashMap::new(),
             bakes_on_frame: HashSet::new(),
-            cell_worker: None,
-            cell_worker_failed: false,
             discards: None,
             discards_failed: false,
             rooms: None,
@@ -202,7 +200,6 @@ impl SceneDraw {
             arrival_rooms: None,
             rooms_wanted: true,
             rooms_taken: 0,
-            cells_asked: HashSet::new(),
             objects_baked: (0, 0),
             pictures: None,
             pictures_failed: false,
@@ -526,6 +523,13 @@ impl SceneDraw {
         self.release_block_interiors(ws, &departed);
     }
 
+    /// Count what [`world_build::hold_block`] and [`world_build::hold_the_players_rooms`] let go.
+    pub(super) fn count_rooms_let_go(&mut self, released: world_build::InteriorRelease) {
+        self.stats.rooms_let_go += released.rooms_let_go;
+        self.stats.room_shells_let_go += released.buildings_released;
+        self.stats.room_statics_let_go += released.cell_statics_destroyed;
+    }
+
     /// Release the cells in the block's visible-cell list and their static objects:
     /// the middle step of whole-block release.
     ///
@@ -740,9 +744,11 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
-        let r = self
-            .stream_blocks(ws, store, gpu)
-            .and_then(|()| self.hold_the_players_room(ws, store, gpu));
+        let r = self.stream_blocks(ws, store, gpu).and_then(|()| {
+            let released = world_build::hold_the_players_rooms(ws);
+            self.count_rooms_let_go(released);
+            self.hold_the_players_room(ws, store, gpu)
+        });
         // The world drawn again for a detail change is built once nothing is left queued.
         if self.kept_levels_settling && self.pending.is_empty() {
             self.kept_levels_settling = false;
@@ -785,7 +791,6 @@ impl SceneDraw {
         self.land.mip_worker.poll();
         self.convert_terrain(ws, store, gpu)?;
         self.take_bakes(ws);
-        self.take_cells(ws);
         self.land.take_pictures();
         if self.pending.is_empty() {
             return Ok(());
@@ -869,19 +874,15 @@ impl SceneDraw {
                 self.arriving = false;
             }
         }
-        // Load each touched block's interior cells on the **physics** side. It is
-        // here rather than inside `env_cell` because `env_cell` is a pure decoder and
-        // must never load (see [`dereth_world_data::land_source`]); "the same path that loads landblocks"
-        // is this one. A block built with its static objects gets their bodies just below,
-        // before any other object is placed, so it is whole from here; one whose objects are
-        // still being made, or one beyond the scenery radius that grows none, has its cells loaded
-        // ahead of them, and the server's objects wait.
+        // Hold each touched block on the **physics** side as it is drawn: a block built with its
+        // static objects has its rooms loaded, and its statics get their bodies just below, before
+        // any other object is placed; one of the nearest blocks whose objects are still being made
+        // is held without loading anything more, and the server's objects wait; one beyond them
+        // lets its rooms go, as the game lets a block's rooms go when it leaves full detail, and
+        // holds none. The rooms a body or the camera can be in are then the rooms drawn.
         //
-        // While the landscape streams, the cells are made ready off the frame instead: a block
-        // baked off it brings them, and they are taken in here before its statics get their
-        // bodies; a block built without objects asks the cells thread, and takes them in when
-        // they are done ([`Self::take_cells`]); a block whose bake is still being made gets them
-        // with it.
+        // While the landscape streams, a block baked off the frame brings its cells, made ready
+        // there, and they are taken in here before its statics get their bodies.
         if let Some(land) = ws.character.as_ref().map(|c| Arc::clone(c.land())) {
             for cells in physics_cells {
                 land.take_block_cells(cells);
@@ -893,14 +894,15 @@ impl SceneDraw {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 // LINT-OK: both bounded to 0..=0xFE above. Not a float conversion.
                 let id = dereth_primitives::LandblockId(((bx as u16) << 8) | (by as u16));
-                if self.cells_off_frame(ws, &land, (bx, by), id) {
+                let with_objects = self.has_its_statics((bx, by));
+                if with_objects && self.cells_off_frame(&land, (bx, by), id) {
                     continue;
                 }
-                if self.has_its_statics((bx, by)) {
-                    land.load_built_block_cells(id);
-                } else {
-                    land.load_block_cells_before_statics(id);
-                }
+                let nearest = self
+                    .slot_of_block(ws, (bx, by))
+                    .is_some_and(|(xi, yi)| self.wants_objects(ws, xi, yi));
+                let released = world_build::hold_block(ws, &self.cfg, id, with_objects, nearest);
+                self.count_rooms_let_go(released);
             }
         }
         self.init_cell_statics(ws, store);

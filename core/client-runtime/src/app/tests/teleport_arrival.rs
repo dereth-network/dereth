@@ -28,7 +28,7 @@ const AWAY: u32 = 0xC6A9_0001;
 const HUMAN_SCRIPTS: u32 = 0x3400_0004;
 
 /// `Item_CreateObject 0xF745` for the player at `cell`, with the human body's script table.
-fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
+pub(super) fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
     create_with_scripts_at(PLAYER, 0x0200_0001, 0, cell, origin, Some(HUMAN_SCRIPTS))
 }
 
@@ -177,7 +177,7 @@ pub(super) fn sim_mut(app: &mut App<NullShell>) -> &mut SimPresentation {
         .expect("the sim presentation")
 }
 
-fn sim(app: &App<NullShell>) -> &SimPresentation {
+pub(super) fn sim(app: &App<NullShell>) -> &SimPresentation {
     app.present
         .as_any()
         .downcast_ref::<SimPresentation>()
@@ -185,7 +185,7 @@ fn sim(app: &App<NullShell>) -> &SimPresentation {
 }
 
 /// How many frames have drawn the world.
-fn world_drawn(app: &App<NullShell>) -> u64 {
+pub(super) fn world_drawn(app: &App<NullShell>) -> u64 {
     sim(app).device().counts().world_drawn
 }
 

@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
 - Changing texture detail now applies to everything at once.
 - Web: New Dereth's patch no longer stalls near the end.
+- Things you've walked far away from now leave the world after a while, as in the original.
 
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.

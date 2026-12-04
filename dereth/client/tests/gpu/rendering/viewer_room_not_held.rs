@@ -1,10 +1,11 @@
-//! A viewer whose room the scene holds no drawing of still sees the world. The camera can stand in
-//! a room the collision knows and the scene has not drawn: a room of a block the window holds
-//! without its rooms. Walked from that room, the frame would draw nothing
-//! at all, neither the land nor the objects nor the body; it is drawn as from outdoors instead.
+//! A viewer whose room the scene holds no drawing of still sees the world. The client holds solid
+//! only the rooms it draws, so the camera never comes to stand in such a room; the drawing keeps a
+//! guard for it all the same. Walked from a room it has not drawn, the frame would draw nothing at
+//! all, neither the land nor the objects nor the body; it is drawn as from outdoors instead.
 //! Fixture: the retail dats' Holtburg (landblock 0xA9B4), a body standing outdoors, and the
-//! viewer's cell set to a room of the block two north, which the window holds beyond the scenery
-//! it grows and so without its rooms.
+//! viewer's cell set by the test to a room id of the block two north, which the window holds
+//! without its rooms.
+//! Behaviour: none (a guard for a state the client no longer reaches; the test sets the room)
 
 #![cfg(gpu)]
 
@@ -31,7 +32,6 @@ fn painted(rgba: &[u8]) -> usize {
         .count()
 }
 
-/// Behaviour: rendering.indoor.a-viewer-in-a-room-not-drawn-sees-the-world-from-outdoors
 #[test]
 fn a_viewer_in_a_room_the_scene_does_not_draw_still_sees_the_world() {
     let store = crate::common::dats();

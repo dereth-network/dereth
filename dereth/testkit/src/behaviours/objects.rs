@@ -240,6 +240,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "objects.corpse.a-corpse-whose-block-leaves-the-nearest-blocks-is-let-go-and-sent-again-on-return",
+        says: "A corpse two landblocks away, where the server stops sending anything about it, \
+               leaves the client's world as its landblock moves out of the nearest blocks: back \
+               within 25 seconds it stands there again, and after that the client has forgotten \
+               it until the server sends it again.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1655-DEMOTION-RELEASES-OBJECTS"),
+        station: "dereth-client::gpu::objects::corpse_decay::a_corpse_whose_block_leaves_the_nearest_blocks_is_let_go_culled_at_25_s_and_back_when_sent_again",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "objects.corpse.a-decayed-corpse-is-culled-at-the-lifecycle-deadline",
         says: "If the player leaves a corpse's area and stays away past the client's 25-second \
                deadline, the corpse is removed along with its opened mark and the selection, and \

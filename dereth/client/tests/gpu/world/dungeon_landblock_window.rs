@@ -67,6 +67,8 @@ struct Station {
     for_the_player: u64,
     /// The cells the last frame's interior pass drew.
     drawn: Option<std::collections::BTreeSet<u32>>,
+    /// The rooms of the cell's block the body's physics holds solid.
+    solid: std::collections::BTreeSet<u32>,
 }
 
 /// One station: start in `cell`, update and stream the scene, draw it, and report the painted
@@ -117,7 +119,14 @@ fn station(
             .filter(|p| p[0] | p[1] | p[2] != 0)
             .count();
     }
+    let land = Arc::clone(scene.character.as_ref().expect("a body").land());
+    let base = cell & 0xFFFF_0000;
+    let solid = (0x0100..0x1000_u32)
+        .map(|k| base | k)
+        .filter(|&k| dereth_physics::LandSource::env_cell(land.as_ref(), CellId(k)).is_some())
+        .collect();
     Station {
+        solid,
         painted,
         window: scene.viewer_block(),
         not_drawn: dereth_client_runtime::present::Scene::room_not_drawn(&scene),
@@ -276,8 +285,8 @@ fn room_and_what_it_sees(store: &RetailDatStore, cell: u32) -> std::collections:
 /// **The player's room is drawn from the inside wherever the window stands.** The ungated arm
 /// walks the window two blocks off the academy, which leaves the academy's block beyond the
 /// scenery the window grows, so its bake makes none of its rooms. The player stands in one all
-/// the same: that room and every room it sees are held, and no other room of the block, the room
-/// is drawn from the inside, and the world is not drawn as from outdoors.
+/// the same: that room and every room it sees are held, drawn and solid, and no other room of the
+/// block, the room is drawn from the inside, and the world is not drawn as from outdoors.
 #[test]
 fn the_players_room_off_the_windows_block_is_drawn_from_the_inside() {
     let store = store();
@@ -307,6 +316,10 @@ fn the_players_room_off_the_windows_block_is_drawn_from_the_inside() {
         assert_eq!(
             of_the_block, wanted,
             "the block's rooms held are the player's room and the rooms it sees, no more"
+        );
+        assert_eq!(
+            s.solid, wanted,
+            "the block's rooms solid are the player's room and the rooms it sees, no more"
         );
         assert_eq!(
             s.for_the_player,

@@ -2635,6 +2635,13 @@ pub struct SceneStats {
     pub cells_released: u64,
     pub buildings_released: u64,
     pub cell_statics_destroyed: u64,
+    /// Rooms let go while their block stayed in the window: a block that moved out of the
+    /// nearest blocks, or a room held for the player alone that the player left; and the
+    /// building shells and the bodies of static objects let go with them. Counted apart from the
+    /// departures' above, which a block leaving the window releases.
+    pub rooms_let_go: u64,
+    pub room_shells_let_go: u64,
+    pub room_statics_let_go: u64,
     /// Links a departed landblock's bake returned to
     /// [`BakeCache::release_group_texture`], and how many of those took an entry's count to
     /// zero and handed a descriptor pair back.
@@ -2931,10 +2938,6 @@ struct LandContext {
     /// The blocks the bake threads found no record for: built on the frame, which finds none
     /// either.
     bakes_on_frame: HashSet<(i32, i32)>,
-    /// The thread that makes ready the interior cells of blocks built without objects, for the
-    /// body's physics; `None` before it is first wanted, or where it could not be started.
-    cell_worker: Option<bake_worker::CellWorker>,
-    cell_worker_failed: bool,
     /// The thread that lets go of what the bakes are done with while the landscape streams;
     /// `None` before it is first wanted, or where it could not be started.
     discards: Option<bake_worker::Discards>,
@@ -2952,8 +2955,6 @@ struct LandContext {
     rooms_wanted: bool,
     /// How many blocks took what it made.
     rooms_taken: u64,
-    /// The blocks asked of it and not yet taken.
-    cells_asked: HashSet<(i32, i32)>,
     /// How many blocks' objects have been baked on the frame, and how many off it.
     objects_baked: (u64, u64),
     /// The thread that decodes the splat draw's pictures while the landscape streams over

@@ -134,7 +134,7 @@ impl SceneDraw {
             .keys()
             .map(|&b| (b, self.has_its_statics(b)))
             .collect();
-        world_build::place_body(ws, character, resident);
+        world_build::place_body(ws, &self.cfg, character, resident);
         // For the same reason: the blocks already in the window were baked with no
         // physics world to add their cells' objects to.
         self.init_cell_statics(ws, store);

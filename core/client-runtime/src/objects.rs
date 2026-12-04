@@ -276,6 +276,8 @@ pub struct ObjectStats {
     /// Landblocks whose interior cells were flushed by the streaming window —
     /// driven from `WorldScene::release_block_interiors`.
     pub blocks_flushed: u64,
+    /// Rooms let go while their block stayed in the window, whose objects were released.
+    pub rooms_flushed: u64,
     /// Objects that left visibility because the cell they stood in unloaded.
     /// Leaving object visibility releases the object's cell.
     ///
@@ -1150,7 +1152,57 @@ impl ObjectStream {
         physics: &mut dereth_physics::PhysicsWorld,
     ) -> usize {
         let left = self.flush_block_obj_cells(block, now);
-        for id in &left {
+        self.leave_with_physics(&left, physics);
+        left.len()
+    }
+
+    /// Rooms have gone while their block stays in the window (it moved out of the nearest blocks,
+    /// or the player left a room held for the player alone): every object standing in them leaves
+    /// the world, keeps the place it stood at, and waits for its room to come back, as an object
+    /// in a departed block does. Its land cells are not touched.
+    ///
+    /// Returns how many objects left visibility.
+    pub fn release_room_obj_cells_with_physics(
+        &mut self,
+        rooms: &[dereth_primitives::CellId],
+        now: LocalTime,
+        physics: &mut dereth_physics::PhysicsWorld,
+    ) -> usize {
+        let mut left = Vec::new();
+        for &room in rooms {
+            left.extend(self.world.release_obj_cell(room, ServerTime(now.0)));
+        }
+        self.stats.rooms_flushed += rooms.len() as u64;
+        self.stats.objects_left_visibility += left.len() as u64;
+        self.leave_with_physics(&left, physics);
+        left.len()
+    }
+
+    /// A block moved out of the nearest blocks while staying in the window: every object standing
+    /// on its land leaves the world and waits for the block to return, as the game releases a
+    /// block's objects when it leaves full detail. Its rooms' objects go with the rooms
+    /// ([`Self::release_room_obj_cells_with_physics`]).
+    ///
+    /// Returns how many objects left visibility.
+    pub fn release_land_obj_cells_with_physics(
+        &mut self,
+        block: LandblockId,
+        now: LocalTime,
+        physics: &mut dereth_physics::PhysicsWorld,
+    ) -> usize {
+        let left = self.world.release_land_cells(block, ServerTime(now.0));
+        self.stats.objects_left_visibility += left.len() as u64;
+        self.leave_with_physics(&left, physics);
+        left.len()
+    }
+
+    /// The physical half of objects leaving visibility with their cells.
+    fn leave_with_physics(
+        &mut self,
+        left: &[ObjectId],
+        physics: &mut dereth_physics::PhysicsWorld,
+    ) {
+        for id in left {
             // leave_visibility's store_position owns the current physical pose, which may
             // have advanced since the last wire packet. leave_cell preserves position.
             //
@@ -1172,7 +1224,6 @@ impl ObjectStream {
             }
             self.physics.leave_visibility(*id, physics);
         }
-        left.len()
     }
 
     /// Every object the server has put in the world, in id order.

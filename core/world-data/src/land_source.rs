@@ -23,13 +23,16 @@
 //!   rebuilds from the
 //!   DAT. `LandSource::landblock_resident` is the separated residency question, kept
 //!   in `DatLandSource::prefetched` — set by `DatLandSource::load_block_cells`
-//!   (cell prefetch), cleared by
+//!   (cell prefetch) or `DatLandSource::hold_block_without_rooms`, cleared by
 //!   `DatLandSource::release_visible_cells` — and `ObjectPhysics::place` is its one consumer.
 //! * **`LandSource::env_cell` never loads.** It performs a visible-cell lookup and
 //!   reports only what is resident, which is why physics stops at
 //!   the edge of the loaded window instead of stalling on I/O. The table it reads is filled
 //!   from `DatLandSource::load_block_cells`, which the landblock loading path calls — the
-//!   equivalent of the cell-prefetch pass.
+//!   equivalent of the cell-prefetch pass — for the nearest blocks only, those the window grows
+//!   objects for, and with the player's own room and the rooms it sees
+//!   (`DatLandSource::hold_the_players_rooms`). The rooms a body or the camera can be in are the
+//!   rooms that are drawn, as in the game, which holds a block's rooms only at full detail.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -119,17 +122,27 @@ pub struct DatLandSource {
     building_stats: Mutex<BuildingLoadStats>,
     /// The decoder and its counters. Behind the same lock as the tables it fills.
     loader: Mutex<EnvCellLoader>,
-    /// Blocks whose cells have already been pulled, so a second scroll over the same block is free.
+    /// The blocks the window holds: what [`LandSource::landblock_resident`] answers. A block can be
+    /// held with its rooms ([`Self::rooms`]) or without them.
     prefetched: Mutex<std::collections::BTreeSet<u16>>,
-    /// Of those, the blocks the window has built with their static objects
-    /// ([`Self::load_built_block_cells`]). A block leaves the set only when it is released, which
-    /// is when its static objects' bodies go: one the window later holds without drawing them
-    /// (beyond the scenery radius) keeps their bodies, and stays whole.
+    /// The blocks whose rooms, building shells and wiring are in, so a second load of the same
+    /// block is free. Only the nearest blocks, those the window grows objects for, hold their
+    /// rooms; the rest are held without them, as the game holds its coarse blocks.
+    rooms: Mutex<std::collections::BTreeSet<u16>>,
+    /// Rooms held for the player alone: the room the player stands in and every room it sees, in
+    /// a block that does not hold its rooms ([`Self::hold_the_players_rooms`]).
+    players_rooms: Mutex<std::collections::BTreeSet<u32>>,
+    /// Rooms handed back while their block stayed in the window ([`Self::let_rooms_go`]), and
+    /// rooms held for the player alone and handed back. Cumulative; for the tests.
+    rooms_let_go: std::sync::atomic::AtomicU64,
+    /// Of the resident blocks, those the window has built with their static objects
+    /// ([`Self::load_built_block_cells`]). A block leaves the set when it is released, or when the
+    /// window lets its rooms go ([`Self::let_rooms_go`]) as it moves out of the nearest blocks.
     built: Mutex<std::collections::BTreeSet<u16>>,
     /// The resident blocks whose static objects are still to come: pulled for the local body's
     /// arrival before the window built them ([`Self::load_block_cells_ahead`]), or held by the
     /// window without them, while they are made or where it grows none
-    /// ([`Self::load_block_cells_before_statics`]). Each leaves the set when the window builds it
+    /// ([`Self::hold_block_without_rooms`]). Each leaves the set when the window builds it
     /// with its statics, or releases it.
     ahead: Mutex<std::collections::BTreeSet<u16>>,
     /// **The run-time cache miss.** Cell-dat records this source asked for and the
@@ -160,6 +173,9 @@ pub struct DatLandSource {
     /// when first asked; none in a world without the record, as every retail world is. A patch
     /// has them read again.
     converted: Mutex<Option<Arc<std::collections::BTreeSet<u16>>>>,
+    /// The body's land source this one reads beside ([`Self::beside`]): what it holds is taken
+    /// from it rather than read again.
+    aside: Option<Arc<DatLandSource>>,
 }
 
 /// A block's interior cells and the wiring of its buildings to them, made ready on any thread
@@ -224,6 +240,9 @@ impl DatLandSource {
             building_stats: Mutex::new(BuildingLoadStats::default()),
             loader: Mutex::new(EnvCellLoader::new()),
             prefetched: Mutex::new(std::collections::BTreeSet::new()),
+            rooms: Mutex::new(std::collections::BTreeSet::new()),
+            players_rooms: Mutex::new(std::collections::BTreeSet::new()),
+            rooms_let_go: std::sync::atomic::AtomicU64::new(0),
             built: Mutex::new(std::collections::BTreeSet::new()),
             ahead: Mutex::new(std::collections::BTreeSet::new()),
             missing: Mutex::new(std::collections::BTreeSet::new()),
@@ -232,7 +251,93 @@ impl DatLandSource {
             let_go: std::sync::OnceLock::new(),
             patched: Mutex::new(None),
             converted: Mutex::new(None),
+            aside: None,
         })
+    }
+
+    /// A land source of its own for a reader of the land that is not the body (the travel
+    /// planner), over the same files as `body`: the blocks it loads go into its own tables, never
+    /// into the rooms the body can stand in. What `body` already holds is taken from it, shared
+    /// rather than read again.
+    #[must_use]
+    pub fn beside(body: &Arc<DatLandSource>) -> Self {
+        Self {
+            store: body.store(),
+            table: body.table.clone(),
+            grid: body.grid,
+            blocks: Mutex::new(BTreeMap::new()),
+            cells: Mutex::new(BTreeMap::new()),
+            building_cells: Mutex::new(BTreeMap::new()),
+            buildings: Mutex::new(BTreeMap::new()),
+            building_stats: Mutex::new(BuildingLoadStats::default()),
+            loader: Mutex::new(EnvCellLoader::new()),
+            prefetched: Mutex::new(std::collections::BTreeSet::new()),
+            rooms: Mutex::new(std::collections::BTreeSet::new()),
+            players_rooms: Mutex::new(std::collections::BTreeSet::new()),
+            rooms_let_go: std::sync::atomic::AtomicU64::new(0),
+            built: Mutex::new(std::collections::BTreeSet::new()),
+            ahead: Mutex::new(std::collections::BTreeSet::new()),
+            missing: Mutex::new(std::collections::BTreeSet::new()),
+            resupplied: std::sync::atomic::AtomicU64::new(0),
+            taken: std::sync::atomic::AtomicU64::new(0),
+            let_go: std::sync::OnceLock::new(),
+            patched: Mutex::new(None),
+            converted: Mutex::new(None),
+            aside: Some(Arc::clone(body)),
+        }
+    }
+
+    /// Take `block`'s rooms, building shells and wiring from the source this one reads beside,
+    /// where that one holds them: `true` when it did.
+    fn take_from_aside(&self, block: LandblockId) -> bool {
+        let Some(body) = self.aside.as_ref() else {
+            return false;
+        };
+        if !body.holds_rooms_of(block) {
+            return false;
+        }
+        let base = u32::from(block.0) << 16;
+        let mine = |k: &u32| k & 0xFFFF_0000 == base;
+        let cells: Vec<(u32, Arc<EnvCellGeometry>)> = body
+            .cells
+            .lock()
+            .map(|c| {
+                c.iter()
+                    .filter(|(k, _)| mine(k))
+                    .map(|(k, g)| (*k, Arc::clone(g)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let wiring: Vec<(u32, Vec<CellId>)> = body
+            .building_cells
+            .lock()
+            .map(|c| {
+                c.iter()
+                    .filter(|(k, _)| mine(k))
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let shells: Vec<(u32, Arc<BuildingGeometry>)> = body
+            .buildings
+            .lock()
+            .map(|c| {
+                c.iter()
+                    .filter(|(k, _)| mine(k))
+                    .map(|(k, g)| (*k, Arc::clone(g)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Ok(mut c) = self.cells.lock() {
+            c.extend(cells);
+        }
+        if let Ok(mut c) = self.building_cells.lock() {
+            c.extend(wiring);
+        }
+        if let Ok(mut c) = self.buildings.lock() {
+            c.extend(shells);
+        }
+        true
     }
 
     /// The world's converted Asheron's Call 2 dungeon blocks.
@@ -348,18 +453,195 @@ impl DatLandSource {
         self.load_block_cells(block);
     }
 
-    /// [`Self::load_block_cells`] for a block the window holds without drawing its static objects,
-    /// while they are still being made or where it grows none (beyond the scenery it grows): its
-    /// cells are loaded ahead of them until the window builds it with them
-    /// ([`Self::load_built_block_cells`]) or releases it. A block already built with them keeps
-    /// their bodies until it is released, so it stays whole.
-    pub fn load_block_cells_before_statics(&self, block: LandblockId) {
+    /// Hold `block` in the window without its rooms: a block the window grows no objects for
+    /// (beyond the nearest blocks), or one whose objects are still being made. It is resident
+    /// ([`LandSource::landblock_resident`]) and nothing is read for it. Until the window builds it
+    /// with its static objects ([`Self::load_built_block_cells`]) or releases it, a block not yet
+    /// built that way is waiting for them ([`LandSource::cells_loaded_ahead`]), and the server's
+    /// objects wait to enter it; one already built (its objects being made again) keeps its
+    /// rooms and its static objects' bodies, so it stays whole.
+    ///
+    /// Rooms it already holds stay: the window lets them go itself ([`Self::let_rooms_go`]).
+    pub fn hold_block_without_rooms(&self, block: LandblockId) {
         if !self.built.lock().is_ok_and(|b| b.contains(&block.0)) {
             if let Ok(mut ahead) = self.ahead.lock() {
                 ahead.insert(block.0);
             }
         }
-        self.load_block_cells(block);
+        if let Ok(mut held) = self.prefetched.lock() {
+            held.insert(block.0);
+        }
+    }
+
+    /// Let go of `block`'s rooms, building shells and their wiring while the block stays in the
+    /// window: the game holds a block's rooms only while it is one of the nearest blocks, and lets
+    /// them go when it moves out of them. The block is then waiting for its static objects again
+    /// ([`LandSource::cells_loaded_ahead`]) once it is held without its rooms, until the window
+    /// builds it with them. The rooms in `keep` stay, held for the player alone: the
+    /// room the player stands in and the rooms it sees ([`Self::hold_the_players_rooms`]).
+    ///
+    /// Returns the rooms let go, for their static objects, their house restrictions and the
+    /// objects standing in them to go too.
+    pub fn let_rooms_go(&self, block: LandblockId, keep: &[CellId]) -> Vec<CellId> {
+        let held = self.rooms.lock().is_ok_and(|mut r| r.remove(&block.0));
+        if !held {
+            return Vec::new();
+        }
+        // Its rooms' static objects go with them, so the block is no longer whole: until the
+        // window builds it with them again, it is waiting for them, as a block never built is.
+        if let Ok(mut built) = self.built.lock() {
+            built.remove(&block.0);
+        }
+        let base = u32::from(block.0) << 16;
+        let mine = |k: &u32| k & 0xFFFF_0000 == base;
+        let mut gone = Vec::new();
+        if let Ok(mut cells) = self.cells.lock() {
+            let dead: Vec<u32> = cells
+                .keys()
+                .copied()
+                .filter(|k| mine(k) && !keep.contains(&CellId(*k)))
+                .collect();
+            for k in dead {
+                cells.remove(&k);
+                gone.push(CellId(k));
+            }
+        }
+        if let Ok(mut players) = self.players_rooms.lock() {
+            players.extend(keep.iter().map(|c| c.0).filter(|k| mine(k)));
+        }
+        if let Ok(mut owners) = self.building_cells.lock() {
+            owners.retain(|k, _| !mine(k));
+        }
+        let mut shells = 0u64;
+        if let Ok(mut buildings) = self.buildings.lock() {
+            let dead: Vec<u32> = buildings.keys().copied().filter(mine).collect();
+            for k in dead {
+                buildings.remove(&k);
+                shells += 1;
+            }
+        }
+        let n = gone.len() as u64;
+        if let Ok(mut l) = self.loader.lock() {
+            l.stats.released += n;
+        }
+        if let Ok(mut s) = self.building_stats.lock() {
+            s.released += shells;
+        }
+        self.rooms_let_go
+            .fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+        gone
+    }
+
+    /// Hold the rooms the player needs that their blocks do not: the room `cell` names and every
+    /// room on its list of the rooms it sees, when its block does not hold its rooms; none when
+    /// `cell` is outdoors, absent, or a room of a block that holds them. Whatever was held for the
+    /// player before and is not wanted now is let go.
+    ///
+    /// The game takes the player's room and what it sees into the rooms it holds on every change of
+    /// the player's cell, whichever block they belong to, and lets go of the last cell's on the same
+    /// change. Returns the rooms let go, as [`Self::let_rooms_go`] does.
+    pub fn hold_the_players_rooms(&self, cell: Option<CellId>) -> Vec<CellId> {
+        let wanted = cell
+            .filter(|c| c.0 & 0xFFFF >= 0x100)
+            .filter(|c| {
+                !self
+                    .rooms
+                    .lock()
+                    .is_ok_and(|r| r.contains(&c.landblock().0))
+            })
+            .map(|c| self.players_room_set(c))
+            .unwrap_or_default();
+        let had: Vec<u32> = self
+            .players_rooms
+            .lock()
+            .map(|p| p.iter().copied().collect())
+            .unwrap_or_default();
+        let blocks_held: std::collections::BTreeSet<u16> =
+            self.rooms.lock().map(|r| r.clone()).unwrap_or_default();
+        let mut gone = Vec::new();
+        if let Ok(mut cells) = self.cells.lock() {
+            for k in had.iter().filter(|k| !wanted.iter().any(|(w, _)| w == *k)) {
+                if !blocks_held.contains(&CellId(*k).landblock().0) {
+                    cells.remove(k);
+                    gone.push(CellId(*k));
+                }
+            }
+            for (k, g) in &wanted {
+                cells.entry(*k).or_insert_with(|| Arc::clone(g));
+            }
+        }
+        if let Ok(mut p) = self.players_rooms.lock() {
+            *p = wanted.iter().map(|(k, _)| *k).collect();
+        }
+        if !gone.is_empty() {
+            let n = gone.len() as u64;
+            if let Ok(mut l) = self.loader.lock() {
+                l.stats.released += n;
+            }
+            self.rooms_let_go
+                .fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+        }
+        gone
+    }
+
+    /// The room `cell` and the rooms on its list of the rooms it sees, with their geometry: from
+    /// what is held already, or read from the block when the room is not.
+    fn players_room_set(&self, cell: CellId) -> Vec<(u32, Arc<EnvCellGeometry>)> {
+        let held = |k: u32| self.cells.lock().ok().and_then(|c| c.get(&k).cloned());
+        if let Some(own) = held(cell.0) {
+            let mut out = vec![(cell.0, Arc::clone(&own))];
+            let mut missing = false;
+            for s in &own.stab_list {
+                match held(s.0) {
+                    Some(g) => out.push((s.0, g)),
+                    None => missing = true,
+                }
+            }
+            if !missing {
+                return out;
+            }
+        }
+        let Ok(mut loader) = self.loader.lock().map(|mut l| std::mem::take(&mut *l)) else {
+            return Vec::new();
+        };
+        let decoded = loader.load_block(&self.store(), cell.landblock().0);
+        if let Ok(mut l) = self.loader.lock() {
+            let meanwhile = std::mem::replace(&mut *l, loader);
+            l.absorb(meanwhile);
+        }
+        let mut out = Vec::new();
+        if let Some(own) = decoded.iter().find(|d| d.id == cell) {
+            let base = cell.0 & 0xFFFF_0000;
+            let mut wanted: Vec<u32> = vec![cell.0];
+            wanted.extend(own.cell.visible_cells.iter().map(|&c| base | u32::from(c)));
+            for d in decoded.iter().filter(|d| wanted.contains(&d.id.0)) {
+                out.push((d.id.0, Arc::new(physics_geometry(d))));
+            }
+        }
+        self.let_go(Box::new(decoded));
+        out
+    }
+
+    /// Whether `block`'s rooms are held ([`Self::let_rooms_go`]).
+    #[must_use]
+    pub fn holds_rooms_of(&self, block: LandblockId) -> bool {
+        self.rooms.lock().is_ok_and(|r| r.contains(&block.0))
+    }
+
+    /// The rooms held for the player alone ([`Self::hold_the_players_rooms`]), ascending.
+    #[must_use]
+    pub fn players_rooms(&self) -> Vec<CellId> {
+        self.players_rooms
+            .lock()
+            .map(|p| p.iter().map(|k| CellId(*k)).collect())
+            .unwrap_or_default()
+    }
+
+    /// How many rooms have been let go while their blocks stayed in the window, and held for the
+    /// player and let go. Cumulative; for the tests.
+    #[must_use]
+    pub fn rooms_let_go(&self) -> u64 {
+        self.rooms_let_go.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// [`Self::load_block_cells`] for the window building `block` with its static objects: they
@@ -387,10 +669,16 @@ impl DatLandSource {
     /// through the
     /// doorway (transit-cell discovery).
     pub fn load_block_cells(&self, block: LandblockId) {
-        if let Ok(mut done) = self.prefetched.lock() {
+        if let Ok(mut held) = self.prefetched.lock() {
+            held.insert(block.0);
+        }
+        if let Ok(mut done) = self.rooms.lock() {
             if !done.insert(block.0) {
                 return;
             }
+        }
+        if self.take_from_aside(block) {
+            return;
         }
         // Decoded with the loader taken out of its lock, so that another thread taking cells in or
         // loading a block meanwhile never waits on this decode: it finds a loader of its own there,
@@ -528,7 +816,10 @@ impl DatLandSource {
             self.let_go(Box::new(prepared));
             return false;
         }
-        if let Ok(mut done) = self.prefetched.lock() {
+        if let Ok(mut held) = self.prefetched.lock() {
+            held.insert(prepared.block.0);
+        }
+        if let Ok(mut done) = self.rooms.lock() {
             if !done.insert(prepared.block.0) {
                 drop(done);
                 self.let_go(Box::new(prepared));
@@ -639,6 +930,12 @@ impl DatLandSource {
         // this type's locks are ever held at once.
         if let Ok(mut done) = self.prefetched.lock() {
             done.remove(&block.0);
+        }
+        if let Ok(mut done) = self.rooms.lock() {
+            done.remove(&block.0);
+        }
+        if let Ok(mut players) = self.players_rooms.lock() {
+            players.retain(|k| !mine(k));
         }
         if let Ok(mut built) = self.built.lock() {
             built.remove(&block.0);
@@ -880,7 +1177,14 @@ impl LandSource for DatLandSource {
                 return hit.clone();
             }
         }
-        let built = self.build_uncached(id);
+        let shared = self
+            .aside
+            .as_ref()
+            .and_then(|b| b.blocks.lock().ok().and_then(|c| c.get(&id.0).cloned()));
+        let built = match shared {
+            Some(hit) => hit,
+            None => self.build_uncached(id),
+        };
         if let Ok(mut c) = self.blocks.lock() {
             c.insert(id.0, built.clone());
         }
@@ -896,8 +1200,8 @@ impl LandSource for DatLandSource {
     /// let an object that arrived for a landblock the window had already left **place
     /// successfully**, keeping its cell, its draw and its table entry for the rest of the session.
     ///
-    /// [`Self::prefetched`] is the load state: [`Self::load_block_cells`]
-    /// sets it and [`Self::release_visible_cells`]
+    /// [`Self::prefetched`] is the load state: [`Self::load_block_cells`] and
+    /// [`Self::hold_block_without_rooms`] set it and [`Self::release_visible_cells`]
     /// (the second step of land-block release-all) clears
     /// it, matching the original loaded-state test.
     fn landblock_resident(&self, id: LandblockId) -> bool {

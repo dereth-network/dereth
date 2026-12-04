@@ -347,6 +347,10 @@ impl Worker {
         store: &Arc<RetailDatStore>,
         tiles: Option<&std::path::Path>,
     ) -> Result<Self, String> {
+        // The planner reads the land into tables of its own, beside the body's: a plan reaches
+        // blocks anywhere in the world, and the body may stand only in the rooms it holds and
+        // draws.
+        let land = Arc::new(DatLandSource::beside(&land));
         let nav = planner(&land, store, tiles)?;
         Ok(Self {
             land,
@@ -1206,6 +1210,54 @@ mod refusal_tests {
                 Some("refused: needs level 15 for Crater Lair")
             ),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Behaviour: world.landblock-detail.only-the-nearest-blocks-and-the-players-room-hold-their-rooms
+    /// A route planned from Holtburg's green to the next block south reads the land round both
+    /// ends, and the body's land holds no room more for it: the planner reads into tables of its
+    /// own, taking what the body already holds from it, so the rooms the body can stand in stay
+    /// the rooms the window draws.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_plan_holds_no_room_for_the_body() {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        land.load_block_cells(dereth_primitives::LandblockId(0xA9B4));
+        let (rooms, shells) = (land.resident_cells(), land.resident_buildings());
+        let at = |cell: u32, x: f32, y: f32, z: f32| {
+            Position::new(CellId(cell), Frame::new(Vec3::new(x, y, z), Quat::IDENTITY))
+        };
+        let mut planning = Planning::in_frame(&land, &store, None).expect("a planner");
+        planning.ask(Job::Route {
+            id: 1,
+            from: at(0xA9B4_0019, 84.0, 7.1, 94.0),
+            to: Goal::Place(at(0xA9B3_0024, 84.0, 170.0, 94.0)),
+            reach: None,
+            snap: Some(12.0),
+        });
+        let answers = planning.answers_waited();
+        assert!(
+            matches!(answers.as_slice(), [Answer::Route { route: Ok(_), .. }]),
+            "no route: {answers:?}"
+        );
+        assert_eq!(
+            (land.resident_cells(), land.resident_buildings()),
+            (rooms, shells),
+            "the plan made rooms solid for the body"
+        );
+        for b in [0xA9B3u16, 0xA8B3, 0xAAB3, 0xA9B2] {
+            assert!(
+                !dereth_physics::LandSource::landblock_resident(
+                    land.as_ref(),
+                    dereth_primitives::LandblockId(b)
+                ),
+                "the plan made {b:04X} resident for the body"
+            );
         }
     }
 }

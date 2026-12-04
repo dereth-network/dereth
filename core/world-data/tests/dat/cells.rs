@@ -279,3 +279,64 @@ fn a_cell_and_its_tree_hold_one_list_of_polygons() {
     }
     assert!(trees > 600, "cells with a tree: {trees}");
 }
+
+/// How far, in metres, the furthest corner of any room seen from outside reaches past its own
+/// block's 192 m square, over every block with buildings in `store`.
+fn rooms_reach_past_their_blocks(store: &dereth_dat::RetailDatStore) -> (f32, u32, usize) {
+    let mut loader = EnvCellLoader::new();
+    let (mut worst, mut worst_id, mut rooms) = (0f32, 0u32, 0usize);
+    for block in 0..=0xFEFEu16 {
+        if block & 0xFF > 0xFE {
+            continue;
+        }
+        let lbi = dereth_world_data::landblock::lbi_did(block);
+        if store.read_typed(dereth_dat::DbType::Lbi, lbi).is_err() {
+            continue;
+        }
+        for d in loader.load_block(store, block) {
+            if d.cell.flags & 1 == 0 {
+                continue;
+            }
+            rooms += 1;
+            for v in &d.structure.vertex_array.vertices {
+                let p = dereth_primitives::frame::localtoglobal(&d.cell.frame, v.position);
+                let past = (-p.x).max(p.x - 192.0).max(-p.y).max(p.y - 192.0).max(0.0);
+                if past > worst {
+                    (worst, worst_id) = (past, d.id.0);
+                }
+            }
+        }
+    }
+    (worst, worst_id, rooms)
+}
+
+/// Behaviour: world.landblock-detail.only-the-nearest-blocks-and-the-players-room-hold-their-rooms
+///
+/// **No room seen from outside reaches near the player while its block holds no rooms.** A block
+/// holds its rooms only while it is one of the nearest blocks, the player's block and the ring round
+/// it, and takes them in only when it comes into them; a room of a block two out can stand in the
+/// ring only as far as it reaches past its own block. Over every room of the cell file that is seen
+/// from outside, the furthest corner reaches less than 96 m past its block, so such a room is always
+/// more than 96 m from the player's block, a body must cross the ring to come near it, and the room
+/// is held from the step its block comes into the nearest blocks.
+#[test]
+fn no_room_seen_from_outside_reaches_near_the_player_while_its_block_holds_none() {
+    let store = dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {} -- \
+             set DERETH_TEST_DAT_DIR",
+            dereth_dat::testing::dat_dir().display()
+        )
+    });
+    let (worst, id, rooms) = rooms_reach_past_their_blocks(&store);
+    eprintln!("{rooms} rooms seen from outside; the furthest reaches {worst:.1} m past its block, {id:#010X}");
+    assert!(
+        rooms > 50_000,
+        "only {rooms} rooms seen from outside: the cell file did not open"
+    );
+    assert!(
+        worst < 96.0,
+        "{id:#010X} reaches {worst:.1} m past its block, near the player's block while its own \
+         holds no rooms"
+    );
+}

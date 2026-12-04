@@ -96,6 +96,15 @@ impl SimPresentation {
         }
     }
 
+    /// The blocks the window holds built with their objects, ascending; none with no world.
+    #[must_use]
+    pub fn blocks_with_objects(&self) -> Vec<(i32, i32)> {
+        self.world
+            .as_ref()
+            .map(|w| w.residency.with_objects().collect())
+            .unwrap_or_default()
+    }
+
     /// The device half, and what it was asked to do.
     #[must_use]
     pub fn device(&self) -> &NullPresentation {

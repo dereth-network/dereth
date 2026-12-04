@@ -488,14 +488,14 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "rendering.indoor.a-viewer-in-a-room-not-drawn-sees-the-world-from-outdoors",
-        says: "A camera that comes to stand in a room the client has not drawn, a room of a \
-               block it holds beyond the scenery it grows, sees the land, the objects and the \
-               player as from outdoors, rather than nothing at all.",
-        since: THIS_CLIENT,
-        divergence: "CD-undrawn-room-drawn-from-outdoors",
+        says: "A position that names a room of a landblock beyond the nearest ones, the camera's \
+               or an object's, finds no room, and the client reads nothing for it: the camera \
+               stays outdoors and sees the world from there, and an object sent into such a \
+               room waits out of the world until its block comes into the nearest blocks.",
+        since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1644-UNDRAWN-ROOM"),
-        station: "dereth-client::gpu::rendering::viewer_room_not_held::a_viewer_in_a_room_the_scene_does_not_draw_still_sees_the_world",
-        tier: Tier::Gpu,
+        station: "dereth-client-runtime::lib::world_build::rooms_tests::a_position_naming_a_room_not_held_finds_no_room_and_loads_nothing",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "rendering.indoor.the-outdoor-depth-is-cleared-and-openings-restamped",

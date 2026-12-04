@@ -1860,13 +1860,37 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics",
-        says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it. So does an object                the client still holds after a portal trip, while its block lies beyond the scenery                the client grows: back home, the portal stands on its dais. One already standing \
-               there stays put while the player walks out of that scenery and back, its block \
-               keeping its statics' bodies until it is let go; and through any round of trips, \
-               walks and waits, no server object stands where its block's statics are missing.",
+        says: "An object the server sends into a landblock before the client has that block's                static objects (the block the player has just arrived in, or one still loading)                stays out of the world until they are in and is then put down on them: a portal                sent onto a dais stands on the dais, not on the floor under it. So does an object                the client still holds after a portal trip, while its block lies beyond the scenery                the client grows: back home, the portal stands on its dais. Through any round of \
+               trips, walks and waits, no server object stands where its block's statics are \
+               missing.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1495-ARRIVAL-STATICS"),
         station: "dereth-client-runtime::lib::world_build::tests::an_object_sent_into_the_arrival_block_before_it_is_built_stands_on_its_statics",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.landblock-detail.a-block-that-leaves-the-nearest-blocks-lets-its-rooms-go-with-what-stands-in-them",
+        says: "When a landblock moves out of the nearest blocks, the client lets go of its rooms \
+               and of the furniture and buildings in them, and an object standing in one of its \
+               rooms leaves the world where it stood: a portal on a dais is neither drawn nor \
+               solid there, and is never put down on the floor under the missing dais. Back \
+               within 25 s, the portal stands on its dais again.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1655-ROOMS-LET-GO"),
+        station: "dereth-client-runtime::lib::world_build::tests::a_portal_on_a_dais_leaves_the_world_with_its_room_when_the_player_walks_away_and_stands_on_it_again_on_return",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.landblock-detail.only-the-nearest-blocks-and-the-players-room-hold-their-rooms",
+        says: "The rooms a body or the camera can be in are the rooms the client draws: the rooms \
+               of the nearest landblocks, the player's own and the ring round it, and the room \
+               the player stands in with every room it sees, wherever its block is. Round \
+               Holtburg that is 152 rooms whatever the draw distance, and a block further out \
+               holds none until it comes into the nearest blocks, when its rooms come in with \
+               its drawing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1655-ROOMS-HELD"),
+        station: "dereth-client-runtime::lib::world_build::rooms_tests::the_rooms_held_solid_are_the_rooms_of_the_nearest_blocks",
         tier: Tier::Dat,
     },
     behaviour! {

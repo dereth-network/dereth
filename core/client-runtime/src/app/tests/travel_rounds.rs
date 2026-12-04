@@ -7,7 +7,8 @@
 //! and forgets it 21 s later; after a trip it may still send a position naming where the player
 //! was. After every step no server object stands where its block's static objects are missing,
 //! every object the server counts known is still held by the client, and every one standing in
-//! the world stands where the server put it.
+//! the world stands where the server put it; and on every frame the world is drawn, the blocks
+//! round the player are built with their objects and the player's room and what it sees are held.
 //! Fixture: the retail dats' Holtburg (landblock 0xA9B4) and the Holtburg Redoubt's hall
 //! (landblock 0x0163) with a portal on its dais, a body built with no device.
 
@@ -290,6 +291,12 @@ impl Round {
         let until = self.now() + seconds;
         while self.now() < until {
             assert!(self.app.frame(&mut self.shell));
+            if let Err(e) = super::rooms_held::nothing_near_is_missing(&self.app) {
+                panic!(
+                    "seed {seed}: {e}\nlast steps:\n{}",
+                    self.log[self.log.len().saturating_sub(12)..].join("\n")
+                );
+            }
             if self.now() >= self.next_server_tick {
                 self.next_server_tick = self.now() + SERVER_TICK;
                 self.serve();
