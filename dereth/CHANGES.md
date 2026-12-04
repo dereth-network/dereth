@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Remaster: fixed buildings sometimes missing for a whole session on some graphics cards.
+
 ## 0.5.3 (2026-12-04)
 - One thing failing to draw no longer makes the whole world disappear.
 - Horizon: choosing who to talk to from the chat menu keeps the line you're typing.

@@ -42,6 +42,44 @@ impl PendingCopy {
     pub(crate) fn writes_texture(&self, t: Texture) -> bool {
         matches!(*self, Self::Texture { dst, .. } if dst == t)
     }
+
+    /// The device's own resource it reads, if any, and the one it writes. A staging arena is only
+    /// ever written by the processor, so a copy out of one reads nothing of the device's.
+    fn touches(&self) -> (Option<Touched>, Touched) {
+        match *self {
+            Self::Buffer { dst, .. } => (None, Touched::Buffer(dst)),
+            Self::Device { src, dst, .. } => (Some(Touched::Buffer(src)), Touched::Buffer(dst)),
+            Self::Texture { dst, level, .. } => (None, Touched::Level(dst, level)),
+        }
+    }
+}
+
+/// What a staged copy reads or writes of the device's own: a buffer, or one level of a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Touched {
+    Buffer(Buffer),
+    Level(Texture, u32),
+}
+
+/// For each of `copies`, in order, whether it waits for the copies before it: it reads or writes
+/// what one of them wrote since the last wait. Copies with no barrier between them may run in any
+/// order and at once, and a device that does so would let a pool's move into a bigger buffer read
+/// the old one before an upload into it lands, or copy the old contents over an upload into the
+/// new one made after the move was asked for.
+fn waits(copies: &[PendingCopy]) -> Vec<bool> {
+    let mut written: Vec<Touched> = Vec::new();
+    copies
+        .iter()
+        .map(|c| {
+            let (reads, writes) = c.touches();
+            let wait = reads.is_some_and(|r| written.contains(&r)) || written.contains(&writes);
+            if wait {
+                written.clear();
+            }
+            written.push(writes);
+            wait
+        })
+        .collect()
 }
 
 impl Device {
@@ -84,7 +122,18 @@ impl Device {
             .image_memory_barriers(&to_dst);
         // SAFETY: `cmd` is recording outside any rendering; every image is live.
         unsafe { self.device.cmd_pipeline_barrier2(cmd, &dep) };
-        for p in &pending {
+        // A copy of what an earlier copy wrote waits for it.
+        let between = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::TRANSFER_WRITE)];
+        for (p, wait) in pending.iter().zip(waits(&pending)) {
+            if wait {
+                let dep = vk::DependencyInfo::default().memory_barriers(&between);
+                // SAFETY: as above.
+                unsafe { self.device.cmd_pipeline_barrier2(cmd, &dep) };
+            }
             match *p {
                 PendingCopy::Buffer {
                     src,
@@ -232,4 +281,64 @@ pub(crate) fn buffer_barrier(
         .buffer(buffer)
         .offset(0)
         .size(vk::WHOLE_SIZE)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (experimental)
+    use super::*;
+
+    fn upload(dst: u32, dst_offset: u64) -> PendingCopy {
+        PendingCopy::Buffer {
+            src: vk::Buffer::null(),
+            src_offset: 0,
+            dst: Buffer(dst),
+            dst_offset,
+            size: 16,
+        }
+    }
+
+    fn picture(dst: u32, level: u32) -> PendingCopy {
+        PendingCopy::Texture {
+            src: vk::Buffer::null(),
+            src_offset: 0,
+            dst: Texture(dst),
+            level,
+            width: 4,
+            height: 4,
+        }
+    }
+
+    /// **A pool's move into a bigger buffer waits for the uploads into the old one, and an upload
+    /// into the new one waits for the move**: the move reads what the uploads before it wrote and
+    /// writes where later uploads write, so each waits for what it follows; copies into other
+    /// buffers, or other levels of a texture, run together.
+    #[test]
+    fn a_pools_move_waits_for_the_uploads_it_copies_and_an_upload_waits_for_the_move() {
+        let grow = PendingCopy::Device {
+            src: Buffer(1),
+            dst: Buffer(2),
+            size: 64,
+        };
+        let copies = [
+            upload(1, 0),
+            upload(3, 0),
+            grow,
+            upload(2, 32),
+            upload(4, 0),
+            picture(5, 0),
+            picture(5, 1),
+            picture(5, 0),
+        ];
+        assert_eq!(
+            waits(&copies),
+            [false, false, true, true, false, false, false, true]
+        );
+        // Nothing waits where nothing follows what it touches.
+        assert_eq!(
+            waits(&[upload(1, 0), upload(2, 0), grow]),
+            [false, false, true]
+        );
+        assert_eq!(waits(&[upload(3, 0), upload(4, 0)]), [false, false]);
+    }
 }

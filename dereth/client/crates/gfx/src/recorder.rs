@@ -501,7 +501,7 @@ impl Recorder<'_> {
                         } else {
                             vk::AttachmentLoadOp::LOAD
                         })
-                        .store_op(vk::AttachmentStoreOp::STORE)
+                        .store_op(depth_store(d.write))
                         .clear_value(vk::ClearValue {
                             depth_stencil: vk::ClearDepthStencilValue {
                                 depth: d.clear.unwrap_or(1.0),
@@ -1142,5 +1142,30 @@ impl Draw<'_> {
     pub fn dispatch(&mut self, x: u32, y: u32, z: u32) {
         // SAFETY: recording a compute pass with a pipeline bound.
         unsafe { self.dev.device.cmd_dispatch(self.cmd, x, y, z) };
+    }
+}
+
+/// How a raster pass leaves its depth target: stored where it writes it, and not touched at all
+/// where it only tests it. A store is a write of the whole target at the pass's end, which the
+/// barrier after a pass that only tests (`Use::DepthTest`, a read) would not wait for.
+fn depth_store(write: bool) -> vk::AttachmentStoreOp {
+    if write {
+        vk::AttachmentStoreOp::STORE
+    } else {
+        vk::AttachmentStoreOp::NONE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (experimental)
+    use super::*;
+
+    /// **A pass that only tests a depth target leaves it untouched**: only a pass that writes it
+    /// stores it, since a store is a write the barrier after a test does not wait for.
+    #[test]
+    fn a_pass_that_only_tests_a_depth_target_leaves_it_untouched() {
+        assert_eq!(depth_store(true), vk::AttachmentStoreOp::STORE);
+        assert_eq!(depth_store(false), vk::AttachmentStoreOp::NONE);
     }
 }
