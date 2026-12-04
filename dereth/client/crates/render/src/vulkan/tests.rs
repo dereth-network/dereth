@@ -362,14 +362,12 @@ fn a_texture_released_between_frames_comes_back_without_a_frame_drawn() {
         let first = gpu.upload_texture(&tiny_texture()).expect("upload");
         assert_eq!(gpu.release_texture(first), Released::Freed);
         assert_eq!(gpu.descriptor_usage().pending, 1);
-        // The device finishes on its own time; each settle is one frame that draws nothing. The
-        // bound only guards against a hang.
-        let mut settles = 0;
-        while gpu.descriptor_usage().pending > 0 && settles < 10_000 {
-            gpu.settle().expect("settle");
-            settles += 1;
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        // A settle is a frame that draws nothing: it puts the release behind a signal of its own.
+        // The device passes that signal on its own time, which the wait stands for; waiting takes
+        // nothing back, and the second settle does.
+        gpu.settle().expect("settle");
+        gpu.wait_idle().expect("idle");
+        gpu.settle().expect("settle");
         assert_eq!(gpu.descriptor_usage().pending, 0, "the release came back");
         assert_eq!(gpu.descriptor_usage().free, 1);
         assert!(gpu.retired_textures.is_empty(), "the texture was freed");

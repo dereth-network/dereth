@@ -12,7 +12,8 @@ use crate::pso::{portal_stamp_mask, PipelineKey};
 /// This file's name, which every refusal below must give as where it was made.
 const HERE: &str = "refused_draw_location.rs";
 
-/// A device on `backend`, or `None` with a printed line where this machine has none.
+/// A device on `backend`, or `None` with a printed line where this machine has none. Direct3D 12
+/// is on every Windows that builds it, so a Direct3D 12 device that can't be made fails instead.
 fn device(backend: Backend) -> Option<Gpu> {
     let cfg = DeviceConfig {
         width: 16,
@@ -21,6 +22,7 @@ fn device(backend: Backend) -> Option<Gpu> {
     };
     match Gpu::new_on(backend, None, &cfg) {
         Ok(gpu) => Some(gpu),
+        Err(e) if backend == Backend::D3d12 => panic!("a Direct3D 12 device: {e}"),
         Err(e) => {
             eprintln!("skipping {backend:?}: {e}");
             None

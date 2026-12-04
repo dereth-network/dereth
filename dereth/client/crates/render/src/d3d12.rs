@@ -999,7 +999,7 @@ impl Gpu {
             RenderTargetWriteMask: crate::COLOR_WRITE_ENABLE_RGB,
         };
 
-        let desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
+        let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::ManuallyDrop::new(Some(root.clone())),
             VS: D3D12_SHADER_BYTECODE {
                 pShaderBytecode: vs.as_ptr().cast(),
@@ -1086,6 +1086,9 @@ impl Gpu {
         // SAFETY: `desc` and everything it points at (`elements`, `names`, the shader blobs and the
         // root signature) are alive for the duration of this call. The runtime copies what it needs.
         let made = unsafe { self.device.CreateGraphicsPipelineState(&desc) };
+        // SAFETY: the descriptor owns exactly one cloned COM reference; it is no longer read. Kept,
+        // it would hold the root signature, and through it the device, past the device's drop.
+        unsafe { std::mem::ManuallyDrop::drop(&mut desc.pRootSignature) };
         match made {
             Ok(p) => Ok(p),
             Err(e) => Err(RenderError::Device(format!(
@@ -3036,7 +3039,9 @@ fn compile_source(
 
 #[cfg(test)]
 thread_local! {
-    /// Set by the one test instrument that needs a slow rasteriser to hold a timing window open.
+    /// Set by the one test instrument that needs a slow rasterizer to hold a timing window open,
+    /// through `tests::SoftwareOnly` and only while it is held: every device test runs on one
+    /// thread, so a flag left set would put every later test's device on the software rasterizer.
     static REQUIRE_SOFTWARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -3082,6 +3087,48 @@ mod tests {
             ..DeviceConfig::default()
         };
         Some(Gpu::new(None, &cfg).expect("a D3D12 device (hardware, or WARP where there is none)"))
+    }
+
+    /// While held, the devices this thread makes are the software rasterizer's. Dropped however
+    /// the test that took it ends, so the request never outlives that test.
+    struct SoftwareOnly;
+
+    impl SoftwareOnly {
+        fn new() -> Self {
+            REQUIRE_SOFTWARE.with(|r| r.set(true));
+            Self
+        }
+    }
+
+    impl Drop for SoftwareOnly {
+        fn drop(&mut self) {
+            REQUIRE_SOFTWARE.with(|r| r.set(false));
+        }
+    }
+
+    /// The references to `object` left once this one is released.
+    fn references_left(object: windows::core::IUnknown) -> u32 {
+        let raw = object.as_raw();
+        // SAFETY: `object` holds one reference to a live COM object, released here by hand to read
+        // the count the release answers; the wrapper is then forgotten, so it is not released twice.
+        let left = unsafe { (object.vtable().Release)(raw) };
+        std::mem::forget(object);
+        left
+    }
+
+    /// One frame drawing one opaque quad through `tex`, which builds a pipeline state on `gpu`.
+    fn draw_one_frame(gpu: &mut Gpu, tex: TextureSlot) {
+        gpu.begin_frame().expect("begin");
+        gpu.bind_texture(tex, 0);
+        gpu.draw_dynamic(
+            &opaque_key(),
+            &crate::DrawConstants::default(),
+            &identity_frame(),
+            &PerDrawConstants::identity(),
+            &quad_142(-1.0, -1.0, 1.0, 1.0, 0.5, 0xFFFF_0000),
+        )
+        .expect("draw");
+        gpu.end_frame().expect("end");
     }
 
     /// A 1x1 opaque-white texture, so `ps_modulate`'s `t * i.color` is the vertex colour.
@@ -3207,7 +3254,11 @@ mod tests {
 
             refuse_all(&mut gpu);
             let before = gpu.draw_calls;
+            // A texture bound, as for every other draw: a draw with none reads descriptor tables
+            // nothing wrote, and the software rasterizer loses the device for it.
+            let tex = gpu.upload_texture(&white()).expect("upload");
             gpu.begin_frame().expect("begin");
+            gpu.bind_texture(tex, 0);
             gpu.draw_dynamic(
                 &opaque_key(),
                 &crate::DrawConstants::default(),
@@ -3223,7 +3274,86 @@ mod tests {
             );
             gpu.end_frame().expect("end");
             refuse_all(&mut gpu);
+            gpu.release_texture(tex);
         });
+    }
+
+    /// A device that has drawn is gone once dropped: nothing it made still holds it. A device kept
+    /// alive past its drop is what the next device made on its adapter turns out to be.
+    #[test]
+    fn a_device_that_has_drawn_is_released_when_dropped() {
+        crate::device_thread::run(move || {
+            let mut gpu = warp(16, 16).expect("a device");
+            let tex = gpu.upload_texture(&white()).expect("upload");
+            draw_one_frame(&mut gpu, tex);
+            gpu.release_texture(tex);
+            let device: windows::core::IUnknown = gpu.device.cast().expect("the device");
+            drop(gpu);
+            assert_eq!(
+                references_left(device),
+                0,
+                "something the dropped device made still holds it"
+            );
+        });
+    }
+
+    /// A device lost, then dropped, takes its loss with it: the next device made on the same
+    /// adapter draws and reads back. On the software rasterizer, a lost device kept alive comes
+    /// back as the next device, or makes the next one fail outright.
+    #[test]
+    fn a_device_made_after_a_lost_one_was_dropped_is_a_working_device() {
+        crate::device_thread::run(move || {
+            let _software = SoftwareOnly::new();
+            let mut lost = warp(16, 16).expect("a device");
+            let tex = lost.upload_texture(&white()).expect("upload");
+            draw_one_frame(&mut lost, tex);
+            let removable: ID3D12Device5 = lost.device.cast().expect("ID3D12Device5");
+            // SAFETY: marks this device removed; nothing below uses it but to drop it.
+            unsafe { removable.RemoveDevice() };
+            drop(removable);
+            // SAFETY: a pure query on the device, which answers it after a removal too.
+            let removed = unsafe { lost.device.GetDeviceRemovedReason() };
+            assert!(removed.is_err(), "the first device is lost");
+            drop(lost);
+
+            let mut next = warp(16, 16).expect("a device after the lost one");
+            let tex = next
+                .upload_texture(&white())
+                .expect("an upload on the next device");
+            draw_one_frame(&mut next, tex);
+            let image = next
+                .capture()
+                .expect("a capture on the next device")
+                .to_rgba();
+            assert!(
+                image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[..3] == [255, 0, 0]),
+                "the next device drew its frame"
+            );
+            next.release_texture(tex);
+            next.wait_idle().expect("idle");
+        });
+    }
+
+    /// Asking for the software rasterizer lasts as long as the test that asked: every device test
+    /// runs on one thread, so a request left behind would make every later test's device the
+    /// software rasterizer's.
+    #[test]
+    fn a_request_for_the_software_rasterizer_ends_with_the_test_that_made_it() {
+        crate::device_thread::run(|| {
+            {
+                let _software = SoftwareOnly::new();
+                assert!(test_requires_software());
+            }
+            assert!(
+                !test_requires_software(),
+                "the next test's device would be the software rasterizer's"
+            );
+        });
+        assert!(!crate::device_thread::run(test_requires_software));
     }
 
     /// Oracle: the portal depth stamp runs with a mask of 7 —
@@ -3472,14 +3602,12 @@ mod tests {
             let first = gpu.upload_texture(&tiny_texture()).expect("upload");
             assert_eq!(gpu.release_texture(first), Released::Freed);
             assert_eq!(gpu.descriptor_usage().pending, 1);
-            // The device finishes on its own time; each settle is one frame that draws nothing.
-            // The bound only guards against a hang.
-            let mut settles = 0;
-            while gpu.descriptor_usage().pending > 0 && settles < 10_000 {
-                gpu.settle().expect("settle");
-                settles += 1;
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
+            // A settle is a frame that draws nothing: it puts the release behind a signal of its own.
+            // The device passes that signal on its own time, which the wait stands for; waiting takes
+            // nothing back, and the second settle does.
+            gpu.settle().expect("settle");
+            gpu.wait_idle().expect("idle");
+            gpu.settle().expect("settle");
             assert_eq!(gpu.descriptor_usage().pending, 0, "the release came back");
             assert_eq!(gpu.descriptor_usage().free, 1);
             assert!(gpu.retired_textures.is_empty(), "the texture was freed");
@@ -3810,10 +3938,7 @@ mod tests {
                 debug: true,
                 ..DeviceConfig::default()
             };
-            let Ok(mut gpu) = Gpu::new(None, &cfg) else {
-                eprintln!("skipping: no D3D12 WARP device available");
-                return;
-            };
+            let mut gpu = Gpu::new(None, &cfg).expect("a D3D12 device");
             let built = gpu
                 .build_whole_catalogue()
                 .expect("the runtime must accept every row");
@@ -3836,7 +3961,7 @@ mod tests {
             const TARGETS: [(u32, u32); 3] = [(800, 600), (1600, 1200), (3200, 2400)];
             // The window this instrument watches stays open only while the GPU is slower than the
             // recording, so it asks for WARP explicitly; a hardware GPU closes it at once.
-            REQUIRE_SOFTWARE.with(|r| r.set(true));
+            let _software = SoftwareOnly::new();
             let mut calibration = String::new();
             for (width, height) in TARGETS {
                 let cfg = DeviceConfig {
@@ -3845,10 +3970,7 @@ mod tests {
                     debug: true,
                     ..DeviceConfig::default()
                 };
-                let Ok(mut gpu) = Gpu::new(None, &cfg) else {
-                    eprintln!("skipping: no D3D12 WARP device available");
-                    return;
-                };
+                let mut gpu = Gpu::new(None, &cfg).expect("a D3D12 WARP device");
                 // The instrument. `ID3D12InfoQueue` exists only when the SDK layers are installed and
                 // the debug layer came up; without it this test cannot look, and says so rather than
                 // passing.
