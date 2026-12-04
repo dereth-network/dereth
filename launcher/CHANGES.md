@@ -9,6 +9,8 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+
+## 0.5.16 (2026-12-04)
 - Map places now follow each era's hosted world.
 - A hosted world says when it follows a local folder of world releases.
 - A New Dereth world can now run in the background on Windows.
