@@ -19,6 +19,9 @@ interface host {
     /// Stop hearing an event.
     events-unsubscribe: func(event: string) -> result<_, string>;
 
+    /// The bytes of the event being delivered, when its data is bytes (`deliver` is handed `null` for it); empty otherwise. A Lua handler is handed them as a `buffer` instead.
+    events-bytes: func() -> result<list<u8>, string>;
+
     /// Print a line in the chat window, for the player only; `style` is a chat kind.
     chat-print: func(text: string, style: option<string>) -> result<_, string>;
 

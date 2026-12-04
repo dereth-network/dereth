@@ -1273,6 +1273,9 @@ impl HostCalls for Call<'_, '_> {
     #[allow(clippy::too_many_lines)]
     fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, CallError> {
         match op {
+            // A Lua handler is handed an event's bytes as its argument; the compiled plugin's
+            // engine answers this itself while it delivers.
+            "events.bytes" => Ok(Value::Bytes(Vec::new())),
             "events.subscribe" => {
                 let name = arg_str(args, 0, "the event name")?;
                 if name.starts_with(event::MESSAGES_PREFIX) {

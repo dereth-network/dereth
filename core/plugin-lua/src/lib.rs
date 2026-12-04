@@ -632,6 +632,18 @@ impl Copy {
                 self.take(s.as_bytes().len())?;
                 Value::Str(s.to_string_lossy())
             }
+            mlua::Value::Buffer(b) => {
+                // Only an operation's own argument may be bytes ([`Value::Bytes`]).
+                if depth > 0 {
+                    return Err(mlua::Error::runtime(
+                        "a buffer can be handed to the host only as an argument of its own",
+                    ));
+                }
+                self.budget
+                    .take_bytes(b.len())
+                    .map_err(mlua::Error::runtime)?;
+                Value::Bytes(b.to_vec())
+            }
             mlua::Value::Table(t) => {
                 let at = t.to_pointer();
                 if self.inside.contains(&at) {
@@ -740,6 +752,7 @@ pub fn from_value(lua: &Lua, v: &Value, depth: usize) -> mlua::Result<mlua::Valu
             }
             mlua::Value::Table(t)
         }
+        Value::Bytes(b) => mlua::Value::Buffer(lua.create_buffer(b)?),
     })
 }
 

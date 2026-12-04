@@ -22,7 +22,7 @@ An operation that fails answers an error saying why (a wrong argument says which
 | namespace | operations |
 |---|---|
 | `console` | `console.print` |
-| `events` | `events.subscribe`, `events.unsubscribe` |
+| `events` | `events.subscribe`, `events.unsubscribe`, `events.bytes` |
 | `chat` | `chat.print`, `chat.hide`, `chat.send` |
 | `commands` | `commands.add`, `commands.remove` |
 | `task` | `task.timer`, `task.soon`, `task.cancel`, `task.budget_left`, `task.error` |
@@ -53,7 +53,7 @@ An operation that fails answers an error saying why (a wrong argument says which
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-93 operations in 31 namespaces.
+94 operations in 31 namespaces.
 
 ## `console`
 
@@ -78,6 +78,13 @@ Hear an event by name from now on (delivered to `deliver`).
 Stop hearing an event.
 
 - WIT: `events-unsubscribe: func(event: string) -> result<_, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+
+### `events.bytes`
+
+The bytes of the event being delivered, when its data is bytes (`deliver` is handed `null` for it); empty otherwise. A Lua handler is handed them as a `buffer` instead.
+
+- WIT: `events-bytes: func() -> result<list<u8>, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 
 ## `chat`

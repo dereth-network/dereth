@@ -5,6 +5,10 @@
 Every name below is a global of the plugin's VM. The tables are read-only. A function given the
 wrong arguments, or one whose permission the plugin lacks, raises a Lua error.
 
+Bytes cross between a plugin and its host as a Luau `buffer`, at most 16 MiB: a function that
+takes bytes takes a buffer as an argument of its own (never inside a table), and an event whose
+data is bytes hands its handler a buffer.
+
 ## Events
 
 | function | what it does |

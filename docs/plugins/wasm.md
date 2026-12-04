@@ -26,6 +26,10 @@ can drift:
 Values that are tables in Lua cross as JSON text, the WIT type `value`: an object's fields, an
 event's data, a UI tree, a stored value.
 
+Bytes cross as the WIT type `list<u8>` (a `buffer` in Lua), at most 16 MiB each: an operation
+whose parameter is bytes takes them so, and never inside a `value`. An event whose data is bytes is
+delivered with `null` for its data, and `events.bytes` answers them while the plugin handles it.
+
 Regenerate both files after changing the schema with `DERETH_TEST_GOLDEN=1 cargo test -p
 dereth-testkit --test cpu plugins::the_wit_interface`.
 

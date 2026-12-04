@@ -99,7 +99,7 @@ pub fn flat(ty: Ty) -> Vec<FlatTy> {
         Ty::Bool => vec![FlatTy::I32],
         Ty::Int => vec![FlatTy::I64],
         Ty::Num => vec![FlatTy::F64],
-        Ty::Str | Ty::Value => vec![FlatTy::I32, FlatTy::I32],
+        Ty::Str | Ty::Value | Ty::Bytes => vec![FlatTy::I32, FlatTy::I32],
         Ty::Opt(inner) => {
             let mut v = vec![FlatTy::I32];
             v.extend(flat(*inner));
@@ -121,7 +121,7 @@ fn align(ty: Ty) -> u32 {
     match ty {
         Ty::Bool => 1,
         Ty::Int | Ty::Num => 8,
-        Ty::Str | Ty::Value => 4,
+        Ty::Str | Ty::Value | Ty::Bytes => 4,
         Ty::Opt(inner) => align(*inner),
     }
 }
@@ -171,6 +171,16 @@ fn lift(
             let (ptr, len) = (next()?.u32()?, next()?.u32()?);
             within_copy(len)?;
             Value::Str(string_at(guest, ptr, len)?)
+        }
+        Ty::Bytes => {
+            let (ptr, len) = (next()?.u32()?, next()?.u32()?);
+            if usize::try_from(len).map_or(true, |l| l > dereth_plugin_api::engine::BYTES_MAX) {
+                return Err(format!(
+                    "bytes too large to hand to the host (more than {} MiB)",
+                    dereth_plugin_api::engine::BYTES_MAX >> 20
+                ));
+            }
+            Value::Bytes(guest.read(ptr, len)?)
         }
         Ty::Value => {
             let (ptr, len) = (next()?.u32()?, next()?.u32()?);
@@ -255,6 +265,20 @@ pub fn put_string(guest: &mut dyn Guest, text: &str) -> Result<(u32, u32), Strin
     Ok((ptr, len))
 }
 
+/// Allocate `bytes` in the guest and answer their pointer and length.
+///
+/// # Errors
+/// The guest's allocator failed.
+pub fn put_bytes(guest: &mut dyn Guest, bytes: &[u8]) -> Result<(u32, u32), String> {
+    let len = u32::try_from(bytes.len()).map_err(|_| "bytes too long for the guest".to_owned())?;
+    if len == 0 {
+        return Ok((1, 0));
+    }
+    let ptr = guest.alloc(1, len)?;
+    guest.write(ptr, bytes)?;
+    Ok((ptr, len))
+}
+
 fn store_string(guest: &mut dyn Guest, at: u32, text: &str) -> Result<(), String> {
     let (ptr, len) = put_string(guest, text)?;
     let mut b = [0u8; 8];
@@ -283,6 +307,14 @@ fn store(guest: &mut dyn Guest, at: u32, ty: Ty, v: &Value) -> Result<(), String
             store_string(guest, at, s)
         }
         Ty::Value => store_string(guest, at, &v.to_json()),
+        Ty::Bytes => {
+            let b = v.as_bytes().ok_or("the host answered no bytes")?;
+            let (ptr, len) = put_bytes(guest, b)?;
+            let mut at_bytes = [0u8; 8];
+            at_bytes[..4].copy_from_slice(&ptr.to_le_bytes());
+            at_bytes[4..].copy_from_slice(&len.to_le_bytes());
+            guest.write(at, &at_bytes)
+        }
         Ty::Opt(inner) => {
             if matches!(v, Value::Nil) {
                 guest.write(at, &[0])
@@ -338,6 +370,7 @@ fn check(ty: Ty, v: &Value) -> Result<(), String> {
         Ty::Num => v.as_f64().is_some(),
         Ty::Str => v.as_str().is_some(),
         Ty::Value => true,
+        Ty::Bytes => v.as_bytes().is_some(),
         Ty::Opt(inner) => {
             return if matches!(v, Value::Nil) {
                 Ok(())
@@ -481,6 +514,50 @@ mod tests {
         ];
         let (v, _) = lift_params(op("chat.print"), &args, &mut m).unwrap();
         assert_eq!(v, vec![Value::Str("hello".into()), Value::Nil]);
+    }
+
+    /// A `list<u8>` parameter lifts as the bytes it points at, whatever they are (no UTF-8 is
+    /// asked of them); one past the bytes' bound is refused before it is read. An answer of bytes
+    /// is written as a `list<u8>` in the guest's memory.
+    #[test]
+    fn bytes_lift_from_memory_and_answer_into_it() {
+        use dereth_plugin_api::schema::{Op, Param, Ty};
+        const TAKES_BYTES: Op = Op {
+            name: "test.bytes",
+            lua: None,
+            params: &[Param {
+                name: "data",
+                ty: Ty::Bytes,
+            }],
+            result: None,
+            doc: "",
+        };
+        let mut m = Mem(vec![0; 1024], 512);
+        m.write(16, &[0xFF, 0x00, 0xC3, 0x28]).unwrap();
+        let args = [Flat::I32(16), Flat::I32(4), Flat::I32(64)];
+        let (v, _) = lift_params(&TAKES_BYTES, &args, &mut m).unwrap();
+        assert_eq!(v, vec![Value::Bytes(vec![0xFF, 0x00, 0xC3, 0x28])]);
+        let past = u32::try_from(dereth_plugin_api::engine::BYTES_MAX + 1).unwrap();
+        let args = [Flat::I32(16), Flat::I32(past.cast_signed()), Flat::I32(64)];
+        assert!(lift_params(&TAKES_BYTES, &args, &mut m)
+            .unwrap_err()
+            .contains("too large"));
+
+        store_result(
+            &mut m,
+            op("events.bytes"),
+            128,
+            Ok(Value::Bytes(vec![9, 8, 7])),
+        )
+        .unwrap();
+        assert_eq!(m.read(128, 1).unwrap(), [0], "ok");
+        let at = m.read(132, 8).unwrap();
+        let ptr = u32::from_le_bytes([at[0], at[1], at[2], at[3]]);
+        let len = u32::from_le_bytes([at[4], at[5], at[6], at[7]]);
+        assert_eq!(m.read(ptr, len).unwrap(), [9, 8, 7]);
+        // A host answer of another kind is the plugin's error.
+        store_result(&mut m, op("events.bytes"), 160, Ok(Value::from("no"))).unwrap();
+        assert_eq!(m.read(160, 1).unwrap(), [1]);
     }
 
     #[test]

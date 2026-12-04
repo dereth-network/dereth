@@ -23,6 +23,9 @@ pub enum Ty {
     Str,
     /// Any value, as JSON text across the WIT boundary.
     Value,
+    /// Bytes: a Luau `buffer`, a WIT `list<u8>` ([`crate::Value::Bytes`]), at most
+    /// [`crate::engine::BYTES_MAX`].
+    Bytes,
     /// Absent (Lua `nil`), or the inner type.
     Opt(&'static Ty),
 }
@@ -87,6 +90,8 @@ pub const OPS: &[Op] = &[
          doc: "Hear an event by name from now on (delivered to `deliver`)." },
     Op { name: "events.unsubscribe", lua: None, params: &[p("event", Ty::Str)], result: None,
          doc: "Stop hearing an event." },
+    Op { name: "events.bytes", lua: None, params: &[], result: Some(Ty::Bytes),
+         doc: "The bytes of the event being delivered, when its data is bytes (`deliver` is handed `null` for it); empty otherwise. A Lua handler is handed them as a `buffer` instead." },
     Op { name: "chat.print", lua: Some("chat.print"), params: &[p("text", Ty::Str), p("style", OPT_STR)], result: None,
          doc: "Print a line in the chat window, for the player only; `style` is a chat kind." },
     Op { name: "chat.hide", lua: None, params: &[p("line", Ty::Int)], result: None,
@@ -344,6 +349,7 @@ fn wit_ty(t: Ty) -> String {
         Ty::Num => "f64".into(),
         Ty::Str => "string".into(),
         Ty::Value => "value".into(),
+        Ty::Bytes => "list<u8>".into(),
         Ty::Opt(inner) => format!("option<{}>", wit_ty(*inner)),
     }
 }
@@ -354,6 +360,7 @@ fn luau_ty(t: Ty) -> String {
         Ty::Int | Ty::Num => "number".into(),
         Ty::Str => "string".into(),
         Ty::Value => "any".into(),
+        Ty::Bytes => "buffer".into(),
         Ty::Opt(inner) => format!("{}?", luau_ty(*inner)),
     }
 }

@@ -63,6 +63,11 @@ pub fn entry_budgets(name: &str) -> f64 {
 /// The most bytes of one line a plugin writes to its console; a longer line is cut there.
 pub const CONSOLE_LINE_BYTES: usize = 4096;
 
+/// The most bytes one [`crate::Value::Bytes`] may hold, counted apart from [`COPY_BYTES`]: a
+/// plugin process's binary attachment is held to the same, so a host whose address space is small
+/// (a 32-bit one) never needs one larger block.
+pub const BYTES_MAX: usize = 16 << 20;
+
 /// What one copy of a plugin's value into the host has used of [`COPY_NODES`] and
 /// [`COPY_BYTES`].
 #[derive(Debug, Clone, Default)]
@@ -86,6 +91,21 @@ impl CopyBudget {
             ));
         }
         Ok(())
+    }
+
+    /// Count one [`crate::Value::Bytes`] of `len` bytes: a value, but its bytes are held to
+    /// [`BYTES_MAX`] alone rather than to the copy's [`COPY_BYTES`].
+    ///
+    /// # Errors
+    /// More than [`BYTES_MAX`] bytes, or a copy past its values' bound.
+    pub fn take_bytes(&mut self, len: usize) -> Result<(), String> {
+        if len > BYTES_MAX {
+            return Err(format!(
+                "bytes too large to hand to the host (more than {} MiB)",
+                BYTES_MAX >> 20
+            ));
+        }
+        self.take(0)
     }
 }
 

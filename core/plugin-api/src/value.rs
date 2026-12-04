@@ -19,6 +19,11 @@ pub enum Value {
     Str(String),
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
+    /// A plugin's bytes: a Luau `buffer`, a compiled plugin's `list<u8>`, a binary attachment of
+    /// a plugin process's frame. Only an operation's own argument of the type
+    /// ([`crate::schema::Ty::Bytes`]) holds it, never a list's or a map's entry; JSON has no
+    /// bytes, and writes it as `null`.
+    Bytes(Vec<u8>),
 }
 
 impl Value {
@@ -59,6 +64,15 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The bytes, for [`Value::Bytes`].
+    #[must_use]
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(b) => Some(b),
             _ => None,
         }
     }
@@ -208,7 +222,7 @@ impl<T: Into<Value>> From<Option<T>> for Value {
 
 fn write_json(v: &Value, out: &mut String) {
     match v {
-        Value::Nil => out.push_str("null"),
+        Value::Nil | Value::Bytes(_) => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Int(i) => {
             let _ = write!(out, "{i}");
@@ -496,6 +510,15 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::Value;
+
+    /// Bytes are read back as they were, and JSON, which has none, writes them as `null`.
+    #[test]
+    fn bytes_are_held_as_they_are_and_write_as_null_in_json() {
+        let v = Value::Bytes(vec![0, 255, 7]);
+        assert_eq!(v.as_bytes(), Some(&[0, 255, 7][..]));
+        assert_eq!(Value::from("x").as_bytes(), None);
+        assert_eq!(v.to_json(), "null");
+    }
 
     #[test]
     fn json_with_more_values_than_the_reader_takes_is_refused_as_it_is_read() {

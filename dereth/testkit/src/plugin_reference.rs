@@ -71,6 +71,7 @@ fn ty_meaning(t: Ty) -> &'static str {
             "any plain value: a table, a list, a string, a number, a boolean or nil; JSON text \
              across the WIT boundary"
         }
+        Ty::Bytes => "bytes: a Luau `buffer`, a WIT `list<u8>`; at most 16 MiB",
         Ty::Opt(_) => "absent (Lua `nil`, WIT `none`), or a value of the inner type",
     }
 }

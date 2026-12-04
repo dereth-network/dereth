@@ -107,6 +107,12 @@ impl<'a, 'b> scoped_tls_hkt::ReborrowMut<'a> for Lent<'b> {
 
 scoped_tls_hkt::scoped_thread_local!(static mut HOST: for<'a> Lent<'a>);
 
+thread_local! {
+    /// The bytes of the event being delivered, when its data is bytes: answered by `events.bytes`,
+    /// since JSON (what `deliver` is handed) has none.
+    static EVENT_BYTES: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One call of an interface import: operation `op` (an index in [`OPS`]) with `args`, the
 /// module's memory and allocator in `guest`. The answer is written where the module asked; the
 /// import itself answers nothing.
@@ -123,6 +129,8 @@ pub fn host_import(op: usize, guest: &mut dyn Guest, args: &[Flat]) -> Result<Ve
     let answer = if op.name == BUDGET_LEFT {
         let fuel = guest.fuel_left();
         Ok(Value::Num(HOST.with(|h| budget_left_ms(&h, fuel))))
+    } else if op.name == "events.bytes" {
+        Ok(Value::Bytes(EVENT_BYTES.with(|b| b.borrow().clone())))
     } else if op.name == "console.print" {
         let text = values
             .first()
@@ -375,12 +383,22 @@ impl ScriptInstance for WasmInstance {
         let data = event.data.to_json();
         let name = event.name.clone();
         let entries = dereth_plugin_api::engine::entry_budgets(&name);
+        // Bytes reach the plugin through `events.bytes` while it handles this event.
+        EVENT_BYTES.with(|b| {
+            *b.borrow_mut() = event
+                .data
+                .as_bytes()
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default();
+        });
         let answer = self.enter(host, entries, |m| {
             let (np, nl) = abi::put_string(m, &name)?;
             let (dp, dl) = abi::put_string(m, &data)?;
             let args = [np, nl, dp, dl].map(|v| Flat::I32(v.cast_signed()));
             call_result(m, "deliver", &args, true)
-        })?;
+        });
+        EVENT_BYTES.with(|b| b.borrow_mut().clear());
+        let answer = answer?;
         match answer {
             Ok(text) if text.is_empty() => Ok(Value::Nil),
             Ok(text) => Value::from_json(&text)
