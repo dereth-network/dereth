@@ -1060,6 +1060,11 @@ impl SceneDraw {
                     live.environment_texture_detail,
                 ),
             );
+            // Another era's look for the objects takes the same scale, so the blocks it bakes
+            // again below are made at it.
+            if let Some(look) = self.land.objects.as_mut() {
+                look.cache.image_scale = self.land.bake.image_scale;
+            }
             // The mip chains of any other scale go: the world's pictures and the look's are
             // made at these now.
             // LINT-OK: the image scale's shift count, as the chains' own keys cast it.
@@ -1070,6 +1075,7 @@ impl SceneDraw {
                 .collect();
             self.land.mip_worker.keep_scales(&scales);
             self.flush_graphics_resources(ws, gpu);
+            self.remake_other_sky(ws, store, gpu)?;
         }
         // Changing the middle radius releases the whole
         // landblock array, sets the new radius, and then updates the viewpoint with the
@@ -1441,6 +1447,30 @@ impl SceneDraw {
         self.rebuild_window(ws, store, gpu, radius)?;
         self.refresh_surface_stats();
         self.refresh_land_stats(ws);
+        Ok(())
+    }
+
+    /// Another era's sky, when it is drawn, made again at the scale the world's pictures are made
+    /// at now: its pictures given back, and made again, scrolled as far as they were.
+    ///
+    /// # Errors
+    /// [`WorldError`] when a sky texture will not upload.
+    fn remake_other_sky(
+        &mut self,
+        ws: &mut WorldState,
+        store: &RetailDatStore,
+        gpu: &mut Gpu,
+    ) -> Result<(), WorldError> {
+        let Some(mut cache) = self.sky_cache.take() else {
+            return Ok(());
+        };
+        let old = self.sky.take();
+        release_bake_cache(&mut cache, gpu);
+        self.load_sky(store, gpu)?;
+        if let (Some(sky), Some(old)) = (self.sky.as_mut(), old.as_ref()) {
+            sky.go_on_from(old);
+        }
+        self.update_sky(ws, 0.0);
         Ok(())
     }
 

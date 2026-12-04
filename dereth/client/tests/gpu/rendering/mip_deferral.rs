@@ -6,7 +6,8 @@
 //! again once the chain is done. Streamed until nothing is left queued, it must hold the same blocks,
 //! scenery, buildings, statics and triangles as the same window baked synchronously -- and the
 //! deferral must actually have happened, or this proves nothing.
-//! Fixture: the retail dats' Holtburg window (landblock 0xA9B4) on a software device.
+//! Fixture: the retail dats' Holtburg window (landblock 0xA9B4) on a software device; for another
+//! era's look, the February 2005 `portal.dat` (`DERETH_TEST_PRETOD_DAT_DIR`).
 //!
 //! Behaviour: none (an equivalence of two bake paths inside the client, not a retail claim)
 
@@ -223,9 +224,13 @@ fn settle(store: &RetailDatStore, scene: &mut WorldScene, gpu: &mut Gpu) {
     }
 }
 
+/// A census's blocks, scenery, buildings, statics and triangles; a digest of the baked objects;
+/// and one of their pictures on the device.
+type Drawn = ((usize, usize, usize, usize, usize), u64, u64);
+
 /// What a settled scene holds and draws: its census's counts, its baked objects' digest, and
 /// every byte of every level of their pictures on the device.
-fn drawn(scene: &WorldScene, gpu: &mut Gpu) -> ((usize, usize, usize, usize, usize), u64, u64) {
+fn drawn(scene: &WorldScene, gpu: &mut Gpu) -> Drawn {
     let c = scene.census();
     (
         (
@@ -287,15 +292,17 @@ fn a_texture_detail_change_lets_the_old_scales_chains_go_and_draws_as_a_fresh_se
     );
     let low_drawn = drawn(&scene, &mut gpu);
 
-    let mut fresh = WorldScene::load(&store, &mut gpu, {
+    // On a device of its own, so it shares no picture with the scene changed.
+    let mut fresh_gpu = device();
+    let mut fresh = WorldScene::load(&store, &mut fresh_gpu, {
         let mut c = config(budget);
         c.render.environment_texture_detail = LOW_DETAIL;
         c
     })
     .expect("the fresh scene loads");
-    settle(&store, &mut fresh, &mut gpu);
-    let fresh_drawn = drawn(&fresh, &mut gpu);
-    fresh.release_textures(&mut gpu);
+    settle(&store, &mut fresh, &mut fresh_gpu);
+    let fresh_drawn = drawn(&fresh, &mut fresh_gpu);
+    fresh.release_textures(&mut fresh_gpu);
     drop(fresh);
     assert_eq!(
         low_drawn, fresh_drawn,
@@ -322,6 +329,102 @@ fn a_texture_detail_change_lets_the_old_scales_chains_go_and_draws_as_a_fresh_se
         drawn(&scene, &mut gpu),
         full_drawn,
         "back at full detail (counts, objects, pictures) against before the change"
+    );
+    scene.release_textures(&mut gpu);
+}
+
+/// The end-of-retail world with the February 2005 `portal.dat` beside it for presentation, or a
+/// failed test.
+fn with_legacy_portal() -> Arc<RetailDatStore> {
+    let legacy = dereth_dat::testing::classic_dat_dir().unwrap_or_else(|| {
+        panic!("DERETH_TEST_PRETOD_DAT_DIR names no folder with the February 2005 portal.dat")
+    });
+    Arc::new(
+        dereth_dat::testing::open_store_or_fail()
+            .with_classic_portal(&legacy)
+            .unwrap_or_else(|e| panic!("the February 2005 portal did not attach: {e}")),
+    )
+}
+
+/// What a settled scene drawn with another era's look holds and draws: [`drawn`]'s, and every
+/// byte of every level of its sky's pictures on the device.
+fn drawn_with_sky(scene: &WorldScene, gpu: &mut Gpu) -> (Drawn, Option<u64>) {
+    let objects = drawn(scene, gpu);
+    let sky = scene
+        .draw
+        .sky_pictures_digest(gpu)
+        .expect("the sky's pictures read back");
+    (objects, sky)
+}
+
+/// **With the February 2005 look on the objects and the sky, a texture detail change applies to
+/// them too: the look keeps no chain of the old scale, and the town and the sky draw what a
+/// session started at the new detail draws; back at the old detail they draw what they drew.**
+/// Holtburg with the older files' objects and sky, streamed at full detail, at `Low`, and back:
+/// at `Low` no full-size chain is kept, and the counts, the baked objects and every byte of every
+/// level of the objects' and the sky's pictures are those of a scene loaded at `Low`.
+#[test]
+fn a_texture_detail_change_applies_to_another_eras_look_and_sky() {
+    let store = with_legacy_portal();
+    let mut gpu = device();
+    let legacy = |detail: u32| {
+        let mut c = config(Some(Duration::from_millis(4)));
+        c.render.objects = Some(dereth_client_runtime::render_prefs::RegionStyle::LegacyHardware);
+        c.render.sky = Some(dereth_client_runtime::render_prefs::RegionStyle::LegacyHardware);
+        c.render.environment_texture_detail = detail;
+        c
+    };
+    let mut scene =
+        WorldScene::load(&store, &mut gpu, legacy(FULL_DETAIL)).expect("the scene loads");
+    settle(&store, &mut scene, &mut gpu);
+    assert!(
+        scene.draw.baked_batches_from_look() > 0,
+        "no block's objects are drawn with the older look, so this proves nothing"
+    );
+    let at_full = scene.draw.kept_chains_by_scale();
+    let full_drawn = drawn_with_sky(&scene, &mut gpu);
+    assert!(full_drawn.1.is_some(), "a sky is drawn");
+
+    scene.draw.cfg.render.environment_texture_detail = LOW_DETAIL;
+    scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    settle(&store, &mut scene, &mut gpu);
+    let at_low = scene.draw.kept_chains_by_scale();
+    assert_eq!(
+        at_low.get(&FULL),
+        None,
+        "no full-size chain kept after the change, the look's among them: {at_low:?}"
+    );
+    let low_drawn = drawn_with_sky(&scene, &mut gpu);
+
+    // On a device of its own, so it shares no picture with the scene changed.
+    let mut fresh_gpu = device();
+    let mut fresh = WorldScene::load(&store, &mut fresh_gpu, legacy(LOW_DETAIL))
+        .expect("the fresh scene loads");
+    settle(&store, &mut fresh, &mut fresh_gpu);
+    let fresh_drawn = drawn_with_sky(&fresh, &mut fresh_gpu);
+    fresh.release_textures(&mut fresh_gpu);
+    drop(fresh);
+    assert_eq!(
+        low_drawn, fresh_drawn,
+        "at Low after the change (counts, objects, pictures, sky) against a session started at Low"
+    );
+
+    scene.draw.cfg.render.environment_texture_detail = FULL_DETAIL;
+    scene
+        .update_from_preferences(&store, &mut gpu)
+        .expect("the detail applies");
+    settle(&store, &mut scene, &mut gpu);
+    assert_eq!(
+        scene.draw.kept_chains_by_scale(),
+        at_full,
+        "back at full detail, the chains kept are those kept before"
+    );
+    assert_eq!(
+        drawn_with_sky(&scene, &mut gpu),
+        full_drawn,
+        "back at full detail (counts, objects, pictures, sky) against before the change"
     );
     scene.release_textures(&mut gpu);
 }

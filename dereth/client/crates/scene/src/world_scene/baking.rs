@@ -1300,6 +1300,43 @@ impl SceneDraw {
         self.land.mip_worker.kept_stats()
     }
 
+    /// How many of the resident blocks' object batches another era's look draws.
+    #[must_use]
+    pub fn baked_batches_from_look(&self) -> usize {
+        self.blocks
+            .values()
+            .flat_map(|b| b.opaque.iter().chain(&b.blended))
+            .filter(|batch| batch.from_look)
+            .count()
+    }
+
+    /// A digest of the sky's pictures as the device holds them: every byte of every level of
+    /// each sky mesh's picture, graphics id by graphics id. `None` with no sky.
+    ///
+    /// # Errors
+    /// The device's own, reading a picture back.
+    pub fn sky_pictures_digest(&self, gpu: &mut Gpu) -> Result<Option<u64>, RenderError> {
+        use std::hash::{Hash as _, Hasher as _};
+        let Some(sky) = self.sky.as_ref() else {
+            return Ok(None);
+        };
+        let mut h = std::hash::DefaultHasher::new();
+        for slot in sky.textures() {
+            let Some(slot) = slot else {
+                false.hash(&mut h);
+                continue;
+            };
+            true.hash(&mut h);
+            for level in 0u16.. {
+                let Ok(t) = gpu.capture_texture_level_data(slot, level) else {
+                    break;
+                };
+                (t.format as u32, t.width, t.height, &t.levels).hash(&mut h);
+            }
+        }
+        Ok(Some(h.finish()))
+    }
+
     /// How many mip chains the scene keeps at each image scale.
     #[must_use]
     pub fn kept_chains_by_scale(&self) -> std::collections::BTreeMap<u32, usize> {

@@ -410,6 +410,23 @@ mod imp {
     }
 
     impl SkyScene {
+        /// Every sky object's pictures on the device, graphics id by graphics id, mesh by mesh:
+        /// `None` for an untextured mesh.
+        pub(crate) fn textures(&self) -> impl Iterator<Item = Option<TextureSlot>> + '_ {
+            self.meshes
+                .values()
+                .flat_map(|m| m.iter().map(|mesh| mesh.texture))
+        }
+
+        /// Go on from `old`, this sky as it was made before at another image scale: each picture
+        /// scrolled as far as it had, and the weather, override and fog states as they were.
+        pub(crate) fn go_on_from(&mut self, old: &Self) {
+            self.tex_totals.clone_from(&old.tex_totals);
+            self.weather_enabled = old.weather_enabled;
+            self.override_enabled = old.override_enabled;
+            self.fog_enabled = old.fog_enabled;
+        }
+
         /// once per frame with the frame's elapsed time,
         /// over **every** registered gfx id whether or not it is drawn this frame:
         ///
