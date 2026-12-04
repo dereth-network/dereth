@@ -363,6 +363,161 @@ fn the_terrain_brush_paints_a_ground_type_and_variant_and_a_plain_type_clears_th
     assert_same_as_full(&s);
 }
 
+/// The vertices on a straight line are the same whichever end it is drawn from: one for every
+/// step along the longer axis, each the nearest the line there; a line of one point is that point.
+#[test]
+fn a_line_of_vertices_is_one_a_step_along_its_longer_axis_from_either_end() {
+    use dereth_primitives::land_grid::LandGrid;
+    use lyceum_foundry::brush::line_vertices;
+    let g = LandGrid::DEFAULT;
+    let m = |x: u32, y: u32| {
+        #[allow(clippy::cast_precision_loss)]
+        (x as f32 * 24.0, y as f32 * 24.0)
+    };
+    let line = line_vertices(&g, m(8, 8), m(24, 16));
+    assert_eq!(line.len(), 17);
+    assert_eq!((line[0], line[16]), ((8, 8), (24, 16)));
+    assert!(line
+        .windows(2)
+        .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 - w[0].1 <= 1));
+    let mut back = line_vertices(&g, m(24, 16), m(8, 8));
+    back.reverse();
+    assert_eq!(back, line, "the same both ways");
+    assert_eq!(
+        line_vertices(&g, m(9, 9), (9.0 * 24.0 + 5.0, 9.0 * 24.0 - 5.0)),
+        [(9, 9)]
+    );
+}
+
+/// A road line puts a road on every vertex of the line, as one step the history calls a road
+/// line; a vertex on a road already keeps its own; undo takes it all back.
+#[test]
+fn a_road_line_is_a_road_on_every_vertex_of_the_line_as_one_step() {
+    use lyceum_foundry::brush::line_vertices;
+    use lyceum_foundry::script::Action;
+    let f = Fixture::new("edit-road-line");
+    let world = f.world();
+    let mut s = open(&f, &world);
+    // HOME's landblock meters: its corner is vertex (8, 8). The line runs inside the four
+    // landblocks, from vertex (9, 9) to (23, 15).
+    let m = |v: u32| {
+        #[allow(clippy::cast_precision_loss)]
+        let x = v as f32 * 24.0;
+        x
+    };
+    let on = line_vertices(&s.grid(), (m(9), m(9)), (m(23), m(15)));
+    assert_eq!(on.len(), 15);
+    // A vertex of the line on a road of its own first.
+    let (kx, ky) = on[5];
+    s.apply(&Op::SetVertices(vec![VertexSet {
+        gx: kx,
+        gy: ky,
+        field: Field::Road,
+        value: 2,
+    }]))
+    .unwrap();
+    s.act(&Action::RoadLine {
+        road: 1,
+        landblock: HOME,
+        from: [m(1), m(1)],
+        to: [m(15), m(7)],
+    })
+    .unwrap();
+    for &(x, y) in &on {
+        let want = if (x, y) == (kx, ky) { 2 } else { 1 };
+        assert_eq!(s.vertex(x, y).unwrap().road, want, "({x}, {y})");
+    }
+    assert_eq!(s.vertex(9, 15).unwrap().road, 0, "off the line");
+    let (done, _) = s.history_steps();
+    let last = done.last().unwrap();
+    assert_eq!(
+        (last.label.as_str(), last.detail.as_str()),
+        ("road_line", "0101")
+    );
+    assert_eq!(s.history(), (2, 0), "one step");
+    s.undo().unwrap();
+    assert!(on
+        .iter()
+        .filter(|&&p| p != (kx, ky))
+        .all(|&(x, y)| s.vertex(x, y).unwrap().road == 0));
+    assert_same_as_full(&s);
+}
+
+/// A fill sets the terrain over the vertices of the starting one's ground type joined to it,
+/// and no others, as one step the history calls a fill; an area past the limit is refused whole.
+#[test]
+fn a_fill_floods_the_ground_type_it_starts_on_and_stops_at_any_other() {
+    use lyceum_foundry::brush::fill_within;
+    use lyceum_foundry::land::ground;
+    use lyceum_foundry::script::Action;
+    let f = Fixture::new("edit-fill");
+    let world = f.world();
+    // The four landblocks are type 1; 0x0202's vertices (16, 16) to (20, 20) are type 3.
+    f.write(
+        "sample/edits/landblocks/0202.toml",
+        &format!(
+            "[[vertex]]\nat = [0, 0]\nto = [4, 4]\nterrain = {}\n",
+            ground(3, 2)
+        ),
+    );
+    let mut s = open(&f, &world);
+    // Every vertex of the four landblocks but those on the world's outer edge, which the
+    // landblocks the files lack share: (9, 9) to (23, 23).
+    let all: Vec<(u32, u32)> = (9..=23)
+        .flat_map(|x| (9..=23).map(move |y| (x, y)))
+        .collect();
+    let square = |x: u32, y: u32| (16..=20).contains(&x) && (16..=20).contains(&y);
+    let squares = all.iter().filter(|&&(x, y)| square(x, y)).count();
+    assert_eq!(squares, 25);
+    // From the square: the square alone.
+    s.act(&Action::Fill {
+        terrain: ground(12, 0),
+        landblock: 0x0202,
+        at: [48.0, 48.0],
+    })
+    .unwrap();
+    for &(x, y) in &all {
+        let want = if square(x, y) { ground(12, 0) } else { 1 };
+        assert_eq!(s.vertex(x, y).unwrap().terrain, want, "({x}, {y})");
+    }
+    let (done, _) = s.history_steps();
+    let last = done.last().unwrap();
+    assert_eq!(
+        (last.label.as_str(), last.detail.as_str()),
+        ("fill", "0202")
+    );
+    // From outside it: everything else, round the square.
+    s.act(&Action::Fill {
+        terrain: ground(5, 1),
+        landblock: HOME,
+        at: [48.0, 48.0],
+    })
+    .unwrap();
+    for &(x, y) in &all {
+        let want = if square(x, y) {
+            ground(12, 0)
+        } else {
+            ground(5, 1)
+        };
+        assert_eq!(s.vertex(x, y).unwrap().terrain, want, "({x}, {y})");
+    }
+    assert_eq!(s.history(), (2, 0));
+    s.undo().unwrap();
+    assert!(all.iter().filter(|&&(x, y)| !square(x, y)).all(|&(x, y)| s
+        .vertex(x, y)
+        .unwrap()
+        .terrain
+        == 1));
+    assert_same_as_full(&s);
+    // Past the limit: none.
+    let at = (10.0 * 24.0, 10.0 * 24.0);
+    assert_eq!(fill_within(&s, ground(5, 0), at, 100), Err(100));
+    assert_eq!(
+        fill_within(&s, ground(5, 0), at, 10_000).map(|v| v.len()),
+        Ok(all.len() - squares)
+    );
+}
+
 #[test]
 fn a_spawn_is_one_sql_file_its_instance_numbered_as_a_build_numbers_it() {
     let f = Fixture::new("edit-spawn");

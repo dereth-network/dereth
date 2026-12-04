@@ -42,7 +42,8 @@
 //! pack's cells there); `fit` (of what fits at the dungeon's first free doorway, or on its middle
 //! square when it has no room yet, the best of a kind: `corridor`, `corner`, `tee`, `cross`, `tile`,
 //! `dead end`, `stairs`, or `any`; `dead ends` closes every doorway left free with one); `inside` (the camera put in the middle of the pack's cell of that symbol in
-//! the camera's landblock); `brush` (`kind`, `amount`, `value`, `radius`); `select` (`landblock` and
+//! the camera's landblock); `brush` (`kind`, `amount`, `value`, `radius`); `shape` (how the
+//! brush is put down: `brush`, `line` for the road brush, `fill` for the terrain brush); `select` (`landblock` and
 //! `static` or `index`); `pointer` (pixels) or `pointer_at` (`at` with no height is `lift` meters
 //! over the ground); `press`; `drag` (`handle`: `x`, `y`, `z` or `turn`, and `by`: pixels along an
 //! arrow, degrees round the ring), which takes the frames after it; `key` (a key pressed and let
@@ -165,6 +166,8 @@ pub struct Step {
     /// The camera put in the middle of the pack's cell of this symbol, in its landblock.
     pub inside: Option<String>,
     pub brush: Option<BrushChoice>,
+    /// How the brush is put down: `brush`, `line` (the road brush) or `fill` (the terrain brush).
+    pub shape: Option<String>,
     pub select: Option<(u16, StaticName)>,
     pub pointer: Option<Pointer>,
     pub press: Option<bool>,
@@ -434,6 +437,10 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
             radius: get(b, "radius").unwrap_or(24.0),
         });
     }
+    s.shape = t
+        .get("shape")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
     if let Some(sel) = table(t, "select")? {
         let name = match (sel.get("static"), sel.get("index")) {
             (Some(toml::Value::String(n)), None) => {

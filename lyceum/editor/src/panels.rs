@@ -1213,6 +1213,31 @@ impl EditorApp {
                 out.push(UiAction::Radius(1));
             }
         });
+        if matches!(b, Brush::Road(_) | Brush::Terrain(_)) {
+            let (other, label, tip) = match b {
+                Brush::Road(_) => (super::Shape::Line, "brush.line", "brush.line_tip"),
+                _ => (super::Shape::Fill, "brush.fill", "brush.fill_tip"),
+            };
+            let shape = self.panels.shape;
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(shape == super::Shape::Brush, t.get("brush.shape_brush"))
+                    .clicked()
+                {
+                    out.push(UiAction::Shape(super::Shape::Brush));
+                }
+                if ui
+                    .selectable_label(shape == other, t.get(label))
+                    .on_hover_text(t.get(tip))
+                    .clicked()
+                {
+                    out.push(UiAction::Shape(other));
+                }
+            });
+            if shape == super::Shape::Line && self.panels.line_from.is_some() {
+                ui.weak(t.get("brush.line_next"));
+            }
+        }
         if let Brush::Road(r) = b {
             ui.horizontal(|ui| {
                 if ui

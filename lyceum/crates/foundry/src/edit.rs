@@ -4348,13 +4348,22 @@ impl Session {
     /// An operation the sources cannot take (a static that is not there, an unnamed static of
     /// another pack), or a compile error it would cause; nothing changes then.
     pub fn apply(&mut self, op: &Op) -> Result<Applied, Error> {
+        let (label, detail) = label_of(op);
+        self.apply_as(op, label, &detail)
+    }
+
+    /// [`Self::apply`], the step saying it was `label` (a key of [`LABELS`]) done to `detail`:
+    /// what an edit made of another operation's changes is (a road line's vertices).
+    ///
+    /// # Errors
+    /// As [`Self::apply`].
+    pub fn apply_as(&mut self, op: &Op, label: &str, detail: &str) -> Result<Applied, Error> {
         let start = self.history.len();
         let applied = self.apply_steps(op)?;
         self.history.merge_since(start);
         self.history.clear_redo();
         if self.history.len() > start {
-            let (label, detail) = label_of(op);
-            self.history.label_last(label, &detail);
+            self.history.label_last(label, detail);
         }
         Ok(applied)
     }
@@ -7535,7 +7544,7 @@ impl Session {
 }
 
 /// Every key [`label_of`] gives, for an editor to have words for each.
-pub const LABELS: [&str; 28] = [
+pub const LABELS: [&str; 30] = [
     "place_static",
     "move_static",
     "remove_static",
@@ -7562,6 +7571,9 @@ pub const LABELS: [&str; 28] = [
     "move_building",
     "remove_building",
     "batch",
+    // What an edit makes of the vertices' changes ([`Session::apply_as`]).
+    "road_line",
+    "fill",
     // What the history list adds: the start, and a step that said nothing of itself.
     "opened",
     "change",

@@ -12,6 +12,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- Draw a road as a straight line between two clicks, and fill an area of one terrain type.
 - A History list of every change: jump to any point, or name one as a checkpoint.
 - Worlds can no longer make dungeon cells the client can't load.
 

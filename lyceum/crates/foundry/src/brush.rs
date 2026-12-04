@@ -213,6 +213,175 @@ pub fn covered(grid: &LandGrid, x: f32, y: f32, radius: f32) -> Vec<(u32, u32)> 
     crate::land::world_grid(*grid).within(x, y, radius)
 }
 
+/// The grid point of land grid `grid` nearest world meters `(x, y)`, on the world.
+#[must_use]
+pub fn vertex_at(grid: &LandGrid, x: f32, y: f32) -> (u32, u32) {
+    let w = crate::land::world_grid(*grid);
+    let g = w.spacing();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few thousand steps
+    let step = |v: f32| (v / g).round().clamp(0.0, w.last_point() as f32) as u32;
+    (step(x), step(y))
+}
+
+/// The grid points of land grid `grid` on the straight line between world meters `from` and
+/// `to`: from the point nearest one end to the point nearest the other, a point for every step
+/// along the longer axis, each the one nearest the line there.
+#[must_use]
+pub fn line_vertices(grid: &LandGrid, from: (f32, f32), to: (f32, f32)) -> Vec<(u32, u32)> {
+    let (a, b) = (vertex_at(grid, from.0, from.1), vertex_at(grid, to.0, to.1));
+    // Walked from the lesser end, so a tie rounds the same way whichever end it is drawn from.
+    if b < a {
+        let mut back = line_vertices(grid, to, from);
+        back.reverse();
+        return back;
+    }
+    let ((x0, y0), (x1, y1)) = (a, b);
+    let (dx, dy) = (i64::from(x1) - i64::from(x0), i64::from(y1) - i64::from(y0));
+    let n = dx.abs().max(dy.abs());
+    if n == 0 {
+        return vec![(x0, y0)];
+    }
+    // Integer steps, rounded half away from zero, so the line is the same both ways round.
+    let at = |start: u32, d: i64, i: i64| {
+        let num = 2 * d * i;
+        let den = 2 * n;
+        let q = if num >= 0 {
+            (num + n) / den
+        } else {
+            -((-num + n) / den)
+        };
+        u32::try_from(i64::from(start) + q).unwrap_or(0)
+    };
+    (0..=n).map(|i| (at(x0, dx, i), at(y0, dy, i))).collect()
+}
+
+/// Whether grid point `(gx, gy)` can be written: every landblock it is a vertex of (two along an
+/// edge, four at a corner) is in the world's files; `held` keeps each landblock's answer.
+fn writable(
+    session: &Session,
+    held: &mut std::collections::HashMap<u16, bool>,
+    gx: u32,
+    gy: u32,
+) -> bool {
+    let steps = crate::land::world_grid(session.grid()).steps_per_block();
+    let blocks = |g: u32| {
+        let b = g / steps;
+        // A point on a landblock's edge is the last of the one before as well.
+        [
+            Some(b),
+            g.is_multiple_of(steps).then(|| b.checked_sub(1)).flatten(),
+        ]
+    };
+    blocks(gx).into_iter().flatten().all(|bx| {
+        blocks(gy).into_iter().flatten().all(|by| {
+            u16::try_from((bx << 8) | by).ok().is_some_and(|lb| {
+                bx < 255
+                    && by < 255
+                    && *held
+                        .entry(lb)
+                        .or_insert_with(|| session.terrain(lb).is_some())
+            })
+        })
+    })
+}
+
+/// A road (`road`, any value but 0) or none (0) on every vertex of the straight line between
+/// world meters `from` and `to` ([`line_vertices`]), as the road brush sets one: a vertex on a
+/// road already keeps its own.
+#[must_use]
+pub fn road_line(session: &Session, road: u16, from: (f32, f32), to: (f32, f32)) -> Vec<VertexSet> {
+    let mut held = std::collections::HashMap::new();
+    line_vertices(&session.grid(), from, to)
+        .into_iter()
+        .filter(|&(gx, gy)| writable(session, &mut held, gx, gy))
+        .filter_map(|(gx, gy)| {
+            let v = session.vertex(gx, gy)?;
+            let kept = road != 0 && v.road != 0;
+            (!kept && v.road != road).then_some(VertexSet {
+                gx,
+                gy,
+                field: Field::Road,
+                value: road,
+            })
+        })
+        .collect()
+}
+
+/// The most vertices one fill covers: a larger area of one ground type is refused, not filled in
+/// part.
+pub const MOST_FILLED: usize = 16_384;
+
+/// Terrain value `terrain` flooded from the vertex nearest world meters `at`: over it and every
+/// vertex joined to it, side by side, through vertices of its ground type (any variant). Only
+/// the vertices whose value differs are set.
+///
+/// # Errors
+/// The area reaches past [`MOST_FILLED`] vertices.
+pub fn fill(session: &Session, terrain: u16, at: (f32, f32)) -> Result<Vec<VertexSet>, usize> {
+    fill_within(session, terrain, at, MOST_FILLED)
+}
+
+/// [`fill`], refused past `most` vertices.
+///
+/// # Errors
+/// The area reaches past `most` vertices.
+pub fn fill_within(
+    session: &Session,
+    terrain: u16,
+    at: (f32, f32),
+    most: usize,
+) -> Result<Vec<VertexSet>, usize> {
+    let grid = session.grid();
+    let last = crate::land::world_grid(grid).last_point();
+    let start = vertex_at(&grid, at.0, at.1);
+    let Some(first) = session.vertex(start.0, start.1) else {
+        return Ok(Vec::new());
+    };
+    let ty = crate::land::ground_type(first.terrain);
+    let mut seen = std::collections::HashSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    let mut out = Vec::new();
+    let mut covered = 0usize;
+    let mut held = std::collections::HashMap::new();
+    while let Some((gx, gy)) = queue.pop_front() {
+        let Some(v) = session
+            .vertex(gx, gy)
+            .filter(|_| writable(session, &mut held, gx, gy))
+        else {
+            continue;
+        };
+        if crate::land::ground_type(v.terrain) != ty {
+            continue;
+        }
+        covered += 1;
+        if covered > most {
+            return Err(most);
+        }
+        if v.terrain != terrain {
+            out.push(VertexSet {
+                gx,
+                gy,
+                field: Field::Terrain,
+                value: terrain,
+            });
+        }
+        let next = [
+            (gx.checked_sub(1), Some(gy)),
+            ((gx < last).then_some(gx + 1), Some(gy)),
+            (Some(gx), gy.checked_sub(1)),
+            (Some(gx), (gy < last).then_some(gy + 1)),
+        ];
+        for (nx, ny) in next {
+            if let (Some(nx), Some(ny)) = (nx, ny) {
+                if seen.insert((nx, ny)) {
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The height-table entry nearest `z` meters.
 #[must_use]
 pub fn nearest_height(table: &[f32], z: f32) -> u8 {

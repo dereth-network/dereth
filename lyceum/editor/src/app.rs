@@ -426,10 +426,36 @@ pub struct Input {
 }
 
 /// The panels' state.
+/// How a painting brush is put down: dabbed as the pointer moves, along a line between two
+/// clicks (the road brush), or flooded from a click (the terrain brush).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shape {
+    #[default]
+    Brush,
+    Line,
+    Fill,
+}
+
+impl Shape {
+    /// Whether brush `b` can be put down this way.
+    #[must_use]
+    pub const fn fits(self, b: Brush) -> bool {
+        match self {
+            Self::Brush => true,
+            Self::Line => matches!(b, Brush::Road(_)),
+            Self::Fill => matches!(b, Brush::Terrain(_)),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Panels {
     pub filter: String,
     pub brush: Brush,
+    /// How the brush is put down, and a line's first end (world meters) while it waits for its
+    /// second.
+    pub shape: Shape,
+    pub line_from: Option<(f32, f32)>,
     pub radius: f32,
     pub weenie: Option<Weenie>,
     /// The spawn browser's filter, and its category when it shows only one.
@@ -1325,6 +1351,8 @@ impl EditorApp {
             panels: Panels {
                 filter: String::new(),
                 brush: Brush::Raise(1),
+                shape: Shape::Brush,
+                line_from: None,
                 radius: 24.0,
                 weenie: None,
                 weenie_filter: String::new(),
@@ -2678,6 +2706,7 @@ impl EditorApp {
             UiAction::Deselect => {
                 self.selection = None;
                 self.also.clear();
+                self.panels.line_from = None;
                 // In dungeon mode, the chosen piece, the choice of where to build and a lifted room
                 // are let go too: a click selects again.
                 if self.dungeon.is_some() {
@@ -2727,7 +2756,20 @@ impl EditorApp {
                     ),
                 };
                 self.panels.brush = b;
+                if !self.panels.shape.fits(b) {
+                    self.panels.shape = Shape::Brush;
+                }
+                self.panels.line_from = None;
                 self.mode = Mode::Terrain;
+                Ok(())
+            }
+            UiAction::Shape(shape) => {
+                self.panels.shape = if shape.fits(self.panels.brush) {
+                    shape
+                } else {
+                    Shape::Brush
+                };
+                self.panels.line_from = None;
                 Ok(())
             }
             UiAction::Radius(steps) => {
@@ -3496,13 +3538,12 @@ impl EditorApp {
                     Ok(())
                 }
             }
-            Mode::Terrain => {
-                if self.input.down {
-                    self.brush_at(p)
-                } else {
-                    Ok(())
-                }
-            }
+            Mode::Terrain => match self.panels.shape {
+                Shape::Line | Shape::Fill if self.input.pressed => self.shape_at(p),
+                Shape::Line | Shape::Fill => Ok(()),
+                Shape::Brush if self.input.down => self.brush_at(p),
+                Shape::Brush => Ok(()),
+            },
             Mode::Spawn => {
                 if self.input.pressed {
                     self.spawn_at(p)
@@ -4359,6 +4400,45 @@ impl EditorApp {
         applied?;
         self.stroke = true;
         Ok(())
+    }
+
+    /// A click with a line or a fill: a line's first end kept, or its second end and the road
+    /// along it; a fill from the vertex clicked. Each is one step of the history.
+    fn shape_at(&mut self, p: (f32, f32)) -> Result<(), String> {
+        let Some((x, y)) = self.brush_center(p) else {
+            return Ok(());
+        };
+        let off = self.say("brush.off_world");
+        let local = |x: f32, y: f32| {
+            crate::camera::landblock_of(Vec3::new(x, y, 0.0)).ok_or_else(|| off.clone())
+        };
+        match (self.panels.shape, self.panels.brush) {
+            (Shape::Line, Brush::Road(road)) => {
+                let Some(from) = self.panels.line_from.take() else {
+                    self.panels.line_from = Some((x, y));
+                    return Ok(());
+                };
+                let (lb, fx, fy) = local(from.0, from.1)?;
+                let o = pick::block_origin(lb);
+                self.edit(&Edit::RoadLine {
+                    road,
+                    landblock: lb,
+                    from: [fx, fy],
+                    to: [x - o.x, y - o.y],
+                })
+                .map(|_| ())
+            }
+            (Shape::Fill, Brush::Terrain(terrain)) => {
+                let (lb, lx, ly) = local(x, y)?;
+                self.edit(&Edit::Fill {
+                    terrain,
+                    landblock: lb,
+                    at: [lx, ly],
+                })
+                .map(|_| ())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn spawn_at(&mut self, p: (f32, f32)) -> Result<(), String> {
@@ -5429,6 +5509,22 @@ impl EditorApp {
             self.panels.brush = b.brush;
             self.panels.radius = b.radius;
         }
+        if let Some(shape) = &s.shape {
+            let shape = match shape.as_str() {
+                "brush" => Shape::Brush,
+                "line" => Shape::Line,
+                "fill" => Shape::Fill,
+                other => return Err(format!("{other:?} is not a shape: brush, line or fill")),
+            };
+            if !shape.fits(self.panels.brush) {
+                return Err(format!(
+                    "{shape:?} does not fit the brush {:?}",
+                    self.panels.brush
+                ));
+            }
+            self.panels.shape = shape;
+            self.panels.line_from = None;
+        }
         if let Some((lb, name)) = &s.select {
             let origin = self
                 .session
@@ -5685,6 +5781,8 @@ enum UiAction {
     Speed(i32),
     Model(DataId),
     Brush(Brush),
+    /// How the brush is put down: dabbed, along a line, or flooded.
+    Shape(Shape),
     /// The brush's radius a step bigger or smaller.
     Radius(i32),
     Amount(i32),
@@ -5991,6 +6089,21 @@ fn looks_changed(drawn: &Looks, now: &Looks) -> BTreeSet<u16> {
 mod tests {
     //! Behaviour: none (tooling: which landblocks the editor draws again when its spawns change)
     use super::*;
+
+    /// A line is the road brush's alone, and a fill the terrain brush's; every brush dabs.
+    #[test]
+    fn a_line_is_for_roads_and_a_fill_for_terrain() {
+        for b in [
+            Brush::Road(1),
+            Brush::Terrain(3),
+            Brush::Raise(1),
+            Brush::Scene(2),
+        ] {
+            assert!(Shape::Brush.fits(b));
+            assert_eq!(Shape::Line.fits(b), matches!(b, Brush::Road(_)), "{b:?}");
+            assert_eq!(Shape::Fill.fits(b), matches!(b, Brush::Terrain(_)), "{b:?}");
+        }
+    }
 
     fn key(guid: &str) -> (PathBuf, String) {
         (PathBuf::from("landblock/0101.toml"), guid.to_owned())

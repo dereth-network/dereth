@@ -26,6 +26,19 @@
 //! radius = 30.0
 //!
 //! [[edit]]
+//! do = "road-line"                 # a road on every vertex of the straight line between two
+//! road = 1                         # points (0 takes the road away); a vertex on a road keeps
+//! landblock = "A9B4"               # its own
+//! from = [24.0, 24.0]              # landblock meters, either may lie past the landblock
+//! to = [168.0, 96.0]
+//!
+//! [[edit]]
+//! do = "fill"                      # a terrain value flooded over the vertices of the ground
+//! terrain = 4                      # type of the one nearest at, joined to it side by side
+//! landblock = "A9B4"
+//! at = [30.0, 40.0]
+//!
+//! [[edit]]
 //! do = "spawn"
 //! weenie = "guide"                 # a pack's weenie by its symbol, or a class id
 //! landblock = "A9B4"
@@ -116,6 +129,21 @@ pub enum Action {
         x: f32,
         y: f32,
         heading: f32,
+    },
+    /// A road (any value but 0) or none (0) on every vertex of the straight line from `from` to
+    /// `to`, landblock meters of `landblock` (either may lie past its edges).
+    RoadLine {
+        road: u16,
+        landblock: u16,
+        from: [f32; 2],
+        to: [f32; 2],
+    },
+    /// Terrain value `terrain` flooded from the vertex nearest `at` over the vertices of its
+    /// ground type joined to it.
+    Fill {
+        terrain: u16,
+        landblock: u16,
+        at: [f32; 2],
     },
     /// One dab of a brush, centered in landblock meters.
     Brush {
@@ -319,6 +347,29 @@ pub fn action(t: &toml::Table, pack: &str) -> Result<Action, String> {
             landblock: landblock(t)?,
             name: static_name(t, pack)?,
         },
+        "road-line" => {
+            let pair = |key: &str| -> Result<[f32; 2], String> {
+                let a = t.get(key).and_then(toml::Value::as_array);
+                match a.map(|a| (a.first().and_then(number), a.get(1).and_then(number))) {
+                    Some((Some(x), Some(y))) => Ok([x, y]),
+                    _ => Err(format!("a road line says {key} = [x, y], landblock meters")),
+                }
+            };
+            Action::RoadLine {
+                road: t.get("road").map_or(Ok(1), |_| small(t, "road", 3))?,
+                landblock: landblock(t)?,
+                from: pair("from")?,
+                to: pair("to")?,
+            }
+        }
+        "fill" => {
+            let at = place(t)?.ok_or("a fill says where it starts: at = [x, y]")?;
+            Action::Fill {
+                terrain: small(t, "terrain", i64::from(crate::land::GROUND_MAX))?,
+                landblock: landblock(t)?,
+                at: [at.x, at.y],
+            }
+        }
         "brush" => {
             let kind = t.get("brush").and_then(toml::Value::as_str).ok_or(
                 "a brush names its kind: raise, lower, flatten, smooth, terrain, scene, road, \
@@ -604,6 +655,45 @@ impl Session {
                     landblock: *landblock,
                     which,
                 })
+            }
+            Action::RoadLine {
+                road,
+                landblock,
+                from,
+                to,
+            } => {
+                let o = crate::pick::block_origin(*landblock);
+                let sets = brush::road_line(
+                    self,
+                    *road,
+                    (o.x + from[0], o.y + from[1]),
+                    (o.x + to[0], o.y + to[1]),
+                );
+                if sets.is_empty() {
+                    return Ok(Applied::default());
+                }
+                self.apply_as(
+                    &Op::SetVertices(sets),
+                    "road_line",
+                    &format!("{landblock:04X}"),
+                )
+            }
+            Action::Fill {
+                terrain,
+                landblock,
+                at,
+            } => {
+                let o = crate::pick::block_origin(*landblock);
+                let sets =
+                    brush::fill(self, *terrain, (o.x + at[0], o.y + at[1])).map_err(|most| {
+                        Error::Refused(format!(
+                        "the ground of that type reaches past {most} vertices: fill a smaller area"
+                    ))
+                    })?;
+                if sets.is_empty() {
+                    return Ok(Applied::default());
+                }
+                self.apply_as(&Op::SetVertices(sets), "fill", &format!("{landblock:04X}"))
             }
             Action::Brush {
                 brush,
