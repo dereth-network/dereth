@@ -177,7 +177,7 @@ pub const LAND_REVISION: u32 = 5;
 /// any change to what the converter makes there, whether or not the revision rises, and the
 /// converter says it beside its land format and revision (`pinned content <digest>`): a launcher
 /// whose converter says another pin than the one that built its land builds that land again.
-pub const PINNED_CONTENT: &str = "2ce0d93ea630ffbbe7378ed9db1cb46be594649f13deb980398dc147bdad5e51";
+pub const PINNED_CONTENT: &str = "49227c6084f5b6b98e7b4650718c09485eb56ce893a2eba2b60a86250c75a33c";
 /// The region record.
 const REGION_ID: u32 = 0x1300_0000;
 /// The map window's picture.
@@ -2340,20 +2340,21 @@ pub fn build(args: &Args) -> Result<u32, String> {
         );
     }
     // The dungeons' and buildings' rooms lit as AC2 bakes their lights, each vertex's color.
+    // One record per block, each read with its block.
     let room_light = dereth_ac2_convert::room_light::bake(&ac2_world, &room_pairs);
-    let room_light_bytes = dereth_assets::ac2_content::room_light::RoomLight::encode(&room_light);
+    let room_light_blocks =
+        dereth_assets::ac2_content::room_light::RoomLight::encode_blocks(&room_light);
     eprintln!(
-        "AC2's room light: {} of {} rooms, {} vertices, {} bytes packed",
+        "AC2's room light: {} of {} rooms, {} vertices, {} blocks, {} bytes packed, the largest block {}",
         room_light.len(),
         room_pairs.len(),
         room_light.iter().map(|c| c.colors.len()).sum::<usize>(),
-        room_light_bytes.len()
+        room_light_blocks.len(),
+        room_light_blocks.iter().map(|(_, b)| b.len()).sum::<usize>(),
+        room_light_blocks.iter().map(|(_, b)| b.len()).max().unwrap_or(0)
     );
-    if !room_light.is_empty() {
-        art_records.add(
-            dereth_assets::ac2_content::room_light::ROOM_LIGHT,
-            room_light_bytes,
-        );
+    for (id, bytes) in room_light_blocks {
+        art_records.add(id, bytes);
     }
     // AC2's sky as AC1's, its models among the new records, and its tints beside the region.
     let sky = if args.sky {
@@ -3015,7 +3016,9 @@ pub fn build(args: &Args) -> Result<u32, String> {
             _ if *id == dereth_assets::ac2_content::surface_detail::SURFACE_DETAIL => {
                 dereth_assets::ac2_content::surface_detail::SurfaceDetail::decode(bytes).map(|_| ())
             }
-            _ if *id == dereth_assets::ac2_content::room_light::ROOM_LIGHT => {
+            _ if *id == dereth_assets::ac2_content::room_light::ROOM_LIGHT
+                || dereth_assets::ac2_content::room_light::light_block(*id).is_some() =>
+            {
                 dereth_assets::ac2_content::room_light::RoomLight::decode(bytes).map(|_| ())
             }
             _ if *id == dereth_assets::ac2_content::dungeon_light::DUNGEON_LIGHT => {
@@ -4368,7 +4371,33 @@ camera = \"0x5A5B [20 30 90] yaw 1 pitch -0.1\"
             .and_then(|l| l.split_whitespace().next())
             .expect("the content line")
             .to_owned();
+        // Its rooms' light is a record for each block, by the block's id, naming its block's
+        // rooms alone, small enough to go in one message; never one record of every room.
+        let portal = OverlayDir::new(&out)
+            .and_then(|d| d.open(ModernDat::Portal).map_err(Into::into))
+            .expect("the portal overlay");
+        let blocks: Vec<DataId> = portal
+            .iter_ids()
+            .filter(|id| dereth_assets::ac2_content::room_light::light_block(*id).is_some())
+            .collect();
+        let has_one_record = portal
+            .entry(dereth_assets::ac2_content::room_light::ROOM_LIGHT)
+            .is_some();
+        let mut rooms = 0;
+        for id in &blocks {
+            let bytes = portal.read(*id).expect("the block's room light");
+            assert!(bytes.len() < 8 << 20, "{id:?}: {} bytes", bytes.len());
+            let r = dereth_assets::ac2_content::room_light::RoomLight::decode(&bytes)
+                .expect("the block's room light reads");
+            rooms += r.len();
+        }
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(!has_one_record, "one room light record of every room");
+        assert!(
+            !blocks.is_empty() && rooms > blocks.len(),
+            "{} blocks, {rooms} rooms",
+            blocks.len()
+        );
         assert_eq!(
             (LAND_REVISION, content.as_str()),
             PINNED,

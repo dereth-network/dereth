@@ -56,7 +56,7 @@ pub(super) struct BakeFrom {
     /// the files held their high-resolution pictures.
     pub(super) pictures: (u32, dereth_render::texture::ImageScale, bool),
     /// The world's room light, which lights the interior cells' meshes.
-    pub(super) room_light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    pub(super) room_light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
 }
 
 /// What a bake off the frame was made for: compared with what the frame would bake the block for
@@ -715,8 +715,8 @@ fn prefetch(from: &BakeFrom, surface: DataId) -> Option<PrefetchedTexture> {
 
 /// Whether `a` and `b` are the same room light, or both none.
 fn same_room_light(
-    a: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
-    b: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    a: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+    b: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
 ) -> bool {
     match (a, b) {
         (None, None) => true,

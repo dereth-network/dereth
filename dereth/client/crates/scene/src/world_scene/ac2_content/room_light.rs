@@ -4,7 +4,7 @@
 //! the nearest few lights about the player. Every other room is burned as the game burns it.
 
 use super::super::*;
-use dereth_assets::ac2_content::room_light::RoomLight;
+use dereth_assets::ac2_content::room_light::RoomLights;
 
 /// How much a room's draw doubles its lit colour by: a room its world lights itself
 /// ([`EnvCellDraw::own_light`]) doubles it as Asheron's Call 2's stages do; every other room
@@ -42,7 +42,7 @@ type Place = ([u32; 3], [u32; 3]);
 /// room was lit so; the game's burn leaves such a room be.
 pub(crate) fn light_room<'a>(
     meshes: impl Iterator<Item = &'a mut Vec<u8>>,
-    record: Option<&RoomLight>,
+    record: Option<&RoomLights>,
     cell: u32,
     vertices: &[dereth_assets::SwVertex],
     frame: &Frame,
@@ -77,7 +77,7 @@ pub(crate) fn light_room<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dereth_assets::ac2_content::room_light::RoomCell;
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
 
     /// Behaviour: rendering.lighting.a-worlds-room-light-lights-its-own-rooms
     /// Only a room its world lights itself doubles its lit color; every other room's draw leaves
@@ -153,18 +153,49 @@ mod tests {
             bytes.extend_from_slice(&[0; 8]);
         }
         assert_eq!(bytes.len(), 4 * OBJECT_VERTEX_STRIDE);
-        let record = RoomLight::decode(&RoomLight::encode(&[RoomCell {
+        // A world's one record of every room, as older worlds carry it, and its records by block
+        // light the room alike.
+        let cells = [RoomCell {
             cell: 0xFEF1_0101,
             colors: vec![[10, 20, 30], [40, 50, 60], [70, 80, 90]],
-        }]))
-        .expect("the record reads");
-        let mut meshes = [bytes.clone()];
-        assert!(light_room(
-            meshes.iter_mut(),
-            Some(&record),
+        }];
+        let whole = RoomLight::decode(&RoomLight::encode(&cells))
+            .map(RoomLights::whole)
+            .expect("the record reads");
+        let blocks = RoomLight::encode_blocks(&cells);
+        let by_block = RoomLights::by_block(Box::new(move |id| {
+            blocks
+                .iter()
+                .find(|(b, _)| *b == id)
+                .map(|(_, r)| r.clone())
+        }));
+        for record in [&whole, &by_block] {
+            lights_the_named_room(record, &bytes, &vertices, &frame);
+        }
+        assert!(!light_room(
+            [bytes.clone()].iter_mut(),
+            None,
             0xFEF1_0101,
             &vertices,
             &frame
+        ));
+    }
+
+    /// [`light_room`] by `record`, which names room `0xFEF1_0101` alone, on meshes `bytes` of the
+    /// room `vertices` placed by `frame` and one vertex more.
+    fn lights_the_named_room(
+        record: &RoomLights,
+        bytes: &[u8],
+        vertices: &[dereth_assets::SwVertex],
+        frame: &Frame,
+    ) {
+        let mut meshes = [bytes.to_vec()];
+        assert!(light_room(
+            meshes.iter_mut(),
+            Some(record),
+            0xFEF1_0101,
+            vertices,
+            frame
         ));
         let diffuse: Vec<[u8; 4]> = meshes[0]
             .as_chunks::<OBJECT_VERTEX_STRIDE>()
@@ -185,21 +216,14 @@ mod tests {
             ],
             "each vertex its own color, B G R, by place and normal; the alpha as it was"
         );
-        // Another room, and a world without the record, are the game's burn's.
-        let mut other = [bytes.clone()];
+        // Another room is the game's burn's, as is every room of a world without the record.
+        let mut other = [bytes.to_vec()];
         assert!(!light_room(
             other.iter_mut(),
-            Some(&record),
+            Some(record),
             0xFEF1_0102,
-            &vertices,
-            &frame
-        ));
-        assert!(!light_room(
-            other.iter_mut(),
-            None,
-            0xFEF1_0101,
-            &vertices,
-            &frame
+            vertices,
+            frame
         ));
         assert_eq!(other[0], bytes);
     }

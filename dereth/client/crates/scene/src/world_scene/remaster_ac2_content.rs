@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use dereth_assets::ac2_content::room_light::RoomLight;
+use dereth_assets::ac2_content::room_light::RoomLights;
 use dereth_assets::ac2_content::surface_detail::SurfaceDetail;
 use dereth_primitives::DataId;
 use dereth_remaster::ac2_content::{OwnDetail, OwnFalloff, OwnRoomLight};
@@ -41,7 +41,7 @@ pub(crate) type RoomOwnLight = Option<Arc<OwnRoomLight>>;
 /// room's piece's own space) with the color the record gives it, black where it gives none.
 /// `None` for a room the record does not name, and in a world without it.
 pub(crate) fn room_own_light(
-    record: Option<&RoomLight>,
+    record: Option<&RoomLights>,
     cell: u32,
     vertices: &[dereth_assets::SwVertex],
 ) -> RoomOwnLight {
@@ -100,7 +100,7 @@ pub(crate) fn own_detail(
 mod tests {
     use super::*;
     use dereth_assets::ac2_content::dungeon_light::{DungeonLight, DungeonLook};
-    use dereth_assets::ac2_content::room_light::RoomCell;
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
     use dereth_assets::ac2_content::surface_detail::{DetailBlend, SurfaceDetailEntry};
     use dereth_primitives::{CellId, Frame, Quat, Vec3};
     use dereth_world_render::lighting::{LightInfo, LightPools};
@@ -156,6 +156,7 @@ mod tests {
             cell: 0xFEF1_0101,
             colors: vec![[10, 20, 30], [40, 50, 60]],
         }]))
+        .map(RoomLights::whole)
         .expect("the record reads");
         let own = room_own_light(Some(&record), 0xFEF1_0101, &vertices).expect("named");
         assert_eq!(own.color([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), [10, 20, 30]);
@@ -188,6 +189,7 @@ mod tests {
                     cell: 0xA9B4_0105,
                     colors: vec![[1, 2, 3]],
                 }]))
+                .map(RoomLights::whole)
                 .expect("the record reads"),
             )),
             ..Ac2Content::default()

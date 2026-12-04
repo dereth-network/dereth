@@ -1130,7 +1130,7 @@ impl LandContext {
 #[derive(Debug)]
 pub(super) struct ReadyRooms {
     /// The room light they were lit by.
-    light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+    light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
     /// The switches the statics were placed with; `None` where they were not placed.
     knobs: Option<ObjectKnobs>,
     /// Each cell's, in the order of the cells they were made from.
@@ -1169,7 +1169,7 @@ impl ReadyRooms {
     /// from those files through that cache with those switches, as the frame places them.
     pub(super) fn of(
         cells: &[dereth_world_data::env_cells::DecodedCell],
-        light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+        light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
         mut statics: Option<(&RetailDatStore, &mut BakeCache, ObjectKnobs)>,
     ) -> Self {
         let knobs = statics.as_ref().map(|(_, _, k)| *k);
@@ -1230,7 +1230,7 @@ impl ReadyRooms {
     fn for_cells(
         self,
         cells: usize,
-        light: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLight>>,
+        light: Option<&Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
         knobs: ObjectKnobs,
     ) -> Vec<Option<ReadyRoom>> {
         let same_light = match (self.light.as_ref(), light) {
@@ -2306,7 +2306,7 @@ fn cells_with_rooms(
 mod ready_rooms_tests {
     //! Behaviour: none (when cell meshes made off the frame are taken; not a retail claim)
     use super::*;
-    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight, RoomLights};
 
     /// The switches statics are placed with here.
     const KNOBS: ObjectKnobs = ObjectKnobs {
@@ -2316,7 +2316,7 @@ mod ready_rooms_tests {
         lod_object_guard: false,
     };
 
-    fn rooms(light: Option<&Arc<RoomLight>>, cells: usize) -> ReadyRooms {
+    fn rooms(light: Option<&Arc<RoomLights>>, cells: usize) -> ReadyRooms {
         ReadyRooms {
             light: light.cloned(),
             knobs: Some(KNOBS),
@@ -2348,6 +2348,7 @@ mod ready_rooms_tests {
                     cell: 0xFEF1_0101,
                     colors: vec![[1, 2, 3]],
                 }]))
+                .map(RoomLights::whole)
                 .expect("the record reads"),
             )
         };

@@ -1451,7 +1451,7 @@ fn part_mesh(r: &ResolvedSurface, surface: Option<DataId>, vertices: Vec<u8>) ->
 mod ready_group_tests {
     //! Behaviour: none (two ways the client builds the same cell meshes, not a retail claim)
     use super::*;
-    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight};
+    use dereth_assets::ac2_content::room_light::{RoomCell, RoomLight, RoomLights};
 
     /// A cell's surface group whose vertices are written ahead, off the frame, and lit there by the
     /// world's room light, is the group built and lit on the frame, byte for byte, at the alpha
@@ -1500,6 +1500,7 @@ mod ready_group_tests {
             cell: 0xFEF1_0101,
             colors: vec![[10, 20, 30], [40, 50, 60], [70, 80, 90]],
         }]))
+        .map(RoomLights::whole)
         .expect("the record reads");
         let light = |vertices: &mut Vec<u8>, cell: u32| {
             super::super::ac2_content::room_light::light_room(

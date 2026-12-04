@@ -107,6 +107,10 @@ hold nothing there.
 | `0x18000001` | the land record: what land it is |
 | `0x18000002` | the places record: the land's named places |
 
+The land's other records of its own, which make its content look as it was made to (its sky's
+tints, its dungeons' light, its rooms' light by landblock at `0x1901XXYY`), are listed in
+[15-region.md](15-region.md), "A converted world's records".
+
 Every number is little-endian; a `text` is a `u32` byte count and UTF-8. Each record starts with a
 magic word and the version, 1; a record of another version is refused, never guessed at.
 

@@ -747,6 +747,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-worlds-room-light-is-read-with-each-block",
+        says: "A world's room light is kept one record per landblock: a block's record is read \
+               when its rooms are built and only the blocks built last are held, and its rooms \
+               take exactly the colors the one record of every room, which older worlds carry, \
+               gives them.",
+        since: THIS_CLIENT,
+        divergence: "CD-ac2-room-light",
+        evidence: Evidence::Private("AC-EVID-AC2-ROOM-LIGHT-BY-BLOCK"),
+        station: "dereth-assets::lib::ac2_content::room_light::tests::a_blocks_room_light_is_read_with_the_block_and_let_go_after_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-worlds-room-light-lights-its-own-rooms",
         says: "A room a world's overlay names in its room light is lit by the colors the record \
                gives its vertices, with the ambient and the lights about it added, in place of \

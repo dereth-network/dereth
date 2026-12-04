@@ -196,15 +196,17 @@ A world converted from Asheron's Call 2 carries records of its own beside the re
 content looks and plays as it was made to. No retail file holds them, and a world without them, as
 every retail world is, is drawn and played as the game does it. Each names what it changes (a
 dungeon's cells, a surface, a room, an emitter), so nothing else is touched. Their ids follow the
-region's own, and a new record takes the next one:
+region's own, and a new record takes the next one; the room light, a record per landblock, lies
+elsewhere (5.7):
 
 | id | record | section |
 |---|---|---|
 | `0x13000001` | sky tints | 5.4 |
 | `0x13000002` | dungeon light | 5.5 |
 | `0x13000003` | surface detail | 5.6 |
-| `0x13000004` | room light | 5.7 |
+| `0x13000004` | room light of every room, as a world made before the records by block carries it | 5.7 |
 | `0x13000005` | particle curves | [17, 3.4](17-scene-and-particles.md) |
+| `0x1901XXYY` | room light of landblock `XXYY`, one record per block | 5.7 |
 
 ### 5.4 A world's sky tints (`0x13000001`, this client's own)
 
@@ -307,33 +309,52 @@ Then each surface, 20 bytes, in ascending order of surface:
 - A signed add lays the picture on before the light: the surface's color plus the picture's less
   a half, held between 0 and 1, then lit. A mid-gray picture leaves the surface as it is.
 
-### 5.7 A world's room light (`0x13000004`, this client's own)
+### 5.7 A world's room light (`0x1901XXYY` by block, or `0x13000004`; this client's own)
 
-No retail file holds this record. A world's overlay may carry it beside the region, and Dereth
-lights the rooms it names by it; every other room, and every room of a world without it, is lit as
-the game lights it. It gives a room the color of each of its vertices, baked from every light the
-room was made to be lit by, where the game burns in the nearest few lights about the player. All
-values are little-endian.
+No retail file holds these records. A world's overlay may carry them, and Dereth lights the rooms
+they name by them; every other room, and every room of a world without them, is lit as the game
+lights it. They give a room the color of each of its vertices, baked from every light the room was
+made to be lit by, where the game burns in the nearest few lights about the player. All values are
+little-endian.
+
+A world carries one record for each landblock holding a room it names: block `XXYY`'s is
+`0x1901XXYY`, in the render-mesh range of the portal file, which the game's files never fill, past
+the skinned bodies' `0x1900XXXX` (`dereth_assets::skinned`). A client reads a block's record when
+it builds the block's rooms, and holds the last few blocks' it read. The regions' own range cannot
+hold them: the client reads a region only from `0x13000000` to `0x1300FFFF`, where a landblock's
+sixteen bits would meet the region and the records above, and an id past it is taken for a cell
+file's and refused from a portal patch.
 
 | size | field | meaning |
 |---:|---|---|
-| 4 | id | `0x13000004`. |
+| 4 | id | `0x1901XXYY`. |
 | 4 | version | 1. |
 | 4 | rooms | The count of rooms that follow. |
 
-Then each room, in ascending order of cell:
+Then each room, in ascending order of cell, every one of block `XXYY`:
 
 | size | field | meaning |
 |---:|---|---|
 | 4 | cell | The room, a whole cell id. |
 | 4 | vertices | The count of its vertices the colors cover, the first of the room's own. |
-| 4 | packed | The length of the packed colors that follow; 0 for a room every vertex of which is black. |
-| packed | colors | Each vertex's red, green and blue byte, in the room's own vertex order, deflated. |
+| 4 | lit | 1 when its colors follow; 0 for a room every vertex of which is black. |
+
+Then the colors:
+
+| size | field | meaning |
+|---:|---|---|
+| 4 | packed | The length of the packed colors that follow. |
+| packed | colors | Each vertex's red, green and blue byte, in the room's own vertex order, of every lit room in turn, deflated together. |
+
+A world made before the records by block carries one record of all of its rooms instead,
+`0x13000004`, and a client that holds it reads it whole, in place of any by block. It is laid out
+the same up to its rooms, its id `0x13000004`; each room is its cell, its count of vertices, the
+length of its own packed colors (0 for a room all black) and those colors, deflated on their own.
 
 - Each color is the vertex's baked light, held to 0..1, times how squarely that light meets it:
   twice the cosine between the vertex's normal and the way its lights lean, less one, held to
   0..1, as the room's own shading takes it.
-- A room the record names takes each vertex's color as its static light, in place of the game's
+- A room a record names takes each vertex's color as its static light, in place of the game's
   burn; the ambient and the lights about it are added to it as the game adds them, and the sum,
   held to 1, is doubled before the room's pictures take it, as Asheron's Call 2's stages double
   theirs. A vertex past the colors is black.
