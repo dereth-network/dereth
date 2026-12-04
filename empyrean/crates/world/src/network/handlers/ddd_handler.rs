@@ -673,13 +673,15 @@ pub fn ddd_interrogation_response_within(
         );
 
         // DIVERGE (V519): a client that can take the patch as a TCP stream is offered one in place
-        // of its records' `0xF7E2`s.
-        let bulk = overlay_patching
-            && overlay.bulk
-            && bulk_patch::port().is_some()
-            && extension.as_ref().is_some_and(|r| {
-                r.flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK != 0
-            });
+        // of its records' `0xF7E2`s; so is one playing over the WebSocket endpoint that can take it
+        // over a second connection to the endpoint, when the endpoint serves it.
+        let flags = extension.as_ref().map_or(0, |r| r.flags);
+        let over_stream = w.net.session(session).is_some_and(|s| s.core.over_stream);
+        let asks = flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK != 0
+            || (flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK_WEB != 0
+                && over_stream
+                && bulk_patch::over_websocket());
+        let bulk = overlay_patching && overlay.bulk && bulk_patch::port().is_some() && asks;
         // DIVERGE (V591): a stream's records wait for the manifest, so a client whose manifest
         // cannot go is sent its records as `0xF7E2`s, which do not.
         if bulk && !manifest_goes {

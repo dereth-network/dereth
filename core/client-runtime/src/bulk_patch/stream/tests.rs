@@ -5,7 +5,7 @@ use super::*;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The most one wait may take: a guard against a hang, never the expected time.
 const GUARD: Duration = Duration::from_secs(60);

@@ -594,6 +594,44 @@ impl WebPlay {
             .unwrap_or_default()
     }
 
+    /// The patch stream the client reads over a second WebSocket, by its number (0 for none): see
+    /// [`crate::play::Play::patch_stream`].
+    #[wasm_bindgen(js_name = patchStream)]
+    #[must_use]
+    pub fn patch_stream(&self) -> u32 {
+        self.play
+            .as_ref()
+            .map_or(0, crate::play::Play::patch_stream)
+    }
+
+    /// The hello for the patch stream's connection, once for each stream.
+    #[wasm_bindgen(js_name = takePatchHello)]
+    pub fn take_patch_hello(&mut self) -> Option<Vec<u8>> {
+        self.play.as_mut()?.take_patch_hello()
+    }
+
+    /// One message from the connection of the patch stream numbered `id`.
+    #[wasm_bindgen(js_name = patchBytes)]
+    pub fn patch_bytes(&mut self, id: u32, bytes: &[u8]) {
+        if let Some(p) = self.play.as_mut() {
+            p.patch_bytes(id, bytes);
+        }
+    }
+
+    /// What to grant the server on the patch stream numbered `id` now, if anything.
+    #[wasm_bindgen(js_name = takePatchGrant)]
+    pub fn take_patch_grant(&mut self, id: u32) -> Option<u32> {
+        self.play.as_mut()?.take_patch_grant(id)
+    }
+
+    /// The connection of the patch stream numbered `id` closed, or could not open, for `reason`.
+    #[wasm_bindgen(js_name = patchClosed)]
+    pub fn patch_closed(&mut self, id: u32, reason: String) {
+        if let Some(p) = self.play.as_mut() {
+            p.patch_closed(id, &reason);
+        }
+    }
+
     /// How many players the world said it has at login, once each time it says so; the page tells
     /// the hub.
     #[wasm_bindgen(js_name = takeWorldPlayers)]

@@ -1,8 +1,11 @@
 //! The patch as one TCP stream (client divergence CD-bulk-patch).
 //!
 //! A server that knows it (Empyrean) answers a client that asks (`FLAG_BULK` in `0xF7E6`) with
-//! `0xF7ED` in place of the patch's `0xF7E2`s: a port and a token. A thread connects to that port
-//! at the server's address, sends the magic, the version and the token, and reads the records as
+//! `0xF7ED` in place of the patch's `0xF7E2`s: a port and a token. In the browser, which plays
+//! over the server's WebSocket endpoint and asks with `FLAG_BULK_WEB`, the page opens the stream
+//! as a second connection to the endpoint and feeds it to the client
+//! ([`BulkFeed`](crate::bulk_patch::BulkFeed)). On the desktop, a thread connects to that port at
+//! the server's address, sends the magic, the version and the token, and reads the records as
 //! `DddData` bodies, each behind its length, until a length of 0. TCP's flow control paces it; the
 //! records waiting for the frame loop are bounded by their bytes, so a client that applies them
 //! more slowly than they arrive slows the stream rather than piling them up. The frame loop
@@ -80,9 +83,9 @@ pub enum OfferChoice {
     Ignore,
 }
 
-/// What a client does with `0xF7ED`: it opens the stream only when it can open one at all (the
-/// browser's cannot), it asked for one in this exchange, and none is being read already; an offer
-/// it did not ask for, or cannot take, is declined whole.
+/// What a client does with `0xF7ED`: it opens the stream only when it can open one at all, it
+/// asked for one in this exchange, and none is being read already; an offer it did not ask for,
+/// or cannot take, is declined whole.
 #[must_use]
 pub fn offer_choice(can_stream: bool, asked: bool, reading: bool) -> OfferChoice {
     if reading {
@@ -91,6 +94,112 @@ pub fn offer_choice(can_stream: bool, asked: bool, reading: bool) -> OfferChoice
         OfferChoice::Take
     } else {
         OfferChoice::Decline
+    }
+}
+
+pub mod feed;
+
+pub use feed::BulkFeed;
+
+/// A patch stream as the frame loop takes its records: read over TCP on a thread of its own
+/// ([`BulkDownload`], on the desktop), or fed by the page ([`BulkFeed`]).
+pub trait PatchSource {
+    /// How long, by the caller's clock at `now`, the stream has brought nothing more until
+    /// records are taken from it, as far as the calls have seen; `None` while it can.
+    fn held_for(&mut self, now: std::time::Duration) -> Option<std::time::Duration>;
+    /// The next record that has arrived, decoded, if one has.
+    fn next_record(&mut self) -> Option<crate::ddd::Decoded>;
+    /// The stream's stages as log lines, each once.
+    fn note_progress(&mut self);
+    /// How the stream ended, once every record it brought has been taken.
+    fn ended(&self) -> Option<&Result<(), String>>;
+    /// Records and bytes taken, and the seconds since the stream started.
+    fn progress(&self) -> (u64, u64, f64);
+    /// While every record has arrived and some are still to be applied: the record bytes
+    /// applied, and the bytes the stream brought.
+    fn applying(&self) -> Option<(u64, u64)>;
+}
+
+/// What a patch stream has handed the frame loop, and what it has said of its progress.
+#[derive(Debug)]
+pub(crate) struct Tally {
+    /// The record bytes the offer said the stream carries, 0 when it said none.
+    pub(crate) expected: u64,
+    started: web_time::Instant,
+    records: u64,
+    bytes: u64,
+    /// Whether every record's arrival has been reported, and the tenths of the patch reported
+    /// applied.
+    all_noted: bool,
+    tenths: u64,
+}
+
+impl Default for Tally {
+    fn default() -> Self {
+        Self {
+            expected: 0,
+            started: web_time::Instant::now(),
+            records: 0,
+            bytes: 0,
+            all_noted: false,
+            tenths: 0,
+        }
+    }
+}
+
+impl Tally {
+    /// A record of `n` bytes taken.
+    pub(crate) fn took(&mut self, n: usize) {
+        self.records += 1;
+        self.bytes += n as u64;
+    }
+
+    pub(crate) fn progress(&self) -> (u64, u64, f64) {
+        (
+            self.records,
+            self.bytes,
+            self.started.elapsed().as_secs_f64(),
+        )
+    }
+
+    /// [`PatchSource::applying`], `brought` bytes having arrived, and all of them when `all`.
+    pub(crate) fn applying(&self, brought: u64, all: bool) -> Option<(u64, u64)> {
+        (all && self.bytes < brought).then_some((self.bytes, brought))
+    }
+
+    /// [`PatchSource::note_progress`], `records` of `brought` bytes having arrived, and all of
+    /// them when `all`.
+    pub(crate) fn note(&mut self, records: u64, brought: u64, all: bool) {
+        #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
+        let mib = |b: u64| b as f64 / 1_048_576.0;
+        if all && !self.all_noted {
+            self.all_noted = true;
+            tracing::info!(
+                "the patch stream has brought every record: {records} records, {:.1} MiB in \
+                 {:.1} s; {:.1} MiB of them are still to be applied",
+                mib(brought),
+                self.started.elapsed().as_secs_f64(),
+                mib(brought.saturating_sub(self.bytes))
+            );
+        }
+        let total = if all {
+            brought
+        } else {
+            self.expected.max(brought)
+        };
+        if total == 0 {
+            return;
+        }
+        let tenths = (self.bytes.saturating_mul(10) / total).min(10);
+        if tenths > self.tenths {
+            self.tenths = tenths;
+            tracing::info!(
+                "the patch is {}% applied: {:.1} of {:.1} MiB",
+                tenths * 10,
+                mib(self.bytes),
+                mib(total)
+            );
+        }
     }
 }
 
@@ -104,11 +213,11 @@ mod stream {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Condvar, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use dereth_protocol::admin::{DddData, BULK_MAGIC, BULK_VERSION};
 
-    use super::WorkClock;
+    use super::{PatchSource, Tally, WorkClock};
     use crate::ddd::Decoded;
 
     /// How long a stream may take over each step, and how much it may hold, before it is given up
@@ -216,17 +325,9 @@ mod stream {
         budget: Arc<Budget>,
         arrived: Arc<Arrived>,
         end: Option<Result<(), String>>,
-        started: Instant,
-        records: u64,
-        bytes: u64,
-        /// The record bytes the offer said the stream carries, 0 when it said none.
-        expected: u64,
+        tally: Tally,
         /// When [`Self::held_for`] first found the stream held up, by the caller's clock.
         held_since: Option<Duration>,
-        /// Whether every record's arrival has been reported, and the tenths of the patch
-        /// reported applied.
-        all_noted: bool,
-        tenths: u64,
     }
 
     impl BulkDownload {
@@ -291,13 +392,8 @@ mod stream {
                 budget,
                 arrived,
                 end: None,
-                started: Instant::now(),
-                records: 0,
-                bytes: 0,
-                expected: 0,
+                tally: Tally::default(),
                 held_since: None,
-                all_noted: false,
-                tenths: 0,
             })
         }
 
@@ -305,7 +401,7 @@ mod stream {
         /// counted against until every record has arrived.
         #[must_use]
         pub fn expecting(mut self, bytes: u64) -> Self {
-            self.expected = bytes;
+            self.tally.expected = bytes;
             self
         }
 
@@ -322,44 +418,15 @@ mod stream {
         #[must_use]
         pub fn applying(&self) -> Option<(u64, u64)> {
             let (brought, all) = self.arrived();
-            (all && self.bytes < brought).then_some((self.bytes, brought))
+            self.tally.applying(brought, all)
         }
 
         /// The stream's stages as log lines, each once: every record arrived, with what is left
         /// to apply, and each further tenth of the patch applied.
         pub fn note_progress(&mut self) {
-            #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
-            let mib = |b: u64| b as f64 / 1_048_576.0;
             let (brought, all) = self.arrived();
-            if all && !self.all_noted {
-                self.all_noted = true;
-                tracing::info!(
-                    "the patch stream has brought every record: {} records, {:.1} MiB in {:.1} s; \
-                     {:.1} MiB of them are still to be applied",
-                    self.arrived.records.load(Ordering::Relaxed),
-                    mib(brought),
-                    self.started.elapsed().as_secs_f64(),
-                    mib(brought.saturating_sub(self.bytes))
-                );
-            }
-            let total = if all {
-                brought
-            } else {
-                self.expected.max(brought)
-            };
-            if total == 0 {
-                return;
-            }
-            let tenths = (self.bytes.saturating_mul(10) / total).min(10);
-            if tenths > self.tenths {
-                self.tenths = tenths;
-                tracing::info!(
-                    "the patch is {}% applied: {:.1} of {:.1} MiB",
-                    tenths * 10,
-                    mib(self.bytes),
-                    mib(total)
-                );
-            }
+            let records = self.arrived.records.load(Ordering::Relaxed);
+            self.tally.note(records, brought, all);
         }
 
         fn take(&mut self, m: Msg) {
@@ -385,8 +452,7 @@ mod stream {
                 match m {
                     Msg::Record(d) => {
                         taken += d.data.len();
-                        self.records += 1;
-                        self.bytes += d.data.len() as u64;
+                        self.tally.took(d.data.len());
                         self.budget.give(d.held());
                         out.push(d);
                     }
@@ -458,11 +524,33 @@ mod stream {
         /// Records and bytes drained, and the seconds since the stream started.
         #[must_use]
         pub fn progress(&self) -> (u64, u64, f64) {
-            (
-                self.records,
-                self.bytes,
-                self.started.elapsed().as_secs_f64(),
-            )
+            self.tally.progress()
+        }
+    }
+
+    impl PatchSource for BulkDownload {
+        fn held_for(&mut self, now: Duration) -> Option<Duration> {
+            Self::held_for(self, now)
+        }
+
+        fn next_record(&mut self) -> Option<Decoded> {
+            Self::next_record(self)
+        }
+
+        fn note_progress(&mut self) {
+            Self::note_progress(self);
+        }
+
+        fn ended(&self) -> Option<&Result<(), String>> {
+            Self::ended(self)
+        }
+
+        fn progress(&self) -> (u64, u64, f64) {
+            Self::progress(self)
+        }
+
+        fn applying(&self) -> Option<(u64, u64)> {
+            Self::applying(self)
         }
     }
 

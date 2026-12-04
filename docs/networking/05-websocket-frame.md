@@ -97,6 +97,11 @@ accepted) at `wss://host:port/`, or at `ws://` where plain WebSocket is allowed.
 describes the configuration, a reverse proxy in front of it, and the limits it applies. The server's
 status endpoint reports the URL as `websocket_url`, so a launcher or a page can find it.
 
+**The patch stream.** An Empyrean server whose world serves its data patch as a stream also serves
+that stream, not the frame, to a connection whose path ends in `/patch` (see
+[the patch messages](messages/12-admin-and-misc.md)); a server with no stream, and Yalain, refuse
+that path with HTTP 404.
+
 **`dereth-web-relay`** serves it on any path: on a player's machine at `ws://127.0.0.1:<port>/`
 and only there; beside a server at the `wss://` address its operator gives it, through a TLS proxy
 or with its own certificate.

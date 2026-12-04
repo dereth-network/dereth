@@ -30,20 +30,27 @@
 //! - **The will.** When a connection closes, however it closes, its will's datagrams are delivered
 //!   as if the client had sent them, so a page that went away logs off at once.
 //!
+//! - **The patch stream.** When the world listens for the patch stream, the endpoint serves it to
+//!   the browser too ([`patch_route`]): a connection to `/patch` sends the stream's hello and reads
+//!   the same bytes as the TCP stream, as fast as its client grants them (V519).
+//!
 //! A connection's address stays reserved for a while after it closes ([`RETIRED_FOR`]), so what the
 //! sessions still send to it is dropped here rather than sent as a UDP datagram to the same
 //! address. A UDP client and a WebSocket connection could in principle share an address (the same
 //! IP, and a UDP port equal to a TCP port); the WebSocket connection's traffic then wins.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use dereth_server_websocket::endpoint::{
     client_ip, origin_allowed, tls_config, EndpointConfig, HANDSHAKE_TIMEOUT, POLL, RETIRED_FOR,
 };
+use dereth_server_websocket::endpoint::{PatchHandler, PatchRoute, PatchSocket};
 use empyrean_net::driver::udp::Inbound;
 use empyrean_net::{Outgoing, PortKind};
+use empyrean_world::managers::bulk_patch::Service;
 
 /// The ports one connection numbers: `P` and `P + 1`.
 const PORTS: u16 = 2;
@@ -65,6 +72,23 @@ fn inbound(d: dereth_server_websocket::endpoint::Inbound) -> Inbound {
         from: d.from,
         bytes: d.bytes,
     }
+}
+
+/// Not ACE (V519): the world's patch stream, served over the endpoint.
+struct BulkRoute(Arc<Service>);
+
+impl PatchRoute for BulkRoute {
+    fn serve(&self, hello: &[u8], ip: IpAddr, out: &mut PatchSocket<'_>) -> io::Result<()> {
+        // A client that takes nothing for as long as a TCP stream's may is dropped as one would be.
+        out.set_stall(self.0.limits().write);
+        self.0.serve_hello(hello, ip, out)
+    }
+}
+
+/// Not ACE (V519): the route that serves `service`'s patch streams to the browser.
+#[must_use]
+pub fn patch_route(service: Arc<Service>) -> PatchHandler {
+    PatchHandler(Arc::new(BulkRoute(service)))
 }
 
 /// The WebSocket endpoint.

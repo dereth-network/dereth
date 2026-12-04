@@ -90,6 +90,18 @@ fn world(scratch: &Path) -> (Arc<DatManager>, RetailDatStore) {
 
 /// A Dereth client's answer over the base files, asking for the stream when `bulk`.
 fn answer(store: &RetailDatStore, bulk: bool) -> DddInterrogationResponse {
+    answer_asking(
+        store,
+        if bulk {
+            DddInterrogationResponse::FLAG_BULK
+        } else {
+            0
+        },
+    )
+}
+
+/// A Dereth client's answer over the base files, setting `asks` beside the overlay's flag.
+fn answer_asking(store: &RetailDatStore, asks: u32) -> DddInterrogationResponse {
     let files = [
         (0, 1, store.portal()),
         (1, 2, store.cell()),
@@ -113,12 +125,7 @@ fn answer(store: &RetailDatStore, bulk: bool) -> DddInterrogationResponse {
             })
             .collect(),
         iters_without_keys: Vec::new(),
-        flags: DddInterrogationResponse::FLAG_OVERLAY
-            | if bulk {
-                DddInterrogationResponse::FLAG_BULK
-            } else {
-                0
-            },
+        flags: DddInterrogationResponse::FLAG_OVERLAY | asks,
         overlay_bases: files
             .iter()
             .map(|&(dat_file_type, dat_file_id, f)| OverlayBase {
@@ -142,6 +149,16 @@ fn exchange_with(
     reply: &DddInterrogationResponse,
     config: MasterConfiguration,
 ) -> (TestServer, ClientId) {
+    exchange_from(dats, reply, config, false)
+}
+
+/// [`exchange_with`], the client playing over the WebSocket endpoint when `over_stream`.
+fn exchange_from(
+    dats: &Arc<DatManager>,
+    reply: &DddInterrogationResponse,
+    config: MasterConfiguration,
+    over_stream: bool,
+) -> (TestServer, ClientId) {
     let mut ts = TestServer::with_config(Arc::clone(dats), config, |w| {
         let d = Arc::clone(&w.dats);
         crate::support::ddd_start::initialize(&mut w.ddd_manager, &d);
@@ -159,6 +176,17 @@ fn exchange_with(
         ts.run_until(1.0, |ts| !ts.received::<DddInterrogation>(id).is_empty()),
         "interrogation"
     );
+    if over_stream {
+        let at = ts
+            .world
+            .net
+            .sessions()
+            .next()
+            .expect("the session")
+            .core
+            .end_point_c2s;
+        ts.world.net.mark_over_stream(at);
+    }
     ts.send_message(id, NetQueue::ClientCache, reply);
     ts.run_until(2.0, |_| false);
     (ts, id)
@@ -267,6 +295,33 @@ fn an_offer_collected_long_after_it_was_made_still_opens() {
     );
     let records = stream(port, &offer).expect("the late stream opens");
     assert_eq!(records.len(), RECORDS as usize);
+}
+
+/// A browser's client (`FLAG_BULK_WEB`) is offered the stream only when it plays over the
+/// WebSocket endpoint and the endpoint serves the stream; otherwise its records go over UDP as
+/// before.
+#[test]
+fn a_client_over_the_websocket_is_offered_the_stream_only_when_the_endpoint_serves_it() {
+    let port = listen();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-web").expect("scratch");
+    let (dats, base) = world(scratch.path());
+    let web = answer_asking(&base, DddInterrogationResponse::FLAG_BULK_WEB);
+    let offered = |over_stream| {
+        let (mut ts, id) = exchange_from(&dats, &web, MasterConfiguration::default(), over_stream);
+        ts.run_until(1.0, |_| false);
+        ts.received::<DddBulkOffer>(id)
+    };
+    assert!(offered(false).is_empty(), "over UDP");
+    // No other test of this binary says the endpoint serves the stream.
+    assert!(offered(true).is_empty(), "the endpoint serves none");
+    empyrean_world::managers::bulk_patch::serve_over_websocket();
+    assert!(
+        offered(false).is_empty(),
+        "over UDP, though the endpoint serves it"
+    );
+    let offers = offered(true);
+    assert_eq!(offers.len(), 1, "one offer");
+    assert_eq!((offers[0].port, offers[0].records), (port, RECORDS));
 }
 
 #[test]

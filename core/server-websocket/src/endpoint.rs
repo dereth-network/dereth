@@ -37,6 +37,18 @@
 //! - **The will.** When a connection closes, however it closes, its will's datagrams are delivered
 //!   as if the client had sent them, so a page that went away logs off at once.
 //!
+//! - **The patch stream.** A server that serves one ([`EndpointConfig::patch`]) takes a connection
+//!   that asks for a path ending in [`PATCH_PATH`] as a patch stream rather than a client's
+//!   datagrams: one in place of the stream a desktop client reads over TCP. Its first message is
+//!   its hello, which the server's [`PatchRoute`] answers with the stream's bytes, in binary
+//!   messages of at most [`PATCH_MESSAGE`]. Only the client paces it: the stream sends
+//!   [`PATCH_WINDOW`] at first, and then only as many bytes as the client grants in its own
+//!   messages (each a `u32`, little-endian), never holding more than [`PATCH_MOST_CREDIT`] that the
+//!   client has granted and it has not yet sent. A connection that has not yet sent its hello has
+//!   [`PATCH_HELLO`] to send it, and holds a handshake's turn while it waits; at most
+//!   [`PATCH_WAITING_PER_IP`] wait at once from one client address. A patch stream is no client's
+//!   address and leaves no will. A server with no route refuses the path (`404`).
+//!
 //! A connection's address stays reserved for a while after it closes ([`RETIRED_FOR`]), so what the
 //! sessions still send to it is dropped here rather than sent as a UDP datagram to the same
 //! address. A UDP client and a WebSocket connection could in principle share an address (the same
@@ -72,6 +84,52 @@ pub const WRITE_STALL: Duration = Duration::from_secs(10);
 /// How long a closed connection's address stays reserved.
 pub const RETIRED_FOR: Duration = Duration::from_secs(600);
 
+/// The path a patch stream's connection asks for, or ends with (behind a proxy that serves the
+/// endpoint under a path of its own).
+pub const PATCH_PATH: &str = "/patch";
+
+/// How long a patch stream's connection may take, after its handshake, to send its hello.
+pub const PATCH_HELLO: Duration = Duration::from_secs(10);
+
+/// Patch stream connections from one client address that may wait at once to send their hello.
+pub const PATCH_WAITING_PER_IP: u32 = 2;
+
+/// The bytes a patch stream sends before the client has granted any.
+pub const PATCH_WINDOW: u64 = 4 << 20;
+
+/// The most a patch stream holds of what the client has granted and it has not yet sent, whatever
+/// the client grants.
+pub const PATCH_MOST_CREDIT: u64 = 16 << 20;
+
+/// The largest binary message a patch stream sends.
+pub const PATCH_MESSAGE: usize = 64 << 10;
+
+/// What a server serves a patch stream with.
+pub trait PatchRoute: Send + Sync {
+    /// Serve the patch stream whose hello is `hello`, from the client at `ip`, writing its bytes to
+    /// `out`, which sends them as the client grants them.
+    ///
+    /// # Errors
+    /// The hello opens no stream, or the stream fails; the connection is closed with the reason.
+    fn serve(&self, hello: &[u8], ip: IpAddr, out: &mut PatchSocket<'_>) -> io::Result<()>;
+}
+
+/// A server's [`PatchRoute`], shared by the connections that take it.
+#[derive(Clone)]
+pub struct PatchHandler(pub Arc<dyn PatchRoute>);
+
+impl std::fmt::Debug for PatchHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PatchHandler")
+    }
+}
+
+/// Whether `path` asks for the patch stream.
+#[must_use]
+pub fn asks_for_patch(path: &str) -> bool {
+    path.ends_with(PATCH_PATH)
+}
+
 /// A datagram a connection received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inbound {
@@ -99,6 +157,10 @@ pub struct EndpointConfig {
     pub handshake_timeout: Duration,
     /// How long what is waiting for a client may go nowhere.
     pub write_stall: Duration,
+    /// What serves a patch stream; `None` refuses [`PATCH_PATH`].
+    pub patch: Option<PatchHandler>,
+    /// How long a patch stream's connection may take to send its hello.
+    pub patch_hello: Duration,
 }
 
 impl EndpointConfig {
@@ -130,6 +192,8 @@ impl EndpointConfig {
             max_handshakes: MAX_HANDSHAKES,
             handshake_timeout: HANDSHAKE_TIMEOUT,
             write_stall: WRITE_STALL,
+            patch: None,
+            patch_hello: PATCH_HELLO,
         })
     }
 
@@ -146,6 +210,8 @@ impl EndpointConfig {
             max_handshakes: MAX_HANDSHAKES,
             handshake_timeout: HANDSHAKE_TIMEOUT,
             write_stall: WRITE_STALL,
+            patch: None,
+            patch_hello: PATCH_HELLO,
         }
     }
 }
@@ -241,6 +307,45 @@ struct Shared {
     /// Handshakes under way per holder, and in all.
     handshaking: HashMap<IpAddr, u32>,
     handshakes: usize,
+    /// Patch stream connections waiting to send their hello, per holder.
+    patch_waiting: HashMap<IpAddr, u32>,
+}
+
+/// A patch stream connection's place among those waiting to send their hello, given back however
+/// its thread ends.
+#[derive(Debug)]
+struct PatchWaiting {
+    shared: Arc<Mutex<Shared>>,
+    holder: IpAddr,
+}
+
+impl PatchWaiting {
+    /// A place for a connection from `holder`, unless [`PATCH_WAITING_PER_IP`] already wait.
+    fn take(shared: &Arc<Mutex<Shared>>, holder: IpAddr) -> Option<Self> {
+        let mut s = lock(shared);
+        let n = s.patch_waiting.entry(holder).or_insert(0);
+        if *n >= PATCH_WAITING_PER_IP {
+            return None;
+        }
+        *n += 1;
+        drop(s);
+        Some(Self {
+            shared: Arc::clone(shared),
+            holder,
+        })
+    }
+}
+
+impl Drop for PatchWaiting {
+    fn drop(&mut self) {
+        let mut s = lock(&self.shared);
+        if let Some(n) = s.patch_waiting.get_mut(&self.holder) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                s.patch_waiting.remove(&self.holder);
+            }
+        }
+    }
 }
 
 /// A connection's turn at a handshake, given back however its thread ends.
@@ -591,6 +696,7 @@ fn connection(
     };
 
     let mut forwarded: Option<String> = None;
+    let mut patch = false;
     let check = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         let origin = req.headers().get("origin").and_then(|v| v.to_str().ok());
         forwarded = req
@@ -598,20 +704,32 @@ fn connection(
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        if origin_allowed(origin, &config.allowed_origins) {
-            Ok(resp)
-        } else {
+        if !origin_allowed(origin, &config.allowed_origins) {
             tracing::info!(
                 "WebSocket {peer}: refused the page origin {}",
                 origin.unwrap_or("")
             );
             let mut refusal = ErrorResponse::new(Some("origin not allowed".into()));
             *refusal.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
-            Err(refusal)
+            return Err(refusal);
         }
+        if asks_for_patch(req.uri().path()) {
+            if config.patch.is_none() {
+                tracing::info!("WebSocket {peer}: asked for a patch stream, which is not served");
+                let mut refusal = ErrorResponse::new(Some("no patch stream here".into()));
+                *refusal.status_mut() = tungstenite::http::StatusCode::NOT_FOUND;
+                return Err(refusal);
+            }
+            patch = true;
+        }
+        Ok(resp)
     };
     let mut ws: WebSocket<Stream> =
         tungstenite::accept_hdr(stream, check).map_err(|e| format!("handshake: {e}"))?;
+    if patch {
+        let ip = client_ip(peer.ip(), forwarded.as_deref(), &config.trusted_proxies);
+        return patch_connection(ws, peer, ip, turn, config, shared, stop);
+    }
     let socket = ws.get_mut().socket();
     socket.until = None;
     socket
@@ -796,5 +914,264 @@ fn carry(
             }
             Err(e) => return Err(e.to_string()),
         }
+    }
+}
+
+/// Closes `ws` with `code` and `reason`, then reads until the client answers the close (or `most`
+/// passes), so that nothing it still sends is left unread: a socket closed with bytes unread may
+/// reset the connection, and the client lose the end of what was sent.
+fn close_patch(
+    ws: &mut WebSocket<Stream>,
+    code: tungstenite::protocol::frame::coding::CloseCode,
+    reason: &str,
+    most: Duration,
+) {
+    let _ = ws.close(Some(tungstenite::protocol::CloseFrame {
+        code,
+        reason: reason.to_owned().into(),
+    }));
+    let until = Instant::now() + most;
+    while Instant::now() < until {
+        match ws.read() {
+            Ok(_) => {}
+            Err(e) if would_block(&e) => {}
+            Err(_) => return,
+        }
+        if !matches!(ws.flush(), Ok(()) | Err(tungstenite::Error::Io(_))) {
+            return;
+        }
+    }
+}
+
+/// A patch stream's connection, its handshake done: its hello within [`EndpointConfig::patch_hello`]
+/// while it holds `turn` and a place among those waiting, then the route's stream.
+fn patch_connection(
+    mut ws: WebSocket<Stream>,
+    peer: SocketAddr,
+    ip: IpAddr,
+    turn: HandshakeTurn,
+    config: &EndpointConfig,
+    shared: &Arc<Mutex<Shared>>,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    use tungstenite::protocol::frame::coding::CloseCode;
+    let Some(route) = config.patch.clone() else {
+        return Ok(());
+    };
+    let Some(waiting) = PatchWaiting::take(shared, holder_of(ip)) else {
+        tracing::info!(
+            "WebSocket {peer}: a patch stream refused, {PATCH_WAITING_PER_IP} from {ip} already \
+             waiting to send their hello"
+        );
+        close_patch(
+            &mut ws,
+            CloseCode::Policy,
+            "too many patch streams waiting",
+            config.patch_hello,
+        );
+        return Ok(());
+    };
+    ws.get_mut().socket().until = Some(Instant::now() + config.patch_hello);
+    let hello = loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        match ws.read() {
+            Ok(Message::Binary(m)) => break m,
+            Ok(Message::Close(_)) => return Ok(()),
+            Ok(_) => {}
+            Err(e) => return Err(format!("a patch stream sent no hello: {e}")),
+        }
+    };
+    drop((waiting, turn));
+    let socket = ws.get_mut().socket();
+    socket.until = None;
+    socket
+        .tcp
+        .set_read_timeout(Some(POLL))
+        .map_err(|e| e.to_string())?;
+    let mut out = PatchSocket::new(&mut ws, stop, config.write_stall);
+    let served = route.0.serve(&hello, ip, &mut out);
+    let served = served.and_then(|()| out.flush());
+    let (sent, stall) = (out.sent, out.stall);
+    match served {
+        Ok(()) => {
+            tracing::info!("WebSocket {peer}: patch stream for {ip} sent, {sent} bytes");
+            close_patch(&mut ws, CloseCode::Normal, "", stall);
+        }
+        Err(e) => {
+            tracing::info!("WebSocket {peer}: patch stream for {ip} ended after {sent} bytes: {e}");
+            close_patch(
+                &mut ws,
+                CloseCode::Policy,
+                &e.to_string(),
+                config.patch_hello,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A patch stream's connection as its route writes to it: each write goes as one binary message
+/// of at most [`PATCH_MESSAGE`], and no more than the client has granted ([`PATCH_WINDOW`] at
+/// first, then what its own messages grant, never more than [`PATCH_MOST_CREDIT`] held at once).
+/// A write that may send nothing waits for the client's grant; one that finds no room in the
+/// connection waits for it to take what was sent. Either fails as timed out once it has waited
+/// its stall ([`Self::set_stall`]), and as interrupted when the endpoint stops.
+pub struct PatchSocket<'a> {
+    ws: &'a mut WebSocket<Stream>,
+    stop: &'a AtomicBool,
+    /// What the client has granted and has not yet been sent.
+    allowance: u64,
+    sent: u64,
+    stall: Duration,
+}
+
+impl std::fmt::Debug for PatchSocket<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PatchSocket")
+            .field("allowance", &self.allowance)
+            .field("sent", &self.sent)
+            .field("stall", &self.stall)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> PatchSocket<'a> {
+    fn new(ws: &'a mut WebSocket<Stream>, stop: &'a AtomicBool, stall: Duration) -> Self {
+        Self {
+            ws,
+            stop,
+            allowance: PATCH_WINDOW,
+            sent: 0,
+            stall,
+        }
+    }
+
+    /// How long a write may wait for the client's grant or for room before it fails.
+    pub fn set_stall(&mut self, stall: Duration) {
+        self.stall = stall;
+    }
+
+    /// The stream's bytes sent so far.
+    #[must_use]
+    pub const fn sent(&self) -> u64 {
+        self.sent
+    }
+
+    fn stopped(&self) -> io::Result<()> {
+        if self.stop.load(Ordering::SeqCst) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "the endpoint stopped",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Takes one message from the client: a grant adds to the allowance, up to
+    /// [`PATCH_MOST_CREDIT`]. False when none was waiting.
+    fn take_one(&mut self) -> io::Result<bool> {
+        match self.ws.read() {
+            Ok(Message::Binary(m)) => {
+                let Ok(grant) = <[u8; 4]>::try_from(&m[..]) else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the client sent something other than a grant",
+                    ));
+                };
+                let grant = u64::from(u32::from_le_bytes(grant));
+                self.allowance = (self.allowance + grant).min(PATCH_MOST_CREDIT);
+                Ok(true)
+            }
+            Ok(Message::Close(_)) => Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "the client closed the stream",
+            )),
+            Ok(_) => Ok(true),
+            Err(e) if would_block(&e) => Ok(false),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        }
+    }
+
+    /// Takes every grant already waiting, without waiting for more.
+    fn take_waiting(&mut self) -> io::Result<()> {
+        let tcp = &self.ws.get_mut().socket().tcp;
+        tcp.set_nonblocking(true)?;
+        let taken = loop {
+            match self.take_one() {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(e) => break Err(e),
+            }
+        };
+        self.ws.get_mut().socket().tcp.set_nonblocking(false)?;
+        taken
+    }
+
+    /// Waits for the client to grant something.
+    fn wait_for_grant(&mut self) -> io::Result<()> {
+        let since = Instant::now();
+        while self.allowance == 0 {
+            self.stopped()?;
+            if !self.take_one()? && gone_idle(since, Instant::now(), self.stall) {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("the client granted nothing for {} s", self.stall.as_secs()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes out what the connection holds, waiting for room.
+    fn drain(&mut self) -> io::Result<()> {
+        let since = Instant::now();
+        loop {
+            match self.ws.flush() {
+                Ok(()) => return Ok(()),
+                Err(e) if would_block(&e) => {
+                    self.stopped()?;
+                    if gone_idle(since, Instant::now(), self.stall) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("the client took nothing for {} s", self.stall.as_secs()),
+                        ));
+                    }
+                }
+                Err(e) => return Err(io::Error::other(e.to_string())),
+            }
+        }
+    }
+}
+
+impl Write for PatchSocket<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.allowance < PATCH_WINDOW / 2 {
+            self.take_waiting()?;
+        }
+        if self.allowance == 0 {
+            self.wait_for_grant()?;
+        }
+        let most = usize::try_from(self.allowance).unwrap_or(usize::MAX);
+        let n = buf.len().min(PATCH_MESSAGE).min(most);
+        match self.ws.write(Message::Binary(buf[..n].to_vec().into())) {
+            // Would-block: the message is held, and goes out as the connection takes it.
+            Ok(()) => {}
+            Err(e) if would_block(&e) => {}
+            Err(e) => return Err(io::Error::other(e.to_string())),
+        }
+        self.drain()?;
+        self.allowance -= n as u64;
+        self.sent += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.drain()
     }
 }

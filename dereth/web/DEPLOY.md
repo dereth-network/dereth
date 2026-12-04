@@ -532,6 +532,11 @@ server, and never writes the player's data files:
 The client tells the server it keeps an overlay only when it does, so a server that patches its
 own way patches a page that keeps none as it would a retail client.
 
+An Empyrean world that sends its patch as a stream sends it to the page too, over a second
+connection to its WebSocket endpoint (at the world's URL with `/patch` after its path), as fast as
+the connection and the page can take it. Any other world, or one whose stream the page cannot
+open, patches at the world's own rate.
+
 ## The Horizon interface
 
 The player chooses it as on the desktop (the Interface option, or `[UI] Interface=Horizon`). The

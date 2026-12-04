@@ -1215,8 +1215,14 @@ fn bind_sockets(config: &MasterConfiguration, paths: &PathBase) -> Result<UdpWir
     }
     let settings = &config.server.web_socket;
     let websocket = if settings.enabled {
-        let endpoint = EndpointConfig::from_settings(settings, |p| paths.resolve(p))
+        let mut endpoint = EndpointConfig::from_settings(settings, |p| paths.resolve(p))
             .map_err(|e| format!("WebSocket: {e}"))?;
+        // Not ACE (V519): the world's patch stream, for the browser too, when the world has one.
+        if let Some(service) = empyrean_world::managers::bulk_patch::service() {
+            endpoint.patch = Some(empyrean_server::websocket::patch_route(Arc::clone(service)));
+            empyrean_world::managers::bulk_patch::serve_over_websocket();
+            log::info!("The patch stream is served over the WebSocket endpoint too, at /patch");
+        }
         let listen = endpoint.listen;
         let ws =
             WebSocketEndpoint::bind(endpoint).map_err(|e| format!("WebSocket {listen}: {e}"))?;

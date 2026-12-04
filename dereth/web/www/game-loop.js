@@ -7,7 +7,9 @@
 //
 // A module's client, `play`, answers `frame`, `receive`, `takeMessages`, `takeCopied`, `takeOpenedUrls`,
 // `clientSize`, `renderScale`, `cursorChange`, `pointerLock`, `audio`, `backend`, the input calls below,
-// `setPage`, `logOff` and `shutDown`, and `will` when it keeps the server a copy of its goodbye.
+// `setPage`, `logOff` and `shutDown`, and `will` when it keeps the server a copy of its goodbye. One
+// that reads a world's update over a second connection to the server answers `patchStream`,
+// `takePatchHello`, `patchBytes`, `takePatchGrant` and `patchClosed`.
 
 const log = (text) => postMessage({ log: String(text) });
 
@@ -18,7 +20,61 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
   let canvas = null;
   let play = null;
   let socket = null;
+  let server = null;
   const marks = {};
+
+  // The world's update as a stream over a second connection to the server's endpoint, at the
+  // game's address with `/patch` after its path: opened when the client asks, fed to it, granted
+  // as the client says, and closed when the client is done with it.
+  let patch = null;
+  function patchUrl() {
+    const url = new URL(server);
+    url.pathname = url.pathname.replace(/\/?$/, '/patch');
+    return url.toString();
+  }
+  function grantPatch(p) {
+    if (!play || p.ws.readyState !== WebSocket.OPEN) return;
+    const n = play.takePatchGrant(p.id);
+    if (!n) return;
+    const grant = new Uint8Array(4);
+    new DataView(grant.buffer).setUint32(0, n, true);
+    p.ws.send(grant);
+  }
+  function openPatch(id, hello) {
+    let ws;
+    try {
+      ws = new WebSocket(patchUrl());
+    } catch (e) {
+      play.patchClosed(id, `cannot open: ${e?.message ?? e}`);
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    const p = { id, ws };
+    patch = p;
+    ws.onopen = () => ws.send(hello);
+    ws.onmessage = (ev) => {
+      if (!play || patch !== p) return;
+      play.patchBytes(id, new Uint8Array(ev.data));
+      grantPatch(p);
+    };
+    ws.onclose = (ev) => {
+      if (play && patch === p) play.patchClosed(id, ev.reason || `closed (${ev.code})`);
+    };
+    log(`the world's update comes over ${patchUrl()}`);
+  }
+  function tendPatch() {
+    if (!play?.patchStream) return;
+    const want = play.patchStream();
+    if (patch && patch.id !== want) {
+      patch.ws.close();
+      patch = null;
+    }
+    if (!patch && want) {
+      const hello = play.takePatchHello();
+      if (hello) openPatch(want, hello);
+    }
+    if (patch) grantPatch(patch);
+  }
 
   // Log off and run the client's cleanup, which saves what it keeps; the goodbye goes out before
   // the socket closes.
@@ -37,6 +93,8 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
     }
     play.free();
     play = null;
+    patch?.ws.close();
+    patch = null;
     socket?.close();
     socket = null;
     canvas = null;
@@ -56,6 +114,7 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
 
   function connect(msg) {
     counted = msg.counted ?? null;
+    server = msg.server;
     const ws = new WebSocket(msg.server);
     socket = ws;
     ws.binaryType = 'arraybuffer';
@@ -113,6 +172,7 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
       for (const m of play.takeMessages()) {
         if (socket.readyState === WebSocket.OPEN) socket.send(m);
       }
+      tendPatch();
       const players = play.takeWorldPlayers?.();
       if (players !== undefined) reportPlayers(players);
       // The server's copy of the goodbye, renewed when the connections change, in case the page goes

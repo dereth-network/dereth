@@ -660,6 +660,10 @@ impl DddInterrogationResponse {
     /// The client joins a record sent in parts ([`DddDataPart`]); a server sends any other client
     /// each record in one `0xF7E2`.
     pub const FLAG_RECORD_PARTS: u32 = 0x0000_0080;
+    /// The client, playing over the server's WebSocket endpoint, can take the patch as a stream
+    /// over a second connection to that endpoint ([`DddBulkOffer`], whose port it ignores); a
+    /// server that serves no such stream patches it as before.
+    pub const FLAG_BULK_WEB: u32 = 0x0000_0100;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.

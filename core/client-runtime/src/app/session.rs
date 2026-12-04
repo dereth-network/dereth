@@ -134,12 +134,17 @@ impl<S: Shell> App<S> {
         // Drained into the screen once per frame; `HostState` is cloned into `UiShell::frame`, so
         // the queue must be emptied here or every event would be delivered again next frame.
         self.host_state.ddd = std::mem::take(&mut self.pending_ddd);
-        #[cfg(not(target_arch = "wasm32"))]
         {
-            self.host_state.patch_applying = self
+            use crate::bulk_patch::PatchSource as _;
+            #[cfg(not(target_arch = "wasm32"))]
+            let tcp = self
                 .bulk
                 .as_ref()
                 .and_then(crate::bulk_patch::BulkDownload::applying);
+            #[cfg(target_arch = "wasm32")]
+            let tcp = None;
+            self.host_state.patch_applying =
+                tcp.or_else(|| self.bulk_feed.as_ref().and_then(|f| f.applying()));
         }
         let phase = self.game_phase();
         if phase != self.host_state.phase {
@@ -778,18 +783,21 @@ impl<S: Shell> App<S> {
                     );
                     // This client's own (CD-bulk-patch): it asks for the patch as a TCP stream,
                     // in a flag the overlay extension already carries, which a server that knows
-                    // no stream ignores. The browser's client never asks.
+                    // no stream ignores. The browser's client asks for it over the server's
+                    // WebSocket endpoint instead.
                     // A stream of an earlier exchange is done with.
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.bulk = None;
                     }
-                    self.bulk_asked = cfg!(not(target_arch = "wasm32"))
-                        && self.cfg.bulk_patch
-                        && self.ddd.keeps_overlay();
+                    self.bulk_feed = None;
+                    self.bulk_asked = self.cfg.bulk_patch && self.ddd.keeps_overlay();
                     if self.bulk_asked {
-                        response.flags |=
-                            dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK;
+                        response.flags |= if cfg!(target_arch = "wasm32") {
+                            dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK_WEB
+                        } else {
+                            dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK
+                        };
                     }
                     // A server that answers recipe queries says so (`0xF7EF`); one that does not
                     // reads the bit as nothing.
@@ -954,6 +962,7 @@ impl<S: Shell> App<S> {
                             on_bulk_offer(
                                 #[cfg(not(target_arch = "wasm32"))]
                                 &mut self.bulk,
+                                (&mut self.bulk_feed, &mut self.bulk_feeds),
                                 self.bulk_asked,
                                 &mut link.net,
                                 offer,
@@ -1161,11 +1170,24 @@ impl<S: Shell> App<S> {
     /// [`crate::bulk_patch::PATCH_START_WAIT`] is declined. Once a stream has ended and every
     /// record it brought is applied, one that broke, or ended with records still pending, is
     /// declined, and the server sends what is pending as `0xF7E2`s.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn apply_bulk_records(&mut self) {
+        use crate::bulk_patch::PatchSource;
         use dereth_client_contract::pregame::DddEvent as UiDdd;
-        let frame_spacing = self.frame_spacing();
-        let Some(download) = self.bulk.as_mut() else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let share = crate::bulk_patch::frame_share(self.patch_share, self.frame_spacing());
+        // The browser paces the page's frames itself: the share is the floor alone.
+        #[cfg(target_arch = "wasm32")]
+        let share = self.patch_share;
+        if let Some(feed) = self.bulk_feed.as_mut() {
+            feed.end_if_stalled(self.patch_clock.now());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let tcp = self.bulk.as_mut().map(|d| d as &mut dyn PatchSource);
+        #[cfg(target_arch = "wasm32")]
+        let tcp: Option<&mut dyn PatchSource> = None;
+        let Some(download) =
+            tcp.or_else(|| self.bulk_feed.as_mut().map(|f| f as &mut dyn PatchSource))
+        else {
             return;
         };
         let ready = (self.ddd.manifest_seen() || self.ddd.refusal().is_some())
@@ -1182,7 +1204,7 @@ impl<S: Shell> App<S> {
             else {
                 return;
             };
-            self.bulk = None;
+            self.end_bulk();
             let pending = self.ddd.pending_wire();
             let missing = if self.ddd.manifest_seen() {
                 "the start of the patch (0xF7E7)"
@@ -1200,7 +1222,6 @@ impl<S: Shell> App<S> {
             }
             return;
         }
-        let share = crate::bulk_patch::frame_share(self.patch_share, frame_spacing);
         let began = self.patch_clock.now();
         while let Some(m) = download.next_record() {
             let bytes = m.data.len() as u64;
@@ -1222,7 +1243,7 @@ impl<S: Shell> App<S> {
             return;
         };
         let (n, bytes, secs) = download.progress();
-        self.bulk = None;
+        self.end_bulk();
         let pending = self.ddd.pending_wire();
         #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
         let mib = bytes as f64 / 1_048_576.0;
@@ -1245,6 +1266,15 @@ impl<S: Shell> App<S> {
                 link.net.session.send_ddd_bulk_decline(&pending);
             }
         }
+    }
+
+    /// The patch stream is done with, whichever kind it was.
+    fn end_bulk(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.bulk = None;
+        }
+        self.bulk_feed = None;
     }
 
     /// A patch whose `0xF7EA` has waited [`crate::bulk_patch::PATCH_START_WAIT`] by
@@ -1915,21 +1945,23 @@ pub fn character_set_from_login(
 /// `dereth_protocol::admin::DddInterrogation::PRODUCT_HIGHRES` is the same bit on the wire side.
 pub const PRODUCT_HIGHRES: u32 = 4;
 
-/// `0xF7ED`, the patch offered as a TCP stream at the server's address (CD-bulk-patch): `bulk` is
-/// the stream being read, and `asked` whether this exchange asked for one.
+/// `0xF7ED`, the patch offered as a stream (CD-bulk-patch): over TCP at the server's address on
+/// the desktop, `bulk` the stream being read; in the browser over the server's WebSocket endpoint,
+/// which the page opens, `feed` the stream it feeds and how many it has been given. `asked` is
+/// whether this exchange asked for one.
 fn on_bulk_offer(
     #[cfg(not(target_arch = "wasm32"))] bulk: &mut Option<crate::bulk_patch::BulkDownload>,
+    (feed, feeds): (&mut Option<crate::bulk_patch::BulkFeed>, &mut u32),
     asked: bool,
     net: &mut crate::net::ClientNetwork,
     offer: &dereth_protocol::admin::DddBulkOffer,
 ) {
     use crate::bulk_patch::{offer_choice, OfferChoice};
-    let can_stream = cfg!(not(target_arch = "wasm32"));
     #[cfg(not(target_arch = "wasm32"))]
-    let reading = bulk.is_some();
+    let reading = bulk.is_some() || feed.is_some();
     #[cfg(target_arch = "wasm32")]
-    let (reading, _) = (false, offer);
-    match offer_choice(can_stream, asked, reading) {
+    let reading = feed.is_some();
+    match offer_choice(true, asked, reading) {
         OfferChoice::Ignore => {
             tracing::warn!("a second patch stream was offered while one is read; it is left");
         }
@@ -1938,8 +1970,21 @@ fn on_bulk_offer(
             net.session.send_ddd_bulk_decline(&[]);
         }
         OfferChoice::Take => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                *feeds = feeds.wrapping_add(1);
+                *feed = Some(
+                    crate::bulk_patch::BulkFeed::new(offer.token, *feeds).expecting(offer.bytes),
+                );
+                tracing::info!(
+                    "the patch comes as a stream over the WebSocket: {} records, {} kB",
+                    offer.records,
+                    offer.bytes / 1024
+                );
+            }
             #[cfg(not(target_arch = "wasm32"))]
             {
+                let _ = (feed, feeds);
                 let at = net
                     .handshake_addr()
                     .zip(u16::try_from(offer.port).ok().filter(|&p| p != 0))

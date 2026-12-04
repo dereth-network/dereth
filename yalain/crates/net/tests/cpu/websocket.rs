@@ -117,6 +117,25 @@ fn only_a_page_from_a_listed_origin_is_let_in() {
     assert!(open(&none_listed, None, None).is_ok());
 }
 
+/// The world serves no patch stream: a connection that asks for the patch path is refused (`404`),
+/// while one to any other path is a game connection as before.
+/// Behaviour: none (Yalain serves no patch stream; the shared endpoint refuses its path without a route)
+#[test]
+fn the_world_refuses_the_patch_path() {
+    let e = endpoint(WebSocketSettings::default());
+    let stream = TcpStream::connect(e.local_addr()).expect("connects");
+    let request = format!("ws://{}/patch", e.local_addr())
+        .into_client_request()
+        .expect("a request");
+    let refused = match tungstenite::client(request, stream) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(e)) => Err(e),
+        Err(tungstenite::HandshakeError::Interrupted(_)) => panic!("the stream blocks"),
+    };
+    assert_eq!(refused_status(refused), StatusCode::NOT_FOUND);
+    assert!(open(&e, None, None).is_ok(), "a game connection");
+}
+
 /// Reads until the connection is closed; whether it was told why.
 fn closed(ws: &mut WebSocket<TcpStream>) -> bool {
     ws.get_ref()

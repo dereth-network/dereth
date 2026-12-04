@@ -249,7 +249,8 @@ particular should not be.
 A world with a data overlay also listens on **TCP** `port` (or `[dat_overlay] bulk_port`), where
 the Dereth client takes its data patch as one stream. Open it, inbound, for TCP; a client that
 cannot reach it is patched over UDP instead, only more slowly. `[dat_overlay] bulk = false` turns
-it off.
+it off. The browser takes the same stream through the WebSocket endpoint, so it needs no port of
+its own.
 
 With the WebSocket endpoint on ([4.7](#47-websocket-browser-clients)), open its TCP port too when
 it serves `wss://` itself. Behind a reverse proxy, open only the proxy's port (443), and keep the
@@ -531,6 +532,13 @@ server {
 Keep the proxy's read timeout longer than `idle_timeout`. Without `X-Forwarded-For` (or without
 `trusted_proxies`) every player appears to come from nginx's address, and the per-address limits
 count them all as one.
+
+**The world's update in the browser.** When the world serves its data patch as a stream
+(`[dat_overlay] bulk`, on by default), the endpoint serves it to the web client too, on a second
+connection at the game's URL with `/patch` after its path (`wss://play.example.org/ws/patch`
+above). The `location` above already passes it; a proxy that passes only one exact path must pass
+that one as well. There is nothing else to open or set: these connections count against
+`bulk_streams`, and a client that cannot open one is patched the slower way.
 
 If nginx runs on another machine, listen on a private address, set `behind_tls_proxy = true` and
 `trusted_proxies` to nginx's address, and let only nginx reach the port.

@@ -271,3 +271,5 @@ fn a_limit_counts_an_ipv6_address_by_its_64() {
     let other: std::net::IpAddr = "::ffff:203.0.113.8".parse().expect("parses");
     assert_ne!(holder_of(mapped), holder_of(other));
 }
+
+mod patch;

@@ -153,6 +153,19 @@ server's patch logic works unchanged. A server that knows the extension can do m
   the list is split; an empty list declines the whole offer. The client declines whole an offer it
   did not ask for or cannot open, and with what is pending a stream that breaks, stalls or ends
   early. A server that sees no connection within 120 seconds sends the whole offer as `0xF7E2`s.
+- **The stream in the browser.** Bit 8 of the flag word asks for the same stream over the game
+  server's WebSocket endpoint; the browser's client sets it whenever it keeps an overlay. A server
+  whose endpoint serves the stream offers it with the same `0xF7ED` to a client that plays over
+  that endpoint, and the client ignores the port: it opens a second WebSocket to the endpoint, at
+  the path `/patch` (after any path of the game's own address), and sends the hello, `DBLK`, the
+  version and the token, as one binary message. The server answers with the same bytes as the TCP
+  stream, in binary messages of at most 64 KiB. The client paces it: the server sends 4 MiB at
+  first, and then only as many bytes as the client grants, each grant a binary message of one
+  dword, and never holds more than 16 MiB granted and not yet sent. The client grants what it has
+  read while the records it has not yet written are few enough, and withholds it while they wait.
+  A server closes a connection that sends no hello within 10 seconds, one that grants nothing for
+  five minutes, and one whose token it does not know; the client then falls back as above. An
+  endpoint with no stream refuses the path (HTTP 404).
 
 ### 5.3 The recipe extension (this client and Empyrean only)
 

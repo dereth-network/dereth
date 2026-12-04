@@ -444,6 +444,49 @@ impl Play {
         })
     }
 
+    /// The patch stream the client is reading over a second WebSocket to the server, by its
+    /// number; 0 when it reads none. The page closes a connection it holds for any other.
+    #[must_use]
+    pub fn patch_stream(&self) -> u32 {
+        self.app
+            .bulk_feed
+            .as_ref()
+            .map_or(0, dereth_client_runtime::bulk_patch::BulkFeed::id)
+    }
+
+    /// Once for each stream: the hello the page sends when the stream's connection opens.
+    pub fn take_patch_hello(&mut self) -> Option<Vec<u8>> {
+        self.app
+            .bulk_feed
+            .as_mut()?
+            .take_open()
+            .map(|(_, hello)| hello)
+    }
+
+    /// The stream numbered `id`, if the client still reads it.
+    fn patch_feed(&mut self, id: u32) -> Option<&mut dereth_client_runtime::bulk_patch::BulkFeed> {
+        self.app.bulk_feed.as_mut().filter(|f| f.id() == id)
+    }
+
+    /// One message from the connection of the stream numbered `id`.
+    pub fn patch_bytes(&mut self, id: u32, bytes: &[u8]) {
+        if let Some(f) = self.patch_feed(id) {
+            f.push(bytes);
+        }
+    }
+
+    /// What the page is to grant the server on the stream numbered `id` now, if anything.
+    pub fn take_patch_grant(&mut self, id: u32) -> Option<u32> {
+        self.patch_feed(id)?.take_grant()
+    }
+
+    /// The connection of the stream numbered `id` closed, or could not open, for `reason`.
+    pub fn patch_closed(&mut self, id: u32, reason: &str) {
+        if let Some(f) = self.patch_feed(id) {
+            f.closed(reason);
+        }
+    }
+
     /// The application, for a caller that reads its state.
     #[must_use]
     pub fn app(&self) -> &App {

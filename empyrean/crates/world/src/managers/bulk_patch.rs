@@ -14,11 +14,17 @@
 //! The listener holds at most [`Limits::streams`] connections at once, each with its own thread
 //! and [`Limits::workers`] more while it sends; a connection past the cap, or from an address
 //! that holds no ticket, is closed before anything is read, and its client falls back to `0xF7E2`.
+//!
+//! A client playing over the server's WebSocket endpoint that sets `FLAG_BULK_WEB` is offered the
+//! same stream, which it reads over a second connection to the endpoint ([`Service::serve_hello`],
+//! once the server has said the endpoint serves it: [`serve_over_websocket`]). The endpoint holds
+//! such a connection to its hello, and the client to what it grants; it counts against
+//! [`Limits::streams`] only once its hello opens a ticket.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -329,15 +335,7 @@ impl Service {
         stream.set_read_timeout(Some(self.limits.hello))?;
         let mut hello = [0u8; 24];
         stream.read_exact(&mut hello)?;
-        let version = u32::from_le_bytes([hello[4], hello[5], hello[6], hello[7]]);
-        if hello[..4] != BULK_MAGIC || version != BULK_VERSION {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "not a bulk patch request",
-            ));
-        }
-        let mut token = [0u8; 16];
-        token.copy_from_slice(&hello[8..]);
+        let token = token_of(&hello)?;
         let ticket = self
             .claim(&token, ip)
             .ok_or_else(|| Error::new(ErrorKind::PermissionDenied, "no such ticket"))?;
@@ -345,13 +343,45 @@ impl Service {
         let started = Instant::now();
         let out = Patient::new(stream, self.limits.write, Instant::now);
         let (records, bytes) = self.send(out, &ticket)?;
-        let secs = started.elapsed().as_secs_f64();
-        #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
-        let mib = bytes as f64 / 1_048_576.0;
-        log::info!(
-            "[DDD] client {} took the patch as a stream: {records} records, {mib:.1} MiB in {secs:.1} s ({:.1} MiB/s)",
-            ticket.account,
-            mib / secs.max(1e-3)
+        log_sent(&ticket, records, bytes, started, "a stream");
+        Ok(())
+    }
+
+    /// The stream the hello `hello` asks for, from a client at `ip`, written to `out`: the
+    /// WebSocket endpoint's patch connection, which the endpoint has held to its hello and the
+    /// client paces. It takes one of [`Limits::streams`] only once the hello is one, and gives it
+    /// back however it ends.
+    ///
+    /// # Errors
+    /// The hello is not one, every stream is taken, its token opens no ticket from `ip`, or the
+    /// stream fails.
+    pub fn serve_hello<W: Write>(&self, hello: &[u8], ip: IpAddr, out: W) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+        let token = token_of(hello)?;
+        let held = self.held.fetch_add(1, Ordering::SeqCst) + 1;
+        let _slot = Taken(&self.held);
+        if held > self.limits.streams {
+            self.turned_away.fetch_add(1, Ordering::SeqCst);
+            return Err(Error::new(
+                ErrorKind::ConnectionRefused,
+                format!(
+                    "{} streams already open; it is patched over 0xF7E2s",
+                    self.limits.streams
+                ),
+            ));
+        }
+        self.peak.fetch_max(held, Ordering::SeqCst);
+        let ticket = self
+            .claim(&token, ip)
+            .ok_or_else(|| Error::new(ErrorKind::PermissionDenied, "no such ticket"))?;
+        let started = Instant::now();
+        let (records, bytes) = self.send(out, &ticket)?;
+        log_sent(
+            &ticket,
+            records,
+            bytes,
+            started,
+            "a stream over the WebSocket",
         );
         Ok(())
     }
@@ -412,6 +442,41 @@ impl Service {
             sent
         })
     }
+}
+
+/// One of [`Limits::streams`] a WebSocket stream holds, given back as it ends.
+struct Taken<'a>(&'a AtomicUsize);
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The token a hello carries: the magic, the version and the token, 24 bytes in all.
+fn token_of(hello: &[u8]) -> std::io::Result<[u8; 16]> {
+    let refused =
+        || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a bulk patch request");
+    let hello: &[u8; 24] = hello.try_into().map_err(|_| refused())?;
+    let version = u32::from_le_bytes([hello[4], hello[5], hello[6], hello[7]]);
+    if hello[..4] != BULK_MAGIC || version != BULK_VERSION {
+        return Err(refused());
+    }
+    let mut token = [0u8; 16];
+    token.copy_from_slice(&hello[8..]);
+    Ok(token)
+}
+
+/// The log line for a stream sent: `how` it went.
+fn log_sent(ticket: &Ticket, records: usize, bytes: u64, started: Instant, how: &str) {
+    let secs = started.elapsed().as_secs_f64();
+    #[allow(clippy::cast_precision_loss)] // Megabytes for a log line.
+    let mib = bytes as f64 / 1_048_576.0;
+    log::info!(
+        "[DDD] client {} took the patch as {how}: {records} records, {mib:.1} MiB in {secs:.1} s ({:.1} MiB/s)",
+        ticket.account,
+        mib / secs.max(1e-3)
+    );
 }
 
 /// How far past the last record written a worker may build one.
@@ -584,6 +649,21 @@ pub fn service() -> Option<&'static Arc<Service>> {
     SERVICE.get()
 }
 
+/// Whether the server's WebSocket endpoint serves the stream.
+static OVER_WEBSOCKET: AtomicBool = AtomicBool::new(false);
+
+/// The server's WebSocket endpoint serves the stream through [`Service::serve_hello`].
+pub fn serve_over_websocket() {
+    OVER_WEBSOCKET.store(true, Ordering::SeqCst);
+}
+
+/// Whether a client playing over the server's WebSocket endpoint can be offered the stream: the
+/// world listens for it ([`start`]) and the endpoint serves it ([`serve_over_websocket`]).
+#[must_use]
+pub fn over_websocket() -> bool {
+    service().is_some() && OVER_WEBSOCKET.load(Ordering::SeqCst)
+}
+
 /// The world's stream port, once [`start`] listens.
 #[must_use]
 pub fn port() -> Option<u32> {
@@ -716,6 +796,23 @@ mod tests {
         }
     }
 
+    /// The hello for `token`.
+    fn hello(token: [u8; 16]) -> Vec<u8> {
+        let mut h = super::BULK_MAGIC.to_vec();
+        h.extend_from_slice(&super::BULK_VERSION.to_le_bytes());
+        h.extend_from_slice(&token);
+        h
+    }
+
+    /// `service` holding [`ticket`] under `token`.
+    fn holding(service: &Service, token: [u8; 16]) {
+        service
+            .tickets
+            .lock()
+            .expect("tickets")
+            .insert(token, ticket());
+    }
+
     /// The whole stream as a client that never pauses takes it.
     fn whole(service: &Service, ticket: &Ticket) -> Vec<u8> {
         let mut out = Vec::new();
@@ -823,6 +920,77 @@ mod tests {
         let origin = Instant::now();
         let at = Rc::clone(at);
         move || origin + at.get()
+    }
+
+    /// Divergence: V519
+    ///
+    /// A hello over the WebSocket endpoint takes the same bytes as the TCP stream, and opens its
+    /// ticket once: a second hello with the token is refused, and the stream it held is given back.
+    #[test]
+    fn a_hello_over_the_websocket_takes_the_tcp_streams_bytes_and_opens_its_ticket_once() {
+        let service = service();
+        let expected = whole(&service, &ticket());
+        holding(&service, [7; 16]);
+        let mut out = Vec::new();
+        service
+            .serve_hello(&hello([7; 16]), Ipv4Addr::LOCALHOST.into(), &mut out)
+            .expect("the stream");
+        assert_eq!(out, expected);
+        let again = service.serve_hello(&hello([7; 16]), Ipv4Addr::LOCALHOST.into(), Vec::new());
+        assert_eq!(
+            again.map_err(|e| e.kind()),
+            Err(ErrorKind::PermissionDenied)
+        );
+        assert_eq!((service.held(), service.peak()), (0, 1));
+    }
+
+    /// Divergence: V519
+    ///
+    /// A hello from an address other than its session's opens nothing, and leaves the ticket for
+    /// its own client.
+    #[test]
+    fn a_hello_from_another_address_opens_nothing_and_leaves_the_ticket() {
+        let service = service();
+        holding(&service, [7; 16]);
+        let elsewhere = service.serve_hello(
+            &hello([7; 16]),
+            Ipv4Addr::new(192, 0, 2, 7).into(),
+            Vec::new(),
+        );
+        assert_eq!(
+            elsewhere.map_err(|e| e.kind()),
+            Err(ErrorKind::PermissionDenied)
+        );
+        assert!(service
+            .serve_hello(&hello([7; 16]), Ipv4Addr::LOCALHOST.into(), Vec::new())
+            .is_ok());
+    }
+
+    /// Divergence: V519
+    ///
+    /// What is no hello takes none of the streams and claims nothing; past the streams it may hold,
+    /// a hello is refused and its ticket kept for when one is free.
+    #[test]
+    fn what_is_no_hello_takes_no_stream_and_past_the_cap_a_ticket_is_kept() {
+        let mut service = service();
+        service.limits.streams = 1;
+        holding(&service, [7; 16]);
+        for junk in [&b"junk"[..], &[0u8; 24][..], &hello([7; 16])[..23]] {
+            let refused = service.serve_hello(junk, Ipv4Addr::LOCALHOST.into(), Vec::new());
+            assert_eq!(refused.map_err(|e| e.kind()), Err(ErrorKind::InvalidData));
+        }
+        assert_eq!((service.peak(), service.turned_away()), (0, 0));
+        service.held.store(1, std::sync::atomic::Ordering::SeqCst);
+        let busy = service.serve_hello(&hello([7; 16]), Ipv4Addr::LOCALHOST.into(), Vec::new());
+        assert_eq!(
+            busy.map_err(|e| e.kind()),
+            Err(ErrorKind::ConnectionRefused)
+        );
+        assert_eq!((service.held(), service.turned_away()), (1, 1));
+        service.held.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(service
+            .serve_hello(&hello([7; 16]), Ipv4Addr::LOCALHOST.into(), Vec::new())
+            .is_ok());
     }
 
     /// Divergence: V519

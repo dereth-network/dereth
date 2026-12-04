@@ -977,6 +977,76 @@ fn a_streamed_patch_is_applied_a_frames_share_at_a_time() {
     assert_eq!(app.ddd().pending(), 0, "every record is applied");
 }
 
+/// Behaviour: net.dat-patch.a-bulk-stream-is-applied-a-frame-share-at-a-time
+/// A stream the page feeds, in the browser, is applied as the desktop's is, three records a frame
+/// at a 3 ms share; cut short, it is declined, once its records are applied, with exactly the
+/// records still pending.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_stream_the_page_feeds_is_applied_a_frames_share_at_a_time_and_declined_if_cut_short() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-feed").expect("scratch");
+    let (manifest, begin, records) = world(&store, 20);
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+    let ticks = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&ticks);
+    app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+        Duration::from_millis(clock.fetch_add(1, Ordering::Relaxed))
+    });
+    app.patch_share = Duration::from_millis(3);
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    frame(&mut app, &mut state, &[blob(&manifest), blob(&begin)]);
+    let _ = downloaded(&mut app);
+    let _ = sent(&mut app);
+
+    // The page's connection brings ten records and part of the next, and closes.
+    let streamed = 10usize;
+    let mut bytes = Vec::new();
+    for d in &records[..=streamed] {
+        let body = write_body(d).unwrap();
+        bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&body);
+    }
+    let cut = bytes.len() - 10;
+    let mut feed = crate::bulk_patch::BulkFeed::new([5; 16], 1);
+    for piece in bytes[..cut].chunks(1000) {
+        feed.push(piece);
+    }
+    feed.closed("the connection closed");
+    app.bulk_feed = Some(feed);
+
+    let mut per_frame = Vec::new();
+    while app.bulk_feed.is_some() {
+        app.apply_bulk_records();
+        app.process_logon_event_queue(&mut NullShell, Vec::new());
+        per_frame.push(downloaded(&mut app));
+    }
+    assert_eq!(
+        per_frame,
+        [3, 3, 3, 1],
+        "three a frame, the last frame what is left"
+    );
+    let named: Vec<(u32, u32, u32)> = declines(&sent(&mut app))
+        .into_iter()
+        .flat_map(|d| d.pending)
+        .collect();
+    let mut want: Vec<(u32, u32, u32)> = records[streamed..]
+        .iter()
+        .map(|d| (0, 1, d.resource_id))
+        .collect();
+    let mut got = named;
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(got, want, "exactly what is pending");
+}
+
 /// Behaviour: net.dat-patch.a-manifests-deletions-are-written-once-whichever-comes-first
 /// A patch that only deletes, whose manifest is overtaken by its `0xF7E7`: sent in parts on either
 /// side of it, the client's `0xF7EA` waits for the last part, and the records it names read no

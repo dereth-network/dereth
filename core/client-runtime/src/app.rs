@@ -1030,6 +1030,10 @@ pub struct App<S: Shell> {
     /// The patch stream being read, when the server offered one (CD-bulk-patch).
     #[cfg(not(target_arch = "wasm32"))]
     pub bulk: Option<crate::bulk_patch::BulkDownload>,
+    /// The patch stream the page reads for the client, in the browser (CD-bulk-patch).
+    pub bulk_feed: Option<crate::bulk_patch::BulkFeed>,
+    /// How many patch streams the page has been given to read, to number the next.
+    pub bulk_feeds: u32,
     /// Whether this exchange's `0xF7E6` asked for the patch as a stream (CD-bulk-patch).
     pub bulk_asked: bool,
     /// How long a frame may spend applying the patch stream's records

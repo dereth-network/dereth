@@ -383,6 +383,8 @@ impl<S: Shell> App<S> {
             pending_ddd: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             bulk: None,
+            bulk_feed: None,
+            bulk_feeds: 0,
             bulk_asked: false,
             patch_share: crate::bulk_patch::FRAME_SHARE,
             patch_clock: crate::bulk_patch::WorkClock::default(),
