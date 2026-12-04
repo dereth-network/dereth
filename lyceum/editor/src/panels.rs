@@ -1516,6 +1516,7 @@ impl EditorApp {
     /// The world from above, centered on the camera and zoomed with the wheel: the camera's spot
     /// and heading marked, a click flies there.
     fn map_tab(&mut self, ui: &mut egui::Ui, out: &mut Vec<UiAction>) {
+        self.goto_bar(ui, out);
         let t = self.text.table();
         let Some(tex) = self.map_texture() else {
             ui.weak(t.get("map.drawing"));

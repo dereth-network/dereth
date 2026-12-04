@@ -1835,3 +1835,14 @@ batch = "Changes"
 road_line = "Road line"
 fill = "Fill"
 
+[goto]
+hint = "Go to: landblock, cell or place"
+nothing = "Nothing is named {text}."
+bookmarks = "Bookmarks"
+name_hint = "Bookmark name"
+add = "Bookmark this view"
+remove_tip = "Take this bookmark away."
+kind_bookmark = "bookmark"
+kind_town = "town"
+kind_portal = "portal"
+

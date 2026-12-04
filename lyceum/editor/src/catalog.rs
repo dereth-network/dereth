@@ -417,6 +417,18 @@ impl Towns {
         Self { own }
     }
 
+    /// Every town and landmark the world's own places document names, by its name without its
+    /// note, and where it stands on the world map (east, north); none for a world without one.
+    #[must_use]
+    pub fn named(&self) -> Vec<(String, f64, f64)> {
+        self.own.as_ref().map_or_else(Vec::new, |(places, _)| {
+            places
+                .iter()
+                .map(|p| (bare_name(&p.name).to_owned(), p.ew, p.ns))
+                .collect()
+        })
+    }
+
     /// The key of the world's own places, which the caches of what they label are named by;
     /// `None` for the notes.
     #[must_use]

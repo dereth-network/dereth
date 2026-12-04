@@ -756,6 +756,8 @@ pub struct EditorApp {
     catalog: Option<crate::catalog::Catalog>,
     /// What names the town a landblock is in: the world's own places, else the game's map's.
     pub towns: crate::catalog::Towns,
+    /// The Map tab's Go to box, and the world's camera bookmarks.
+    pub goto: goto::GotoView,
     fetching: Option<crate::database::Fetch>,
     /// The tags the user gives models, kept beside the world.
     pub tags: Tags,
@@ -1277,6 +1279,7 @@ impl EditorApp {
             radius: args.radius,
             catalog: Some(catalog),
             towns,
+            goto: goto::GotoView::of_world(&args.world),
             browser_state,
             browser_path,
             top_down: None,
@@ -2838,6 +2841,25 @@ impl EditorApp {
             }
             UiAction::Vertex(field, d) => self.step_vertex(field, d),
             UiAction::SnapStatic => self.snap_selected(),
+            UiAction::GoToPlace(place) => {
+                self.go_to_place(&place);
+                Ok(())
+            }
+            UiAction::GoToText(text) => {
+                if self.go_to_text(&text) {
+                    Ok(())
+                } else {
+                    Err(self.say_with("goto.nothing", &[("text", &text)]))
+                }
+            }
+            UiAction::AddBookmark(name) => {
+                self.add_bookmark(&name);
+                Ok(())
+            }
+            UiAction::RemoveBookmark(i) => {
+                self.remove_bookmark(i);
+                Ok(())
+            }
             UiAction::GoTo(lb, at) => {
                 self.look_at(lb, at, 40.0, self.camera.yaw.to_degrees(), -35.0);
                 Ok(())
@@ -5332,8 +5354,18 @@ impl EditorApp {
                 "loot" => self.show_tab(Tab::Loot),
                 "dungeons" => self.show_tab(Tab::Dungeons),
                 "grid" => self.show_tab(Tab::Grid),
+                "map" => self.show_tab(Tab::Map),
                 other => return Err(format!("{other:?} is not a tab to show")),
             }
+        }
+        if let Some(text) = &s.goto {
+            text.clone_into(&mut self.goto.query);
+            if !self.go_to_text(text) {
+                return Err(self.say_with("goto.nothing", &[("text", text)]));
+            }
+        }
+        if let Some(name) = &s.bookmark {
+            self.add_bookmark(name);
         }
         if let Some(item) = &s.rows_item {
             item.clone_into(&mut self.rows.filter);
@@ -5790,6 +5822,13 @@ enum UiAction {
     Vertex(Field, i32),
     SnapStatic,
     GoTo(u16, Vec3),
+    /// The camera to a place the Go to box named, or to a bookmark's view.
+    GoToPlace(goto::Place),
+    /// The camera to what the Go to box's text names: a landblock, a cell, or a place's name.
+    GoToText(String),
+    /// The camera as it stands kept as a bookmark of this name; a bookmark taken away.
+    AddBookmark(String),
+    RemoveBookmark(usize),
     /// The browser's shelf: one category (or all), one tag (or any).
     Category(Option<Category>),
     Tag(Option<String>),
@@ -6028,6 +6067,9 @@ mod rows_tab;
 
 #[path = "history_tab.rs"]
 mod history_tab;
+
+#[path = "goto.rs"]
+pub mod goto;
 
 #[path = "rules_tab.rs"]
 mod rules_tab;

@@ -531,6 +531,9 @@ pub struct Session {
     today: String,
     /// What the server's own weenies are, by class id, when the session was given them.
     retail: BTreeMap<u32, sql_ids::WeenieFacts>,
+    /// The server's points of interest: each place's name and the class of the portal whose
+    /// destination it is.
+    points: BTreeMap<String, u32>,
     /// The server's own instances by landblock, and its generators' links: each parent's
     /// children, in the order the server lists them.
     retail_instances: BTreeMap<u16, Vec<sql_ids::Instance>>,
@@ -1585,6 +1588,7 @@ impl Session {
             history: History::default(),
             today: today(),
             retail: BTreeMap::new(),
+            points: BTreeMap::new(),
             retail_instances: BTreeMap::new(),
             retail_by_class: RetailByClass::default(),
             retail_links: BTreeMap::new(),
@@ -1922,6 +1926,7 @@ impl Session {
     /// `instances`.
     fn learn_content(&mut self, content: sql_ids::ServerContent, instances: bool) {
         self.retail.extend(content.weenies);
+        self.points.extend(content.points);
         let (instances, links) = if !instances {
             (Vec::new(), Vec::new())
         } else {
@@ -2301,6 +2306,13 @@ impl Session {
     #[must_use]
     pub fn server_weenies(&self) -> &BTreeMap<u32, sql_ids::WeenieFacts> {
         &self.retail
+    }
+
+    /// The server's points of interest, by name: the class of the portal whose destination
+    /// each is.
+    #[must_use]
+    pub fn points_of_interest(&self) -> &BTreeMap<String, u32> {
+        &self.points
     }
 
     /// What the SQL says of server class `class`: a pack's copy of it (which takes its place on

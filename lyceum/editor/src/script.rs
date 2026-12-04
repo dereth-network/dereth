@@ -21,11 +21,12 @@
 //! `walk` (true walks with a body, false flies); `mode`; `model` (the static the place tool
 //! places); `filter` (what the model browser is typed to find); `shelf` (the browser's category
 //! by name, `Tree`, `Building piece`, or `all`); `show` (a tab brought forward: `definition`,
-//! `characters`, `quests`, `loot`, `rows`, `rules`, `areas`, `tables`, `history`, `dungeons` or
-//! `grid`);
+//! `characters`, `quests`, `loot`, `rows`, `rules`, `areas`, `tables`, `history`, `dungeons`,
+//! `grid` or `map`);
 //! `dungeons_shown` (which game's dungeons the Dungeons tab lists: `ac2`, `ac1` or `all`);
 //! `pull_find` (what its list of AC1's dungeons to pull is narrowed to); `rows_item` (the Rows tab's item found by its name
-//! and chosen); `add_area` (a starting area of that name given a place where the camera is);
+//! and chosen); `goto` (typed in the Map tab's Go to box and gone to, as Enter goes: a landblock,
+//! a cell or a place's name); `bookmark` (the camera kept as a bookmark of that name); `add_area` (a starting area of that name given a place where the camera is);
 //! `tables_page` (the Tables tab's page: `skills`, `heritages`, `experience`,
 //! `creature-types` or `contracts`); `tables_find` (what
 //! its list is narrowed to); `tables_contract` (the contract of that number opened on the
@@ -128,6 +129,11 @@ pub struct Step {
     pub show: Option<String>,
     /// The Rows tab's item, found by its name and chosen.
     pub rows_item: Option<String>,
+    /// What is typed in the Map tab's Go to box, gone to as Enter goes: a landblock, a cell or
+    /// a place's name.
+    pub goto: Option<String>,
+    /// The camera as it stands kept as a bookmark of this name.
+    pub bookmark: Option<String>,
     /// A starting area added where the camera is, by its name (a new one, or a place more).
     pub add_area: Option<String>,
     /// The Tables tab's page: `skills`, `heritages`, `experience`, `creature-types` or
@@ -299,6 +305,14 @@ fn step(t: &toml::Table, pack: &str) -> Result<Step, String> {
         .map(str::to_owned);
     s.rows_item = t
         .get("rows_item")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    s.goto = t
+        .get("goto")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    s.bookmark = t
+        .get("bookmark")
         .and_then(toml::Value::as_str)
         .map(str::to_owned);
     s.add_area = t

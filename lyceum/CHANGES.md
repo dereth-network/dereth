@@ -11,7 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
-
+- Go to a town, a portal's destination, a landblock or a cell from the Map tab, and keep camera bookmarks with the world.
 - Draw a road as a straight line between two clicks, and fill an area of one terrain type.
 - A History list of every change: jump to any point, or name one as a checkpoint.
 - Worlds can no longer make dungeon cells the client can't load.

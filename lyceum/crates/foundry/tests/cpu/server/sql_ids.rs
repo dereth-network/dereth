@@ -190,3 +190,24 @@ fn every_class_a_create_list_a_generator_or_an_emote_names_is_found_with_whose_r
         .iter()
         .any(|(k, v)| k == "d_Val" && v == "9"));
 }
+
+/// The server's points of interest are read by name, each with the class of the portal whose
+/// destination it is, a quote in a name taken as it is meant.
+#[test]
+fn the_servers_points_of_interest_are_read_by_name_with_their_portal() {
+    use lyceum_foundry::sql_ids::server_content;
+    let sql = "\
+CREATE TABLE `points_of_interest` (`id` int unsigned NOT NULL, `name` text NOT NULL, `weenie_Class_Id` int unsigned NOT NULL, `last_Modified` datetime NOT NULL);
+INSERT INTO `points_of_interest` VALUES (5,'Ayan Baqur',7194,'2026-10-08 05:42:10'),(72,'Holtburg',42820,'2026-10-08 05:42:10'),(90,'Linvak\\'s Tower',1234,'2026-10-08 05:42:10');
+";
+    let c = server_content(sql);
+    let points: Vec<(&str, u32)> = c.points.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+    assert_eq!(
+        points,
+        [
+            ("Ayan Baqur", 7194),
+            ("Holtburg", 42_820),
+            ("Linvak's Tower", 1234)
+        ]
+    );
+}

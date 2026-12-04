@@ -469,6 +469,9 @@ pub struct ServerContent {
     pub body_parts: BTreeMap<u32, Vec<(String, String)>>,
     /// Who names each quest, by the quest as registered ([`crate::content_check::quest_key`]).
     pub quest_uses: BTreeMap<String, QuestNamers>,
+    /// The world's points of interest: each place's name, and the class of the portal whose
+    /// destination it is.
+    pub points: BTreeMap<String, u32>,
 }
 
 /// Who names one quest among a server's weenies: the quest as first written (before any `@`),
@@ -791,6 +794,15 @@ pub fn server_content(text: &str) -> ServerContent {
         }
         if let Some((n, q)) = quest_of(row) {
             out.quests.insert(n, q);
+            return;
+        }
+        if row.table == "points_of_interest" {
+            if let (Some(name), Some(class)) = (
+                row.get("name").map(unquote_string),
+                row.get("weenie_Class_Id").and_then(number),
+            ) {
+                out.points.insert(name, class);
+            }
             return;
         }
         if row.table == "treasure_death" {
