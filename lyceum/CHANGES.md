@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+## 0.3.4 (2026-12-04)
+
 - A world's own skills, spells, experience, creature types and character creation reach its players from its release, as contracts do.
 
 ## 0.3.3 (2026-12-03)
