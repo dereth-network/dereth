@@ -180,6 +180,7 @@ impl SceneDraw {
             gpu_merge_sources: HashMap::new(),
             mip_worker: crate::mip_worker::MipWorker::new(),
             defer_mips: cfg.stream_budget.is_some(),
+            keep_object_chains: true,
             bakes: None,
             bake_threads: None,
             bakes_failed: false,
@@ -302,6 +303,7 @@ impl SceneDraw {
             #[cfg(feature = "remaster")]
             remaster_view: RefCell::new(super::remaster_view::View::default()),
             object_meshes: BTreeMap::new(),
+            chains_of_appearance: BTreeMap::new(),
             skins: BTreeMap::new(),
             skinned_bodies: true,
             skin_costs: SkinCosts::default(),

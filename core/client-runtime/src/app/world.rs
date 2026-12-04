@@ -9,6 +9,7 @@ const BACKDROP_HOUR: f32 = 0.4;
 impl<S: Shell> App<S> {
     pub(super) fn step_incoming_world_objects(&mut self, shell: &mut S) {
         let now = dereth_primitives::LocalTime(self.timer.cur_time);
+        self.make_object_chains();
         while self
             .link
             .as_mut()
@@ -33,6 +34,26 @@ impl<S: Shell> App<S> {
         self.player_teleport_use_time(shell);
         // Newly created/retired scene projections settle before the world draw, not before physics.
         self.sync_objects();
+    }
+
+    /// The server objects the waiting WorldObjects messages create, handed to the presentation
+    /// before the first is admitted ([`crate::present::Presentation::make_object_chains`]): each
+    /// that will stand in the world, the player's own excepted. Nothing is admitted or changed.
+    fn make_object_chains(&mut self) {
+        let Some(link) = self.link.as_ref() else {
+            return;
+        };
+        let creates = crate::world_objects::waiting_creates(
+            link.net.session.queued_world_objects(),
+            self.objects.player(),
+        );
+        if creates.is_empty() {
+            return;
+        }
+        let creates: Vec<_> = creates.iter().map(|(s, d)| (*s, d)).collect();
+        let store = std::sync::Arc::clone(&self.store);
+        self.present
+            .make_object_chains(&store, self.world.as_mut(), &creates);
     }
 
     /// Build the landscape around the player once the server has said where the player is.

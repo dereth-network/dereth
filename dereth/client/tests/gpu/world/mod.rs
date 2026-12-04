@@ -12,6 +12,7 @@ mod landblock_object_release;
 mod landblock_recentre;
 mod landblock_round_trip;
 mod landblock_streaming;
+mod object_chains;
 mod placement_surface_clamp;
 mod portal_space_chat_line;
 mod portal_tunnel_view;

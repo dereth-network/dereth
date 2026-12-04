@@ -117,6 +117,187 @@ impl SceneDraw {
         Ok(parts)
     }
 
+    /// The mip chains the server objects `creates` names (each its setup and description) would
+    /// make one at a time in their uploads as they are built, made together across the machine's
+    /// threads and kept, every thread joined before this returns: each object's build then takes
+    /// them from those kept ([`crate::mip_worker::Chains::Kept`]). Returns how many were made.
+    pub fn make_object_chains(
+        &mut self,
+        assets: &Arc<dereth_world_data::anim_assets::DatAnimAssets>,
+        store: &Arc<RetailDatStore>,
+        gpu: &Gpu,
+        creates: &[(DataId, &dereth_protocol::types::ObjDesc)],
+    ) -> usize {
+        if !self.land.keep_object_chains {
+            return 0;
+        }
+        let mut jobs = Vec::new();
+        #[allow(clippy::as_conversions)]
+        // LINT-OK: the image scale's shift count, as the chains' own keys cast it.
+        let scale = self.land.bake.image_scale as u32;
+        for &(setup, objdesc) in creates {
+            let key = AppearanceKey::new(setup, objdesc);
+            // An appearance already built is shared, not built again; one whose chains are all
+            // still kept takes them as it is built.
+            if self.object_meshes.contains_key(&key)
+                || self
+                    .chains_of_appearance
+                    .get(&(key.clone(), scale))
+                    .is_some_and(|keys| keys.iter().all(|k| self.land.mip_worker.has_chain(*k)))
+            {
+                continue;
+            }
+            let Some(parts) =
+                dereth_client_runtime::world_objects::parts_of_create(assets, setup, objdesc)
+            else {
+                continue;
+            };
+            let from = jobs.len();
+            self.object_chain_jobs(store, gpu, setup, &parts, false, &mut jobs);
+            let keys = jobs[from..].iter().map(|(k, _, _)| *k).collect();
+            self.chains_of_appearance.insert((key, scale), keys);
+        }
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        crate::mip_worker::build_chains(&mut self.land.mip_worker, jobs, threads)
+    }
+
+    /// The chains [`Self::build_object_meshes`] would make building `array`, in `jobs`: each part
+    /// through the files and cache its build reads.
+    fn object_chain_jobs(
+        &mut self,
+        world: &RetailDatStore,
+        gpu: &Gpu,
+        setup: DataId,
+        array: &[dereth_animation::parts::PhysicsPart],
+        is_player: bool,
+        jobs: &mut Vec<ChainJob>,
+    ) {
+        let Some((files, identity)) = self
+            .land
+            .objects
+            .as_ref()
+            .map(|l| (Arc::clone(&l.files), Arc::clone(&l.identity)))
+        else {
+            self.part_chain_jobs(world, gpu, array, is_player, None, false, jobs);
+            return;
+        };
+        let chosen = dereth_client_runtime::models::parts_for_look(
+            world,
+            &files,
+            &identity,
+            Some(setup),
+            array,
+        );
+        if chosen.iter().all(Option::is_none) {
+            self.part_chain_jobs(world, gpu, array, is_player, None, false, jobs);
+            return;
+        }
+        for (part, look) in array.iter().zip(&chosen) {
+            match look {
+                None => {
+                    match dereth_client_runtime::models::colours_for_look(&files, &identity, part) {
+                        Some((coloured, ranges)) => self.part_chain_jobs(
+                            world,
+                            gpu,
+                            std::slice::from_ref(&coloured),
+                            is_player,
+                            Some((&files, ranges)),
+                            false,
+                            jobs,
+                        ),
+                        None => self.part_chain_jobs(
+                            world,
+                            gpu,
+                            std::slice::from_ref(part),
+                            is_player,
+                            None,
+                            false,
+                            jobs,
+                        ),
+                    }
+                }
+                Some(p) => self.part_chain_jobs(
+                    &files,
+                    gpu,
+                    std::slice::from_ref(p),
+                    is_player,
+                    None,
+                    true,
+                    jobs,
+                ),
+            }
+        }
+    }
+
+    /// The chains [`Self::build_part_meshes_coloured`] would make building `array` from `store`,
+    /// through the look's cache (`from_look`) or the world's, in `jobs`: every level each part
+    /// builds, and no part the near band leaves undrawn.
+    #[allow(clippy::too_many_arguments)]
+    // LINT-OK: the build's own arguments, and where the jobs go.
+    fn part_chain_jobs(
+        &mut self,
+        store: &RetailDatStore,
+        gpu: &Gpu,
+        array: &[dereth_animation::parts::PhysicsPart],
+        is_player: bool,
+        colours: Option<(&RetailDatStore, Vec<bool>)>,
+        from_look: bool,
+        jobs: &mut Vec<ChainJob>,
+    ) {
+        let mut textures = TextureStore::with_environment_texture_detail(
+            store,
+            self.cfg.render.environment_texture_detail,
+        );
+        if let Some((look, ranges)) = colours {
+            textures = textures.with_colours_from(look, ranges);
+        }
+        let (part_degrades, levels) = (self.cfg.part_degrades, self.cfg.part_degrade_levels);
+        let land = &mut self.land;
+        let cache = match land.objects.as_mut() {
+            Some(look) if from_look => &mut look.cache,
+            _ => &mut land.bake,
+        };
+        for part in array {
+            if !(is_player || !part_degrades || cache.draws_at_near_band(store, part.gfxobj_id)) {
+                continue;
+            }
+            let record = if part_degrades && levels {
+                cache.degrade_record(store, part.gfxobj_id)
+            } else {
+                None
+            };
+            let gfxobjs: Vec<DataId> = match record {
+                Some(info) => info
+                    .degrades
+                    .iter()
+                    .map(|e| e.gfxobj_id)
+                    .filter(|id| id.0 != 0)
+                    .collect(),
+                None => vec![part.gfxobj_id],
+            };
+            for gfxobj in gfxobjs {
+                let groups = cache
+                    .geometry
+                    .entry(gfxobj)
+                    .or_insert_with(|| build_gfxobj(store, gfxobj))
+                    .clone();
+                for g in &groups {
+                    if let Some(job) = cache.chain_job(
+                        store,
+                        &textures,
+                        gpu,
+                        g,
+                        part.surface_overrides.as_ref(),
+                        &land.mip_worker,
+                        jobs,
+                    ) {
+                        jobs.push(job);
+                    }
+                }
+            }
+        }
+    }
+
     /// Turn a setup's part array into drawable meshes, exactly as [`Self::attach_character`]
     /// does for the body. Object space; the transform rides in the `PerDraw` block.
     ///
@@ -226,14 +407,21 @@ impl SceneDraw {
             };
             let build = |scene: &mut Self, gfxobj: DataId, gpu: &mut Gpu| {
                 let groups = build_gfxobj(store, gfxobj);
-                build_meshes(
+                let land = &mut scene.land;
+                let chains = if land.keep_object_chains {
+                    crate::mip_worker::Chains::Kept(&mut land.mip_worker)
+                } else {
+                    crate::mip_worker::Chains::Inline
+                };
+                build_meshes_with(
                     store,
-                    &mut scene.land.bake,
+                    &mut land.bake,
                     &textures,
                     gpu,
                     &groups,
                     part.surface_overrides.as_ref(),
                     None,
+                    chains,
                 )
                 .map_err(|e| WorldError::Render(e.to_string()))
             };
@@ -1005,6 +1193,14 @@ pub(crate) fn stamp_vertex_alpha(vertices: &mut [u8], alpha: u8) {
 /// never moves inside its block, passes its own frame and is baked flat.
 ///
 /// `overrides` is the part's clone, i.e. the `ObjDesc` half.
+/// A chain to make ahead of the builds that need it: its key, the picture's one level and the
+/// scale it is halved to.
+type ChainJob = (
+    crate::mip_worker::ChainKey,
+    dereth_primitives::TextureData,
+    dereth_render::texture::ImageScale,
+);
+
 pub(crate) fn build_meshes(
     store: &RetailDatStore,
     cache: &mut BakeCache,
@@ -1014,12 +1210,21 @@ pub(crate) fn build_meshes(
     overrides: Option<&dereth_animation::parts::SurfaceOverrides>,
     place: Option<&Frame>,
 ) -> Result<Vec<PartMesh>, RenderError> {
-    build_meshes_with(store, cache, textures, gpu, groups, overrides, place, None)
+    build_meshes_with(
+        store,
+        cache,
+        textures,
+        gpu,
+        groups,
+        overrides,
+        place,
+        crate::mip_worker::Chains::Inline,
+    )
 }
 
-/// [`build_meshes`], asking `defer` for compressed textures' mip chains. A group whose chain is
-/// still being built comes back untextured and counted in [`BakeCache::pending_surfaces`]; the
-/// caller discards the meshes and builds them again later.
+/// [`build_meshes`], with compressed textures' mip chains from `chains`. Asked of the worker, a
+/// group whose chain is still being built comes back untextured and counted in
+/// [`BakeCache::pending_surfaces`]; the caller discards the meshes and builds them again later.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_meshes_with(
     store: &RetailDatStore,
@@ -1029,7 +1234,7 @@ pub(crate) fn build_meshes_with(
     groups: &[dereth_client_runtime::models::SurfaceGroup],
     overrides: Option<&dereth_animation::parts::SurfaceOverrides>,
     place: Option<&Frame>,
-    mut defer: Option<&mut crate::mip_worker::MipWorker>,
+    mut chains: crate::mip_worker::Chains<'_>,
 ) -> Result<Vec<PartMesh>, RenderError> {
     let mut out = Vec::with_capacity(groups.len());
     for g in groups {
@@ -1037,7 +1242,7 @@ pub(crate) fn build_meshes_with(
             (store, cache, textures, gpu),
             (g.surface, g.two_sided, g.tiled),
             overrides,
-            defer.as_deref_mut(),
+            chains.reborrow(),
         )?
         else {
             continue;
@@ -1091,7 +1296,7 @@ pub(crate) fn build_ready_meshes(
             (store, cache, textures, gpu),
             (g.surface, g.two_sided, g.tiled),
             None,
-            defer.as_deref_mut(),
+            defer.as_deref_mut().into(),
         )?
         else {
             continue;
@@ -1104,12 +1309,12 @@ pub(crate) fn build_ready_meshes(
 }
 
 /// A group's surface (`surface`, two-sided, tiled) resolved as mesh building resolves it, and the
-/// alpha its vertices take; `None` while `defer` is still building the surface's mip chain.
+/// alpha its vertices take; `None` while the worker is still building the surface's mip chain.
 fn resolve_group(
     (store, cache, textures, gpu): (&RetailDatStore, &mut BakeCache, &TextureStore<'_>, &mut Gpu),
     (surface, two_sided, tiled): (Option<DataId>, bool, bool),
     overrides: Option<&dereth_animation::parts::SurfaceOverrides>,
-    defer: Option<&mut crate::mip_worker::MipWorker>,
+    chains: crate::mip_worker::Chains<'_>,
 ) -> Result<Option<(ResolvedSurface, u8)>, RenderError> {
     let appearance = cache.appearance_for(store, textures, surface, overrides);
     let key = GroupKey {
@@ -1119,12 +1324,8 @@ fn resolve_group(
         appearance,
     };
     let honour = cache.surface_translucency;
-    let r = match defer {
-        Some(w) => match cache.resolve_with(store, textures, gpu, key, Some(w))? {
-            Some(r) => r,
-            None => return Ok(None),
-        },
-        None => cache.resolve(store, textures, gpu, key)?,
+    let Some(r) = cache.resolve_with(store, textures, gpu, key, chains)? else {
+        return Ok(None);
     };
     // Surface setup's `curr_alpha` is per **surface group**, which is exactly
     // what `resolve` is keyed by, so the whole group's vertices take one word.

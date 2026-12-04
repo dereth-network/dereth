@@ -238,3 +238,46 @@ fn ui_bodies_borrow_payloads_and_keep_short_messages_distinct_from_other_events(
         "the body borrows the original storage"
     );
 }
+
+/// Behaviour: none (reading the WorldObjects queue ahead, which this client does and retail does not)
+///
+/// **The WorldObjects messages waiting for admission read in the order they will be admitted, and
+/// reading them admits none: the next admission is still the first of them.**
+#[test]
+fn the_waiting_world_object_messages_read_in_order_and_reading_admits_none() {
+    let mut session = Session::new(MockTransport::new());
+    let blobs: Vec<_> = [7u32, 8]
+        .into_iter()
+        .map(|state| {
+            write_blob(&ItemSetState {
+                id: ObjectId(42),
+                state,
+                timestamps: dereth_protocol::types::PhysicsEventStamp {
+                    instance: 1,
+                    event: 1,
+                },
+            })
+            .unwrap()
+        })
+        .collect();
+    for blob in &blobs {
+        session.transport.deliver_blob(NetQueue::WorldObjects, blob);
+    }
+    session.receive(LocalTime(9_000.0));
+    let waiting: Vec<_> = session
+        .queued_world_objects()
+        .map(|m| m.body.clone())
+        .collect();
+    assert_eq!(
+        waiting,
+        vec![blobs[0][4..].to_vec(), blobs[1][4..].to_vec()]
+    );
+    assert!(session.drain_events().next().is_none(), "nothing admitted");
+    session.begin_object_arrival(ObjectId(42), 1);
+    assert!(session.process_next_world_object(LocalTime(0.5)));
+    let events: Vec<_> = session.drain_events().collect();
+    assert!(
+        matches!(events.as_slice(),[SessionEvent::WorldObject {body,..}] if body==&blobs[0][4..])
+    );
+    assert_eq!(session.queued_world_objects().count(), 1);
+}

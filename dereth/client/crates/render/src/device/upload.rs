@@ -10,6 +10,8 @@ use dereth_primitives::TextureData;
 pub(crate) struct PreparedUpload<'a> {
     texture: Cow<'a, TextureData>,
     imgtex: bool,
+    /// Whether the compressed system-memory chain was built here.
+    built_chain: bool,
 }
 
 impl<'a> PreparedUpload<'a> {
@@ -23,6 +25,7 @@ impl<'a> PreparedUpload<'a> {
         let mut prepared = Self {
             texture: Cow::Borrowed(texture),
             imgtex,
+            built_chain: false,
         };
         if dimensions_first {
             prepared.validate_dimensions()?;
@@ -30,9 +33,15 @@ impl<'a> PreparedUpload<'a> {
         if imgtex {
             if let Some(chain) = crate::mip::compressed_system_chain(texture)? {
                 prepared.texture = Cow::Owned(chain);
+                prepared.built_chain = true;
             }
         }
         Ok(prepared)
+    }
+
+    /// Whether the compressed system-memory chain was built here.
+    pub(crate) fn built_chain(&self) -> bool {
+        self.built_chain
     }
 
     pub(crate) fn texture(&self) -> &TextureData {

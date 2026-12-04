@@ -512,6 +512,21 @@ mod imp {
             world.stream(ws, store, &mut self.gpu)
         }
 
+        /// [`dereth_client_runtime::present::Presentation::make_object_chains`]: the mip chains
+        /// `creates`' pictures will need, made together and kept.
+        pub fn make_object_chains(
+            &mut self,
+            store: &std::sync::Arc<dereth_dat::RetailDatStore>,
+            ws: Option<&mut dereth_client_runtime::world_state::WorldState>,
+            creates: &[(dereth_primitives::DataId, &dereth_protocol::types::ObjDesc)],
+        ) {
+            let (Some(world), Some(ws)) = (self.world.as_mut(), ws) else {
+                return;
+            };
+            let assets = dereth_client_runtime::world_objects::anim_assets(ws, store);
+            world.make_object_chains(&assets, store, &self.gpu, creates);
+        }
+
         /// The per-frame poll over the scene-owned `Render.*` preferences. A no-op on every frame on which none of them
         /// moved, which is every frame but the one after an options-page Apply.
         ///
@@ -1358,6 +1373,24 @@ mod imp {
         pub fn capture_bgra(&mut self) -> Result<(u32, u32, Vec<u8>), RenderError> {
             let image = self.gpu.capture()?;
             Ok((image.width, image.height, image.bgra.clone()))
+        }
+
+        /// [`crate::world_scene::SceneDraw::server_object_digest`] on this renderer's scene and
+        /// device; `None` with no scene.
+        ///
+        /// # Errors
+        /// The device's own, reading a picture back.
+        pub fn server_object_digest(&mut self) -> Result<Option<u64>, RenderError> {
+            let Some(world) = self.world.as_ref() else {
+                return Ok(None);
+            };
+            world.server_object_digest(&mut self.gpu).map(Some)
+        }
+
+        /// How many compressed mip chains this renderer's device has built in its uploads.
+        #[must_use]
+        pub fn system_chains_built(&self) -> u64 {
+            self.gpu.system_chains_built()
         }
 
         /// How many non-black pixels the last frame produced, for the startup log line and for the

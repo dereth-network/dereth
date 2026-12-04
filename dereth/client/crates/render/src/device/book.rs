@@ -9,6 +9,8 @@ use crate::{DescriptorUsage, RenderError};
 pub(crate) struct TextureBook {
     table: TextureTable,
     pub(crate) descriptors: DescriptorAllocator,
+    /// How many compressed system-memory mip chains uploads have built.
+    system_chains: u64,
 }
 
 impl TextureBook {
@@ -16,7 +18,15 @@ impl TextureBook {
         Self {
             table: TextureTable::new(),
             descriptors,
+            system_chains: 0,
         }
+    }
+    /// Count a compressed system-memory mip chain an upload built.
+    pub(crate) fn count_system_chain(&mut self, built: bool) {
+        self.system_chains += u64::from(built);
+    }
+    pub(crate) fn system_chains(&self) -> u64 {
+        self.system_chains
     }
     pub(crate) fn contains(&self, key: TextureKey) -> bool {
         self.table.contains(key)

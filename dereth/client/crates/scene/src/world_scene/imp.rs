@@ -1502,6 +1502,10 @@ pub struct SceneDraw {
     /// Two mosswarts cost one decode and one set of textures; two players in the same outfit do
     /// too, and two in different outfits do not.
     object_meshes: BTreeMap<AppearanceKey, Arc<Vec<PartLevels>>>,
+    /// The mip chains each appearance's pictures needed when its chains were last made ahead
+    /// ([`Self::make_object_chains`]), by the image scale they were made at: an appearance whose
+    /// chains are all still kept is not looked through again.
+    chains_of_appearance: BTreeMap<(AppearanceKey, u32), Vec<crate::mip_worker::ChainKey>>,
     /// Skinned bodies' meshes per appearance, for the objects whose setups have one
     /// ([`skinned::SkinTemplate`]).
     skins: BTreeMap<AppearanceKey, Arc<skinned::SkinTemplate>>,
@@ -2170,6 +2174,17 @@ impl world_objects::ObjectAppearance for DrawFollows<'_> {
         self.draw.set_character_parts(self.gpu, parts);
         self.draw.stats.upload_bytes = self.draw.worst_case_upload_bytes();
         Ok(())
+    }
+
+    fn objects_to_build(
+        &mut self,
+        _ws: &WorldState,
+        assets: &Arc<dereth_world_data::anim_assets::DatAnimAssets>,
+        creates: &[(DataId, &dereth_protocol::types::ObjDesc)],
+    ) {
+        // The chains their builds would make one at a time, made together first.
+        self.draw
+            .make_object_chains(assets, self.store, self.gpu, creates);
     }
 
     fn object_built(
@@ -2885,6 +2900,10 @@ struct LandContext {
     /// Whether a bake may leave textures pending on the worker: set with a streaming budget,
     /// that is on a connected client. Offline runs, captures and the tests bake synchronously.
     defer_mips: bool,
+    /// Whether the server objects', the body's and the emitters' pictures take their mip chains
+    /// from those [`Self::mip_worker`] keeps, made together ahead of a dispatch's new objects
+    /// ([`crate::mip_worker::Chains::Kept`]), rather than each in its upload.
+    keep_object_chains: bool,
     /// The threads that bake blocks' objects off the frame while the landscape streams over
     /// several frames; `None` before they are first wanted, or where not one could be started.
     bakes: Option<bake_worker::BakeWorker>,
@@ -3988,7 +4007,7 @@ impl<'a> ObjectBaker<'a> {
                     &textures,
                     gpu,
                     key.material,
-                    Some(w),
+                    crate::mip_worker::Chains::Deferred(w),
                 )? {
                     Some(r) => r,
                     // Its chain is being built: this bake will be taken again.

@@ -18,6 +18,13 @@
 //! One worker thread; the chain build spreads each large level over a few more threads itself.
 //! Finished chains are kept for the session, so a texture's chain is built once however often its
 //! texture is released and made again.
+//!
+//! The server objects' pictures share the kept chains ([`Chains::Kept`]) without waiting on the
+//! thread: an object is drawn from its first frame with its finished chain, so a chain it needs is
+//! made on the frame that builds the object, as the upload would make it. The chains the objects
+//! about to be built will need (those the frame's waiting object messages create, and a dispatch's
+//! new objects) are made together first, across threads, and joined before the first of them is
+//! built ([`build_chains`]); a chain kept from before is taken as it is.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -41,6 +48,128 @@ pub enum Prepared {
 }
 
 type Job = (ChainKey, TextureData, ImageScale);
+
+/// Where a compressed texture's mip chain comes from when its upload would build one.
+#[derive(Debug)]
+pub enum Chains<'a> {
+    /// Built in the upload.
+    Inline,
+    /// Taken from the worker's kept chains where it has one; made on the frame otherwise, and
+    /// kept.
+    Kept(&'a mut MipWorker),
+    /// Asked of the worker, the texture drawn by its one level until the chain is done.
+    Deferred(&'a mut MipWorker),
+}
+
+impl<'a> From<Option<&'a mut MipWorker>> for Chains<'a> {
+    fn from(defer: Option<&'a mut MipWorker>) -> Self {
+        defer.map_or(Self::Inline, Self::Deferred)
+    }
+}
+
+impl Chains<'_> {
+    /// The same, borrowed again for one call.
+    pub fn reborrow(&mut self) -> Chains<'_> {
+        match self {
+            Self::Inline => Chains::Inline,
+            Self::Kept(w) => Chains::Kept(w),
+            Self::Deferred(w) => Chains::Deferred(w),
+        }
+    }
+
+    /// Whether a texture whose chain is not ready is drawn provisionally.
+    #[must_use]
+    pub fn defers(&self) -> bool {
+        matches!(self, Self::Deferred(_))
+    }
+}
+
+/// What making compressed textures' chains for the server objects has counted.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct KeptChainStats {
+    /// Chains made together ahead of a dispatch's objects ([`build_chains`]).
+    pub built_ahead: u64,
+    /// Chains made on the frame, one at a time, while an object was built.
+    pub built_on_frame: u64,
+    /// Chains an object took from those kept.
+    pub reused: u64,
+}
+
+/// `scale_surface` then `compressed_system_chain`: the chain the upload would make of `data`
+/// halved to `scale`, which is what the worker makes. `None` where it makes none.
+fn make_chain(data: &TextureData, scale: ImageScale) -> Option<TextureData> {
+    dereth_render::texture::scale_surface(data, scale)
+        .ok()
+        .and_then(|scaled| {
+            dereth_render::mip::compressed_system_chain(&scaled)
+                .ok()
+                .flatten()
+        })
+}
+
+/// Make each of `jobs`' chains (a key, the picture's one level and the scale it is halved to)
+/// across up to `threads` threads, all of them joined before this returns, and keep them in
+/// `worker`. A key the worker has kept or is making already is skipped, and so is a repeated one.
+/// Returns how many were made.
+pub fn build_chains(
+    worker: &mut MipWorker,
+    jobs: Vec<(ChainKey, TextureData, ImageScale)>,
+    threads: usize,
+) -> usize {
+    let mut seen = HashSet::new();
+    let jobs: Vec<_> = jobs
+        .into_iter()
+        .filter(|(key, data, _)| {
+            MipWorker::needs_chain(data)
+                && !worker.ready.contains_key(key)
+                && !worker.failed.contains(key)
+                && !worker.in_flight.contains(key)
+                && seen.insert(*key)
+        })
+        .collect();
+    if jobs.is_empty() {
+        return 0;
+    }
+    let threads = threads.clamp(1, jobs.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut made: Vec<(ChainKey, Option<TextureData>)> = Vec::with_capacity(jobs.len());
+    std::thread::scope(|scope| {
+        let work = || {
+            let mut out = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((key, data, scale)) = jobs.get(i) else {
+                    break;
+                };
+                out.push((*key, make_chain(data, *scale)));
+            }
+            out
+        };
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+        made.extend(work());
+        for t in others {
+            // A thread that panicked made nothing it could hand back; those pictures' chains are
+            // made on the frame instead.
+            if let Ok(out) = t.join() {
+                made.extend(out);
+            }
+        }
+    });
+    let mut n = 0;
+    for (key, chain) in made {
+        match chain {
+            Some(c) => {
+                worker.ready.entry(key).or_insert_with(|| Arc::new(c));
+                n += 1;
+            }
+            None => {
+                worker.failed.insert(key);
+            }
+        }
+    }
+    worker.kept_stats.built_ahead += n as u64;
+    n
+}
 type Done = (ChainKey, Option<TextureData>);
 
 /// The worker thread and the chains it has made.
@@ -56,6 +185,8 @@ pub struct MipWorker {
     in_flight: HashSet<ChainKey>,
     /// Keys reported pending since the last [`Self::take_requested`].
     requested: Vec<ChainKey>,
+    /// What the server objects' chains have counted.
+    kept_stats: KeptChainStats,
 }
 
 impl MipWorker {
@@ -66,13 +197,7 @@ impl MipWorker {
         let (tx, done) = mpsc::channel::<Done>();
         let thread = crate::workers::spawn("dere mip chains", move || {
             for (key, data, scale) in rx {
-                let chain = dereth_render::texture::scale_surface(&data, scale)
-                    .ok()
-                    .and_then(|scaled| {
-                        dereth_render::mip::compressed_system_chain(&scaled)
-                            .ok()
-                            .flatten()
-                    });
+                let chain = make_chain(&data, scale);
                 if tx.send((key, chain)).is_err() {
                     break;
                 }
@@ -87,6 +212,7 @@ impl MipWorker {
             failed: HashSet::new(),
             in_flight: HashSet::new(),
             requested: Vec::new(),
+            kept_stats: KeptChainStats::default(),
         }
     }
 
@@ -168,6 +294,49 @@ impl MipWorker {
     /// The keys reported pending since the last call.
     pub fn take_requested(&mut self) -> Vec<ChainKey> {
         std::mem::take(&mut self.requested)
+    }
+
+    /// [`Chains::Kept`]'s chain for `data` under `key`: the one kept, else made now and kept;
+    /// `None` where `data` needs none, or its chain will not build (the upload then reports why).
+    pub fn kept_chain(&mut self, key: ChainKey, data: &TextureData) -> Option<Arc<TextureData>> {
+        if !Self::needs_chain(data) || self.failed.contains(&key) {
+            return None;
+        }
+        if let Some(c) = self.ready.get(&key) {
+            self.kept_stats.reused += 1;
+            return Some(Arc::clone(c));
+        }
+        let chain = Arc::new(
+            dereth_render::mip::compressed_system_chain(data)
+                .ok()
+                .flatten()?,
+        );
+        self.kept_stats.built_on_frame += 1;
+        self.ready.insert(key, Arc::clone(&chain));
+        Some(chain)
+    }
+
+    /// Whether a chain for `key` is kept.
+    #[must_use]
+    pub fn has_chain(&self, key: ChainKey) -> bool {
+        self.ready.contains_key(&key)
+    }
+
+    /// What the server objects' chains have counted.
+    #[must_use]
+    pub fn kept_stats(&self) -> KeptChainStats {
+        self.kept_stats
+    }
+
+    /// How many chains are kept, and their bytes, every level of each.
+    #[must_use]
+    pub fn kept_bytes(&self) -> (usize, usize) {
+        let bytes = self
+            .ready
+            .values()
+            .map(|c| c.levels.iter().map(Vec::len).sum::<usize>())
+            .sum();
+        (self.ready.len(), bytes)
     }
 }
 

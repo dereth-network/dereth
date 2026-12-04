@@ -218,8 +218,23 @@ impl<'a> TextureStore<'a> {
         shift: Option<&ExpandedPalette>,
     ) -> Result<TextureData, TextureError> {
         let (rsid, rs, bytes) = self.resolve(id)?;
-        let payload = rs.payload(&bytes).ok_or(TextureError::NotATexture(rsid))?;
-        self.decode_render_surface(rsid, &rs, payload, clip_map, shift)
+        self.texture_data_resolved(rsid, &rs, &bytes, clip_map, shift)
+    }
+
+    /// [`Self::texture_data_shifted`] for a picture [`Self::resolve`] has already read.
+    ///
+    /// # Errors
+    /// [`TextureError`] when the payload will not decode.
+    pub fn texture_data_resolved(
+        &self,
+        rsid: DataId,
+        rs: &RenderSurface,
+        bytes: &[u8],
+        clip_map: bool,
+        shift: Option<&ExpandedPalette>,
+    ) -> Result<TextureData, TextureError> {
+        let payload = rs.payload(bytes).ok_or(TextureError::NotATexture(rsid))?;
+        self.decode_render_surface(rsid, rs, payload, clip_map, shift)
     }
 
     /// Whether the id chain ends at a palettised `RenderSurface`, i.e. whether a shift palette can

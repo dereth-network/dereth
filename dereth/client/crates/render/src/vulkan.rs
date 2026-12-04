@@ -3570,6 +3570,12 @@ impl Gpu {
         self.texture_book.contains(key)
     }
 
+    /// How many compressed system-memory mip chains this device's uploads have built.
+    #[must_use]
+    pub fn system_chains_built(&self) -> u64 {
+        self.texture_book.system_chains()
+    }
+
     /// The slot holding the texture uploaded under `key`, while one is resident, without taking
     /// a link.
     #[must_use]
@@ -3597,6 +3603,7 @@ impl Gpu {
         // The client builds the compressed system chain before the video-memory copy.
         // Keep this after the real cache hit and on the explicit image-texture owner only.
         let mut upload = crate::device::PreparedUpload::new(t, imgtex, false)?;
+        self.texture_book.count_system_chain(upload.built_chain());
         let t = upload.texture();
         // A device without BC support gets the blocks decoded on the CPU. Declared divergence:
         // `capture_texture_level_data` then reports BGRA8 for what the source had as BC.

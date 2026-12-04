@@ -113,6 +113,16 @@ pub trait ObjectAppearance {
         driver: &MotionDriver,
         is_player: bool,
     ) -> Result<(), Self::Error>;
+    /// The server objects this dispatch is about to build, each its setup and description, in
+    /// the order it builds them, before the first: [`Self::object_built`] follows for each at the
+    /// point it always has. Nothing about the dispatch depends on what this does.
+    fn objects_to_build(
+        &mut self,
+        _ws: &WorldState,
+        _assets: &Arc<DatAnimAssets>,
+        _creates: &[(DataId, &dereth_protocol::types::ObjDesc)],
+    ) {
+    }
     /// Every create of this dispatch is done.
     fn creates_done(&mut self, ws: &WorldState);
 }
@@ -177,14 +187,7 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         hooks.removed(ws, id);
     }
     hooks.removals_done(ws);
-    let assets = match &ws.anim_assets {
-        Some(a) => Arc::clone(a),
-        None => {
-            let a = Arc::new(DatAnimAssets::new(Arc::clone(store)));
-            ws.anim_assets = Some(Arc::clone(&a));
-            a
-        }
-    };
+    let assets = anim_assets(ws, store);
 
     let local_body = ws.character.is_some();
     if !local_body {
@@ -192,7 +195,21 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
     }
     // Latched for held-object placement, which runs without the stream.
     ws.player_object = stream.player();
-    for id in stream.take_created() {
+    let created = stream.take_created();
+    // The creates below that build a server object, told to the drawing half first: read from
+    // the stream, which nothing below changes before the create it describes.
+    let creates: Vec<(DataId, &dereth_protocol::types::ObjDesc)> = created
+        .iter()
+        .filter(|&&id| !(local_body && stream.player() == Some(id)))
+        .filter_map(|&id| stream.presence(id))
+        .filter(|p| p.position.is_some() || p.parent.is_some())
+        .filter_map(|p| Some((p.setup_id?, &p.objdesc)))
+        .collect();
+    if !creates.is_empty() {
+        hooks.objects_to_build(ws, &assets, &creates);
+    }
+    drop(creates);
+    for id in created {
         // The player's own object is already in the world as the body, which local physics
         // drives: the client has one physics body for the player, not two. His description still
         // has to reach that one part array.
@@ -359,6 +376,65 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
     }
     hooks.creates_done(ws);
     Ok(())
+}
+
+/// The server objects `messages` create that will stand in the world (each its setup and
+/// description, in the order they come): every `Item_CreateObject` (`0xF745`) with a setup and a
+/// place or a holder, but the player's own.
+pub fn waiting_creates<'a>(
+    messages: impl Iterator<Item = &'a dereth_primitives::IncomingMessage>,
+    player: Option<ObjectId>,
+) -> Vec<(DataId, dereth_protocol::types::ObjDesc)> {
+    messages
+        .filter(|m| m.opcode == dereth_protocol::Opcode::ITEM_CREATE_OBJECT.0)
+        .filter_map(|m| {
+            dereth_protocol::read_body_padded::<dereth_protocol::objects::ItemCreateObject>(&m.body)
+                .ok()
+        })
+        .filter(|m| {
+            let p = &m.0.physicsdesc;
+            Some(m.0.id) != player && (p.position.is_some() || p.parent.is_some())
+        })
+        .filter_map(|m| Some((DataId(m.0.physicsdesc.setup_id?), m.0.objdesc)))
+        .collect()
+}
+
+/// The world's animation assets, made the first time they are wanted.
+pub fn anim_assets(ws: &mut WorldState, store: &Arc<RetailDatStore>) -> Arc<DatAnimAssets> {
+    match &ws.anim_assets {
+        Some(a) => Arc::clone(a),
+        None => {
+            let a = Arc::new(DatAnimAssets::new(Arc::clone(store)));
+            ws.anim_assets = Some(Arc::clone(&a));
+            a
+        }
+    }
+}
+
+/// The parts a server object created from `setup` and described by `objdesc` is drawn with, as
+/// [`prepare_object_dispatch`] builds them: the setup's parts with the description's part swaps,
+/// texture-map swaps and shift palette applied. `None` where the setup will not build. Nothing
+/// is changed.
+#[must_use]
+pub fn parts_of_create(
+    assets: &Arc<DatAnimAssets>,
+    setup: DataId,
+    objdesc: &dereth_protocol::types::ObjDesc,
+) -> Option<Vec<dereth_animation::parts::PhysicsPart>> {
+    let setup = dereth_animation::data::AnimAssets::setup(assets.as_ref(), setup)?;
+    let mut driver =
+        MotionDriver::new(Arc::clone(assets) as Arc<dyn dereth_animation::data::AnimAssets>);
+    if !driver.set_setup(setup) {
+        return None;
+    }
+    let objdesc = to_anim_objdesc(objdesc);
+    if !objdesc.part_changes.is_empty()
+        || !objdesc.texture_changes.is_empty()
+        || !objdesc.subpalettes.is_empty()
+    {
+        driver.do_obj_desc_changes_from_default(&objdesc);
+    }
+    Some(driver.part_array.parts)
 }
 
 /// The server's setup and description for the local player, applied to the body: the setup
@@ -1034,5 +1110,83 @@ mod tests {
         sync(&store, &cfg, &mut ws, &mut stream);
         assert!(!ws.objects.contains_key(&bow), "the bow is gone");
         assert_eq!(marked(&ws), [true, true, false, false, false]);
+    }
+}
+
+#[cfg(test)]
+mod waiting_creates_tests {
+    //! Behaviour: none (which waiting messages this client reads ahead, not a retail claim)
+    use super::*;
+    use dereth_primitives::{IncomingMessage, NetBlobId, NetQueue, RecipientId};
+    use dereth_protocol::objects::{ItemCreateObject, ItemDeleteObject, ObjectCreatePayload};
+    use dereth_protocol::types::physicsdesc::flags;
+
+    fn message(blob: &[u8]) -> IncomingMessage {
+        IncomingMessage {
+            opcode: u32::from_le_bytes(blob[..4].try_into().expect("an opcode")),
+            queue: NetQueue::WorldObjects,
+            sender: RecipientId(0),
+            blob_id: NetBlobId(0),
+            body: blob[4..].to_vec(),
+        }
+    }
+
+    /// `Item_CreateObject` for `id` of `setup`, standing somewhere, held, or neither.
+    fn create(id: u32, setup: u32, placed: bool, held: bool) -> IncomingMessage {
+        let mut p = ObjectCreatePayload {
+            id: ObjectId(id),
+            ..ObjectCreatePayload::default()
+        };
+        p.physicsdesc.bitfield |= flags::SETUP;
+        p.physicsdesc.setup_id = Some(setup);
+        if placed {
+            p.physicsdesc.bitfield |= flags::POSITION;
+            p.physicsdesc.position = Some(dereth_protocol::types::PositionWire::default());
+        }
+        if held {
+            p.physicsdesc.bitfield |= flags::PARENT;
+            p.physicsdesc.parent = Some((ObjectId(0x7000_0001), 1));
+        }
+        p.objdesc
+            .texture_changes
+            .push(dereth_protocol::types::TextureMapChange {
+                part_index: 0,
+                old_tex_id: 0x0500_0001,
+                new_tex_id: 0x0500_0000 | (id & 0xFFFF),
+            });
+        message(&dereth_protocol::write_blob(&ItemCreateObject(p)).expect("encodes"))
+    }
+
+    /// **The creates read ahead are those that will stand in the world, in the order they wait:
+    /// each with its setup and its own description, the player's own, an item in a container and
+    /// every other message left out.**
+    #[test]
+    fn the_creates_read_ahead_are_the_objects_that_will_stand_in_the_world() {
+        let player = 0x5000_0001;
+        let messages = [
+            create(0x7000_0001, 0x0200_0010, true, false),
+            message(
+                &dereth_protocol::write_blob(&ItemDeleteObject {
+                    id: ObjectId(0x7000_0009),
+                    instance_sequence: 1,
+                })
+                .expect("encodes"),
+            ),
+            create(player, 0x0200_0001, true, false),
+            create(0x7000_0002, 0x0200_0020, false, false),
+            create(0x7000_0003, 0x0200_0030, false, true),
+        ];
+        let creates = waiting_creates(messages.iter(), Some(ObjectId(player)));
+        let got: Vec<_> = creates
+            .iter()
+            .map(|(s, d)| (s.0, d.texture_changes.first().map(|t| t.new_tex_id)))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0x0200_0010, Some(0x0500_0001)),
+                (0x0200_0030, Some(0x0500_0003)),
+            ]
+        );
     }
 }

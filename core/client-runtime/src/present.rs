@@ -391,6 +391,16 @@ pub trait Presentation: std::fmt::Debug {
         store: &dereth_dat::RetailDatStore,
         world: Option<&mut crate::world_state::WorldState>,
     ) -> Result<(), dereth_world_data::landblock::WorldError>;
+    /// The server objects `creates` names (each its setup and description) are about to be
+    /// built, as this frame's messages are taken in: what their pictures will need may be made
+    /// now, together, so that each build takes it ready. Nothing is drawn or changed otherwise.
+    fn make_object_chains(
+        &mut self,
+        _store: &std::sync::Arc<dereth_dat::RetailDatStore>,
+        _world: Option<&mut crate::world_state::WorldState>,
+        _creates: &[(dereth_primitives::DataId, &dereth_protocol::types::ObjDesc)],
+    ) {
+    }
     /// # Errors
     /// When an object's geometry will not build.
     fn sync_objects(

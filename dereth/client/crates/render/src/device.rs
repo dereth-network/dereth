@@ -1010,6 +1010,12 @@ impl Gpu {
         dispatch!(self, g => g.has_texture_key(key))
     }
 
+    /// How many compressed system-memory mip chains this device's uploads have built.
+    #[must_use]
+    pub fn system_chains_built(&self) -> u64 {
+        dispatch!(self, g => g.system_chains_built())
+    }
+
     /// The slot holding the texture uploaded under `key`, while one is resident, without taking
     /// a link.
     #[must_use]

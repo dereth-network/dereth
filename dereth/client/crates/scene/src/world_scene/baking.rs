@@ -333,21 +333,22 @@ impl BakeCache {
         gpu: &mut Gpu,
         key: GroupKey,
     ) -> Result<ResolvedSurface, RenderError> {
-        let r = self.resolve_with(store, textures, gpu, key, None)?;
+        let r = self.resolve_with(store, textures, gpu, key, crate::mip_worker::Chains::Inline)?;
         Ok(r.expect("a resolve that defers nothing is never pending"))
     }
 
-    /// [`Self::resolve`], asking `defer` for a compressed texture's mip chain rather than
-    /// building it here. `None` when that chain is still being built: nothing is remembered and
-    /// no link is taken, so the caller throws its work away and resolves the surface again
-    /// later. See [`crate::mip_worker`].
+    /// [`Self::resolve`], with a compressed texture's mip chain from `chains`: asked of the worker
+    /// rather than built here ([`crate::mip_worker::Chains::Deferred`]), or taken from those it
+    /// keeps ([`crate::mip_worker::Chains::Kept`]). `None` when that chain is still being built:
+    /// nothing is remembered and no link is taken, so the caller throws its work away and
+    /// resolves the surface again later. See [`crate::mip_worker`].
     pub(crate) fn resolve_with(
         &mut self,
         store: &RetailDatStore,
         textures: &TextureStore<'_>,
         gpu: &mut Gpu,
         key: GroupKey,
-        defer: Option<&mut crate::mip_worker::MipWorker>,
+        chains: crate::mip_worker::Chains<'_>,
     ) -> Result<Option<ResolvedSurface>, RenderError> {
         if let Some(r) = self.surfaces.get(&key).copied() {
             if let Some(slot) = r.texture {
@@ -362,7 +363,7 @@ impl BakeCache {
             .provisional
             .get(&key)
             .copied()
-            .filter(|_| defer.is_some())
+            .filter(|_| chains.defers())
         {
             if let Some(slot) = r.texture {
                 *self.links.entry(slot.0).or_insert(0) += 1;
@@ -389,7 +390,7 @@ impl BakeCache {
             &key,
             self.image_scale,
             &mut built,
-            defer,
+            chains,
             prefetched.as_deref(),
             self.held,
             key.surface
@@ -612,6 +613,82 @@ impl BakeCache {
             _ => None,
         };
         SurfaceAppearance { texture, palette }
+    }
+
+    /// The mip chain resolving `group`'s surface (with `overrides`) would make in its upload, as a
+    /// job for [`crate::mip_worker::build_chains`]: its key, the picture's one level and the scale
+    /// it is halved to. `None` where the resolve makes none: a surface this cache has resolved
+    /// already, a picture held back for the remaster, one the device holds or `worker` keeps, a
+    /// palettised or uncached picture, one already in `queued`, or one that needs no chain. Only
+    /// a block-compressed picture is read.
+    #[allow(clippy::too_many_arguments)]
+    // LINT-OK: the resolve's own inputs, and the jobs already found.
+    pub(crate) fn chain_job(
+        &mut self,
+        store: &RetailDatStore,
+        textures: &TextureStore<'_>,
+        gpu: &Gpu,
+        group: &dereth_client_runtime::models::SurfaceGroup,
+        overrides: Option<&dereth_animation::parts::SurfaceOverrides>,
+        worker: &crate::mip_worker::MipWorker,
+        queued: &[(
+            crate::mip_worker::ChainKey,
+            dereth_primitives::TextureData,
+            dereth_render::texture::ImageScale,
+        )],
+    ) -> Option<(
+        crate::mip_worker::ChainKey,
+        dereth_primitives::TextureData,
+        dereth_render::texture::ImageScale,
+    )> {
+        let appearance = self.appearance_for(store, textures, group.surface, overrides);
+        let key = GroupKey {
+            surface: group.surface,
+            two_sided: group.two_sided,
+            tiled: group.tiled,
+            appearance,
+        };
+        if self.surfaces.contains_key(&key) || self.held.is_some() {
+            return None;
+        }
+        let texture_id = key.appearance.texture.or(key.surface)?;
+        // Only a block-compressed picture gets a chain; any other is not decoded. A shift palette
+        // changes a palettised picture only, so the key is the one the resolve uploads under.
+        let (rsid, rs, bytes) = textures.resolve(texture_id).ok()?;
+        if !matches!(
+            dereth_render::PixelFormatId::from_raw(rs.format),
+            dereth_render::PixelFormatId::Dxt1
+                | dereth_render::PixelFormatId::Dxt2
+                | dereth_render::PixelFormatId::Dxt3
+                | dereth_render::PixelFormatId::Dxt4
+                | dereth_render::PixelFormatId::Dxt5
+        ) {
+            return None;
+        }
+        let (texture_key, _) = super::appearance::resolved_key(rsid, &rs, false);
+        if texture_key.is_uncached() || gpu.has_texture_key(texture_key) {
+            return None;
+        }
+        #[allow(clippy::as_conversions)]
+        // LINT-OK: the image scale's shift count, as its own casts elsewhere.
+        let chain_key = (texture_key.raw(), self.image_scale as u32);
+        if worker.has_chain(chain_key) || queued.iter().any(|(k, _, _)| *k == chain_key) {
+            return None;
+        }
+        let clip_map = key
+            .surface
+            .and_then(|id| read_surface(store, id))
+            .is_some_and(|s| {
+                s.surface_type & dereth_render::surface::surface_type::BASE1_CLIPMAP != 0
+            });
+        let data = textures
+            .texture_data_resolved(rsid, &rs, &bytes, clip_map, None)
+            .ok()?;
+        crate::mip_worker::MipWorker::needs_chain(&data).then_some((
+            chain_key,
+            data,
+            self.image_scale,
+        ))
     }
 }
 impl SceneDraw {
@@ -1215,6 +1292,73 @@ impl SceneDraw {
     // Reported one queue at a time rather than as a sum because they fail for six different
     // reasons and a growth station has to name which drain stopped.
     // -----------------------------------------------------------------------------------
+
+    /// What making the server objects' mip chains has counted
+    /// ([`crate::mip_worker::Chains::Kept`]).
+    #[must_use]
+    pub fn kept_chain_stats(&self) -> crate::mip_worker::KeptChainStats {
+        self.land.mip_worker.kept_stats()
+    }
+
+    /// How many mip chains the scene keeps for the session, and their bytes.
+    #[must_use]
+    pub fn kept_chain_bytes(&self) -> (usize, usize) {
+        self.land.mip_worker.kept_bytes()
+    }
+
+    /// Whether the server objects', the body's and the emitters' pictures take their mip chains
+    /// from those the scene keeps, made together ahead of a dispatch's new objects (the default),
+    /// or each builds its own in its upload.
+    pub fn keep_object_chains(&mut self, on: bool) {
+        self.land.keep_object_chains = on;
+    }
+
+    /// Each server object the scene draws, and the appearance it draws with, in id order.
+    #[must_use]
+    pub fn drawn_object_appearances(&self) -> Vec<(ObjectId, String)> {
+        self.object_draws
+            .iter()
+            .map(|(id, o)| (*id, format!("{:?}", o.appearance)))
+            .collect()
+    }
+
+    /// A digest of every server object's drawing, for the tests that compare two ways of building
+    /// it: each object and the appearance it draws, and each appearance's meshes, level by level,
+    /// with every byte of every level of each mesh's picture as the device holds it.
+    ///
+    /// # Errors
+    /// The device's own, reading a picture back.
+    pub fn server_object_digest(&self, gpu: &mut Gpu) -> Result<u64, RenderError> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::hash::DefaultHasher::new();
+        for (id, o) in &self.object_draws {
+            id.hash(&mut h);
+            format!("{:?}", o.appearance).hash(&mut h);
+        }
+        for (key, meshes) in &self.object_meshes {
+            format!("{key:?}").hash(&mut h);
+            for part in meshes.iter() {
+                for mesh in part.all() {
+                    mesh.key.hash(&mut h);
+                    mesh.alpha_ref.hash(&mut h);
+                    mesh.subset_mask.hash(&mut h);
+                    mesh.vertices.hash(&mut h);
+                    let Some(slot) = mesh.texture else {
+                        false.hash(&mut h);
+                        continue;
+                    };
+                    true.hash(&mut h);
+                    for level in 0u16.. {
+                        let Ok(t) = gpu.capture_texture_level_data(slot, level) else {
+                            break;
+                        };
+                        (t.format as u32, t.width, t.height, &t.levels).hash(&mut h);
+                    }
+                }
+            }
+        }
+        Ok(h.finish())
+    }
 
     /// How many surface resolves waited on the mip worker, ever: left pending, or drawn by
     /// their provisional textures meanwhile. See [`crate::mip_worker`].

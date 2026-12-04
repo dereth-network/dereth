@@ -384,9 +384,10 @@ pub(super) fn resolve_surface(
     // `(uploaded w, uploaded h, source w, source h)` for the caller's census. `None` when this
     // surface uploaded nothing.
     built: &mut Option<(u32, u32, u32, u32)>,
-    // Where a compressed texture's mip chain comes from when it is not ready: `None` builds it
-    // here, as the upload always has; `Some` asks the worker and reports the surface pending.
-    defer: Option<&mut crate::mip_worker::MipWorker>,
+    // Where a compressed texture's mip chain comes from: built in the upload, taken from those
+    // kept (made here and kept when there is none), or asked of the worker, the surface then
+    // reported pending.
+    chains: crate::mip_worker::Chains<'_>,
     // The surface's picture, decoded and scaled off the frame, where it was.
     prefetched: Option<&PrefetchedTexture>,
     // The texel a textured surface takes in place of its picture while the remaster draws the
@@ -450,11 +451,26 @@ pub(super) fn resolve_surface(
             // the image scale there as well: a key the device already holds is a cache hit and
             // builds nothing, and an uncached key has no identity for the worker to remember it
             // by.
-            let prepared = match defer {
-                Some(w) if !texture_key.is_uncached() && !gpu.has_texture_key(texture_key) => {
-                    #[allow(clippy::as_conversions)]
-                    // LINT-OK: the image scale's shift count, as its own casts elsewhere.
-                    w.prepare_scaled((texture_key.raw(), image_scale as u32), &data, halve)
+            #[allow(clippy::as_conversions)]
+            // LINT-OK: the image scale's shift count, as its own casts elsewhere.
+            let chain_key = (texture_key.raw(), image_scale as u32);
+            let wants_chain = !texture_key.is_uncached() && !gpu.has_texture_key(texture_key);
+            // The picture halved to the image scale where a kept chain was looked for, so it is
+            // not halved twice.
+            let mut halved = None;
+            let prepared = match chains {
+                crate::mip_worker::Chains::Deferred(w) if wants_chain => {
+                    w.prepare_scaled(chain_key, &data, halve)
+                }
+                // Halved to the image scale first, as the upload's own chain is made from.
+                crate::mip_worker::Chains::Kept(w) if wants_chain => {
+                    if halve != dereth_render::texture::ImageScale::FullRes {
+                        halved = Some(dereth_render::texture::scale_surface(&data, halve)?);
+                    }
+                    match w.kept_chain(chain_key, halved.as_ref().unwrap_or(&data)) {
+                        Some(chain) => crate::mip_worker::Prepared::Ready(chain),
+                        None => crate::mip_worker::Prepared::NotNeeded,
+                    }
                 }
                 _ => crate::mip_worker::Prepared::NotNeeded,
             };
@@ -466,9 +482,14 @@ pub(super) fn resolve_surface(
                 provisional = true;
                 Some(gpu.upload_texture_keyed(texture_key, &data)?)
             } else {
+                let ready;
                 let data = match prepared {
                     crate::mip_worker::Prepared::Ready(chain) => {
-                        std::borrow::Cow::Owned((*chain).clone())
+                        ready = chain;
+                        std::borrow::Cow::Borrowed(&*ready)
+                    }
+                    crate::mip_worker::Prepared::NotNeeded if halved.is_some() => {
+                        std::borrow::Cow::Owned(halved.take().expect("halved"))
                     }
                     // Texture upload creates the device texture at the current texture scale,
                     // not at the source extent; see [`dereth_render::texture::scale_surface`] for
@@ -671,6 +692,18 @@ pub(super) fn combined_key(
     let Ok((rsid, rs, _)) = textures.resolve(id) else {
         return (UNCACHED, false);
     };
+    resolved_key(rsid, &rs, shift.is_some())
+}
+
+/// [`combined_key`] for a picture already resolved to `rsid` and `rs`, with a shift palette or
+/// not (`shifted`).
+pub(super) fn resolved_key(
+    rsid: DataId,
+    rs: &dereth_assets::RenderSurface,
+    shifted: bool,
+) -> (dereth_render::TextureKey, bool) {
+    use dereth_render::TextureKey;
+    const UNCACHED: TextureKey = TextureKey::UNCACHED;
     // A `RenderSurface` id of zero would make this key indistinguishable from
     // the untyped shape `(colour, 0)` of a solid-colour key, and would
     // also make `(0, 0)` reachable as a "cached" key. `TextureSpace` settles the first by
@@ -687,7 +720,7 @@ pub(super) fn combined_key(
         dereth_render::PixelFormatId::from_raw(rs.format),
         dereth_render::PixelFormatId::P8 | dereth_render::PixelFormatId::Index16
     );
-    if shift.is_some() && palettised {
+    if shifted && palettised {
         return (UNCACHED, palettised);
     }
     let key = rs.default_palette_id.map_or_else(

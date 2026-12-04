@@ -103,6 +103,12 @@ impl<T: Transport> Session<T> {
         true
     }
 
+    /// The WorldObjects messages waiting for admission, in the order they will be admitted.
+    /// Reading them admits nothing.
+    pub fn queued_world_objects(&self) -> impl Iterator<Item = &IncomingMessage> {
+        self.queues.world_objects.iter()
+    }
+
     /// One authoritative WorldObjects admission, against the owner table AFTER the preceding
     /// message's host work. No coarse-tick recheck or second PropertySequenceGate pass belongs here.
     pub fn process_next_world_object(&mut self, object_now: LocalTime) -> bool {

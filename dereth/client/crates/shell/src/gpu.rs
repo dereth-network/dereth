@@ -1122,6 +1122,15 @@ mod imp {
             SceneRenderer::sync_objects(self, store, stream, world)
         }
 
+        fn make_object_chains(
+            &mut self,
+            store: &std::sync::Arc<dereth_dat::RetailDatStore>,
+            world: Option<&mut dereth_client_runtime::world_state::WorldState>,
+            creates: &[(dereth_primitives::DataId, &dereth_protocol::types::ObjDesc)],
+        ) {
+            SceneRenderer::make_object_chains(self, store, world, creates);
+        }
+
         fn prepare_object_dispatch(
             &mut self,
             store: &std::sync::Arc<dereth_dat::RetailDatStore>,

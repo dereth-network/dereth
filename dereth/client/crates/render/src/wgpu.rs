@@ -1801,6 +1801,12 @@ impl Gpu {
         self.texture_book.contains(key)
     }
 
+    /// How many compressed system-memory mip chains this device's uploads have built.
+    #[must_use]
+    pub fn system_chains_built(&self) -> u64 {
+        self.texture_book.system_chains()
+    }
+
     /// The slot holding the texture uploaded under `key`, while one is resident, without taking
     /// a link.
     #[must_use]
@@ -1819,6 +1825,7 @@ impl Gpu {
             return Ok(TextureSlot(slot));
         }
         let mut upload = crate::device::PreparedUpload::new(t, imgtex, true)?;
+        self.texture_book.count_system_chain(upload.built_chain());
         // WebGPU has no swizzled views: a one-byte white texture is stored four bytes a texel.
         upload.widen();
         let t = upload.texture();
