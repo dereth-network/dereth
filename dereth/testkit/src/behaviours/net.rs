@@ -566,6 +566,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-record-sent-in-parts-is-joined-in-any-order",
+        says: "A record too long for one message, sent in parts, is taken only once every part \
+               has come, in whatever order, and is then the record it was cut from, written as \
+               one that came whole; a part naming an index past its count, or parts that make \
+               another record than the one they name, are dropped.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-RECORD-PARTS"),
+        station: "dereth-client-runtime::lib::ddd::tests::a_record_sent_in_parts_is_taken_whole_once_every_part_has_come_in_any_order",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "net.dat-patch.a-record-the-manifest-does-not-name-is-refused",
         says: "With the world's overlay manifest in hand, a downloaded record whose bytes are not \
                the ones the manifest names is refused and not written, and the one it names is.",

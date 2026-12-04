@@ -111,6 +111,10 @@ pub struct SessionData {
     pub bulk: Option<crate::managers::bulk_patch::BulkPending>,
     /// Not ACE (V566): when this session last asked what its character's items make.
     pub last_recipe_query: Option<DotNetDateTime>,
+    /// Not ACE (V597): this session's client joins a record sent in parts.
+    pub record_parts: bool,
+    /// Not ACE (V597): the parts of a record sent in parts still to go, ahead of the next record.
+    pub ddd_parts: VecDeque<crate::network::game_messages::game_message::GameMessage>,
 }
 
 impl Default for SessionData {
@@ -145,6 +149,8 @@ impl Default for SessionData {
             overlay_asked_again: false,
             bulk: None,
             last_recipe_query: None,
+            record_parts: false,
+            ddd_parts: VecDeque::new(),
         }
     }
 }
@@ -485,14 +491,126 @@ pub fn process_ddd_queue(w: &mut World, session: SessionId) {
         s.begin_ddd_sent_time = DotNetDateTime::MIN_VALUE;
     }
 
-    let data_file = s.ddd_data_queue.as_mut().and_then(VecDeque::pop_front);
-    if let Some((dat_file_id, dat_database_type)) = data_file {
-        let msg = game_message_ddd_data_message(w, dat_file_id, dat_database_type);
+    if let Some(msg) = next_ddd_message(w, session) {
         enqueue_send(w, session, msg);
         if let Some(limiter) = w.sessions.ddd_data_queue_rate_limiter.as_mut() {
             limiter.register_event(&clock);
         }
     }
+}
+
+/// Not ACE (V597): the most bytes of a record's `0xF7E2` body one `0xF7F3` part carries, and so the
+/// longest `0xF7E2` a client that joins parts is sent whole: 8 MiB, under a third of what one
+/// message can carry (`MAX_MESSAGE_BYTES`, about 28 MiB). A part is then about 18,700 fragments,
+/// so a lost fragment holds up at most 8 MiB of the record behind it, a part goes in about eight
+/// seconds at the patch's default 1 MiB a second, the progress moves within a long record, and
+/// every record a world holds now but its region (the largest textures are 4 MiB) goes whole, as
+/// before.
+pub const RECORD_PART_BYTES: usize = 8 << 20;
+
+/// Not ACE (V597): the next message of `session`'s patch: the next part of a record sent in parts,
+/// else the next record's. A record whose `0xF7E2` body passes [`RECORD_PART_BYTES`] goes to a
+/// client that joins parts as `0xF7F3`s of that many bytes, the first now and the rest ahead of
+/// the next record; to any other client it goes whole while it fits one message, and past that the
+/// client is booted and told why (it could never finish its patch) and nothing is sent. `None`
+/// once the patch has nothing more to send, or the client is booted.
+fn next_ddd_message(
+    w: &mut World,
+    session: SessionId,
+) -> Option<crate::network::game_messages::game_message::GameMessage> {
+    use crate::network::game_messages::game_message::GameMessage;
+    let s = w.sessions.get_mut(session)?;
+    if let Some(part) = s.ddd_parts.pop_front() {
+        return Some(part);
+    }
+    let (dat_file_id, dat_database_type) = s.ddd_data_queue.as_mut()?.pop_front()?;
+    let joins = s.record_parts;
+    let msg = game_message_ddd_data_message(w, dat_file_id, dat_database_type);
+    // The body after the opcode.
+    let body = msg.data.get(4..).unwrap_or_default();
+    if body.len() <= RECORD_PART_BYTES {
+        return Some(msg);
+    }
+    if joins {
+        let parts = record_parts(body, RECORD_PART_BYTES);
+        let mut parts = parts.into_iter().map(|part| {
+            let mut m = GameMessage::new(
+                crate::network::game_messages::game_message_opcode::GameMessageOpcode::DDD_DataPart,
+                empyrean_net::GameMessageGroup::DatabaseQueue,
+            );
+            m.write_proto(&part);
+            m
+        });
+        let first = parts.next();
+        if let Some(s) = w.sessions.get_mut(session) {
+            s.ddd_parts.extend(parts);
+        }
+        log::info!(
+            "[DDD] record 0x{dat_file_id:08X} of the {dat_database_type:?} file is {} bytes: \
+             sent in parts",
+            body.len()
+        );
+        return first;
+    }
+    if msg.data.len() <= empyrean_net::message_fragment::MAX_MESSAGE_BYTES {
+        return Some(msg);
+    }
+    let account = w
+        .sessions
+        .get(session)
+        .and_then(|s| s.account.clone())
+        .unwrap_or_default();
+    log::error!(
+        "[DDD] client {account} is booted: record 0x{dat_file_id:08X} of the {dat_database_type:?} \
+         file is {} bytes, past the {} one message can carry, and the client takes no record in \
+         parts, so its patch could never finish",
+        msg.data.len(),
+        empyrean_net::message_fragment::MAX_MESSAGE_BYTES
+    );
+    let boot = crate::network::game_messages::messages::game_message_boot_account::game_message_boot_account(
+        Some(&format!(
+            " because {}",
+            crate::network::handlers::ddd_handler::RECORD_TOO_LONG_REASON
+        )),
+    );
+    if let Some(s) = w.sessions.get_mut(session) {
+        s.ddd_data_queue = None;
+    }
+    let now = w.now;
+    w.net.terminate(
+        session,
+        empyrean_net::enums::session_termination_reason::SessionTerminationReason::DATsPatchingDisabled,
+        Some(boot.into_outbound()),
+        String::new(),
+        now,
+    );
+    None
+}
+
+/// Not ACE (V597): record `body`, a `0xF7E2`'s body past `most` bytes, as the `0xF7F3` parts of at
+/// most `most` bytes each that a client joins back into it.
+#[must_use]
+pub fn record_parts(body: &[u8], most: usize) -> Vec<dereth_protocol::admin::DddDataPart> {
+    // The record's file and id lead its body: the data file's wire pair, then the record's type
+    // and id.
+    let word = |at: usize| {
+        body.get(at..at + 4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map_or(0, u32::from_le_bytes)
+    };
+    let chunks: Vec<&[u8]> = body.chunks(most.max(1)).collect();
+    let count = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
+    (0u32..)
+        .zip(chunks)
+        .map(|(index, bytes)| dereth_protocol::admin::DddDataPart {
+            dat_file_type: word(0),
+            dat_file_id: word(4),
+            resource_id: word(12),
+            index,
+            count,
+            bytes: bytes.to_vec(),
+        })
+        .collect()
 }
 
 /// Not ACE (V437): the most patch records one world tick sends one client that keeps overlays.
@@ -536,12 +654,9 @@ fn process_overlay_ddd_queue(w: &mut World, session: SessionId, clock: &Snapshot
         if s.overlay_window.1 >= budget {
             return;
         }
-        let Some((dat_file_id, dat_database_type)) =
-            s.ddd_data_queue.as_mut().and_then(VecDeque::pop_front)
-        else {
+        let Some(msg) = next_ddd_message(w, session) else {
             return;
         };
-        let msg = game_message_ddd_data_message(w, dat_file_id, dat_database_type);
         let sent = msg.data.len() as u64;
         if let Some(s) = w.sessions.get_mut(session) {
             s.overlay_window.1 += sent;

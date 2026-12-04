@@ -657,6 +657,9 @@ impl DddInterrogationResponse {
     /// The client joins a world's manifest sent in parts ([`DddOverlayManifest::part`]); a
     /// server sends any other client its manifest in one message.
     pub const FLAG_MANIFEST_PARTS: u32 = 0x0000_0040;
+    /// The client joins a record sent in parts ([`DddDataPart`]); a server sends any other client
+    /// each record in one `0xF7E2`.
+    pub const FLAG_RECORD_PARTS: u32 = 0x0000_0080;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.
@@ -867,6 +870,48 @@ impl Message for DddData {
         w.u32(self.version);
         w.u32(self.data_size);
         w.bytes(&self.data);
+        Ok(())
+    }
+}
+
+/// `0xF7F3 DDD_DataPartMessage` (S2C, queue 5): not a retail message. One part of a record whose
+/// `0xF7E2` is too long to send whole, sent in parts only to a client that set
+/// [`DddInterrogationResponse::FLAG_RECORD_PARTS`]. Each part names the record (the data file's
+/// wire pair and the record's id), its index from 0 of `count`, and carries its share of the
+/// record's `0xF7E2` body: the parts joined in index order are that body, which the client takes as
+/// the [`DddData`] it is, once every part has come.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DddDataPart {
+    pub dat_file_type: u32,
+    pub dat_file_id: u32,
+    pub resource_id: u32,
+    pub index: u32,
+    pub count: u32,
+    /// This part's share of the record's `0xF7E2` body: the rest of the message.
+    pub bytes: Vec<u8>,
+}
+
+impl Message for DddDataPart {
+    const OPCODE: Opcode = Opcode::DDD_DATA_PART;
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        Ok(Self {
+            dat_file_type: r.u32()?,
+            dat_file_id: r.u32()?,
+            resource_id: r.u32()?,
+            index: r.u32()?,
+            count: r.u32()?,
+            bytes: r.rest().to_vec(),
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), MessageError> {
+        w.u32(self.dat_file_type);
+        w.u32(self.dat_file_id);
+        w.u32(self.resource_id);
+        w.u32(self.index);
+        w.u32(self.count);
+        w.bytes(&self.bytes);
         Ok(())
     }
 }
@@ -1777,6 +1822,29 @@ mod tests {
         let mut bad = 2u32.to_le_bytes().to_vec();
         bad.extend_from_slice(&[0xFF, 0xFE, 0, 0]);
         assert!(crate::read_body::<WorldPlaces>(&bad).is_err());
+    }
+
+    /// A part of a record sent in parts reads back as written: the record's file and id, its index
+    /// and count, then its share of the record's body to the message's end, at an opcode no retail
+    /// message uses.
+    ///
+    /// Behaviour: none (the record part message's own round trip)
+    #[test]
+    fn a_record_part_round_trips() {
+        let part = DddDataPart {
+            dat_file_type: 0,
+            dat_file_id: 1,
+            resource_id: 0x1300_0004,
+            index: 3,
+            count: 7,
+            bytes: vec![1, 2, 3, 4, 5],
+        };
+        let body = write_body(&part).unwrap();
+        assert_eq!(body.len(), 20 + 5);
+        assert_eq!(&body[8..12], &0x1300_0004u32.to_le_bytes());
+        assert_eq!(round_trip::<DddDataPart>(&body), part);
+        assert_eq!(DddDataPart::OPCODE.0, 0xF7F3);
+        assert!(Opcode(0xF7F3).info().is_none(), "no retail message");
     }
 
     #[test]

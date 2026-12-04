@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Worlds with very large records, like New Dereth, now finish patching in the browser.
 
 ## 0.4.3 (2026-12-04)
 - Fixed a world's own contracts never showing in the journal.

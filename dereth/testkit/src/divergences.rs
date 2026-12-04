@@ -297,8 +297,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                  there rather than deleting them. With a server that sends the world's overlay \
                  manifest, an overlay made against other files, for a blocked world or for \
                  another world's folder is refused, and every record is checked against the \
-                 manifest; a manifest too long for one message comes in parts, taken once every \
-                 part is in, and the deletions it names are written whether it comes before the \
+                 manifest; a manifest or a record too long for one message comes in parts, taken \
+                 once every part is in, and the deletions it names are written whether it comes before the \
                  start of the patch or after it. The end of a patch waits for a manifest's missing \
                  parts a minute at most, and then goes without them. A refused world is not \
                  played: the session ends before the character list, and a refusal the client can \

@@ -127,6 +127,11 @@ pub const OVERLAY_NOT_KEPT_REASON: &str = "this world changes the game's data fi
 /// is booted (the account-booted message puts it after "because").
 pub const PATCH_TOO_LONG_REASON: &str = "this world's data update is too large to send";
 
+/// Not ACE (V597): why a client is booted when a record of its patch is too long for one message
+/// and it takes no record in parts (the account-booted message puts it after "because").
+pub const RECORD_TOO_LONG_REASON: &str =
+    "this world's data update holds a record too large for your client. Update Dereth to play this world";
+
 /// The client's iteration lists: boot it when its dats are newer than the server's; when they
 /// are older, start patching (or boot it when patching is off); otherwise end DDD at once.
 pub fn ddd_interrogation_response(
@@ -241,6 +246,11 @@ pub fn ddd_interrogation_response_within(
     // DIVERGE (V591): a client that joins a manifest sent in parts is sent a long one so.
     let in_parts =
         asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_MANIFEST_PARTS != 0;
+    // DIVERGE (V597): and one that joins a record sent in parts is sent a long one so.
+    if let Some(s) = w.sessions.get_mut(session) {
+        s.record_parts =
+            asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_RECORD_PARTS != 0;
+    }
     let mut client_bases = extension
         .as_ref()
         .map(dat_overlay::ClientBases::of)

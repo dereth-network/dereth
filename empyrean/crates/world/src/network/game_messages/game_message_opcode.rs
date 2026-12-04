@@ -104,4 +104,6 @@ impl GameMessageOpcode {
     pub const RecipeAnswer: Self = Self(0xF7F1);
     /// Not ACE (V578): the world's own places document.
     pub const WorldPlaces: Self = Self(0xF7F2);
+    /// Not ACE (V597): `0xF7F3`, one part of a record too long for one `0xF7E2`.
+    pub const DDD_DataPart: Self = Self(0xF7F3);
 }

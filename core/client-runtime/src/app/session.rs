@@ -831,6 +831,29 @@ impl<S: Shell> App<S> {
                                 bytes: m.data.len() as u64,
                             })
                         }
+                        // A part of a record too long for one `0xF7E2`: the record is taken as a
+                        // `0xF7E2` once its last part comes, and each part counts its bytes as it
+                        // comes, so the progress moves through a long record.
+                        dereth_client_net::client_session::DddEvent::DataPart(p) => {
+                            if let Some(m) = self.ddd.on_data_part(p) {
+                                let started = web_time::Instant::now();
+                                let (outcome, action) = self.ddd.on_data(&m);
+                                if action.send_end {
+                                    link.net.session.send_ddd_end();
+                                }
+                                tracing::info!(
+                                    "DDD record {:#010X} joined from {} parts, {} bytes, applied \
+                                     in {:.0} ms: {outcome:?}",
+                                    m.resource_id,
+                                    p.count,
+                                    m.data.len(),
+                                    started.elapsed().as_secs_f64() * 1000.0
+                                );
+                            }
+                            Some(UiDdd::DataDownloaded {
+                                bytes: p.bytes.len() as u64,
+                            })
+                        }
                         dereth_client_net::client_session::DddEvent::End => {
                             // End-of-DDD closes the books; the application's cache flush runs
                             // below, after the `link`
@@ -1996,12 +2019,13 @@ pub fn ddd_interrogation_response(
     }
     // A client that keeps the world's records takes the world's own places document too, which
     // names the world's towns and landmarks on its maps and is not among its records, and joins a
-    // manifest too long for one message sent in parts.
+    // manifest, or a record, too long for one message sent in parts.
     let mut flags = if keeps_overlay {
         DddInterrogationResponse::FLAG_OVERLAY
             | DddInterrogationResponse::FLAG_RECORDS
             | DddInterrogationResponse::FLAG_PLACES
             | DddInterrogationResponse::FLAG_MANIFEST_PARTS
+            | DddInterrogationResponse::FLAG_RECORD_PARTS
     } else {
         0
     };

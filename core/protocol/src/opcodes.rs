@@ -826,6 +826,8 @@ op! {
         RECIPE_ANSWER = 0xF7F1;
         /// `0xF7F2` WorldPlaces: not a retail message ([`crate::admin::WorldPlaces`]).
         WORLD_PLACES = 0xF7F2;
+        /// `0xF7F3` DDD_DataPartMessage: not a retail message ([`crate::admin::DddDataPart`]).
+        DDD_DATA_PART = 0xF7F3;
     }
 }
 

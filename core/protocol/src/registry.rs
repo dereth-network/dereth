@@ -31,6 +31,7 @@ macro_rules! for_each_message {
                 admin::DddInterrogationResponse, $crate::admin::DddInterrogationResponse, auto, skip, both;
                 admin::DddBeginDdd, $crate::admin::DddBeginDdd, auto, 0, skip;
                 admin::DddData, $crate::admin::DddData, auto, 0, skip;
+                admin::DddDataPart, $crate::admin::DddDataPart, auto, 0, skip;
                 admin::DddRequestData, $crate::admin::DddRequestData, auto, skip, skip;
                 admin::DddError, $crate::admin::DddError, auto, 0, skip;
                 admin::CharacterRequestPing, $crate::admin::CharacterRequestPing, auto, skip, skip;

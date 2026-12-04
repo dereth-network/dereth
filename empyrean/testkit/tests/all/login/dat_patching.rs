@@ -1,7 +1,8 @@
 //! ACE: Source/ACE.Server/Network/Handlers/DDDHandler.cs::DDD_InterrogationResponse
 //! DDD at login: matching dats told over; missing iterations booted when patching off, patched
 //! when on; newer dats booted; latest-only client patched/booted; a patch too long to begin
-//! booted; landblock request sends info and itself.
+//! booted; a record too long for one message sent in parts, or its client booted; landblock request
+//! sends info and itself.
 //! Fixture: a virtual-time TestServer, isolated stores and synthetic dats.
 
 use std::net::{IpAddr, Ipv4Addr};
@@ -9,7 +10,7 @@ use std::sync::Arc;
 
 use dereth_primitives::NetQueue;
 use dereth_protocol::admin::{
-    DddBeginDdd, DddData, DddEndDdd, DddInterrogation, DddInterrogationResponse,
+    DddBeginDdd, DddData, DddDataPart, DddEndDdd, DddInterrogation, DddInterrogationResponse,
     MostlyConsecutiveIntSet, TaggedIterationList,
 };
 use dereth_protocol::login::{LoginAccountBooted, LoginCharacterSet};
@@ -30,11 +31,16 @@ const LANDBLOCK_INFO: u32 = 0xA9B4_FFFE;
 /// The server's dats: portal at iteration 3 (a compressible texture from iteration 2, a tiny setup
 /// from iteration 3), cell and language at 1, and one landblock with its info in the cell dat.
 fn server_dats() -> Arc<DatManager> {
+    server_dats_with(vec![7u8; 600])
+}
+
+/// [`server_dats`] with `texture` as the texture's contents.
+fn server_dats_with(texture: Vec<u8>) -> Arc<DatManager> {
     dats::with_stat_tables(FakeDats::new())
         .with_iteration(DatDatabaseType::Portal, 3)
         .with_iteration(DatDatabaseType::Cell, 1)
         .with_iteration(DatDatabaseType::Language, 1)
-        .with_raw(DatDatabaseType::Portal, TEXTURE, vec![7u8; 600])
+        .with_raw(DatDatabaseType::Portal, TEXTURE, texture)
         .with_file_iteration(DatDatabaseType::Portal, TEXTURE, 2)
         .with_raw(DatDatabaseType::Portal, SETUP, vec![1, 2, 3])
         .with_file_iteration(DatDatabaseType::Portal, SETUP, 3)
@@ -46,7 +52,12 @@ fn server_dats() -> Arc<DatManager> {
 
 /// A server whose `DDDManager` has been initialised over its dats, with an account.
 fn server() -> TestServer {
-    let mut ts = TestServer::with_setup(server_dats(), |w| {
+    server_with(server_dats())
+}
+
+/// [`server`] over `dats`.
+fn server_with(dats: Arc<DatManager>) -> TestServer {
+    let mut ts = TestServer::with_setup(dats, |w| {
         let d = Arc::clone(&w.dats);
         ddd_manager::initialize(&mut w.ddd_manager, &d);
     });
@@ -298,6 +309,118 @@ fn a_client_missing_iterations_is_patched_when_patching_is_on() {
     ts.send_message(id, NetQueue::ClientCache, &DddEndDdd);
     ts.run_until(1.0, |_| false);
     assert_eq!(ts.received::<DddEndDdd>(id).len(), 1);
+}
+
+/// `n` bytes that do not compress: each the high byte of a linear congruential sequence.
+fn noise(n: usize) -> Vec<u8> {
+    let mut x = 0x1234_5678u32;
+    (0..n)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x.to_be_bytes()[0]
+        })
+        .collect()
+}
+
+/// A server over `texture`, its patch begun for a client missing the portal's iterations 2 and 3
+/// that sets `flags` in its answer; then run until `done`, or `seconds` of the server's time.
+fn patched(
+    texture: Vec<u8>,
+    flags: u32,
+    seconds: f64,
+    done: impl Fn(&TestServer, ClientId) -> bool,
+) -> (TestServer, ClientId) {
+    let mut ts = server_with(server_dats_with(texture));
+    let (id, session) = login(&mut ts);
+    let mut answer = response(
+        MostlyConsecutiveIntSet {
+            iterations: 1,
+            ints: vec![1],
+        },
+        1,
+        1,
+    );
+    answer.flags = flags;
+    ddd_handler::ddd_interrogation_response_with(
+        &mut ts.world,
+        &mut Payload::new(&blob(&answer)),
+        session,
+        true,
+    )
+    .expect("handled");
+    assert!(
+        ts.run_until(seconds, |ts| done(ts, id)),
+        "the patch's messages arrive"
+    );
+    (ts, id)
+}
+
+/// Divergence: V597
+/// A record whose `0xF7E2` would pass the part size goes to a client that joins records sent in
+/// parts as `0xF7F3` parts, which join back into the very `0xF7E2` a client that joins none is sent
+/// whole; a record under the part size goes whole to both, as before.
+#[test]
+fn a_long_record_goes_in_parts_only_to_a_client_that_joins_them() {
+    let texture = noise(2 * empyrean_world::sessions::RECORD_PART_BYTES + 1000);
+    let (ts, whole_id) = patched(texture.clone(), 0, 60.0, |ts, id| {
+        ts.received::<DddData>(id).len() == 2
+    });
+    let whole = ts.received::<DddData>(whole_id);
+    assert!(ts.received::<DddDataPart>(whole_id).is_empty());
+    let joins = DddInterrogationResponse::FLAG_RECORD_PARTS;
+    let (ts, parts_id) = patched(texture, joins, 60.0, |ts, id| {
+        ts.received::<DddData>(id).len() == 1 && ts.received::<DddDataPart>(id).len() == 3
+    });
+    let parts = ts.received::<DddDataPart>(parts_id);
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| (
+                p.dat_file_type,
+                p.dat_file_id,
+                p.resource_id,
+                p.index,
+                p.count
+            ))
+            .collect::<Vec<_>>(),
+        (0..3).map(|i| (0, 1, TEXTURE, i, 3)).collect::<Vec<_>>()
+    );
+    assert!(parts
+        .iter()
+        .all(|p| p.bytes.len() <= empyrean_world::sessions::RECORD_PART_BYTES));
+    let joined: Vec<u8> = parts.iter().flat_map(|p| p.bytes.clone()).collect();
+    assert_eq!(joined, proto::write_body(&whole[0]).expect("a body"));
+    // The setup, under the part size, goes whole to both.
+    let setup = ts.received::<DddData>(parts_id);
+    assert_eq!(setup, vec![whole[1].clone()]);
+    assert_eq!(setup[0].resource_id, SETUP);
+}
+
+/// Divergence: V597
+/// A record too long for one message, to a client that joins no records sent in parts, would
+/// leave its patch waiting forever: the client is booted and told why, and the record is not
+/// sent. A client that joins parts is sent it in parts.
+#[test]
+fn a_client_that_joins_no_parts_is_booted_and_told_why_when_a_record_is_too_long_to_send() {
+    let texture = noise(empyrean_net::message_fragment::MAX_MESSAGE_BYTES + 1000);
+    let (ts, id) = patched(texture.clone(), 0, 30.0, |ts, id| {
+        !ts.received::<LoginAccountBooted>(id).is_empty()
+    });
+    assert_eq!(
+        ts.received::<LoginAccountBooted>(id),
+        vec![LoginAccountBooted {
+            reason: Some(format!(" because {}", ddd_handler::RECORD_TOO_LONG_REASON))
+        }]
+    );
+    assert!(
+        ts.received::<DddData>(id).is_empty(),
+        "the record is not sent"
+    );
+    let joins = DddInterrogationResponse::FLAG_RECORD_PARTS;
+    let (ts, id) = patched(texture, joins, 120.0, |ts, id| {
+        ts.received::<DddData>(id).len() == 1 && ts.received::<DddDataPart>(id).len() == 4
+    });
+    assert!(ts.received::<LoginAccountBooted>(id).is_empty());
 }
 
 /// Divergence: V590

@@ -3,7 +3,8 @@
 //! Six retail opcodes are handled: `0xF7E2`, `0xF7E4`, `0xF7E5`, `0xF7E7`, `0xF7EA` and `0xF7EB`,
 //! and the extensions' own, which only a server that knows them sends: `0xF7EC` (the overlay
 //! manifest), `0xF7ED` (the patch offered as a stream), `0xF7EF` (the extensions the server serves),
-//! `0xF7F1` (a recipe answer) and `0xF7F2` (the world's own places). Anything else is dropped.
+//! `0xF7F1` (a recipe answer), `0xF7F2` (the world's own places) and `0xF7F3` (a part of a record
+//! too long for one message). Anything else is dropped.
 //!
 //! **The end message is `0xF7EA` in both directions** and `0xF7EB` is a received-only "patching
 //! pending, wait". The community catalogue has this backwards; the verified direction is recorded
@@ -16,8 +17,8 @@
 use crate::client_session::{DropReason, SessionEvent};
 use dereth_primitives::IncomingMessage;
 use dereth_protocol::admin::{
-    DddBeginDdd, DddBulkOffer, DddData, DddError, DddInterrogation, DddInterrogationResponse,
-    DddOverlayManifest, ExtensionOffer, RecipeAnswer, WorldPlaces,
+    DddBeginDdd, DddBulkOffer, DddData, DddDataPart, DddError, DddInterrogation,
+    DddInterrogationResponse, DddOverlayManifest, ExtensionOffer, RecipeAnswer, WorldPlaces,
 };
 use dereth_protocol::{read_body, Message, Opcode};
 
@@ -43,6 +44,9 @@ pub enum DddEvent {
     Begin(DddBeginDdd),
     /// `0xF7E2` — one record. **The caller writes it**; this crate does not touch the dats.
     Data(Box<DddData>),
+    /// `0xF7F3` — one part of a record too long for one `0xF7E2`. The caller joins the parts and
+    /// writes the record they make.
+    DataPart(Box<DddDataPart>),
     /// `0xF7E4`.
     Error(DddError),
     /// `0xF7EA` received. The client answers with the same opcode when it was still in
@@ -107,6 +111,9 @@ pub fn dispatch(state: &mut DddState, m: &IncomingMessage) -> DddDispatch {
             decoded(decode!(DddBeginDdd, DddEvent::Begin))
         }
         o if o == DddData::OPCODE => decoded(decode!(DddData, |v| DddEvent::Data(Box::new(v)))),
+        o if o == DddDataPart::OPCODE => {
+            decoded(decode!(DddDataPart, |v| DddEvent::DataPart(Box::new(v))))
+        }
         o if o == DddError::OPCODE => decoded(decode!(DddError, DddEvent::Error)),
         o if o == Opcode::DDD_ON_END_DDD => {
             // The end-of-DDD handler: the reply goes out only from `InterrogationReceved`,
