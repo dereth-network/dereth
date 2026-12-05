@@ -11,6 +11,8 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.3.5 (2026-12-05)
 - The model browser finds models by color and by what they are: creature, building, light, emitter.
 - Export land as heightmap images and import them back, heights and terrain types.
 - Statics and spawns now rise and fall with the ground a brush moves.
