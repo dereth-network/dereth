@@ -538,7 +538,9 @@ codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"
 
-# mlua with the one change that lets it build for wasm32-unknown-unknown, the web client's target
-# (vendor/mlua/Cargo.toml says what it is).
+# mlua with the one change that lets it build for wasm32-unknown-unknown, the web client's target,
+# and wgpu-hal with gfx-rs/wgpu#10302, which lets a macOS window draw its first frames on Metal
+# (vendor/<crate>/Cargo.toml says what each is).
 [patch.crates-io]
 mlua = { path = "vendor/mlua" }
+wgpu-hal = { path = "vendor/wgpu-hal" }
