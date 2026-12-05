@@ -311,13 +311,19 @@ fn a_retail_interface_shown_again_comes_up_on_the_screen_the_game_is_at() {
     assert_eq!(shell.flow.current_mode(), Some(mode::GAME_PLAY));
     assert_eq!(shell.transitions(), &[mode::GAME_PLAY], "nothing before it");
 
-    // The control: framed with no catch-up, the same shell state restarts the opening run.
+    // The control: framed with no catch-up, the same shell state restarts the opening run. The
+    // session being in the world then takes it on to the gameplay screen, so what tells the two
+    // apart is the screens it went through, not the one it ends on.
     let mut control = UiShell::new(&store, (800, 600))
         .unwrap_or_else(|e| panic!("the UI shell must come up over the retail dats: {e}"));
     for f in 0..4 {
         control.frame(at(f), &in_world, &mut pump);
     }
-    assert_ne!(control.flow.current_mode(), Some(mode::GAME_PLAY));
+    assert_eq!(
+        control.transitions().first(),
+        Some(&mode::DATA_PATCH),
+        "the opening run starts again"
+    );
 
     // Left in the world, shown again after a log-off and a new entry made with the classic
     // interface: the character list it missed does not send it back to character selection.

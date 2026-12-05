@@ -229,7 +229,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "login.enter-world.reaches-the-hud-from-the-wizard-as-well-as-from-character-select",
         says: "A character who has just been created walks into the world exactly as one picked from the list \
                does: the wizard's last page gives way to the heads-up display the moment the world is \
-               entered, and it stays put until then. No other screen answers that notice.",
+               entered, and it stays put until then. Neither the disconnected screen nor the epilogue \
+               answers that notice.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O267"),
         station: "dereth-testkit::dat::login::scenario_entering_the_world_reaches_the_hud_from_the_wizard",

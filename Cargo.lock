@@ -1885,6 +1885,7 @@ dependencies = [
  "dereth-render",
  "dereth-rules",
  "dereth-scene",
+ "dereth-transport",
  "dereth-ui",
  "dereth-ui-kit",
  "dereth-ui-screens",

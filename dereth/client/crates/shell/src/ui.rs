@@ -533,6 +533,8 @@ pub struct UiShell {
     transitions: Vec<UiMode>,
     /// The host state as of the last frame, so a change is applied once rather than every frame.
     last_host: HostState,
+    /// The session entered the world and the flow has not reached the gameplay screen since.
+    world_entry_owed: bool,
     /// Table enum `0x10000002` resolved through group 4 of the master `DidMapper`, which is where
     /// character management uses to build its `StringInfo`. `None` when the mapper has
     /// no such entry, in which case the patch line stays at its layout default.
@@ -687,6 +689,7 @@ impl UiShell {
             flow,
             transitions: Vec::new(),
             last_host: HostState::default(),
+            world_entry_owed: false,
             patch_strings: files.patch_strings,
             client_strings: files.client_strings,
             character_actions: Vec::new(),
@@ -2319,11 +2322,22 @@ impl UiShell {
         // which is what the creation wizard's log-on relies on. A predicate that named only
         // character select would leave the summary page on screen after `0xF656` → `0xF643` →
         // log-on → `0xF7DF` → `Playable`, with the landblock loaded behind it.
+        //
+        // **The entry is followed from any screen before the world, and until it is taken.** In
+        // retail only those two screens can start an entry, so the edge always finds one of them
+        // up. Here a plugin can enter the world as the character list arrives, while the data
+        // patch or the intro is still showing, and an edge that found neither screen would be
+        // lost: the intro would go on to the character list and the player, in the world, would
+        // be left on it. So the entry is owed until the flow is at the gameplay screen, and asked
+        // for again each frame something else stands in its place; leaving the world clears it.
         let from = self.flow.current_mode();
-        if host.in_world
-            && !self.last_host.in_world
-            && (from == Some(mode::CHARACTER_MANAGEMENT) || from == Some(mode::CHAR_GEN))
-        {
+        if host.in_world && !self.last_host.in_world {
+            self.world_entry_owed = true;
+        }
+        if !host.in_world || from == Some(mode::GAME_PLAY) {
+            self.world_entry_owed = false;
+        }
+        if self.world_entry_owed && from.is_some_and(precedes_the_world) {
             self.queue(mode::GAME_PLAY);
         }
     }
@@ -2444,6 +2458,20 @@ struct ShellFiles {
     client_strings: Option<dereth_primitives::DataId>,
     chargen_tables: Option<Rc<CharGenTables>>,
     classic_creation: Result<Rc<dereth_classic_ui::panels::pregame::data::CreationData>, String>,
+}
+
+/// Whether `m` is one of the screens before the world, which give way to the gameplay screen once
+/// the session is in the world: the data patch, the intro, the character list, the creation wizard
+/// and the credits. The epilogue and the disconnected screen do not.
+fn precedes_the_world(m: UiMode) -> bool {
+    [
+        mode::DATA_PATCH,
+        mode::INTRO,
+        mode::CHARACTER_MANAGEMENT,
+        mode::CHAR_GEN,
+        mode::CREDITS,
+    ]
+    .contains(&m)
 }
 
 /// Point `ui`'s services at `interface`, the modern interface's own files beside `world`, and

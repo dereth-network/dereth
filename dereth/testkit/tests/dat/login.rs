@@ -131,7 +131,7 @@ dereth_testkit::scenarios! {
 /// A character who has just been created walks into the world the same way a chosen one does.
 ///
 /// **The calibration is the point.** A predicate that fires on two screens has to be shown *not*
-/// firing on the others, or "the wizard switched" and "everything switches" are the same result;
+/// firing on screens that do not answer, or "the wizard switched" and "everything switches" are the same result;
 /// and the edge has to be an edge, or a wizard that is merely open falls into the world.
 ///
 /// The shell alone is what this needs -- the data files and nothing else, no device and no
@@ -190,15 +190,13 @@ pub fn entering_the_world_reaches_the_hud_from_the_wizard() {
     // measuring a shell that switches unconditionally.
     let from_character_select =
         on_entering(&mut settled(&store, mode::CHARACTER_MANAGEMENT)) == Some(mode::GAME_PLAY);
-    // The calibration: no other screen answers that notice at all.
+    // The calibration: the screens that do not come before the world do not answer that notice.
+    // The data patch, the intro and the credits are left out: this client takes a session that
+    // is already in the world into it from any screen before the world, however the entry began
+    // (`plugins.pregame.every-interface-follows-the-session-into-the-world`), so those three give
+    // way too. The two left still show the predicate is not "every screen".
     let mut nothing_else_switches = true;
-    for m in [
-        mode::DATA_PATCH,
-        mode::INTRO,
-        mode::DISCONNECTED,
-        mode::CREDITS,
-        mode::EPILOGUE,
-    ] {
+    for m in [mode::DISCONNECTED, mode::EPILOGUE] {
         nothing_else_switches &= on_entering(&mut settled(&store, m)) == Some(m);
     }
     // And it is an edge: a wizard that is merely open does not fall into the world.

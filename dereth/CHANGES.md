@@ -19,6 +19,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - macOS, wgpu renderer: the game window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 - Fixed the client running slowly when started behind other windows.
 - Tank: no longer stops at each out-of-sight waypoint of a route.
+- Fixed auto-login plugins leaving the screen on the character list.
 
 ## 0.5.4 (2026-12-05)
 - Web: a world's update now downloads much faster.

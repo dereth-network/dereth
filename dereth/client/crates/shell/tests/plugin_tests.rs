@@ -1,12 +1,15 @@
 //! The plugins under each interface. A plugin's hotkey, its marks in the world, its windows and
 //! HUDs work under the modern, the classic and the Horizon interface alike; a file a plugin asks
-//! for is asked in a dialog of the interface's own, answered by its buttons; and switching
-//! interfaces with plugins loaded leaves nothing of the last interface behind.
+//! for is asked in a dialog of the interface's own, answered by its buttons; switching interfaces
+//! with plugins loaded leaves nothing of the last interface behind; and a plugin that enters the
+//! world takes the screen there as the player's own entry does.
 //!
 //! Fixture: the client at the gameplay screen on the retail dats, on a device-free presentation
 //! that builds the world, with a body loaded, the classic and Horizon interfaces brought up beside
 //! the modern one (Horizon with no art), and a plugin host with the Luau engine installed as the
-//! frame hook. Input is the window's: events queued as the window queues them.
+//! frame hook. Input is the window's: events queued as the window queues them. The tests that
+//! enter the world start instead from a connection to a stand-in server, whose messages reach the
+//! client through its own transport and session.
 
 use super::*;
 use crate::{app::CoreApp, platform::host::NullHost};
@@ -134,7 +137,7 @@ impl Client {
             assert!(app.frame(&mut shell));
         }
         let mut c = Self { app, shell, state };
-        c.install_horizon();
+        c.install_horizon(dereth_horizon::options::StartScreen::Game);
         c.install_classic();
         let files = std::sync::Arc::clone(c.app.probe().dat_store());
         let cfg = dereth_client_runtime::scene::SceneConfig {
@@ -150,11 +153,49 @@ impl Client {
         c
     }
 
-    fn install_horizon(&mut self) {
+    /// The client connected to a stand-in server that has said nothing yet, the three interfaces
+    /// up (Horizon at its character list) and the modern one shown.
+    fn connecting(tag: &str) -> (Self, Server) {
+        let state =
+            std::env::temp_dir().join(format!("dereth-plugins-{tag}-{}", std::process::id()));
+        let cfg = dereth_client_runtime::config::Config {
+            headless: true,
+            connect: false,
+            sound: false,
+            world: false,
+            width: 800,
+            height: 600,
+            dat_dir: dereth_dat::testing::dat_dir(),
+            preferences_file: state.join("prefs.ini"),
+            ..Default::default()
+        };
+        let mut app = CoreApp::<NullHost>::bring_up_with_store(
+            cfg,
+            None,
+            |_| Ok(dereth_client_runtime::app::Platform::headless(800, 600)),
+            |_, _, _, _| {
+                Ok(Box::new(
+                    dereth_client_runtime::sim_present::SimPresentation::new(800, 600),
+                ))
+            },
+        )
+        .expect("real tables and a device-free presentation");
+        let server = Server::attach(&mut app);
+        let mut shell =
+            ClientShell::with_window_events(app.window.raw_handle(), Default::default());
+        app.start_shell(&mut shell).expect("real input and UI");
+        let mut c = Self { app, shell, state };
+        c.install_horizon(dereth_horizon::options::StartScreen::Lobby);
+        c.install_classic();
+        c.frames(2);
+        (c, server)
+    }
+
+    fn install_horizon(&mut self, screen: dereth_horizon::options::StartScreen) {
         let mut ui = dereth_horizon::runtime::HorizonFrontEnd::new(
             std::sync::Arc::new(dereth_horizon::art::Art::empty()),
             dereth_horizon::options::HorizonOptions {
-                screen: dereth_horizon::options::StartScreen::Game,
+                screen,
                 ..Default::default()
             },
             None,
@@ -1422,4 +1463,409 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
         );
     }
     c.finish();
+}
+/// Frames until `done` holds; a guard against a hang only.
+fn frames_until(c: &mut Client, mut done: impl FnMut(&mut Client) -> bool) {
+    let guard = std::time::Instant::now();
+    while !done(c) {
+        assert!(
+            guard.elapsed() < std::time::Duration::from_secs(60),
+            "it never happened"
+        );
+        c.frame();
+        std::thread::yield_now();
+    }
+}
+
+/// The account's one character.
+const KUPO: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x5000_0246);
+
+/// A stand-in server on the other end of the client's connection: its messages go through the
+/// client's own transport and session, framed as a server frames them.
+struct Server {
+    crypto: dereth_transport::CryptoSystem,
+    sequence: u32,
+    blob: u32,
+    stamp: u32,
+}
+
+impl Server {
+    /// UI messages.
+    const UI: u16 = 9;
+    /// World objects.
+    const OBJECTS: u16 = 10;
+    /// The data check.
+    const DATA: u16 = 5;
+
+    /// Connect `app` to a new stand-in server, through the handshake: the connect request, then a
+    /// first ordinary packet.
+    fn attach(app: &mut CoreApp<NullHost>) -> Self {
+        let net = dereth_client_runtime::net::ClientNetwork::new(
+            "127.0.0.1:19000",
+            7304,
+            "plugin-entry",
+            "unused",
+            0,
+        )
+        .expect("a client network with no socket");
+        app.attach_replay_network(net)
+            .expect("the connection is the client's first");
+        let mut server = Self {
+            crypto: dereth_transport::CryptoSystem::new(0xDEAD_BEEF),
+            sequence: 1,
+            blob: 0,
+            stamp: 0,
+        };
+        let mut packet = dereth_transport::OutPacket::new(server.header(0));
+        packet
+            .add_optional_header(
+                dereth_transport::wire::PacketFlags::CONNECT_REQUEST,
+                dereth_transport::conn::ConnectRequest {
+                    server_time: 0.0,
+                    cookie: 0,
+                    net_id: 0,
+                    outgoing_seed: 0xDEAD_BEEF,
+                    incoming_seed: 0x1234_5678,
+                }
+                .to_bytes()
+                .to_vec(),
+            )
+            .expect("one optional header");
+        Self::feed(app, &packet.serialize(None).expect("a packet"));
+        server.sequence += 1;
+        let mut packet = dereth_transport::OutPacket::new(server.header(server.sequence));
+        packet
+            .add_optional_header(
+                dereth_transport::wire::PacketFlags::ECHO_REQUEST,
+                0f32.to_le_bytes().to_vec(),
+            )
+            .expect("one optional header");
+        let raw = packet
+            .serialize(Some(server.crypto.next()))
+            .expect("a packet");
+        Self::feed(app, &raw);
+        server
+    }
+
+    fn header(&self, seq_id: u32) -> dereth_transport::ProtoHeader {
+        dereth_transport::ProtoHeader {
+            seq_id,
+            rec_id: 0xB,
+            interval: 0x100,
+            iteration: 1,
+            ..Default::default()
+        }
+    }
+
+    fn feed(app: &mut CoreApp<NullHost>, raw: &[u8]) {
+        let now = dereth_primitives::LocalTime(app.clock().local_time);
+        app.replay_network_mut().expect("the connection").feed(
+            raw,
+            "127.0.0.1:19000".parse().expect("an address"),
+            now,
+        );
+    }
+
+    fn send(&mut self, app: &mut CoreApp<NullHost>, queue: u16, bytes: Vec<u8>) {
+        self.sequence += 1;
+        self.blob += 1;
+        let mut packet = dereth_transport::OutPacket::new(self.header(self.sequence));
+        packet
+            .add_fragment(dereth_transport::Fragment::new(
+                dereth_transport::FragmentHeader {
+                    blob_id_low: self.blob,
+                    blob_id_high: 0x8000_0000,
+                    num_frags: 1,
+                    blob_frag_size: 0,
+                    blob_num: 0,
+                    queue_id: queue,
+                },
+                bytes,
+            ))
+            .expect("one fragment fits");
+        let raw = packet
+            .serialize(Some(self.crypto.next()))
+            .expect("a packet");
+        Self::feed(app, &raw);
+    }
+
+    fn message<M: dereth_protocol::Message>(
+        &mut self,
+        app: &mut CoreApp<NullHost>,
+        queue: u16,
+        m: &M,
+    ) {
+        let bytes = dereth_protocol::write_blob(m).expect("the message frames");
+        self.send(app, queue, bytes);
+    }
+
+    /// The world's name, the account's characters and the end of the data check: the character
+    /// list is up.
+    fn character_list(&mut self, app: &mut CoreApp<NullHost>) {
+        use dereth_protocol::login::{CharacterIdentity, LoginCharacterSet, LoginWorldInfo};
+        self.message(
+            app,
+            Self::UI,
+            &LoginWorldInfo {
+                connections: 1,
+                max_connections: 100,
+                world_name: "Frostfell".to_owned(),
+            },
+        );
+        self.message(
+            app,
+            Self::UI,
+            &LoginCharacterSet {
+                characters: vec![CharacterIdentity {
+                    gid: KUPO,
+                    name: "Kupo".to_owned(),
+                    seconds_greyed_out: 0,
+                }],
+                num_allowed_characters: 5,
+                account: "plugin-entry".to_owned(),
+                ..Default::default()
+            },
+        );
+        self.message(app, Self::DATA, &dereth_protocol::admin::DddEndDdd);
+    }
+
+    /// The server is ready for the character the client asked to enter as.
+    fn ready(&mut self, app: &mut CoreApp<NullHost>) {
+        self.message(
+            app,
+            Self::UI,
+            &dereth_protocol::login::LoginEnterGameServerReady,
+        );
+    }
+
+    /// The character arrives and is described: the session is in the world.
+    fn arrive(&mut self, app: &mut CoreApp<NullHost>) {
+        use dereth_protocol::objects::{ItemCreateObject, LoginCreatePlayer, ObjectCreatePayload};
+        self.message(app, Self::OBJECTS, &LoginCreatePlayer { player_id: KUPO });
+        let mut create = ObjectCreatePayload {
+            id: KUPO,
+            ..Default::default()
+        };
+        create.physicsdesc.bitfield |= dereth_protocol::types::physicsdesc::flags::SETUP;
+        create.physicsdesc.setup_id = Some(0x0200_0001);
+        create.physicsdesc.timestamps.instance = 1;
+        self.message(app, Self::OBJECTS, &ItemCreateObject(create));
+        self.stamp += 1;
+        let bytes = dereth_protocol::events::pack_event(
+            KUPO,
+            self.stamp,
+            &dereth_protocol::login::LoginPlayerDescription::default(),
+        )
+        .expect("the description frames");
+        self.send(app, Self::UI, bytes);
+    }
+}
+
+/// A plugin that enters the world as Kupo as soon as the account's characters are in, and says
+/// how it went.
+const ENTERS: &str = r#"
+on("session.pregame", function()
+	task.spawn(function()
+		local ok, why = pawait(session.select_character("Kupo"))
+		print("entry", ok, ok and why.name or why)
+	end)
+end)
+"#;
+const ENTERS_MANIFEST: &str = "[permissions]\n\"session.control\" = \"Logs Kupo in.\"\n\n[capabilities]\nrequired = [\"session.pregame\"]\n";
+
+/// A desktop's plugin host over `packages` that may enter the world.
+fn session_host(packages: Vec<Package>) -> PluginHost {
+    use dereth_plugin_api::HostCapability as C;
+    let config = HostConfig::new(
+        "dereth-desktop",
+        vec![
+            C::Core,
+            C::UiWindow,
+            C::UiHud,
+            C::SessionPregame,
+            C::RetailUi,
+        ],
+    );
+    let mut host = PluginHost::new(
+        config,
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(dereth_plugin_host::StaticSource { packages }),
+        Box::new(MemoryStorage::default()),
+    );
+    host.load_all();
+    host
+}
+
+/// Where the session stands.
+fn phase(c: &Client) -> dereth_client_contract::pregame::GamePhase {
+    c.app.host_state().phase.clone()
+}
+
+/// Behaviour: plugins.pregame.every-interface-follows-the-session-into-the-world
+/// A plugin enters the world as soon as the account's characters arrive, while the modern
+/// interface is still on its intro: under every interface the screen goes to the world once the
+/// character is in it.
+///
+/// Falsified by a modern interface that leaves for the world only when the entry finds the
+/// character list or the creation wizard up: the intro goes on to the character list, and the
+/// player, in the world, is left on it.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_every_interface_a_plugin_that_enters_the_world_takes_the_screen_into_it() {
+    use dereth_client_contract::pregame::GamePhase;
+    use dereth_ui::framework::mode;
+    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        let (mut c, mut server) = Client::connecting("enters");
+        c.install(session_host(vec![package(
+            "test.enters",
+            ENTERS,
+            ENTERS_MANIFEST,
+        )]));
+        c.choose(interface);
+        server.character_list(&mut c.app);
+        frames_until(&mut c, |c| phase(c) == GamePhase::EnteringWorld);
+        // The plugin enters as the list arrives: the modern interface is still on its way to the
+        // character list, which the player has not yet seen.
+        let modern = c.shell.modern.ui.as_ref().expect("the modern interface");
+        assert!(
+            matches!(
+                modern.flow.current_mode(),
+                Some(mode::DATA_PATCH | mode::INTRO)
+            ),
+            "{interface:?}: the modern interface is at {:?}",
+            modern.flow.current_mode()
+        );
+        assert!(
+            !Shell::in_gameplay(&c.shell),
+            "{interface:?}: not yet in the world"
+        );
+        server.ready(&mut c.app);
+        c.frames(2);
+        server.arrive(&mut c.app);
+        frames_until(&mut c, |c| phase(c) == GamePhase::InWorld);
+        c.frames(3);
+        assert_eq!(
+            c.console("test.enters"),
+            ["entry\ttrue\tKupo"],
+            "{interface:?}: the plugin's entry succeeded"
+        );
+        assert!(
+            Shell::in_gameplay(&c.shell),
+            "{interface:?}: the screen followed the session into the world"
+        );
+        if interface == Interface::Modern {
+            assert_eq!(
+                c.shell.modern.ui.as_ref().unwrap().flow.current_mode(),
+                Some(mode::GAME_PLAY)
+            );
+        }
+        c.finish();
+    }
+}
+
+/// The player's own press of the character list's way into the world, under the interface shown:
+/// the modern interface's Enter button, the classic interface's Enter with the keyboard on it, and
+/// Horizon's Log In and then Yes.
+fn players_entry(c: &mut Client) {
+    match c.shell.shown_interface() {
+        Interface::Modern => {
+            let ui = c.shell.modern.ui.as_ref().expect("the modern interface");
+            let root = ui.flow.current().expect("the character list").roots()[0];
+            let enter = ui
+                .ui
+                .get_child_recursive(root, dereth_ui::ElementId(0x1000_03A2))
+                .expect("its Enter button");
+            let b = ui.ui.screen_box(enter);
+            c.click((f64::from((b.x0 + b.x1) / 2), f64::from((b.y0 + b.y1) / 2)));
+        }
+        Interface::Classic => {
+            let ui = c.shell.classic.ui.as_mut().expect("the classic interface");
+            assert!(ui.desktop.focus_control("enter"), "its Enter button");
+            let enter = Key::new(0x0D, 0x1C);
+            c.key(enter, true);
+            c.frame();
+            c.key(enter, false);
+            c.frame();
+        }
+        Interface::Horizon => {
+            let log_in = c
+                .shell
+                .horizon
+                .ui
+                .as_ref()
+                .expect("the Horizon interface")
+                .frame_input
+                .nav
+                .last
+                .homes[0];
+            c.click(middle(log_in));
+            c.frames(2);
+            let (targets, layers) = c.controls();
+            let yes = targets
+                .iter()
+                .find(|t| t.layer == layers.len())
+                .expect("the question's Yes");
+            c.click(middle(yes.rect));
+        }
+    }
+}
+
+/// The middle of `r`.
+fn middle(r: dereth_ui_kit::draw::Rect) -> (f64, f64) {
+    (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
+}
+
+/// Behaviour: plugins.pregame.every-interface-follows-the-session-into-the-world
+/// The player's own press on the character list still takes the screen into the world, under
+/// every interface.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_every_interface_the_players_own_entry_still_takes_the_screen_into_the_world() {
+    use dereth_client_contract::pregame::GamePhase;
+    use dereth_ui::framework::mode;
+    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        let (mut c, mut server) = Client::connecting("own-entry");
+        c.choose(interface);
+        server.character_list(&mut c.app);
+        frames_until(&mut c, |c| {
+            phase(c) == GamePhase::CharacterSelect
+                && match interface {
+                    Interface::Modern => {
+                        c.shell.modern.ui.as_ref().unwrap().flow.current_mode()
+                            == Some(mode::CHARACTER_MANAGEMENT)
+                    }
+                    Interface::Classic => true,
+                    Interface::Horizon => !c
+                        .shell
+                        .horizon
+                        .ui
+                        .as_ref()
+                        .unwrap()
+                        .frame_input
+                        .nav
+                        .last
+                        .homes
+                        .is_empty(),
+                }
+        });
+        c.frames(2);
+        players_entry(&mut c);
+        frames_until(&mut c, |c| phase(c) == GamePhase::EnteringWorld);
+        server.ready(&mut c.app);
+        c.frames(2);
+        server.arrive(&mut c.app);
+        frames_until(&mut c, |c| phase(c) == GamePhase::InWorld);
+        c.frames(3);
+        assert!(
+            Shell::in_gameplay(&c.shell),
+            "{interface:?}: the screen followed the player into the world"
+        );
+        c.finish();
+    }
 }

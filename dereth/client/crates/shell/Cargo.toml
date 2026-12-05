@@ -74,6 +74,8 @@ dereth-dat = { workspace = true, features = ["test-support"] }
 dereth-render = { workspace = true, features = ["mock", "test-support"] }
 # The engine of the plugins the tests load into a plugin host.
 dereth-plugin-lua.workspace = true
+# The transport a stand-in server's messages are framed in, for the tests that enter the world.
+dereth-transport.workspace = true
 
 [lints]
 workspace = true

@@ -1753,6 +1753,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.pregame.every-interface-follows-the-session-into-the-world",
+        says: "Under the modern, the classic and the Horizon interface alike, the screen goes to the world \
+               once the character is in it, however the entry began: a plugin's entry made as the \
+               character list arrives, while the modern interface is still on its intro, as well as \
+               the player's own press on the character list. Any screen that comes before the world \
+               goes to it: the data patch, the intro, the character list, the creation wizard and \
+               the credits; the disconnected screen and the epilogue do not.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SCREEN-FOLLOWS-ENTRY"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::under_every_interface_a_plugin_that_enters_the_world_takes_the_screen_into_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.samples.auto-login-enters-the-chosen-character-and-retries",
         says: "The Auto-login sample logs the chosen character in when the character list comes up, tries \
                again while the server says it is still in the world, and types the listed \
