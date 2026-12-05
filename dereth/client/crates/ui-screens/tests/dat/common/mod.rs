@@ -114,4 +114,6 @@ pub(crate) fn is_open(ui: &UiSystem, h: ElemHandle) -> bool {
 
 pub(crate) mod layout;
 
+pub(crate) mod remaster;
+
 pub(crate) mod widget_fixture;

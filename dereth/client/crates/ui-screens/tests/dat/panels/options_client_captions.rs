@@ -87,10 +87,11 @@ fn every_row_on_the_client_options_page_carries_its_retail_caption() {
     let rows: Vec<ElemHandle> = p.option_box.as_ref().expect("option box").items.clone();
     assert_eq!(
         rows.len(),
-        41,
+        41 + remaster::box_rows(),
         "24 retail control rows (the chat font's two are the Chat Options page's), this \
          client's 3 rows from another era, its interface, two frame rate limits, performance \
-         and landscape detail rows, 5 headers and 4 separators"
+         and landscape detail rows, 5 headers and 4 separators, and the remaster's rows where \
+         the build has them"
     );
     let mut captioned = 0;
     let mut blank: Vec<usize> = Vec::new();
@@ -272,9 +273,17 @@ fn the_caption_lands_on_the_element_the_client_writes_it_to() {
 fn the_five_headings_and_the_twelve_slider_end_captions_are_the_shared_and_shipped_strings() {
     let (mut ui, s) = screen(true);
     let p = &s.config_page;
-    assert_eq!(p.headers, 5);
-    assert_eq!(p.separators, 4, "a separator between headings");
-    assert_eq!(p.header_captions, 5, "every heading captioned");
+    assert_eq!(p.headers, 5 + remaster::headings());
+    assert_eq!(
+        p.separators,
+        4 + remaster::headings(),
+        "a separator between headings"
+    );
+    assert_eq!(
+        p.header_captions,
+        5 + remaster::headings(),
+        "every heading captioned"
+    );
     assert_eq!(
         p.slider_end_captions, 12,
         "six set_slider_label calls, two captions each"
@@ -292,16 +301,15 @@ fn the_five_headings_and_the_twelve_slider_end_captions_are_the_shared_and_shipp
             headers.push(t);
         }
     }
-    assert_eq!(
-        headers,
-        vec![
-            "Sound Options",
-            "Display",
-            "Graphics Quality",
-            "Era Look",
-            "Camera and Mouse",
-        ]
-    );
+    let mut want = vec![
+        "Sound Options",
+        "Display",
+        "Graphics Quality",
+        "Era Look",
+        "Camera and Mouse",
+    ];
+    want.extend(remaster::heading());
+    assert_eq!(headers, want);
 
     // The twelve end captions, per row. `Input.MouseLookSensitivity` is the narrow slider and
     // must have none — that is the assertion that would catch a rebuild that gave every slider
@@ -372,7 +380,11 @@ fn with_no_registry_no_row_is_labelled_and_every_slider_is_zero_to_one() {
         p.slider_end_captions, 12,
         "set_slider_label's ids are literals, not registry rows"
     );
-    assert_eq!(p.header_captions, 5, "the headings are literal text");
+    assert_eq!(
+        p.header_captions,
+        5 + remaster::headings(),
+        "the headings are literal text"
+    );
     // Every slider falls back to the slider option's constructor range.
     for o in &p.options {
         if o.control == OptionControl::Slider {
@@ -398,7 +410,11 @@ fn with_no_string_table_the_page_records_which_string_it_asked_for() {
         29,
         "all 29 asked"
     );
-    assert_eq!(p.header_captions, 5, "the headings are literal text");
+    assert_eq!(
+        p.header_captions,
+        5 + remaster::headings(),
+        "the headings are literal text"
+    );
     assert_eq!(p.slider_end_captions, 0);
     // The ids are the real ones, as literals.
     let by = |pref: &str| {
@@ -476,11 +492,12 @@ fn register_all_fills_the_registry() {
     );
     assert_eq!(
         dereth_ui_screens::options::store::len(),
-        51,
+        51 + remaster::preferences(),
         "…over 34 registered variables, this client's three options from another era, its \
          interface choice, its performance panel, its two frame rate limits, Horizon's two \
          status-bar options, the classic interface's six, the landscape detail texture and the \
-         renderer the next start comes up on"
+         renderer the next start comes up on, and the remaster's options where the build has \
+         them"
     );
     let (table, label, _) =
         preferences::inq_preference("Camera.AlignToSlope").expect("inq_preference answers");
@@ -519,7 +536,7 @@ fn the_page_under_test_is_the_shipped_one() {
         24
     );
     assert_eq!(built.landscape_options().count(), 3);
-    assert_eq!(built.header_captions, 5);
+    assert_eq!(built.header_captions, 5 + remaster::headings());
     assert_eq!(built.slider_end_captions, 12);
     assert_eq!(built.failures, 0);
     let _: &PlayerOptionPage = &built;

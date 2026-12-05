@@ -365,10 +365,12 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
     ui.requests.clear();
     let n = s.config_page.restore_default_values(&mut ui);
     assert_eq!(
-        n, 34,
+        n,
+        34 + remaster::options(),
         "the 27 retail controls (the chat font's two are the Chat Options page's), this client's \
          three rows from another era, its two frame rate rows, its performance row and its \
-         landscape detail row; its interface row stays as it is"
+         landscape detail row, and the remaster's where the build has them; its interface row \
+         stays as it is"
     );
     let live: Vec<(&str, PrefValue)> = ui
         .requests
@@ -379,9 +381,14 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
             _ => None,
         })
         .collect();
-    let stat: Vec<(&str, PrefValue)> = config::restore_default_values();
+    // The page leaves the remaster's art pack box off while no pack is open, and so does not
+    // restore it; the table names every row.
+    let stat: Vec<(&str, PrefValue)> = config::restore_default_values()
+        .into_iter()
+        .filter(|(k, _)| !dereth_client_contract::options::remaster::left_off(k))
+        .collect();
     assert_eq!(live, stat, "the built page and CONFIG_PAGE disagree");
-    assert_eq!(live.len(), 34);
+    assert_eq!(live.len(), 34 + remaster::options());
 
     // The control kinds, counted: 11 check boxes (retail's 12 less Sync with Refresh Rate),
     // 10 sliders, 8 menus.
@@ -745,10 +752,11 @@ mod sound_defaults {
         let out = ui.requests.take();
         assert_eq!(
             out.len(),
-            34,
+            34 + remaster::options(),
             "25 rows (the chat font's two are the Chat Options page's) plus the three paired \
              volume sliders, this client's three era rows, its two frame rate rows and its \
-             performance row; its interface row stays as it is"
+             performance row, and the remaster's where the build has them; its interface row \
+             stays as it is"
         );
 
         // The eight `Sound.*` writes, spelled out with the default values the page's option
@@ -829,14 +837,15 @@ mod sound_defaults {
             .expect("the option box is in the shipped layout");
         assert_eq!(
             ui.children(box_h).len(),
-            41,
+            41 + remaster::box_rows(),
             "24 retail option rows (the chat font's two are on the Chat Options page), this \
              client's 3 era rows and its interface, two frame rate limits, performance and \
-             landscape detail rows, 5 headings and 4 separators"
+             landscape detail rows, 5 headings and 4 separators, and the remaster's rows where \
+             the build has them"
         );
-        assert_eq!(screen.config_page.row_count(), 41);
-        assert_eq!(screen.config_page.headers, 5);
-        assert_eq!(screen.config_page.separators, 4);
+        assert_eq!(screen.config_page.row_count(), 41 + remaster::box_rows());
+        assert_eq!(screen.config_page.headers, 5 + remaster::headings());
+        assert_eq!(screen.config_page.separators, 4 + remaster::headings());
         assert_eq!(screen.config_page.failures, 0, "every row template built");
         assert_eq!(
             screen.config_page.retail_options().count(),
@@ -855,10 +864,10 @@ mod sound_defaults {
         let delta = |ty: u32| count(&ui, &all, ty) as i64 - count(&base_ui, &base_all, ty) as i64;
         assert_eq!(
             delta(0x1000_0035),
-            63,
+            63 + remaster::checks() as i64,
             "checkbox options: the client-options panel's 8 retail toggle rows + 3 paired \
              boxes + the performance panel's and the landscape detail's, and the \
-             character-settings panel's 50"
+             character-settings panel's 50, and the remaster's where the build has them"
         );
         assert_eq!(
             delta(0x1000_0036),
@@ -894,9 +903,9 @@ mod sound_defaults {
         );
         assert_eq!(
             delta(0x1000_0038),
-            14,
+            14 + remaster::menus() as i64,
             "menu options: the eight menu rows, this client's three era rows, its interface row \
-             and its two frame rate limits"
+             and its two frame rate limits, and the remaster's where the build has them"
         );
         assert_eq!(
             delta(0x1000_0034),

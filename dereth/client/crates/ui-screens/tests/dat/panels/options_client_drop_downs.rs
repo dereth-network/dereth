@@ -5,6 +5,7 @@
 
 use crate::common::layout::RegistrationOrder;
 use crate::common::layout::Strings;
+use crate::common::remaster;
 use std::rc::Rc;
 
 use dereth_ui::framework::Screen;
@@ -178,12 +179,15 @@ fn the_eight_drop_downs_carry_thirty_two_entries_between_them() {
     }
     assert_eq!(
         p.menu_entries,
-        32 + 8 + 3 + 3 + 8 + 8,
-        "the page's own counter agrees with the fourteen list boxes"
+        32 + 8 + 3 + 3 + 8 + 8 + remaster::menu_entries(),
+        "the page's own counter agrees with the fourteen list boxes, and the remaster's where \
+         the build has them"
     );
     assert_eq!(
-        p.menu_popups, 14,
-        "the eight, the three era rows, the interface row and the two frame rate rows"
+        p.menu_popups,
+        14 + remaster::menus(),
+        "the eight, the three era rows, the interface row and the two frame rate rows, and the \
+         remaster's where the build has them"
     );
 
     for (pref, n) in want {
@@ -525,9 +529,15 @@ fn with_no_preference_registry_no_drop_down_has_an_entry() {
     // This client's three era rows, its interface row and its two frame rate rows ask the
     // option value store, not this registry, so they keep their literal entries (four, four,
     // three, the three interfaces, and eight limits each).
-    assert_eq!(p.menu_entries, 30, "and not one retail drop-down has a row");
+    // So do the remaster's drop-downs, where the build has them.
     assert_eq!(
-        p.menu_popups, 14,
+        p.menu_entries,
+        30 + remaster::menu_entries(),
+        "and not one retail drop-down has a row"
+    );
+    assert_eq!(
+        p.menu_popups,
+        14 + remaster::menus(),
         "…while all fourteen popups exist: make_popup does not ask the registry"
     );
     for o in p
