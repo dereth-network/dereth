@@ -526,8 +526,14 @@ pub(super) fn a_cell_shows_the_key_the_way_the_desktop_names_it() {
     let caption = kb_text(c.app_mut(), cell);
     let plain = caption == "W" && !caption.starts_with("DIK_");
     // The other half of the same lookup: the one key the shipped text table really does name, so
-    // a flat table of symbols cannot pass for the lookup.
-    let named = kb_caption(c.app_mut(), KB_LEFT_CONTROL) == "Left Ctrl";
+    // a flat table of symbols cannot pass for the lookup. A Mac names it for the Command key that
+    // stands in for it.
+    let left_control = if cfg!(target_os = "macos") {
+        "Left Cmd"
+    } else {
+        "Left Ctrl"
+    };
+    let named = kb_caption(c.app_mut(), KB_LEFT_CONTROL) == left_control;
 
     c.assert_behaviour(
         "options.key-bindings.a-cell-shows-the-key-the-way-the-desktop-names-it",
