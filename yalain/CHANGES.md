@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+## 0.10.3 (2026-12-05)
+
 - Luck now improves your chance to land a hit.
 - Chaos Berserkers, Chaos Juggernauts and the Sangogs now use their own buffs in a fight.
 
