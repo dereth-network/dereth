@@ -2992,7 +2992,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.samples.the-tank-runs-through-its-routes-plain-waypoints",
         says: "The Tank sample runs through its route's plain waypoints without letting the \
-               forward key go between them, and never by the run lock.",
+               forward key go between them, and never by the run lock: waypoints out of a \
+               straight line of sight too, each walked along the client's route there.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-ROUTE-RUNS"),

@@ -3,6 +3,7 @@ mod headless_replay_run;
 mod navigator_go;
 mod navigator_go_to_a_booth;
 mod navigator_plans_the_academy_exit;
+mod out_of_sight_waypoints;
 mod path_and_sight;
 mod plugin_layout;
 mod program_version;

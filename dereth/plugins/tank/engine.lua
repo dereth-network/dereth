@@ -2939,6 +2939,76 @@ local function follow_step(r)
 	end
 end
 
+-- How near a waypoint out of sight the character comes, on the last leg of the client's route to
+-- it, before the route on to the next waypoint out of sight is asked for, metres: far enough for
+-- the answer to come before it arrives, near enough that the route from there passes it.
+local AHEAD_METRES = 8
+
+-- The waypoint route `r` runs to after waypoint `at`, as its step will take it, or nil past the
+-- end of a route run once.
+local function after(r, at)
+	local step = r.step or (r.reversed and -1 or 1)
+	local nexti = at + step
+	if nexti <= #r.points and nexti >= 1 then
+		return nexti
+	elseif r.kind == "circular" then
+		return step > 0 and 1 or #r.points
+	elseif r.kind == "linear" then
+		return math.max(1, math.min(#r.points, at - step))
+	end
+	return nil
+end
+
+-- Waypoint `at` of route `r`, at `where` and out of sight: walked through the corners of the
+-- client's walking route there as one movement, within `reach` of each, until `interrupt()` says
+-- something more pressing has come up. On the last leg the route on to the next waypoint, where
+-- that is out of sight too, is asked for, so the walk there runs on from this one without a stop;
+-- `ahead` is such a route asked for on the way here, taken where it is one straight leg or its
+-- first corner is in sight. A route with a closed door on it, or one the client cannot plan whole,
+-- is walked as the client's journey instead. Answers as `walk` does, or as `route_walk` for a
+-- journey.
+local function round_to_waypoint(r, at, where, reach, interrupt, ahead)
+	local ok, path = false, nil
+	if ahead ~= nil and ahead.at == at then
+		ok, path = pawait(ahead.path)
+		ok = ok and (#path.points == 2 or (#path.points > 2 and nav.sight(path.points[2]) ~= false))
+	end
+	if not ok then
+		ok, path = pawait(nav.path(in_dungeon(where)))
+	end
+	if not ok or #path.doors > 0 or path.complete == false or not host.has("nav.journey") then
+		return route_walk(where, function()
+			local d = E.metres_to(where)
+			return d ~= nil and d <= reach
+		end, interrupt)
+	end
+	local corners = {}
+	for i = 2, #path.points do
+		table.insert(corners, path.points[i])
+	end
+	if #corners == 0 then
+		return true
+	end
+	local nexti = after(r, at)
+	local q = nexti ~= nil and r.points[nexti] or nil
+	if q == nil or q.kind ~= "point" or q.position == nil
+		or nav.sight(in_dungeon(q.position), in_dungeon(where)) ~= false then
+		return walk(where, reach, interrupt, corners)
+	end
+	local last_leg = #corners == 1
+	local watch = task.every(50, function()
+		local d = E.metres_to(where)
+		if last_leg and r.ahead == nil and d ~= nil and d <= AHEAD_METRES then
+			r.ahead = { at = nexti, path = nav.path(in_dungeon(q.position)) }
+		end
+	end)
+	local walked, why = walk(where, reach, interrupt, corners, function(k)
+		last_leg = k >= #corners - 1
+	end)
+	task.cancel(watch)
+	return walked, why
+end
+
 local stuck_at, stuck_count = nil, 0
 -- The most waypoints run as one movement.
 local STRETCH = 64
@@ -2979,6 +3049,9 @@ local function nav_step()
 		pawait(magic.cast(p.spell))
 		done = true
 	elseif p.position ~= nil then
+		-- The route on to this waypoint, asked for on the way to the last: taken here, or let go.
+		local ahead = r.ahead
+		r.ahead = nil
 		open_door_across(p.position)
 		local reach = math.max(S.metres("NavCloseStopRange"), 2)
 		local ok, why
@@ -3032,10 +3105,7 @@ local function nav_step()
 				r.planned_note = at
 				E.note("route: waypoint %d is out of sight; walking the client's route to it", at)
 			end
-			ok, why = route_walk(p.position, function()
-				local d = E.metres_to(p.position)
-				return d ~= nil and d <= reach
-			end, interrupt_nav)
+			ok, why = round_to_waypoint(r, at, p.position, reach, interrupt_nav, ahead)
 			if started_over() then
 				return
 			end

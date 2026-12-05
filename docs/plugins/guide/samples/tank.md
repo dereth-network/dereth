@@ -67,9 +67,9 @@ the most pressing thing:
    crammed into the side packs), makes the healing kits it wants (*Crafting*, below), and
    otherwise rests in peace mode;
 9. walks the route, a leg at a time (a stretch of plain waypoints in sight run through as one
-   movement, as far as the next waypoint with something to do), or follows its leader (a follow
-   route); a leg stops as soon
-   as a monster, a corpse or low health wants attention.
+   movement, as far as the next waypoint with something to do; one out of sight walked along the
+   client's route to it, running on to the next without a stop), or follows its leader (a follow
+   route); a leg stops as soon as a monster, a corpse or low health wants attention.
 
 **Start, Pause and Stop.** VTank's Run Macro switch works as a pause [std]: so does the Tank's
 **Pause** (`/tank pause`, and a meta's `/vt stop`): the macro does nothing, the plugin bar says it
