@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.4.4 (2026-12-05)
 - Web players now download a world's update at the connection's speed.
 - A world's update now keeps to its byte rate over UDP, and web players aren't held to it.
 - Worlds with very large records, like New Dereth, now finish patching in the browser.
