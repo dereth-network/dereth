@@ -2978,9 +2978,9 @@ fn a_person_says_its_under_level_line_to_a_player_too_low_and_to_no_one_else() {
 }
 
 /// A quest whose name the install's text can't write is named in the words of its own name in the
-/// quest enumeration: Marsh Terror's definition names a token its table sends on to a table of its
-/// own, which the install lacks (as 2017's servers sent it, which held that table), and another's
-/// a token its table doesn't hold. A name the install writes keeps its reference.
+/// quest enumeration: the Desolation mushroom hunt's definition names a token its table sends on to
+/// a table of its own, which the install lacks, and another's a token its table doesn't hold. A name
+/// the install writes keeps its reference: Marsh Terror's, whose own table the install holds.
 /// Behaviour: server.world-db.quest-names-the-install-cannot-write
 #[test]
 fn a_quest_whose_name_the_install_cannot_write_is_named_in_its_own_names_words() {
@@ -2993,11 +2993,9 @@ fn a_quest_whose_name_the_install_cannot_write_is_named_in_its_own_names_words()
             .name
             .clone()
     };
-    assert_eq!(
-        name(0x8000_0383),
-        Words::Literal("Marsh Terror Must Be Stopped".into())
-    );
+    assert_eq!(name(0x8000_0275), Words::Literal("Desolation MH".into()));
     assert_eq!(name(0x8000_02D4), Words::Literal("SC 1 Hamekh".into()));
+    assert_eq!(name(0x8000_0383), Words::Ref(0xA860_7CEC, 0x2500_1713));
     assert_eq!(name(0x8000_02DD), Words::Ref(0xB563_8728, 0x2500_174A));
 }
 

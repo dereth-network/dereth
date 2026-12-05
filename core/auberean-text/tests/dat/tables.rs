@@ -100,7 +100,7 @@ fn every_english_entry_renders_and_english_writes_numbers_as_its_rules_say() {
             }
         }
     }
-    assert_eq!((ids.len(), entries), (11_488, 52_270));
+    assert_eq!((ids.len(), entries), (11_718, 52_500));
     assert!(
         failed.is_empty(),
         "{} failed: {:?}",
