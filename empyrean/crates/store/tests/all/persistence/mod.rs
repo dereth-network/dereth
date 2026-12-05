@@ -9,6 +9,7 @@ pub(crate) mod kill_point_durability;
 pub(crate) mod name_collation;
 pub(crate) mod shard_caching;
 pub(crate) mod shard_config;
+pub(crate) mod shard_migrations;
 pub(crate) mod shard_queries;
 pub(crate) mod upgrade_fixtures;
 pub(crate) mod upgrades;

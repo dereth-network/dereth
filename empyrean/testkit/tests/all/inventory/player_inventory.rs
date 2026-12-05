@@ -299,13 +299,15 @@ pub(crate) fn picking_up_an_item_on_the_ground_walks_to_it_then_picks_it_up() {
         "still on the ground"
     );
 
-    // the client arrives (its autonomous positions move the body)
+    // the client arrives (its autonomous positions move the body); the player is sent where its
+    // body now is as well as the pickup's own position
     let (sent, g) = exchange(&mut ts, id, session, 0.5, |ts| {
         walk_to(ts, ALPHA, at(25.4, 20.0))
     });
     assert_eq!(
         sent,
         [
+            POSITION,
             POSITION,
             MOVEMENT,
             INSTANCE_ID,

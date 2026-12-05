@@ -699,8 +699,8 @@ impl Default for MovementOptions {
     fn default() -> Self {
         Self {
             server_movement: true,
-            own_position_heartbeat: false,
-            motion_correction: false,
+            own_position_heartbeat: true,
+            motion_correction: true,
         }
     }
 }
@@ -740,7 +740,7 @@ pub fn server_movement_enabled(w: &World) -> bool {
 
 /// Not ACE's (retail, V550): whether the server sweeps its body to each of the player's reports and
 /// sends the player back where the sweep is blocked ([`sweep_to`]): the `server_motion_correction`
-/// option (off by default), with [`server_movement_enabled`].
+/// option (on by default), with [`server_movement_enabled`].
 #[must_use]
 pub fn motion_correction_enabled(w: &World) -> bool {
     let options = w.player_manager.movement_options;
@@ -755,7 +755,9 @@ pub fn server_moves(w: &World, this: ObjectGuid) -> bool {
     fast_tick(w, this) || server_movement_enabled(w)
 }
 
-/// Not ACE's (V550): whether the `player_own_position_heartbeat` option is on (off by default).
+/// Not ACE's (retail captures, V550): whether the `player_own_position_heartbeat` option is on
+/// (the default): a retail client stops its player after 50 m of travel (20 m indoors) without a
+/// position of it from the server.
 #[must_use]
 pub fn own_position_heartbeat_enabled(w: &World) -> bool {
     w.player_manager.movement_options.own_position_heartbeat
@@ -1376,7 +1378,7 @@ fn record_own_position(w: &mut World, this: ObjectGuid, at: Position) {
 /// from the server's own movement when no report has sent them one: retail's 1 s.
 pub const POSITION_HEARTBEAT_SECONDS: f64 = 1.0;
 /// Not ACE's (retail captures, V550): how often the player itself gets that position, with the
-/// `player_own_position_heartbeat` option on: retail's 0.5 s.
+/// `player_own_position_heartbeat` option on (the default): retail's 0.5 s.
 pub const OWN_POSITION_HEARTBEAT_SECONDS: f64 = 0.5;
 
 /// Not ACE's (V550): how far below a report [`report_is_floating`] looks for something to stand
@@ -1443,9 +1445,9 @@ pub const FORCED_REPORT_GRACE_SECONDS: f64 = 1.0;
 /// its last report: to the players around, through the far observers' gate, once
 /// [`POSITION_HEARTBEAT_SECONDS`] have passed since the last position they got, the player's
 /// location becoming it ([`location_follows_body`]); and to the player itself every
-/// [`OWN_POSITION_HEARTBEAT_SECONDS`] with the `player_own_position_heartbeat` option on. Nothing
-/// goes out while the server's position is the one last sent. Answers whether the player changed
-/// landblock.
+/// [`OWN_POSITION_HEARTBEAT_SECONDS`] with the `player_own_position_heartbeat` option on (the
+/// default). Nothing goes out while the server's position is the one last sent. Answers whether
+/// the player changed landblock.
 fn position_heartbeat(w: &mut World, this: ObjectGuid) -> bool {
     if teleporting(w, this)
         || w.objects

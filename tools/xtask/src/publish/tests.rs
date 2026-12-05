@@ -402,8 +402,14 @@ fn empyrean_machine(dir: &Path, version: &str, triples: &[&str], build: &str) ->
     names
 }
 
+/// The release the tree ships as: its own version, or the minor release a change in it declared.
 fn empyrean_version() -> String {
-    crate::package::version::empyrean_version(&crate::util::workspace_root()).expect("a version")
+    use crate::package::declaration;
+    let ws = crate::util::workspace_root();
+    let tree = crate::package::version::empyrean_version(&ws).expect("a version");
+    let text = std::fs::read_to_string(ws.join(declaration::RELEASES_FILE)).expect("releases.toml");
+    let entries = declaration::parse_entries(&text).expect("entries");
+    declaration::shipping_as(&tree, &entries).expect("a release version")
 }
 
 fn facts() -> crate::package::BuildFacts {

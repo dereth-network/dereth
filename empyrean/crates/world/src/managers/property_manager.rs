@@ -1030,7 +1030,7 @@ pub mod default_property_manager {
         ("use_portal_max_level_requirement", true, "disable this to ignore the max level restriction on portals"),
         ("use_turbine_chat", true, "enables or disables global chat channels (General, LFG, Roleplay, Trade, Olthoi, Society, Allegience)"),
         ("use_wield_requirements", true, "disable this to bypass wield requirements. mostly for dev debugging"),
-        // DIVERGE: names our command (brand); shards that stored ACE's description get this one from the shard migration.
+        // DIVERGE: names our command (brand); a shard that stored ACE's description keeps it, as it keeps any stored row.
         ("version_info_enabled", false, "toggles the /empversion player command"),
         ("vendor_shop_uses_generator", false, "enables or disables vendors using generator system in addition to createlist to create artificial scarcity"),
         ("world_closed", false, "enable this to startup world as a closed to players world"),
@@ -1045,7 +1045,7 @@ pub mod default_property_manager {
         // Not ACE's (retail captures, V550): the server moves every player between its reports.
         ("player_server_movement", true, "Every player moves on the server between its position reports, as retail's did, and the players around get the server's position of a moving player each second. If FALSE, ACE's behaviour: only player killers move on the server, and nobody is moved back."),
         // Not ACE's (retail captures, V550): retail's half-second position for the player itself.
-        ("player_own_position_heartbeat", false, "With player_server_movement on, a moving player is also sent the server's position of itself every half second, as retail's server sent it. The client only uses it to limit how far it moves before the next one."),
+        ("player_own_position_heartbeat", true, "With player_server_movement on, a moving player is also sent the server's position of itself every half second, as retail's server sent it. A retail client stops its player after 50 m of travel (20 m indoors) without one, so if FALSE, a retail client stops after running 50 m."),
         // Not ACE's (retail, V550): a report the server's body cannot reach sends the player back.
         ("server_motion_correction", true, "With player_server_movement on, the server moves a player's body to each position report through the world's collision, as retail's did, and sends a player whose report it cannot reach back to where it stopped. If FALSE, every report is taken."),
     ];
@@ -1122,9 +1122,9 @@ pub mod default_property_manager {
     ];
 
     const DEFAULT_STRING_PAIRS: &[(&str, &str, &str)] = &[
-        // DIVERGE: the description names the working directory where ACE's names ACE's assembly (brand); stored rows: the shard migration.
+        // DIVERGE: the description names the working directory where ACE's names ACE's assembly (brand); a shard that stored ACE's keeps it.
         ("content_folder", "Content", "for content creators to live edit weenies. defaults to the Content folder in the server's working directory"),
-        // DIVERGE: ACE's two DAT warnings send players to ACE's site; ours to https://dereth.network (brand). Shards that stored ACE's text are moved by the shard migration.
+        // DIVERGE: ACE's two DAT warnings send players to ACE's site; ours to https://dereth.network (brand). A shard that stored ACE's text keeps it.
         ("dat_older_warning_msg", "Your DAT files are incomplete.\nThis server does not support dynamic DAT updating at this time.\nPlease visit https://dereth.network to download the complete DAT files.", "Warning message displayed (if show_dat_warning is true) to player if client attempts DAT download from server"),
         ("dat_newer_warning_msg", "Your DAT files are newer than expected.\nPlease visit https://dereth.network to download the correct DAT files.", "Warning message displayed (if show_dat_warning is true) to player if client connects to this server"),
         ("popup_header", "Welcome to Asheron's Call!", "Welcome message displayed when you log in"),

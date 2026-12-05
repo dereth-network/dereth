@@ -23,8 +23,12 @@ use crate::shard_database::{BiotaQuery, CharacterQuery, PopulatedCollectionFlags
 use crate::upgrade::{self, Schema, UpgradePolicy, Versioning};
 
 /// Schema migrations, applied in order; `PRAGMA user_version` records how many have run (see
-/// [`crate::upgrade`]). Version 1 is the schema Empyrean 0.1.0 shipped.
-pub const SHARD_MIGRATIONS: &[&str] = &[include_str!("schema/shard_v001.sql")];
+/// [`crate::upgrade`]). Version 1 is the schema Empyrean 0.1.0 shipped; version 2 turns on
+/// `player_own_position_heartbeat` where a shard stored its old default (off).
+pub const SHARD_MIGRATIONS: &[&str] = &[
+    include_str!("schema/shard_v001.sql"),
+    include_str!("schema/shard_v002.sql"),
+];
 
 /// The shard schema: [`SHARD_MIGRATIONS`], versioned in `PRAGMA user_version`.
 pub const SHARD_SCHEMA: Schema = Schema {

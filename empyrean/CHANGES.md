@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Fixed retail clients stopping after running 50 meters.
 
 ## 0.4.4 (2026-12-05)
 - Web players now download a world's update at the connection's speed.

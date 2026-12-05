@@ -31,8 +31,9 @@
 //!
 //! Schemas: `src/schema/shard_v001.sql` and `src/schema/auth_v001.sql` (ACE's `ShardBase.sql` and
 //! `AuthenticationBase.sql` for SQLite), each version 1 of its schema, as Empyrean 0.1.0 shipped
-//! them. [`upgrade`] (not ACE) brings an older file up to date when it is opened, backing it up
-//! first, and refuses a file a newer release wrote; `UPGRADES.md` says what each release adds.
+//! them; each later version is a migration after them (`src/schema/shard_v002.sql`). [`upgrade`]
+//! (not ACE) brings an older file up to date when it is opened, backing it up first, and refuses a
+//! file a newer release wrote; `UPGRADES.md` says what each release adds.
 
 pub mod adapter;
 pub mod authentication_database;

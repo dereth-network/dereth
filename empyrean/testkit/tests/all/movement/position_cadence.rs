@@ -488,12 +488,12 @@ mod far_observers {
 mod server_movement {
     //! Divergence: V550
     //! The server moves every player between its reports, its location following: the players
-    //! around get that position each second while it changes (the player too every half second,
-    //! with the option on). With the motion correction option on, the body is swept through the
-    //! world's collision to each of the player's reports as it arrives: a report it reaches is
-    //! taken, one it cannot reach sends the player back to where the sweep stopped half a second
-    //! later, by any distance; with it off (the default), every report is taken. Reports that are
-    //! not numbers are ignored, a teleport ends the body's motion.
+    //! around get that position each second while it changes, and the player itself every half
+    //! second (unless its option is off). With the motion correction option on (the default), the
+    //! body is swept through the world's collision to each of the player's reports as it arrives:
+    //! a report it reaches is taken, one it cannot reach sends the player back to where the sweep
+    //! stopped half a second later, by any distance; with it off, every report is taken. Reports
+    //! that are not numbers are ignored, a teleport ends the body's motion.
     use super::*;
     use empyrean_entity::ObjectGuid;
     use empyrean_world::managers::property_manager;
@@ -606,10 +606,9 @@ mod server_movement {
             let ran = RUN_SPEED * (tb - ta) as f32;
             assert!((yb - ya - ran).abs() < 0.5, "run on: {got:?}");
         }
-        assert!(
-            positions_of(&ts, runner, own, RUNNER).len() <= 1,
-            "the player itself gets only its MoveToState's"
-        );
+        // the player itself gets them twice as often
+        let own = positions_of(&ts, runner, own, RUNNER);
+        assert!(own.len() >= 2 * (got.len() - 1), "{own:?} against {got:?}");
     }
 
     #[test]
@@ -638,6 +637,59 @@ mod server_movement {
         assert_eq!(got.len(), 4, "{got:?}");
         for w in got.windows(2) {
             assert!(w[1].y > w[0].y, "it runs on: {got:?}");
+        }
+    }
+
+    /// A retail client stops its player after 50 m of travel without a position of it from the
+    /// server. On the server's defaults, a player running 60 m north across open land, its client
+    /// reporting each second, is sent its own position at least every half second of server time
+    /// (to the tick) while it runs, none of them sending it back.
+    #[test]
+    fn by_default_a_player_running_60_m_gets_its_own_position_every_half_second() {
+        let (mut ts, clients) = world(&[("runner", RUNNER, start())]);
+        let runner = clients[0];
+        let own = ts.received_raw(runner).len();
+        ts.send_game_action(runner, &move_to_state(&start(), true, false));
+        let t0 = ts.seconds();
+
+        // note when each of its own positions reached the player
+        let mut got: Vec<(f64, Received)> = Vec::new();
+        let mut reported = 0.0_f32;
+        while body(&ts).position_y < start().position_y + 60.0 {
+            assert!(ts.seconds() - t0 < 10.0, "it runs 60 m: {got:?}");
+            ts.step();
+            #[allow(clippy::cast_possible_truncation)]
+            let now = (ts.seconds() - t0) as f32;
+            if now >= reported + 1.0 {
+                reported += 1.0;
+                ts.send_game_action(runner, &report(&ahead(&start(), reported), 0));
+            }
+            let all = positions_of(&ts, runner, own, RUNNER);
+            for p in &all[got.len()..] {
+                got.push((ts.seconds() - t0, *p));
+            }
+        }
+        let end = ts.seconds() - t0;
+
+        let tick = empyrean_testkit::TestServer::TICK.as_secs_f64();
+        let times: Vec<f64> = std::iter::once(0.0)
+            .chain(got.iter().map(|g| g.0))
+            .chain(std::iter::once(end))
+            .collect();
+        for w in times.windows(2) {
+            assert!(
+                w[1] - w[0] <= 0.5 + tick + 1e-6,
+                "a gap of {:.3} s at {:.3} s: {got:?}",
+                w[1] - w[0],
+                w[0]
+            );
+        }
+        assert!(
+            got.iter().all(|g| g.1.force == 0),
+            "never sent back: {got:?}"
+        );
+        for w in got.windows(2) {
+            assert!(w[1].1.y > w[0].1.y, "it runs on: {got:?}");
         }
     }
 
@@ -687,9 +739,15 @@ mod server_movement {
         ts.send_game_action(runner, &report(&claimed, 0));
         ts.advance(0.6);
 
-        let back = positions_of(&ts, runner, own, RUNNER);
-        assert_eq!(back.len(), 1, "{back:?}");
+        // the held body's own position may reach the player on its heartbeat first
+        let got = positions_of(&ts, runner, own, RUNNER);
+        let back: Vec<_> = got.iter().filter(|p| p.force != 0).collect();
+        assert_eq!(back.len(), 1, "{got:?}");
         assert_eq!(back[0].force, 1, "a new force stamp");
+        assert!(
+            got.iter().all(|p| (p.x - back[0].x).abs() < 0.01),
+            "only where the sweep stopped: {got:?}"
+        );
         // stopped short of the pillar (its 1.5 m and the body's half meter), on the way east
         let x = back[0].x - start().position_x;
         assert!((1.0..2.1).contains(&x), "where the sweep stopped: {back:?}");
@@ -801,6 +859,8 @@ mod server_movement {
     #[test]
     fn a_report_the_sweep_reaches_is_taken_with_nothing_sent_to_the_player() {
         let (mut ts, runner, _near) = report_past_a_pillar();
+        // the player's own heartbeat off, which would send it where its body is now
+        set_option(&mut ts, "player_own_position_heartbeat", false);
         let own = ts.received_raw(runner).len();
         // north, clear of the pillar
         let mut claimed = start();

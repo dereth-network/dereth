@@ -158,6 +158,17 @@ fn without_server_movement(w: &mut World) {
     empyrean_world::world_objects::player_tick::refresh_movement_options(w);
 }
 
+/// Turns off the server's motion correction (the `server_motion_correction` option, V550), whose
+/// sweep would otherwise answer a report before the checks after it.
+fn without_motion_correction(w: &mut World) {
+    assert!(empyrean_world::managers::property_manager::modify_bool(
+        w,
+        "server_motion_correction",
+        false
+    ));
+    empyrean_world::world_objects::player_tick::refresh_movement_options(w);
+}
+
 /// A world on flat land with one player at `HOME` (100, 100, 20) joined to its landblock and to a
 /// `WorldConnected` session, out of the login pink bubble.
 pub(crate) fn world() -> World {
@@ -587,14 +598,28 @@ fn a_z_hack_is_snapped_back_to_the_last_ground_position() {
     assert_eq!(obj(&w).location().unwrap().position_z, 35.0);
 }
 
-/// With the server's own movement (V550) an honest climb up a hillside too steep to walk is not
-/// taken for the z-position hack: its reports carry no contact, so the last ground position falls
-/// more than 10 m behind, and the server's body slides off walkable ground with velocity, as ACE's
-/// check asks of a hacker. The report rests on the hillside, so the move is taken.
+/// The movement options a world holds before its first tick reads them (V550) are the options'
+/// own defaults: server movement, the own-position heartbeat and motion correction, all on.
+#[test]
+fn a_new_worlds_movement_options_are_the_settings_defaults() {
+    let mut w = world();
+    let before = w.player_manager.movement_options;
+    assert!(player_tick::motion_correction_enabled(&w));
+    assert!(player_tick::own_position_heartbeat_enabled(&w));
+    player_tick::refresh_movement_options(&mut w);
+    assert_eq!(w.player_manager.movement_options, before);
+}
+
+/// With the server's own movement and no motion correction (V550) an honest climb up a hillside
+/// too steep to walk is not taken for the z-position hack: its reports carry no contact, so the
+/// last ground position falls more than 10 m behind, and the server's body slides off walkable
+/// ground with velocity, as ACE's check asks of a hacker. The report rests on the hillside, so the
+/// move is taken.
 #[test]
 fn with_server_movement_a_climb_up_a_steep_hillside_is_not_snapped_back() {
     // the hillside at x = 60 is 80 m up, at x = 75 100 m
     let mut w = world_on_steep_hill(outdoor(HOME, 60.0, 100.0, 80.0));
+    without_motion_correction(&mut w);
     player::fields_mut(&mut w, g()).last_ground_pos = Some(outdoor(HOME, 60.0, 100.0, 80.0));
     let h = body(&w);
     let o = w.physics.get_mut(h).unwrap();
@@ -622,11 +647,13 @@ fn with_server_movement_a_climb_up_a_steep_hillside_is_not_snapped_back() {
     assert!(obj(&w).location().unwrap().position_z > 90.0);
 }
 
-/// With the server's own movement (V550) the z-position hack is still caught: a report 15 m up in
-/// the air over flat ground, with no jump, is snapped back to the last ground position.
+/// With the server's own movement and no motion correction (V550) the z-position hack is still
+/// caught: a report 15 m up in the air over flat ground, with no jump, is snapped back to the last
+/// ground position.
 #[test]
 fn with_server_movement_a_report_floating_high_above_the_ground_is_snapped_back() {
     let mut w = world();
+    without_motion_correction(&mut w);
     let ground = outdoor(HOME, 100.0, 100.0, 20.0);
     player::fields_mut(&mut w, g()).last_ground_pos = Some(ground);
     let before = w

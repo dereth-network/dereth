@@ -225,9 +225,11 @@ position reports, as retail's did, and sends the players around a moving player'
 second. `server_motion_correction` (default **on**) moves the player's body to each report
 through the world's collision, as retail's did, and sends a player whose report it cannot reach
 (through a wall, say) back to where it stopped; with it off, every report is taken.
-`player_own_position_heartbeat` (default **off**) also sends a moving player the server's position
-of themselves every half second, as retail did. Turning `player_server_movement` off gives ACE's
-behavior: only player killers move on the server, and nobody is moved back.
+`player_own_position_heartbeat` (default **on**) also sends a moving player the server's position
+of themselves every half second, as retail did: a retail client stops its player after running 50 m
+without one. A shard first started on 0.4.4 or older stored it off, and upgrading turns it on;
+`/modifybool player_own_position_heartbeat false` turns it off again. Turning `player_server_movement`
+off gives ACE's behavior: only player killers move on the server, and nobody is moved back.
 
 ## Status endpoint
 

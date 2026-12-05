@@ -44,3 +44,8 @@ notes = "No database migration and no world pack rebuild. New optional section: 
 version = "0.4.0"
 upgrades_from = "0.1.2"
 notes = "No database migration and no world pack rebuild. A server set to server.update = \"patch\" does not take it by itself: set \"minor\" or install it by hand. A world the launcher hosts waits for you to approve it."
+
+[[release]]
+version = "0.5.0"
+upgrades_from = "0.4.4"
+notes = "The shard database migrates to version 2: a shard that stored the player's own-position heartbeat off (the old default) turns it on, so retail clients no longer stop after running 50 meters. No world pack rebuild. A server set to server.update = \"patch\" does not take it by itself: set \"minor\" or install it by hand. An older release refuses the migrated shard without touching it; restore the backup the update takes to go back."

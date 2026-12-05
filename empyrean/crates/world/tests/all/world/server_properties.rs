@@ -428,6 +428,67 @@ fn an_eras_property_defaults_replace_aces_and_the_database_still_wins() {
     assert!(b(&w, "corpse_destroy_pyreals"));
 }
 
+/// Divergence: V550
+/// A new shard starts with the own-position heartbeat on and stores it on; a shard an older
+/// release stored its old default (off) in starts with it on too, with the current description.
+#[test]
+fn the_own_position_heartbeat_starts_on_in_a_new_shard_and_in_one_that_stored_the_old_default() {
+    use empyrean_store::sqlite_shard::{SHARD_MIGRATIONS, SHARD_SCHEMA};
+    use empyrean_store::upgrade::{self, Schema, UpgradePolicy};
+    use empyrean_world::world_objects::player_tick;
+
+    const KEY: &str = "player_own_position_heartbeat";
+    const OLD_DESCRIPTION: &str = "With player_server_movement on, a moving player is also sent the server's position of itself every half second, as retail's server sent it. The client only uses it to limit how far it moves before the next one.";
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("world-heartbeat-shards")
+        .join(std::process::id().to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let open = |file: &std::path::Path| {
+        shard_config_handle(Box::new(SqliteShard::open(file).expect("shard")))
+    };
+    let heartbeat_on = |w: &mut World| {
+        player_tick::refresh_movement_options(w);
+        player_tick::own_position_heartbeat_enabled(w)
+    };
+
+    // New: on, and the first write stores it on; a restart reads it back.
+    let new = dir.join("new.db");
+    let config = open(&new);
+    let mut w = started(&config);
+    assert!(heartbeat_on(&mut w));
+    pm::resync_variables(&mut w);
+    assert!(db(&config).get_bool(KEY).expect("written").value);
+    drop(w);
+    drop(config);
+    assert!(heartbeat_on(&mut started(&open(&new))));
+
+    // Older: schema 1, with the old default stored as that release's first start wrote it.
+    let older = dir.join("older.db");
+    let v1 = Schema {
+        migrations: SHARD_MIGRATIONS.split_at(1).0,
+        ..SHARD_SCHEMA
+    };
+    let (conn, _) = upgrade::open(&older, &v1, &UpgradePolicy::default()).unwrap();
+    conn.execute(
+        "INSERT INTO config_properties_boolean (\"key\", value, description) VALUES (?1, 0, ?2)",
+        [KEY, OLD_DESCRIPTION],
+    )
+    .unwrap();
+    drop(conn);
+    let config = open(&older);
+    assert!(heartbeat_on(&mut started(&config)));
+    assert_eq!(
+        db(&config).get_bool(KEY).expect("kept").description,
+        dpm::DEFAULT_BOOLEAN_PROPERTIES
+            .get(KEY)
+            .expect("an option")
+            .description,
+        "the stored description is the current one"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Divergence: V499
 #[test]
 fn a_launch_world_has_no_first_login_welcome_unless_the_operator_writes_one() {
