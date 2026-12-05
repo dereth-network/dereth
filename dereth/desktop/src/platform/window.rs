@@ -854,6 +854,10 @@ struct HeldSize {
     /// answered that request yet, so its own state is not enough to decide there is nothing to
     /// leave.
     full_screen_asked: std::cell::Cell<bool>,
+    /// The other windows of the window's thread hidden while it is minimized
+    /// ([`follow_minimized`]), to show again when it is not.
+    #[cfg(any(windows, test))]
+    hidden_while_minimized: std::cell::RefCell<Vec<isize>>,
 }
 
 /// Give the window the player cannot resize a new client size.
@@ -1414,7 +1418,17 @@ fn route_window_event(
             units.client_size(*size, window.scale_factor()),
             pins_size_limits,
         );
-        queue_resized(queue, &held.minimized, (width, height), window.has_focus());
+        let minimized = queue_resized(queue, &held.minimized, (width, height), window.has_focus());
+        #[cfg(windows)]
+        if let Some(minimized) = minimized {
+            follow_minimized(
+                &NativeThread(window),
+                &held.hidden_while_minimized,
+                minimized,
+            );
+        }
+        #[cfg(not(windows))]
+        let _ = minimized;
         return;
     }
     command_key::let_go(&event, queue);
@@ -1453,17 +1467,76 @@ fn focus_to_tell(told: bool, drained: &[HostEvent], now: bool) -> (bool, Option<
 /// window keeps its size, and its focus comes and goes with the window system's own word.
 ///
 /// `minimized` is whether the window's last size was nothing, and is kept up to date; `focused` is
-/// whether the window has the focus now.
+/// whether the window has the focus now. Answers whether the window is now minimized, when this
+/// size changed that.
 fn queue_resized(
     queue: &mut Vec<HostEvent>,
     minimized: &std::cell::Cell<bool>,
     (width, height): (u32, u32),
     focused: bool,
-) {
+) -> Option<bool> {
     coalesce_resized(queue, width, height);
     let shown = width > 0 && height > 0;
-    if minimized.replace(!shown) && shown && focused {
+    let was_minimized = minimized.replace(!shown);
+    if was_minimized && shown && focused {
         queue.push(HostEvent::Focused(true));
+    }
+    (was_minimized == shown).then_some(!shown)
+}
+
+/// The other top-level windows of the window's own thread, as a minimize and a restore need them.
+#[cfg(any(windows, test))]
+trait ThreadWindows {
+    /// Hide those that are shown but can neither be activated nor clicked, and answer which.
+    fn hide_inert(&self) -> Vec<isize>;
+    /// Show `windows` again, where they were.
+    fn show(&self, windows: &[isize]);
+}
+
+/// Keep the window alone on its thread while it is minimized, so that a restore from its window
+/// menu brings it to the front.
+///
+/// Windows brings a window minimized from the front back in front of the others when its window
+/// menu's Restore restores it, but only while no other window of its thread is shown; with one,
+/// the window is restored behind whatever is in front, active only within its own thread. The
+/// event loop keeps a window of its own on this thread that is shown but draws nothing and can
+/// neither be activated nor clicked. So that window is hidden as the window is minimized, and
+/// shown again as it is restored, after Windows has brought it forward. Nothing a player can see
+/// or use changes.
+///
+/// `minimized` is whether the window has just been minimized (or just restored); `hidden` keeps
+/// what was hidden in between.
+#[cfg(any(windows, test))]
+fn follow_minimized(
+    thread: &impl ThreadWindows,
+    hidden: &std::cell::RefCell<Vec<isize>>,
+    minimized: bool,
+) {
+    if minimized {
+        hidden.borrow_mut().extend(thread.hide_inert());
+    } else {
+        thread.show(&hidden.take());
+    }
+}
+
+/// The window's thread, as Windows has it.
+#[cfg(windows)]
+struct NativeThread<'w>(&'w winit::window::Window);
+
+#[cfg(windows)]
+impl ThreadWindows for NativeThread<'_> {
+    fn hide_inert(&self) -> Vec<isize> {
+        use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        match self.0.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => {
+                dereth_console::hide_inert_thread_windows(h.hwnd.get())
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn show(&self, windows: &[isize]) {
+        dereth_console::show_windows(windows);
     }
 }
 
@@ -2572,6 +2645,59 @@ mod tests {
             }
         }
         queue
+    }
+
+    /// A window's thread as the window sees it while it is minimized and restored: one other
+    /// window, shown but inert, as the event loop's own is.
+    struct Thread {
+        /// Whether that other window is shown.
+        inert_shown: Cell<bool>,
+    }
+
+    impl ThreadWindows for Thread {
+        fn hide_inert(&self) -> Vec<isize> {
+            if self.inert_shown.replace(false) {
+                vec![7]
+            } else {
+                Vec::new()
+            }
+        }
+
+        fn show(&self, windows: &[isize]) {
+            for &w in windows {
+                assert_eq!(w, 7, "only what was hidden is shown");
+                self.inert_shown.set(true);
+            }
+        }
+    }
+
+    /// While the window is minimized no other window of its thread is shown, so that its window
+    /// menu's Restore brings it back in front, and the other window is shown again once it is
+    /// restored, however often and at whatever size.
+    ///
+    /// Behaviour: presentation.window.restored-by-its-window-menu-it-comes-to-the-front
+    #[test]
+    fn the_window_is_alone_on_its_thread_exactly_while_it_is_minimized() {
+        let thread = Thread {
+            inert_shown: Cell::new(true),
+        };
+        let held = HeldSize::default();
+        let mut queue = Vec::new();
+        let mut size = |width, height| {
+            if let Some(minimized) =
+                queue_resized(&mut queue, &held.minimized, (width, height), true)
+            {
+                follow_minimized(&thread, &held.hidden_while_minimized, minimized);
+            }
+            thread.inert_shown.get()
+        };
+        assert!(size(800, 600), "a window that is shown leaves it shown");
+        assert!(!size(0, 0), "minimized: hidden");
+        assert!(!size(0, 0), "still minimized");
+        assert!(size(800, 600), "restored: shown again");
+        assert!(size(1024, 768), "resized while shown: left shown");
+        assert!(!size(0, 0), "minimized again: hidden again");
+        assert!(size(1024, 768), "restored at another size: shown again");
     }
 
     /// Whether the client's window procedure counts the window the active application once it

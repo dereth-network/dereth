@@ -1,13 +1,14 @@
-//! The desktop's native console attachment, error box, read-only display queries and window
-//! class icon.
+//! The desktop's native console attachment, error box, read-only display queries, window class
+//! icon, and the game window's thread's inert windows.
 //!
 //! **Depends on** no other crate. **Used by** the client
 //! (`dereth-client`) and the desktop host (`dereth-desktop`).
 //!
 //! **Must never** own or close a native handle, retain a caller's buffer or reach the client
 //! runtime. Unsafe calls are confined to console attachment, the modal error box, the
-//! read-only caret/monitor queries, and the executable's shared icon on a window's class. Each call
-//! returns plain values and keeps its buffers local.
+//! read-only caret/monitor queries, the executable's shared icon on a window's class, and hiding
+//! and showing again the inert windows of the game window's thread. Each call returns plain values
+//! and keeps its buffers local.
 //!
 //! Under the windows subsystem Windows creates no console, and this crate never makes one: a player
 //! who starts the client from Explorer or from the launcher sees the game's window and nothing
@@ -39,6 +40,10 @@ mod desktop_queries;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod window_class;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod thread_windows;
 
 /// The system's caret interval in milliseconds; 530 on hosts without the native query.
 #[must_use]
@@ -87,6 +92,41 @@ pub fn set_class_icon(window: isize, resource: u16) -> bool {
     {
         let _ = (window, resource);
         false
+    }
+}
+
+/// Hide the other top-level windows of the thread that made `window` (a native window handle this
+/// process made) that are shown but can neither be activated nor clicked, and answer which were
+/// hidden, for [`show_windows`] to show again. Nothing is moved, reordered or activated.
+///
+/// Windows brings a window minimized from the front back in front of the others when its window
+/// menu's Restore restores it, but only while no other window of its thread is shown, even one
+/// that draws nothing and that nothing can reach: with one, the window is restored behind whatever
+/// is in front. The event loop keeps such a window on the game window's thread, so the game hides
+/// it while its window is minimized. Off Windows nothing is done.
+#[must_use]
+pub fn hide_inert_thread_windows(window: isize) -> Vec<isize> {
+    #[cfg(windows)]
+    {
+        thread_windows::hide_inert_thread_windows(window)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Vec::new()
+    }
+}
+
+/// Show again the windows [`hide_inert_thread_windows`] hid, where they were. One that has gone
+/// since is skipped. Off Windows nothing is done.
+pub fn show_windows(windows: &[isize]) {
+    #[cfg(windows)]
+    {
+        thread_windows::show_windows(windows);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = windows;
     }
 }
 

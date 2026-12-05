@@ -856,6 +856,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "presentation.window.restored-by-its-window-menu-it-comes-to-the-front",
+        says: "On Windows, a window minimized from the front and restored by its window menu's \
+               Restore comes back in front of the other windows, as the active one.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1665-RESTORE-IN-FRONT"),
+        station: "dereth-desktop::lib::platform::window::tests::the_window_is_alone_on_its_thread_exactly_while_it_is_minimized",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "presentation.window.the-green-button-does-not-change-the-size-it-reopens-at",
         says: "A full screen the window system made by itself, with the green button on a Mac's \
                window, is followed by the picture and isn't the size the window reopens at.",

@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Web: no more console errors on worlds that don't publish places.
+- Fixed the game window staying behind others when restored from its window menu.
 
 ## 0.5.4 (2026-12-05)
 - Web: a world's update now downloads much faster.
