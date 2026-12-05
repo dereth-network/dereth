@@ -1229,15 +1229,16 @@ pub fn do_windup_gestures(
     }
 }
 
-/// The windup gestures a cast makes, one a scarab, leaving out a scarab that makes none (the Lead
-/// scarab's gesture is `Invalid`).
+/// The windup gestures a cast makes, one a scarab, leaving out a scarab that makes none: the Lead
+/// scarab's gesture is the invalid style command (`0x80000000`, as the dats give it), and a
+/// gesture of 0 is no command either.
 // DIVERGE: V546
 // Not ACE's (retail captures): nothing is sent for a windup with no gesture, where ACE sends a
-// Magic-stance motion with no command in it.
+// Magic-stance motion carrying it.
 fn made_windups(gestures: Vec<MotionCommand>) -> Vec<MotionCommand> {
     gestures
         .into_iter()
-        .filter(|&g| g != MotionCommand::Invalid)
+        .filter(|&g| g != MotionCommand::Invalid && g.0 != MotionStance::Invalid.0)
         .collect()
 }
 

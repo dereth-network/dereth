@@ -464,11 +464,28 @@ fn dats_with(defs: Vec<Def>, target_type: u32) -> Arc<empyrean_dat::DatManager> 
     dats_with_lead(defs, target_type, Mc::MagicHeal.0)
 }
 
+/// The Lead scarab's windup gesture as the dats give it: the invalid style command, no gesture.
+const LEAD_SCARAB_GESTURE: u32 = 0x8000_0000;
+
+/// The Iron scarab's windup gesture as the dats give it (`MagicPowerUp02`), a level II spell's.
+const IRON_SCARAB_GESTURE: u32 = 0x1000_0070;
+
 /// The dats, the Lead scarab's windup `lead_gesture`.
 fn dats_with_lead(
     defs: Vec<Def>,
     target_type: u32,
     lead_gesture: u32,
+) -> Arc<empyrean_dat::DatManager> {
+    dats_with_gestures(defs, target_type, lead_gesture, Mc::MagicBlast.0)
+}
+
+/// The dats, the Lead scarab's windup `lead_gesture` and the talisman's cast gesture
+/// `talisman_gesture`.
+fn dats_with_gestures(
+    defs: Vec<Def>,
+    target_type: u32,
+    lead_gesture: u32,
+    talisman_gesture: u32,
 ) -> Arc<empyrean_dat::DatManager> {
     let table = SpellTable {
         id: DataId(0x0E00_000E),
@@ -493,7 +510,7 @@ fn dats_with_lead(
             (10, component("Hyssop", 2, 0)),
             (20, component("Powdered Agate", 3, 0)),
             (30, component("Stibnite", 4, 0)),
-            (40, component("Poplar Talisman", 5, Mc::MagicBlast.0)),
+            (40, component("Poplar Talisman", 5, talisman_gesture)),
         ]),
     };
     let mapper = DualDidMapper(DidMapper {
@@ -1366,10 +1383,37 @@ fn forward_command_indices(
 }
 
 /// Divergence: V546
-/// A cast whose scarab makes no windup gesture (the Lead scarab's is `Invalid`) sends nothing
-/// for it: the first motion the cast sends is the talisman's gesture, and the spell lands.
+/// A cast whose scarab makes no windup gesture (the Lead scarab's, `0x80000000` as the dats give
+/// it) sends nothing for it: the first motion the cast sends is the talisman's gesture, and the
+/// spell lands.
 #[test]
 fn a_scarab_with_no_windup_gesture_sends_nothing_before_the_cast_gesture() {
+    let mut h = H::with_dats(dats_with_lead(defs(), 0, LEAD_SCARAB_GESTURE));
+    h.player(100.0, 100.0);
+    let _ = h.give_components();
+    start_capture();
+    player_magic::handle_action_cast_targeted_spell(
+        &mut h.w,
+        PLAYER,
+        PLAYER.full(),
+        STRENGTH_SELF,
+        None,
+    );
+    assert!(
+        h.run_until(0.5, |h| registry_ids(&h.w, PLAYER)
+            == [i32::try_from(STRENGTH_SELF).unwrap()]),
+        "the buff lands"
+    );
+    let forwards = forward_command_indices(&take_sent());
+    let blast = u16::try_from(Mc::MagicBlast.0 & 0xFFFF).unwrap();
+    assert_eq!(forwards.first(), Some(&Some(blast)), "{forwards:x?}");
+}
+
+/// Divergence: V546
+/// A scarab whose windup gesture is 0, no command, sends nothing for it either: the first motion
+/// the cast sends is the talisman's gesture.
+#[test]
+fn a_scarab_whose_windup_gesture_is_no_command_sends_nothing_before_the_cast_gesture() {
     let mut h = H::with_dats(dats_with_lead(defs(), 0, Mc::Invalid.0));
     h.player(100.0, 100.0);
     let _ = h.give_components();
@@ -1399,7 +1443,7 @@ fn a_scarab_with_no_windup_gesture_sends_nothing_before_the_cast_gesture() {
 #[test]
 fn a_player_killers_cast_sends_nothing_for_a_scarab_with_no_windup_gesture() {
     use empyrean_entity::enums::PlayerKillerStatus;
-    let mut h = H::with_dats(dats_with_lead(defs(), 0, Mc::Invalid.0));
+    let mut h = H::with_dats(dats_with_lead(defs(), 0, LEAD_SCARAB_GESTURE));
     h.player(100.0, 100.0);
     let _ = h.give_components();
     h.w.objects
@@ -1440,7 +1484,7 @@ fn a_fizzled_research_formula_sends_nothing_for_a_scarab_with_no_windup_gesture(
     let mut h = H::with_dats(dats_with_lead(
         vec![definition],
         ItemType::Creature.0,
-        Mc::Invalid.0,
+        LEAD_SCARAB_GESTURE,
     ));
     let mut features = h.w.era.features;
     features.spell_research = true;
@@ -1457,6 +1501,38 @@ fn a_fizzled_research_formula_sends_nothing_for_a_scarab_with_no_windup_gesture(
     let forwards = forward_command_indices(&take_sent());
     let blast = u16::try_from(Mc::MagicBlast.0 & 0xFFFF).unwrap();
     assert_eq!(forwards.first(), Some(&Some(blast)), "{forwards:x?}");
+}
+
+/// Divergence: V546
+/// A scarab that makes a windup gesture still sends it (the Iron scarab's, a level II spell's): the
+/// first motion the cast sends is the windup, the Magic stance with no forward command and the
+/// gesture as its one action at the cast speed, and the talisman's gesture follows.
+#[test]
+fn a_scarab_with_a_windup_gesture_still_sends_its_windup_action() {
+    let mut h = H::with_dats(dats_with_lead(defs(), 0, IRON_SCARAB_GESTURE));
+    h.player(100.0, 100.0);
+    let _ = h.give_components();
+    start_capture();
+    player_magic::handle_action_cast_targeted_spell(
+        &mut h.w,
+        PLAYER,
+        PLAYER.full(),
+        STRENGTH_SELF,
+        None,
+    );
+    assert!(
+        h.run_until(1.0, |h| registry_ids(&h.w, PLAYER)
+            == [i32::try_from(STRENGTH_SELF).unwrap()]),
+        "the buff lands"
+    );
+    let sent = motions_sent(&take_sent());
+    let blast = u16::try_from(Mc::MagicBlast.0 & 0xFFFF).unwrap();
+    assert!(
+        sent.first()
+            .is_some_and(|m| is_windup_of(m, Mc(IRON_SCARAB_GESTURE))),
+        "{sent:?}"
+    );
+    assert_eq!(sent.get(1).and_then(|m| m.forward), Some(blast), "{sent:?}");
 }
 
 /// A motion sent (`0xF74C`, movement type 0), decoded: its stance's index, its forward command's
@@ -3384,6 +3460,75 @@ mod real_content_components {
         assert!(
             missing.is_empty(),
             "components without a weenie: {missing:?}"
+        );
+    }
+
+    /// The player's motions sent (`0xF74C`), each its movement type and, for a type 0 that names one,
+    /// its forward command's index.
+    fn movement_kinds(
+        sends: &[empyrean_world::network::game_messages::game_message::SentMessage],
+    ) -> Vec<(u8, Option<u16>)> {
+        let u16_at = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+        sends
+            .iter()
+            .map(|(_, _, b)| b)
+            .filter(|b| b.len() >= 24 && b[0..4] == 0xF74C_u32.to_le_bytes())
+            .map(|b| {
+                let flags = u32::from_le_bytes(b[20..24].try_into().unwrap());
+                let at = if flags & 0x1 != 0 { 26 } else { 24 };
+                let forward = (b[16] == 0 && flags & 0x2 != 0).then(|| u16_at(b, at));
+                (b[16], forward)
+            })
+            .collect()
+    }
+
+    /// Heal Self I as the retail dats give it, a level I spell (its scarab the Lead scarab, whose
+    /// gesture is `0x80000000`), cast with its own gestures: nothing comes between the request and
+    /// the cast gesture but a turn to the target (`TurnToObject`), as in retail, where none of
+    /// 6,859 level I casts had a windup.
+    /// Divergence: V546
+    #[test]
+    fn a_level_one_spell_sends_nothing_but_a_turn_before_its_cast_gesture() {
+        use empyrean_world::entity::spell_formula::Scarab;
+        const HEAL_SELF_I: u32 = 6;
+        let real = world(
+            &dereth_dat::testing::dat_dir(),
+            &empyrean_common::test_paths::world_pack(),
+        );
+        let spell = Spell::new(&real, HEAL_SELF_I, false);
+        let formula = spell.formula.clone().expect("Heal Self I's formula");
+        assert_eq!(formula.scarabs(), [Scarab::Lead], "a level I spell");
+        let table = spell_formula::spell_components_table(&real);
+        let gesture = |c: u32| table.components.get(&c).expect("the component").gesture;
+        let lead = gesture(*formula.components.first().expect("its scarab"));
+        let talisman = gesture(*formula.components.last().expect("its talisman"));
+        assert_eq!(lead, LEAD_SCARAB_GESTURE, "the Lead scarab's gesture");
+
+        let mut h = H::with_dats(dats_with_gestures(defs(), 0, lead, talisman));
+        h.player(100.0, 100.0);
+        let _ = h.give_components();
+        start_capture();
+        player_magic::handle_action_cast_targeted_spell(
+            &mut h.w,
+            PLAYER,
+            PLAYER.full(),
+            STRENGTH_SELF,
+            None,
+        );
+        assert!(
+            h.run_until(1.0, |h| registry_ids(&h.w, PLAYER)
+                == [i32::try_from(STRENGTH_SELF).unwrap()]),
+            "the spell lands"
+        );
+        let kinds = movement_kinds(&take_sent());
+        let cast = u16::try_from(talisman & 0xFFFF).unwrap();
+        let at = kinds
+            .iter()
+            .position(|&(_, forward)| forward == Some(cast))
+            .unwrap_or_else(|| panic!("the cast gesture is sent: {kinds:x?}"));
+        assert!(
+            kinds[..at].iter().all(|&(kind, _)| kind == 8),
+            "only a turn before the cast gesture: {kinds:x?}"
         );
     }
 
