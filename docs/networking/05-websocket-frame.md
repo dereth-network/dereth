@@ -30,7 +30,8 @@ The client does the same thing in both cases.
 | 0–1 | The port, big-endian `u16`. |
 | 2… | One datagram, as it would be sent over UDP: header, optional sections, fragments. |
 
-- **Only binary messages carry frames.** Text messages are ignored.
+- **Only binary messages carry frames.** Text messages are ignored, but for the relay's place
+  notice (§5).
 - **A message shorter than two bytes is ignored.**
 - **One message per datagram,** in both directions. Nothing is batched and nothing is split.
 
@@ -111,3 +112,16 @@ connection without an `Origin` header is not a browser page: the servers and a p
 it, and a relay beside a server refuses it. The browser client refuses a `ws://`
 URL to anything but the loopback address, because the game protocol is not encrypted: ISAAC only
 keys the checksums, and the login carries the account's password.
+
+## 5. The relay's place notice
+
+A `dereth-web-relay` that serves its era's place package (`/places/<era>/portals` and
+`/places/<era>/places` on its own address, for the client's map and journeys) says so once, as the
+first message on each connection, before any frame: one **text** message, `dereth-places`. A
+client that gets it may read the package from the relay's address, and takes it as hints. A
+relay started with `--no-places` does not send it.
+
+A server never sends it, so a client connected straight to an Empyrean or Yalain server reads
+nothing there; it reads what the world publishes from the documents its status names instead.
+Nothing else about the connection changes: the handshake is the plain one, with no subprotocol, and
+every frame is as above.

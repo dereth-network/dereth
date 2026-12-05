@@ -579,6 +579,21 @@ fn connection(
         log.line(&format!("{who}: {e}"));
         return;
     }
+    // A relay that serves its era's place package says so first, so the page reads it from here;
+    // a server never says it, and the page then asks nothing of its address. Queued, as each frame
+    // is, and sent with the session's first flush.
+    if shared.places.is_some() {
+        match ws.write(tungstenite::Message::Text(
+            dereth_transport::web_frame::PLACES_NOTICE.into(),
+        )) {
+            Ok(()) => {}
+            Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => {
+                log.line(&format!("{who}: {e}"));
+                return;
+            }
+        }
+    }
 
     let server = shared.config.server;
     let local: IpAddr = if server.ip().is_loopback() {

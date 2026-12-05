@@ -30,6 +30,12 @@ pub const WILL_PORT: u16 = 0;
 /// ports, so a server without the stream drops it as any other port it does not number.
 pub const FRIENDS_STREAM: u16 = 4;
 
+/// The one text message a relay that serves its era's place package sends a connection, ahead of
+/// every frame: the client may read the package from the relay's address. A server never sends it,
+/// so a client that has not been told reads nothing there. Clients that do not know it ignore it, as
+/// they ignore every text message.
+pub const PLACES_NOTICE: &str = "dereth-places";
+
 /// A datagram for `port`, framed.
 #[must_use]
 pub fn encode(port: u16, datagram: &[u8]) -> Vec<u8> {

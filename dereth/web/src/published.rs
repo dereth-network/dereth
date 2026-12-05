@@ -1,8 +1,10 @@
 //! What the world's server publishes (its portal table and its places), read for the client
 //! through the page's fetch: the world's status, then each document it names on its own address,
-//! as the desktop client reads them. A world that names no status is played through
-//! `dereth-web-relay`, and the client reads the place package of its era from the relay instead
-//! ([`Published::package`]): the era's portals and places, as hints. The reading is the runtime's
+//! as the desktop client reads them. A world that names no status may be played through
+//! `dereth-web-relay`, which says so first on the connection when it serves the place package of
+//! the world's era ([`PLACES_NOTICE`]); the client then reads that package from the relay
+//! ([`Published::package`]): the era's portals and places, as hints. A server never says it, and
+//! nothing is asked of its address ([`Reading`]). The reading is the runtime's
 //! ([`PublishedReading`]); this is its turn each frame, and the form an answer crosses from the
 //! worker in.
 //!
@@ -15,6 +17,7 @@ use std::sync::Mutex;
 
 use dereth_client_runtime::travel::{Fetched, PublishedReading};
 use dereth_primitives::EraId;
+use dereth_transport::web_frame::PLACES_NOTICE;
 
 /// The next request's number, in this worker.
 static NEXT_REQUEST: AtomicU32 = AtomicU32::new(1);
@@ -102,6 +105,72 @@ impl Published {
     #[must_use]
     pub fn done(&self) -> bool {
         self.reading.done()
+    }
+}
+
+/// What one play reads of what its world publishes: the documents the world's status names, from
+/// the start; or, for a world that names none, the place package of its era from the relay it plays
+/// through, once the relay's place notice comes. A server sends none, so nothing is asked of a
+/// server's address that it did not name.
+#[derive(Debug)]
+pub struct Reading {
+    published: Option<Published>,
+    /// The connection's address and the world's era, while a relay's notice may still start the
+    /// package.
+    relay: Option<(String, EraId)>,
+}
+
+impl Reading {
+    /// The reading of the world whose status is `world_status` (`--world-status`), connected at
+    /// `server`, of era `era`.
+    #[must_use]
+    pub fn new(world_status: Option<&str>, server: &str, era: EraId) -> Self {
+        match world_status {
+            Some(status) => Self {
+                published: Published::new(status),
+                relay: None,
+            },
+            None => Self {
+                published: None,
+                relay: Some((server.to_owned(), era)),
+            },
+        }
+    }
+
+    /// A text message from the connection: the relay's place notice starts the reading of its
+    /// era's place package, once, for a world that names no status. Anything else changes nothing.
+    pub fn text(&mut self, message: &str) {
+        if message != PLACES_NOTICE {
+            return;
+        }
+        if let Some((server, era)) = self.relay.take() {
+            tracing::info!("the relay serves the place package of the world's era");
+            self.published = Published::package(&server, era);
+        }
+    }
+
+    /// This frame's turn ([`Published::step`]): the documents go to `hinted` when they are the
+    /// era's place package, else to `published`. Nothing while there is nothing to read.
+    pub fn step(
+        &mut self,
+        now: f64,
+        next: impl FnMut() -> String,
+        published: &Mutex<Vec<String>>,
+        hinted: &Mutex<Vec<String>>,
+    ) -> Option<(u32, String)> {
+        let reading = self.published.as_mut()?;
+        let inbox = if reading.hints() { hinted } else { published };
+        let asked = reading.step(now, next, inbox);
+        if reading.done() {
+            self.published = None;
+        }
+        asked
+    }
+
+    /// Whether a request is to be made or answered: the reading under way.
+    #[must_use]
+    pub fn reading(&self) -> bool {
+        self.published.is_some()
     }
 }
 
@@ -240,6 +309,93 @@ place\tportal\tpublished\t1000\tPortal\t0xA9B40011 30.000 10.000 0.000\t0\t0\t-\
         let places = travel.places().places();
         assert_eq!(places.len(), 2);
         assert!(places.iter().all(|p| p.source == EdgeSource::Hint));
+    }
+
+    /// Runs `reading` to its end against `documents` (address to body), answering each request on
+    /// the next frame: the addresses asked, and the documents each inbox got.
+    fn read_through(
+        reading: &mut Reading,
+        documents: &BTreeMap<&str, &str>,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let (published, hinted) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let mut pending: VecDeque<String> = VecDeque::new();
+        let mut asked = Vec::new();
+        let mut now = 0.0;
+        while reading.reading() {
+            if let Some((id, url)) = reading.step(
+                now,
+                || pending.pop_front().unwrap_or_default(),
+                &published,
+                &hinted,
+            ) {
+                let body = documents.get(url.as_str()).copied().unwrap_or_default();
+                pending.push_back(format!("{id} 200\n{body}"));
+                asked.push(url);
+            }
+            now += 1.0;
+            assert!(now < 100.0, "the reading ends");
+        }
+        (
+            asked,
+            published.into_inner().unwrap(),
+            hinted.into_inner().unwrap(),
+        )
+    }
+
+    /// A world that names no status is asked nothing of its address until the relay it plays
+    /// through says it serves its era's place package; then that is read, as hints, once. A
+    /// server says nothing, and any other text message starts nothing.
+    #[test]
+    fn a_world_with_no_status_reads_its_eras_place_package_only_once_its_relay_says_it_serves_one()
+    {
+        let relay = BTreeMap::from([
+            ("http://127.0.0.1:9180/places/eor/portals", PORTALS),
+            ("http://127.0.0.1:9180/places/eor/places", PLACES),
+        ]);
+        let mut direct = Reading::new(None, "ws://127.0.0.1:9180", EraId::Eor);
+        let (asked, ..) = read_through(&mut direct, &relay);
+        assert!(asked.is_empty(), "a server that said nothing: {asked:?}");
+        direct.text("hello");
+        direct.text("");
+        assert!(!direct.reading(), "another text message starts nothing");
+
+        direct.text(PLACES_NOTICE);
+        let (asked, published, hinted) = read_through(&mut direct, &relay);
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(published.is_empty());
+        assert_eq!(hinted, [PORTALS, PLACES], "taken in as hints");
+        direct.text(PLACES_NOTICE);
+        assert!(!direct.reading(), "read once");
+    }
+
+    /// A world that names its status reads what the status names from the start, and a relay's
+    /// notice changes nothing: the world's own documents are what it publishes.
+    #[test]
+    fn a_world_with_a_status_reads_what_it_names_and_a_relays_notice_changes_nothing() {
+        let server = BTreeMap::from([
+            ("http://127.0.0.1:9100/status", STATUS),
+            ("http://127.0.0.1:9100/portals", PORTALS),
+            ("http://127.0.0.1:9100/places", PLACES),
+        ]);
+        let mut reading = Reading::new(
+            Some("http://127.0.0.1:9100/status"),
+            "wss://play.example.org/",
+            EraId::Eor,
+        );
+        reading.text(PLACES_NOTICE);
+        let (asked, published, hinted) = read_through(&mut reading, &server);
+        assert_eq!(
+            asked,
+            [
+                "http://127.0.0.1:9100/status",
+                "http://127.0.0.1:9100/portals",
+                "http://127.0.0.1:9100/places",
+            ]
+        );
+        assert_eq!(published, [PORTALS, PLACES]);
+        assert!(hinted.is_empty());
+        reading.text(PLACES_NOTICE);
+        assert!(!reading.reading(), "nor after it");
     }
 
     /// What a world publishes is fetched through the worker and taken in under the world's

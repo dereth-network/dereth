@@ -211,7 +211,13 @@ for ten minutes. The relay uses about 120 MB while it reads an era's database, a
 after. Launch has no pinned release, so its first build also reads the database's release list
 from GitHub, even when the database is in the cache.
 
-`--no-places` turns this off: nothing is downloaded, and the routes answer `404`.
+`--no-places` turns this off: nothing is downloaded, the routes answer `404`, and the relay says
+nothing of places on a connection.
+
+A relay that serves the packages says so as the first message on each connection: one text message,
+`dereth-places` (`docs/networking/05-websocket-frame.md`, section 5). A page reads the package
+only after it, so it never asks a server that publishes nothing. A relay from an earlier release
+does not say it, so the web client from this release on gets no hints from it until it is updated.
 
 ## What it will and will not do
 

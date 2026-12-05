@@ -63,8 +63,8 @@ pub struct Play {
     world_players: Rc<std::cell::Cell<Option<u32>>>,
     /// The cursor [`Play::cursor_change`] last returned.
     cursor_shown: Option<(dereth_primitives::DataId, i32, i32)>,
-    /// The reading of what the world's server publishes, while it lasts.
-    published: Option<crate::published::Published>,
+    /// The reading of what the world's server publishes.
+    published: crate::published::Reading,
 }
 
 impl std::fmt::Debug for Play {
@@ -154,12 +154,13 @@ impl Play {
         ));
         cfg.apply_args(world_args).map_err(|e| e.to_string())?;
         let logon_version = cfg.logon_version.clone();
-        // What the world publishes, read from its status; a world with none is played through a
-        // relay, which serves the place package of the world's era.
-        let published = match cfg.world_status.as_deref() {
-            Some(status) => crate::published::Published::new(status),
-            None => crate::published::Published::package(server, cfg.era.unwrap_or_default()),
-        };
+        // What the world publishes, read from its status; for a world with none, the place
+        // package of its era once a relay it plays through says it serves one.
+        let published = crate::published::Reading::new(
+            cfg.world_status.as_deref(),
+            server,
+            cfg.era.unwrap_or_default(),
+        );
         // The world is built where the server puts the player, so it waits for world entry, as
         // the desktop client's does when it connects. The profile's scene policy, with the
         // browser's one difference: the WebSocket is not the runtime's socket connection, so the
@@ -266,18 +267,18 @@ impl Play {
     /// the request for the worker to start now, by its number and address. See
     /// [`crate::published`].
     pub fn published_step(&mut self, next: impl FnMut() -> String) -> Option<(u32, String)> {
-        let reading = self.published.as_mut()?;
-        let now = self.app.clock().local_time;
-        let inbox = if reading.hints() {
-            &self.app.hinted
-        } else {
-            &self.app.published
-        };
-        let asked = reading.step(now, next, inbox);
-        if reading.done() {
-            self.published = None;
+        if !self.published.reading() {
+            return None;
         }
-        asked
+        let now = self.app.clock().local_time;
+        self.published
+            .step(now, next, &self.app.published, &self.app.hinted)
+    }
+
+    /// A text message from the server's WebSocket: only a relay's place notice means anything
+    /// ([`crate::published::Reading::text`]).
+    pub fn receive_text(&mut self, message: &str) {
+        self.published.text(message);
     }
 
     /// How many players the world said it has at login, once each time it says so.

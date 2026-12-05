@@ -563,6 +563,14 @@ impl WebPlay {
         }
     }
 
+    /// One text message from the server's WebSocket: see [`crate::play::Play::receive_text`].
+    #[wasm_bindgen(js_name = receiveText)]
+    pub fn receive_text(&mut self, message: &str) {
+        if let Some(p) = self.play.as_mut() {
+            p.receive_text(message);
+        }
+    }
+
     /// One frame, drawn; `false` once the client has shut itself down. What the world's server
     /// publishes is read alongside, a request at a time.
     pub fn frame(&mut self) -> bool {

@@ -199,6 +199,86 @@ fn a_datagram_crosses_both_ways() {
     assert_eq!(&back[..], web_frame::encode(9000, b"welcome").as_slice());
 }
 
+/// A relay that serves its era's place package says so first, as one text message, on a player's
+/// own relay and on one the hub lists alike; the frames after it are the same as ever. One that
+/// serves none says nothing: its first message is the game's.
+#[test]
+fn a_relay_that_serves_places_says_so_first_and_its_frames_follow_unchanged() {
+    let clock = TestClock::new();
+    let key = crate::announce::Key::new(&format!("drth_{}", "a".repeat(43))).expect("a key");
+    let listed = crate::announce::Announce::new(
+        "https://hub.example.org",
+        "a-world",
+        "wss://relay.example.org/",
+        key,
+    )
+    .expect("an announcement");
+    /// One relay of the test: what it is, how it runs, the game it carries to, the page's
+    /// headers, and whether it serves places.
+    struct Case {
+        which: &'static str,
+        config: Config,
+        game: UdpSocket,
+        headers: &'static [(&'static str, &'static str)],
+        places: bool,
+    }
+    let (game_own, own) = game();
+    let (game_listed, at) = game();
+    let (game_bare, bare) = game();
+    let cases = [
+        Case {
+            which: "a player's own",
+            config: local(own, None),
+            game: game_own,
+            headers: &[],
+            places: true,
+        },
+        Case {
+            which: "listed by the hub",
+            config: public(at, |p| p.announce = Some(listed)),
+            game: game_listed,
+            headers: &[PAGE],
+            places: true,
+        },
+        Case {
+            which: "serving no places",
+            config: local(bare, None),
+            game: game_bare,
+            headers: &[],
+            places: false,
+        },
+    ];
+    for Case {
+        which,
+        config,
+        game,
+        headers,
+        places,
+    } in cases
+    {
+        let package = places.then(|| counted_places(&clock).0);
+        let (relay, _) = start_with(config, &clock, package);
+        let mut ws = open(relay, headers).expect("admitted");
+        send(&mut ws, web_frame::encode(9000, b"hello"));
+        let (_, session) = receive(&game);
+        game.send_to(b"welcome", session).expect("answered");
+        let mut first = ws.read().expect("a message");
+        if places {
+            assert_eq!(
+                first,
+                Message::Text(web_frame::PLACES_NOTICE.into()),
+                "{which}"
+            );
+            first = ws.read().expect("a message");
+        }
+        assert_eq!(
+            first,
+            Message::Binary(web_frame::encode(9000, b"welcome").into()),
+            "{which}: the game's frame, byte for byte"
+        );
+    }
+}
+
 /// A message to a port outside the session's pair never leaves the relay; the next one to the
 /// pair does.
 #[test]

@@ -7,6 +7,7 @@
 //
 // A module's client, `play`, answers `frame`, `receive`, `takeMessages`, `takeCopied`, `takeOpenedUrls`,
 // `clientSize`, `renderScale`, `cursorChange`, `pointerLock`, `audio`, `backend`, the input calls below,
+// `receiveText` when it takes the server's text messages,
 // `setPage`, `logOff` and `shutDown`, `will` when it keeps the server a copy of its goodbye, and
 // `endedWith` when it can say why it ended. One that reads a world's update over a second
 // connection to the server answers `patchStream`, `takePatchHello`, `patchBytes`,
@@ -120,7 +121,12 @@ export function serve({ ready, start, each = () => {}, release = () => {}, rate,
     socket = ws;
     ws.binaryType = 'arraybuffer';
     let opened = false;
-    ws.onmessage = (ev) => play?.receive(new Uint8Array(ev.data));
+    // A text message is no frame: a client that takes them (a relay's place notice) is given it,
+    // and any other ignores it.
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') play?.receiveText?.(ev.data);
+      else play?.receive(new Uint8Array(ev.data));
+    };
     ws.onerror = () => log(`${msg.server}: connection failed`);
     ws.onclose = () => {
       log('connection closed');

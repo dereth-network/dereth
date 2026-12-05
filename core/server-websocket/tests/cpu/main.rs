@@ -73,6 +73,25 @@ fn a_connection_numbers_every_port_of_a_server_from_its_first_datagrams_port() {
     }
 }
 
+/// A server is no relay: it never sends the relay's place notice, nor any text message, so a page
+/// connected to it asks nothing of its address. The first message a connection gets is the game's.
+#[test]
+fn a_server_sends_no_place_notice_and_its_first_message_is_the_games() {
+    let e = endpoint(2);
+    let mut ws = client(&e);
+    let from = next_address(&e, &mut ws);
+    e.transmit(from, 0, &[5, 6])
+        .expect("the connection's")
+        .expect("queued");
+    let first = ws.read().expect("a message");
+    assert_eq!(
+        first,
+        Message::Binary(web_frame::encode(7000, &[5, 6]).into()),
+        "not {:?}",
+        web_frame::PLACES_NOTICE
+    );
+}
+
 /// The address of the connection `ws`, from a datagram it sends.
 fn next_address(e: &Endpoint, ws: &mut WebSocket<TcpStream>) -> SocketAddr {
     send(ws, 7000, &[0]);
