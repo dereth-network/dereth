@@ -21,7 +21,7 @@ use yalain_world_db::rows::{read, Row};
 use yalain_world_db::Files;
 
 /// The test world's files, read from the server's test kit.
-fn fixture() -> Files {
+pub(crate) fn fixture() -> Files {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testkit/fixtures/world");
     let mut out = Files::new();
     let mut stack = vec![root.clone()];
@@ -43,7 +43,7 @@ fn fixture() -> Files {
     out
 }
 
-fn edit(files: &mut Files, path: &str, from: &str, to: &str) {
+pub(crate) fn edit(files: &mut Files, path: &str, from: &str, to: &str) {
     let t = files.get_mut(path).unwrap();
     assert!(t.contains(from), "{path} has no {from:?}");
     *t = t.replacen(from, to, 1);
@@ -106,7 +106,7 @@ fn name(string: u32, table: u32) -> PropertyValue {
 
 /// An install made up for the tests: a storekeeper template naming its store, a portal, a creature
 /// and two products, the store's sales, a quest's definition and one profile name.
-struct Fake {
+pub(crate) struct Fake {
     entities: HashMap<u32, Entity>,
     /// What the quest's setup says of a kill's reach.
     fellows: yalain_content::quests::Fellows,
@@ -123,7 +123,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let look = (LOOK, PropertyValue::DataFile(DataId(0x4700_0001)));
         let mut entities = HashMap::new();
         entities.insert(0x4700_0001, entity(DRAWABLE, 0x1F00_0123, vec![]));

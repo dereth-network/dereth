@@ -141,9 +141,14 @@ yalain --dats <install folder> [options]
                         else beside the executable, if there is one); the command line wins
                         over it
 
-yalain world check|release|fetch|compile ...
+yalain world check|lacks|release|fetch|compile ...
 
   the world database's commands: yalain world check <folder>, yalain world fetch, and the rest
+
+yalain world lacks <folder> --dats <install>
+
+  lists what the world shows its players that the install lacks (text, pictures, sounds, rooms),
+  with the row that names each
 
 yalain world release <folder> --tag vX.Y.Z [--since vA.B.C] [--out <folder>] [--package-only]
 

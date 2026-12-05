@@ -167,6 +167,17 @@ writes the tables it makes as text files (`content.tsv`, `spawns.tsv`, `loot.tsv
 `quests.tsv`, `talk.tsv`) for reading and comparing. It also builds the world's overlay, the next
 revision of what its `overlay` folder holds (`--overlay <folder>` builds it elsewhere).
 
+To see what your players will miss because your install lacks it:
+
+```
+yalain world lacks <folder> --dats <install folder>
+```
+
+Your server sends players only the records your own install holds. A row whose text, picture,
+music, voice or room isn't there still runs, but players see a blank line, no picture, or
+creatures without their room. `lacks` lists each one, with the row that names it, including the
+names, descriptions and journal entries of the world's quests.
+
 To release a database as an archive others can fetch:
 
 ```

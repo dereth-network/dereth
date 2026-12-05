@@ -143,7 +143,7 @@ impl<'a> DatInstall<'a> {
     /// Whether the language file writes a string reference as the client does: its table holds the
     /// token and, where the token's entry sends it on to a table of its own, that table holds the
     /// token too. `None` when there is no language file to tell.
-    fn writes(&self, string: u32, table: u32) -> Option<bool> {
+    pub fn writes(&self, string: u32, table: u32) -> Option<bool> {
         self.local.as_ref()?;
         Some(match self.entry(table, string, |e| e.table) {
             None => false,

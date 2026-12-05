@@ -2613,7 +2613,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 }
 
 /// A file's TOML, or the problem with it.
-fn parse(file: &str, text: &str) -> Result<toml::Table, Problem> {
+pub(crate) fn parse(file: &str, text: &str) -> Result<toml::Table, Problem> {
     text.parse::<toml::Table>().map_err(|e| {
         let line = e.span().map_or(0, |s| line_of(text, s.start));
         Problem::new(file, line, format!("not TOML: {}", e.message()))
@@ -2621,7 +2621,7 @@ fn parse(file: &str, text: &str) -> Result<toml::Table, Problem> {
 }
 
 /// The lines of each `[[kind]]` header of a file, in order.
-fn header_lines(text: &str) -> BTreeMap<String, Vec<usize>> {
+pub(crate) fn header_lines(text: &str) -> BTreeMap<String, Vec<usize>> {
     let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (n, line) in text.lines().enumerate() {
         let t = line.trim();

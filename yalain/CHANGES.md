@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+- New `yalain world lacks` lists what your players will miss because your game files lack it.
+
 ## 0.10.3 (2026-12-05)
 
 - Luck now improves your chance to land a hit.

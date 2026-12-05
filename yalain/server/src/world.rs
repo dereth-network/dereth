@@ -23,6 +23,11 @@
 //!   pin whose manifest, published beside its archive, says it needs a newer Yalain is refused,
 //!   and the manifest is kept beside its folder
 //!
+//! yalain world lacks <folder> --dats <install>
+//!   lists what the world shows its players that the install lacks, one line each: the text,
+//!   picture, music, voice or room, and the row that names it; a host's players see those blank
+//!   or missing, as the host serves only its own install's records
+//!
 //! yalain world compile --dats <install> [--world-db <folder> | pinned] [--world-base <folder>]
 //!                      [--overlay <folder>] --out <folder>
 //!   compiles a database against the install into the tables the server reads, written as text
@@ -49,7 +54,7 @@ use yalain_content::effect_rules::EffectRules;
 use yalain_world_db::compile::{compile, Tables};
 use yalain_world_db::install::DatInstall;
 use yalain_world_db::release::{self, PINNED_TAG, PINNED_ZIP_SHA256};
-use yalain_world_db::{check, layer, merge, report, rows, Files, Problem};
+use yalain_world_db::{check, lacks, layer, merge, report, rows, Files, Problem};
 
 /// Run `yalain world <command> ...`.
 ///
@@ -58,14 +63,15 @@ use yalain_world_db::{check, layer, merge, report, rows, Files, Problem};
 pub fn main(args: &[String]) -> Result<(), String> {
     let (cmd, rest) = args
         .split_first()
-        .ok_or("world takes check, release, fetch or compile")?;
+        .ok_or("world takes check, lacks, release, fetch or compile")?;
     match cmd.as_str() {
         "check" => check_cmd(rest),
+        "lacks" => lacks_cmd(rest),
         "release" => release_cmd(rest),
         "fetch" => fetch_cmd(rest),
         "compile" => compile_cmd(rest),
         other => Err(format!(
-            "world {other}: not a command (check, release, fetch, compile)"
+            "world {other}: not a command (check, lacks, release, fetch, compile)"
         )),
     }
 }
@@ -473,6 +479,71 @@ fn check_cmd(args: &[String]) -> Result<(), String> {
         files.len()
     );
     Ok(())
+}
+
+fn lacks_cmd(args: &[String]) -> Result<(), String> {
+    let [dir, flag, dats] = args else {
+        return Err("world lacks takes the database's folder --dats <install>".into());
+    };
+    if flag != "--dats" {
+        return Err("world lacks takes the database's folder --dats <install>".into());
+    }
+    let dir = Path::new(dir);
+    let files = load(dir)?;
+    let db = rows::read(&files).map_err(|p| report(&p))?;
+    if db.world.base.is_some() {
+        return Err(format!(
+            "{}: world lacks reads a database of its own, not one over a base",
+            dir.display()
+        ));
+    }
+    let (problems, merged) = check::check_read(&db);
+    let Some(merged) = merged.filter(|_| problems.is_empty()) else {
+        return Err(format!(
+            "{}\n{} problems",
+            report(&problems),
+            problems.len()
+        ));
+    };
+    let portal = data::Portal::open(Path::new(dats), None)?;
+    let tables = compile_merged(&portal, &merged, dir)?;
+    let held = Held {
+        portal: &portal,
+        install: dat_install(&portal)?,
+    };
+    let found = lacks::lacks(&merged, &files, &tables.quests.quests, &held);
+    for l in &found {
+        println!("{l}");
+    }
+    let needs: std::collections::BTreeSet<_> = found.iter().map(|l| l.need).collect();
+    eprintln!(
+        "{}: {} things players are shown that the install lacks, named {} times",
+        db.world.key,
+        needs.len(),
+        found.len()
+    );
+    Ok(())
+}
+
+/// What an install holds, from its files.
+struct Held<'a> {
+    portal: &'a data::Portal,
+    install: DatInstall<'a>,
+}
+
+impl lacks::Holds for Held<'_> {
+    fn writes(&self, table: u32, string: u32) -> bool {
+        self.install.writes(string, table).unwrap_or(false)
+    }
+
+    fn record(&self, id: u32) -> bool {
+        let held = &self.portal;
+        held.dat.entry(id).is_some()
+    }
+
+    fn cell(&self, id: u32) -> bool {
+        self.portal.cell().is_some_and(|c| c.entry(id).is_some())
+    }
 }
 
 /// What a database's rows say of the install that it does not bear out: an `[[effect_name]]` row

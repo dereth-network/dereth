@@ -75,6 +75,7 @@ use std::fmt;
 pub mod check;
 pub mod compile;
 pub mod install;
+pub mod lacks;
 pub mod layer;
 pub mod merge;
 pub mod overlay;
