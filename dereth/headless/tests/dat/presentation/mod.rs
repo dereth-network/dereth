@@ -1,5 +1,6 @@
 mod built_in_characters;
 mod headless_replay_run;
+mod held_key_through_stance_stops;
 mod navigator_go;
 mod navigator_go_to_a_booth;
 mod navigator_plans_the_academy_exit;

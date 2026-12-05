@@ -57,6 +57,9 @@ pub(super) fn command_interpreter_control_transfer_with_finish(
     }
     if let Some(c) = scene.world_mut().character.as_mut() {
         c.take_control_from_server();
+        // Taking control back stops the body and re-issues the held movement in one step, so the
+        // frame ends with the body doing what the player holds and never shows the stop between.
+        c.flush_command_input(*input);
     }
     (lost, true)
 }

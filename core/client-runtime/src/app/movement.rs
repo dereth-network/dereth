@@ -131,6 +131,15 @@ impl<S: Shell> App<S> {
         if lost {
             self.deliver_jump_power_bar_notices(shell);
         }
+        // What the body does while the server holds its movement is the server's doing (its stop,
+        // its stance, a key let go meanwhile), and handing control back only re-asserts what the
+        // player already held: the client sends no movement event for any of it. The motion is
+        // taken as known, so the next event goes out for the player's next press or release.
+        if retook || self.movement.lists.controlled_by_server {
+            if let Some(motion) = self.player_motion() {
+                self.position.adopt_motion(&motion);
+            }
+        }
     }
 
     /// Press starts `CommenceJump`; release calls `DoJump(true)`.

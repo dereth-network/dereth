@@ -468,6 +468,16 @@ impl PositionReporter {
         self.last_sent_motion.as_ref() != Some(&m.raw_motion_state)
     }
 
+    /// Take the body's raw motion state as the one the edge detector compares against, without
+    /// sending it.
+    ///
+    /// For a change no command handler made: the server's own movement of the player, and the
+    /// re-assertion of the held movement when control comes back from it. The client sends no
+    /// `0xF61C` for either, so the next one goes out only when a handler changes the state again.
+    pub fn adopt_motion(&mut self, m: &PlayerMotion) {
+        self.last_sent_motion = Some(m.raw_motion_state.clone());
+    }
+
     /// The opening of the interpreter's per-frame step, plus this build's
     /// stand-in for the six places retail sends a movement event.
     ///
