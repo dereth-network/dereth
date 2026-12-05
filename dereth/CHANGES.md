@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.5.4 (2026-12-05)
 - Web: a world's update now downloads much faster.
 - A world update that can't be saved or read now ends the game with a message.
 - The connect and patch vials now fill up, as in the original.
