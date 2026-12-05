@@ -210,13 +210,16 @@ pub const MOUSE_TURNING_KEY_MESSAGES: [&str; 2] = [
 /// Returns `(preference, value)` for every row, using the **UI** default — including the three that
 /// disagree with the registration.
 /// The rows run in the page's own order, the shared options set's Client Options page as the
-/// modern interface shows it.
+/// modern interface shows it: a box the page leaves off (the remaster's art pack, while no pack is
+/// open) is no control of the page, so the button leaves its value as it is.
 #[must_use]
 pub fn restore_default_values() -> Vec<(&'static str, PrefValue)> {
     use dereth_client_contract::options::interface::Interface;
+    use dereth_client_contract::options::remaster;
     use dereth_client_contract::options::sheet::{self, PageId};
     sheet::defaults(PageId::Client, Interface::Modern)
         .into_iter()
+        .filter(|(name, _)| !remaster::left_off(name))
         .map(|(name, value)| (name, value.into()))
         .collect()
 }
@@ -436,8 +439,12 @@ mod tests {
             dereth_client_contract::options::interface::Interface::Modern,
         )
         .filter(|(h, _)| h.title == dereth_client_contract::options::remaster::HEADING)
-        .map(|(_, rows)| rows.len())
-        .sum();
+        .flat_map(|(_, rows)| rows)
+        .filter(|r| {
+            r.preference()
+                .is_none_or(|p| !dereth_client_contract::options::remaster::left_off(p))
+        })
+        .count();
         assert_eq!(
             v.len(),
             24 + 3 + 7 + remaster,

@@ -1674,6 +1674,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "options.client-page.defaults-leave-a-box-the-page-leaves-off",
+        says: "The client options page's Defaults button restores the remaster's art pack box \
+               only while the page shows it: with no pack open the box is off the page and keeps \
+               its value, and with a pack open it goes back to its default like every other row.",
+        since: THIS_CLIENT,
+        divergence: "CD-037",
+        evidence: Evidence::Private("AC-EVID-OPTIONS-DEFAULTS-ART-PACK"),
+        station: "dereth-ui-screens::dat::panels::options_client_page::defaults_restore_the_art_pack_box_only_while_the_page_shows_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "options.client-page.defaults-leave-the-interface-choice-as-it-is",
         says: "The client options page's Defaults button, in either interface, leaves the \
                Interface row at the interface being shown and writes nothing for it, while every \

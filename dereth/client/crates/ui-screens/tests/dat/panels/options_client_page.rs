@@ -381,12 +381,7 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
             _ => None,
         })
         .collect();
-    // The page leaves the remaster's art pack box off while no pack is open, and so does not
-    // restore it; the table names every row.
-    let stat: Vec<(&str, PrefValue)> = config::restore_default_values()
-        .into_iter()
-        .filter(|(k, _)| !dereth_client_contract::options::remaster::left_off(k))
-        .collect();
+    let stat = config::restore_default_values();
     assert_eq!(live, stat, "the built page and CONFIG_PAGE disagree");
     assert_eq!(live.len(), 34 + remaster::options());
 
@@ -406,6 +401,48 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
         3,
         "the three sound check+slider pairs"
     );
+}
+
+/// The Defaults button and the static table agree on the remaster's art pack box: while no pack
+/// is open the page leaves the box off and neither restores it; with a pack open the page shows
+/// it and both restore it, in a build whose options carry the remaster.
+///
+/// Falsified by a table that names the box while no pack is open, or a page that restores it
+/// while it is left off.
+///
+/// Behaviour: options.client-page.defaults-leave-a-box-the-page-leaves-off
+#[test]
+fn defaults_restore_the_art_pack_box_only_while_the_page_shows_it() {
+    use dereth_client_contract::options::names::fidelity::REMASTER_ART_PACK;
+    use dereth_client_contract::options::remaster::{self as carried, Carried};
+    for open in [false, true] {
+        carried::set_carried(Carried {
+            art_pack: open,
+            ..Carried::default()
+        });
+        let (mut ui, mut s) = screen();
+        ui.requests.clear();
+        s.config_page.restore_default_values(&mut ui);
+        let live: Vec<(&str, PrefValue)> = ui
+            .requests
+            .take()
+            .into_iter()
+            .filter_map(|r| match r {
+                UiRequest::SetPreference(k, v) => Some((k, v)),
+                _ => None,
+            })
+            .collect();
+        let stat = config::restore_default_values();
+        assert_eq!(live, stat, "with a pack open: {open}");
+        let names_box = |v: &[(&str, PrefValue)]| v.iter().any(|(k, _)| *k == REMASTER_ART_PACK);
+        assert_eq!(
+            names_box(&live),
+            open && remaster::built_in(),
+            "with a pack open: {open}"
+        );
+        assert_eq!(names_box(&stat), names_box(&live));
+    }
+    carried::set_carried(Carried::default());
 }
 
 /// Behaviour: options.client-page.cancel-and-close-revert-only-what-changed
