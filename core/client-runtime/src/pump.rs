@@ -133,6 +133,19 @@ impl Pump {
         }
     }
 
+    /// The window has just been created and shown. Windows makes a new window the active one of
+    /// its own thread as it shows it, foreground or not, so the window procedure gets
+    /// `WM_ACTIVATE(WA_ACTIVE, 0)`: that clears the minimized flag the device starts with, and
+    /// the client is the active application until the window system says otherwise. A window
+    /// opened behind another therefore starts at the active pace, as the final client did; a host
+    /// that is told the window lost the focus, or was minimized, says so as usual.
+    pub fn on_window_created(&mut self, time_ms: u32) -> WndProcResult {
+        self.dispatch(
+            WindowMessage::new(msg::WM_ACTIVATE, msg::WA_ACTIVE, 0),
+            time_ms,
+        )
+    }
+
     /// The event-loop epilogue: the Alt+Enter latch, then return the done flag.
     pub fn finish_event_drain(&mut self, renderer_exists: bool) -> bool {
         finish_event_loop(&mut self.state, renderer_exists)

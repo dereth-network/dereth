@@ -249,9 +249,14 @@ impl<S: Shell> App<S> {
         // is shown yet. [`Self::do_event_loop`] maintains it from the second line of every frame.
         pump.state.allow_full_screen_mode = false;
         // A headless run has no window to lose focus, so it is always the foreground application.
-        // That matters: the frame pacer would otherwise cap every frame at 99 ms.
+        // That matters: the frame pacer would otherwise cap every frame at 99 ms. A window has just
+        // been created, which makes it the active one ([`Pump::on_window_created`]) until the
+        // window system says it is not.
         pump.state.is_active_app = cfg.headless;
         pump.state.is_minimized = !cfg.headless;
+        if !cfg.headless {
+            pump.on_window_created(0);
+        }
 
         // Read before the struct literal because `timer` is moved into it.
         let clock_start = timer.cur_time;

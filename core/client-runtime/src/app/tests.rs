@@ -753,6 +753,92 @@ fn set_at_takes_the_status_bar_options_in_the_profile_s_words() {
     store::clear();
 }
 
+/// A window just opened is the active one, whether or not it has the focus: before the window
+/// system says anything of the focus, its frames are paced as the active window's, as the final
+/// client's were when it was launched behind other windows. Told it lost the focus, it goes to
+/// the background pace; opened minimized, it starts there.
+///
+/// Behaviour: frame.pace.a-window-opened-behind-others-starts-at-the-active-pace
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_window_just_opened_is_paced_as_the_active_one_until_it_is_told_otherwise() {
+    use crate::platform::clock::Pacer;
+    use dereth_client_contract::options::frame_rate;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// The frame pace, keeping the spacing each frame asked for and never sleeping.
+    struct Told(Rc<RefCell<Vec<u64>>>);
+    impl Pacer for Told {
+        fn frame_sleep(&mut self, spacing_us: u64) -> u64 {
+            self.0.borrow_mut().push(spacing_us);
+            0
+        }
+    }
+
+    let store_ = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+        panic!(
+            "the retail dats are this test's oracle and they are not under {}",
+            dereth_dat::testing::dat_dir().display()
+        )
+    }));
+    let opened = |told: &Rc<RefCell<Vec<u64>>>| {
+        let pacer = Told(Rc::clone(told));
+        let cfg = Config {
+            headless: false,
+            frames: None,
+            connect: false,
+            sound: false,
+            dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+            ..Config::default()
+        };
+        App::<NullShell>::bring_up_with_store(
+            cfg,
+            Some(std::sync::Arc::clone(&store_)),
+            move |_| {
+                Ok(Platform {
+                    pacer: Box::new(pacer),
+                    ..Platform::headless(64, 64)
+                })
+            },
+            |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+        )
+        .expect("bring-up")
+    };
+    let mut shell = NullShell;
+    let active = frame_rate::spacing_us(frame_rate::DEFAULT);
+    let background = frame_rate::ORIGINAL_SPACING_US;
+
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let mut app = opened(&told);
+    for _ in 0..2 {
+        assert!(app.frame(&mut shell));
+    }
+    app.handle_window_event(&mut shell, &HostEvent::Focused(false), 0);
+    assert!(app.frame(&mut shell));
+    assert_eq!(
+        *told.borrow(),
+        [active, active, background],
+        "the active pace from the first frame, the background's once the focus is lost"
+    );
+
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let mut app = opened(&told);
+    app.handle_window_event(
+        &mut shell,
+        &HostEvent::Resized {
+            width: 0,
+            height: 0,
+        },
+        0,
+    );
+    assert!(app.frame(&mut shell));
+    assert_eq!(*told.borrow(), [background], "opened minimized");
+}
+
 /// A minimized window, which the host reports as having no extent, draws and presents nothing
 /// while the world goes on running: the clock and the world's own step advance every frame. Its
 /// frames are paced by the background limit, even when the window has not let go of being the

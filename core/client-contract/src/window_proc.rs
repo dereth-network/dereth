@@ -61,6 +61,8 @@ pub mod msg {
     pub const SIZE_MINIMIZED: usize = 1;
     /// `WA_INACTIVE`.
     pub const WA_INACTIVE: u32 = 0;
+    /// `WA_ACTIVE`.
+    pub const WA_ACTIVE: usize = 1;
     pub const SC_CLOSE: usize = 0xF060;
     pub const SC_SCREENSAVE: usize = 0xF140;
     pub const SC_MONITORPOWER: usize = 0xF170;

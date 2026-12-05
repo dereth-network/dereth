@@ -47,6 +47,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "frame.pace.a-window-opened-behind-others-starts-at-the-active-pace",
+        says: "A window just opened is the active one until the window system says otherwise, \
+               whether or not it has the focus: one opened behind other windows runs at the \
+               active pace from its first frame, and goes to the background pace only once it is \
+               told it lost the focus. One opened minimized starts at the background pace.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1666-OPENS-ACTIVE"),
+        station: "dereth-client-runtime::lib::app::tests::a_window_just_opened_is_paced_as_the_active_one_until_it_is_told_otherwise",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "frame.pace.a-window-restored-as-the-active-one-runs-at-the-active-pace",
         says: "A minimized window restored as the active window is the active one again as soon \
                as it is restored, and runs at the active pace, however it was minimized and \
