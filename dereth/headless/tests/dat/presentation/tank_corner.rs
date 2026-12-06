@@ -29,6 +29,9 @@ fn the_tank_walks_a_route_leg_round_an_academy_corner_along_the_clients_route() 
         )),
         // The Tank's own work decides what happens, not how busy the machine is.
         plugin_call_budget_ms: Some(10_000.0),
+        // A live server's own positions follow the body: once the recording stops, the client is
+        // told where its body stands, as such a server tells it.
+        echo_own_position: true,
         ..Options::default()
     };
     // The recording is fed past the moment its player opened the door out of the room (the body

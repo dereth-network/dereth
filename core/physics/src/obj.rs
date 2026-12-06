@@ -436,6 +436,9 @@ pub struct PhysicsObj {
     pub contact_plane_cell_id: CellId,
     /// Horizontal sliding normal; Z is forced to 0 when it is set.
     pub sliding_normal: Vec3,
+    /// What holds the body near the position the server last gave it, once one has
+    /// ([`crate::PhysicsWorld::constrain_to`]).
+    pub constraint: Option<crate::pmanager::ConstraintManager>,
     /// The **achieved** velocity of the last step. The velocity query returns *this*, not
     /// `velocity_vector`.
     pub cached_velocity: Vec3,
@@ -649,6 +652,7 @@ impl PhysicsObj {
             contact_plane: Plane::default(),
             contact_plane_cell_id: CellId(0),
             sliding_normal: Vec3::ZERO,
+            constraint: None,
             cached_velocity: Vec3::ZERO,
             collision_table: crate::longhash::LongHash::with_size(4),
             colliding_with_environment: false,
@@ -892,6 +896,10 @@ impl PhysicsObj {
             contact: self.transient_state.in_contact(),
             on_ground: self.transient_state.in_contact() && self.transient_state.on_walkable(),
             gravity_affected: self.state.has_gravity(),
+            fully_constrained: self
+                .constraint
+                .as_ref()
+                .is_some_and(crate::pmanager::ConstraintManager::is_fully_constrained),
         };
         if let Some(m) = self.motion.as_mut() {
             m.sync_physics_state(state);

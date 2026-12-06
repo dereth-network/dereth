@@ -99,6 +99,10 @@ pub struct Options {
     /// host's own. A test that runs a large plugin on a busy machine raises it, so that the
     /// plugin's work, not the machine's speed, decides what happens.
     pub plugin_call_budget_ms: Option<f64>,
+    /// Once the recording no longer drives the body, tell the client its own position, where its
+    /// body stands, every half second, as a live server's own positions follow the body. Off, the
+    /// client hears only what the recording sent.
+    pub echo_own_position: bool,
     /// Set (by Ctrl+C) to stop the client: `run forever` and the daemon end at the next frame,
     /// and the client logs out as it shuts down.
     pub stop: Arc<AtomicBool>,
@@ -130,6 +134,7 @@ impl Default for Options {
             nav_published: None,
             world_status: None,
             plugin_call_budget_ms: None,
+            echo_own_position: false,
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -325,6 +330,10 @@ pub(crate) struct Run<'a> {
     paced_from: Option<(f64, f64)>,
     /// The frames now are at the wall clock's pace.
     paced: bool,
+    /// A `login` or `replay` is feeding the recording: it, not the client, drives the body.
+    recording_drives: bool,
+    /// When the next own position is echoed ([`Options::echo_own_position`]), on the app clock.
+    echo_due: f64,
     /// A `quit` ended the script.
     pub(crate) quit: bool,
     /// An `enter` took a character into the world.
@@ -427,6 +436,8 @@ impl<'a> Run<'a> {
             rest: std::collections::VecDeque::new(),
             paced_from: None,
             paced: false,
+            recording_drives: false,
+            echo_due: 0.0,
             quit: false,
             entered: false,
         };
@@ -463,7 +474,12 @@ impl<'a> Run<'a> {
         for c in commands {
             self.commands += 1;
             match c {
-                Command::Login { session, character } => self.login(session, character.as_deref()),
+                Command::Login { session, character } => {
+                    self.recording_drives = true;
+                    let r = self.login(session, character.as_deref());
+                    self.recording_drives = false;
+                    r
+                }
                 Command::Tick(n) => self.tick(*n),
                 Command::Walk { direction, secs } => self.walk(*direction, *secs),
                 Command::Hold { action, secs } => self.hold(*action, *secs),
@@ -485,7 +501,12 @@ impl<'a> Run<'a> {
                 Command::Plugin(c) => self.plugin(c),
                 Command::Ui(c) => self.ui(c),
                 Command::Chat => self.chat(),
-                Command::Replay(secs) => self.replay(*secs),
+                Command::Replay(secs) => {
+                    self.recording_drives = true;
+                    let r = self.replay(*secs);
+                    self.recording_drives = false;
+                    r
+                }
                 Command::Run(secs) => self.run_for(*secs),
                 Command::RunForever => self.run_forever(),
                 Command::Enter(name, role) => self.enter(name, *role),
@@ -525,7 +546,84 @@ impl<'a> Run<'a> {
             return Err(RunError::Stopped(self.frames));
         }
         self.frames += 1;
+        if self.opts.echo_own_position && !self.recording_drives {
+            self.echo_own_position();
+        }
         Ok(())
+    }
+
+    /// The client's own position where its body stands, as a live server sends it every half
+    /// second ([`Options::echo_own_position`]): the next position stamp, the others as held.
+    fn echo_own_position(&mut self) {
+        use dereth_client_sdk::protocol::movement::{
+            position_flags, MovementPositionEvent, PositionPack,
+        };
+        let now = self.app.clock().cur_time;
+        if now < self.echo_due {
+            return;
+        }
+        self.echo_due = now + 0.5;
+        let Some(id) = self.app.objects.player() else {
+            return;
+        };
+        let Some(p) = self.app.objects.presence(id) else {
+            return;
+        };
+        let (instance, stamp, teleport, force) = (
+            p.instance,
+            p.position_ts.wrapping_add(1),
+            p.teleport_ts,
+            p.force_position_ts,
+        );
+        let Some((at, grounded)) = self
+            .app
+            .world
+            .as_ref()
+            .and_then(|w| w.character.as_ref())
+            .map(|c| (c.position(), c.on_ground()))
+        else {
+            return;
+        };
+        let (o, q) = (at.frame.origin, at.frame.rotation);
+        let m = MovementPositionEvent {
+            id,
+            position: PositionPack {
+                flags: if grounded {
+                    position_flags::IS_GROUNDED
+                } else {
+                    0
+                },
+                origin: dereth_client_sdk::protocol::types::Origin {
+                    objcell_id: at.cell.0,
+                    origin: dereth_client_sdk::protocol::types::Vec3 {
+                        x: o.x,
+                        y: o.y,
+                        z: o.z,
+                    },
+                },
+                orientation: dereth_client_sdk::protocol::types::Quat {
+                    w: q.w,
+                    x: q.x,
+                    y: q.y,
+                    z: q.z,
+                },
+                velocity: None,
+                placement_id: None,
+                instance_timestamp: instance,
+                position_timestamp: stamp,
+                teleport_timestamp: teleport,
+                force_position_timestamp: force,
+            },
+        };
+        let Ok(blob) = dereth_client_sdk::protocol::write_blob(&m) else {
+            return;
+        };
+        let event = dereth_client_sdk::net::client_session::SessionEvent::WorldObject {
+            opcode: dereth_client_sdk::protocol::Opcode::MOVEMENT_POSITION_EVENT,
+            body: blob[4..].to_vec(),
+        };
+        let at_time = dereth_client_sdk::primitives::LocalTime(self.app.clock().local_time);
+        self.app.objects.apply_event(&event, at_time);
     }
 
     // -------------------------------------------------------------------------------------

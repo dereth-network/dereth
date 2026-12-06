@@ -1050,6 +1050,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters",
+        says: "Each position of the player's own the server sends holds the body near it: from \
+               there the body moves freely for 10 m of travel (5 m indoors), more and more slowly \
+               after that, and not at all, by walking or by an animation's own step such as a \
+               stance change's, once it has traveled 50 m (20 m), until the server sends another. \
+               Held that far it may not jump.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1747-POSITION-CONSTRAINT"),
+        station: "dereth-client-runtime::lib::character::constraint_tests::a_held_body_steps_and_walks_freely_until_it_has_traveled_fifty_meters_then_stands",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "physics.converted-content.a-ledge-does-not-hold-a-falling-body-by-its-head",
         says: "A body falling past a ledge's edge whose feet are clear of the ledge but whose \
                head comes down on the ledge's floor hangs there by its head in a dungeon of the \

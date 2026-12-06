@@ -29,6 +29,8 @@ pub struct MotionPhysicsState {
     pub contact: bool,
     pub on_ground: bool,
     pub gravity_affected: bool,
+    /// The body has traveled nine tenths of the way its constraint allows: it may not jump.
+    pub fully_constrained: bool,
 }
 
 /// The bidirectional interface between physics and animation.

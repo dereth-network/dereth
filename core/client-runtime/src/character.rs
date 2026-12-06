@@ -1074,6 +1074,7 @@ impl MotionSource for SharedMotion {
         d.env.contact = state.contact;
         d.env.on_ground = state.on_ground;
         d.env.gravity_affected = state.gravity_affected;
+        d.env.fully_constrained = state.fully_constrained;
     }
 
     fn adjust_position_offset(&mut self, offset: &mut Frame, quantum: f64) {
@@ -1803,7 +1804,11 @@ impl Character {
     /// The cell is normalised first, because an outdoor position's cell index has to agree with
     /// its origin: the server sends the landblock's cell 1 and the
     /// origin decides which of the 64 it really is.
+    ///
+    /// A teleport releases the body's hold on the last position the server gave it, as the
+    /// teleport hook does: the body is somewhere new.
     pub fn teleport(&mut self, pos: Position) {
+        self.world.unconstrain(self.handle);
         self.set_position_simple(pos);
         self.reset_viewer();
     }
@@ -1927,11 +1932,12 @@ impl Character {
     }
 
     /// Run the cleanup reached by accepted player teleport completion,
-    /// not by initial placement. The movement/sticky/target portion uses their existing owners.
-    /// Interpolation, constraint and voyeur managers are not attached to this Character yet;
-    /// their stop-interpolating, release-constraint and notify-voyeur callbacks remain explicit
+    /// not by initial placement. The movement/sticky/target portion uses their existing owners,
+    /// and the body's constraint is released. Interpolation and voyeur managers are not attached
+    /// to this Character yet; their stop-interpolating and notify-voyeur callbacks remain explicit
     /// residuals.
     pub fn player_teleport_hook(&mut self) {
+        self.world.unconstrain(self.handle);
         self.refresh_env();
         let mut d = self.driver.borrow_mut();
         let MotionDriver {
@@ -3553,3 +3559,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "character_constraint_tests.rs"]
+mod constraint_tests;

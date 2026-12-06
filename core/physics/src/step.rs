@@ -30,7 +30,7 @@ use crate::landdefs;
 use crate::longhash::LongHash;
 use crate::math::{self, V3};
 use crate::obj::{PhysicsObj, PhysicsTimeStamp, SetPositionError, TransientState};
-use crate::pmanager::{InterpolateDecision, InterpolationManager};
+use crate::pmanager::{ConstraintManager, InterpolateDecision, InterpolationManager};
 use crate::source::{LandSource, SetupGeometry};
 use crate::transition::insert::find_valid_position;
 use crate::transition::objectinfo::ObjectInfoState;
@@ -1096,8 +1096,8 @@ impl PhysicsWorld {
         //
         // Interpolation **overwrites** the offset frame instead of adding to it, so a server
         // correction replaces the animation offset. That lets a corrected remote body glide
-        // instead of fighting its walk cycle. Sticky and constraint adjustments belong to
-        // the animation seam in this build.
+        // instead of fighting its walk cycle. The sticky adjustment belongs to the animation
+        // seam in this build; the constraint is the body's own, last.
         if let Some(m) = self.interpolation.get_mut(&h) {
             // The interpolator reads the motion interpreter's `get_adjusted_max_speed` result
             // **inside** `adjust_offset`, so it is fresh on every sub-step:
@@ -1126,6 +1126,10 @@ impl PhysicsWorld {
         }
         if let Some(m) = o.motion.as_mut() {
             m.adjust_position_offset(&mut offset, quantum);
+        }
+        let in_contact = o.transient_state.in_contact();
+        if let Some(c) = o.constraint.as_mut() {
+            c.adjust_offset(&mut offset, in_contact);
         }
         *out = math::combine_wide(&o.position.frame, &offset);
         if !hidden {
@@ -1917,8 +1921,9 @@ impl PhysicsWorld {
         if teleport || no_cell {
             // The teleport hook calls the position manager's stop-interpolating operation.
             // A teleport out-ranks whatever walk was queued; without this the stale node drags the
-            // body back off the position the teleport put it on.
+            // body back off the position the teleport put it on. It releases the constraint too.
             self.stop_interpolating(h);
+            self.unconstrain(h);
             return MoveOrTeleport::Teleported {
                 placed: self.set_position_and_check(h, pos),
             };
@@ -1969,6 +1974,35 @@ impl PhysicsWorld {
         } else {
             globals::AUTONOMY_BLIP_INDOORS
         }
+    }
+
+    /// Hold the body near `pos`, a position the server gave it, at the object's start and
+    /// maximum constraint distances where it stands now ([`ConstraintManager`]).
+    pub fn constrain_to(&mut self, h: PhysHandle, pos: &Position) {
+        let Some(o) = self.objects.get_mut(h) else {
+            return;
+        };
+        let (start, max) = (o.start_constraint_distance(), o.max_constraint_distance());
+        let current = o.position;
+        o.constraint
+            .get_or_insert_with(ConstraintManager::default)
+            .constrain_to(*pos, start, max, &current);
+    }
+
+    /// Release the body's constraint, as a teleport does.
+    pub fn unconstrain(&mut self, h: PhysHandle) {
+        if let Some(c) = self.objects.get_mut(h).and_then(|o| o.constraint.as_mut()) {
+            c.unconstrain();
+        }
+    }
+
+    /// Whether the body has traveled nine tenths of the way its constraint allows.
+    #[must_use]
+    pub fn is_fully_constrained(&self, h: PhysHandle) -> bool {
+        self.objects
+            .get(h)
+            .and_then(|o| o.constraint.as_ref())
+            .is_some_and(ConstraintManager::is_fully_constrained)
     }
 
     /// Drop whatever walk is queued for `h`.

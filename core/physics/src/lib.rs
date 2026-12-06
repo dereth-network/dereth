@@ -58,7 +58,10 @@ pub use obj::{
     PhysicsObj, PhysicsState, PhysicsTimeStamp, SetPositionError, SetPositionFlags,
     SetPositionStruct, TransientState,
 };
-pub use pmanager::{InterpolateDecision, InterpolationManager, InterpolationStep, PositionManager};
+pub use pmanager::{
+    ConstraintManager, InterpolateDecision, InterpolationManager, InterpolationStep,
+    PositionManager,
+};
 pub use source::{
     BuildingGeometry, EnvCellGeometry, LandSource, PhysicsPart, SetupGeometry, StaticLandSource,
 };

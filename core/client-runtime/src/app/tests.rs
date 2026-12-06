@@ -636,6 +636,7 @@ mod backdrop_vista;
 mod bulk_patch;
 mod found_as_drawn;
 mod patch_rebuild;
+mod position_hold;
 mod refused_records;
 mod rooms_held;
 mod teleport_arrival;

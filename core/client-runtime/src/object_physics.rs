@@ -704,6 +704,10 @@ impl ObjectPhysics {
                 if !arm.moved() {
                     continue;
                 }
+                // Every arm that moved it holds the body where it now stands.
+                if let Some(here) = world.get(h).map(|o| o.position) {
+                    world.constrain_to(h, &here);
+                }
                 arm.placed()
             } else if world.land().cells_loaded_ahead(pos.cell.landblock()) {
                 // A block whose cells the local body's arrival loaded before the window built

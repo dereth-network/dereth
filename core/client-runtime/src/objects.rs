@@ -673,6 +673,9 @@ pub struct ObjectStream {
     /// rather than in two independent end-of-batch passes.
     /// App drains this before its later scene snapshot synchronization.
     player_motion_dispatches: Vec<PlayerMotionDispatch>,
+    /// The latest position of the player's own the server sent that was not a teleport, which
+    /// holds the player's body near it ([`Self::take_player_constraint`]).
+    player_constraint: Option<Position>,
     /// `autonomy_level != 2`, the one
     /// question vector-update handling asks of the command interpreter.
     ///
@@ -754,6 +757,7 @@ impl ObjectStream {
             hook_lock_answers: Vec::new(),
             script_events: Vec::new(),
             player_motion_dispatches: Vec::new(),
+            player_constraint: None,
             // `autonomy_level = 2` initially, so using the server position is false.
             use_position_from_server: false,
             stats: ObjectStats::default(),
@@ -1531,12 +1535,12 @@ impl ObjectStream {
     /// the position, sets its velocity and returns; otherwise it applies only the every-message
     /// constrain correction.
     ///
-    /// **Only the player-teleport arm is offered here.** Constrain and interpolate are the
-    /// gentle per-message correction of a body the client is already simulating; they need
-    /// the start/max constraint-distance queries and the command interpreter's two
-    /// answers for them, none of which this build has, and getting them wrong would fight the local
-    /// simulation on every one of the corpus's 1,820 non-teleport player position events. The
-    /// teleport arm is unconditional and is the one the server uses to *move* the player.
+    /// **Only the player-teleport arm is offered here.** The constraint is
+    /// [`Self::take_player_constraint`]'s. The interpolation that can follow it needs the command
+    /// interpreter's two answers, which this build does not have, and getting them wrong would
+    /// fight the local simulation on every one of the corpus's 1,820 non-teleport player position
+    /// events. The teleport arm is unconditional and is the one the server uses to *move* the
+    /// player.
     ///
     /// The caller owes it the player-teleport arm's own null guard — it does nothing when there is no
     /// player body. The fixture helper `app::apply_player_teleport` supplies that guard.
@@ -1553,6 +1557,19 @@ impl ObjectStream {
             }
         });
         last
+    }
+
+    /// Take the position the player's body is to be held near, the latest of the player's own
+    /// the server sent since the last call that was not a teleport (a teleport holds the body
+    /// at its destination itself). Past the `POSITION_TS` gate, every one of them constrains the
+    /// body to it: the body may travel 10 m (5 m indoors) freely from there, is slowed beyond, and
+    /// stops after 50 m (20 m) until the next.
+    ///
+    /// The body is not walked to it: the client walks its own body to the server's positions
+    /// only below autonomy level 2, which it takes from nothing but its command line, and it
+    /// starts at 2.
+    pub fn take_player_constraint(&mut self) -> Option<Position> {
+        self.player_constraint.take()
     }
 
     /// Take the blip a `0xF748` asked for (the server putting the player back), with the stamps
@@ -1610,6 +1627,7 @@ impl ObjectStream {
             .filter(|e| matches!(e, PlayerMotionDispatch::Teleport { .. }))
             .count() as u64;
         self.player_motion_dispatches.clear();
+        self.player_constraint = None;
         teleports
     }
 
@@ -2666,6 +2684,11 @@ impl ObjectStream {
         //
         // It is parked rather than applied because the body is `Character`'s; see
         // [`Self::take_player_teleport`] for the arm that is deliberately *not* reproduced.
+        if is_player {
+            // A teleport constrains the body itself, after it is put there; any earlier position
+            // this batch held it to is superseded.
+            self.player_constraint = (!teleported).then_some(destination);
+        }
         if is_player && teleported {
             self.player_motion_dispatches
                 .push(PlayerMotionDispatch::Teleport {
@@ -3130,6 +3153,7 @@ impl ObjectStream {
         // A teleport destination whose session has been torn down names a body that no
         // longer exists.
         self.player_motion_dispatches.clear();
+        self.player_constraint = None;
         let mut fresh = new_world();
         fresh.magic.preserve_receipt_serials_from(&self.world.magic);
         self.world.journal.set_identity(None);
@@ -3594,6 +3618,80 @@ mod tests {
             assert!(!s.has_player_motion_dispatches());
             assert!(s.take_player_teleport().is_none());
         }
+    }
+
+    /// Behaviour: physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters
+    /// Each position of the player's own past the gate holds the body near it, the latest one
+    /// winning; a stale one does not, and a teleport, which holds the body itself, supersedes an
+    /// earlier one.
+    #[test]
+    fn the_players_own_positions_hold_its_body_and_a_teleport_supersedes_them() {
+        let player = ObjectId(0x30);
+        let mut s = ObjectStream::new();
+        s.apply_event(&SessionEvent::PlayerCreated(player), LocalTime(0.0));
+        s.apply_event(
+            &ev(
+                Opcode::ITEM_CREATE_OBJECT,
+                create_blob(player.0, 1, 0x0200_0124, Some(0x00A9_B401)),
+            ),
+            LocalTime(0.0),
+        );
+        assert!(s.take_player_constraint().is_none());
+        let mut pos =
+            MovementPositionEvent::read(&mut Reader::new(&position_blob(player.0, 1, None)))
+                .unwrap();
+        pos.position.origin.origin.x = 12.0;
+        s.apply_event(
+            &ev(Opcode::MOVEMENT_POSITION_EVENT, write_body(&pos).unwrap()),
+            LocalTime(0.0),
+        );
+        pos.position.position_timestamp = 2;
+        pos.position.origin.origin.x = 13.0;
+        s.apply_event(
+            &ev(Opcode::MOVEMENT_POSITION_EVENT, write_body(&pos).unwrap()),
+            LocalTime(0.0),
+        );
+        let held = s
+            .take_player_constraint()
+            .expect("the latest position holds the body");
+        assert_eq!(held.frame.origin.x, 13.0);
+        assert!(s.take_player_constraint().is_none(), "taken once");
+        // A stale stamp holds nothing.
+        s.apply_event(
+            &ev(Opcode::MOVEMENT_POSITION_EVENT, write_body(&pos).unwrap()),
+            LocalTime(0.0),
+        );
+        assert!(s.take_player_constraint().is_none());
+        // A position, then a teleport in the same batch: the teleport's own hold wins.
+        pos.position.position_timestamp = 5;
+        s.apply_event(
+            &ev(Opcode::MOVEMENT_POSITION_EVENT, write_body(&pos).unwrap()),
+            LocalTime(0.0),
+        );
+        pos.position.position_timestamp = 6;
+        pos.position.teleport_timestamp = 1;
+        s.apply_event(
+            &ev(Opcode::MOVEMENT_POSITION_EVENT, write_body(&pos).unwrap()),
+            LocalTime(0.0),
+        );
+        assert!(s.take_player_constraint().is_none());
+        assert!(s.take_player_teleport().is_some());
+        // A remote object's position is not the player's.
+        s.apply_event(
+            &ev(
+                Opcode::ITEM_CREATE_OBJECT,
+                create_blob(0x31, 1, 0x0200_0124, Some(0x00A9_B401)),
+            ),
+            LocalTime(0.0),
+        );
+        s.apply_event(
+            &ev(
+                Opcode::MOVEMENT_POSITION_EVENT,
+                position_blob(0x31, 2, None),
+            ),
+            LocalTime(0.0),
+        );
+        assert!(s.take_player_constraint().is_none());
     }
 
     /// A create naming neither a buffer nor a placement installs default.

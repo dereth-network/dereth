@@ -492,10 +492,20 @@ impl StickyManager {
     }
 }
 
-/// `ConstraintManager`.
+/// `ConstraintManager`: holds a body near the position the server last gave it.
+///
+/// The body is not pulled back to that position. Instead, each offset it moves by while
+/// constrained adds its length to [`Self::constraint_pos_offset`], which starts at the body's
+/// distance from the position. While the body is in contact, an offset taken past
+/// [`Self::constraint_distance_start`] is scaled down linearly, reaching nothing at
+/// [`Self::constraint_distance_max`]; from there on the body is not moved at all, by its legs,
+/// its animations' root motion or anything else, until the next position from the server
+/// constrains it afresh. In the air the offset is never scaled, but it still counts.
 #[derive(Debug, Clone, Default)]
 pub struct ConstraintManager {
     pub is_constrained: bool,
+    /// How far the body has traveled since it was constrained, as the length of every offset
+    /// added up, plus its distance from the position then.
     pub constraint_pos_offset: f32,
     pub constraint_pos: Option<Position>,
     /// Outdoors `10`, indoors `5`.
@@ -505,48 +515,45 @@ pub struct ConstraintManager {
 }
 
 impl ConstraintManager {
-    /// Constrain to a position.
-    pub fn constrain_to(&mut self, pos: Position, start: f32, max: f32) {
+    /// Constrain a body standing at `current` to `pos`.
+    pub fn constrain_to(&mut self, pos: Position, start: f32, max: f32, current: &Position) {
         self.is_constrained = true;
         self.constraint_pos = Some(pos);
         self.constraint_distance_start = start;
         self.constraint_distance_max = max;
+        self.constraint_pos_offset = math::distance(&pos, current);
     }
 
-    /// Whether the object is fully constrained.
+    /// Release the body; the distance it has traveled is kept.
+    pub fn unconstrain(&mut self) {
+        self.is_constrained = false;
+    }
+
+    /// Whether the body has traveled more than nine tenths of the maximum distance. It reads the
+    /// distance alone, released or not.
     #[must_use]
-    pub fn is_fully_constrained(&self, current: &Position) -> bool {
-        let Some(p) = self.constraint_pos else {
-            return false;
-        };
-        self.is_constrained && math::distance(current, &p) >= self.constraint_distance_max
+    pub fn is_fully_constrained(&self) -> bool {
+        f64::from(self.constraint_distance_max) * 0.9 < f64::from(self.constraint_pos_offset)
     }
 
-    /// The constraint manager's offset adjustment — beyond the start distance the object is pulled
-    /// back, linearly up to the maximum distance where it is held completely.
-    pub fn adjust_offset(&self, current: &Position, out: &mut Frame) {
+    /// Scale or stop a constrained body's offset for this step, then count it.
+    pub fn adjust_offset(&mut self, out: &mut Frame, in_contact: bool) {
         if !self.is_constrained {
             return;
         }
-        let Some(target) = self.constraint_pos else {
-            return;
-        };
-        let d = math::get_offset(current, &target);
-        let dist = d.mag2().sqrt();
-        if dist <= self.constraint_distance_start {
-            return;
+        if in_contact {
+            if self.constraint_pos_offset < self.constraint_distance_max {
+                if self.constraint_pos_offset > self.constraint_distance_start {
+                    out.origin = out.origin.mul(
+                        (self.constraint_distance_max - self.constraint_pos_offset)
+                            / (self.constraint_distance_max - self.constraint_distance_start),
+                    );
+                }
+            } else {
+                out.origin = Vec3::ZERO;
+            }
         }
-        let span = self.constraint_distance_max - self.constraint_distance_start;
-        let frac = if span > 0.0 {
-            ((dist - self.constraint_distance_start) / span).min(1.0)
-        } else {
-            1.0
-        };
-        let pull = d.mul(frac * (dist - self.constraint_distance_start) / dist);
-        out.origin = out.origin.add(math::globaltolocal(
-            &Frame::new(Vec3::ZERO, current.frame.rotation),
-            pull,
-        ));
+        self.constraint_pos_offset += out.origin.mag2().sqrt();
     }
 }
 
@@ -574,8 +581,8 @@ impl PositionManager {
         if let Some(s) = self.sticky.as_ref() {
             s.adjust_offset(current, out);
         }
-        if let Some(c) = self.constraint.as_ref() {
-            c.adjust_offset(current, out);
+        if let Some(c) = self.constraint.as_mut() {
+            c.adjust_offset(out, in_contact);
         }
     }
 }
@@ -906,48 +913,87 @@ mod tests {
         assert_eq!(out.origin, Vec3::ZERO);
     }
 
+    /// Behaviour: physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters
     #[test]
-    fn the_constraint_does_nothing_inside_the_start_distance_and_holds_at_the_maximum() {
+    fn a_constrained_body_is_slowed_past_the_start_distance_and_stopped_at_the_maximum() {
+        let step = |x: f32| Frame::new(Vec3::new(x, 0.0, 0.0), Quat::IDENTITY);
         let mut c = ConstraintManager::default();
         c.constrain_to(
             at(0.0, 0.0, 0.0),
             globals::CONSTRAINT_START_OUTDOORS,
             globals::CONSTRAINT_MAX_OUTDOORS,
+            &at(2.0, 0.0, 0.0),
         );
-        let mut out = Frame::default();
-        c.adjust_offset(&at(5.0, 0.0, 0.0), &mut out);
-        assert_eq!(
-            out.origin,
-            Vec3::ZERO,
-            "inside 10 m the constraint is inert"
-        );
-
-        let mut out = Frame::default();
-        c.adjust_offset(&at(30.0, 0.0, 0.0), &mut out);
-        assert!(out.origin.x < 0.0, "beyond 10 m it pulls back: {out:?}");
-
-        assert!(!c.is_fully_constrained(&at(30.0, 0.0, 0.0)));
         assert!(
-            c.is_fully_constrained(&at(60.0, 0.0, 0.0)),
-            "at 50 m it is fully constrained"
+            (c.constraint_pos_offset - 2.0).abs() < 1e-6,
+            "it starts at its distance"
         );
+        // Inside the start distance an offset passes whole, and counts.
+        let mut out = step(8.0);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(out.origin.x, 8.0);
+        assert!((c.constraint_pos_offset - 10.0).abs() < 1e-6);
+        // Traveled 10 m exactly: still whole.
+        let mut out = step(20.0);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(out.origin.x, 20.0);
+        // Past it, scaled by how much of the last 40 m is left: 20 of 40 is half.
+        let mut out = step(4.0);
+        c.adjust_offset(&mut out, true);
+        assert!((out.origin.x - 2.0).abs() < 1e-6, "{out:?}");
+        assert!((c.constraint_pos_offset - 32.0).abs() < 1e-5);
+        assert!(!c.is_fully_constrained());
+        // In the air nothing is scaled, but everything counts.
+        let mut out = step(18.0);
+        c.adjust_offset(&mut out, false);
+        assert_eq!(out.origin.x, 18.0);
+        assert!(c.is_fully_constrained(), "past 45 m");
+        // At the maximum a body on the ground does not move at all.
+        let mut out = step(1.0);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(out.origin, Vec3::ZERO);
+        // Released, the body moves freely, and its distance stays.
+        c.unconstrain();
+        let mut out = step(1.0);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(out.origin.x, 1.0);
+        assert!(c.is_fully_constrained());
+        // A new position from the server starts the count again.
+        c.constrain_to(
+            at(0.0, 0.0, 0.0),
+            globals::CONSTRAINT_START_OUTDOORS,
+            globals::CONSTRAINT_MAX_OUTDOORS,
+            &at(0.0, 0.0, 0.0),
+        );
+        assert!(!c.is_fully_constrained());
+        let mut out = step(1.0);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(out.origin.x, 1.0);
     }
 
+    /// Behaviour: physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters
     #[test]
-    fn the_indoor_constraint_distances_are_five_and_twenty() {
+    fn indoors_a_constrained_body_is_slowed_past_five_meters_and_stopped_at_twenty() {
         let mut c = ConstraintManager::default();
         c.constrain_to(
             at(0.0, 0.0, 0.0),
             globals::CONSTRAINT_START_INDOORS,
             globals::CONSTRAINT_MAX_INDOORS,
+            &at(0.0, 0.0, 0.0),
         );
-        let mut out = Frame::default();
-        c.adjust_offset(&at(4.0, 0.0, 0.0), &mut out);
+        let mut out = Frame::new(Vec3::new(6.0, 0.0, 0.0), Quat::IDENTITY);
+        c.adjust_offset(&mut out, true);
+        assert_eq!(
+            out.origin.x, 6.0,
+            "a step taken from inside 5 m passes whole"
+        );
+        let mut out = Frame::new(Vec3::new(3.0, 0.0, 0.0), Quat::IDENTITY);
+        c.adjust_offset(&mut out, true);
+        assert!(out.origin.x < 3.0, "{out:?}");
+        c.constraint_pos_offset = 20.0;
+        let mut out = Frame::new(Vec3::new(3.0, 0.0, 0.0), Quat::IDENTITY);
+        c.adjust_offset(&mut out, true);
         assert_eq!(out.origin, Vec3::ZERO);
-        let mut out = Frame::default();
-        c.adjust_offset(&at(8.0, 0.0, 0.0), &mut out);
-        assert!(out.origin.x < 0.0);
-        assert!(c.is_fully_constrained(&at(25.0, 0.0, 0.0)));
     }
 
     #[test]

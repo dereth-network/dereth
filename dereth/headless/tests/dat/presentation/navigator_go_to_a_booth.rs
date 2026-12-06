@@ -20,6 +20,9 @@ fn the_navigators_go_to_a_shopkeeper_in_a_booth_walks_to_his_window_and_arrives(
         dat_dir: dereth_client_sdk::dat::testing::dat_dir(),
         world: true,
         plugins: vec![navigator],
+        // A live server's own positions follow the body: once the recording stops, the client is
+        // told where its body stands, as such a server tells it.
+        echo_own_position: true,
         ..Options::default()
     };
     let commands = parse(

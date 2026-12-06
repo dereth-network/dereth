@@ -378,6 +378,8 @@ impl<S: Shell> App<S> {
                             }
                         },
                     );
+                    // The body is held at its destination from here.
+                    character.world.constrain_to(character.handle, &pos);
                     self.events.push(FrameEvent::PlayerTeleportApplied);
                     // A body waiting out of the world for its block's statics is lost there, as a
                     // body whose destination is not loaded is: it enters when the block is whole.
@@ -456,6 +458,13 @@ impl<S: Shell> App<S> {
                     .set_world_view_state(true, self.teleport.view_distance());
             }
             self.deliver_jump_power_bar_notices(shell);
+        }
+        // The player's own positions that were not teleports, after every call this batch made,
+        // so a teleport earlier in it is not undone.
+        if let Some(pos) = self.objects.take_player_constraint() {
+            if let Some(c) = self.world.as_mut().and_then(|w| w.character.as_mut()) {
+                c.world.constrain_to(c.handle, &pos);
+            }
         }
         for text in self.movement.take_notices() {
             self.objects
