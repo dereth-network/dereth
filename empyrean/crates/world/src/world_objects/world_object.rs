@@ -204,6 +204,11 @@ pub struct WorldObject {
     pub player: Option<Box<PlayerData>>,
     /// The most-derived class and its chain's data.
     pub kind: KindData,
+    /// Not ACE: which object under this guid this is. The store numbers an object the first time
+    /// it joins it, so an object made later under the same guid (a character back in the world
+    /// after logging off) is told apart from the one that held the guid before. ACE tells them
+    /// apart by reference.
+    pub incarnation: u64,
 }
 
 // ================================================================================ construction

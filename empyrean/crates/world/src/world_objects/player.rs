@@ -1467,6 +1467,7 @@ pub fn log_out_final(
     );
 
     let mut logout_chain = ActionChain::new();
+    let incarnation = w.objects.incarnation(this);
 
     logout_chain.add_action(Actor::Object(this), move |w| {
         player_send_motion_as_commands(w, this, motion_command, stance_non_combat)
@@ -1475,6 +1476,15 @@ pub fn log_out_final(
 
     // remove the player from landblock management -- after the animation has run
     logout_chain.add_action(Actor::World, move |w| {
+        // DIVERGE: V599. The end of the gesture acts only on the player that began it. A death
+        // during the gesture finishes the log-out sooner, and the character can be back in the
+        // world before the gesture's time is up; ACE then finalizes the departed player again,
+        // which takes the returned one off the online players. Here the guid names the returned
+        // player, which would be taken out of the world and left without a body.
+        if w.objects.incarnation(this) != incarnation {
+            return;
+        }
+
         // If we're in the dying animation process, we cannot RemoveWorldObject and logout until that animation completes..
         if player_data(w, this).is_some_and(|p| p.player_death.is_in_death_process) {
             return;

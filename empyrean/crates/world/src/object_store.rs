@@ -18,6 +18,8 @@ use crate::world_objects::world_object::WorldObject;
 pub struct ObjectStore {
     // Boxed: a `WorldObject` is over a kilobyte, and boxes keep rehashing cheap.
     objects: HashMap<ObjectGuid, Box<WorldObject>>,
+    /// The last [`WorldObject::incarnation`] given out.
+    last_incarnation: u64,
 }
 
 impl ObjectStore {
@@ -27,16 +29,28 @@ impl ObjectStore {
 
     /// Adds an object under its own guid. Returns the object back if the guid is already taken
     /// (ACE would have two live objects with one guid; callers treat this as an error).
+    ///
+    /// An object joining for the first time is given its [`WorldObject::incarnation`]; one put back
+    /// after being taken out keeps the one it has.
     pub fn insert(&mut self, obj: impl Into<Box<WorldObject>>) -> Result<(), Box<WorldObject>> {
         use std::collections::hash_map::Entry;
-        let obj = obj.into();
+        let mut obj = obj.into();
         match self.objects.entry(obj.guid) {
             Entry::Occupied(_) => Err(obj),
             Entry::Vacant(v) => {
+                if obj.incarnation == 0 {
+                    self.last_incarnation += 1;
+                    obj.incarnation = self.last_incarnation;
+                }
                 v.insert(obj);
                 Ok(())
             }
         }
+    }
+
+    /// The [`WorldObject::incarnation`] of the object under `guid`, if there is one.
+    pub fn incarnation(&self, guid: ObjectGuid) -> Option<u64> {
+        self.objects.get(&guid).map(|o| o.incarnation)
     }
 
     pub fn remove(&mut self, guid: ObjectGuid) -> Option<Box<WorldObject>> {
