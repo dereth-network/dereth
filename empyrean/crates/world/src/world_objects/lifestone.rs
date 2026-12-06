@@ -59,7 +59,23 @@ pub fn lifestone_act_on_use(
     );
     player_use::fields_mut(w, player).last_use_time += anim_time;
 
+    let incarnation = w.objects.incarnation(player);
     action_chain.add_action(Actor::Object(this), move |w: &mut crate::World| {
+        // DIVERGE: V599. Only the character that used the stone is bound; one back in the world
+        // under the same guid is neither bound nor told anything. ACE's step holds the departed
+        // character, out of reach, and sends it the out-of-reach error over its connection,
+        // which reaches the returned one if it came back on it.
+        if w.objects.incarnation(player) != incarnation {
+            return;
+        }
+        // A character leaving the world has no body: ACE measures from the destroyed one, whose
+        // cell is cleared, so the stone reads as out of reach.
+        if crate::physics::phys_ext::physics_obj(w, player).is_none() {
+            if crate::managers::player_manager::player_session(w, player).is_some() {
+                crate::world_objects::player_networking::send_weenie_error(w, player, WeenieError::YouHaveMovedTooFar);
+            }
+            return;
+        }
         if crate::world_objects::world_object_use::is_within_use_radius_of(w, player, this, None) {
             let location = w.objects.get(player).and_then(crate::world_objects::world_object::WorldObject::location);
             w.objects.get_mut(player).expect("ACE: player is null").set_sanctuary(location);

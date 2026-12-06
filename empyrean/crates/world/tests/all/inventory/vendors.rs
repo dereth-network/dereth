@@ -1018,6 +1018,44 @@ fn check_close_forgets_a_player_who_walked_away() {
     );
 }
 
+/// `Vendor.CheckClose` holds its last customer by weak reference (`WorldObjectInfo`): once that
+/// player has left the world, another object under its guid (the character back in the world) is
+/// not that customer, so the vendor forgets it and leaves the one now in the world alone.
+#[test]
+fn check_close_forgets_a_player_who_left_even_when_the_character_is_back() {
+    let mut w = world();
+    let v = vendor_of(&mut w, VENDOR_WCID);
+    obj_mut(&mut w, v).set_property(PropertyFloat::UseRadius, 3.0);
+    vendor::fields_mut(&mut w, v).last_player_info =
+        Some(empyrean_world::entity::world_object_info::WorldObjectInfo::new(&w, player()));
+
+    // the character back: another object under the guid, on a landblock and out of range
+    let mut back = w.objects.remove(player()).expect("the player");
+    back.incarnation = 0;
+    w.objects.insert(back).expect("the guid is free");
+    obj_mut(&mut w, player()).current_landblock =
+        Some(empyrean_entity::LandblockId::new(0xA9B4_FFFF));
+    obj_mut(&mut w, player())
+        .player
+        .as_mut()
+        .unwrap()
+        .player_use
+        .last_opened_container_id = v;
+
+    vendor::check_close(&mut w, v);
+    assert!(vendor::fields(&w, v).last_player_info.is_none());
+    assert_eq!(
+        obj(&w, player())
+            .player
+            .as_ref()
+            .unwrap()
+            .player_use
+            .last_opened_container_id,
+        v,
+        "the character now in the world is not touched"
+    );
+}
+
 // ------------------------------------------------------------------ Player_Commerce.cs
 
 /// `Player.UpdateCoinValue`: the sum of the coin stacks' Value; the private update only when it

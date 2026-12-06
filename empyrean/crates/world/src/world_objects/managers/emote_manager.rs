@@ -2464,9 +2464,33 @@ fn execute_emote_set_arc(
     // start action chain
     let e = em_mut(w, this);
     e.nested = e.nested.wrapping_add(1);
-    enqueue(w, this, emote_set, target_object, 0, 0.0);
+    let began_with = SetObjects {
+        owner: w.objects.incarnation(this),
+        target: target_object.and_then(|t| w.objects.incarnation(t)),
+    };
+    enqueue(w, this, emote_set, target_object, 0, 0.0, began_with);
 
     true
+}
+
+/// Which objects a running emote set began with, by the store's
+/// [`WorldObject::incarnation`]: its owner and its target. ACE's set holds the objects
+/// themselves, so a step that comes due after either has left the world acts on the departed
+/// object, never on another one under the same guid, such as a character back in the world
+/// after logging off or the items it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetObjects {
+    pub owner: Option<u64>,
+    pub target: Option<u64>,
+}
+
+impl SetObjects {
+    /// Whether the set's owner is still the object it began with.
+    fn owner_is_same(self, w: &World, this: ObjectGuid) -> bool {
+        w.objects
+            .incarnation(this)
+            .is_some_and(|i| Some(i) == self.owner)
+    }
 }
 
 /// `Nested--; if (Nested == 0) IsBusy = false;`
@@ -2488,6 +2512,7 @@ pub fn enqueue(
     target_object: Option<ObjectGuid>,
     emote_idx: usize,
     delay: f32,
+    began_with: SetObjects,
 ) {
     //if (Debug) Console.WriteLine($"{WorldObject.Name}.EmoteManager.Enqueue({emoteSet}, {targetObject}, {emoteIdx}, {delay})");
 
@@ -2560,13 +2585,31 @@ pub fn enqueue(
         action_chain.add_delay_seconds(w, f64::from(delay + emote.delay));
 
         action_chain.add_action(Actor::Object(wo), move |w| {
-            if w.objects.contains(this) {
-                do_enqueue(w, this, &emote_set, target_object, emote_idx, &emote);
+            // An owner gone, or another object under its guid, ends the set: in ACE the rest of
+            // it runs on the departed owner.
+            if began_with.owner_is_same(w, this) {
+                do_enqueue(
+                    w,
+                    this,
+                    &emote_set,
+                    target_object,
+                    emote_idx,
+                    &emote,
+                    began_with,
+                );
             }
         });
         action_chain.enqueue_chain(w);
     } else {
-        do_enqueue(w, this, &emote_set, target_object, emote_idx, &emote);
+        do_enqueue(
+            w,
+            this,
+            &emote_set,
+            target_object,
+            emote_idx,
+            &emote,
+            began_with,
+        );
     }
 }
 
@@ -2579,13 +2622,23 @@ fn do_enqueue(
     target_object: Option<ObjectGuid>,
     emote_idx: usize,
     emote: &PropertiesEmoteAction,
+    began_with: SetObjects,
 ) {
     if em(w, this).debug {
         log::debug!("{:?}", EmoteType(emote.r#type.cs_cast()));
     }
 
-    // A target that has left the world reads as null from here on.
-    let target_object = target_object.filter(|&t| w.objects.contains(t));
+    // A target that has left the world reads as null from here on, and so does one whose guid
+    // now names another object: a character that logged off and came back is not the one the
+    // set began with, and the rest of the set (its rewards among them) never reaches it, as in
+    // ACE, where it acts on the departed character. DIVERGE: V599, ACE's tells and reward
+    // notices from those steps go over the departed character's connection, which reaches the
+    // returned one if it came back on it; here they are not sent.
+    let target_object = target_object.filter(|&t| {
+        w.objects
+            .incarnation(t)
+            .is_some_and(|i| Some(i) == began_with.target)
+    });
 
     // DIVERGE (V560): ACE deletes the object and goes on with the set on the detached C#
     // object: its next action runs when it has no delay, and a delayed one never does (it waits on
@@ -2604,6 +2657,7 @@ fn do_enqueue(
                 target_object,
                 emote_idx + 1,
                 0.0,
+                began_with,
             );
         }
         if w.objects.contains(this) {
@@ -2632,13 +2686,14 @@ fn do_enqueue(
             target_object,
             emote_idx + 1,
             next_delay,
+            began_with,
         );
     } else if next_delay > 0.0 {
         let wo = world_object(w, this);
         let mut delay_chain = ActionChain::new();
         delay_chain.add_delay_seconds(w, f64::from(next_delay));
         delay_chain.add_action(Actor::Object(wo), move |w| {
-            if w.objects.contains(this) {
+            if began_with.owner_is_same(w, this) {
                 end_nested(w, this);
             }
         });

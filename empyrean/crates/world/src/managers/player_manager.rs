@@ -85,12 +85,30 @@ pub struct OnlinePlayer {
     pub account: Option<Account>,
 }
 
-/// One `playersPendingFinalLogoff` entry: the player and its `Player.LogOffFinalizedTime`, which
-/// only this queue reads.
+/// One `playersPendingLogoff` entry: the player, and which object under its guid it is
+/// ([`WorldObject::incarnation`](crate::world_objects::world_object::WorldObject::incarnation)).
+/// ACE's queue holds the `Player` itself, so an entry outlives a log-out as that departed object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingLogoff {
+    pub player: ObjectGuid,
+    pub incarnation: Option<u64>,
+}
+
+/// One `playersPendingFinalLogoff` entry: the player, which object under its guid it is (as in
+/// [`PendingLogoff`]) and its `Player.LogOffFinalizedTime`, which only this queue reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PendingFinalLogoff {
     pub player: ObjectGuid,
+    pub incarnation: Option<u64>,
     pub log_off_finalized_time: f64,
+}
+
+/// Whether the object now under `player` is another than the one `incarnation` names: a
+/// character that logged off and came back, whom an entry for the departed one must not reach.
+fn another_object(w: &World, player: ObjectGuid, incarnation: Option<u64>) -> bool {
+    w.objects
+        .incarnation(player)
+        .is_some_and(|i| Some(i) != incarnation)
 }
 
 /// The mutable static state of ACE's `PlayerManager`, held as a field of `World`.
@@ -109,7 +127,7 @@ pub struct PlayerManagerState {
     // ACE: PlayerManager.lastDatabaseSave
     pub last_database_save: DotNetDateTime,
     // ACE: PlayerManager.playersPendingLogoff
-    pub players_pending_logoff: VecDeque<ObjectGuid>,
+    pub players_pending_logoff: VecDeque<PendingLogoff>,
     // ACE: PlayerManager.playersPendingFinalLogoff
     pub players_pending_final_logoff: VecDeque<PendingFinalLogoff>,
     /// Not ACE's (V550): the players' movement options as the world last read them.
@@ -183,18 +201,23 @@ pub fn initialize(w: &mut World) {
 
 // ACE: PlayerManager.AddPlayerToLogoffQueue
 pub fn add_player_to_logoff_queue(w: &mut World, player: ObjectGuid) {
-    if !w.player_manager.players_pending_logoff.contains(&player) {
-        w.player_manager.players_pending_logoff.push_back(player);
+    let entry = PendingLogoff {
+        player,
+        incarnation: w.objects.incarnation(player),
+    };
+    if !w.player_manager.players_pending_logoff.contains(&entry) {
+        w.player_manager.players_pending_logoff.push_back(entry);
     }
 }
 
 // ACE: PlayerManager.AddPlayerToFinalLogoffQueue
 pub fn add_player_to_final_logoff_queue(w: &mut World, player: ObjectGuid) {
+    let incarnation = w.objects.incarnation(player);
     if !w
         .player_manager
         .players_pending_final_logoff
         .iter()
-        .any(|p| p.player == player)
+        .any(|p| p.player == player && p.incarnation == incarnation)
     {
         // player.LogOffFinalizedTime = Time.GetFutureUnixTime(playerFinalLogoutDuration.TotalSeconds);
         let log_off_finalized_time =
@@ -203,6 +226,7 @@ pub fn add_player_to_final_logoff_queue(w: &mut World, player: ObjectGuid) {
             .players_pending_final_logoff
             .push_back(PendingFinalLogoff {
                 player,
+                incarnation,
                 log_off_finalized_time,
             });
     }
@@ -211,11 +235,12 @@ pub fn add_player_to_final_logoff_queue(w: &mut World, player: ObjectGuid) {
 // ACE: PlayerManager.RemovePlayerFromFinalLogoffQueue
 pub fn remove_player_from_final_logoff_queue(w: &mut World, player: ObjectGuid) {
     // LinkedList.Remove(T): the first occurrence.
+    let incarnation = w.objects.incarnation(player);
     if let Some(i) = w
         .player_manager
         .players_pending_final_logoff
         .iter()
-        .position(|p| p.player == player)
+        .position(|p| p.player == player && p.incarnation == incarnation)
     {
         w.player_manager.players_pending_final_logoff.remove(i);
     }
@@ -230,7 +255,19 @@ pub fn tick(w: &mut World) {
 
     let current_unix_time = w.now.unix_time;
 
-    while let Some(&first) = w.player_manager.players_pending_logoff.front() {
+    while let Some(&PendingLogoff {
+        player,
+        incarnation,
+    }) = w.player_manager.players_pending_logoff.front()
+    {
+        // DIVERGE: V599. An entry acts only on the player that asked to log off: one for a
+        // character that has since logged off and come back is dropped. ACE logs out the departed
+        // player again, whose finalizing takes the returned one off the online players.
+        if another_object(w, player, incarnation) {
+            w.player_manager.players_pending_logoff.pop_front();
+            continue;
+        }
+        let first = player;
         let logoff_timestamp = w
             .objects
             .get(first)
@@ -254,6 +291,12 @@ pub fn tick(w: &mut World) {
     while let Some(&first) = w.player_manager.players_pending_final_logoff.front() {
         if current_unix_time >= first.log_off_finalized_time {
             w.player_manager.players_pending_final_logoff.pop_front();
+            // DIVERGE: V599. As above, an entry for the departed character never reaches the one
+            // back in the world. ACE boots the connection the departed one had (the returned
+            // one's, if it came back on it) and takes the returned one off the online players.
+            if another_object(w, first.player, first.incarnation) {
+                continue;
+            }
             player_set_forced_log_off_requested(w, first.player, true);
             if let Some(session) = player_session(w, first.player) {
                 let msg = game_message_boot_account(Some(

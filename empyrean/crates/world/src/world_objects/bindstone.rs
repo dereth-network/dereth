@@ -92,7 +92,23 @@ pub fn bindstone_act_on_use(
     );
     player_use::fields_mut(w, player).last_use_time += anim_time;
 
+    let incarnation = w.objects.incarnation(player);
     action_chain.add_action(Actor::Object(this), move |w: &mut World| {
+        // DIVERGE: V599. Only the character that used the stone binds its allegiance; one back
+        // in the world under the same guid is neither bound for nor told anything. ACE's step
+        // holds the departed character, out of reach, and sends it the out-of-reach error over
+        // its connection, which reaches the returned one if it came back on it.
+        if w.objects.incarnation(player) != incarnation {
+            return;
+        }
+        // A character leaving the world has no body: ACE measures from the destroyed one, whose
+        // cell is cleared, so the stone reads as out of reach.
+        if crate::physics::phys_ext::physics_obj(w, player).is_none() {
+            if player_session(w, player).is_some() {
+                player_networking::send_weenie_error(w, player, WeenieError::YouHaveMovedTooFar);
+            }
+            return;
+        }
         if world_object_use::is_within_use_radius_of(w, player, this, None) {
             let allegiance = player_allegiance::i_player_allegiance(w, IPlayer::Online(player))
                 .expect("ACE: player.Allegiance is null (NullReferenceException)");

@@ -247,6 +247,12 @@ pub fn act_on_join_legacy(w: &mut World, this: ObjectGuid, player: ObjectGuid) {
     // ACE kills each army as rook, bishop, knight, queen, king, bishop, knight, rook, then the pawns
     let kill_order = [0usize, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
+    // DIVERGE: V599. The game's end acts only on the character that joined: one back in the
+    // world under the same guid is neither counted nor sent the game's end. ACE counts the game on
+    // the departed character, where it is lost, and sends its end over the departed one's
+    // connection, which reaches the returned one if it came back on it.
+    let incarnation = w.objects.incarnation(player);
+
     // For HellsWrath...
     let mut gdl_chain = ActionChain::new();
     gdl_chain.add_delay_seconds(w, 5.0);
@@ -257,30 +263,34 @@ pub fn act_on_join_legacy(w: &mut World, this: ObjectGuid, player: ObjectGuid) {
             }
         }
 
-        send_event(w, player, |s| game_event_game_over(s, this, 0));
+        if w.objects.incarnation(player) == incarnation {
+            send_event(w, player, |s| game_event_game_over(s, this, 0));
+        }
     });
     gdl_chain.add_delay_seconds(w, 2.0);
     gdl_chain.add_action(Actor::Object(this), move |w| {
-        // Convert.FromBase64String("Z2FtZXNkZWFkbG9s"), decoded as UTF-8
-        let text = "gamesdeadlol";
-        let session = session_of(w, player);
-        let data = w
-            .sessions
-            .get_mut(session)
-            .expect("ACE: Player.Session is null (NullReferenceException)");
-        let popup_gdl = game_event_popup_string(data, text);
-        let msg_game_over2 = game_event_game_over(data, ObjectGuid::new(0), -2);
-        crate::network::game_messages::game_message::enqueue_send_many(
-            w,
-            session,
-            vec![popup_gdl, msg_game_over2],
-        );
-        if let Some(o) = w.objects.get_mut(player) {
-            // an unset counter counts as 0 (V309, above)
-            let lost = o.chess_games_lost().unwrap_or(0).wrapping_add(1);
-            o.set_chess_games_lost(Some(lost));
-            let total = o.chess_total_games().unwrap_or(0).wrapping_add(1);
-            o.set_chess_total_games(Some(total));
+        if w.objects.incarnation(player) == incarnation {
+            // Convert.FromBase64String("Z2FtZXNkZWFkbG9s"), decoded as UTF-8
+            let text = "gamesdeadlol";
+            let session = session_of(w, player);
+            let data = w
+                .sessions
+                .get_mut(session)
+                .expect("ACE: Player.Session is null (NullReferenceException)");
+            let popup_gdl = game_event_popup_string(data, text);
+            let msg_game_over2 = game_event_game_over(data, ObjectGuid::new(0), -2);
+            crate::network::game_messages::game_message::enqueue_send_many(
+                w,
+                session,
+                vec![popup_gdl, msg_game_over2],
+            );
+            if let Some(o) = w.objects.get_mut(player) {
+                // an unset counter counts as 0 (V309, above)
+                let lost = o.chess_games_lost().unwrap_or(0).wrapping_add(1);
+                o.set_chess_games_lost(Some(lost));
+                let total = o.chess_total_games().unwrap_or(0).wrapping_add(1);
+                o.set_chess_total_games(Some(total));
+            }
         }
         if let Some(o) = w.objects.get_mut(this) {
             fields_mut(o).active = false;

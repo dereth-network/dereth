@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - @teledungeon skips dungeons this world's data doesn't have.
 - Fixed players unable to change stance after dying while logging out and coming back.
 - Fixed actions begun before logging out finishing after logging back in.
+- Fixed NPCs finishing a hand-in on a character that logged out and back in.
 
 ## 0.4.4 (2026-12-05)
 - Web players now download a world's update at the connection's speed.

@@ -1,9 +1,11 @@
 // Ported from ACE (ACEmulator), AGPL-3.0: Source/ACE.Server/Entity/WorldObjectInfo.cs
 //! Port of `Source/ACE.Server/Entity/WorldObjectInfo.cs`.
 //!
-//! ACE holds a `WeakReference<WorldObject>`; here the reference is the object's guid, resolved
-//! against `World.objects` on use. An object gone from the store is ACE's
-//! collected target.
+//! ACE holds a `WeakReference<WorldObject>`; here the reference is the object's guid and its
+//! [`WorldObject::incarnation`](crate::world_objects::world_object::WorldObject::incarnation),
+//! resolved against `World.objects` on use. An object gone from the store is ACE's collected
+//! target, and so is one whose guid now names another object (a character that logged off and
+//! came back): ACE's reference still names the departed one.
 
 use empyrean_entity::enums::WeenieType;
 use empyrean_entity::ObjectGuid;
@@ -18,6 +20,8 @@ use crate::World;
 pub struct WorldObjectInfo {
     // ACE: WorldObjectInfo.WorldObjectRef
     pub world_object_ref: ObjectGuid,
+    /// Which object under `world_object_ref` the reference is to.
+    pub incarnation: u64,
     // ACE: WorldObjectInfo.Guid
     pub guid: ObjectGuid,
     // ACE: WorldObjectInfo.Name
@@ -43,6 +47,7 @@ impl WorldObjectInfo {
 
         WorldObjectInfo {
             world_object_ref: world_object,
+            incarnation: o.incarnation,
             guid: world_object,
             name: crate::dispatch::name::name(w, world_object),
             weenie_class_id,
@@ -55,8 +60,7 @@ impl WorldObjectInfo {
     // ACE: WorldObjectInfo.TryGetWorldObject
     #[must_use]
     pub fn try_get_world_object(&self, w: &World) -> Option<ObjectGuid> {
-        w.objects
-            .contains(self.world_object_ref)
+        (w.objects.incarnation(self.world_object_ref) == Some(self.incarnation))
             .then_some(self.world_object_ref)
     }
 }
