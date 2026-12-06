@@ -203,26 +203,59 @@ pub fn settings_preferences(dir: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
 /// server holds a session a client left without logging off) names that: the server logs that
 /// session off as it refuses, and the next logon gets in.
 /// How long frame `i` of a paced run still has to wait, `elapsed` after the run began: frame `i`
-/// is due `i` steps in. `None` when it is already due.
-fn frame_wait(i: u64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+/// is due `i` paces in. `None` when it is already due.
+fn frame_wait(i: u64, pace: f64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
     #[allow(clippy::cast_precision_loss)]
-    let due = std::time::Duration::from_secs_f64(i as f64 * HEADLESS_STEP);
+    let due = std::time::Duration::from_secs_f64(i as f64 * pace);
     due.checked_sub(elapsed).filter(|w| !w.is_zero())
 }
 
+/// How far apart a connected run's frames come: a sixtieth of a second. Its clock is the system's
+/// ([`platform`]), so the pace changes only how soon the client takes what the server sent and
+/// answers it, not how fast its world runs.
+const CONNECTED_PACE: f64 = 1.0 / 60.0;
+
+/// How far apart a run's frames come, in seconds. A connected run comes at [`CONNECTED_PACE`];
+/// any other steps the fixed clock's [`HEADLESS_STEP`] each frame, as it always has.
+const fn pace(connected: bool) -> f64 {
+    if connected {
+        CONNECTED_PACE
+    } else {
+        HEADLESS_STEP
+    }
+}
+
+/// How many frames `secs` takes at `pace`, the last one counted whole.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn frames_in(secs: f64, pace: f64) -> u64 {
+    (secs / pace).ceil().max(0.0) as u64
+}
+
 /// Whether a body has settled, a frame at a time: out of portal space, shown, and in one cell at
-/// one place (within [`Settler::STILL`] meters) for [`Settler::STILL_FRAMES`] frames running.
-#[derive(Debug, Default)]
+/// one place (within [`Settler::STILL`] meters) for [`Settler::STILL_SECS`] running.
+#[derive(Debug)]
 struct Settler {
     last: Option<(u32, dereth_client_sdk::primitives::Vec3)>,
     still: u32,
+    /// How many frames running make [`Settler::STILL_SECS`] at the run's pace.
+    still_frames: u32,
 }
 
 impl Settler {
     /// How far a settled body may drift between frames, meters.
     const STILL: f32 = 0.01;
-    /// How many frames running it must stand still: a second and a half at the headless step.
-    const STILL_FRAMES: u32 = 45;
+    /// How long it must stand still, seconds.
+    const STILL_SECS: f64 = 1.5;
+
+    /// A settler for frames `pace` seconds apart.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn new(pace: f64) -> Self {
+        Self {
+            last: None,
+            still: 0,
+            still_frames: (Self::STILL_SECS / pace).round().max(1.0) as u32,
+        }
+    }
 
     /// This frame's body (its cell and origin, `None` when there is none) and whether it is
     /// hidden or in portal space; whether it has settled.
@@ -244,7 +277,7 @@ impl Settler {
             return false;
         }
         self.still += 1;
-        self.still >= Self::STILL_FRAMES
+        self.still >= self.still_frames
     }
 }
 
@@ -334,10 +367,23 @@ pub(crate) struct Run<'a> {
     recording_drives: bool,
     /// When the next own position is echoed ([`Options::echo_own_position`]), on the app clock.
     echo_due: f64,
+    /// How far apart its paced frames come, seconds ([`pace`]).
+    pace: f64,
     /// A `quit` ended the script.
     pub(crate) quit: bool,
     /// An `enter` took a character into the world.
     pub(crate) entered: bool,
+}
+
+/// The platform a run's frames go on. A run connected to a server keeps the server's time, on the
+/// system clock; any other run (a recording replayed, a world with no server, a script alone)
+/// steps a thirtieth of a second each frame, so it plays the same every time.
+fn platform(connected: bool, width: u32, height: u32) -> Platform {
+    if connected {
+        Platform::headless_live(width, height)
+    } else {
+        Platform::headless(width, height)
+    }
 }
 
 impl<'a> Run<'a> {
@@ -374,9 +420,10 @@ impl<'a> Run<'a> {
         }
         let (width, height) = (opts.width, opts.height);
         let world = opts.world;
+        let connected = opts.connect.is_some();
         let mut app = App::<HeadlessShell>::bring_up(
             cfg,
-            |_| Ok(Platform::headless(width, height)),
+            |_| Ok(platform(connected, width, height)),
             |_, _, _, _| {
                 Ok(if world {
                     Box::new(SimPresentation::new(width, height)) as Box<dyn Presentation>
@@ -438,6 +485,7 @@ impl<'a> Run<'a> {
             paced: false,
             recording_drives: false,
             echo_due: 0.0,
+            pace: pace(opts.connect.is_some()),
             quit: false,
             entered: false,
         };
@@ -818,13 +866,28 @@ impl<'a> Run<'a> {
 
     /// Begin, `secs` of frames, end, one more frame; answers how many frames ran.
     fn hold_frames(&mut self, action: ActionId, secs: f64) -> Result<u64, RunError> {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let frames = (secs / HEADLESS_STEP).ceil().max(0.0) as u64;
+        let frames = self.frames_of(secs);
         self.app.inject_action(Action::begin(action));
         self.frames_for(frames, hold_is_paced(self.opts.connect.is_some()))?;
         self.app.inject_action(Action::end(action));
         self.frame()?;
         Ok(frames + 1)
+    }
+
+    /// How many of this run's frames `secs` takes, at its pace ([`frames_in`]).
+    fn frames_of(&self, secs: f64) -> u64 {
+        frames_in(secs, self.pace)
+    }
+
+    /// How long this run's frame `i` still has to wait, `elapsed` after its frames began
+    /// ([`frame_wait`]).
+    fn frame_wait(&self, i: u64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+        frame_wait(i, self.pace, elapsed)
+    }
+
+    /// A settler for this run's frames ([`Settler::new`]).
+    fn settler(&self) -> Settler {
+        Settler::new(self.pace)
     }
 
     /// `frames` frames: as fast as they run, or each at its moment on the wall clock
@@ -834,7 +897,7 @@ impl<'a> Run<'a> {
         self.paced = paced;
         for i in 0..frames {
             if paced {
-                if let Some(wait) = frame_wait(i, start.elapsed()) {
+                if let Some(wait) = self.frame_wait(i, start.elapsed()) {
                     std::thread::sleep(wait);
                 }
             }
@@ -850,8 +913,7 @@ impl<'a> Run<'a> {
     /// `secs` of frames at the wall clock's pace, as a connection to a server needs: each frame
     /// waits for its moment.
     fn run_for(&mut self, secs: f64) -> Result<(), RunError> {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let frames = (secs / HEADLESS_STEP).ceil().max(0.0) as u64;
+        let frames = self.frames_of(secs);
         self.frames_for(frames, true)?;
         let state = self.app.network_mut().map(|n| n.session_state());
         self.state = state;
@@ -886,9 +948,9 @@ impl<'a> Run<'a> {
         self.line(format!("run forever stopped frames={frames}"))
     }
 
-    /// One frame at the wall clock's pace: it waits until `HEADLESS_STEP` after the last.
+    /// One frame at the wall clock's pace: it waits until the run's pace after the last.
     fn paced_frame(&mut self, last: &mut std::time::Instant) -> Result<(), RunError> {
-        let due = *last + std::time::Duration::from_secs_f64(HEADLESS_STEP);
+        let due = *last + std::time::Duration::from_secs_f64(self.pace);
         if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
             std::thread::sleep(wait);
         }
@@ -1352,11 +1414,11 @@ impl<'a> Run<'a> {
     }
 
     /// `settle <cap>`: frames until the body has come out of portal space, is shown, and has
-    /// stood still for [`Settler::STILL_FRAMES`] frames, or `cap` seconds have gone; then where it
+    /// stood still for [`Settler::STILL_SECS`], or `cap` seconds have gone; then where it
     /// stands, as `position` says it, with whether it settled and after how long.
     fn settle(&mut self, cap: f64) -> Result<(), RunError> {
         let start = std::time::Instant::now();
-        let mut settler = Settler::default();
+        let mut settler = self.settler();
         let settled = self.paced_until(cap, |run| {
             let body = run.app.world.as_ref().and_then(|w| {
                 w.character
@@ -1986,8 +2048,9 @@ fn soldier(
 #[cfg(test)]
 mod tests {
     use super::{
-        caster, ended_why, frame_wait, hold_is_paced, may_enter, new_character, offered,
-        settings_preferences, soldier, with_free_skills, Settler, HEADLESS_STEP,
+        caster, ended_why, frame_wait, frames_in, hold_is_paced, may_enter, new_character, offered,
+        pace, platform, settings_preferences, soldier, with_free_skills, Options, Run, Settler,
+        CONNECTED_PACE, HEADLESS_STEP,
     };
     use crate::script::Role;
     use dereth_client_sdk::net::client_session::DisconnectReason;
@@ -2077,7 +2140,7 @@ mod tests {
     fn a_body_settles_once_shown_and_still_and_not_while_hidden_falling_or_gone() {
         use dereth_client_sdk::primitives::Vec3;
         let at = |z: f32| Some((0x5A7F_002A, Vec3::new(135.0, 35.0, z)));
-        let mut s = Settler::default();
+        let mut s = Settler::new(HEADLESS_STEP);
         // In portal space, however still: not settled.
         for _ in 0..100 {
             assert!(!s.step(at(34.5), true));
@@ -2090,16 +2153,35 @@ mod tests {
         let mut frames = 0;
         while !s.step(at(32.3), false) {
             frames += 1;
-            assert!(frames <= Settler::STILL_FRAMES, "never settled");
+            assert!(frames <= 45, "never settled");
         }
-        assert_eq!(frames, Settler::STILL_FRAMES);
+        assert_eq!(frames, 45, "a second and a half at the fixed step");
         // Gone from the world, or moved to another cell: not settled.
         assert!(!s.step(None, false));
-        let mut s = Settler::default();
-        for _ in 0..Settler::STILL_FRAMES {
+        let mut s = Settler::new(HEADLESS_STEP);
+        for _ in 0..45 {
             s.step(at(32.3), false);
         }
         assert!(!s.step(Some((0x5A7F_0109, Vec3::new(135.0, 35.0, 32.3))), false));
+    }
+
+    /// Behaviour: none (when this client's scripted `settle` returns is the script's own contract)
+    #[test]
+    fn a_body_must_stand_still_a_second_and_a_half_at_either_pace() {
+        use dereth_client_sdk::primitives::Vec3;
+        for pace in [HEADLESS_STEP, CONNECTED_PACE] {
+            let mut s = Settler::new(pace);
+            let mut frames = 0_u32;
+            while !s.step(Some((0x5A7F_002A, Vec3::new(135.0, 35.0, 32.3))), false) {
+                frames += 1;
+                assert!(frames <= 1_000, "never settled at {pace}");
+            }
+            let secs = f64::from(frames) * pace;
+            assert!(
+                (secs - Settler::STILL_SECS).abs() < 1e-9,
+                "{frames} frames at {pace}: {secs} s"
+            );
+        }
     }
 
     /// Behaviour: none (when this client's scripted `enter` goes in is the script's own contract)
@@ -2381,6 +2463,77 @@ mod tests {
         assert_eq!(settings_preferences(None), None);
     }
 
+    /// Behaviour: headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second
+    #[test]
+    fn a_connected_run_paces_its_frames_at_a_sixtieth_and_any_other_at_the_fixed_step() {
+        assert_eq!(pace(true), 1.0 / 60.0, "connected: sixty frames a second");
+        // Unconnected, the pace is the fixed clock's own step, exactly a thirtieth of a second.
+        assert_eq!(pace(false), 1.0 / 30.0);
+        assert_eq!(pace(false), HEADLESS_STEP);
+        assert_eq!(
+            platform(false, 64, 64).clock.fixed_step(),
+            Some(pace(false)),
+            "an unconnected run's frames are its clock's steps"
+        );
+    }
+
+    /// Behaviour: headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second
+    /// A run built to connect (its socket bound, no frame run, so nothing goes to the address)
+    /// settles and holds at a sixtieth of a second; one built with no server at the fixed step.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_connected_runs_settle_and_holds_count_its_pace_and_any_other_runs_the_fixed_step() {
+        for (connect, still, pace) in [
+            (Some("127.0.0.1:9".to_owned()), 90, CONNECTED_PACE),
+            (None, 45, HEADLESS_STEP),
+        ] {
+            let opts = Options {
+                dat_dir: dereth_client_sdk::dat::testing::dat_dir(),
+                connect: connect.clone(),
+                ..Options::default()
+            };
+            let mut out: Vec<u8> = Vec::new();
+            let run = Run::new(&opts, &mut out).expect("a run builds without a server");
+            assert_eq!(run.settler().still_frames, still, "{connect:?}");
+            for secs in [0.3, 1.0, 2.5] {
+                let frames = run.frames_of(secs);
+                #[allow(clippy::cast_precision_loss)]
+                let lasts = frames as f64 * pace;
+                assert!(
+                    (lasts - secs).abs() < 1e-9,
+                    "{connect:?}: {secs} s is {frames} frames"
+                );
+                let due = run
+                    .frame_wait(frames, std::time::Duration::ZERO)
+                    .expect("due later");
+                assert!(
+                    (due.as_secs_f64() - secs).abs() < 1e-9,
+                    "{connect:?}: due {due:?}"
+                );
+            }
+            let summary = run.finish();
+            assert_eq!(summary.frames, 0, "no frame ran");
+        }
+    }
+
+    /// Behaviour: headless.a-run-connected-to-a-server-keeps-the-servers-time
+    #[test]
+    fn a_connected_run_takes_the_system_clock_and_any_other_the_fixed_step() {
+        assert_eq!(
+            platform(true, 64, 64).clock.fixed_step(),
+            None,
+            "connected: the system clock"
+        );
+        assert_eq!(
+            platform(false, 64, 64).clock.fixed_step(),
+            Some(HEADLESS_STEP),
+            "offline: a thirtieth of a second each frame"
+        );
+    }
+
     /// Behaviour: headless.a-held-action-over-a-server-connection-runs-at-the-wall-clocks-pace
     #[test]
     fn a_held_action_over_a_server_connection_waits_for_each_frames_moment() {
@@ -2389,13 +2542,53 @@ mod tests {
             !hold_is_paced(false),
             "offline, a hold runs as fast as it can"
         );
-        // Frame 30 is due one second in: 0.2 s in, it waits the other 0.8 s.
-        let wait = frame_wait(30, std::time::Duration::from_millis(200)).expect("not due yet");
+        // Frame 30 is due one second in at the fixed step: 0.2 s in, it waits the other 0.8 s.
+        let wait = frame_wait(30, HEADLESS_STEP, std::time::Duration::from_millis(200))
+            .expect("not due yet");
         let want = 30.0 * HEADLESS_STEP - 0.2;
         assert!((wait.as_secs_f64() - want).abs() < 1e-9, "{wait:?}");
+        // Frame 60 is due one second in at a connected run's pace.
+        let wait = frame_wait(60, CONNECTED_PACE, std::time::Duration::from_millis(200))
+            .expect("not due yet");
+        assert!((wait.as_secs_f64() - 0.8).abs() < 1e-9, "{wait:?}");
         // A frame already due, or late, does not wait.
-        assert_eq!(frame_wait(0, std::time::Duration::ZERO), None);
-        assert_eq!(frame_wait(3, std::time::Duration::from_secs(1)), None);
+        assert_eq!(
+            frame_wait(0, HEADLESS_STEP, std::time::Duration::ZERO),
+            None
+        );
+        assert_eq!(
+            frame_wait(3, HEADLESS_STEP, std::time::Duration::from_secs(1)),
+            None
+        );
+    }
+
+    /// Behaviour: none (how long a script's hold, walk or run lasts is the script's own contract)
+    #[test]
+    fn a_hold_lasts_its_seconds_at_either_pace() {
+        for pace in [HEADLESS_STEP, CONNECTED_PACE] {
+            for secs in [0.3, 0.5, 1.0, 2.0, 2.5] {
+                let frames = frames_in(secs, pace);
+                #[allow(clippy::cast_precision_loss)]
+                let lasts = frames as f64 * pace;
+                assert!(
+                    (lasts - secs).abs() < 1e-9,
+                    "{secs} s at {pace}: {frames} frames, {lasts} s"
+                );
+                // Its last frame is due its seconds in.
+                let due = frame_wait(frames, pace, std::time::Duration::ZERO).expect("due later");
+                assert!(
+                    (due.as_secs_f64() - secs).abs() < 1e-9,
+                    "{secs} s at {pace}: due {due:?}"
+                );
+            }
+            // A part of a frame is a whole one, and nothing is none.
+            assert_eq!(frames_in(pace * 0.5, pace), 1);
+            assert_eq!(frames_in(0.0, pace), 0);
+        }
+        // Offline, the frames are what they always were: a hold's seconds over the fixed step.
+        assert_eq!(frames_in(0.3, HEADLESS_STEP), 9);
+        assert_eq!(frames_in(0.25, HEADLESS_STEP), 8);
+        assert_eq!(frames_in(1.0, HEADLESS_STEP), 30);
     }
 
     #[test]

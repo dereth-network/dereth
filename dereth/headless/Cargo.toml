@@ -19,7 +19,8 @@ autotests = false
 [features]
 default = []
 # Tier switch only: no code is gated on it. It selects the `dat` test binary, whose one module
-# opens the retail dats under $DERETH_TEST_DAT_DIR and replays a capture through a real `App`.
+# opens the retail dats under $DERETH_TEST_DAT_DIR and replays a capture through a real `App`,
+# and runs the lib tests that build a whole run over the same dats (ignored without it).
 retail-dats = []
 
 [dependencies]

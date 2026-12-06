@@ -37,6 +37,28 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "headless.a-run-connected-to-a-server-keeps-the-servers-time",
+        says: "A run connected to a server keeps time on the system clock, so its animations, \
+               timers and timeouts run at the server's pace whatever the frame rate; a replay or \
+               a run with no server steps a thirtieth of a second each frame and plays the same \
+               every time.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-HEADLESS-LIVE-CLOCK"),
+        station: "dereth-headless::lib::run::tests::a_connected_run_takes_the_system_clock_and_any_other_the_fixed_step",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second",
+        says: "A run connected to a server runs sixty frames a second, so what the server sends \
+               is taken and answered within a sixtieth of a second rather than a thirtieth; a \
+               replay or a run with no server keeps its thirtieth-of-a-second step. A script's \
+               holds, walks, runs and settles last the same seconds at either pace.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-HEADLESS-CONNECTED-PACE"),
+        station: "dereth-headless::lib::run::tests::a_connected_run_paces_its_frames_at_a_sixtieth_and_any_other_at_the_fixed_step",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "headless.a-whole-client-with-no-device-or-window",
         says: "The client is a complete running client with no graphics device and no window: it \
                runs every per-frame job in order, hands its draw and present work to whatever it \
