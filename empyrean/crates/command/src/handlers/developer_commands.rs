@@ -3186,15 +3186,25 @@ fn portal_weenies(w: &World) -> Vec<empyrean_content::models::world::Weenie> {
         .collect()
 }
 
+/// Not ACE (V598): whether the server's dats hold a destination's cell. An outdoor cell is the land
+/// of its landblock, which every landblock has; an interior cell is a file of its own, and the world
+/// content keeps portals into dungeons the dats no longer hold.
+fn destination_cell_held(w: &World, cell: u32) -> bool {
+    cell & 0xFFFF < 0x100 || w.dats.cell_dat().contains_file(cell)
+}
+
 // ACE: DeveloperCommands.HandleTeleDungeonBlock
-/// Teleports to the destination of the first portal leading into `landblock`.
+/// Teleports to the destination of the first portal leading into `landblock`, of those whose cell
+/// the dats hold.
 pub fn handle_tele_dungeon_block(w: &mut World, session: Option<SessionId>, landblock: u32) {
     let s = require(session);
     let mut dest = None;
     'rows: for weenie in portal_weenies(w) {
         for wpos in &weenie.weenie_properties_position {
+            // Not ACE (V598): a destination whose cell the dats lack is passed over.
             if wpos.position_type == PositionType::Destination.0
                 && wpos.obj_cell_id >> 16 == landblock
+                && destination_cell_held(w, wpos.obj_cell_id)
             {
                 dest = Some(wpos.clone());
                 break 'rows;
@@ -3220,7 +3230,8 @@ pub fn handle_tele_dungeon_block(w: &mut World, session: Option<SessionId>, land
 }
 
 // ACE: DeveloperCommands.HandleTeleDungeonName
-/// Teleports to the destination of the first portal whose name contains the parameters.
+/// Teleports to the destination of the first portal whose name contains the parameters, of those
+/// whose cell the dats hold.
 pub fn handle_tele_dungeon_name(w: &mut World, session: Option<SessionId>, parameters: &[String]) {
     let s = require(session);
     let search_name = parameters.join(" ");
@@ -3237,7 +3248,10 @@ pub fn handle_tele_dungeon_name(w: &mut World, session: Option<SessionId>, param
                 .iter()
                 .filter(|r| r.position_type == PositionType::Destination.0)
             {
-                if contains_ignore_case(&wstr.value, &search_name) {
+                // Not ACE (V598): a destination whose cell the dats lack is passed over.
+                if contains_ignore_case(&wstr.value, &search_name)
+                    && destination_cell_held(w, wpos.obj_cell_id)
+                {
                     dest = Some(wpos.clone());
                     break 'rows;
                 }

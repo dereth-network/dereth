@@ -44,6 +44,8 @@ const BRAVO: u32 = 0x5000_0002;
 const MONSTER: ObjectGuid = ObjectGuid::new(0x8000_0100);
 const PYREAL_WCID: u32 = 273;
 const PORTAL_WCID: u32 = 3002;
+/// A landblock whose dungeon the dats do not hold.
+const LOST_DUNGEON: u32 = 0x0363;
 const PARCHMENT_WCID: u32 = 365;
 
 fn outdoor(x: f32, y: f32, z: f32) -> Position {
@@ -104,6 +106,38 @@ fn content() -> MemContent {
             Weenie::new(PARCHMENT_WCID, "parchment", WeenieType::Book)
                 .with_string(PropertyString::Name, "Parchment")
                 .with_did(PropertyDataId::Setup, land::TEST_SETUP),
+        )
+        // Portals into interior cells the dats lack, ahead of the market's portal: one into this
+        // landblock, one into a landblock of no other portal.
+        .weenie(
+            Weenie::new(PORTAL_WCID - 2, "u63lostacademy", WeenieType::Portal)
+                .with_string(PropertyString::Name, "Training Academy Portal")
+                .with_position(
+                    PositionType::Destination,
+                    u32::from(HOME) << 16 | 0x012F,
+                    [2.5, -29.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+        )
+        .weenie(
+            Weenie::new(PORTAL_WCID - 1, "u63lostdungeon", WeenieType::Portal)
+                .with_string(PropertyString::Name, "Lost Dungeon Portal")
+                .with_position(
+                    PositionType::Destination,
+                    LOST_DUNGEON << 16 | 0x012F,
+                    [2.5, -29.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
+        )
+        .weenie(
+            Weenie::new(PORTAL_WCID + 1, "u63mageacademy", WeenieType::Portal)
+                .with_string(PropertyString::Name, "Mage Academy Portal")
+                .with_position(
+                    PositionType::Destination,
+                    u32::from(HOME) << 16 | 0x0002,
+                    [10.0, 40.0, 20.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                ),
         )
         .weenie(
             Weenie::new(PORTAL_WCID, "u63portal", WeenieType::Portal)
@@ -487,8 +521,58 @@ fn telexyz_setposition_teletype_and_teledungeon() {
         teleports + 2
     );
 
-    // dungeonname: the portal names whose Destination is in this landblock, trimmed
-    assert_eq!(say(&mut ts, alpha, "@dungeonname"), [broadcast("Market")]);
+    // dungeonname: the portal names whose Destination is in this landblock, trimmed, whether or
+    // not the dats hold their cells
+    assert_eq!(
+        say(&mut ts, alpha, "@dungeonname"),
+        [
+            broadcast("Training Academy"),
+            broadcast("Market"),
+            broadcast("Mage Academy")
+        ]
+    );
+}
+
+/// V598 (a fix): teledungeon passes over a portal whose destination cell the dats lack, by name
+/// and by landblock, and says it could not find the dungeon when no portal is left.
+#[test]
+fn teledungeon_passes_over_a_destination_the_dats_lack() {
+    let (mut ts, alpha, _, _, _) = two_players();
+    let me_guid = ObjectGuid::new(ALPHA);
+    let teleports = ts.received::<EffectsPlayerTeleport>(alpha).len();
+
+    // By name: the Training Academy matches first but leads nowhere; the Mage Academy is next.
+    assert_eq!(say(&mut ts, alpha, "@teledungeon Academy"), []);
+    assert_eq!(
+        ts.received::<EffectsPlayerTeleport>(alpha).len(),
+        teleports + 1
+    );
+    let l = location(&ts, me_guid);
+    assert_eq!(
+        (l.cell(), l.position_x, l.position_y),
+        (u32::from(HOME) << 16 | 0x0002, 10.0, 40.0)
+    );
+    ts.send_game_action(alpha, &CharacterLoginCompleteNotification);
+    ts.advance(0.1);
+
+    // By name and by landblock, with only portals the dats lack: nothing to go to.
+    assert_eq!(
+        say(&mut ts, alpha, "@teledungeon Lost Dungeon"),
+        [broadcast("Couldn't find dungeon name Lost Dungeon")]
+    );
+    assert_eq!(
+        say(&mut ts, alpha, &format!("@teledungeon {LOST_DUNGEON:X}")),
+        [broadcast("Couldn't find dungeon 0363")]
+    );
+    assert_eq!(
+        say(&mut ts, alpha, "@teledungeon Training"),
+        [broadcast("Couldn't find dungeon name Training")]
+    );
+    assert_eq!(
+        ts.received::<EffectsPlayerTeleport>(alpha).len(),
+        teleports + 1,
+        "no teleport into a cell the dats lack"
+    );
 }
 
 #[test]

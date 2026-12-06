@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - Fixed retail clients stopping after running 50 meters.
 - Fixed level I spells playing a windup before the cast.
+- @teledungeon skips dungeons this world's data doesn't have.
 
 ## 0.4.4 (2026-12-05)
 - Web players now download a world's update at the connection's speed.
