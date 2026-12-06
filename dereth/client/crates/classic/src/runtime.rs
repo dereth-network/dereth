@@ -116,7 +116,7 @@ pub struct ClassicUi {
     /// The pointer the window system shows this frame; `None` hides it (the mouse is looking
     /// around, or a dragged icon is drawn in its place).
     system_pointer: Option<crate::cursor::SystemPointer>,
-    selection_queries: hud::SelectionQueries,
+    selection_asks: dereth_client_runtime::ui_context::SelectionAsks,
     options_seen: Option<u32>,
     dialogs: ClassicDialogs,
     panel_events: Vec<(String, ControlEvent)>,
@@ -257,7 +257,7 @@ impl ClassicUi {
             resolution_completion: 0,
             cursor_commands: vec![],
             system_pointer: None,
-            selection_queries: Default::default(),
+            selection_asks: Default::default(),
             options_seen: None,
             dialogs: Default::default(),
             panel_events: vec![],
@@ -1846,7 +1846,6 @@ impl ClassicUi {
         }
         let in_world = cx.pregame().in_world;
         if in_world != self.last_in_world {
-            self.selection_queries = Default::default();
             self.cancel_pending_split();
             self.overlay.reset();
             self.flash_notices.clear();
@@ -1916,16 +1915,9 @@ impl ClassicUi {
             hud.link_status =
                 dereth_client_runtime::net::link_status_holder::connection_status(now.0);
         }
-        let (selected, examine, selection_facts, meters) = {
+        let examine = {
             use dereth_client_contract::view::GameView;
-            let view = cx.hud().view(cx.objects());
-            let selected = view.selection();
-            (
-                selected,
-                view.examine_request(),
-                selected.and_then(|id| view.selection_query_facts(id)),
-                view.selected_meters(),
-            )
+            cx.hud().view(cx.objects()).examine_request()
         };
         // Every examination the shared runtime starts (the identify key, the examine cursor, a
         // click in the world) opens the classic examination panel on its object.
@@ -1936,11 +1928,7 @@ impl ClassicUi {
             }
         }
         self.classic.reply_targets = cx.hud().reply_targets(cx.model());
-        self.selection_queries.any_mana = cx.model().world_rules.selection_asks_any_mana;
-        let requests = self
-            .selection_queries
-            .update(selected, selection_facts, meters);
-        cx.queue(Vec::new(), requests);
+        self.selection_asks.frame(cx);
         let split = cx.model().split;
         self.classic.stack_split = Some((split.split_size, split.max_split_size));
         self.refresh_classic(cx);

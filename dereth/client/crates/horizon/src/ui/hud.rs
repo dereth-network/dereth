@@ -56,8 +56,6 @@ pub struct Hud {
     /// The main menu entry whose sub-menu is open.
     menu_open: Option<usize>,
     tip: Option<Tip>,
-    /// The selection the last health query was sent for.
-    queried: Option<dereth_primitives::ObjectId>,
     /// Smoothed vitals, for the delayed "damage chunk".
     shown: [f32; 3],
     /// Each shortcut slot's cooldown as last told: its seconds left and when it was told, so
@@ -560,17 +558,6 @@ impl Hud {
         if self.notices.len() > 3 {
             let extra = self.notices.len() - 3;
             self.notices.drain(..extra);
-        }
-        // Ask the server for the selection's health once per new selection, as the game's own
-        // target panel does, and ask for none (id 0) once nothing is selected, as that panel does
-        // when its selection goes. Without that the server keeps the last selection, a creature
-        // since killed perhaps, as the one the player has selected.
-        let target_id = state.target.as_ref().map(|t| t.id);
-        if target_id != self.queried {
-            out.requests.push(UiRequest::QueryHealth(
-                target_id.unwrap_or(dereth_primitives::ObjectId(0)),
-            ));
-            self.queried = target_id;
         }
         if state.level != self.level_seen {
             if self.level_seen != 0 && state.level > self.level_seen {

@@ -92,6 +92,8 @@ pub mod requests;
 pub mod research;
 /// `STARTUP_FILTERING`, from `dereth-render-params`.
 pub mod sampler;
+/// What selecting something asks the server about it.
+pub mod selection;
 pub mod snapshot;
 pub mod social;
 pub mod spellbook;

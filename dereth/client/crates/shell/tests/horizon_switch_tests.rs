@@ -686,6 +686,73 @@ fn the_horizon_game_screen_takes_the_game_s_keys_when_no_other_interface_reached
     let _ = std::fs::remove_dir_all(&state);
 }
 
+/// Under the Horizon interface, selecting a thing on the ground that is no one's asks the server
+/// nothing about it, and selecting a creature the player may attack asks for its health once, as
+/// the final client's selection asks and the other interfaces ask.
+///
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn under_horizon_a_thing_on_the_ground_is_not_asked_about_and_a_creature_is() {
+    use dereth_primitives::ObjectId;
+    use dereth_rules::weenie::{bitfield, item_type};
+    let state = std::env::temp_dir().join(format!(
+        "dereth-switch-horizon-selection-{}",
+        std::process::id()
+    ));
+    let mut c = Client::new(&state);
+    c.install_horizon(dereth_horizon::options::StartScreen::Game);
+    c.choose(Interface::Horizon);
+    c.frame();
+    let put = |c: &mut Client, id: u32, obj_type: u32, bits: u32| {
+        let mut o = dereth_client_model::weenie::Weenie::new(ObjectId(id));
+        o.pwd = dereth_protocol::types::PublicWeenieDesc {
+            name: format!("subject {id:#x}"),
+            obj_type,
+            bitfield: bits,
+            ..Default::default()
+        };
+        c.app.objects.world.tables.weenies.insert(ObjectId(id), o);
+        ObjectId(id)
+    };
+    // The player, whom the attack rule reads, a lantern of no one's, and a drudge.
+    let me = put(&mut c, 0x5000_0001, item_type::CREATURE, bitfield::PLAYER);
+    c.app.objects.world.player = Some(me);
+    // The end of retail's rules, which ask a thing of no one's for nothing; a world whose rules
+    // ask any selection for its mana is the shared rule's own test.
+    c.app.objects.world.world_rules.selection_asks_any_mana = false;
+    let lantern = put(&mut c, 0x7000_0005, item_type::MISC, 0);
+    let drudge = put(
+        &mut c,
+        0x7000_0001,
+        item_type::CREATURE,
+        bitfield::ATTACKABLE,
+    );
+    let select = |c: &mut Client, id: ObjectId| {
+        let mut out = dereth_client_model::RecordingSink::default();
+        c.app
+            .objects
+            .world
+            .set_selected_object(Some(id), false, &mut out);
+        c.frame();
+        c.frame();
+    };
+    let asked = |c: &Client| c.app.interaction.stats.vital_queries;
+    let before = asked(&c);
+    select(&mut c, lantern);
+    assert_eq!(asked(&c), before, "the lantern is not asked about");
+    select(&mut c, drudge);
+    assert_eq!(
+        asked(&c),
+        before + 1,
+        "the drudge is asked for its health, once"
+    );
+    c.frame();
+    assert_eq!(asked(&c), before + 1, "and only once");
+    c.finish();
+    let _ = std::fs::remove_dir_all(&state);
+}
+
 #[test]
 #[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
 fn the_horizon_power_bar_fills_as_an_attack_builds_and_empties_when_it_ends() {

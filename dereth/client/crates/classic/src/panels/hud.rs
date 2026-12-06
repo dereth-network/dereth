@@ -28,52 +28,8 @@ pub fn make(id: &str) -> Option<Box<dyn Panel>> {
     })
 }
 
-/// The health and mana queries selecting an object starts. The mana-active latch is set by a
-/// received mana fraction, whereas health becomes active when its query is sent.
-#[derive(Debug, Default)]
-pub struct SelectionQueries {
-    selected: Option<ObjectId>,
-    health_active: bool,
-    mana_active: bool,
-    /// The world's rules ask any selected object that is not a creature or a player for its
-    /// mana, not only an item the player owns.
-    pub any_mana: bool,
-}
-impl SelectionQueries {
-    pub fn update(
-        &mut self,
-        selected: Option<ObjectId>,
-        facts: Option<dereth_client_contract::view::SelectionQueryFacts>,
-        meters: (Option<f32>, Option<f32>),
-    ) -> Vec<UiRequest> {
-        self.mana_active |= meters.1.is_some();
-        if self.selected == selected {
-            return vec![];
-        }
-        self.selected = selected;
-        // A creature it would attack, another player and somebody's pet are asked about their life.
-        let health = selected
-            .filter(|_| facts.is_some_and(|f| f.attackable || f.is_player || f.has_pet_owner));
-        let any_mana = self.any_mana;
-        let mana = selected.filter(|_| {
-            facts.is_some_and(|f| {
-                f.owned_by_player || (any_mana && !f.attackable && !f.is_player && !f.has_pet_owner)
-            })
-        });
-        let mut out = vec![];
-        if self.health_active || health.is_some() {
-            out.push(UiRequest::QueryHealth(health.unwrap_or(ObjectId(0))));
-        }
-        self.health_active = health.is_some();
-        if self.mana_active || mana.is_some() {
-            out.push(UiRequest::QueryItemMana(mana.unwrap_or(ObjectId(0))));
-        }
-        if mana.is_none() {
-            self.mana_active = false;
-        }
-        out
-    }
-}
+/// The health and mana queries selecting an object starts, as every interface's selection asks.
+pub use dereth_client_contract::selection::SelectionQueries;
 
 /// The host projects the shared quantity for the current desktop input batch.
 pub(crate) fn stack_split(c: &Context<'_>) -> (i32, i32) {
@@ -3540,10 +3496,8 @@ mod tests {
         assert!(q
             .update(Some(ObjectId(9)), Some(ground), (None, None))
             .is_empty());
-        let mut q = SelectionQueries {
-            any_mana: true,
-            ..Default::default()
-        };
+        let mut q = SelectionQueries::default();
+        q.any_mana = true;
         assert_eq!(
             q.update(Some(ObjectId(9)), Some(ground), (None, None)),
             vec![UiRequest::QueryItemMana(ObjectId(9))]

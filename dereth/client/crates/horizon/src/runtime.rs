@@ -169,6 +169,8 @@ pub struct HorizonFrontEnd {
     /// The selection the ring lies under, kept from the frame, and the time it was kept at.
     ring_target: Option<(ObjectId, crate::ui::game::Relation)>,
     ring_time: f64,
+    /// What the selection asks the server about what is selected, as every interface asks.
+    selection_asks: dereth_client_runtime::ui_context::SelectionAsks,
     /// Whether the ring's picture is uploaded.
     ring_uploaded: bool,
     /// Whether the art gives the ring an inner layer, which turns against the outer one.
@@ -274,6 +276,7 @@ impl HorizonFrontEnd {
             patch: crate::state::PatchProgress::default(),
             ring_target: None,
             ring_time: 0.0,
+            selection_asks: Default::default(),
             ring_uploaded: false,
             ring_inner: false,
             was_gameplay: None,
@@ -740,6 +743,10 @@ impl HorizonFrontEnd {
         // only when a message arrives, and what counts down stalls and jumps.
         cx.hud_mut().now = now;
         cx.sync_hud();
+        // The selection's health and mana, asked of the server as every interface asks: a
+        // creature, a player or a pet for its health, something of the player's own for its mana,
+        // and a thing of no one's for neither.
+        self.selection_asks.frame(cx);
         self.join_channels(cx);
         let chat = cx.hud_mut().take_chat_lines(u64::from(self.in_gameplay()));
         let entering = cx.pregame().in_world

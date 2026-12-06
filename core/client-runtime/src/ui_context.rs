@@ -958,3 +958,41 @@ pub fn offer_talk_focus_notices(
         let _ = answer(chat.talk_focus, notice);
     }
 }
+
+/// What selecting something asks the server about it, followed from frame to frame for one front
+/// end: a creature it would attack, another player and somebody's pet are asked for their health,
+/// something of the player's own for its mana, and the last asked is told to stop when the
+/// selection moves on. Every front end that reads out the selection asks through this, so each
+/// asks the same, whoever made the selection.
+#[derive(Debug, Default)]
+pub struct SelectionAsks {
+    queries: dereth_client_contract::selection::SelectionQueries,
+    in_world: bool,
+}
+
+impl SelectionAsks {
+    /// The queries this frame's selection raises, queued for the interaction step. Entering or
+    /// leaving the world starts afresh, with nothing asked.
+    pub fn frame<S: Shell>(&mut self, cx: &mut UiContext<'_, S>) {
+        use dereth_client_contract::view::GameView as _;
+        let in_world = cx.pregame().in_world;
+        if in_world != self.in_world {
+            self.queries = Default::default();
+            self.in_world = in_world;
+        }
+        let (selected, facts, meters) = {
+            let view = cx.hud().view(cx.objects());
+            let selected = view.selection();
+            (
+                selected,
+                selected.and_then(|id| view.selection_query_facts(id)),
+                view.selected_meters(),
+            )
+        };
+        self.queries.any_mana = cx.model().world_rules.selection_asks_any_mana;
+        let asked = self.queries.update(selected, facts, meters);
+        if !asked.is_empty() {
+            cx.queue(Vec::new(), asked);
+        }
+    }
+}
