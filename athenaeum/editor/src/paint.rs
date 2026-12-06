@@ -129,7 +129,7 @@ impl Presenter {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("the window's surface has no configuration for this adapter")?;
         // Colors are written as computed, as the world's device writes them.
-        if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
+        if let Some(f) = caps.formats.iter().find(|f| !f.has_srgb_suffix()) {
             config.format = *f;
         }
         config.present_mode = wgpu::PresentMode::Fifo;
@@ -354,6 +354,7 @@ impl Presenter {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let sampler = if delta.options.magnification == egui::TextureFilter::Linear {
@@ -426,6 +427,7 @@ impl Presenter {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
         self.composed = Some((t.clone(), w, h));
         t

@@ -11,6 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- macOS, wgpu renderer: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 
 ## 0.3.5 (2026-12-05)
 - The model browser finds models by color and by what they are: creature, building, light, emitter.

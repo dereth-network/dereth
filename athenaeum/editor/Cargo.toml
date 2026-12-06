@@ -64,7 +64,7 @@ dereth-primitives.workspace = true
 egui.workspace = true
 # The window and its events, and the device it presents on.
 winit = { workspace = true, features = ["rwh_06"] }
-wgpu = "30"
+wgpu = "31"
 pollster.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 png.workspace = true

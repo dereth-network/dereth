@@ -18,14 +18,14 @@ auberean-world.workspace = true
 auberean-draw.workspace = true
 # The transcendental functions, the same bits on every host.
 dereth-primitives.workspace = true
-wgpu = "30"
+wgpu = "31"
 pollster.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 web-time.workspace = true
 
 [dev-dependencies]
 # The shader compiler wgpu uses, to check the world's shaders without a device.
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 auberean-dat = { workspace = true, features = ["test-support", "fs"] }
 auberean-assets.workspace = true
 auberean-primitives.workspace = true

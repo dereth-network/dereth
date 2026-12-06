@@ -176,6 +176,8 @@ pub fn instance() -> Result<wgpu::Instance, SharedError> {
                 flags,
                 wgpu::MemoryBudgetThresholds::default(),
                 false,
+                wgpu::VulkanSwapchainKind::Native,
+                None,
                 None,
             )
         }
@@ -460,6 +462,7 @@ pub fn lend(
         usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
         memory_flags: wgpu::hal::MemoryFlags::empty(),
         view_formats: Vec::new(),
+        texture_binding_view_dimension: desc.texture_binding_view_dimension,
     };
     // SAFETY: wgpu's device is the Vulkan device the layer adopted; the reference lives only for
     // the call.
@@ -478,7 +481,12 @@ pub fn lend(
     // `desc` names (sampled, a copy's source); it was drawn before wgpu first reads it, and each
     // frame leaves it ready to sample, the state wgpu is told; the layer outlives the texture.
     Ok(unsafe {
-        device.create_texture_from_hal::<Vulkan>(hal_texture, &desc, wgpu::TextureUses::RESOURCE)
+        device.create_texture_from_hal::<Vulkan>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::RESOURCE,
+            true,
+        )
     })
 }
 
@@ -507,12 +515,18 @@ fn lend_d3d12(
             desc.size,
             1,
             1,
+            None,
         )
     };
     // SAFETY: the resource was drawn before wgpu first reads it, and each frame leaves it ready to
     // sample, the state wgpu is told; the layer outlives the texture.
     Ok(unsafe {
-        device.create_texture_from_hal::<Dx12>(hal_texture, &desc, wgpu::TextureUses::RESOURCE)
+        device.create_texture_from_hal::<Dx12>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::RESOURCE,
+            true,
+        )
     })
 }
 
@@ -531,6 +545,7 @@ fn lent_desc(width: u32, height: u32) -> wgpu::TextureDescriptor<'static> {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     }
 }
 

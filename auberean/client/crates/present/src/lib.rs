@@ -258,6 +258,7 @@ fn upload(
         format: pictures.format(),
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -550,6 +551,7 @@ impl Composer {
                 format: renderer.pictures().format(),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             self.canvases[slot] = Some(KeptCanvas {
                 revision: c.revision,
@@ -631,6 +633,7 @@ impl Composer {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         self.composed = Some((t.clone(), w, h));
         t
@@ -1040,7 +1043,7 @@ impl Presenter {
             .get_default_config(adapter, size.0.max(1), size.1.max(1))
             .ok_or("the surface has no configuration for this adapter")?;
         // Colors are written as computed, with no conversion, as the world's device writes them.
-        if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
+        if let Some(f) = caps.formats.iter().find(|f| !f.has_srgb_suffix()) {
             config.format = *f;
         }
         config.present_mode = present_mode(&caps.present_modes, false, true);

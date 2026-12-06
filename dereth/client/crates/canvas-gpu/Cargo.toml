@@ -10,7 +10,7 @@ publish = false
 autotests = false
 
 [dependencies]
-wgpu = "30"
+wgpu = "31"
 
 # The browser's own objects exist only in the WebAssembly build; the host build compiles the
 # platform-neutral half and its tests.

@@ -16,6 +16,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Web: no more console errors on worlds that don't publish places.
 - Fixed the game window staying behind others when restored from its window menu.
 - Your character now slows to a stop after 50 m without word from the server, as on retail.
+- macOS, wgpu renderer: the game window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 
 ## 0.5.4 (2026-12-05)
 - Web: a world's update now downloads much faster.

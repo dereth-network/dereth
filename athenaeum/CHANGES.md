@@ -7,6 +7,7 @@ Add a line under **Unreleased** when a change lands that a world builder would n
 see, not how it was done.
 
 ## Unreleased
+- macOS: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 
 ## 0.1.14 (2026-12-03)
 - New Quests window for the world's quests and their steps.

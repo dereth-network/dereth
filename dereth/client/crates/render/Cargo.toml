@@ -60,7 +60,7 @@ d3d12 = [
 dereth-primitives.workspace = true
 # The `wgpu` backend. WebGL 2 is compiled in for a browser without WebGPU; natively `wgpu` takes
 # its platform's own API. `pollster` makes its asynchronous set-up synchronous outside a browser.
-wgpu = { version = "30", optional = true, features = ["webgl"] }
+wgpu = { version = "31", optional = true, features = ["webgl"] }
 pollster = { workspace = true, optional = true }
 # What a browser's canvas asks of the `wgpu` device, shared with Asheron's Call 2's browser client.
 dereth-canvas-gpu = { workspace = true, optional = true }
@@ -92,7 +92,7 @@ ash-window = { version = "0.13", optional = true }
 # types are named by `src/device.rs`, which every build compiles.
 raw-window-handle.workspace = true
 gpu-allocator = { version = "0.28", optional = true, default-features = false, features = ["vulkan", "std"] }
-naga = { version = "30", optional = true, features = ["wgsl-in", "spv-out"] }
+naga = { version = "31", optional = true, features = ["wgsl-in", "spv-out"] }
 
 # Native backend support is Windows-only.
 [target.'cfg(windows)'.dependencies]

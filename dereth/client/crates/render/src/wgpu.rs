@@ -319,7 +319,7 @@ pub async fn prepare_canvas(
         .get_default_config(&adapter, width, height)
         .ok_or_else(|| "the surface has no configuration for this adapter".to_string())?;
     // Colours are written as they are computed, with no sRGB encode, as the desktop device writes.
-    if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
+    if let Some(f) = caps.formats.iter().find(|f| !f.has_srgb_suffix()) {
         config.format = *f;
     }
     // A browser presents on its own refresh, whatever is asked.
@@ -453,7 +453,7 @@ async fn prepare_window(
     let mut config = surface
         .get_default_config(&adapter, width, height)
         .ok_or_else(|| "the surface has no configuration for this adapter".to_string())?;
-    if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
+    if let Some(f) = caps.formats.iter().find(|f| !f.has_srgb_suffix()) {
         config.format = *f;
     }
     // At once, as the other devices present a windowed frame, until the presentation-sync
@@ -517,6 +517,7 @@ fn offscreen_texture(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -829,6 +830,7 @@ impl Gpu {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         write_level(&p.queue, &white_texture, 0, 1, 1, 4, &[255; 4]);
         let white = texture_bind(&device, &texture_layout, &white_texture);
@@ -1184,6 +1186,7 @@ impl Gpu {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 self.depth = Some((texture, view.clone(), w, h));
@@ -1866,6 +1869,7 @@ impl Gpu {
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (i, bytes) in levels.iter().take(provided).enumerate() {
             let (w, h) = level_extent(t.width, t.height, i);

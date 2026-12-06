@@ -21,7 +21,7 @@ bytemuck = { version = "1", features = ["derive"] }
 png.workspace = true
 pollster.workspace = true
 tracing.workspace = true
-wgpu = "30"
+wgpu = "31"
 
 [lints]
 workspace = true

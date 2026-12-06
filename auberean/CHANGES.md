@@ -6,6 +6,7 @@ Add a line under **Unreleased** when a change lands that a player would notice. 
 not how it was done.
 
 ## Unreleased
+- macOS: the game window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 
 ## 0.1.20 (2026-12-05)
 - No changes of its own; built with the latest shared code.

@@ -62,7 +62,7 @@ auberean-gpu.workspace = true
 png.workspace = true
 # The map window composed over the world on a graphics device, and read back.
 auberean-present.workspace = true
-wgpu = "30"
+wgpu = "31"
 
 [lints]
 workspace = true

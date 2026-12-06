@@ -42,7 +42,7 @@ web-sys = { workspace = true, features = ["OffscreenCanvas"] }
 # The subscriber for the client's events, written to the browser console.
 tracing-subscriber.workspace = true
 # WebGPU where the browser has it, and WebGL 2 for one that does not.
-wgpu = { version = "30", features = ["webgl"] }
+wgpu = { version = "31", features = ["webgl"] }
 # What the canvas asks of the graphics device, shared with the first game's browser client.
 dereth-canvas-gpu.workspace = true
 

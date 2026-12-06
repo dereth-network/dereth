@@ -45,7 +45,7 @@ dereth-audio.workspace = true
 dereth-audio-out.workspace = true
 # The window and its events, and the device it presents on.
 winit = { workspace = true, features = ["rwh_06"] }
-wgpu = "30"
+wgpu = "31"
 png.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

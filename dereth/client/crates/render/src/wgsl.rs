@@ -101,7 +101,12 @@ struct Splat {
     // x = a base texture is bound, y = its tiling, z = the overlay count.
     base: vec4<u32>,
     // Per overlay: x = the alpha map's quarter turns, y = the tile's tiling, z = a tile is bound.
-    layers: array<vec4<u32>, 5>,
+    // Five fields, not an array: an array cannot be an immediate.
+    layer0: vec4<u32>,
+    layer1: vec4<u32>,
+    layer2: vec4<u32>,
+    layer3: vec4<u32>,
+    layer4: vec4<u32>,
 };
 var<immediate> g_splat: Splat;
 
@@ -133,8 +138,7 @@ fn splat_rotate(uv: vec2<f32>, rot: u32) -> vec2<f32> {
 }
 
 // One overlay: the alpha map's alpha keeps the colour beneath (1) or takes the tile (0).
-fn splat_layer(below: vec4<f32>, alpha: texture_2d<f32>, tile: texture_2d<f32>, k: u32, uv: vec2<f32>) -> vec4<f32> {
-    let l = g_splat.layers[k];
+fn splat_layer(below: vec4<f32>, alpha: texture_2d<f32>, tile: texture_2d<f32>, l: vec4<u32>, uv: vec2<f32>) -> vec4<f32> {
     let a = textureSample(alpha, s_clamp, splat_rotate(uv, l.x)).a;
     var s = SPLAT_MISSING;
     if (l.z != 0u) {
@@ -156,11 +160,11 @@ fn ps_splat(i: VsOut) -> @location(0) vec4<f32> {
         c = textureSample(s_base, s_wrap, uv * f32(max(g_splat.base.y, 1u)));
     }
     let n = g_splat.base.z;
-    if (n > 0u) { c = splat_layer(c, s_alpha0, s_tex0, 0u, uv); }
-    if (n > 1u) { c = splat_layer(c, s_alpha1, s_tex1, 1u, uv); }
-    if (n > 2u) { c = splat_layer(c, s_alpha2, s_tex2, 2u, uv); }
-    if (n > 3u) { c = splat_layer(c, s_alpha3, s_tex3, 3u, uv); }
-    if (n > 4u) { c = splat_layer(c, s_alpha4, s_tex4, 4u, uv); }
+    if (n > 0u) { c = splat_layer(c, s_alpha0, s_tex0, g_splat.layer0, uv); }
+    if (n > 1u) { c = splat_layer(c, s_alpha1, s_tex1, g_splat.layer1, uv); }
+    if (n > 2u) { c = splat_layer(c, s_alpha2, s_tex2, g_splat.layer2, uv); }
+    if (n > 3u) { c = splat_layer(c, s_alpha3, s_tex3, g_splat.layer3, uv); }
+    if (n > 4u) { c = splat_layer(c, s_alpha4, s_tex4, g_splat.layer4, uv); }
     // The composite is the stage-0 texture of a MODULATE draw; so is this.
     let lit = c * diffuse_arg(i);
     alpha_test(lit.a);
