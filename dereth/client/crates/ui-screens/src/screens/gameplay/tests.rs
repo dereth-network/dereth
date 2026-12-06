@@ -489,7 +489,7 @@ fn exactly_five_window_classes_take_their_visibility_from_the_server() {
 
 /// "`windowId != 0` targets one window;
 /// `windowId == 0` broadcasts subject to the per-window 64-bit filter", and the description's default
-/// filters, which are what make the main window reject the over-head-bubble type `0x1A`.
+/// filters, which are what make the main window reject the status-line type `0x1A`.
 #[test]
 fn a_broadcast_line_reaches_the_windows_whose_filter_accepts_its_type() {
     use crate::chat::interface::window as w;
@@ -519,9 +519,9 @@ fn a_broadcast_line_reaches_the_windows_whose_filter_accepts_its_type() {
     assert!(took.contains(&w::MAIN), "the main window takes System");
     assert_eq!(s.chat[0].log_text(), "Welcome to Asheron's Call");
 
-    // Type 0x1A is the over-head bubble channel and the main window's default filter masks it
+    // Type 0x1A is the status line's channel and the main window's default filter masks it
     // out (`0xFBFFFFFF`).
-    let bubble = ChatMessage {
+    let status = ChatMessage {
         feedback: dereth_client_contract::feedback::Feedback::ORDINARY,
         ty: 0x1A,
         body: "hi".into(),
@@ -529,7 +529,7 @@ fn a_broadcast_line_reaches_the_windows_whose_filter_accepts_its_type() {
         window: 0,
     };
     assert!(!s
-        .recv_display_final_string_info(&mut ui, &bubble)
+        .recv_display_final_string_info(&mut ui, &status)
         .contains(&w::MAIN));
 
     // A line addressed to floaty 2 goes only there, filter or no filter.

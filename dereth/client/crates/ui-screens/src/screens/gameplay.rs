@@ -3692,13 +3692,13 @@ impl Screen for GamePlayScreen {
             || m.id == dereth_ui::msg::element::id::DRAG_CURSOR_OVER
             // `0x10000003` from `0x1000004A`, the first entry here keyed on the *source element* as
             // well as on the message. It has to be: `0x10000003` is a layout-defined id, not one of
-            // the element base's, and the only thing that raises it is the over-head bubble's own
+            // the element base's, and the only thing that raises it is the status line's own
             // message media step. It reaches the spew box panel's element-message handler through
             // `RemainingPanels::on_element_message`; if this filter dropped it, every
             // channel-`0x1A` notice this client put on screen would stay there for the rest of the
             // session.
-            || (m.id == crate::hud::speech_bubbles::MSG_BUBBLE_EXPIRED
-                && m.source_id == crate::hud::speech_bubbles::BUBBLE_ELEMENT)
+            || (m.id == crate::hud::status_line::MSG_STATUS_LINE_EXPIRED
+                && m.source_id == crate::hud::status_line::STATUS_LINE_ELEMENT)
             // Two more, both keyed on their source for the same reason.
             //
             // `0x18` reaches the journal panel's element-message handler's first arm (its own

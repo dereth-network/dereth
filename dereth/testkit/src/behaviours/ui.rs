@@ -1,4 +1,4 @@
-//! The shell -- the wizard, the notice bubble, the House pane and the host gestures.
+//! The shell -- the wizard, the status line, the House pane and the host gestures.
 //!
 //! One file per subject, so that two changes adding rows at the same time do not edit the same
 //! file. [`ROWS`] is in id order; the registry's own test asserts that, and that no id and no
@@ -531,8 +531,8 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "notice.autorun.the-line-reaches-the-strip-and-the-chat-windows-drop-it",
-        says: "The line the client writes about the run lock is shown in the notice strip, as a \
-               bubble with those words in it, and every chat window filters it out -- unless the \
+        says: "The line the client writes about the run lock is shown in the status line centered \
+               over the view, in those words, and every chat window filters it out -- unless the \
                player has asked for that kind of line, in which case it is kept.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O192-ROUTE"),
@@ -546,15 +546,6 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O192-LINE"),
         station: "dereth-testkit::dat::ui::scenario_the_run_lock_says_so_in_the_message_window",
-        tier: Tier::Dat,
-    },
-    behaviour! {
-        id: "notice.bubble.clears-itself-after-five-seconds",
-        says: "A notice bubble across the top of the viewport disappears on its own five seconds \
-               after it appears, with no further input from the player.",
-        since: RETAIL,
-        evidence: Evidence::Private("AC-EVID-F26-SPEW"),
-        station: "dereth-testkit::dat::ui::scenario_the_notice_bubble_clears_itself",
         tier: Tier::Dat,
     },
     behaviour! {
@@ -643,12 +634,21 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
-        id: "notice.refusal.is-a-bubble-and-not-a-chat-line",
-        says: "A refusal the client itself composes is shown to the player as a bubble in the \
-               notice strip and does not appear in the chat scrollback.",
+        id: "notice.refusal.is-in-the-status-line-and-not-a-chat-line",
+        says: "A refusal the client itself composes is shown to the player in the status line \
+               centered over the view and does not appear in the chat scrollback.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O170"),
-        station: "dereth-testkit::dat::ui::scenario_a_refusal_is_a_bubble_and_not_a_chat_line",
+        station: "dereth-testkit::dat::ui::scenario_a_refusal_is_in_the_status_line_and_not_a_chat_line",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "notice.status-line.clears-itself-after-five-seconds",
+        says: "A line of the status line centered over the view disappears on its own five \
+               seconds after it appears, with no further input from the player.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-F26-SPEW"),
+        station: "dereth-testkit::dat::ui::scenario_the_status_line_clears_itself",
         tier: Tier::Dat,
     },
     behaviour! {

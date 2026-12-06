@@ -209,7 +209,7 @@ dereth_testkit::scenarios! {
 // notice.* -- where a line the client writes for itself goes
 //
 // A refusal the client composes has to be drawn somewhere; a client can compute, raise and count
-// one and still drop it. The row `notice.refusal.is-a-bubble-and-not-a-chat-line` is booked in the
+// one and still drop it. The row `notice.refusal.is-in-the-status-line-and-not-a-chat-line` is booked in the
 // `dat` tier, read off the drawn elements rather than the model, with one more notice claim beside
 // it; a sweep of the whole recorded corpus for refusals is not here, because it needs a replay of
 // the raw recordings on disk, which the harness does not read.
@@ -219,7 +219,7 @@ dereth_testkit::scenarios! {
 // =============================================================================================
 
 use dereth_ui_screens::chat::interface::{window, ChatInterface, Routed};
-use dereth_ui_screens::hud::speech_bubbles::BUBBLE_CHAT_TYPE;
+use dereth_ui_screens::hud::status_line::STATUS_LINE_CHAT_TYPE;
 
 // =============================================================================================
 // notice.the-strip-takes-the-clients-own-channel-and-the-chat-windows-take-the-rest
@@ -236,7 +236,7 @@ pub fn the_strip_takes_the_clients_own_channel_and_the_windows_take_the_rest() {
         .add_text_to_scroll("a broadcast", 0, true, 0);
     c.world_mut()
         .scroll
-        .add_text_to_scroll("a refusal", u32::from(BUBBLE_CHAT_TYPE), true, 0);
+        .add_text_to_scroll("a refusal", u32::from(STATUS_LINE_CHAT_TYPE), true, 0);
     c.tick(1);
 
     let both_reached_the_fan_out = c.view().hud().stats.scroll_lines == 2;
@@ -245,7 +245,7 @@ pub fn the_strip_takes_the_clients_own_channel_and_the_windows_take_the_rest() {
 
     // The chat half: both lines are offered to the windows, and each window's own filter decides.
     let lines: Vec<dereth_ui_screens::chat::interface::ChatMessage> = c.chat_lines().to_vec();
-    let both_offered = lines.len() == 2 && lines[1].ty == BUBBLE_CHAT_TYPE;
+    let both_offered = lines.len() == 2 && lines[1].ty == STATUS_LINE_CHAT_TYPE;
 
     let mut main = ChatInterface::new(window::MAIN);
     let the_window_takes_the_broadcast =
@@ -291,7 +291,7 @@ pub fn a_line_still_waiting_when_the_character_logs_off_goes_with_the_windows() 
     let mut c = HeadlessClient::model();
     c.world_mut()
         .scroll
-        .add_text_to_scroll("a refusal", u32::from(BUBBLE_CHAT_TYPE), true, 0);
+        .add_text_to_scroll("a refusal", u32::from(STATUS_LINE_CHAT_TYPE), true, 0);
     let one_is_waiting = c.view().world().scroll.pending().len() == 1;
 
     c.when(dereth_testkit::Inbound::event(

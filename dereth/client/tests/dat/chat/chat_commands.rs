@@ -35,8 +35,8 @@
 //! `rendering::render_and_day_commands`.
 
 use crate::common::chat::{
-    app_with, bubbles, chat_log, forced_saved_player_module, gameplay_element,
-    install_player_module, screen_rect, Hand,
+    app_with, chat_log, forced_saved_player_module, gameplay_element, install_player_module,
+    screen_rect, status_lines, Hand,
 };
 use crate::common::TestDir;
 
@@ -636,17 +636,17 @@ fn the_refusals_print_retails_sentence_and_send_nothing() {
             app.interaction().last_sent.is_empty(),
             "{line}: a refusal puts nothing on the wire"
         );
-        // Every refusal in this family is chat type `0x1A`, and the speech-bubble strip is the only
+        // Every refusal in this family is chat type `0x1A`, and the status line is the only
         // surface whose shipped filter accepts it, so the observable is the element tree and not a
         // counter. Three frames allow the notice, scroll, HUD-event and element update stages to
         // settle; the station does not assign one stage to each frame.
         for _ in 0..3 {
             assert!(app.frame());
         }
-        let drawn = bubbles(&mut app);
+        let drawn = status_lines(&mut app);
         assert!(
             drawn.iter().any(|t| t.trim() == want.trim()),
-            "{line}: expected {want:?} in the bubble strip, got {drawn:?}"
+            "{line}: expected {want:?} in the status line, got {drawn:?}"
         );
         assert!(
             !drawn
@@ -669,7 +669,7 @@ fn the_refusals_print_retails_sentence_and_send_nothing() {
     for _ in 0..3 {
         assert!(app.frame());
     }
-    let drawn = bubbles(&mut app);
+    let drawn = status_lines(&mut app);
     assert!(
         drawn
             .iter()
@@ -846,7 +846,7 @@ fn corpse_reads_position_quality_0e_from_a_typed_line_and_sends_nothing() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|text| text.trim() == dereth_client_model::cmd::NOT_A_VALID_COMMAND.trim()),
         "the corpse command returns false when the player description cannot be resolved"
@@ -1102,7 +1102,7 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
     for _ in 0..3 {
         assert!(app.frame());
     }
-    let drawn = bubbles(&mut app);
+    let drawn = status_lines(&mut app);
     for expected in [
         "The file name must be 16 characters or less.",
         "Please use @help loadui for proper usage.",
@@ -1110,7 +1110,7 @@ fn typed_saveui_and_loadui_round_trip_the_visible_layout_file() {
     ] {
         assert!(
             drawn.iter().any(|line| line.trim() == expected),
-            "expected {expected:?} in the visible bubble strip, got {drawn:?}"
+            "expected {expected:?} in the visible status line, got {drawn:?}"
         );
     }
     assert!(
@@ -1375,7 +1375,7 @@ fn typed_lockui_toggles_the_padlock_and_sends_the_authoritative_option() {
         !app.hud().lock_ui(),
         "extra arguments are refused, not interpreted as a setting"
     );
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|s| s == "Please use @help lockui for proper usage."));
     assert_eq!(
@@ -1533,7 +1533,7 @@ fn squelch_parser_preserves_native_diagnostics_reply_and_no_argument_query() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|s| s == "\"Wibble\" is not a valid squelch category."),
         "the exact squelch-argument diagnostic is visible"
@@ -1555,7 +1555,7 @@ fn squelch_parser_preserves_native_diagnostics_reply_and_no_argument_query() {
     for _ in 0..2 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app).iter().any(|s| {
+    assert!(status_lines(&mut app).iter().any(|s| {
         s == "A player must @tell you before you can squelch them with this command."
     }));
 
@@ -1730,7 +1730,7 @@ fn filter_parser_prints_native_refusals_and_queries_the_authoritative_global_ent
     for _ in 0..2 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| { line == "You must specify a valid message type prefixed by a dash." }));
 
@@ -1739,7 +1739,7 @@ fn filter_parser_prints_native_refusals_and_queries_the_authoritative_global_ent
     for _ in 0..2 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| line == "\"Wibble\" is not a valid squelch category."));
 
@@ -1748,7 +1748,7 @@ fn filter_parser_prints_native_refusals_and_queries_the_authoritative_global_ent
     for _ in 0..2 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| line == "Incorrect usage, use @help for proper arguements."));
 
@@ -1904,7 +1904,7 @@ fn typed_fillcomps_populates_the_visible_buying_page_and_clear_updates_the_compo
             .is_some_and(|row| row.desired == 0),
         "the component panel snapshot was rebuilt with the cleared desired level"
     );
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| line == "Component list cleared."));
     app.shutdown();
@@ -1929,7 +1929,7 @@ fn fillcomps_parser_preserves_retails_category_price_and_refusal_rules() {
             assert!(app.frame());
         }
     }
-    let lines = bubbles(&mut app);
+    let lines = status_lines(&mut app);
     assert!(lines
         .iter()
         .any(|line| line == "Invalid component type specified."));
@@ -1974,7 +1974,7 @@ fn fillcomps_parser_preserves_retails_category_price_and_refusal_rules() {
     // if no vendor is open
     //     emit "You need an open vendor."
     // ```
-    let lines = bubbles(&mut app);
+    let lines = status_lines(&mut app);
     assert!(
         lines.iter().any(|line| line == dereth_client_model::vendor::NEED_AN_OPEN_VENDOR),
         "an accepted `@fillcomps` form reaches the component-fill no-vendor guard verbatim; saw {lines:?}"
@@ -2304,10 +2304,10 @@ fn typed_loadfile_echoes_then_executes_each_local_command_in_file_order() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == "You must provide a file name."),
-        "the missing-name refusal did not reach the bubble text"
+        "the missing-name refusal did not reach the status line"
     );
 
     let extension_stem = dir.join("no implicit extension");
@@ -2319,7 +2319,7 @@ fn typed_loadfile_echoes_then_executes_each_local_command_in_file_order() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == &format!("Cannot open file {extension_name}")),
         "the load-file command appended an extension or lost its exact open-failure line"
@@ -2515,7 +2515,7 @@ fn typed_version_prints_the_rebuild_identity_and_native_optional_turbine_line() 
         );
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == "Unexpected arguments to @version"),
         "the native argc refusal was absent"

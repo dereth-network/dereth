@@ -12,8 +12,8 @@ use {
 
 /// The main-chat text entry.
 const CHAT_ENTRY: ElementId = ElementId(0x1000_0016);
-/// The speech-bubble list, the only surface whose shipped filter accepts chat type `0x1A`.
-const SPEW_LIST: ElementId = dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+/// The status line's list, the only surface whose shipped filter accepts chat type `0x1A`.
+const SPEW_LIST: ElementId = dereth_ui_screens::hud::status_line::LIST_BOX;
 
 /// The app in gameplay, with its preferences file in `dir`, a folder of the calling test's own:
 /// the commands that save or load a file beside it write there.
@@ -36,9 +36,9 @@ pub(crate) fn app_with(dir: &std::path::Path, make: impl FnOnce(Config) -> App) 
     app
 }
 
-/// The glyph text of every live element in the speech-bubble list, in list order; this does not
+/// The glyph text of every live element in the status line's list, in list order; this does not
 /// inspect rendered pixels.
-pub(crate) fn bubbles(app: &mut App) -> Vec<String> {
+pub(crate) fn status_lines(app: &mut App) -> Vec<String> {
     let list = {
         let shell = app.ui().expect("shell");
         let any: &dyn std::any::Any = shell.flow.current().expect("a screen");

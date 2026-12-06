@@ -5,18 +5,18 @@ fn a_client_for_house_commands() -> HeadlessClient {
     HeadlessClient::new(ClientSpec::gameplay_in_world(4))
 }
 
-/// The text of every live bubble in the strip, in the order it holds them.
+/// The text of every live line in the status line, in the order it holds them.
 ///
 /// The strip is the observable and not a counter, because the refusals are drawn on the one
 /// channel the chat windows' shipped filters drop and the strip's own accepts.
-fn house_bubbles(c: &mut HeadlessClient) -> Vec<String> {
+fn house_status_lines(c: &mut HeadlessClient) -> Vec<String> {
     let list = {
         let shell = c.view().expect_app().ui().expect("the UI shell is up");
         let root = shell.flow.current().expect("a screen is current").roots()[0];
         shell
             .ui
-            .get_child_recursive(root, dereth_ui_screens::hud::speech_bubbles::LIST_BOX)
-            .expect("the bubble strip is in the shipped layout")
+            .get_child_recursive(root, dereth_ui_screens::hud::status_line::LIST_BOX)
+            .expect("the status line is in the shipped layout")
     };
     let shell = c.app_mut().ui_mut().expect("the UI shell is up");
     shell
@@ -392,7 +392,7 @@ pub(super) fn a_house_line_the_ladder_refuses_prints_the_shipped_sentence_and_se
         hand.say(&mut c, line);
         c.tick(3);
         every_refusal_holds &= c.view().outbound().len() == before;
-        let drawn = house_bubbles(&mut c);
+        let drawn = house_status_lines(&mut c);
         every_refusal_holds &= drawn.iter().any(|t| t.trim() == want.trim());
         every_refusal_holds &= !drawn
             .iter()
@@ -403,7 +403,7 @@ pub(super) fn a_house_line_the_ladder_refuses_prints_the_shipped_sentence_and_se
     // there is one shipped command that really is refused that way, and it says so here.
     hand.say(&mut c, "@afk wibble");
     c.tick(3);
-    let the_reader_can_see_it = house_bubbles(&mut c)
+    let the_reader_can_see_it = house_status_lines(&mut c)
         .iter()
         .any(|t| t.trim() == dereth_client_model::cmd::NOT_A_VALID_COMMAND.trim());
 
@@ -440,7 +440,7 @@ pub(super) fn the_help_listing_and_the_house_help_are_what_the_client_ships() {
         ]
         .iter()
         .all(|line| log.contains(line));
-    let not_refused = !house_bubbles(&mut c)
+    let not_refused = !house_status_lines(&mut c)
         .iter()
         .any(|t| t.trim() == dereth_client_model::cmd::NOT_A_VALID_COMMAND.trim());
 
@@ -465,7 +465,7 @@ pub(super) fn the_help_listing_and_the_house_help_are_what_the_client_ships() {
 
     hand.say(&mut c, "@help wibble");
     c.tick(3);
-    let drawn = house_bubbles(&mut c);
+    let drawn = house_status_lines(&mut c);
     let an_unknown_word = drawn
         .iter()
         .any(|t| t.trim() == dereth_client_model::cmd::help::UNKNOWN_COMMAND)

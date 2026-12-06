@@ -1,7 +1,7 @@
 //! The chat entry and the main chat log after a real world entry, set beside the same client with
 //! no login. In the world, a line pushed onto the world scroll queue and a
 //! `Communication_HearSpeech 0x02BB` off the wire both reach the main chat window's log element;
-//! the overhead-bubble type `0x1A` goes to the speech-bubble strip and not to the chat window.
+//! the status-line type `0x1A` goes to the status line and not to the chat window.
 //! A typed `/teleloc <cell> <x> <y> <z>` leaves the client as a talk action `0x0015` carrying
 //! `@teleloc ...` with the length and padding ACE's reader expects. A typed `*wave*` is the same
 //! soul emote on both sides of a login (the chat pose table survives the world-reset edge of the
@@ -53,8 +53,8 @@ const ACE_WELCOME: &str = "Welcome to Asheron's Call\n  powered by ACEmulator\n\
 
 /// Chat type speech (2).
 const SPEECH: u32 = 2;
-/// The overhead-bubble channel — the one type the main window's `0xFBFFFFFF` masks out.
-const BUBBLE: u32 = 0x1A;
+/// The status line's channel — the one type the main window's `0xFBFFFFFF` masks out.
+const STATUS_LINE: u32 = 0x1A;
 
 // ---------------------------------------------------------------------------------------------
 // The socket-free peer. Copied in shape from `login/second_login.rs`, which is the established way
@@ -472,26 +472,26 @@ fn a_network_speech_line_reaches_the_log_in_world() {
     app.shutdown();
 }
 
-/// The `0x1A` overhead-bubble channel goes to the speech-bubble strip and not to the chat window.
+/// The `0x1A` status-line channel goes to the status line and not to the chat window.
 ///
-/// The main window's `0xFBFFFFFF` filter has bit 26 clear, while the speech-bubble receiver accepts
+/// The main window's `0xFBFFFFFF` filter has bit 26 clear, while the status-line receiver accepts
 /// only type `0x1A`. Both receivers are offered every line; this asserts which one took it, in
 /// world, on the live path.
 #[test]
-fn the_bubble_channel_goes_to_the_strip_and_not_to_the_chat_window() {
+fn the_status_line_channel_goes_to_the_status_line_and_not_to_the_chat_window() {
     let (mut app, _peer) = in_world();
 
     let before = drawn(&mut app);
     let spew_before = app.hud().stats.spew_lines;
     let dropped_before = app.hud().stats.chat_lines_dropped;
 
-    add_text_to_scroll(&mut app, "You have moved too far!", BUBBLE);
-    frames(&mut app, 3, "the bubble line");
+    add_text_to_scroll(&mut app, "You have moved too far!", STATUS_LINE);
+    frames(&mut app, 3, "a status line");
 
     assert_eq!(
         app.hud().stats.spew_lines,
         spew_before + 1,
-        "the speech-bubble strip accepted the 0x1A line"
+        "the status line accepted the 0x1A line"
     );
     assert_eq!(
         app.hud().stats.chat_lines_dropped,
@@ -506,7 +506,7 @@ fn the_bubble_channel_goes_to_the_strip_and_not_to_the_chat_window() {
     frames(&mut app, 3, "an ordinary line");
     assert!(
         drawn(&mut app).contains("an ordinary notice"),
-        "the window is still live after a bubble line"
+        "the window is still live after a status line"
     );
     app.shutdown();
 }

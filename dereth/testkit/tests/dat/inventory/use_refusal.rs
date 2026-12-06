@@ -68,7 +68,7 @@ fn use_it(w: &mut World, id: ObjectId) -> (UseOutcome, RecordingSink) {
     (outcome, out)
 }
 
-/// Every line the use raised on the one channel the bubble strip takes and the scrollback
+/// Every line the use raised on the one channel the status line takes and the scrollback
 /// drops. The channel is part of the claim.
 fn lines(out: &RecordingSink) -> Vec<String> {
     out.0
@@ -342,7 +342,7 @@ pub fn each_arm_is_counted_against_the_recordings_and_three_have_no_witness() {
 }
 
 // -----------------------------------------------------------------------------------------
-// The gate: the shipped button, and the bubble the player reads.
+// The gate: the shipped button, and the line the player reads.
 // -----------------------------------------------------------------------------------------
 
 /// The shipped toolbar's Use button.
@@ -394,10 +394,10 @@ fn seed_into(w: &mut World, name: &str, pwd: PublicWeenieDesc) {
 
 /// **The gate.** A chest in the world that will not open, selected as a click in the world
 /// selects it, and the shipped toolbar's own Use button pressed and released. The sentence
-/// the player reads is read back out of the live bubble strip -- and the scrollback is
+/// the player reads is read back out of the live status line -- and the scrollback is
 /// asserted **not** to have it, because a client that shouted every refusal everywhere would
 /// satisfy the first half on its own.
-pub fn the_chest_that_will_not_open_says_so_in_the_bubble_strip() {
+pub fn the_chest_that_will_not_open_says_so_in_the_status_line() {
     let mut c = a_client_looking_at(
         "Chest",
         cannot_be_used(
@@ -405,13 +405,13 @@ pub fn the_chest_that_will_not_open_says_so_in_the_bubble_strip() {
             dereth_client_model::inventory::use_object::use_bitfield::DOOR,
         ),
     );
-    let before = super::bubbles(&mut c).len();
+    let before = super::status_lines(&mut c).len();
     let log_before = scrollback(&mut c);
 
     c.when(Player::Click(use_button())).tick(4);
 
     let want = "You can't open or close this Chest that way";
-    let after = super::bubbles(&mut c);
+    let after = super::status_lines(&mut c);
     let refused = c.view().interaction().stats.uses_refused == 1
         && after.len() == before + 1
         && after.iter().any(|t| t == want);
@@ -419,7 +419,7 @@ pub fn the_chest_that_will_not_open_says_so_in_the_bubble_strip() {
     let stayed_out_of_the_log = !log_after.contains(want) && log_after == log_before;
 
     c.assert_behaviour(
-        "use.refusal.reaches-the-bubble-strip-and-never-the-scrollback",
+        "use.refusal.reaches-the-status-line-and-never-the-scrollback",
         move |_| refused && stayed_out_of_the_log,
     );
     c.shutdown();
@@ -436,12 +436,12 @@ pub fn the_refusal_names_the_thing_the_way_the_player_sees_it() {
     let mut c = a_client_looking_at("Door", pwd);
     let table_is_installed = c.view().world().material_name(0x3A) == Some("Bronze");
 
-    let before = super::bubbles(&mut c).len();
+    let before = super::status_lines(&mut c).len();
     let log_before = scrollback(&mut c);
     c.when(Player::Click(use_button())).tick(4);
 
     let want = "You can't open or close this Bronze Door that way";
-    let after = super::bubbles(&mut c);
+    let after = super::status_lines(&mut c);
     let named = c.view().interaction().stats.uses_refused == 1
         && after.len() == before + 1
         && after.iter().any(|t| t == want);
@@ -463,6 +463,6 @@ dereth_testkit::scenarios! {
     scenario_using_something_that_cannot_be_used_says_so => using_something_that_cannot_be_used_says_so ["use.refusal.something-that-cannot-be-used-says-so"],
     scenario_using_yourself_or_what_you_are_fighting_says_nothing => using_yourself_or_what_you_are_fighting_says_nothing ["use.refusal.using-yourself-or-what-you-are-fighting-says-nothing"],
     scenario_each_arm_is_counted_against_the_recordings_and_three_have_no_witness => each_arm_is_counted_against_the_recordings_and_three_have_no_witness ["use.refusal.each-arm-is-counted-against-the-recordings-and-three-have-no-witness"],
-    scenario_the_chest_that_will_not_open_says_so_in_the_bubble_strip => the_chest_that_will_not_open_says_so_in_the_bubble_strip ["use.refusal.reaches-the-bubble-strip-and-never-the-scrollback"],
+    scenario_the_chest_that_will_not_open_says_so_in_the_status_line => the_chest_that_will_not_open_says_so_in_the_status_line ["use.refusal.reaches-the-status-line-and-never-the-scrollback"],
     scenario_the_refusal_names_the_thing_the_way_the_player_sees_it => the_refusal_names_the_thing_the_way_the_player_sees_it ["use.refusal.names-the-thing-the-way-the-player-sees-it-named"],
 }

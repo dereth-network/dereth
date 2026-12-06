@@ -53,7 +53,7 @@ fn composed(arm: dereth_ui_screens::chat::failure::Arm, text: &str) -> Option<St
 /// A recall broken by moving says so, on the strip and not in the scrollback.
 pub(super) fn a_recall_broken_by_moving_says_so_on_the_strip() {
     use dereth_ui_screens::chat::failure::{LOCAL_ERROR_CHAT_TYPE, YOU_HAVE_MOVED_TOO_FAR};
-    use dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+    use dereth_ui_screens::hud::status_line::LIST_BOX;
 
     /// The words the client draws, as a literal.
     const LINE: &str = "You have moved too far!";
@@ -82,7 +82,7 @@ pub(super) fn a_recall_broken_by_moving_says_so_on_the_strip() {
 
     // ...and the surface. The strip takes it; the scrollback's own filter does not.
     let after = c.ui_snapshot();
-    let bubbles: Vec<String> = after
+    let status_text: Vec<String> = after
         .rows_of(LIST_BOX)
         .into_iter()
         .map(str::to_owned)
@@ -96,8 +96,8 @@ pub(super) fn a_recall_broken_by_moving_says_so_on_the_strip() {
         move |_| {
             nothing_said_it
                 && one_line
-                && bubbles.iter().any(|t| t == LINE)
-                && bubbles.len() == before.len() + 1
+                && status_text.iter().any(|t| t == LINE)
+                && status_text.len() == before.len() + 1
                 && !log.contains(LINE)
                 && log == log_before
         },

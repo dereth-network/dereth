@@ -83,9 +83,10 @@ use lamps::{
 };
 use lists::pressing_a_row_draws_the_band_across_that_row;
 use notices::{
-    a_refusal_is_a_bubble_and_not_a_chat_line, a_swing_with_nothing_selected_says_so_on_the_strip,
-    a_use_of_the_recorded_locked_chest_says_so_in_the_strip, the_notice_bubble_clears_itself,
-    the_shards_refusal_reaches_the_strip_and_not_the_scrollback,
+    a_refusal_is_in_the_status_line_and_not_a_chat_line,
+    a_swing_with_nothing_selected_says_so_on_the_strip,
+    a_use_of_the_recorded_locked_chest_says_so_in_the_strip,
+    the_shards_refusal_reaches_the_strip_and_not_the_scrollback, the_status_line_clears_itself,
 };
 use outlines::{
     every_element_that_asks_for_an_outline_is_drawn_with_one,
@@ -144,8 +145,8 @@ use dereth_testkit::adapters_shell::Hands;
 use dereth_testkit::{ClientSpec, HeadlessClient, Player};
 
 dereth_testkit::scenarios! {
-    scenario_the_notice_bubble_clears_itself => the_notice_bubble_clears_itself ["notice.bubble.clears-itself-after-five-seconds"],
-    scenario_a_refusal_is_a_bubble_and_not_a_chat_line => a_refusal_is_a_bubble_and_not_a_chat_line ["notice.refusal.is-a-bubble-and-not-a-chat-line"],
+    scenario_the_status_line_clears_itself => the_status_line_clears_itself ["notice.status-line.clears-itself-after-five-seconds"],
+    scenario_a_refusal_is_in_the_status_line_and_not_a_chat_line => a_refusal_is_in_the_status_line_and_not_a_chat_line ["notice.refusal.is-in-the-status-line-and-not-a-chat-line"],
     scenario_the_house_tab_tells_a_houseless_character_they_have_no_house => the_house_tab_tells_a_houseless_character_they_have_no_house ["house.tab.a-character-with-no-house-is-told-so"],
     scenario_the_houseless_line_is_written_once_and_into_that_pane_alone => the_houseless_line_is_written_once_and_into_that_pane_alone ["house.tab.the-line-is-written-once-and-into-that-pane-alone"],
     scenario_a_use_of_the_recorded_locked_chest_says_so_in_the_strip => a_use_of_the_recorded_locked_chest_says_so_in_the_strip ["notice.locked-container.a-use-of-a-locked-one-says-so-in-the-strip"],

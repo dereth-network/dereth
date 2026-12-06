@@ -24,7 +24,7 @@ use {dereth_rules::weenie::bitfield, dereth_rules::weenie::item_type};
 
 const PLAYER: ObjectId = ObjectId(0x5000_0001);
 /// The notice channel the strip across the top of the viewport draws.
-const BUBBLE: u32 = 0x1A;
+const STATUS_LINE: u32 = 0x1A;
 /// What an object lying in the world, or a container, carries.
 const USEABLE_REMOTE: u32 = 0x20;
 
@@ -37,12 +37,12 @@ fn put(w: &mut World, id: ObjectId, name: &str, pwd: PublicWeenieDesc) {
 }
 
 /// The notice-strip lines, in order.
-fn bubble_lines<'a>(v: &ScenarioView<'a>) -> Vec<&'a str> {
+fn status_lines<'a>(v: &ScenarioView<'a>) -> Vec<&'a str> {
     v.notices()
         .iter()
         .filter_map(|n| match n {
             Notice::DisplayString {
-                channel: BUBBLE,
+                channel: STATUS_LINE,
                 text,
                 ..
             } => Some(text.as_str()),
@@ -132,7 +132,7 @@ pub fn a_confirmed_use_prints_the_same_line() {
         .chain(door_sink.0.iter())
         .filter_map(|n| match n {
             Notice::DisplayString {
-                channel: BUBBLE,
+                channel: STATUS_LINE,
                 text,
                 ..
             } => Some(text.clone()),
@@ -1974,7 +1974,7 @@ pub fn a_broke_or_full_player_buys_nothing() {
         && out.0.iter().any(|n| {
             matches!(
                 n,
-                Notice::DisplayString { channel: BUBBLE, text , ..}
+                Notice::DisplayString { channel: STATUS_LINE, text , ..}
                     if text == "You don't have enough money"
             )
         });
@@ -3787,7 +3787,7 @@ pub fn use_progress_notice() {
         .tick(10)
         .when(Player::DoubleClick(NPC))
         .assert_behaviour("use.progress-notice.names-the-object", |v| {
-            bubble_lines(v) == ["Using the Chest", "Approaching Ulgrim the Unpleasant"]
+            status_lines(v) == ["Using the Chest", "Approaching Ulgrim the Unpleasant"]
         });
 }
 

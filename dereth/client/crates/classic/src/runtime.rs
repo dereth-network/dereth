@@ -3612,13 +3612,14 @@ mod chat_filter_tests {
 
     #[test]
     fn a_filter_shows_the_types_whose_bits_it_has() {
-        let all_but_bubbles = dereth_client_contract::options::sheet::MAIN_WINDOW_DEFAULT_FILTER;
-        assert!(shows(all_but_bubbles, 0));
-        assert!(!shows(all_but_bubbles, 26));
+        let all_but_status_line =
+            dereth_client_contract::options::sheet::MAIN_WINDOW_DEFAULT_FILTER;
+        assert!(shows(all_but_status_line, 0));
+        assert!(!shows(all_but_status_line, 26));
         // The General channel's group off: its type no longer reaches the window.
         let general = 0x0800_0000;
-        assert!(shows(all_but_bubbles, 27));
-        assert!(!shows(all_but_bubbles & !general, 27));
+        assert!(shows(all_but_status_line, 27));
+        assert!(!shows(all_but_status_line & !general, 27));
     }
 }
 

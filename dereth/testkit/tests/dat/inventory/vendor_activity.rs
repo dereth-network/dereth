@@ -62,7 +62,7 @@ pub(super) fn a_client_at_the_shop() -> HeadlessClient {
 
 /// Everything on the strip across the top of the screen, which is where the refusal is drawn and
 /// what the player reads.
-pub(super) fn bubbles(c: &mut HeadlessClient) -> Vec<String> {
+pub(super) fn status_lines(c: &mut HeadlessClient) -> Vec<String> {
     let list = element_of(c, LIST_BOX);
     let shell = c.app_mut().ui_mut().expect("the UI shell");
     shell
@@ -180,7 +180,7 @@ pub(super) fn a_purchase_leaves_the_player_able_to_act() {
     // every measurement below is about the wrong thing.
     let (_, item) = sellable(&c);
     let sent = try_to_act(&mut c, item);
-    let strip = bubbles(&mut c);
+    let strip = status_lines(&mut c);
     let control = the_move_reached_the_wire(&sent, item, &strip);
     assert!(
         control,
@@ -224,7 +224,7 @@ pub(super) fn a_purchase_leaves_the_player_able_to_act() {
 
     let (_, item) = sellable(&c);
     let sent = try_to_act(&mut c, item);
-    let strip = bubbles(&mut c);
+    let strip = status_lines(&mut c);
     let free = the_move_reached_the_wire(&sent, item, &strip);
 
     c.assert_behaviour("vendor.busy.a-purchase-leaves-the-player-able-to-act", {
@@ -281,7 +281,7 @@ pub(super) fn a_sale_leaves_the_player_able_to_act() {
 
     let (_, item) = sellable(&c);
     let sent = try_to_act(&mut c, item);
-    let strip = bubbles(&mut c);
+    let strip = status_lines(&mut c);
     let free = the_move_reached_the_wire(&sent, item, &strip);
 
     c.assert_behaviour(
@@ -310,7 +310,7 @@ pub(super) fn while_the_shop_has_not_answered_the_refusal_still_fires() {
     let refused = !sent
         .iter()
         .any(|r| matches!(r, Request::PutItemInContainer(_)))
-        && bubbles(&mut c).iter().any(|b| b == BUSY);
+        && status_lines(&mut c).iter().any(|b| b == BUSY);
 
     // The recorded reply, addressed to somebody else: the bytes are still the recording's.
     let mut row = Corpus::load("long-solo-play")
@@ -329,7 +329,7 @@ pub(super) fn while_the_shop_has_not_answered_the_refusal_still_fires() {
     let still_latched = !sent
         .iter()
         .any(|r| matches!(r, Request::PutItemInContainer(_)))
-        && bubbles(&mut c).iter().any(|b| b == BUSY);
+        && status_lines(&mut c).iter().any(|b| b == BUSY);
 
     c.assert_behaviour(
         "vendor.busy.while-the-shop-has-not-answered-the-refusal-still-fires",

@@ -57,7 +57,7 @@ impl Hud {
     /// | receiver | test | what it does |
     /// |---|---|---|
     /// | chat windows | the window id is the window's own id, else it is 0 and the type is active | appends the grey prefix and the body to that window's log, the body in the type's own colour |
-    /// | spew strip | `type == 0x1A` | queues the bubble strip across the top of the viewport |
+    /// | status line | `type == 0x1A` | queues the line for the status line centered over the view |
     ///
     /// **and the split between them is the whole answer to "where does a refusal land".** The main
     /// chat window's default text-type filter is `0xFBFFFFFF` — bit 26 clear — so type `0x1A`,

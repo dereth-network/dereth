@@ -1,8 +1,9 @@
-//! `MessageLogPanel` — the short-lived speech and emote bubbles over heads.
+//! `MessageLogPanel` — the status line: the game's short-lived errors and notices ("You're too
+//! busy!"), shown a moment each, centered over the game's view, and fading.
 //!
-//! The over-head bubble system has exactly one knob (the maximum concurrent items, default 1) and
-//! one behaviour (identical consecutive text replaces rather than stacks). **Reproduce both.**
-//! Every line it draws is yellow.
+//! It is not the speech over heads. The panel has exactly one knob (the
+//! maximum concurrent items, default 1) and one behaviour (identical consecutive text replaces
+//! rather than stacks). **Reproduce both.** Every line it draws is yellow.
 
 use dereth_ui::framework::LayoutEnum;
 use dereth_ui::ElementId;
@@ -18,32 +19,32 @@ pub fn color_line(ui: &mut dereth_ui::UiSystem, h: dereth_ui::ElemHandle) {
 
 /// The only chat type the panel accepts: **`0x1A` (26)**.
 ///
-/// ACE marks chat type `0x1A` as "does nothing"; in the client it is exactly the *float-over-head*
+/// ACE marks chat type `0x1A` as "does nothing"; in the client it is exactly the status line's
 /// channel, and `ChatInterface`'s default main-window filter masks it out.
-pub const BUBBLE_CHAT_TYPE: u8 = 0x1A;
+pub const STATUS_LINE_CHAT_TYPE: u8 = 0x1A;
 
 /// The attribute the maximum concurrent item count is read from.
 pub const ATTR_MAX_CONCURRENT: u32 = 0x1000_0028;
 /// The default when that attribute is absent.
 pub const DEFAULT_MAX_CONCURRENT: usize = 1;
 
-/// The list box that holds the bubbles.
+/// The list box that holds the lines.
 pub const LIST_BOX: ElementId = ElementId(0x1000_0049);
 /// The authored `MessageLogPanel` panel instance in `0x21000005`.
 pub const PANEL: ElementId = ElementId(0x1000_0046);
-/// Each bubble is created from **layout enum `0x10000012`, element id `0x1000004A`**
+/// Each line is created from **layout enum `0x10000012`, element id `0x1000004A`**
 /// (created by layout enum).
-pub const BUBBLE_LAYOUT: LayoutEnum = LayoutEnum(0x1000_0012);
-/// See [`BUBBLE_LAYOUT`].
-pub const BUBBLE_ELEMENT: ElementId = ElementId(0x1000_004A);
-/// The element message a bubble sends to remove itself; its lifetime is driven by its own media
+pub const STATUS_LINE_LAYOUT: LayoutEnum = LayoutEnum(0x1000_0012);
+/// See [`STATUS_LINE_LAYOUT`].
+pub const STATUS_LINE_ELEMENT: ElementId = ElementId(0x1000_004A);
+/// The element message a line sends to remove itself; its lifetime is driven by its own media
 /// script (a timed fade in the layout), not by C++.
-pub const MSG_BUBBLE_EXPIRED: dereth_ui::MessageId = dereth_ui::MessageId(0x1000_0003);
+pub const MSG_STATUS_LINE_EXPIRED: dereth_ui::MessageId = dereth_ui::MessageId(0x1000_0003);
 
 /// `MessageLogPanel`'s list, newest at index 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpeechBubbles {
-    /// The maximum number of concurrent bubbles.
+pub struct StatusLine {
+    /// The maximum number of lines shown at once.
     pub max_concurrent: usize,
     /// The list box's items, index 0 newest.
     pub items: Vec<String>,
@@ -51,7 +52,7 @@ pub struct SpeechBubbles {
     pub pending: Vec<String>,
 }
 
-impl Default for SpeechBubbles {
+impl Default for StatusLine {
     fn default() -> Self {
         Self {
             max_concurrent: DEFAULT_MAX_CONCURRENT,
@@ -61,11 +62,11 @@ impl Default for SpeechBubbles {
     }
 }
 
-impl SpeechBubbles {
+impl StatusLine {
     /// "Accepts **only chat type `0x1A` (26)**
     /// and appends the `StringInfo` to the pending queue".
     pub fn recv_display_final_string_info(&mut self, ty: u8, text: &str) -> bool {
-        if ty != BUBBLE_CHAT_TYPE {
+        if ty != STATUS_LINE_CHAT_TYPE {
             return false;
         }
         self.pending.push(text.to_owned());
@@ -94,24 +95,24 @@ impl SpeechBubbles {
 
 /// `MessageLogPanel` bound to a live gameplay tree — the model above plus the elements it draws.
 ///
-/// [`SpeechBubbles`] is the model; this is the half that puts it on screen. Without it `0x1A` —
+/// [`StatusLine`] is the model; this is the half that puts it on screen. Without it `0x1A` —
 /// the only chat type it accepts, and the only type the main chat window's default filter drops —
 /// has no destination at all, and every refusal, every *"Moving %s to your backpack"*, every
 /// *"You can't put that item there"* is computed, raised and dropped.
 ///
-/// The list box `0x10000049` is in the shipped gameplay layout at (175, 20)–(624, 91): the strip
-/// across the top of the viewport, which is where retail draws these.
+/// The list box `0x10000049` is in the shipped gameplay layout at (175, 20)–(624, 91): centered
+/// over the viewport, where retail draws these.
 #[derive(Debug, Default)]
-pub struct SpeechBubblePanel {
+pub struct StatusLinePanel {
     /// `MessageLogPanel`'s own state.
-    pub model: SpeechBubbles,
+    pub model: StatusLine,
     /// The list box — the recursive child search for `0x10000049`.
     pub list: Option<crate::panels::listbox::ListBoxWidget>,
-    /// How many bubble elements this panel has created since it was bound. Counted for the reason
+    /// How many line elements this panel has created since it was bound. Counted for the reason
     /// [`crate::panels::listbox::ListBoxWidget::created`] is: a panel that silently creates nothing
     /// is the defect, and a zero here with a non-zero `model.items` is exactly the shape of it.
     pub drawn: u64,
-    /// How many bubbles [`Self::on_element_message`] has deleted since the panel was bound.
+    /// How many lines [`Self::on_element_message`] has deleted since the panel was bound.
     ///
     /// Counted for the same reason [`Self::drawn`] is, and for a sharper one: this counter staying
     /// at zero while `drawn` climbs is the visible defect — a notice that goes up and never comes
@@ -120,7 +121,7 @@ pub struct SpeechBubblePanel {
     pub expired: u64,
 }
 
-impl SpeechBubblePanel {
+impl StatusLinePanel {
     /// Bind the list box and read the maximum concurrent item count
     /// from attribute `0x10000028`, defaulting to 1 when the layout carries no such attribute.
     pub fn post_init(&mut self, ui: &mut dereth_ui::UiSystem, root: dereth_ui::ElemHandle) {
@@ -149,17 +150,17 @@ impl SpeechBubblePanel {
 
     /// The element-message handler — **the clearer**.
     ///
-    /// The decision has two gates in order: require the source element's bubble id, then require
+    /// The decision has two gates in order: require the source element's line id, then require
     /// the expiration message. When both match, delete that source item from the list. The base
     /// element-message handler runs either way.
     ///
-    /// **The gate is on the *source element's* id and not on the panel's**, so a bubble deletes
+    /// **The gate is on the *source element's* id and not on the panel's**, so a line deletes
     /// itself and nothing else can ask this handler to delete anything.
     ///
     /// # Where the message comes from — no client code raises it
     ///
-    /// [`MSG_BUBBLE_EXPIRED`]'s producer is the bubble's own element description, read out of the
-    /// shipped `client_local_English.dat`: layout enum [`BUBBLE_LAYOUT`] resolves to
+    /// [`MSG_STATUS_LINE_EXPIRED`]'s producer is the line's own element description, read out of the
+    /// shipped `client_local_English.dat`: layout enum [`STATUS_LINE_LAYOUT`] resolves to
     /// `DataId(0x21000011)`, and element `0x1000004A`'s state `0x10000002` carries exactly two
     /// media entries —
     ///
@@ -168,7 +169,7 @@ impl SpeechBubblePanel {
     /// MediaDesc { media_type: 7, Message { message_id: 0x10000003, probability: 1.0 } }
     /// ```
     ///
-    /// So a bubble lives **five seconds** and then broadcasts its own removal.
+    /// So a line lives **five seconds** and then broadcasts its own removal.
     /// `dereth_ui::media::MediaPlayback` runs both of those steps; this is the listener. A client
     /// test measures the five seconds against the tree.
     ///
@@ -184,7 +185,7 @@ impl SpeechBubblePanel {
         ui: &mut dereth_ui::UiSystem,
         m: &dereth_ui::ElementMessage,
     ) -> bool {
-        if m.source_id != BUBBLE_ELEMENT || m.id != MSG_BUBBLE_EXPIRED {
+        if m.source_id != STATUS_LINE_ELEMENT || m.id != MSG_STATUS_LINE_EXPIRED {
             return false;
         }
         let Some(list) = self.list.as_mut() else {
@@ -218,7 +219,7 @@ impl SpeechBubblePanel {
     /// it against the elements and keeps the two in step by construction — the model's `items` and
     /// the list's `items` are written by the same three decisions in the same order.
     ///
-    /// Returns how many bubbles were created this frame, so a caller can count instead of assume.
+    /// Returns how many lines were created this frame, so a caller can count instead of assume.
     pub fn update(&mut self, ui: &mut dereth_ui::UiSystem) -> u32 {
         let Some(list) = self.list.as_mut() else {
             // No element to draw into: the strings still drain, exactly as the client's
@@ -234,7 +235,8 @@ impl SpeechBubblePanel {
         let mut created = 0u32;
         for text in std::mem::take(&mut self.model.pending) {
             let text = text.trim().to_owned();
-            let Some(h) = list.add_from_layout_enum(ui, BUBBLE_LAYOUT, BUBBLE_ELEMENT, Some(0))
+            let Some(h) =
+                list.add_from_layout_enum(ui, STATUS_LINE_LAYOUT, STATUS_LINE_ELEMENT, Some(0))
             else {
                 continue;
             };
@@ -273,44 +275,44 @@ mod tests {
     use super::*;
 
     /// the one accepted chat type, the layout enum and element
-    /// id the bubbles are built from, and the self-removal message.
+    /// id the lines are built from, and the self-removal message.
     #[test]
-    fn the_bubble_channel_and_its_layout_are_the_documented_ones() {
-        assert_eq!(BUBBLE_CHAT_TYPE, 26);
-        assert_eq!(BUBBLE_LAYOUT, LayoutEnum(0x1000_0012));
-        assert_eq!(BUBBLE_ELEMENT, ElementId(0x1000_004A));
+    fn the_status_line_channel_and_its_layout_are_the_documented_ones() {
+        assert_eq!(STATUS_LINE_CHAT_TYPE, 26);
+        assert_eq!(STATUS_LINE_LAYOUT, LayoutEnum(0x1000_0012));
+        assert_eq!(STATUS_LINE_ELEMENT, ElementId(0x1000_004A));
         assert_eq!(LIST_BOX, ElementId(0x1000_0049));
-        assert_eq!(MSG_BUBBLE_EXPIRED, dereth_ui::MessageId(0x1000_0003));
+        assert_eq!(MSG_STATUS_LINE_EXPIRED, dereth_ui::MessageId(0x1000_0003));
         assert_eq!(ATTR_MAX_CONCURRENT, 0x1000_0028);
         assert_eq!(DEFAULT_MAX_CONCURRENT, 1);
         // The main chat window's default filter is exactly what excludes this type.
         let w = crate::chat::interface::ChatInterface::new(crate::chat::interface::window::MAIN);
-        assert!(!w.type_is_active(BUBBLE_CHAT_TYPE));
+        assert!(!w.type_is_active(STATUS_LINE_CHAT_TYPE));
     }
 
     /// Oracle: — "accepts only chat type `0x1A`".
     #[test]
     fn only_type_twenty_six_reaches_the_pending_list() {
-        let mut s = SpeechBubbles::default();
+        let mut s = StatusLine::default();
         assert!(!s.recv_display_final_string_info(2, "speech"));
         assert!(!s.recv_display_final_string_info(12, "emote"));
-        assert!(s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, "over head"));
-        assert_eq!(s.pending, vec!["over head".to_owned()]);
+        assert!(s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, "too busy"));
+        assert_eq!(s.pending, vec!["too busy".to_owned()]);
     }
 
     /// Oracle: — the duplicate suppression and the concurrency cap, which
     /// the description names as the two behaviours to reproduce.
     #[test]
     fn identical_consecutive_text_replaces_rather_than_stacks() {
-        let mut s = SpeechBubbles {
+        let mut s = StatusLine {
             max_concurrent: 3,
             ..Default::default()
         };
-        s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, "  hello  ");
+        s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, "  hello  ");
         s.update();
         assert_eq!(s.items, vec!["hello".to_owned()], "the string is trimmed");
 
-        s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, "hello");
+        s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, "hello");
         s.update();
         assert_eq!(
             s.items,
@@ -318,12 +320,12 @@ mod tests {
             "the duplicate replaced item 0"
         );
 
-        s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, "world");
+        s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, "world");
         s.update();
         assert_eq!(s.items, vec!["world".to_owned(), "hello".to_owned()]);
 
         // A repeat that is *not* consecutive stacks normally.
-        s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, "hello");
+        s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, "hello");
         s.update();
         assert_eq!(
             s.items,
@@ -334,10 +336,10 @@ mod tests {
     /// Oracle: the same function — "drops the last item when the count exceeds
     /// the maximum", whose default is 1.
     #[test]
-    fn the_default_of_one_keeps_exactly_one_bubble() {
-        let mut s = SpeechBubbles::default();
+    fn the_default_of_one_keeps_exactly_one_line() {
+        let mut s = StatusLine::default();
         for t in ["a", "b", "c"] {
-            s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, t);
+            s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, t);
         }
         s.update();
         assert_eq!(
@@ -346,12 +348,12 @@ mod tests {
             "newest at index 0, the rest dropped"
         );
 
-        let mut s = SpeechBubbles {
+        let mut s = StatusLine {
             max_concurrent: 2,
             ..Default::default()
         };
         for t in ["a", "b", "c"] {
-            s.recv_display_final_string_info(BUBBLE_CHAT_TYPE, t);
+            s.recv_display_final_string_info(STATUS_LINE_CHAT_TYPE, t);
         }
         s.update();
         assert_eq!(s.items, vec!["c".to_owned(), "b".to_owned()]);

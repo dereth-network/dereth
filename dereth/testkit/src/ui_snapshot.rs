@@ -119,7 +119,7 @@ pub struct ElementFacts {
     /// The glyphs this element composed, as text. Empty for everything that is not a text
     /// element -- and also for a text element that composed none, which is a different thing:
     /// [`Self::is_text`] tells them apart, and an **empty text element is a real defect** (a
-    /// notice bubble with no words in it is one of the things this crate exists to catch).
+    /// status line with no words in it is one of the things this crate exists to catch).
     pub text: String,
     /// Whether this element is a text element at all.
     pub is_text: bool,

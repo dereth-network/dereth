@@ -204,7 +204,7 @@ pub(super) fn a_hook_the_player_does_not_own_refuses_the_drop_in_words() {
 
     let asked_for_nothing = puts_in(sent_since(&c, mark), item, RECORDED_CHEST) == 0;
     let kept = c.view().expect_app().interaction().last_refusal.clone();
-    let on_the_strip = bubbles(&mut c).last().cloned();
+    let on_the_strip = status_lines(&mut c).last().cloned();
 
     c.assert_behaviour(
         "container.ground.a-hook-in-a-house-the-player-does-not-own-refuses-the-drop-in-words",

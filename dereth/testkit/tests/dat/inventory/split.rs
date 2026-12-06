@@ -885,7 +885,7 @@ pub fn only_a_suitable_thing_goes_in_and_the_first_one_fixes_the_material() {
     // client has not opened. What is entered is the window's own answer, with the client's own
     // reading of the world handed to it, so the ownership test, the refusal and the request
     // dispatch are all the client's.
-    let lines_before = super::bubbles(&mut c).len();
+    let lines_before = super::status_lines(&mut c).len();
     let world = c.view().snapshot();
     let mut panels = std::mem::take(&mut c.hud_mut().panels);
     let accepted = {
@@ -894,7 +894,7 @@ pub fn only_a_suitable_thing_goes_in_and_the_first_one_fixes_the_material() {
     };
     c.hud_mut().panels = panels;
     c.tick(2);
-    let said = super::bubbles(&mut c);
+    let said = super::status_lines(&mut c);
     let not_yours = !accepted
         && drawn(&c) == vec![super::SALVAGE_RING, BAND]
         && said[lines_before..] == [salvage::NOT_YOURS.to_owned()];

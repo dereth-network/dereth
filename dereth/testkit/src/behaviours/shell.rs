@@ -1,7 +1,7 @@
 //! The shell -- the keyboard, the options pages, the windows, the dialogs and the wizard.
 //!
 //! `ui.rs` is the drawn surface a claim is about -- a notice
-//! bubble, a label, a list box's rows; this file is everything the player operates the client
+//! status line, a label, a list box's rows; this file is everything the player operates the client
 //! *with*: which key does what and where the client wrote it down, which option page carries which
 //! control and what it sends when it is moved, what a dialog box does when it is answered, and how
 //! the character-creation wizard walks. The shell has enough claims that folding them into `ui.rs`

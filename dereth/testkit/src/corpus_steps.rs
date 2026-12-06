@@ -8,8 +8,8 @@
 //! # What is here, and what is deliberately not
 //!
 //! [`sweep`] delivers a recording one datagram at a time and lets the caller look **between**
-//! them. That is the point: a claim about a surface the client *clears* -- the bubble
-//! strip, which the log-off at the end of every recording empties -- cannot be made by replaying a
+//! them. That is the point: a claim about a surface the client *clears* -- the status
+//! line, which the log-off at the end of every recording empties -- cannot be made by replaying a
 //! whole recording and then reading it, because what it is about has been thrown away by then.
 //! [`crate::Inbound::from_raw_capture`] remains the step for everything else, and this does not
 //! replace it.
@@ -99,7 +99,7 @@ pub fn event_body(b: &CorpusBlob) -> &[u8] {
 /// and call `watch` after each one the shard sent.
 ///
 /// This is [`crate::Inbound::from_raw_capture`] with a look between the datagrams. The look is the
-/// point: the surfaces a recording's own log-off clears -- the bubble strip is one -- hold what
+/// point: the surfaces a recording's own log-off clears -- the status line is one -- hold what
 /// they were given only until the ending arrives, so a claim about what reached one of them has to
 /// be taken while it is still there. The panel's own sweep is what would take it in a running
 /// client; `watch` stands in for that.

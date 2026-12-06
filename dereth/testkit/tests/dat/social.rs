@@ -1283,11 +1283,11 @@ fn a_client_to_type_at() -> HeadlessClient {
     c
 }
 
-/// The text of every live bubble in the strip across the top of the screen, in order.
-fn bubbles(c: &mut HeadlessClient) -> Vec<String> {
+/// The text of every live line in the status line, in order.
+fn status_lines(c: &mut HeadlessClient) -> Vec<String> {
     on_the_shipped_tree(c, |ui, root| {
         let list = ui
-            .get_child_recursive(root, dereth_ui_screens::hud::speech_bubbles::LIST_BOX)
+            .get_child_recursive(root, dereth_ui_screens::hud::status_line::LIST_BOX)
             .expect("the strip is in the shipped layout");
         let kids = ui.children(list);
         kids.into_iter()
@@ -1733,7 +1733,7 @@ pub fn a_refused_allegiance_line_prints_and_sends_nothing() {
         // this kind of line, so it is where the player actually reads it -- and the observable is
         // the element and not a counter.
         c.tick(3);
-        let printed = bubbles(&mut c)
+        let printed = status_lines(&mut c)
             .iter()
             .any(|t| t.trim_end() == want.trim_end());
         assert!(

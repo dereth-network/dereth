@@ -34,12 +34,13 @@ pub mod spellcomponent;
 /// which the application owns and the model's crate cannot name): the two receivers the event
 /// application feeds directly as the events land.
 ///
-/// The speech-bubble strip is the final-string display notice's second receiver, offered every
+/// The status line (the message log panel centered over the view) is the final-string display
+/// notice's second receiver, offered every
 /// line as it arrives; the abuse panel takes the failure-event answer. Both are synchronous in the
 /// client, so the model calls them in place rather than queueing. `dereth_ui_screens` implements it
 /// for its panel set.
 pub trait HudPanels: std::fmt::Debug {
-    /// The speech-bubble strip's final-string receiver. Whether it took the line.
+    /// The status line's final-string receiver. Whether it took the line.
     fn spew_offer(&mut self, ty: u8, body: &str, _feedback: crate::feedback::Feedback) -> bool;
     /// For the notice trace: whether the strip's list is bound, how many lines are pending, and
     /// how many it has drawn.

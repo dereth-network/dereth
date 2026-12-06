@@ -91,7 +91,7 @@ fn strip_failure_lines(msgs: &[(u32, Vec<u8>)]) -> Vec<String> {
                 return None;
             };
             let (ty, arm) = dereth_ui_screens::chat::failure::arm_for(code)?;
-            (ty == dereth_ui_screens::hud::speech_bubbles::BUBBLE_CHAT_TYPE).then_some(())?;
+            (ty == dereth_ui_screens::hud::status_line::STATUS_LINE_CHAT_TYPE).then_some(())?;
             arm.render(&text)
                 .map(|s| dereth_client_model::chat::composition::add_text_to_scroll_trim(&s).to_owned())
         })
@@ -193,14 +193,14 @@ pub(super) fn every_recorded_refusal_and_nothing_else_reaches_the_strip() {
     // string.** The line is a name and a reason: a replay of the shard's own traffic never made a
     // request, so there is no name; and of the reasons the recordings carry only one is a reason
     // the client has a word for, so one of the five carries that word and the rest carry nothing.
-    let bubbles = drawn_total - transient_total - failure_total;
+    let status_text = drawn_total - transient_total - failure_total;
     let suffixed = dereth_client_model::inventory::requests::attempt_failed_suffix(0x36)
         .trim()
         .to_owned();
     let (empty, named): (Vec<String>, Vec<String>) =
         lines.into_iter().partition(std::string::String::is_empty);
     let four_empty_and_one_suffixed =
-        bubbles == 5 && !suffixed.is_empty() && empty.len() == bubbles - 1;
+        status_text == 5 && !suffixed.is_empty() && empty.len() == status_text - 1;
 
     let mut named = named;
     named.sort();

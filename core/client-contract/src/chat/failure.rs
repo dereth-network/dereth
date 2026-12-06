@@ -115,10 +115,10 @@
 //! it by *type alone*: the display-final-string notice offers every line to every registered
 //! receiver, the spew box takes it iff `type == 0x1A`, and the chat interface takes it iff the
 //! type is active -- and the default text-type filter `0xFBFFFFFF` has bit 26 clear. So the 120
-//! red arms draw on the **over-head bubble strip** and are absent from the scrollback unless the
-//! player ticks the **Error** group; the other 221 draw in the **chat window**, in their own
-//! colour. `0x0498` is one of the 117: "You have moved too far!" is a red bubble, not a
-//! scrollback line.
+//! red arms draw in the **status line** centered over the view, a moment each, and are absent
+//! from the scrollback unless the player ticks the **Error** group; the other 221 draw in the
+//! **chat window**, in their own colour. `0x0498` is one of the 117: "You have moved too far!" is
+//! a red status line, not a scrollback line.
 //!
 //! **Eight composition shapes, and nothing else.** The arms differ only in how the literal and
 //! the server's `%s` combine -- see `Arm`. 219 are a bare literal, 98 a `sprintf` format (the

@@ -729,7 +729,7 @@ pub mod window {
 }
 
 /// The main chat window's filter before the player sets one: every kind of message but the one
-/// meant for the speech bubbles over heads (`1 << 26`).
+/// meant for the status line centered over the view (`1 << 26`).
 pub const MAIN_WINDOW_DEFAULT_FILTER: u64 = 0xFBFF_FFFF;
 
 /// The groups of a chat window's message filter, in the order the pages list them: the group's

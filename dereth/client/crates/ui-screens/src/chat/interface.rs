@@ -483,7 +483,7 @@ mod tests {
     use super::*;
 
     /// Oracle: the chat behavior's default-mask table, whose main-window row states that the
-    /// window's default excludes exactly the over-head bubble bit.
+    /// window's default excludes exactly the status line's bit.
     #[test]
     fn the_five_default_filters_are_the_documented_masks() {
         assert_eq!(default_filter(window::MAIN), 0xFBFF_FFFF);
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(default_filter(window::FLOATY_2), 0x0004_0C00);
         assert_eq!(default_filter(window::FLOATY_3), 0x0008_0000);
         assert_eq!(default_filter(window::FLOATY_4), 0x7800_0000);
-        // "everything except bit 26 (the over-head bubble channel)".
+        // "everything except bit 26 (the status line's channel)".
         assert_eq!(default_filter(window::MAIN), 0xFFFF_FFFF & !(1u64 << 26));
     }
 
@@ -661,10 +661,10 @@ mod tests {
         assert!(w.new_non_visible_text);
     }
 
-    /// Oracle: the over-head bubble channel (type 26) is the one thing the main window's default
+    /// Oracle: the status line's channel (type 26) is the one thing the main window's default
     /// filter drops; the dedicated floating-spew window picks it up instead.
     #[test]
-    fn the_main_window_drops_the_over_head_bubble_channel() {
+    fn the_main_window_drops_the_status_line_channel() {
         let w = ChatInterface::new(window::MAIN);
         assert!(!w.type_is_active(26));
         assert_eq!(

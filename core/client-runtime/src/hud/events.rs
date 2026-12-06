@@ -366,7 +366,7 @@ impl Hud {
                     // (a `0x02EB Communication_TransientString`, e.g. ACE's "The <chest> is
                     // locked") is type `0x1A`, which the main window's default filter `0xFBFFFFFF`
                     // drops (bit 26 clear), so without this the line is filtered out of the
-                    // scrollback and never reaches the bubble strip -- dropped entirely. Client-
+                    // scrollback and never reaches the status line -- dropped entirely. Client-
                     // side notices escape only because they flow through `collect_scroll`, which
                     // makes the same offer; this is that offer for the network arm.
                     for m in &chat[before..] {

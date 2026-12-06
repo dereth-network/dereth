@@ -3603,7 +3603,7 @@ pub static ROWS: &[Behaviour] = &[
         id: "use.confirmation.something-kept-is-refused-before-any-box-is-raised",
         says: "Something the player has marked as kept is refused before any box is raised at all, in \
                the client's own words. Unmark it and the same gesture tells the player what is being \
-               done to what, in a bubble he can see.",
+               done to what, in the status line, where the player sees it.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-ASTRA-CONFIRM-RETAINED"),
         station: "dereth-testkit::dat::inventory::confirm::scenario_something_kept_is_refused_before_any_box_and_a_fresh_one_is_told_about",
@@ -3689,14 +3689,14 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
-        id: "use.refusal.reaches-the-bubble-strip-and-never-the-scrollback",
+        id: "use.refusal.reaches-the-status-line-and-never-the-scrollback",
         says: "Pressing the shipped Use button on a chest that will not open puts the refusal in the \
-               strip of bubbles over the world, as one new bubble, in the words the player reads. It \
+               status line centered over the view, as one new line, in the words the player reads. It \
                does not reach the chat scrollback at all: a client that shouted every refusal everywhere \
-               would look right from the bubble alone.",
+               would look right from the status line alone.",
         since: RETAIL,
-        evidence: Evidence::Private("AC-EVID-F70-BUBBLE"),
-        station: "dereth-testkit::dat::inventory::use_refusal::scenario_the_chest_that_will_not_open_says_so_in_the_bubble_strip",
+        evidence: Evidence::Private("AC-EVID-F70-STATUS-LINE"),
+        station: "dereth-testkit::dat::inventory::use_refusal::scenario_the_chest_that_will_not_open_says_so_in_the_status_line",
         tier: Tier::Dat,
     },
     behaviour! {

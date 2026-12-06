@@ -1651,7 +1651,7 @@ fn ordered_start_opens_an_editable_preview_and_cancel_discards_it() {
         "the notice-driven modal starts hidden"
     );
 
-    // `RemainingPanels` hands `SpeechBubblePanel::post_init` the whole gameplay root. Prove the
+    // `RemainingPanels` hands `StatusLinePanel::post_init` the whole gameplay root. Prove the
     // two-node mouse reset resolves child 0x10000046 first and cannot mutate that caller root.
     let gameplay_root = screen(&app).root().expect("gameplay root");
     {
@@ -1661,7 +1661,7 @@ fn ordered_start_opens_an_editable_preview_and_cancel_discards_it() {
             .expect("gameplay root")
             .should_be_mouse_visible;
         ui.set_mouse_visible(gameplay_root, true);
-        let mut probe = dereth_ui_screens::hud::speech_bubbles::SpeechBubblePanel::default();
+        let mut probe = dereth_ui_screens::hud::status_line::StatusLinePanel::default();
         probe.post_init(ui, gameplay_root);
         assert!(
             ui.node(gameplay_root).expect("gameplay root").should_be_mouse_visible,

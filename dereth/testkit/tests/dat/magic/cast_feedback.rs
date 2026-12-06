@@ -234,13 +234,14 @@ pub fn a_refusal_the_client_makes_itself_never_reaches_the_shard() {
         let before = b.spew_lines();
         b.cast_at(Some(cast::STATUE));
         let nothing_sent = !b.wire_has_any_cast() && b.spells_cast() == 0 && b.busy_count() == 0;
-        let bubbles = b.spew();
-        let named = bubbles
+        let status_text = b.spew();
+        let named = status_text
             .iter()
             .find(|s| s.starts_with(CANNOT_CAST_ON))
             .is_some_and(|s| s.trim_end() == format!("{CANNOT_CAST_ON}{}", cast::STATUE_NAME));
         // Exactly one refusal, and the success line is past it.
-        let once = b.spew_lines() - before == 1 && bubbles.iter().all(|s| !s.starts_with(CASTING));
+        let once =
+            b.spew_lines() - before == 1 && status_text.iter().all(|s| !s.starts_with(CASTING));
         b.shutdown();
         nothing_sent && named && once
     };
@@ -267,14 +268,14 @@ pub fn a_refusal_the_client_makes_itself_never_reaches_the_shard() {
         let out_of_the_pack = b.held(b.formula_slots()[0]) == 0;
         b.cast_at(Some(cast::DRUDGE));
         let nothing_sent = !b.wire_has_targeted_cast();
-        let bubbles = b.spew();
-        let said = bubbles
+        let status_text = b.spew();
+        let said = status_text
             .iter()
             .find(|s| s.contains("components"))
             .is_some_and(|s| {
                 s.trim_end() == dereth_client_model::magic::messages::MISSING_COMPONENTS
             });
-        let never_looked = bubbles.iter().all(|s| !s.starts_with(CASTING));
+        let never_looked = status_text.iter().all(|s| !s.starts_with(CASTING));
         b.shutdown();
         out_of_the_pack && nothing_sent && said && never_looked
     };
@@ -285,11 +286,11 @@ pub fn a_refusal_the_client_makes_itself_never_reaches_the_shard() {
         let mut b = CastBench::new();
         b.cast_at(Some(cast::DRUDGE));
         let sent = b.wire_has_targeted_cast();
-        let bubbles = b.spew();
-        let announced = bubbles
+        let status_text = b.spew();
+        let announced = status_text
             .iter()
             .any(|s| s.trim_end() == format!("{CASTING}{}", cast::SPELL))
-            && bubbles.iter().all(|s| !s.starts_with(CANNOT_CAST_ON));
+            && status_text.iter().all(|s| !s.starts_with(CANNOT_CAST_ON));
         b.shutdown();
         sent && announced
     };

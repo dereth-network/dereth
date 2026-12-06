@@ -48,7 +48,7 @@ pub const LIGHT_BLUE: ChatColor = c((0.247, 0.749, 1.000), 0x3FBFFF);
 pub const CYAN: ChatColor = c((0.247, 0.863, 0.863), 0x3FDCDC);
 /// Chat type 5.
 pub const BRIGHT_PURPLE: ChatColor = c((1.000, 0.498, 1.000), 0xFF7FFF);
-/// Chat type `0x1A` (26), the over-head bubble channel.
+/// Chat type `0x1A` (26), the status line's: the errors shown a moment centered over the view.
 pub const BRIGHT_RED: ChatColor = c((1.000, 0.000, 0.000), 0xFF0000);
 
 /// The table is 34 entries wide — the default fill covers `0x22` entries.
@@ -149,7 +149,7 @@ mod tests {
             (23, 0x80FF7F), // Recall
             (24, 0x80FF7F), // Craft
             (25, 0x80FF7F), // Salvaging
-            (26, 0xFF0000), // 0x1A — the over-head bubble channel
+            (26, 0xFF0000), // 0x1A — the status line centered over the view
             (27, 0xB4DCF0),
             (28, 0xB4DCF0),
             (29, 0xB4DCF0),

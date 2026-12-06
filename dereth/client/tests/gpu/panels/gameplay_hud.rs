@@ -646,7 +646,7 @@ fn the_chat_window_shows_what_the_recorded_server_said() {
         );
     }
     // The visible main window is id 8; its default filter excludes only
-    // overhead bubbles. Require a nonempty log here, then verify its element and the first recorded line.
+    // status line. Require a nonempty log here, then verify its element and the first recorded line.
     let main = screen
         .chat
         .iter()

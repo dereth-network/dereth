@@ -10,8 +10,8 @@
 #![cfg(gpu)]
 
 use crate::common::chat::{
-    app_with, bubbles, chat_log, forced_saved_player_module, gameplay_element,
-    install_player_module, Hand,
+    app_with, chat_log, forced_saved_player_module, gameplay_element, install_player_module,
+    status_lines, Hand,
 };
 use crate::common::{gpu_lock, TestDir};
 use dereth_scene::world_scene::SceneReads;
@@ -129,11 +129,11 @@ fn typed_render_preserves_the_native_parser_and_reaches_projection_and_landscape
     let first_usage_log = chat_log(&mut app);
     assert!(
         first_usage_log.contains(VISIBLE_USAGE),
-        "the exact type-zero usage text is visible; log={first_usage_log:?}; bubbles={:?}",
-        bubbles(&mut app)
+        "the exact type-zero usage text is visible; log={first_usage_log:?}; status line={:?}",
+        status_lines(&mut app)
     );
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == dereth_client_model::cmd::NOT_A_VALID_COMMAND),
         "the parser's false return reaches dispatcher failure 0x26"
@@ -161,20 +161,20 @@ fn typed_render_preserves_the_native_parser_and_reaches_projection_and_landscape
             assert!(app.frame());
         }
         assert!(
-            bubbles(&mut app).iter().any(|text| text == expected),
+            status_lines(&mut app).iter().any(|text| text == expected),
             "{line} must print {expected:?} on type 0x1A"
         );
     }
 
-    let silent_bubbles = bubbles(&mut app);
+    let silent_lines = status_lines(&mut app);
     let silent_log = chat_log(&mut app);
     hand.submit(&mut app, "@render unknown 99");
     for _ in 0..3 {
         assert!(app.frame());
     }
     assert_eq!(
-        bubbles(&mut app),
-        silent_bubbles,
+        status_lines(&mut app),
+        silent_lines,
         "an unknown render option is a silent true"
     );
     assert_eq!(
@@ -187,7 +187,7 @@ fn typed_render_preserves_the_native_parser_and_reaches_projection_and_landscape
     for _ in 0..3 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| line == "Field of view set"));
     assert_eq!(
@@ -218,7 +218,7 @@ fn typed_render_preserves_the_native_parser_and_reaches_projection_and_landscape
     for _ in 0..2 {
         assert!(app.frame());
     }
-    assert!(bubbles(&mut app)
+    assert!(status_lines(&mut app)
         .iter()
         .any(|line| line == "Landscape radius set"));
     assert_eq!(
@@ -320,7 +320,7 @@ fn typed_day_toggles_persisted_noon_lighting_from_a_real_night_scene() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == "Let there be light!"),
         "the day command's exact current-window acknowledgement is visible"
@@ -361,7 +361,7 @@ fn typed_day_toggles_persisted_noon_lighting_from_a_real_night_scene() {
         assert!(app.frame());
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == "Normality has been restored."),
         "the second exact acknowledgement is visible"
@@ -519,7 +519,7 @@ fn typed_framerate_toggles_the_shipped_localized_meter_without_a_request() {
         );
     }
     assert!(
-        bubbles(&mut app)
+        status_lines(&mut app)
             .iter()
             .any(|line| line == "Unexpected arguments to @framerate"),
         "the argc refusal did not reach native chat type 0x1A"

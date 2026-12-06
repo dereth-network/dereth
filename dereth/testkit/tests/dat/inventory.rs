@@ -231,7 +231,7 @@ use dereth_client_net::client_session::testing::{Corpus, MockTransport};
 use dereth_client_net::client_session::Session;
 use dereth_client_runtime::objects::ObjectStream;
 use dereth_primitives::ServerTime;
-use dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+use dereth_ui_screens::hud::status_line::LIST_BOX;
 use dereth_ui_screens::items::widget::{drag_flags, inq_drop_icon_info};
 use dereth_ui_screens::panels::salvage::{self, ButtonState as SalvageButton};
 use dereth_ui_screens::view::{DropTarget, UiRequest};
@@ -871,12 +871,12 @@ use vendor_activity::{
     a_purse_that_came_only_from_the_login_can_buy_what_it_can_afford,
     a_sale_leaves_the_player_able_to_act,
     a_stale_coin_update_for_the_player_is_dropped_by_the_same_counter,
-    an_empty_pack_is_offered_as_itself, bubbles, click_shop_tab, closing_with_a_basket_asks_first,
+    an_empty_pack_is_offered_as_itself, click_shop_tab, closing_with_a_basket_asks_first,
     coming_back_to_the_stock_tab_draws_every_row_decorated_again, dword,
     each_money_line_follows_its_own_source, feedback,
     letting_go_takes_the_shop_hint_down_whichever_answer_it_was_showing, sellable,
     something_carried_over_the_window_turns_it_to_the_selling_tab,
-    something_offered_to_the_shop_wears_the_mark_in_both_windows, stock_slots,
+    something_offered_to_the_shop_wears_the_mark_in_both_windows, status_lines, stock_slots,
     the_filter_strip_follows_the_stock,
     the_first_recorded_shop_opens_on_the_purse_the_login_description_carried,
     the_money_lines_are_five_different_places, the_picked_stock_row_writes_its_name_and_its_cost,

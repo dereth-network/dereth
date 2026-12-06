@@ -5,7 +5,7 @@
 //! item of it is re-exported here at its historical path. What this module adds is the modern UI's
 //! panel set, kept beside the model in the slot every front end has (`HudSlot`): the gameplay
 //! screen's [`RemainingPanels`], which outlive screen rebuilds, and which the model lends the two
-//! receivers it feeds as events land (the speech-bubble strip and the abuse panel). The per-frame
+//! receivers it feeds as events land (the status line and the abuse panel). The per-frame
 //! drive that hands the model and the panels to the live screen is [`crate::hud_drive`].
 
 use dereth_ui_screens::panels::remaining::RemainingPanels;

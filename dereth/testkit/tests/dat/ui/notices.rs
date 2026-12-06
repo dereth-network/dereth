@@ -2,19 +2,19 @@
 
 use super::*;
 // -------------------------------------------------------------------------------------------
-// 15. notice.bubble.clears-itself-after-five-seconds
+// 15. notice.status-line.clears-itself-after-five-seconds
 // -------------------------------------------------------------------------------------------
 
-/// A notice bubble goes away on its own, five seconds later, with nobody at the keyboard.
+/// A line in the status line goes away on its own, five seconds later, with nobody at the keyboard.
 ///
-/// The other direction is checked too -- a second in, the bubble is still there -- without which
+/// The other direction is checked too -- a second in, the line is still there -- without which
 /// this would hold on a strip that deleted everything at once. The strip is read off the
 /// **element tree** as well as off the model, which is what makes "it went away" a drawn result.
-pub(super) fn the_notice_bubble_clears_itself() {
+pub(super) fn the_status_line_clears_itself() {
     use dereth_client_runtime::platform::clock::HEADLESS_STEP;
-    use dereth_ui_screens::hud::speech_bubbles::{BUBBLE_CHAT_TYPE, LIST_BOX};
+    use dereth_ui_screens::hud::status_line::{LIST_BOX, STATUS_LINE_CHAT_TYPE};
 
-    /// The bubble's own lifetime, off the shipped layout.
+    /// The line's own lifetime, off the shipped layout.
     const LIFETIME_SECS: f64 = 5.0;
 
     let mut c = HeadlessClient::new(ClientSpec::gameplay_in_world(4));
@@ -37,7 +37,7 @@ pub(super) fn the_notice_bubble_clears_itself() {
     let want = dereth_client_model::magic::messages::casting("Flame Bolt VI");
     c.world_mut()
         .scroll
-        .add_text_to_scroll(&want, u32::from(BUBBLE_CHAT_TYPE), false, 0);
+        .add_text_to_scroll(&want, u32::from(STATUS_LINE_CHAT_TYPE), false, 0);
     // One frame for the HUD to drain the scroll, one for the panel to build the element.
     c.tick(3);
     let up = c.view().expect_app().hud().panels.spew.model.items.clone();
@@ -49,7 +49,7 @@ pub(super) fn the_notice_bubble_clears_itself() {
         .collect();
 
     // A second in, with four to go: still there. Without this the claim below would hold on a
-    // strip that deleted every bubble the moment it was built.
+    // status line that deleted every line the moment it was built.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let a_second = (1.0 / HEADLESS_STEP).ceil() as u64;
     c.tick(a_second);
@@ -66,33 +66,36 @@ pub(super) fn the_notice_bubble_clears_itself() {
     c.tick(frames);
     let gone = c.ui_snapshot().rows_of(LIST_BOX).is_empty();
 
-    c.assert_behaviour("notice.bubble.clears-itself-after-five-seconds", move |v| {
-        up == vec![want.clone()]
-            && drawn.contains(&want)
-            && still_there.contains(&want)
-            && gone
-            && v.expect_app().hud().panels.spew.model.items.is_empty()
-    });
+    c.assert_behaviour(
+        "notice.status-line.clears-itself-after-five-seconds",
+        move |v| {
+            up == vec![want.clone()]
+                && drawn.contains(&want)
+                && still_there.contains(&want)
+                && gone
+                && v.expect_app().hud().panels.spew.model.items.is_empty()
+        },
+    );
     c.shutdown();
 }
 
 // -------------------------------------------------------------------------------------------
-// 16. notice.refusal.is-a-bubble-and-not-a-chat-line
+// 16. notice.refusal.is-in-the-status-line-and-not-a-chat-line
 // -------------------------------------------------------------------------------------------
 
-/// A refusal the client composes is a bubble, and the chat scrollback never sees it.
+/// A refusal the client composes goes to the status line, and the chat scrollback never sees it.
 ///
 /// It reads the seam counters on both sides of the queue, and the words back out of the **element
 /// tree** and out of the chat log's own element rather than off the model. A claim about what the
 /// player sees that is only ever read off a counter is a claim about a counter.
-pub(super) fn a_refusal_is_a_bubble_and_not_a_chat_line() {
-    use dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+pub(super) fn a_refusal_is_in_the_status_line_and_not_a_chat_line() {
+    use dereth_ui_screens::hud::status_line::LIST_BOX;
 
     let want = dereth_client_model::chat::SOMEONE_MUST_TELL_YOU_FIRST;
 
     let mut c = HeadlessClient::new(ClientSpec::gameplay_in_world(4));
     let chat_before = c.view().expect_app().hud().stats.chat_lines;
-    let bubbles_before = c.ui_snapshot().rows_of(LIST_BOX).len();
+    let lines_before = c.ui_snapshot().rows_of(LIST_BOX).len();
     let log_before = chat_log_words(&mut c);
 
     // A reply with nobody to reply to: the client understands the command and refuses it, which
@@ -112,26 +115,29 @@ pub(super) fn a_refusal_is_a_bubble_and_not_a_chat_line() {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let one_more_bubble = drawn.len() == bubbles_before + 1 && drawn.iter().any(|t| t == want);
+    let one_more_line = drawn.len() == lines_before + 1 && drawn.iter().any(|t| t == want);
     let log_after = chat_log_words(&mut c);
     let the_log_is_untouched = log_after == log_before && !log_after.contains(want);
 
-    c.assert_behaviour("notice.refusal.is-a-bubble-and-not-a-chat-line", move |v| {
-        let app = v.expect_app();
-        let refused = app.interaction().stats.chat_commands_refused == 1;
-        let in_the_strip = app.hud().stats.spew_lines == 1
-            && app.hud().panels.spew.model.items.iter().any(|t| t == want);
-        // The scrollback's own filter drops this channel, so the line that reached the strip must
-        // not also have been routed to a chat window.
-        let not_in_the_log = app.hud().stats.chat_lines == chat_before;
-        refused
-            && in_the_strip
-            && not_in_the_log
-            && the_queue_drained
-            && nothing_logged
-            && one_more_bubble
-            && the_log_is_untouched
-    });
+    c.assert_behaviour(
+        "notice.refusal.is-in-the-status-line-and-not-a-chat-line",
+        move |v| {
+            let app = v.expect_app();
+            let refused = app.interaction().stats.chat_commands_refused == 1;
+            let in_the_strip = app.hud().stats.spew_lines == 1
+                && app.hud().panels.spew.model.items.iter().any(|t| t == want);
+            // The scrollback's own filter drops this channel, so the line that reached the strip must
+            // not also have been routed to a chat window.
+            let not_in_the_log = app.hud().stats.chat_lines == chat_before;
+            refused
+                && in_the_strip
+                && not_in_the_log
+                && the_queue_drained
+                && nothing_logged
+                && one_more_line
+                && the_log_is_untouched
+        },
+    );
     c.shutdown();
 }
 
@@ -197,7 +203,7 @@ fn recorded(blob: &[u8]) -> dereth_testkit::Inbound {
 /// the strip carries the client's own refusal, in its own order, and the scrollback does not.
 pub(super) fn a_use_of_the_recorded_locked_chest_says_so_in_the_strip() {
     use dereth_protocol::types::PublicWeenieDesc;
-    use dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+    use dereth_ui_screens::hud::status_line::LIST_BOX;
     use {dereth_rules::weenie::bitfield, dereth_rules::weenie::item_type};
 
     let mut c = HeadlessClient::new(ClientSpec::gameplay_in_world(4));
@@ -253,10 +259,10 @@ pub(super) fn a_use_of_the_recorded_locked_chest_says_so_in_the_strip() {
 
     let after = c.ui_snapshot();
     after.assert_visible(LIST_BOX);
-    after.assert_tree("locked_chest_bubble_strip", Some(LIST_BOX));
-    // Unfiltered: an empty bubble is the defect this guards against, so a reader that dropped the
+    after.assert_tree("locked_chest_status_line", Some(LIST_BOX));
+    // Unfiltered: an empty line is the defect this guards against, so a reader that dropped the
     // empty rows would be a reader that could not see it.
-    let bubbles: Vec<String> = after
+    let status_text: Vec<String> = after
         .lines_of(LIST_BOX)
         .into_iter()
         .map(str::to_owned)
@@ -281,18 +287,18 @@ pub(super) fn a_use_of_the_recorded_locked_chest_says_so_in_the_strip() {
         "notice.locked-container.a-use-of-a-locked-one-says-so-in-the-strip",
         move |_| {
             // Two lines, the refusal above the use in the model's own newest-first order, neither of
-            // them empty -- the defect this guards against is an empty bubble.
+            // them empty -- the defect this guards against is an empty line.
             strip.len() == 2
             && strip[1].ends_with("is locked")
             && strip[0].starts_with("Using the")
-            && !bubbles.is_empty()
-            && !bubbles.iter().any(String::is_empty)
+            && !status_text.is_empty()
+            && !status_text.iter().any(String::is_empty)
             // Not one of the use path's own refusals: the use was sent and the open was refused.
             && refused == refused_before
             // The channel the refusal is on does not reach the scrollback.
             && chat_after == chat_before
             && chat_settled == chat_before
-            && settled == bubbles
+            && settled == status_text
         },
     );
     c.shutdown();
@@ -318,7 +324,7 @@ fn a_transient_line(text: &str) -> dereth_testkit::Inbound {
 
 /// The shard's own refusal reaches the strip and stays out of the scrollback.
 pub(super) fn the_shards_refusal_reaches_the_strip_and_not_the_scrollback() {
-    use dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+    use dereth_ui_screens::hud::status_line::LIST_BOX;
 
     let mut c = HeadlessClient::new(ClientSpec::gameplay_in_world(4));
     let before = c.ui_snapshot().rows_of(LIST_BOX).len();
@@ -331,7 +337,7 @@ pub(super) fn the_shards_refusal_reaches_the_strip_and_not_the_scrollback() {
     c.tick(4);
 
     let after = c.ui_snapshot();
-    let bubbles: Vec<String> = after
+    let status_text: Vec<String> = after
         .rows_of(LIST_BOX)
         .into_iter()
         .map(str::to_owned)
@@ -343,10 +349,10 @@ pub(super) fn the_shards_refusal_reaches_the_strip_and_not_the_scrollback() {
     c.assert_behaviour(
         "notice.locked-container.the-shards-own-refusal-reaches-the-strip-and-not-the-scrollback",
         move |_| {
-            // Exactly one bubble joined the strip, and it is the shard's line...
-            bubbles.iter().any(|t| t == SHARD_REFUSAL)
-            && bubbles.len() == before + 1
-            // ...and the scrollback did not change at all: this kind of line is bubble-only.
+            // Exactly one line joined the status line, and it is the shard's line...
+            status_text.iter().any(|t| t == SHARD_REFUSAL)
+            && status_text.len() == before + 1
+            // ...and the scrollback did not change at all: this kind of line goes to the status line only.
             && !log.contains(SHARD_REFUSAL)
             && log == log_before
         },
@@ -359,7 +365,7 @@ pub(super) fn the_shards_refusal_reaches_the_strip_and_not_the_scrollback() {
 //
 // The combat refusals do not go through the notice machinery at all -- they put their words
 // straight into the same queue -- so they are a second entry into it. The other notice rows are
-// in the `cpu` tier's file and on `notice.refusal.is-a-bubble-and-not-a-chat-line` above.
+// in the `cpu` tier's file and on `notice.refusal.is-in-the-status-line-and-not-a-chat-line` above.
 // =============================================================================================
 
 /// A stance is the precondition, not decoration: nothing below the stance toggle runs at all while

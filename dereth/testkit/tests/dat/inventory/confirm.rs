@@ -176,13 +176,13 @@ fn make_it_a_draining_stone(c: &mut HeadlessClient, id: ObjectId) {
     w.pwd.effects = Some(0);
 }
 
-/// The newest bubble in the strip over the world, and the assertion that it is drawn.
-fn newest_bubble(c: &mut HeadlessClient) -> Option<String> {
+/// The newest line in the status line, and the assertion that it is drawn.
+fn newest_status_line(c: &mut HeadlessClient) -> Option<String> {
     let h = *c.view().hud().panels.spew.list.as_ref()?.items.first()?;
     let ui = &mut c.app_mut().ui_mut().expect("the shell").ui;
     assert!(
         ui.screen_clip_box(h).is_valid(),
-        "the bubble is drawn where it can be read"
+        "the status line is drawn where it can be read"
     );
     Some(ui.text_element_mut(h)?.glyphs.inq_text(false))
 }
@@ -417,7 +417,7 @@ pub fn one_nobody_answers_dies_with_the_screen_and_the_next_use_still_works() {
 
 /// Something the player has marked as kept is refused before any box is raised, in the
 /// client's own words; unmark it and the same gesture says what is being done to what, in a
-/// bubble the player can see.
+/// status line, where the player can see it.
 pub fn something_kept_is_refused_before_any_box_and_a_fresh_one_is_told_about() {
     let mut c = a_client_in_the_academy();
     make_it_a_draining_stone(&mut c, SOURCE);
@@ -451,9 +451,9 @@ pub fn something_kept_is_refused_before_any_box_and_a_fresh_one_is_told_about() 
                 .object_name(dereth_client_model::weenie::NameType::Appropriate)
         )
     };
-    // The newest bubble, which is what the player has just been told, drawn where he can
+    // The newest line, which is what the player has just been told, drawn where they can
     // read it.
-    let told = newest_bubble(&mut c) == Some(want) && open_box(&mut c).is_some();
+    let told = newest_status_line(&mut c) == Some(want) && open_box(&mut c).is_some();
     answer(&mut c, false);
 
     c.assert_behaviour(

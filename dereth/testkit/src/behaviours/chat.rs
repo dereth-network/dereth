@@ -1868,10 +1868,10 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "feedback.modern.typed-lines-keep-yellow-replacement-and-expiry",
-        says: "The modern viewport draws accepted lines yellow, replaces duplicate text and expires the bound bubble independently of operation emphasis.",
+        says: "The modern viewport draws accepted lines yellow, replaces duplicate text and expires each line of the status line independently of operation emphasis.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-FEEDBACK-MODERN-CONSUMER"),
-        station: "dereth-client-shell::lib::front_end::message_tests::typed_lines_reach_the_bound_modern_bubble_and_keep_replacement_and_expiry",
+        station: "dereth-client-shell::lib::front_end::message_tests::typed_lines_reach_the_bound_modern_status_line_and_keep_replacement_and_expiry",
         tier: Tier::Dat,
     },
     behaviour! {

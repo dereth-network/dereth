@@ -1450,7 +1450,7 @@ fn nested_parent_arrival_releases_parked_child_create_and_its_own_state_in_one_o
 /// `Hud::apply_events` hands those lines to the spew box and `ChatInterface` and pushes the three
 /// once-a-frame `display_time_stamps`/clock inputs. It runs on every frame, so a frame with **no
 /// link at all**, or no new packet, still delivers a line a UI request raised in the frame before
-/// (a confirmation feedback bubble, for example).
+/// (a confirmation's line in the status line, for example).
 #[test]
 fn no_link_frame_still_delivers_scroll_lines_to_the_hud() {
     let mut app = app();

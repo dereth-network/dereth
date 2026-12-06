@@ -39,9 +39,9 @@ use {
 /// The main chat window's text entry and log element.
 const CHAT_ENTRY: ElementId = dereth_ui_screens::chat::window::ENTRY;
 const CHAT_LOG: ElementId = dereth_ui_screens::chat::window::LOG;
-/// The speech-bubble list — the only shipped surface whose filter accepts chat type `0x1A`, which
+/// The status line's list — the only shipped surface whose filter accepts chat type `0x1A`, which
 /// carries the local invalid-command refusal `0x26`.
-const SPEW_LIST: ElementId = dereth_ui_screens::hud::speech_bubbles::LIST_BOX;
+const SPEW_LIST: ElementId = dereth_ui_screens::hud::status_line::LIST_BOX;
 /// The shipped wave motion command.
 const MOTION_WAVE: u32 = 0x1300_0087;
 
@@ -158,9 +158,9 @@ impl Hand {
 // Readers and the byte oracle
 // ---------------------------------------------------------------------------------------------
 
-/// The text of every live speech bubble — what a player actually reads, rather than what a counter
+/// The text of every live status line — what a player actually reads, rather than what a counter
 /// says was queued.
-fn bubbles(app: &mut App) -> Vec<String> {
+fn status_lines(app: &mut App) -> Vec<String> {
     let list = {
         let shell = app.ui().expect("shell");
         let any: &dyn std::any::Any = shell.flow.current().expect("a screen");
@@ -203,7 +203,7 @@ fn log_text(app: &mut App) -> String {
 fn everything_on_screen(app: &mut App) -> String {
     let mut s = log_text(app);
     s.push('\n');
-    s.push_str(&bubbles(app).join("\n"));
+    s.push_str(&status_lines(app).join("\n"));
     s
 }
 
@@ -241,7 +241,7 @@ fn action(stamp: u32, opcode: u32, body: &[u8]) -> Vec<u8> {
 /// * the wire carries the `@`-rewritten line verbatim, spacing and sigil included;
 /// * the talk-event opcode is `0x0015` and the body is one packed string;
 /// * the invalid-command sentence is not printed locally: neither the chat log nor the
-///   speech-bubble list gains it, and neither refusal counter moves, because local failure `0x26`
+///   status line's list gains it, and neither refusal counter moves, because local failure `0x26`
 ///   is unreachable from a table miss.
 #[test]
 fn an_unknown_slash_command_is_forwarded_verbatim_and_prints_nothing() {

@@ -358,18 +358,18 @@ fn active_face_switches_drop_old_pending_transients_without_replaying_chat_histo
     not(feature = "retail-dats"),
     ignore = "reads retail and classic interface data"
 )]
-fn typed_lines_reach_the_bound_modern_bubble_and_keep_replacement_and_expiry() {
+fn typed_lines_reach_the_bound_modern_status_line_and_keep_replacement_and_expiry() {
     use dereth_client_contract::feedback::Feedback;
     let mut c = Client::new();
     for feedback in [Feedback::INFORMATION, Feedback::WARNING, Feedback::ORDINARY] {
         c.app
             .ui_context()
-            .add_feedback_line("same bubble", 0x1a, feedback);
+            .add_feedback_line("same line", 0x1a, feedback);
         for _ in 0..3 {
             assert!(c.app.frame(&mut c.shell));
         }
         let spew = &c.app.hud.panels.spew;
-        assert_eq!(spew.model.items, ["same bubble"]);
+        assert_eq!(spew.model.items, ["same line"]);
         let list = spew.list.as_ref().expect("actual bound list");
         assert_eq!(list.items.len(), 1);
         let handle = list.items[0];

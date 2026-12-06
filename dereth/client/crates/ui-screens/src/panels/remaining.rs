@@ -42,7 +42,7 @@ pub struct RemainingPanels {
     /// It is a HUD element, not a toolbar page, and it hangs off the screen root. It rides here
     /// because this is the one struct `Hud::drive` already binds off the gameplay root and updates
     /// once a frame; a second such struct would be a second seam to keep in step.
-    pub spew: crate::hud::speech_bubbles::SpeechBubblePanel,
+    pub spew: crate::hud::status_line::StatusLinePanel,
     /// The allegiance panel.
     ///
     /// It binds off the screen **root** for the same reason [`Self::spew`] does: its thirteen
@@ -772,11 +772,11 @@ impl RemainingPanels {
             // the combat system lives across the seam in `dereth_client_model`; see
             // [`crate::hud::combat_window`].
             || self.combat_window_message(ui, m, view)
-            // The spew box panel's element-message handler — one over-head bubble removing
+            // The spew box panel's element-message handler — one status line removing
             // itself five seconds after it went up. Last, because its gate is the narrowest in
             // this list: one element id (`0x1000004A`) *and* one message id (`0x10000003`),
             // neither of which any other panel here uses, so nothing above can be shadowed by it.
-            // Without this arm a bubble would stay up for the rest of the session.
+            // Without this arm a line would stay up for the rest of the session.
             || self.spew.on_element_message(ui, m)
             // The journal panel's element-message handler and
             // the page list's. The page list is handed the

@@ -59,8 +59,8 @@ pub mod opacity_attr {
 
 /// The default 64-bit text-type filter per window id, set by the post-init's window-id switch.
 ///
-/// Type `0x1A` is *not* a chat type — it is the over-head bubble channel, and the main window's
-/// default filter excludes exactly that bit. `0xFBFFFFFF` is `!(1 << 26)` over the low 32.
+/// Type `0x1A` is *not* a chat type — it is the status line's, the errors shown a moment centered
+/// over the view, and the main window's default filter excludes exactly that bit. `0xFBFFFFFF` is `!(1 << 26)` over the low 32.
 #[must_use]
 pub fn default_filter(window_id: u32) -> u64 {
     match window_id {

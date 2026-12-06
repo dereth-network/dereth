@@ -531,9 +531,9 @@ fn every_screen_layout_enum_resolves_through_the_shipped_did_mapper() {
             );
         }
     }
-    // The spew box's bubble layout and the dialog template are named the same way.
+    // The status line's line layout and the dialog template are named the same way.
     assert!(r
-        .resolve(dereth_ui_screens::hud::speech_bubbles::BUBBLE_LAYOUT)
+        .resolve(dereth_ui_screens::hud::status_line::STATUS_LINE_LAYOUT)
         .is_some());
     assert!(
         r.resolve(LayoutEnum(2)).is_some(),

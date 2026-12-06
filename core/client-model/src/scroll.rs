@@ -13,7 +13,7 @@
 //!        -> the scroll's add-text entry point (text, channel, true, 0)
 //!             -> final string-info notice (type, body, prefix, window)
 //!                  -> final string-info notice for five chat windows
-//!                  -> final string-info notice for speech bubbles
+//!                  -> final string-info notice for the status line
 //! ```
 //!
 //! # The channel is the chat type
@@ -33,8 +33,8 @@
 //! The main window's default filter is `0xFBFFFFFF` — bit 26 clear —
 //! so type `0x1A` is the one type the main window drops, and no floaty window's default carries it
 //! either. The spew box accepts **only** type
-//! `0x1A`. The client-generated feedback channel therefore draws in the over-head/on-screen bubble
-//! list at the top of the viewport, never in the scrollback, unless the player ticks the
+//! `0x1A`. The client-generated feedback channel therefore draws in the status line centered over
+//! the view, a moment each line, never in the scrollback, unless the player ticks the
 //! **Error** filter group (`0x04000000`) on. Both halves are fanned out from here.
 
 /// One final string-info notice carrying type, body, prefix, and window id.

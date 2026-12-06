@@ -50,15 +50,15 @@ fn inject_action(app: &mut App, action: u32) {
 /// `CharacterOptionsLogout` — *Exit to Character Selection*.
 const LOGOUT_TO_SELECT: u32 = 0x1000_0026;
 
-/// The text of every live bubble element in the floating-message box's list, in list order.
-fn bubbles(app: &mut App) -> Vec<String> {
+/// The text of every live line element in the status line's list, in list order.
+fn status_lines(app: &mut App) -> Vec<String> {
     let shell = app.ui().expect("shell");
     let Some(root) = shell.flow.current().map(|s| s.roots()[0]) else {
         return Vec::new();
     };
     let Some(list) = shell
         .ui
-        .get_child_recursive(root, dereth_ui_screens::hud::speech_bubbles::LIST_BOX)
+        .get_child_recursive(root, dereth_ui_screens::hud::status_line::LIST_BOX)
     else {
         return Vec::new();
     };
@@ -268,7 +268,7 @@ fn a_log_off_pressed_in_mid_air_is_refused_out_loud_and_landing_does_not_revive_
         !app.teleport().log_off_pending(),
         "nothing asked of the player system yet"
     );
-    let before_bubbles = bubbles(&mut app).len();
+    let lines_before = status_lines(&mut app).len();
     let before_spew = app.hud().stats.spew_lines;
     let before_notices = app.interaction().stats.panel_notice_strings;
 
@@ -294,11 +294,11 @@ fn a_log_off_pressed_in_mid_air_is_refused_out_loud_and_landing_does_not_revive_
     assert!(app.frame(), "the fan-out frame");
 
     // 1. The player was told, in the words retail uses, on the type retail uses.
-    let after = bubbles(&mut app);
+    let after = status_lines(&mut app);
     assert_eq!(
         after.len(),
-        before_bubbles + 1,
-        "exactly one bubble joined the spew panel's list: {after:?}"
+        lines_before + 1,
+        "exactly one line joined the status line's list: {after:?}"
     );
     assert!(
         after.iter().any(|t| t == logout::AIRBORNE_REFUSAL),
@@ -345,8 +345,8 @@ fn a_log_off_pressed_in_mid_air_is_refused_out_loud_and_landing_does_not_revive_
          request, so the press was cancelled rather than deferred"
     );
     assert_eq!(
-        bubbles(&mut app).len(),
-        before_bubbles + 1,
+        status_lines(&mut app).len(),
+        lines_before + 1,
         "and no second line on landing"
     );
     assert_eq!(screen(&mut app).logoff_refusals, 1);
@@ -365,8 +365,8 @@ fn a_log_off_pressed_in_mid_air_is_refused_out_loud_and_landing_does_not_revive_
         "and it was not refused"
     );
     assert_eq!(
-        bubbles(&mut app).len(),
-        before_bubbles + 1,
+        status_lines(&mut app).len(),
+        lines_before + 1,
         "and said nothing"
     );
 }
@@ -378,7 +378,7 @@ fn a_log_off_pressed_in_mid_air_is_refused_out_loud_and_landing_does_not_revive_
 fn on_the_ground_the_same_press_runs_the_normal_departure_and_says_nothing() {
     let mut app = app_with_a_body();
 
-    let before_bubbles = bubbles(&mut app).len();
+    let lines_before = status_lines(&mut app).len();
     assert!(!app.teleport().log_off_pending());
 
     inject_action(&mut app, LOGOUT_TO_SELECT);
@@ -390,8 +390,8 @@ fn on_the_ground_the_same_press_runs_the_normal_departure_and_says_nothing() {
         "in contact: the refusal branch is not taken"
     );
     assert_eq!(
-        bubbles(&mut app).len(),
-        before_bubbles,
+        status_lines(&mut app).len(),
+        lines_before,
         "nothing is said on the normal path"
     );
     assert!(
