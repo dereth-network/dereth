@@ -31,3 +31,8 @@ missing_debug_implementations = "warn"
 [lints.clippy]
 cast_possible_truncation = "warn"
 undocumented_unsafe_blocks = "warn"
+
+# A binary of its own: its global allocator places small blocks as the 32-bit Windows heap may.
+[[test]]
+name = "heap"
+path = "tests/heap.rs"

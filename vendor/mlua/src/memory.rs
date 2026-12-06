@@ -4,6 +4,15 @@ use std::ptr;
 
 pub(crate) static ALLOCATOR: ffi::lua_Alloc = allocator;
 
+/// The alignment of every block the VM is given. Luau's global state holds a member declared
+/// `alignas(16)`, so the block holding it must be 16-byte aligned: compiled code stores to it with
+/// aligned vector instructions, which fault on a block only 8-byte aligned. The platform's minimum
+/// is 8 on 32-bit targets, where Windows' heap hands out such blocks.
+#[cfg(feature = "luau")]
+const ALIGN: usize = if ffi::SYS_MIN_ALIGN < 16 { 16 } else { ffi::SYS_MIN_ALIGN };
+#[cfg(not(feature = "luau"))]
+const ALIGN: usize = ffi::SYS_MIN_ALIGN;
+
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct MemoryState {
@@ -100,7 +109,7 @@ unsafe extern "C" fn allocator(
     if nsize == 0 {
         // Free memory
         if !ptr.is_null() {
-            let layout = Layout::from_size_align_unchecked(osize, ffi::SYS_MIN_ALIGN);
+            let layout = Layout::from_size_align_unchecked(osize, ALIGN);
             alloc::dealloc(ptr as *mut u8, layout);
             mem_state.used_memory -= osize as isize;
         }
@@ -130,7 +139,7 @@ unsafe extern "C" fn allocator(
 
     if ptr.is_null() {
         // Allocate new memory
-        let new_layout = match Layout::from_size_align(nsize, ffi::SYS_MIN_ALIGN) {
+        let new_layout = match Layout::from_size_align(nsize, ALIGN) {
             Ok(layout) => layout,
             Err(_) => return ptr::null_mut(),
         };
@@ -142,7 +151,7 @@ unsafe extern "C" fn allocator(
     }
 
     // Reallocate memory
-    let old_layout = Layout::from_size_align_unchecked(osize, ffi::SYS_MIN_ALIGN);
+    let old_layout = Layout::from_size_align_unchecked(osize, ALIGN);
     let new_ptr = alloc::realloc(ptr as *mut u8, old_layout, nsize) as *mut c_void;
     if new_ptr.is_null() {
         alloc::handle_alloc_error(old_layout);
