@@ -54,7 +54,7 @@ use empyrean_world::World;
 
 use empyrean_testkit::EmptyShard;
 
-const LB: u32 = 0xA9B4_0000;
+pub(crate) const LB: u32 = 0xA9B4_0000;
 const MT: u32 = 0x0900_0320;
 const CMT: u32 = 0x3000_0320;
 const CYCLE: u32 = 0x0300_0220;
@@ -62,14 +62,14 @@ const STANCE: u32 = 0x0300_0221;
 const SLASH: u32 = 0x0300_0222;
 const RELOAD: u32 = 0x0300_0223;
 const ARROW_SETUP: u32 = 0x0200_1020;
-const PLAYER: ObjectGuid = ObjectGuid::new(0x5000_0001);
-const MONSTER: ObjectGuid = ObjectGuid::new(0x8000_0100);
+pub(crate) const PLAYER: ObjectGuid = ObjectGuid::new(0x5000_0001);
+pub(crate) const MONSTER: ObjectGuid = ObjectGuid::new(0x8000_0100);
 const NC: u32 = MotionStance::NonCombat.0;
 const SC: u32 = MotionStance::SwordCombat.0;
 const BC: u32 = MotionStance::BowCombat.0;
 
-const SWORD: u32 = 5;
-const CLEAVER: u32 = 6;
+pub(crate) const SWORD: u32 = 5;
+pub(crate) const CLEAVER: u32 = 6;
 const DRUDGE: u32 = 7;
 const BOW: u32 = 8;
 const ARROW: u32 = 9;
@@ -77,14 +77,14 @@ const CORPSE: u32 = 21;
 const DOUBLE_SWORD: u32 = 22;
 
 // message kinds: the game-event type inside a 0xF7B0, else the opcode
-const ATTACK_DONE: u32 = 0x01A7;
+pub(crate) const ATTACK_DONE: u32 = 0x01A7;
 const ATTACKER_NOTE: u32 = 0x01B1;
 const EVADED_NOTE: u32 = 0x01B3;
 const KILLER_NOTE: u32 = 0x01AD;
 const WEENIE_ERROR_WITH_STRING: u32 = 0x028B;
 const PRIVATE_INT: u32 = 0x02CD;
 const CREATE_OBJECT: u32 = 0xF745;
-const MOVEMENT: u32 = 0xF74C;
+pub(crate) const MOVEMENT: u32 = 0xF74C;
 const SOUND: u32 = 0xF750;
 
 // ------------------------------------------------------------------ synthetic content
@@ -405,7 +405,7 @@ fn content() -> MemContent {
 /// A creature as its constructor leaves it (vitals, attributes, skills, motion state, damage
 /// history), home where it stands. Not placed.
 #[allow(clippy::too_many_arguments)]
-fn creature(
+pub(crate) fn creature(
     w: &mut World,
     class: Class,
     guid: ObjectGuid,
@@ -516,7 +516,7 @@ fn new_object(w: &mut World, wcid: u32) -> ObjectGuid {
 }
 
 /// A server on flat land with the synthetic content, the arrow's small sphere registered.
-fn server() -> TestServer {
+pub(crate) fn server() -> TestServer {
     let mut ts = TestServer::with_setup(world_dats(), |w| {
         w.content = Arc::new(content());
         gm::initialize(w, &mut EmptyShard);
@@ -536,7 +536,7 @@ fn server() -> TestServer {
 
 /// The player enters as `DoPlayerEnterWorld` has it (a world-connected session whose player is set
 /// before it joins its landblock), wielding `weapons` (and their ammo), with `options` set.
-fn enter(
+pub(crate) fn enter(
     ts: &mut TestServer,
     options: CharacterOptions1,
     weapons: &[(u32, EquipMask)],
@@ -607,7 +607,7 @@ fn drudge(ts: &mut TestServer, dist: f32, health: u32) {
 }
 
 /// A drudge `guid` at (`x`, `y`), which never attacks.
-fn drudge_at(ts: &mut TestServer, guid: ObjectGuid, x: f32, y: f32, health: u32) {
+pub(crate) fn drudge_at(ts: &mut TestServer, guid: ObjectGuid, x: f32, y: f32, health: u32) {
     let w = &mut ts.world;
     creature(
         w,
@@ -635,14 +635,14 @@ fn drudge_at(ts: &mut TestServer, guid: ObjectGuid, x: f32, y: f32, health: u32)
 
 /// A received message as the client's dispatcher sees it: its kind and the whole blob.
 #[derive(Debug, Clone)]
-struct Got {
-    kind: u32,
+pub(crate) struct Got {
+    pub(crate) kind: u32,
     blob: Vec<u8>,
 }
 
 impl Got {
     /// Decodes the message (a game event through its 0xF7B0 wrapper).
-    fn decode<M: Message>(&self) -> M {
+    pub(crate) fn decode<M: Message>(&self) -> M {
         let split = split_ui_blob(&self.blob).expect("a blob");
         let mut body = split.body;
         let m = M::read(&mut body).unwrap_or_else(|e| panic!("0x{:04X} decodes: {e:?}", self.kind));
@@ -654,7 +654,7 @@ impl Got {
 }
 
 /// Every message the client received from index `from` on, with the virtual time it was read.
-fn got(ts: &TestServer, id: ClientId, from: usize) -> Vec<Got> {
+pub(crate) fn got(ts: &TestServer, id: ClientId, from: usize) -> Vec<Got> {
     ts.received_raw(id)[from..]
         .iter()
         .map(|m| {
@@ -670,11 +670,11 @@ fn got(ts: &TestServer, id: ClientId, from: usize) -> Vec<Got> {
         .collect()
 }
 
-fn kinds(g: &[Got]) -> Vec<u32> {
+pub(crate) fn kinds(g: &[Got]) -> Vec<u32> {
     g.iter().map(|g| g.kind).collect()
 }
 
-fn health(ts: &TestServer, g: ObjectGuid) -> Option<u32> {
+pub(crate) fn health(ts: &TestServer, g: ObjectGuid) -> Option<u32> {
     ts.world.objects.get(g).map(|o| o.health().current(o))
 }
 

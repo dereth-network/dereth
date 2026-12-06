@@ -698,10 +698,13 @@ fn is_olthoi_player(w: &World, player: ObjectGuid) -> bool {
         .is_some_and(|p| p.player_properties.is_olthoi_player)
 }
 
-/// The distance between the two bodies' cylinders.
+/// The distance between the two bodies' cylinders. A body the landblock destroyed (a character
+/// that has logged out, an item picked up) answers as ACE's destroyed `PhysicsObj` does: from its
+/// last frame, in cell 0. That is landblock 0x0000, so the distance spans the landblocks between,
+/// far out of any reach.
 ///
 /// # Panics
-/// Without physics bodies (ACE: `NullReferenceException`).
+/// For an object that never had a physics body (ACE: `NullReferenceException`).
 // ACE: WorldObject.GetCylinderDistance
 #[must_use]
 #[allow(clippy::cast_possible_truncation)] // ACE's `(float)`
@@ -711,13 +714,19 @@ pub fn get_cylinder_distance(
     wo: empyrean_entity::ObjectGuid,
 ) -> f32 {
     let size = |g: empyrean_entity::ObjectGuid| {
-        let h = crate::physics::phys_ext::physics_obj(w, g)
+        if let Some(h) = crate::physics::phys_ext::physics_obj(w, g) {
+            let o = w
+                .physics
+                .get(h)
+                .expect("ACE: PhysicsObj is null (NullReferenceException)");
+            return (o.radius(), o.height(), o.position);
+        }
+        let d = w
+            .objects
+            .get(g)
+            .and_then(|o| o.wo.world_object.destroyed_physics_obj)
             .expect("ACE: PhysicsObj is null (NullReferenceException)");
-        let o = w
-            .physics
-            .get(h)
-            .expect("ACE: PhysicsObj is null (NullReferenceException)");
-        (o.radius(), o.height(), o.position)
+        (d.radius, d.height, d.position)
     };
     let (r1, h1, p1) = size(this);
     let (r2, h2, p2) = size(wo);

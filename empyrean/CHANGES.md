@@ -20,6 +20,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed actions begun before logging out finishing after logging back in.
 - Fixed NPCs finishing a hand-in on a character that logged out and back in.
 - Fixed player killers getting stuck logging off after another was forced off.
+- Fixed crashes when a player logs out in the middle of a fight.
 
 ## 0.4.4 (2026-12-05)
 - Web players now download a world's update at the connection's speed.

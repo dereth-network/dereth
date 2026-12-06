@@ -31,10 +31,10 @@ use empyrean_world::world_objects::world_object::CtorEnv;
 use empyrean_world::world_objects::{player_fellowship, player_xp};
 
 const LB: u32 = 0xA9B4_0000;
-const PLAYER_WCID: u32 = 1;
+pub(crate) const PLAYER_WCID: u32 = 1;
 
-const ALPHA: u32 = 0x5000_0001;
-const BRAVO: u32 = 0x5000_0002;
+pub(crate) const ALPHA: u32 = 0x5000_0001;
+pub(crate) const BRAVO: u32 = 0x5000_0002;
 const CHARLIE: u32 = 0x5000_0003;
 
 // message kinds: the game-event type inside a 0xF7B0, else the opcode
@@ -71,11 +71,11 @@ fn xp_table() -> XpTable {
     }
 }
 
-fn at(x: f32, y: f32) -> Position {
+pub(crate) fn at(x: f32, y: f32) -> Position {
     Position::from_components(LB | 0x0001, x, y, 0.0, 0.0, 0.0, 0.0, 1.0, false)
 }
 
-fn server() -> TestServer {
+pub(crate) fn server() -> TestServer {
     let dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new().with_xp_table(xp_table()))
         .build()
         .expect("fake dats");
@@ -88,7 +88,7 @@ fn server() -> TestServer {
 
 /// A client logged in as `account` whose session plays `guid` at `pos` (as `vendors.rs` joins),
 /// accepting fellowship invitations automatically.
-fn join(
+pub(crate) fn join(
     ts: &mut TestServer,
     account: &str,
     guid: u32,
@@ -162,6 +162,36 @@ fn join(
     );
     ts.advance(0.1);
     (id, session)
+}
+
+/// Stores `guid`'s character under its client's `account`, as character creation does, so that
+/// its log-out files it among the offline players.
+pub(crate) fn stored(ts: &mut TestServer, account: &str, guid: u32) {
+    let w = &mut ts.world;
+    let account_id = w
+        .auth
+        .lock()
+        .get_account_by_name(account)
+        .expect("the client's account")
+        .account_id;
+    let g = ObjectGuid::new(guid);
+    let o = w.objects.get(g).expect("in the world");
+    let mut biota = o.biota.clone();
+    let character = empyrean_store::models::shard::Character {
+        id: guid,
+        account_id,
+        name: o.get_property(PropertyString::Name).unwrap_or_default(),
+        ..Default::default()
+    };
+    assert!(w.shard.base_database().add_character_in_parallel(
+        &mut biota,
+        &mut Vec::new(),
+        &character
+    ));
+    w.player_manager
+        .player_accounts
+        .get_or_insert_with(account_id, Default::default)
+        .insert(guid, empyrean_world::entity::i_player::IPlayer::Online(g));
 }
 
 /// A received message: its kind and the whole blob.
@@ -514,5 +544,95 @@ mod confirmation_response {
             got(&ts, b, nb).iter().all(|g| g.kind != 0x0276),
             "no ConfirmationDone after an answer"
         );
+    }
+}
+
+mod forced_log_off {
+    //! ACE: Source/ACE.Server/Entity/Fellowship.cs::WithinRange
+    use super::*;
+    use empyrean_world::managers::player_manager;
+    use empyrean_world::physics::phys_ext;
+    use empyrean_world::world_objects::{player, player_luminance};
+
+    fn luminance(ts: &TestServer, g: ObjectGuid) -> Option<i64> {
+        ts.world
+            .objects
+            .get(g)
+            .and_then(|o| o.get_property(PropertyInt64::AvailableLuminance))
+    }
+
+    /// Alpha is forced off (an operator's forced log-off, a server shutdown), which, unlike an
+    /// ordinary log-out, leaves it in its fellowship. Luminance it earns before it is let go (a
+    /// blow of its that lands later) is not shared with Bravo, who shared Alpha's while Alpha was
+    /// in the world: a character that has left the world, its body destroyed, sees no one.
+    #[test]
+    fn luminance_earned_after_a_forced_log_off_is_not_shared_with_the_fellows() {
+        let mut ts = server();
+        let (a, _) = join(&mut ts, "alpha", ALPHA, "Alpha", 3, at(20.0, 20.0));
+        join(&mut ts, "bravo", BRAVO, "Bravo", 4, at(30.0, 20.0));
+        let (alpha, bravo) = (ObjectGuid::new(ALPHA), ObjectGuid::new(BRAVO));
+        stored(&mut ts, "alpha", ALPHA);
+        for g in [alpha, bravo] {
+            let o = ts.world.objects.get_mut(g).unwrap();
+            o.set_property(PropertyInt64::MaximumLuminance, 1_000_000);
+            o.set_property(PropertyInt64::AvailableLuminance, 0);
+        }
+        ts.send_game_action(
+            a,
+            &FellowshipCreate {
+                name: "Company".to_owned(),
+                share_xp: 1,
+            },
+        );
+        ts.advance(0.3);
+        ts.send_game_action(
+            a,
+            &FellowshipRecruit {
+                target: ObjectId(BRAVO),
+            },
+        );
+        ts.advance(0.3);
+        let f = player_fellowship::fellowship(&ts.world, alpha).expect("a fellowship");
+        assert_eq!(player_fellowship::fellowship(&ts.world, bravo), Some(f));
+
+        // in the world, Alpha's luminance is split evenly with Bravo, who stands in sight
+        player_luminance::grant_luminance(
+            &mut ts.world,
+            alpha,
+            1_000,
+            XpType::Kill,
+            ShareType::All,
+        );
+        assert_eq!(luminance(&ts, bravo), Some(500), "shared");
+
+        ts.world
+            .objects
+            .get_mut(alpha)
+            .and_then(|o| o.player.as_mut())
+            .expect("a player")
+            .player
+            .forced_log_off_requested = true;
+        player::force_logoff(&mut ts.world, alpha);
+        assert!(ts.world.objects.get(alpha).is_some(), "still held");
+        assert!(phys_ext::physics_obj(&ts.world, alpha).is_none(), "no body");
+        assert!(
+            player_manager::get_online_player(&ts.world, ALPHA).is_none(),
+            "offline"
+        );
+        assert_eq!(
+            player_fellowship::fellowship(&ts.world, alpha),
+            Some(f),
+            "still in the fellowship"
+        );
+
+        player_luminance::grant_luminance(
+            &mut ts.world,
+            alpha,
+            1_000,
+            XpType::Kill,
+            ShareType::All,
+        );
+        ts.advance(0.3);
+        assert_eq!(luminance(&ts, bravo), Some(500), "no share");
     }
 }

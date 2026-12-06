@@ -1258,15 +1258,15 @@ pub fn within_range(
             player_lb == fellow_lb || location(w, player).distance_to(&location(w, fellow)) <= 192.0
         } else {
             // 2d visible distance / radar range?
+            // a player that has left the world (its body destroyed, its visible list cleared)
+            // sees no one, as ACE's destroyed PhysicsObj does
             location(w, player).distance_2d(&location(w, fellow)) <= current_radar_range(w, player)
-                && {
-                    let phys = w
-                        .objects
-                        .get(player)
-                        .and_then(|o| o.phys)
-                        .expect("ACE: Player.PhysicsObj is null (NullReferenceException)");
-                    object_maint::visible_objects_contains_key(w, phys, fellow.full())
-                }
+                && w.objects
+                    .get(player)
+                    .and_then(|o| o.phys)
+                    .is_some_and(|phys| {
+                        object_maint::visible_objects_contains_key(w, phys, fellow.full())
+                    })
         };
 
         if shareable {

@@ -80,7 +80,7 @@ pub struct WorldObjectFields {
     /// What ACE's destroyed `PhysicsObj` still answers after the landblock removed the object
     /// (`RemoveWorldObjectInternal` ran `PhysicsObj.DestroyObject`): the port drops the shared
     /// body there (the landblock's DIVERGE), so its position (cell 0, as `leave_world` leaves it),
-    /// height and cached velocity are kept here until a new body is made.
+    /// radius, height and cached velocity are kept here until a new body is made.
     pub destroyed_physics_obj: Option<DestroyedPhysicsObj>,
     /// Set by a generator's scatter spawn for the one `EnterWorld` that follows it: the body is
     /// placed at a random walkable point around this position instead of at `Location`.
@@ -121,6 +121,8 @@ impl ScatterPos {
 pub struct DestroyedPhysicsObj {
     /// `PhysicsObj.Position`: the last frame, with `ObjCellID = 0` (`leave_world`).
     pub position: dereth_primitives::Position,
+    /// `PhysicsObj.GetRadius()`: the part array's radius times the scale.
+    pub radius: f32,
     /// `PhysicsObj.GetHeight()`: the part array's height times the scale.
     pub height: f32,
     /// `PhysicsObj.CachedVelocity`: the last update's (`DestroyObject` leaves it).

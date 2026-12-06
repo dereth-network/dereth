@@ -433,7 +433,13 @@ pub fn handle_action_targeted_melee_attack(
         let mut action_chain = ActionChain::new();
         action_chain.add_delay_seconds(w, f64::from(delay_time));
         action_chain.add_action(Actor::Object(this), move |w: &mut World| {
-            if !creature_is_alive(w, creature_target) {
+            // DIVERGE: V600. A target whose body was destroyed while the bar refilled (a character
+            // that logged out, not yet let go) ends the attack as a dead one does. ACE found it
+            // far and moved toward it; a player killer's move then waited on a body that never
+            // answered, the attack left open until the player moved.
+            if !creature_is_alive(w, creature_target)
+                || phys_ext::physics_obj(w, creature_target).is_none()
+            {
                 on_attack_done(w, this, WeenieError::None);
                 return;
             }

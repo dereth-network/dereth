@@ -213,10 +213,9 @@ pub fn get_cleave_target(
 
     // DIVERGE: a target destroyed since the swing (V202) is gone from the store; ACE's held
     // reference keeps its PhysicsObj, which is no longer visible, so skipping nothing is the same.
-    let target_body = w.objects.get(target).map(|o| {
-        o.phys
-            .expect("System.NullReferenceException: target.PhysicsObj")
-    });
+    // A target the landblock removed (a character that logged out) has no body here for the same
+    // reason, and skips nothing either.
+    let target_body = w.objects.get(target).and_then(|o| o.phys);
 
     for obj in visible {
         // cleaving skips original target

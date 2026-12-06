@@ -1642,12 +1642,13 @@ fn remove_world_object_internal(
 
         if let Some(h) = phys_ext::physics_obj(w, object_id) {
             // what the destroyed body still answers in ACE (its position with cell 0, as
-            // `leave_world` leaves it; its height; its cached velocity)
+            // `leave_world` leaves it; its radius and height; its cached velocity)
             let destroyed = w.physics.get(h).map(|b| {
                 let mut position = b.position;
                 position.cell = dereth_primitives::CellId(0);
                 crate::world_objects::world_object::DestroyedPhysicsObj {
                     position,
+                    radius: b.radius(),
                     height: b.height(),
                     cached_velocity: b.cached_velocity,
                 }
