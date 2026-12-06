@@ -16,10 +16,18 @@
 //! - `Object(guid)` follows `WorldObject.EnqueueAction`, overridden by `Player.EnqueueAction` (the
 //!   player's own queue). An object that is gone from the store is destroyed, so the action is
 //!   dropped (ACE's `IsDestroyed` branch).
+//! - `ObjectIncarnation(guid, incarnation)` is what an `Object` actor in a chain becomes when the
+//!   chain is enqueued ([`ActionChain::enqueue_chain`]): the object the chain was given, not just
+//!   its guid. ACE's chain holds the object itself, so a step that comes due after the object has
+//!   left goes to that object's queue, which no longer runs: a character's steps from before a
+//!   log-out stay with the character that left and never reach the one that logs back in under
+//!   the same guid. Here such a step is dropped.
 
 use empyrean_entity::enums::PropertyString;
 use empyrean_entity::{LandblockId, ObjectGuid};
 
+#[cfg(doc)]
+use crate::entity::actions::action_chain::ActionChain;
 use crate::entity::actions::action_queue::ActionQueue;
 use crate::entity::actions::delay_manager;
 use crate::entity::actions::i_action::Action;
@@ -42,6 +50,25 @@ pub enum Actor {
     Landblock(LandblockId),
     /// A `WorldObject`: `WorldObject.EnqueueAction`, overridden by `Player.EnqueueAction`.
     Object(ObjectGuid),
+    /// The `WorldObject` under a guid that has this [`WorldObject::incarnation`]: an `Object` actor
+    /// held by an enqueued chain (see the module docs). Once the guid names another object, or
+    /// none, its actions are dropped.
+    ObjectIncarnation(ObjectGuid, u64),
+}
+
+impl Actor {
+    /// The actor a chain enqueued now holds: an `Object` becomes the object under that guid now
+    /// (an [`ObjectIncarnation`](Self::ObjectIncarnation)). A guid with no object yet stays as it
+    /// is, as does every other actor.
+    pub fn held(self, w: &World) -> Actor {
+        match self {
+            Actor::Object(guid) => match w.objects.incarnation(guid) {
+                Some(incarnation) => Actor::ObjectIncarnation(guid, incarnation),
+                None => self,
+            },
+            other => other,
+        }
+    }
 }
 
 /// `actor.EnqueueAction(action)`: routes one action to its actor.
@@ -65,6 +92,12 @@ pub fn enqueue(w: &mut World, actor: Actor, action: Action) {
                 crate::dispatch::enqueue_action::enqueue_action(w, guid, action);
             } else {
                 world_object_enqueue_action(w, guid, action);
+            }
+        }
+        Actor::ObjectIncarnation(guid, incarnation) => {
+            // The object that held the guid has left: its queue never runs again.
+            if w.objects.incarnation(guid) == Some(incarnation) {
+                enqueue(w, Actor::Object(guid), action);
             }
         }
     }
@@ -149,6 +182,13 @@ pub fn action_queue_mut(w: &mut World, actor: Actor) -> Option<&mut ActionQueue>
             .get_mut(id)
             .map(|l| l.action_queue_mut()),
         Actor::Object(guid) => crate::world_objects::player_tick::action_queue_mut(w, guid),
+        Actor::ObjectIncarnation(guid, incarnation) => {
+            if w.objects.incarnation(guid) == Some(incarnation) {
+                crate::world_objects::player_tick::action_queue_mut(w, guid)
+            } else {
+                None
+            }
+        }
         Actor::Delay => None,
     }
 }

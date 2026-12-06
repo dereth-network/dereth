@@ -60,6 +60,8 @@ impl LoopAction {
             let mut body = (self.body)(w);
             let condition_actor = self.condition_actor;
             body.add_iaction(condition_actor, Action::Loop(self));
+            // Each iteration's body holds the objects it names as it starts.
+            body.hold_objects(w);
             return body.into_first();
         }
 

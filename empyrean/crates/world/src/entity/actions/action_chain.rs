@@ -231,9 +231,24 @@ impl ActionChain {
         next
     }
 
+    /// Each object actor in the chain, its branches included, becomes the object it names now
+    /// ([`Actor::held`]), as ACE's chain holds the objects themselves.
+    pub(crate) fn hold_objects(&mut self, w: &World) {
+        for elm in &mut self.elements {
+            elm.actor = elm.actor.held(w);
+            if let Action::Conditional(c) = &mut elm.action {
+                c.true_chain.hold_objects(w);
+                c.false_chain.hold_objects(w);
+            }
+        }
+    }
+
     // ACE: ActionChain.EnqueueChain
-    /// Hands the first element, carrying the rest of the chain, to its actor.
-    pub fn enqueue_chain(self, w: &mut World) {
+    /// Hands the first element, carrying the rest of the chain, to its actor. Its object actors
+    /// are held as the objects they name now ([`Actor::held`]): a step that comes due after its
+    /// object has left the world is dropped, even when another object has taken the guid since.
+    pub fn enqueue_chain(mut self, w: &mut World) {
+        self.hold_objects(w);
         if let Some((actor, action)) = self.into_first() {
             enqueue(w, actor, action);
         }
