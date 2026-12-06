@@ -64,13 +64,15 @@ pub fn switch_on_activate(
                 .get(activator)
                 .is_some_and(crate::world_objects::world_object::WorldObject::is_player)
             {
-                let player = activator;
+                // `player.Session`: the connection the player has now. ACE's player keeps it after
+                // leaving the world, so the message goes there even once the player has gone.
+                let session = crate::managers::player_manager::player_session(w, activator);
                 action_chain.add_action(Actor::Object(this), move |w: &mut crate::World| {
                     let msg = crate::network::game_messages::messages::game_message_system_chat::game_message_system_chat(
                         &activation_failure,
                         empyrean_entity::enums::ChatMessageType::Broadcast,
                     );
-                    let session = crate::managers::player_manager::player_session(w, player).expect("ACE: player.Session is null (NullReferenceException)");
+                    let session = session.expect("ACE: player.Session is null (NullReferenceException)");
                     crate::network::game_messages::game_message::enqueue_send(w, session, msg);
                 });
             }

@@ -268,10 +268,15 @@ pub fn tick(w: &mut World) {
             continue;
         }
         let first = player;
-        let logoff_timestamp = w
-            .objects
-            .get(first)
-            .and_then(|o| o.get_property(PropertyFloat::LogoffTimestamp));
+        // DIVERGE: V599. An entry whose character has left the world is due: ACE's departed
+        // player carries the log-out time its leaving set, and ACE logs that departed player out
+        // again. Nothing is left to log out here, so the entry is dropped and the ones behind it
+        // take their turns.
+        let Some(o) = w.objects.get(first) else {
+            w.player_manager.players_pending_logoff.pop_front();
+            continue;
+        };
+        let logoff_timestamp = o.get_property(PropertyFloat::LogoffTimestamp);
 
         // `first.LogoffTimestamp <= currentUnixTime`: a null double? compares false.
         if logoff_timestamp.is_some_and(|t| t <= current_unix_time) {
