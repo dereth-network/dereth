@@ -12,6 +12,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 - macOS, wgpu renderer: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
+- The map fills its panel again.
 
 ## 0.3.5 (2026-12-05)
 - The model browser finds models by color and by what they are: creature, building, light, emitter.

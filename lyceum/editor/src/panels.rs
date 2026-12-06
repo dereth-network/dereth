@@ -321,8 +321,8 @@ impl EditorApp {
     }
 
     /// Fit the default layout's upper right part to the map, as soon as it is laid out: as tall
-    /// as the map's square, its zoom over it, needs at the part's width. The Tool tab shares the
-    /// part and is shown first; its body is the map's.
+    /// as the map's square, the go-to bar and its zoom over it, need at the part's width. The Tool
+    /// tab shares the part and is shown first; its body is the map's.
     fn fit_to_map(&mut self, dock: &mut egui_dock::DockState<Tab>, spacing: &egui::style::Spacing) {
         let Some(body) = self.tool_body.filter(|b| b.width() > 1.0) else {
             return;
@@ -334,7 +334,8 @@ impl EditorApp {
             (Some((a, _)), Some((b, _))) if a == b
         );
         if shared {
-            let wanted = body.width() + spacing.interact_size.y + spacing.item_spacing.y;
+            let rows = 2.0 * (spacing.interact_size.y + spacing.item_spacing.y);
+            let wanted = body.width() + rows;
             crate::docks::grow(dock, Tab::Map, wanted - body.height());
         }
     }
