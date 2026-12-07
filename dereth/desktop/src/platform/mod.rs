@@ -37,6 +37,8 @@ pub mod keys;
 pub use dereth_client_runtime::platform::text;
 /// The modal error box: the seam is `dereth_client_runtime`'s, the OS message box is here.
 pub mod dialog;
+/// Whether the window may take the front as it opens (macOS).
+pub mod front;
 /// The window, the display, and the event pump.
 pub mod window;
 

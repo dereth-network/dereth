@@ -1164,6 +1164,13 @@ pub fn open_window(
         use winit::platform::windows::EventLoopBuilderExtWindows;
         builder.with_dpi_aware(true);
     }
+    // On macOS the app would be made active as it finishes launching, over whatever is in front:
+    // it takes the front only when the app in front started it ([`super::front`]).
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_activate_ignoring_other_apps(super::front::started_by_the_front_app());
+    }
     let mut event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
 
     let held = HeldSize::default();

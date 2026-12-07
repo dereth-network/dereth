@@ -151,4 +151,15 @@ pub static ROWS: &[Behaviour] = &[
         station: "dereth-testkit::dat::frame::scenario_an_owned_frame_outlives_the_live_one",
         tier: Tier::Dat,
     },
+    behaviour! {
+        id: "frame.window.a-window-opened-from-behind-on-macos-stays-behind",
+        says: "On macOS the client's window takes the front as it opens only when the app in front \
+               started it (the launcher after Play, a terminal), as a window on Windows comes \
+               forward only when the program in front started it: one opened in the background \
+               (`open -g`) stays behind, and one opened plainly is brought forward by the system.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1692-MACOS-BEHIND"),
+        station: "dereth-desktop::lib::platform::front::tests::only_the_app_that_started_the_client_lets_it_take_the_front",
+        tier: Tier::Cpu,
+    },
 ];

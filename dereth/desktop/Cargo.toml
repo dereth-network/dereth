@@ -63,6 +63,11 @@ dereth-classic-fonts.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 open = "5"
 
+# Which app is in front as the window opens: the client takes the front only from the app that
+# started it.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication", "NSWorkspace"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 

@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- On a Mac, the client opened in the background stays behind.
 
 ## 0.5.5 (2026-12-07)
 - Web: no more console errors on worlds that don't publish places.
