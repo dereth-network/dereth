@@ -91,6 +91,10 @@ pub enum Entry {
     GrassFsBladeMotion,
     /// `cs_scatter` in `drawn.slang`, the compute stage.
     DrawnCsScatter,
+    /// `cs_field_scan` in `drawn.slang`, the compute stage.
+    DrawnCsFieldScan,
+    /// `cs_field_order` in `drawn.slang`, the compute stage.
+    DrawnCsFieldOrder,
     /// `vs_scatter` in `grass.slang`, the vertex stage.
     GrassVsScatter,
     /// `fs_scatter` in `grass.slang`, the fragment stage.
@@ -183,7 +187,7 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry point, in `shaders.toml`'s order.
-    pub const ALL: [Self; 88] = [Self::AirFsAir, Self::CloudShadowFsMain, Self::StampVsMain, Self::StampFsBehind, Self::StampFsRooms, Self::CopyFsMain, Self::GbufferVsMain, Self::GbufferFsMain, Self::GbufferFsForward, Self::GbufferFsEdge, Self::GbufferFsForwardAny, Self::GbufferFsEdgeAny, Self::TerrainVsMain, Self::TerrainFsMain, Self::ResolveFsVertex, Self::ResolveFsPixel, Self::CompositeFsMain, Self::CullCsMain, Self::InstancesCsChoose, Self::InstancesCsWalkCpu, Self::InstancesCsScan, Self::InstancesCsWalkScan, Self::InstancesCsWalkGroups, Self::InstancesCsWrite, Self::SortCsLocal, Self::SortCsGlobal, Self::SortCsMerge, Self::SortCsEmit, Self::SkinCsMain, Self::GbufferFsCaster, Self::LampsFsLamps, Self::MotionVsMain, Self::MotionFsMain, Self::FogVolumeCsMain, Self::DrawnVsGround, Self::DrawnFsGround, Self::DrawnVsCaster, Self::DrawnCsProbe, Self::DrawnCsGrass, Self::GrassVsBlade, Self::GrassFsBlade, Self::GrassVsBladeMotion, Self::GrassFsBladeMotion, Self::DrawnCsScatter, Self::GrassVsScatter, Self::GrassFsScatter, Self::WaterFsMain, Self::WaterFsTraced, Self::WaterCsWake, Self::LiftCsBases, Self::Bc7CsEncode, Self::ImpostorVsBake, Self::ImpostorFsBake, Self::ImpostorVsDraw, Self::ImpostorFsDraw, Self::ImpostorFsGather, Self::ImpostorFsChain, Self::ForestCsCull, Self::ForestVsFar, Self::ForestFsFar, Self::RainFsSplash, Self::RainVsFall, Self::RainFsFall, Self::RtCsInstances, Self::RtCheckCsCheck, Self::GiCsUpdate, Self::GiFsProbes, Self::GiFsScreen, Self::GiFsBlur, Self::GiTraceCsTrace, Self::RtShadowFsMain, Self::RtAoFsRays, Self::RtAoFsFilter, Self::UpscaleInputsCsMain, Self::Fsr3PassesCsClearReconstructed, Self::Fsr3PassesCsPrepareInputs, Self::Fsr3PassesCsFarthestHalf, Self::Fsr3PassesCsShadingLevelZero, Self::Fsr3PassesCsShadingLevel, Self::Fsr3PassesCsShadingChange, Self::Fsr3PassesCsReactivity, Self::Fsr3PassesCsLumaInstability, Self::Fsr3PassesCsAccumulate, Self::Fsr3PassesCsRcas, Self::Fsr3PassesFsShow, Self::Fsr3PassesCsReactiveInput, Self::Fsr3PassesCsExposure, Self::Fsr3PassesFsInputsAsPictures];
+    pub const ALL: [Self; 90] = [Self::AirFsAir, Self::CloudShadowFsMain, Self::StampVsMain, Self::StampFsBehind, Self::StampFsRooms, Self::CopyFsMain, Self::GbufferVsMain, Self::GbufferFsMain, Self::GbufferFsForward, Self::GbufferFsEdge, Self::GbufferFsForwardAny, Self::GbufferFsEdgeAny, Self::TerrainVsMain, Self::TerrainFsMain, Self::ResolveFsVertex, Self::ResolveFsPixel, Self::CompositeFsMain, Self::CullCsMain, Self::InstancesCsChoose, Self::InstancesCsWalkCpu, Self::InstancesCsScan, Self::InstancesCsWalkScan, Self::InstancesCsWalkGroups, Self::InstancesCsWrite, Self::SortCsLocal, Self::SortCsGlobal, Self::SortCsMerge, Self::SortCsEmit, Self::SkinCsMain, Self::GbufferFsCaster, Self::LampsFsLamps, Self::MotionVsMain, Self::MotionFsMain, Self::FogVolumeCsMain, Self::DrawnVsGround, Self::DrawnFsGround, Self::DrawnVsCaster, Self::DrawnCsProbe, Self::DrawnCsGrass, Self::GrassVsBlade, Self::GrassFsBlade, Self::GrassVsBladeMotion, Self::GrassFsBladeMotion, Self::DrawnCsScatter, Self::DrawnCsFieldScan, Self::DrawnCsFieldOrder, Self::GrassVsScatter, Self::GrassFsScatter, Self::WaterFsMain, Self::WaterFsTraced, Self::WaterCsWake, Self::LiftCsBases, Self::Bc7CsEncode, Self::ImpostorVsBake, Self::ImpostorFsBake, Self::ImpostorVsDraw, Self::ImpostorFsDraw, Self::ImpostorFsGather, Self::ImpostorFsChain, Self::ForestCsCull, Self::ForestVsFar, Self::ForestFsFar, Self::RainFsSplash, Self::RainVsFall, Self::RainFsFall, Self::RtCsInstances, Self::RtCheckCsCheck, Self::GiCsUpdate, Self::GiFsProbes, Self::GiFsScreen, Self::GiFsBlur, Self::GiTraceCsTrace, Self::RtShadowFsMain, Self::RtAoFsRays, Self::RtAoFsFilter, Self::UpscaleInputsCsMain, Self::Fsr3PassesCsClearReconstructed, Self::Fsr3PassesCsPrepareInputs, Self::Fsr3PassesCsFarthestHalf, Self::Fsr3PassesCsShadingLevelZero, Self::Fsr3PassesCsShadingLevel, Self::Fsr3PassesCsShadingChange, Self::Fsr3PassesCsReactivity, Self::Fsr3PassesCsLumaInstability, Self::Fsr3PassesCsAccumulate, Self::Fsr3PassesCsRcas, Self::Fsr3PassesFsShow, Self::Fsr3PassesCsReactiveInput, Self::Fsr3PassesCsExposure, Self::Fsr3PassesFsInputsAsPictures];
 
     /// The source file that defines it.
     #[must_use]
@@ -233,6 +237,8 @@ impl Entry {
             Self::GrassVsBladeMotion => "grass.slang",
             Self::GrassFsBladeMotion => "grass.slang",
             Self::DrawnCsScatter => "drawn.slang",
+            Self::DrawnCsFieldScan => "drawn.slang",
+            Self::DrawnCsFieldOrder => "drawn.slang",
             Self::GrassVsScatter => "grass.slang",
             Self::GrassFsScatter => "grass.slang",
             Self::WaterFsMain => "water.slang",
@@ -328,6 +334,8 @@ impl Entry {
             Self::GrassVsBladeMotion => "vs_blade_motion",
             Self::GrassFsBladeMotion => "fs_blade_motion",
             Self::DrawnCsScatter => "cs_scatter",
+            Self::DrawnCsFieldScan => "cs_field_scan",
+            Self::DrawnCsFieldOrder => "cs_field_order",
             Self::GrassVsScatter => "vs_scatter",
             Self::GrassFsScatter => "fs_scatter",
             Self::WaterFsMain => "fs_main",
@@ -423,6 +431,8 @@ impl Entry {
             Self::GrassVsBladeMotion => Stage::Vertex,
             Self::GrassFsBladeMotion => Stage::Fragment,
             Self::DrawnCsScatter => Stage::Compute,
+            Self::DrawnCsFieldScan => Stage::Compute,
+            Self::DrawnCsFieldOrder => Stage::Compute,
             Self::GrassVsScatter => Stage::Vertex,
             Self::GrassFsScatter => Stage::Fragment,
             Self::WaterFsMain => Stage::Fragment,
@@ -518,6 +528,8 @@ impl Entry {
             Self::GrassVsBladeMotion => include_bytes!("spirv/grass.vs_blade_motion.spv"),
             Self::GrassFsBladeMotion => include_bytes!("spirv/grass.fs_blade_motion.spv"),
             Self::DrawnCsScatter => include_bytes!("spirv/drawn.cs_scatter.spv"),
+            Self::DrawnCsFieldScan => include_bytes!("spirv/drawn.cs_field_scan.spv"),
+            Self::DrawnCsFieldOrder => include_bytes!("spirv/drawn.cs_field_order.spv"),
             Self::GrassVsScatter => include_bytes!("spirv/grass.vs_scatter.spv"),
             Self::GrassFsScatter => include_bytes!("spirv/grass.fs_scatter.spv"),
             Self::WaterFsMain => include_bytes!("spirv/water.fs_main.spv"),
@@ -613,6 +625,8 @@ impl Entry {
             Self::GrassVsBladeMotion => include_bytes!("dxil/grass.vs_blade_motion.dxil"),
             Self::GrassFsBladeMotion => include_bytes!("dxil/grass.fs_blade_motion.dxil"),
             Self::DrawnCsScatter => include_bytes!("dxil/drawn.cs_scatter.dxil"),
+            Self::DrawnCsFieldScan => include_bytes!("dxil/drawn.cs_field_scan.dxil"),
+            Self::DrawnCsFieldOrder => include_bytes!("dxil/drawn.cs_field_order.dxil"),
             Self::GrassVsScatter => include_bytes!("dxil/grass.vs_scatter.dxil"),
             Self::GrassFsScatter => include_bytes!("dxil/grass.fs_scatter.dxil"),
             Self::WaterFsMain => include_bytes!("dxil/water.fs_main.dxil"),

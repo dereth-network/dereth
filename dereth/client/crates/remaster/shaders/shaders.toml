@@ -252,6 +252,18 @@ source = "drawn.slang"
 entry = "cs_scatter"
 stage = "compute"
 
+# The field's order: each tile's first place, then each place's clump, so the blades draw in the
+# same order every frame.
+[[entry]]
+source = "drawn.slang"
+entry = "cs_field_scan"
+stage = "compute"
+
+[[entry]]
+source = "drawn.slang"
+entry = "cs_field_order"
+stage = "compute"
+
 [[entry]]
 source = "grass.slang"
 entry = "vs_scatter"

@@ -39,6 +39,24 @@ const NEAR_ROOM: u32 = 450_000;
 const FAR_ROOM: u32 = 260_000;
 /// The bytes of one clump.
 const CLUMP_BYTES: u64 = 32;
+/// Tiles a side of the field's square, which reaches as far as the far clumps.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few dozen
+fn tiles_a_side() -> u32 {
+    (2.0 * FAR_REACH / TILE).ceil() as u32 + 1
+}
+/// The steps of 64 candidates a tile's placing takes at most (`drawn.slang`'s `FIELD_STEPS`).
+const FIELD_STEPS: u64 = 32;
+/// The clumps' buffer: the three rooms' clumps as drawn, the clumps set aside as placed (as many
+/// again) and each one's key (a word a clump); then for each of the three kinds each step's mask
+/// (two words) and first place a tile, each tile's steps, and each step's count in all
+/// (`drawn.slang`'s field order).
+fn clumps_bytes() -> u64 {
+    let rooms = u64::from(NEAR_ROOM + FAR_ROOM + SCATTER_ROOM);
+    let tiles = u64::from(tiles_a_side()).pow(2);
+    rooms * CLUMP_BYTES * 2 + rooms * 4 + 3 * (3 * FIELD_STEPS * tiles + tiles + FIELD_STEPS) * 4
+}
+/// The groups of the field's order pass (`drawn.slang`'s `FIELD_ORDER_GROUPS`).
+const ORDER_GROUPS: u32 = 256;
 /// Blades a clump, segments a blade and the blade's width at its root, meters: near and far.
 const NEAR_BLADES: (u32, u32, f32) = (7, 4, 0.05);
 const FAR_BLADES: (u32, u32, f32) = (4, 1, 0.13);
@@ -193,6 +211,7 @@ pub struct GrassPlan {
     draw: Pipeline,
     scatter_place: Pipeline,
     scatter_draw: Pipeline,
+    order: [Pipeline; 2],
     constants: (dereth_gfx::Buffer, u32),
     clumps: (dereth_gfx::Buffer, u32),
     args: (dereth_gfx::Buffer, u32),
@@ -215,6 +234,8 @@ pub struct GrassPass {
     scatter_place: Pipeline,
     scatter_draw: Pipeline,
     motion: Pipeline,
+    /// The field's order: each tile's first place, then each place's clump.
+    order: [Pipeline; 2],
     constants: (dereth_gfx::Buffer, u32),
     clumps: (dereth_gfx::Buffer, u32),
     args: (dereth_gfx::Buffer, u32),
@@ -284,6 +305,16 @@ impl GrassPass {
             label: "remaster flowers and pebbles placing",
             shader: shader(Entry::DrawnCsScatter),
         })?;
+        let order = [
+            gfx.create_compute_pipeline(&ComputeDesc {
+                label: "remaster grass order: the tiles",
+                shader: shader(Entry::DrawnCsFieldScan),
+            })?,
+            gfx.create_compute_pipeline(&ComputeDesc {
+                label: "remaster grass order: the clumps",
+                shader: shader(Entry::DrawnCsFieldOrder),
+            })?,
+        ];
         let motion = gfx.create_graphics_pipeline(&GraphicsDesc {
             label: "remaster grass motion",
             vertex: shader(Entry::GrassVsBladeMotion),
@@ -302,6 +333,7 @@ impl GrassPass {
             scatter_place,
             scatter_draw,
             motion,
+            order,
             last_clock: None,
             kinds: kinds(),
             pebbles: PebbleGrounds::default(),
@@ -314,7 +346,7 @@ impl GrassPass {
             clumps: bound(
                 gfx,
                 "remaster grass clumps",
-                u64::from(NEAR_ROOM + FAR_ROOM + SCATTER_ROOM) * CLUMP_BYTES,
+                clumps_bytes(),
                 BufferUsage::STORAGE,
             )?,
             args: bound(
@@ -364,8 +396,7 @@ impl GrassPass {
         let global = ground.global;
         let world_eye = Vec3::new(eye.x + global.x, eye.y + global.y, eye.z);
         let first = |c: f32| dereth_primitives::num::floor_to_i32((c - FAR_REACH) / TILE);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few dozen
-        let side = (2.0 * FAR_REACH / TILE).ceil() as u32 + 1;
+        let side = tiles_a_side();
         let mut rows: Vec<[u32; 4]> = super::shadow::frustum(clip)
             .iter()
             .map(|p| p.to_array().map(f32::to_bits))
@@ -422,6 +453,7 @@ impl GrassPass {
             scatter_place: self.scatter_place,
             scatter_draw: self.scatter_draw,
             motion: self.motion,
+            order: self.order,
             blades,
             scatter,
             constants: self.constants,
@@ -528,6 +560,34 @@ impl GrassPlan {
                     c.dispatch(self.tiles, self.tiles, 1);
                 }
             }
+            Ok(())
+        })?;
+        // The field's order, so the clumps draw in the same order every frame however the
+        // placing's threads took their slots: each tile's first place, then each clump copied
+        // into its place.
+        r.timestamp("grass order");
+        let push = drawn.grass_push(
+            self.constants.1,
+            self.clumps.1,
+            self.args.1,
+            self.stride,
+            self.weather.0,
+        );
+        let order_touches = [
+            Touch::Buffer(self.clumps.0, Use::StorageWrite),
+            Touch::Buffer(self.args.0, Use::StorageRead),
+        ];
+        r.compute(&order_touches, |c| {
+            c.set_pipeline(self.order[0])?;
+            c.push(0, &push)?;
+            #[allow(clippy::cast_possible_truncation)] // 32
+            c.dispatch(FIELD_STEPS as u32, 3, 1);
+            Ok(())
+        })?;
+        r.compute(&order_touches, |c| {
+            c.set_pipeline(self.order[1])?;
+            c.push(0, &push)?;
+            c.dispatch(ORDER_GROUPS, 1, 1);
             Ok(())
         })
     }

@@ -1418,6 +1418,168 @@ float4 grass_ground(float2 p, out float3 color)
     return sum;
 }
 
+// --- the field's order ------------------------------------------------------------------------
+//
+// Blades meeting at one depth draw as their order says, and the placing's threads take their
+// slots in whatever order the device runs them, so the placing sets each clump aside with its
+// place in the field's own order: its tile, the step (the 64 candidates a group takes at once) it
+// was kept in, and the thread (of its group's 64) that kept it. Each step of each tile also keeps the mask of its threads that kept
+// a candidate, of each kind, so a clump's rank in its step is the threads before its own in it.
+// The order is step by step, each step tile by tile: every tile's first 64 candidates, then every
+// tile's next, so that no tile's clumps come all together, which draws more slowly.
+// `cs_field_scan` lays each step's tiles out, and `cs_field_order` copies each clump into its
+// place in the rooms the draws read, so a frame draws the same blades in the same order every
+// time.
+//
+// Past the rooms in `cells` lie the clumps set aside (as many again), each one's key (a word a
+// clump: its tile, its step and its thread), and for each kind: each step's mask a tile (two
+// words), each step's first place a tile, each tile's steps, and each step's count in all. The
+// kinds are 0 the near clumps, 1 the far, 2 the flowers and pebbles; each is drawn by its own
+// command in `blocks`, whose count the placing keeps.
+
+// A key: the tile in the high bits, then the step (FIELD_STEPS of them at most), then the thread.
+static const uint FIELD_STEPS = 32;
+static const uint FIELD_LANE_BITS = 6;
+static const uint FIELD_STEP_BITS = 5;
+
+// The rooms of all three kinds, clumps.
+uint field_rooms(uint g)
+{
+    return row_u(g, G_TILES).w + asuint(row(g, G_LOOK).w) + asuint(row(g, G_SCATTER).z);
+}
+
+// Kind `kind`'s first slot and its room.
+uint2 field_kind(uint g, uint kind)
+{
+    uint near_room = row_u(g, G_TILES).w;
+    uint far_room = asuint(row(g, G_LOOK).w);
+    if (kind == 0)
+    {
+        return uint2(0, near_room);
+    }
+    if (kind == 1)
+    {
+        return uint2(near_room, far_room);
+    }
+    return uint2(near_room + far_room, asuint(row(g, G_SCATTER).z));
+}
+
+uint field_tiles(uint g)
+{
+    uint side = row_u(g, G_TILES).x;
+    return side * side;
+}
+
+// The bytes where each part begins.
+uint field_aside_at(uint g)
+{
+    return field_rooms(g) * CLUMP_BYTES;
+}
+
+uint field_keys_at(uint g)
+{
+    return field_aside_at(g) * 2;
+}
+
+uint field_mask_at(uint g, uint kind, uint step, uint tile)
+{
+    return field_keys_at(g) + field_rooms(g) * 4 + ((kind * FIELD_STEPS + step) * field_tiles(g) + tile) * 8;
+}
+
+uint field_first_at(uint g, uint kind, uint step, uint tile)
+{
+    return field_mask_at(g, 3, 0, 0) + ((kind * FIELD_STEPS + step) * field_tiles(g) + tile) * 4;
+}
+
+uint field_steps_at(uint g, uint kind, uint tile)
+{
+    return field_first_at(g, 3, 0, 0) + (kind * field_tiles(g) + tile) * 4;
+}
+
+uint field_total_at(uint g, uint kind, uint step)
+{
+    return field_steps_at(g, 3, 0) + (kind * FIELD_STEPS + step) * 4;
+}
+
+// Each step's threads that kept a candidate: the near (or only) kind's two words, then the far's.
+groupshared uint gs_field_marks[FIELD_STEPS * 4];
+
+// The group's marks cleared before it places. Every lane of the group calls it.
+void field_marks_begin(uint lane)
+{
+    for (uint w = lane; w < FIELD_STEPS * 4; w += 64)
+    {
+        gs_field_marks[w] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+// Tile `tile` has `steps` steps of kind `kind` this frame (none where it is out of the view).
+void field_steps(uint g, uint kind, uint tile, uint steps, uint lane)
+{
+    if (lane == 0)
+    {
+        rw_buffers[NonUniformResourceIndex(push.cells)].Store(field_steps_at(g, kind, tile), steps);
+    }
+}
+
+// Candidate `k` of tile `tile` kept, clump (`a`, `b`) of kind `kind`: marked in its step, and set
+// aside in the next free slot of its kind's room with its key; none where the room is full.
+void field_keep(uint g, uint kind, uint tile, uint k, uint4 a, uint4 b)
+{
+    uint step = k / 64;
+    uint lane = k % 64;
+    InterlockedOr(gs_field_marks[step * 4 + (kind == 1 ? 2 : 0) + lane / 32], 1u << (lane % 32));
+    uint stride = push.first;
+    uint slot;
+    rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * kind + stride - 12, 1, slot);
+    uint2 room = field_kind(g, kind);
+    if (slot >= room.y)
+    {
+        // No room: the count is taken back, so the draw never reads past the room.
+        uint unused;
+        rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * kind + stride - 12, 0xFFFFFFFFu, unused);
+        return;
+    }
+    uint index = room.x + slot;
+    RWByteAddressBuffer out_clumps = rw_buffers[NonUniformResourceIndex(push.cells)];
+    out_clumps.Store4(field_aside_at(g) + index * CLUMP_BYTES, a);
+    out_clumps.Store4(field_aside_at(g) + index * CLUMP_BYTES + 16, b);
+    out_clumps.Store(field_keys_at(g) + index * 4,
+                     (((tile << FIELD_STEP_BITS) | step) << FIELD_LANE_BITS) | lane);
+}
+
+// The group's marks written for tile `tile`, its `steps` steps of kinds `kinds.x` (the near or
+// only kind) and `kinds.y` (the far; none where it is 3). Every lane of the group calls it.
+void field_marks_end(uint g, uint2 kinds, uint tile, uint steps, uint lane)
+{
+    GroupMemoryBarrierWithGroupSync();
+    RWByteAddressBuffer cells = rw_buffers[NonUniformResourceIndex(push.cells)];
+    for (uint w = lane; w < steps * 4; w += 64)
+    {
+        uint kind = w % 4 < 2 ? kinds.x : kinds.y;
+        if (kind < 3)
+        {
+            cells.Store(field_mask_at(g, kind, w / 4, tile) + (w % 2) * 4, gs_field_marks[w]);
+        }
+    }
+    field_steps(g, kinds.x, tile, steps, lane);
+    if (kinds.y < 3)
+    {
+        field_steps(g, kinds.y, tile, steps, lane);
+    }
+}
+
+// How many of step `step` of tile `tile`'s threads kept a candidate of kind `kind`, before lane
+// `before` (all 64 for all of them).
+uint field_kept(uint g, uint kind, uint step, uint tile, uint before)
+{
+    uint2 m = buffers[NonUniformResourceIndex(push.cells)].Load2(field_mask_at(g, kind, step, tile));
+    uint low = before >= 32 ? 0xFFFFFFFFu : (1u << before) - 1u;
+    uint high = before >= 64 ? 0xFFFFFFFFu : (before > 32 ? (1u << (before - 32)) - 1u : 0u);
+    return countbits(m.x & low) + countbits(m.y & high);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
@@ -1425,6 +1587,7 @@ void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     uint g = push.patches;
     uint4 tiles = row_u(g, G_TILES);
     int2 tile = int2(asint(tiles.y) + int(group.x), asint(tiles.z) + int(group.y));
+    uint tile_index = group.y * tiles.x + group.x;
     float4 field = row(g, G_FIELD);
     float4 eye4 = row(g, G_EYE);
     float3 eye = eye4.xyz;
@@ -1436,6 +1599,8 @@ void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     float tile_dist = length(centre - eye.xy);
     if (tile_dist - GRASS_TILE > far_reach)
     {
+        field_steps(g, 0, tile_index, 0, local.x);
+        field_steps(g, 1, tile_index, 0, local.x);
         return;
     }
     float3 c3 = float3(centre, retail_at(origin + 0.5 * GRASS_TILE).x);
@@ -1444,6 +1609,8 @@ void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
         float4 plane = row(g, G_PLANES + pl);
         if (dot(plane.xyz, c3) + plane.w < -GRASS_TILE)
         {
+            field_steps(g, 0, tile_index, 0, local.x);
+            field_steps(g, 1, tile_index, 0, local.x);
             return;
         }
     }
@@ -1453,7 +1620,9 @@ void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     uint far_count = tile_dist + GRASS_TILE > near_reach - hand ? uint(look.y * GRASS_TILE * GRASS_TILE + 0.5) : 0;
     uint tile_seed = grass_hash(uint(tile.x) * 73856093u ^ uint(tile.y) * 19349663u);
     float4 water = row(push.drawn, D_WATER);
-    for (uint k = local.x; k < near_count + far_count; k += 64)
+    uint candidates = min(near_count + far_count, FIELD_STEPS * 64);
+    field_marks_begin(local.x);
+    for (uint k = local.x; k < candidates; k += 64)
     {
         bool far = k >= near_count;
         uint h = grass_hash(tile_seed ^ ((k + (far ? 0x5bd1e995u : 0u)) * 0x9E3779B9u));
@@ -1526,27 +1695,14 @@ void cs_grass(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
         float macro = value_noise(p, 23.0);
         float dry = saturate(grows.z + (macro - 0.5) * 0.5);
         float3 color = saturate(ground_color * lerp(0.9, 1.08, value_noise(p + float2(3.0, 9.0), 11.0)));
-        uint slot;
-        uint at = far ? 1 : 0;
-        uint stride = push.first;
-        rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * at + stride - 12, 1, slot);
-        uint room = far ? asuint(look.w) : tiles.w;
-        if (slot >= room)
-        {
-            // No room: the count is taken back, so the draw never reads past the room.
-            uint unused;
-            rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * at + stride - 12, 0xFFFFFFFFu, unused);
-            continue;
-        }
-        uint index = (far ? tiles.w : 0) + slot;
         uint packed = uint(color.r * 255.0 + 0.5) | (uint(color.g * 255.0 + 0.5) << 8)
             | (uint(color.b * 255.0 + 0.5) << 16) | (uint(dry * 255.0 + 0.5) << 24);
         // Survivors of the thinning stand a little wider.
         float wider = min(1.0 / sqrt(max(keep, 0.2)), 2.0);
-        RWByteAddressBuffer out_clumps = rw_buffers[NonUniformResourceIndex(push.cells)];
-        out_clumps.Store4(index * CLUMP_BYTES, asuint(float4(pf, ground - 0.03, tall)));
-        out_clumps.Store4(index * CLUMP_BYTES + 16, uint4(h3, packed, asuint(wider), asuint(scale)));
+        field_keep(g, far ? 1 : 0, tile_index, k, asuint(float4(pf, ground - 0.03, tall)),
+                   uint4(h3, packed, asuint(wider), asuint(scale)));
     }
+    field_marks_end(g, uint2(0, 1), tile_index, (candidates + 63) / 64, local.x);
 }
 
 // --- flowers and small scatter ----------------------------------------------------------------
@@ -1581,6 +1737,7 @@ void cs_scatter(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     uint4 tiles = row_u(g, G_TILES);
     float4 sc = row(g, G_SCATTER);
     int2 tile = int2(asint(tiles.y) + int(group.x), asint(tiles.z) + int(group.y));
+    uint tile_index = group.y * tiles.x + group.x;
     float4 field = row(g, G_FIELD);
     float3 eye = row(g, G_EYE).xyz;
     float reach = sc.y;
@@ -1589,6 +1746,7 @@ void cs_scatter(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
     float tile_dist = length(centre - eye.xy);
     if (tile_dist - GRASS_TILE > reach)
     {
+        field_steps(g, 2, tile_index, 0, local.x);
         return;
     }
     float3 c3 = float3(centre, retail_at(origin + 0.5 * GRASS_TILE).x);
@@ -1597,12 +1755,14 @@ void cs_scatter(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
         float4 plane = row(g, G_PLANES + pl);
         if (dot(plane.xyz, c3) + plane.w < -GRASS_TILE)
         {
+            field_steps(g, 2, tile_index, 0, local.x);
             return;
         }
     }
-    uint count = uint(sc.x * GRASS_TILE * GRASS_TILE + 0.5);
+    uint count = min(uint(sc.x * GRASS_TILE * GRASS_TILE + 0.5), FIELD_STEPS * 64);
     uint tile_seed = grass_hash(uint(tile.x) * 83492791u ^ uint(tile.y) * 2971215073u);
     float4 water = row(push.drawn, D_WATER);
+    field_marks_begin(local.x);
     for (uint k = local.x; k < count; k += 64)
     {
         uint h = grass_hash(tile_seed ^ (k * 0x9E3779B9u));
@@ -1691,18 +1851,108 @@ void cs_scatter(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
             color = lerp(float3(gray, gray, gray), ground_color, 0.4) * lerp(0.75, 1.3, grass_unit(grass_hash(h2)));
             size = lerp(0.04, 0.13, pow(grass_unit(grass_hash(h3 ^ 0x51ED27u)), 2.0));
         }
-        uint slot;
-        uint stride = push.first;
-        rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * 2 + stride - 12, 1, slot);
-        if (slot >= asuint(sc.z))
+        field_keep(g, 2, tile_index, k, asuint(float4(pf, ground - 0.01, size * sc.w * scale)),
+                   uint4(h3, pack_color(color, flower ? 1u : 0u), asuint(1.0), asuint(scale)));
+    }
+    field_marks_end(g, uint2(2, 3), tile_index, (count + 63) / 64, local.x);
+}
+
+groupshared uint gs_field_sums[256];
+
+// Each step's first place for each tile, from that step's counts of the tiles before it, in the
+// tiles' order, and the step's count in all; a step a tile has not got counts none. A group of
+// 256 a step and kind (FIELD_STEPS by 3 of them), each thread a run of tiles.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void cs_field_scan(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+    uint g = push.patches;
+    uint step = group.x;
+    uint kind = group.y;
+    uint tiles = field_tiles(g);
+    uint per = (tiles + 255) / 256;
+    uint from = min(local.x * per, tiles);
+    uint to = min(from + per, tiles);
+    RWByteAddressBuffer cells = rw_buffers[NonUniformResourceIndex(push.cells)];
+    uint sum = 0;
+    for (uint t = from; t < to; t++)
+    {
+        if (step < cells.Load(field_steps_at(g, kind, t)))
         {
-            uint unused;
-            rw_buffers[NonUniformResourceIndex(push.blocks)].InterlockedAdd(stride * 2 + stride - 12, 0xFFFFFFFFu, unused);
-            continue;
+            sum += field_kept(g, kind, step, t, 64);
         }
-        uint index = tiles.w + asuint(row(g, G_LOOK).w) + slot;
-        RWByteAddressBuffer out_clumps = rw_buffers[NonUniformResourceIndex(push.cells)];
-        out_clumps.Store4(index * CLUMP_BYTES, asuint(float4(pf, ground - 0.01, size * sc.w * scale)));
-        out_clumps.Store4(index * CLUMP_BYTES + 16, uint4(h3, pack_color(color, flower ? 1u : 0u), asuint(1.0), asuint(scale)));
+    }
+    gs_field_sums[local.x] = sum;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 1; stride < 256; stride <<= 1)
+    {
+        uint add = local.x >= stride ? gs_field_sums[local.x - stride] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+        gs_field_sums[local.x] += add;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint at = gs_field_sums[local.x] - sum;
+    if (local.x == 255)
+    {
+        cells.Store(field_total_at(g, kind, step), gs_field_sums[255]);
+    }
+    for (uint t = from; t < to; t++)
+    {
+        cells.Store(field_first_at(g, kind, step, t), at);
+        if (step < cells.Load(field_steps_at(g, kind, t)))
+        {
+            at += field_kept(g, kind, step, t, 64);
+        }
+    }
+}
+
+// The field's order: each clump set aside copied into its place in its kind's room: the steps
+// before its own in all, its step's first place for its tile, and the threads before its own that
+// kept one of its kind in that step. FIELD_ORDER_GROUPS
+// groups of 64 threads, each thread every that many-th clump of each kind.
+static const uint FIELD_ORDER_GROUPS = 256;
+
+groupshared uint gs_field_step_first[3 * FIELD_STEPS];
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_field_order(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID)
+{
+    uint g = push.patches;
+    uint stride = push.first;
+    uint aside = field_aside_at(g);
+    RWByteAddressBuffer cells = rw_buffers[NonUniformResourceIndex(push.cells)];
+    // Each step's first place in its kind's room: the steps before it, in all.
+    for (uint e = local.x; e < 3 * FIELD_STEPS; e += 64)
+    {
+        uint kind = e / FIELD_STEPS;
+        uint before = 0;
+        for (uint s = 0; s < e % FIELD_STEPS; s++)
+        {
+            before += cells.Load(field_total_at(g, kind, s));
+        }
+        gs_field_step_first[e] = before;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint kind = 0; kind < 3; kind++)
+    {
+        uint2 k = field_kind(g, kind);
+        uint kept = buffers[NonUniformResourceIndex(push.blocks)].Load(stride * kind + stride - 12);
+        for (uint s = id.x; s < kept; s += FIELD_ORDER_GROUPS * 64)
+        {
+            uint from = k.x + s;
+            uint key = cells.Load(field_keys_at(g) + from * 4);
+            uint lane = key & ((1u << FIELD_LANE_BITS) - 1u);
+            uint step = (key >> FIELD_LANE_BITS) & ((1u << FIELD_STEP_BITS) - 1u);
+            uint tile = key >> (FIELD_LANE_BITS + FIELD_STEP_BITS);
+            uint place = gs_field_step_first[kind * FIELD_STEPS + step]
+                + cells.Load(field_first_at(g, kind, step, tile)) + field_kept(g, kind, step, tile, lane);
+            if (place < k.y)
+            {
+                uint to = (k.x + place) * CLUMP_BYTES;
+                cells.Store4(to, cells.Load4(aside + from * CLUMP_BYTES));
+                cells.Store4(to + 16, cells.Load4(aside + from * CLUMP_BYTES + 16));
+            }
+        }
     }
 }
