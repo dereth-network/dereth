@@ -22,6 +22,10 @@ use dereth_input::host::HostEvent;
 use dereth_input::keys::{Key, MouseButton};
 use dereth_plugin_host::{HostConfig, MemoryStorage, Package, PluginHook, PluginHost};
 
+/// Each call's time budget for the tests' plugins: the budget is not what they test, and a busy
+/// machine must not stop a plugin.
+const UNHURRIED_BUDGET_MS: f64 = 10_000.0;
+
 const CTRL: Key = Key::new(0x11, 0x1D);
 const F5: Key = Key::new(0x74, 0x3F);
 const ESCAPE: Key = Key::new(0x1B, 0x01);
@@ -66,7 +70,7 @@ fn package(id: &str, main: &str, extra: &str) -> Package {
 /// A desktop's plugin host over `packages`.
 fn plugin_host(packages: Vec<Package>) -> PluginHost {
     use dereth_plugin_api::HostCapability as C;
-    let config = HostConfig::new(
+    let mut config = HostConfig::new(
         "dereth-desktop",
         vec![
             C::Core,
@@ -77,6 +81,7 @@ fn plugin_host(packages: Vec<Package>) -> PluginHost {
             C::RetailUi,
         ],
     );
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
     let mut host = PluginHost::new(
         config,
         Box::new(dereth_plugin_lua::LuauEngine::dereth()),
