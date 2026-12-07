@@ -11,6 +11,8 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.3.6 (2026-12-07)
 - macOS, wgpu renderer: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
 - The map fills its panel again.
 
