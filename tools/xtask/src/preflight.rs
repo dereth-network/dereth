@@ -148,10 +148,28 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 
 /// What the products are built from ([`plan::Built`]), read from `cargo metadata` of each
 /// workspace a product ships from ([`plan::LOCKS`]): the main one at `root`, and the launcher's.
+///
+/// Each workspace's packages are fetched first, so the offline read finds every package the lock
+/// names, those only another platform builds included. A fetch that fails (no network) is not an
+/// error here: the offline read then says what is missing.
 fn built(root: &Path) -> Result<plan::Built, String> {
     let mut metas = Vec::new();
     for lock in plan::LOCKS {
         let manifest = root.join(lock).with_file_name("Cargo.toml");
+        let fetched = std::process::Command::new("cargo")
+            .args(["fetch", "--locked", "--manifest-path"])
+            .arg(&manifest)
+            .current_dir(root)
+            .output();
+        if let Ok(out) = &fetched {
+            if !out.status.success() {
+                eprintln!(
+                    "preflight: cargo fetch for {} did not finish; reading what is already here: {}",
+                    manifest.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+        }
         let out = std::process::Command::new("cargo")
             .args([
                 "metadata",
