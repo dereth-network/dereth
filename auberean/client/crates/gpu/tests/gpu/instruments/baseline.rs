@@ -9,6 +9,13 @@
 //! viewer builds it: the static object shadows, the clouds' shadows, the water's reflections and
 //! the placed objects' volumes of shadow on, the materials as they stand at the client's start.
 //!
+//! The frames are drawn on Vulkan on Windows, unless `WGPU_BACKEND` names another API. Direct3D 12
+//! with the edges smoothed does not draw a frame the same twice: a blended draw's samples change
+//! from one drawing to the next, as `pipelines::the_retail_device_draws_a_frame_the_same_each_time`
+//! says, so two of its captures of one build differ, and a comparison of two builds would find
+//! changes neither made. Vulkan on the same hardware draws the same frame each time. A capture is
+//! compared only with a capture made on the same API.
+//!
 //! Fixture: a hardware adapter and the end-of-retail install under `$AUBEREAN_TEST_DAT_DIR`.
 //! `AUBEREAN_RETAIL_BASELINE_DIR` names the folder the capture is written to and read from.
 
@@ -21,7 +28,7 @@ use auberean_primitives::Vec3;
 use auberean_world::sky::{day_clock, day_for};
 use dereth_primitives::num::math;
 
-use crate::common::{install, renderer};
+use crate::common::{install, renderer, Held};
 
 const W: u32 = 640;
 const H: u32 = 480;
@@ -234,10 +241,21 @@ pub(crate) fn frame(station: &Station) -> Frame {
     frame
 }
 
+/// The retail device the stations are drawn by: on Windows on Vulkan, unless `WGPU_BACKEND` names
+/// another API; elsewhere the machine's own.
+fn device() -> Held {
+    #[cfg(windows)]
+    if wgpu::Backends::from_env().is_none() {
+        return crate::common::renderer_on(wgpu::Backends::VULKAN, true);
+    }
+    renderer()
+}
+
 /// The station drawn by the retail device: its picture's texels.
 fn draw(station: &Station) -> Vec<u8> {
     let frame = frame(station);
-    let mut r = renderer();
+    let mut r = device();
+    eprintln!("{}: {}", station.name, r.adapter);
     let records = &install().records;
     let mut load = |id: u32| auberean_draw::picture::load(records, id);
     let pic = r
