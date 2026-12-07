@@ -9,7 +9,7 @@ use dereth_gfx::{
 
 use super::light::{
     air_drawn, dithered, drawn_linear, frame_rows, frame_rows_seen, free_turns, light_rows,
-    pack_lit, sequence_turns, set_rows, sky_projection, swaying,
+    mip_biased, pack_lit, sequence_turns, set_rows, sky_projection, swaying,
 };
 use super::scene::{Bucket, CULLED_BUCKETS, GROUP_BUCKETS, NONE};
 use super::{push_words, Pipelines, Renderer, Targets, BUCKET_CAPACITY};
@@ -306,18 +306,24 @@ impl Renderer {
             && frame.landscape
             && !frame.sky.is_empty()
             && !drawn.inside;
-        let rows = dithered(
-            swaying(
-                air_drawn(
-                    pack_lit(
-                        drawn_linear(frame_rows(&frame, gamma, mode, render), self.post.linear()),
-                        self.pack_look || self.landscape.air,
+        let rows = mip_biased(
+            dithered(
+                swaying(
+                    air_drawn(
+                        pack_lit(
+                            drawn_linear(
+                                frame_rows(&frame, gamma, mode, render),
+                                self.post.linear(),
+                            ),
+                            self.pack_look || self.landscape.air,
+                        ),
+                        air,
                     ),
-                    air,
+                    self.landscape.sway,
                 ),
-                self.landscape.sway,
+                dither,
             ),
-            dither,
+            self.shader_mip_bias,
         )
         .bytes();
         bytes += put(&mut self.constants, &mut self.gfx, rows.clone())?;
@@ -464,6 +470,7 @@ impl Renderer {
                 low_fog,
                 size: targets.made,
                 shared: targets.shared,
+                picture_bias: self.shader_mip_bias,
                 clouds: super::sky::cloud_map(&frame)
                     .and_then(|m| Some((m, self.scene.sky_picture(m.gfx)?, self.sampler(0)))),
             });
@@ -859,6 +866,7 @@ impl Renderer {
                 draws: &drawn.impostors,
                 constants: self.constants.index,
                 samplers,
+                sample_bias: self.shader_mip_bias,
                 weather: weather
                     .as_ref()
                     .map_or((NONE, None), |w| (w.table, Some(w.cover()))),
@@ -882,6 +890,7 @@ impl Renderer {
                 tables: &self.tables,
                 impostors: &self.impostors,
                 wrap: samplers[0],
+                sample_bias: self.shader_mip_bias,
             },
         )?;
         let l = self.landscape;

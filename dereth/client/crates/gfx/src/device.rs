@@ -63,6 +63,11 @@ pub struct Native {
     /// `bufferDeviceAddress`, `accelerationStructure` and `rayQuery`): only then does the layer
     /// trace rays.
     pub ray_queries: bool,
+    /// Whether the device gives its Metal objects (`VK_EXT_metal_objects`, on a portability
+    /// implementation over Metal) and its instance was made to export its device and queue: then
+    /// the layer makes its timeline and its images to be exported too (on macOS,
+    /// `Device::metal_objects` gives them).
+    pub metal_objects: bool,
 }
 
 impl std::fmt::Debug for Native {
@@ -220,6 +225,46 @@ pub struct Caps {
     /// Whether a blend takes its factors from the fragment's second output
     /// ([`Factor::Src1Alpha`](crate::Factor::Src1Alpha)).
     pub dual_source_blend: bool,
+    /// Whether a sampler takes a level bias of its own ([`SamplerDesc::lod_bias`]). A portability
+    /// implementation (MoltenVK, over Metal) may not: there a sampler is made with none, and a
+    /// shader that wants the bias lays it on its samples itself.
+    ///
+    /// [`SamplerDesc::lod_bias`]: crate::SamplerDesc::lod_bias
+    pub sampler_lod_bias: bool,
+}
+
+/// Whether a device of `pd`, made with the portability subset's features it has (as a device made
+/// here or by the ordinary renderer is), lets a sampler take a level bias: always without the
+/// portability subset, which only lists what an implementation cannot do.
+pub(crate) fn sampler_takes_bias(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
+    match portability_subset(instance, pd) {
+        None => true,
+        Some(subset) => subset.sampler_mip_lod_bias == vk::TRUE,
+    }
+}
+
+/// The portability subset's features of `pd`, when it is a portability implementation.
+fn portability_subset(
+    instance: &ash::Instance,
+    pd: vk::PhysicalDevice,
+) -> Option<vk::PhysicalDevicePortabilitySubsetFeaturesKHR<'static>> {
+    // SAFETY: a pure query.
+    let listed = unsafe { instance.enumerate_device_extension_properties(pd) }
+        .unwrap_or_default()
+        .iter()
+        .any(|e| {
+            e.extension_name_as_c_str()
+                .is_ok_and(|n| n == ash::khr::portability_subset::NAME)
+        });
+    if !listed {
+        return None;
+    }
+    let mut subset = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
+    let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut subset);
+    // SAFETY: a pure query on a live physical device into live locals.
+    unsafe { instance.get_physical_device_features2(pd, &mut query) };
+    subset.p_next = std::ptr::null_mut();
+    Some(subset)
 }
 
 /// When something the device holds may go: the timeline value a submission of its own signals,
@@ -276,6 +321,8 @@ pub struct Device {
     pub(crate) pool: vk::CommandPool,
     pub(crate) free_commands: Vec<vk::CommandBuffer>,
     pub(crate) timeline: vk::Semaphore,
+    /// The device gives its Metal objects, and makes what it holds to be exported ([`Native`]).
+    pub(crate) metal_objects: bool,
     pub(crate) next_value: u64,
     /// The newest adopted frame known finished, and the newest recorded.
     pub(crate) finished_frame: i64,
@@ -514,6 +561,7 @@ impl Device {
                     queue,
                     queue_family: family,
                     ray_queries,
+                    metal_objects: false,
                 };
                 let mut d = Self::build(native, desc, true)?;
                 d.debug = messenger;
@@ -618,16 +666,14 @@ impl Device {
             .push_next(&mut want.v11)
             .push_next(&mut want.v12)
             .push_next(&mut want.v13);
-        // SAFETY: a pure query.
-        let portability = unsafe { instance.enumerate_device_extension_properties(pd) }
-            .unwrap_or_default()
-            .iter()
-            .any(|e| {
-                e.extension_name_as_c_str()
-                    .is_ok_and(|n| n == ash::khr::portability_subset::NAME)
-            });
-        if portability {
+        // A portability implementation must have its extension enabled, and is made with every
+        // feature of its subset it has, as the ordinary renderer makes its device.
+        let mut subset = portability_subset(instance, pd);
+        if subset.is_some() {
             extensions.push(ash::khr::portability_subset::NAME.as_ptr());
+        }
+        if let Some(subset) = subset.as_mut() {
+            f2 = f2.push_next(subset);
         }
         if traces {
             f2 = f2.push_next(&mut accel).push_next(&mut query);
@@ -669,6 +715,7 @@ impl Device {
             queue,
             queue_family: family,
             ray_queries,
+            metal_objects,
         } = native;
         // SAFETY: pure queries on a live physical device.
         let (props, families, features) = unsafe {
@@ -732,6 +779,7 @@ impl Device {
             ray_queries,
             indirect_count,
             dual_source_blend,
+            sampler_lod_bias: sampler_takes_bias(&instance, physical),
         };
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
@@ -755,7 +803,14 @@ impl Device {
         let mut timeline_type = vk::SemaphoreTypeCreateInfo::default()
             .semaphore_type(vk::SemaphoreType::TIMELINE)
             .initial_value(0);
-        let sem_info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline_type);
+        // On a device that gives its Metal objects, the timeline is made to be exported as an
+        // `MTLSharedEvent`.
+        let mut export_event = vk::ExportMetalObjectCreateInfoEXT::default()
+            .export_object_type(vk::ExportMetalObjectTypeFlagsEXT::METAL_SHARED_EVENT);
+        let mut sem_info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline_type);
+        if metal_objects {
+            sem_info = sem_info.push_next(&mut export_event);
+        }
         // SAFETY: a live local; destroyed in `Drop`.
         let timeline = vkr("vkCreateSemaphore", unsafe {
             device.create_semaphore(&sem_info, None)
@@ -789,6 +844,7 @@ impl Device {
             pool,
             free_commands: Vec::new(),
             timeline,
+            metal_objects,
             next_value: 1,
             finished_frame: -1,
             last_frame: -1,

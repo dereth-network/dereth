@@ -116,7 +116,9 @@ fn the_water_is_mirrored_only_while_water_stands_in_the_view() {
 
 /// **Water reflections draw the mirror at Full or a quarter of it**: a quarter at first, half the
 /// frame's size each way at Full and a quarter each way at Quarter, and the water reflects the
-/// same scene either way, a little softer at Quarter.
+/// same scene either way, a little softer at Quarter. The grass and the flowers stay off: their
+/// blades are laid in an order the device's threads settle anew each run, and where two meet at
+/// one depth a frame differs from another device's by a level there.
 ///
 /// Behaviour: remaster.water.quarter-reflections-draw-a-quarter-of-the-mirror
 #[test]
@@ -125,9 +127,10 @@ fn water_reflections_draw_the_mirror_at_full_or_a_quarter_of_it() {
     let store = crate::common::dats();
     let mut sizes = Vec::new();
     let mut frames = Vec::new();
-    for spec in ["", "RemasterReflections=1", "RemasterReflections=2"] {
+    for reflections in ["", ",RemasterReflections=1", ",RemasterReflections=2"] {
+        let spec = format!("RemasterGrass=0,RemasterFlowers=0{reflections}");
         let mut gpu = device();
-        let mut shot = open(&store, &mut gpu, &fresh_profile(spec), 0.0);
+        let mut shot = open(&store, &mut gpu, &fresh_profile(&spec), 0.0);
         shot.step_held(&mut gpu);
         sizes.push(shot.scene.draw.remaster_mirror_size(&mut gpu));
         frames.push(capture(&mut gpu));

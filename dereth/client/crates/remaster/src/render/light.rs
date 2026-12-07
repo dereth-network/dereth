@@ -111,7 +111,22 @@ pub fn frame_rows_seen(
     // The screen patterns held still ([`dithered`] turns them).
     r.f([0.0; 4]);
     r.f(wind_row(frame));
+    // No bias laid on the surfaces' samples by the shaders ([`mip_biased`]).
+    r.f([0.0; 4]);
     r
+}
+
+/// The frame constants' row of the levels the shaders lay on a surface's samples themselves, x;
+/// where the device's samplers take the bias, 0.
+pub const FRAME_MIP_BIAS: usize = 25;
+
+/// `rows` with the shaders laying `bias` levels on a surface's samples themselves.
+#[must_use]
+pub fn mip_biased(mut rows: Rows, bias: f32) -> Rows {
+    if let Some(r) = rows.0.get_mut(FRAME_MIP_BIAS) {
+        *r = [bias, 0.0, 0.0, 0.0].map(f32::to_bits);
+    }
+    rows
 }
 
 /// The frame constants' row that turns the screen patterns a tree's pictures are cut by.
@@ -459,20 +474,25 @@ mod tests {
         assert_eq!(lifted(&f, [0.0; 2], at(600.0)), 0.0);
     }
 
-    /// The frame's constants are 25 rows, with the ground's ambient its color's bytes times its
+    /// The frame's constants are 26 rows, with the ground's ambient its color's bytes times its
     /// level, the fog off when the frame has none, the colors in display values unless the frame
     /// is drawn linear, nothing lifted while no ground is drawn over retail's, the screen patterns
-    /// held still until a sequence of frames turns them, and the wind last.
+    /// held still until a sequence of frames turns them, the wind, and last no bias laid on the
+    /// surfaces' samples by the shaders.
     #[test]
-    fn the_frames_constants_are_twenty_five_rows() {
+    fn the_frames_constants_are_twenty_six_rows() {
         let mut f = FrameDelta::default();
         f.light.ambient_color = [255, 128, 0];
         f.light.ambient_level = 0.5;
         f.camera.projection = Mat4::IDENTITY;
         f.camera.view = Mat4::IDENTITY;
         let r = frame_rows(&f, 0.0, LightMode::Vertex, (640, 480));
-        assert_eq!(r.0.len(), 25);
+        assert_eq!(r.0.len(), 26);
         assert_eq!(r.0[24].map(f32::from_bits), wind_row(&f));
+        assert_eq!(
+            r.0[FRAME_MIP_BIAS], [0; 4],
+            "no bias laid on by the shaders"
+        );
         assert_eq!(r.0[22], [0; 4], "no ground drawn over retail's");
         assert_eq!(r.0[FRAME_DITHER], [0; 4], "the screen patterns held still");
         let row = |i: usize| r.0[i].map(f32::from_bits);
@@ -484,6 +504,21 @@ mod tests {
         let linear = drawn_linear(r.clone(), true);
         assert_eq!(linear.0[FRAME_POST][0], 1.0f32.to_bits());
         assert_eq!(drawn_linear(linear, false), r);
+    }
+
+    /// The bias the shaders lay on the surfaces' samples themselves is the frame constants' last
+    /// row's first value, and setting it changes nothing else.
+    #[test]
+    fn the_shaders_bias_is_the_last_rows_first_value() {
+        let f = FrameDelta::default();
+        let r = frame_rows(&f, 0.0, LightMode::Vertex, (640, 480));
+        let biased = mip_biased(r.clone(), -1.0);
+        assert_eq!(
+            biased.0[FRAME_MIP_BIAS].map(f32::from_bits),
+            [-1.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(FRAME_MIP_BIAS, r.0.len() - 1);
+        assert_eq!(mip_biased(biased, 0.0), r);
     }
 
     /// The screen patterns turn a step of a sequence a frame, round to the start, the cutting

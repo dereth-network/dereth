@@ -13,6 +13,7 @@ import bindless;
 import intent;
 import lift;
 import lod;
+import mip;
 import retail;
 import weather;
 
@@ -322,7 +323,7 @@ float4 texel(Item it, uint4 m, float2 uv, float alpha)
     if ((m.y & 64) != 0)
     {
         uint s = (it.flags & ITEM_TILED) != 0 ? push.wrap : push.clamp;
-        t = sample(m.x, s, uv);
+        t = sample_surface(m.x, s, uv);
     }
     uint class_detail = (it.flags & ITEM_ROOM) != 0 ? push.room_detail : push.building_detail;
     if (own_detail(push.maps, asuint(row(push.materials, it.material * 2 + 1).w), push.wrap, uv,
@@ -344,7 +345,7 @@ float4 texel(Item it, uint4 m, float2 uv, float alpha)
     }
     if (detail != 0xFFFFFFFF)
     {
-        float4 d = sample(detail, push.wrap, uv * tiling);
+        float4 d = sample_surface(detail, push.wrap, uv * tiling);
         t.rgb *= lerp(float3(1.0, 1.0, 1.0), d.rgb + (1.0 - d.a), alpha);
     }
     return t;
@@ -384,6 +385,7 @@ struct Targets
 [shader("fragment")]
 Targets fs_main(Varyings in)
 {
+    take_mip_bias(push.frame);
     if (faded(push.items, push.instances, in.item, in.position.xy)) discard;
     Item it = item_at(in.item);
     uint4 m = row_u(push.materials, it.material * 2);
@@ -416,7 +418,7 @@ Targets fs_main(Varyings in)
         uint s = (it.flags & ITEM_TILED) != 0 ? push.wrap : push.clamp;
         if (mp.x != 0xFFFFFFFF)
         {
-            float2 xy = (sample(mp.x, s, in.uv).rg * 2.0 - 1.0) * asfloat(mp.z);
+            float2 xy = (sample_surface(mp.x, s, in.uv).rg * 2.0 - 1.0) * asfloat(mp.z);
             float3 bent = float3(xy, sqrt(saturate(1.0 - dot(xy, xy))));
             float3 t3 = in.tangent.xyz - n * dot(n, in.tangent.xyz);
             if (dot(t3, t3) > 1e-12)
@@ -430,7 +432,7 @@ Targets fs_main(Varyings in)
         roughness = asfloat(mp.w);
         if (mp.y != 0xFFFFFFFF)
         {
-            roughness *= sample(mp.y, s, in.uv).g;
+            roughness *= sample_surface(mp.y, s, in.uv).g;
         }
     }
     Targets o;
@@ -455,6 +457,7 @@ Targets fs_main(Varyings in)
 [shader("fragment")]
 float4 fs_forward(Varyings in) : SV_Target0
 {
+    take_mip_bias(push.frame);
     return forward_color(in);
 }
 
@@ -478,6 +481,7 @@ struct Blend2
 [shader("fragment")]
 Blend2 fs_forward_any(Varyings in, bool front : SV_IsFrontFace)
 {
+    take_mip_bias(push.frame);
     if (culled_face(in.item, front)) discard;
     float4 o = forward_color(in);
     Blend2 out;
@@ -492,6 +496,7 @@ Blend2 fs_forward_any(Varyings in, bool front : SV_IsFrontFace)
 [shader("fragment")]
 float4 fs_edge_any(Varyings in, bool front : SV_IsFrontFace) : SV_Target0
 {
+    take_mip_bias(push.frame);
     if (culled_face(in.item, front)) discard;
     return edge_color(in);
 }
@@ -531,6 +536,7 @@ float4 forward_color(Varyings in)
 [shader("fragment")]
 float4 fs_edge(Varyings in) : SV_Target0
 {
+    take_mip_bias(push.frame);
     return edge_color(in);
 }
 
@@ -556,6 +562,7 @@ float4 edge_color(Varyings in)
 [shader("fragment")]
 void fs_caster(Varyings in)
 {
+    take_mip_bias(push.frame);
     Item it = item_at(in.item);
     uint4 m = row_u(push.materials, it.material * 2);
     if ((m.y & 1) == 0)

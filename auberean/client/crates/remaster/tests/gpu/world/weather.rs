@@ -136,12 +136,34 @@ fn brightness_moved(
 const GROUND: u8 = 1;
 const SUN: u8 = 2;
 
+/// A class no surface has: a sky pixel with only sky in the pixels round it ([`open_sky`]).
+const OPEN_SKY: u8 = 255;
+
+/// `classes` with each sky pixel (class 0) whose eight neighbours are sky too marked
+/// [`OPEN_SKY`].
+fn open_sky(classes: &[u8]) -> Vec<u8> {
+    let (w, h) = (W as usize, H as usize);
+    let mut out = classes.to_vec();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let all_sky =
+                (y - 1..=y + 1).all(|yy| (x - 1..=x + 1).all(|xx| classes[yy * w + xx] == 0));
+            if all_sky {
+                out[y * w + x] = OPEN_SKY;
+            }
+        }
+    }
+    out
+}
+
 /// **In the rain what stands out in it is wet, and the sky is untouched**: at the daytime
 /// stations in the heaviest rain, with the wet on, at least one in ten of the pixels of the land
 /// and of what stands out in the sun darkens by more than four levels in a channel, and under one
 /// in a hundred brightens by more than eight (the sheen of the overcast air seen edge on); the
-/// sky's pixels don't move by more than a level beyond the device's noise, and where the device
-/// draws a frame the same each time, not at all.
+/// open sky's pixels (sky with only sky round it) move by no more than a level, and where the
+/// device draws a frame the same each time, not at all. A sky pixel at a surface's edge is left
+/// out: a draw blended over it (a leaf's fringe) tints it without marking its class, and the rain
+/// darkens that draw as it does the rest of the surface.
 #[test]
 fn in_the_rain_what_stands_out_in_it_is_wet_and_the_sky_is_untouched() {
     let _turn = turn();
@@ -149,9 +171,10 @@ fn in_the_rain_what_stands_out_in_it_is_wet_and_the_sky_is_untouched() {
         let d = drawn(name);
         let (n, up, down) = moved(&d.dry, &d.wet, &d.classes, 4, |c| c == GROUND || c == SUN);
         let (_, bright, _) = moved(&d.dry, &d.wet, &d.classes, 8, |c| c == GROUND || c == SUN);
-        // The sky's pixels moved by more than a level, as the device's noise is counted; and by any.
-        let (sky, sky_up, sky_down) = moved(&d.dry, &d.wet, &d.classes, 1, |c| c == 0);
-        let (_, any_up, any_down) = moved(&d.dry, &d.wet, &d.classes, 0, |c| c == 0);
+        // The open sky's pixels moved by more than a level; and by any.
+        let open = open_sky(&d.classes);
+        let (sky, sky_up, sky_down) = moved(&d.dry, &d.wet, &open, 1, |c| c == OPEN_SKY);
+        let (_, any_up, any_down) = moved(&d.dry, &d.wet, &open, 0, |c| c == OPEN_SKY);
         eprintln!(
             "{name}: of {n} outdoor pixels {down} darker and {up} brighter by over 4, {bright} \
              brighter by over 8; sky {sky_up} up, {sky_down} down of {sky} by over 1, {any_up} up, \
@@ -164,7 +187,7 @@ fn in_the_rain_what_stands_out_in_it_is_wet_and_the_sky_is_untouched() {
             "{name}: the rain brightened {bright} of {n} pixels"
         );
         assert!(
-            sky_up + sky_down <= d.noise,
+            sky_up + sky_down == 0,
             "{name}: the rain moved the sky: {sky_up} up, {sky_down} down"
         );
         assert!(

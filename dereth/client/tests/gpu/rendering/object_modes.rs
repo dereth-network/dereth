@@ -398,7 +398,7 @@ fn the_client_says_which_files_a_refused_object_mode_needs_and_switches_when_the
     use dereth_client_contract::options::{landscape, store};
     store::init();
     let mut app = client(
-        dereth_dat::testing::dat_dir(),
+        crate::common::end_of_retail_alone(),
         vec![(3, "Render.Objects=Classic".to_string())],
     );
     let before = app.objects().world.scroll.added;

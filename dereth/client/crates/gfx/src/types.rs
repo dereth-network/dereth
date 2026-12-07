@@ -283,7 +283,8 @@ pub struct SamplerDesc {
     pub address_v: Address,
     /// The largest anisotropy, 1 for none.
     pub anisotropy: u32,
-    /// The bias added to the mip level.
+    /// The bias added to the mip level; none on a device whose samplers take no bias of their own
+    /// ([`Caps::sampler_lod_bias`](crate::Caps::sampler_lod_bias)).
     pub lod_bias: f32,
 }
 

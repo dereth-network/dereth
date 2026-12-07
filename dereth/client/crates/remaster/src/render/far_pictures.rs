@@ -287,7 +287,7 @@ impl FarPictures {
         makings: Vec<Making>,
         bake: Pipeline,
         scene: ((Buffer, u32), (Buffer, u32), Buffer),
-        samplers: [u32; 2],
+        (samplers, sample_bias): ([u32; 2], f32),
     ) -> MakePlan {
         MakePlan {
             makings,
@@ -300,6 +300,7 @@ impl FarPictures {
             materials: scene.1,
             indices: scene.2,
             samplers,
+            sample_bias,
         }
     }
 
@@ -325,6 +326,8 @@ pub struct MakePlan {
     materials: (Buffer, u32),
     indices: Buffer,
     samplers: [u32; 2],
+    /// The levels the shader lays on the samples itself ([`super::shader_bias`]).
+    sample_bias: f32,
 }
 
 impl MakePlan {
@@ -479,7 +482,7 @@ impl MakePlan {
                                 super::scene::NONE,
                                 self.vertices.1,
                                 self.materials.1,
-                                self.samplers,
+                                (self.samplers, self.sample_bias),
                                 v,
                                 (centre, radius),
                                 m.frame,

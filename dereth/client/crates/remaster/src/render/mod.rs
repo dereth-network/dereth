@@ -193,6 +193,9 @@ pub struct Renderer {
     /// bias asked for so far.
     ground_samplers: [u32; 2],
     ground_sampler_sets: Vec<(i32, [u32; 2])>,
+    /// The levels the shaders lay on a surface's samples themselves: the samplers' bias where the
+    /// device's samplers take none of their own ([`dereth_gfx::Caps::sampler_lod_bias`]), else 0.
+    shader_mip_bias: f32,
     targets: Option<Targets>,
     /// Whether the targets the frame uses one after another share their memory
     /// ([`Targets::shared`]), from the next size the targets are made at.
@@ -790,6 +793,7 @@ impl Renderer {
             sampler_sets: vec![(0, samplers.clone())],
             ground_samplers,
             ground_sampler_sets: vec![(0, ground_samplers)],
+            shader_mip_bias: 0.0,
             samplers,
             targets: None,
             share_targets: true,
@@ -1848,8 +1852,10 @@ impl Renderer {
         [a[0], a[1], b[0], b[1]]
     }
 
-    /// The samplers at mip bias `bias` from this frame on, made the first time it is asked for.
+    /// The samplers at mip bias `bias` from this frame on, made the first time it is asked for. A
+    /// device whose samplers take no bias makes them with none, and the shaders lay it themselves.
     fn use_mip_bias(&mut self, bias: f32) -> Result<(), dereth_gfx::Error> {
+        self.shader_mip_bias = shader_bias(self.gfx.caps(), bias);
         let key = dereth_primitives::num::to_i32((bias * 1000.0).round());
         self.ground_samplers = match self.ground_sampler_sets.iter().find(|(k, _)| *k == key) {
             Some((_, set)) => *set,
@@ -1876,6 +1882,17 @@ impl Renderer {
     /// The request a subset's texture is sampled by: 0 linear and repeating, 1 linear and held.
     fn sampler(&self, which: usize) -> u32 {
         self.samplers.get(which).map_or(0, |(_, i)| *i)
+    }
+}
+
+/// The levels the shaders lay on a surface's samples themselves for samplers biased by `bias`:
+/// none where the device's samplers take the bias ([`dereth_gfx::Caps::sampler_lod_bias`]).
+#[must_use]
+pub fn shader_bias(caps: &dereth_gfx::Caps, bias: f32) -> f32 {
+    if caps.sampler_lod_bias {
+        0.0
+    } else {
+        bias
     }
 }
 
@@ -2742,7 +2759,32 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use super::background_size;
+    use super::{background_size, shader_bias};
+
+    /// A device whose samplers take no bias of their own (a portability implementation over Metal)
+    /// has its shaders lay the samplers' bias on the samples themselves; one whose samplers take it
+    /// lays none, so its samples are the ones they were.
+    #[test]
+    fn the_shaders_lay_the_bias_only_where_the_samplers_take_none() {
+        let caps = |sampler_lod_bias| dereth_gfx::Caps {
+            name: String::new(),
+            hardware: true,
+            timestamps: true,
+            timestamp_period: 1.0,
+            bindless_textures: 1,
+            bindless_buffers: 1,
+            block_compression: true,
+            max_anisotropy: 16.0,
+            packed_float_targets: true,
+            ray_queries: false,
+            indirect_count: true,
+            dual_source_blend: true,
+            sampler_lod_bias,
+        };
+        assert_eq!(shader_bias(&caps(false), -1.0), -1.0);
+        assert_eq!(shader_bias(&caps(false), 0.0), 0.0);
+        assert_eq!(shader_bias(&caps(true), -1.0), 0.0);
+    }
 
     /// In the background the frame is half the display each way, rounded up, and never more than
     /// the player's settings made the targets: at the least render scale it is the whole of them.

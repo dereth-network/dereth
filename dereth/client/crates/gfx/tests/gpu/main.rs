@@ -15,6 +15,7 @@ mod bindless;
 mod compute;
 mod draw;
 mod rt;
+mod samplers;
 mod shared;
 mod upload;
 

@@ -475,6 +475,9 @@ pub struct ForestInputs<'a> {
     pub tables: &'a AssetTables,
     pub impostors: &'a ImpostorPass,
     pub wrap: u32,
+    /// The levels the shaders lay on the samples through `wrap` and `clamp` themselves
+    /// ([`super::shader_bias`]).
+    pub sample_bias: f32,
 }
 
 /// A model whose pictures are made on the device: what they are made of, where the space they are
@@ -1132,7 +1135,7 @@ impl ForestPass {
                 (s.materials.buffer, s.materials.index),
                 s.indices.buffer,
             ),
-            [i.wrap, i.clamp],
+            ([i.wrap, i.clamp], i.sample_bias),
         )
     }
 

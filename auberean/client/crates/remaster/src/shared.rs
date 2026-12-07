@@ -363,6 +363,7 @@ pub fn open(
         queue: raw_queue,
         queue_family: family,
         ray_queries: traces,
+        metal_objects: false,
     };
     // SAFETY: the handles are the device made above with every feature the layer requires; the
     // layer is dropped before wgpu's device (`Shared` drops it first, and a holder of the layer

@@ -8,6 +8,7 @@ module ac2_content;
 
 import bindless;
 import frame;
+import mip;
 
 // The kind a point light of a converted world's own dungeon is, after retail's point (1), spot
 // (2) and directional (3): it falls off by its own attenuation.
@@ -138,7 +139,7 @@ public bool own_detail(uint maps, uint material_maps, uint sampler, float2 uv, f
     {
         return false;
     }
-    float4 p = sample(d.x, sampler, uv * asfloat(d.y));
+    float4 p = sample_surface(d.x, sampler, uv * asfloat(d.y));
     t.rgb = saturate(t.rgb + (p.rgb - 0.5) * alpha);
     return true;
 }

@@ -195,6 +195,11 @@ impl Adopted {
         let n = gpu
             .remaster_device()
             .expect("the device has the remaster's features");
+        // The table's layout is told as the renderer's messenger hears it, where the device
+        // under-reports its support (MoltenVK), as the remaster tells it before it adopts.
+        dereth_gfx::when_layout_support_under_reported(
+            dereth_render::vulkan::layout_support_under_reported,
+        );
         let native = Native {
             entry: n.entry,
             instance: n.instance,
@@ -203,6 +208,7 @@ impl Adopted {
             queue: n.queue,
             queue_family: n.queue_family,
             ray_queries: n.ray_queries,
+            metal_objects: n.metal_objects,
         };
         // SAFETY: the handles are the live device's, made with every feature the layer needs,
         // and the hook holding the layer is dropped before the device.
@@ -376,7 +382,7 @@ fn the_ordinary_frame_is_unchanged_with_the_layer_adopted_and_drawing_nothing() 
 /// With the flag off the device asks for exactly the ordinary request: a Vulkan 1.2 instance,
 /// and of the 1.2 features timeline semaphores alone, with nothing of 1.1 or 1.3. With it on,
 /// on a device that has them, the instance is 1.3 and the device asks for the same extensions
-/// with the remaster's features added.
+/// with the remaster's features added: over Metal, the one that gives its Metal objects too.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
@@ -416,13 +422,14 @@ fn the_device_request_is_the_ordinary_one_with_the_flag_off() {
             vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true)
         )
     );
-    let (on, traces) = {
+    let (on, traces, metal) = {
         let gpu = device_checked(true, false);
         let traces = gpu.remaster_device().is_some_and(|d| d.ray_queries);
+        let metal = gpu.remaster_device().is_some_and(|d| d.metal_objects);
         let Gpu::Vulkan(v) = &gpu else {
             panic!("a Vulkan device");
         };
-        (v.device_request().lines().to_vec(), traces)
+        (v.device_request().lines().to_vec(), traces, metal)
     };
     assert_eq!(on.len(), 6, "{on:#?}");
     assert_eq!(
@@ -430,24 +437,71 @@ fn the_device_request_is_the_ordinary_one_with_the_flag_off() {
         off[0],
         "the instance differs only by its version"
     );
-    // The same device extensions, then ray queries' where the device has them.
+    // The same device extensions, with the one that gives the device's Metal objects before the
+    // portability subset's over Metal, then ray queries' where the device has them.
     let rays = [
         "VK_KHR_acceleration_structure",
         "VK_KHR_ray_query",
         "VK_KHR_deferred_host_operations",
     ];
-    let expected = if traces {
-        let ordinary = off[1].trim_end_matches(']');
-        let rays = rays.map(|r| format!("{r:?}")).join(", ");
-        if ordinary.ends_with('[') {
-            format!("{ordinary}{rays}]")
-        } else {
-            format!("{ordinary}, {rays}]")
-        }
-    } else {
-        off[1].clone()
+    let names = |line: &str| -> Vec<String> {
+        let list = line
+            .split_once('[')
+            .map_or("", |(_, l)| l.trim_end_matches(']'));
+        list.split(", ")
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
-    assert_eq!(on[1], expected, "the device extensions");
+    let mut expected = names(&off[1]);
+    if metal {
+        let subset = format!("{:?}", "VK_KHR_portability_subset");
+        let at = expected
+            .iter()
+            .position(|n| *n == subset)
+            .unwrap_or(expected.len());
+        expected.insert(at, format!("{:?}", "VK_EXT_metal_objects"));
+    }
+    if traces {
+        expected.extend(rays.map(|r| format!("{r:?}")));
+    }
+    assert_eq!(names(&on[1]), expected, "the device extensions");
     assert_ne!(on[2], off[2], "the core features add the indirect draws");
     assert_ne!(on[3], off[3], "the 1.2 features add descriptor indexing");
+}
+
+/// Over Metal, the adopted remaster device gives its Metal objects (its device, its queue and its
+/// timeline's shared event) and a texture's, with nothing reported: what is exported was made to
+/// be.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_adopted_device_gives_its_metal_objects_with_nothing_reported() {
+    let gpu = device(true);
+    assert!(
+        gpu.remaster_device().is_some_and(|d| d.metal_objects),
+        "the remaster's device gives its Metal objects"
+    );
+    let mut adopted = Adopted::new(&gpu);
+    assert!(
+        adopted.gfx.metal_objects().is_some(),
+        "the device's Metal objects"
+    );
+    let texture = adopted
+        .gfx
+        .create_texture(&dereth_gfx::TextureDesc {
+            label: "exported",
+            width: 16,
+            height: 16,
+            mips: 1,
+            format: dereth_gfx::Format::Rgba8Unorm,
+            usage: dereth_gfx::TextureUsage::SAMPLED | dereth_gfx::TextureUsage::COLOR_TARGET,
+        })
+        .expect("a texture");
+    let mtl = adopted.gfx.metal_texture(texture).expect("the texture");
+    assert!(!mtl.is_null(), "the texture's MTLTexture");
+    drop(adopted);
+    drop(gpu);
+    let errors = dereth_render::vulkan::take_validation_errors();
+    assert!(errors.is_empty(), "the validation layer: {errors:#?}");
+    crate::no_validation_errors();
 }

@@ -459,7 +459,7 @@ fn the_client_says_which_files_a_refused_style_needs_and_puts_the_option_back() 
     use dereth_client_contract::options::{landscape, store};
     store::init();
     let mut app = client(
-        dereth_dat::testing::dat_dir(),
+        crate::common::end_of_retail_alone(),
         vec![
             (3, "Render.Ground=Classic Blend".to_string()),
             (3, "Render.Sky=ClassicSoftware".to_string()),

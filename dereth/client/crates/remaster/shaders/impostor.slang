@@ -15,6 +15,7 @@
 import bindless;
 import card;
 import lod;
+import mip;
 import retail;
 import weather;
 
@@ -67,6 +68,8 @@ struct BakePush
     uint first_vertex;
     uint material;
     uint flags;
+    // The levels this shader lays on the textures' samples itself (`mip`).
+    float mip_bias;
 };
 
 struct Baked
@@ -138,12 +141,13 @@ struct BakeTargets
 [shader("fragment")]
 BakeTargets fs_bake(Baked in, uniform BakePush push)
 {
+    surface_bias = push.mip_bias;
     uint flags = in.flags;
     uint4 m = row_u(push.materials, in.material * 2);
     float4 t = float4(1.0, 1.0, 1.0, 1.0);
     if ((m.y & 64) != 0)
     {
-        t = sample(m.x, (flags & 1) != 0 ? push.wrap : push.clamp, in.uv);
+        t = sample_surface(m.x, (flags & 1) != 0 ? push.wrap : push.clamp, in.uv);
     }
     // A surface drawn under its vertices' colors.
     if ((m.y & 512) != 0)

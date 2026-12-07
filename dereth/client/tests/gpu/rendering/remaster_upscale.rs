@@ -192,6 +192,20 @@ fn lit(c: &RemasterCapture) -> usize {
         .count()
 }
 
+/// How many of `a`'s pixels the world drew, not the sky's: each display pixel judged by the class
+/// of the render pixel under it.
+fn world_pixels(a: &RemasterCapture) -> usize {
+    let (w, h) = (a.width as usize, a.height as usize);
+    let (rw, rh) = (a.render_size.0 as usize, a.render_size.1 as usize);
+    (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let class = a.class[(y * rh / h) * rw + x * rw / w];
+            class != 0 && class != 5
+        })
+        .count()
+}
+
 /// The pixels of the world, not the sky's, whose color differs by more than `levels` between two
 /// captures: each display pixel judged by the class of the render pixel under it.
 fn world_apart(a: &RemasterCapture, b: &RemasterCapture, levels: u8) -> usize {
@@ -435,10 +449,13 @@ fn the_upscaler_keeps_the_rain_falling_when_told_what_it_changed() {
 }
 
 /// **A held view settles**: at half the scale, the view and the clock held, what the world drew
-/// comes to rest: late on, few of its pixels are more than 16 levels from the frame before or from
-/// the frame a whole sequence of the jitter before (thirty-two frames at this scale). A frame that
-/// gathered nothing moves with its jitter from each frame to the next. The sky is left out: its
-/// own meshes move from frame to frame.
+/// comes to rest: late on, under one in a thousand of its pixels are more than 16 levels from the
+/// frame before (on average over the last eight frames) or from the frame a whole sequence of the
+/// jitter before (thirty-two frames at this scale). A frame that gathered nothing moves with its
+/// jitter from each frame to the next. The sky is left out: its own meshes move from frame to
+/// frame. What still moves late on is mostly a tree's dithered edge, by a count that wanders from
+/// frame to frame (from about 107 to 138 of the forest's pixels on one device) and differs a little
+/// between devices; so it is averaged, and held to a share of what the world draws.
 #[test]
 fn a_held_view_settles() {
     let _gpu = crate::common::gpu_lock();
@@ -451,16 +468,19 @@ fn a_held_view_settles() {
         };
         let frames = run(&store, &st, &on, 100, 100);
         let last = &frames[99].capture;
-        let (next, sequence) = (
-            world_apart(&frames[98].capture, last, 16),
-            world_apart(&frames[67].capture, last, 16),
-        );
+        let next = (92..100)
+            .map(|k| world_apart(&frames[k - 1].capture, &frames[k].capture, 16))
+            .sum::<usize>()
+            / 8;
+        let sequence = world_apart(&frames[67].capture, last, 16);
+        let few = world_pixels(last) / 1000;
         eprintln!(
-            "{name}: pixels more than 16 levels apart: {next} a frame on, {sequence} a sequence on"
+            "{name}: pixels more than 16 levels apart: {next} a frame on (the last eight's mean), \
+             {sequence} a sequence on, of {few} allowed"
         );
-        assert!(next <= 128, "{name}: {next} pixels apart a frame on");
+        assert!(next < few, "{name}: {next} pixels apart a frame on");
         assert!(
-            sequence <= 128,
+            sequence < few,
             "{name}: {sequence} pixels apart a sequence on"
         );
     }

@@ -584,7 +584,11 @@ impl Device {
             usage |= vk::ImageUsageFlags::TRANSFER_DST;
         }
         let mips = desc.mips.max(1);
-        let info = vk::ImageCreateInfo::default()
+        // On a device that gives its Metal objects, every image is made to be exported as an
+        // `MTLTexture`.
+        let mut export_texture = vk::ExportMetalObjectCreateInfoEXT::default()
+            .export_object_type(vk::ExportMetalObjectTypeFlagsEXT::METAL_TEXTURE);
+        let mut info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(desc.format.vk())
             .extent(vk::Extent3D {
@@ -599,6 +603,9 @@ impl Device {
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
+        if self.metal_objects {
+            info = info.push_next(&mut export_texture);
+        }
         // SAFETY: a live local; the image is owned by the entry.
         let image = vkr("vkCreateImage", unsafe {
             self.device.create_image(&info, None)
@@ -853,7 +860,11 @@ impl Device {
             .address_mode_u(address(desc.address))
             .address_mode_v(address(desc.address_v))
             .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-            .mip_lod_bias(desc.lod_bias)
+            .mip_lod_bias(if self.caps.sampler_lod_bias {
+                desc.lod_bias
+            } else {
+                0.0
+            })
             .anisotropy_enable(aniso > 1.0)
             .max_anisotropy(aniso)
             .min_lod(0.0)

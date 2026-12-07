@@ -48,3 +48,17 @@ pub mod chat;
 pub mod unanswered;
 
 pub use unanswered::unanswered_port;
+
+/// The end-of-retail data folder for a test of a look that needs the older data files, which it
+/// takes to hold none: the test fails here, saying so, when the folder holds the older set as well,
+/// since the older looks are then not refused.
+pub fn end_of_retail_alone() -> std::path::PathBuf {
+    let dir = dereth_dat::testing::dat_dir();
+    assert!(
+        !dereth_dat::locate::holds_classic_dats(&dir),
+        "{} holds the older data files (portal.dat and cell.dat) beside the end-of-retail ones, so \
+         the older looks are not refused there: this test needs the end-of-retail files alone",
+        dir.display()
+    );
+    dir
+}

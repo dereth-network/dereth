@@ -12,6 +12,7 @@ struct Push
     //   1  xy how far the picture has drifted, zw where the frame's origin lies in the world
     //   2  x how much of the sky the clouds cover, y how thick they are, z how much of them
     //      retail's hours leave showing, w the texels a side of the map
+    //   3  x the levels this shader lays on the picture's samples itself (`mip`)
     uint clouds;
     uint picture;
     uint sampler;
@@ -32,7 +33,7 @@ float extinction(float2 at, float h, float footprint)
     float2 uv = float2(lay.x + lay.y * w.x, lay.z + lay.w * w.y) + drift.xy;
     float lod = max(log2(footprint * abs(lay.y) * 256.0), 0.0);
     float cover = textures[NonUniformResourceIndex(push.picture)]
-                      .SampleLevel(samplers[NonUniformResourceIndex(push.sampler)], uv, lod)
+                      .SampleLevel(samplers[NonUniformResourceIndex(push.sampler)], uv, lod + row(push.clouds, 3).x)
                       .a
                   * look.x;
     float c = smoothstep(0.08, 1.0, cover);

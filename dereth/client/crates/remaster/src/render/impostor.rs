@@ -227,14 +227,15 @@ pub struct AtlasRow {
 /// The push words that draw view `view` of a mesh's pictures: its sphere (`centre`, `radius`),
 /// the mesh placed by `frame` in the space pictured; drawn by the draw items it names (`items`'s
 /// index) or, where `items` is `NONE`, as `own` says: its first vertex, its material and its
-/// flags.
+/// flags; its textures read through `samplers`, with `bias` levels laid on their samples by the
+/// shader itself ([`super::shader_bias`]).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bake_words(
     items: u32,
     vertices: u32,
     materials: u32,
-    samplers: [u32; 2],
+    (samplers, bias): ([u32; 2], f32),
     view: u32,
     (centre, radius): (Vec3, f32),
     frame: Mat4,
@@ -251,6 +252,7 @@ pub(crate) fn bake_words(
         words.extend_from_slice(&x.to_le_bytes());
     }
     words.extend(push_words(&own));
+    words.extend_from_slice(&bias.to_le_bytes());
     words
 }
 
@@ -323,6 +325,7 @@ pub struct ImpostorPlan {
     materials: (Buffer, u32),
     indices: Buffer,
     samplers: [u32; 2],
+    sample_bias: f32,
     /// The weather's constants, `NONE` without them, and the overhead map they read.
     weather: (u32, Option<Texture>),
     bake: Pipeline,
@@ -338,9 +341,11 @@ pub struct ImpostorInputs<'a> {
     pub frame: &'a FrameDelta,
     pub scene: &'a GpuScene,
     pub draws: &'a [ImpostorDraw],
-    /// The frame's constants, and the samplers that repeat and that hold at the edges.
+    /// The frame's constants, and the samplers that repeat and that hold at the edges, with the
+    /// levels the shaders lay on their samples themselves ([`super::shader_bias`]).
     pub constants: u32,
     pub samplers: [u32; 2],
+    pub sample_bias: f32,
     /// The weather's constants, which wet the cards out in the rain as the meshes are (`NONE`
     /// without them), and the overhead map they read.
     pub weather: (u32, Option<Texture>),
@@ -821,6 +826,7 @@ impl ImpostorPass {
             materials: (scene.materials.buffer, scene.materials.index),
             indices: scene.indices.buffer,
             samplers: inputs.samplers,
+            sample_bias: inputs.sample_bias,
             weather: inputs.weather,
             bake: self.bake,
             draw: self.draw,
@@ -867,7 +873,7 @@ impl ImpostorPass {
                                 plan.items.1,
                                 plan.vertices.1,
                                 plan.materials.1,
-                                plan.samplers,
+                                (plan.samplers, plan.sample_bias),
                                 v,
                                 (b.centre, b.radius),
                                 Mat4::IDENTITY,

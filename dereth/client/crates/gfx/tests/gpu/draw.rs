@@ -125,7 +125,9 @@ fn a_rectangle_reads_back_with_exactly_its_pixels_drawn() {
 
 /// Eight indexed draw commands, one column each by the draw item each names as its first
 /// instance, with a count of five written by a fill before the pass: exactly the first five
-/// columns are drawn, whatever the other three say, and the frame counts one indirect call.
+/// columns are drawn, whatever the other three say, and the frame counts one indirect call. A
+/// device without counted draws (MoltenVK) draws all eight, as [`dereth_gfx::Caps::indirect_count`]
+/// says, its callers making the commands past the count draw nothing.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
@@ -231,14 +233,16 @@ fn an_indirect_count_draw_draws_exactly_the_counted_commands() {
     );
     let px = crate::pixels(&d.read_texture(t, 0).expect("reads back"));
     let green = px.iter().filter(|p| **p == [0, 255, 0, 255]).count();
-    assert_eq!(green, 5 * 8 * 8, "five columns of 8 x 8");
+    let columns = if d.caps().indirect_count { 5 } else { 8 };
+    assert_eq!(green, columns * 8 * 8, "{columns} columns of 8 x 8");
     for y in 0..8 {
         assert_eq!(px[y * 64 + 39], [0, 255, 0, 255], "the fifth column");
-        assert_eq!(
-            px[y * 64 + 40],
-            [0, 0, 0, 255],
-            "the sixth column is not drawn"
-        );
+        let sixth = if columns == 5 {
+            [0, 0, 0, 255]
+        } else {
+            [0, 255, 0, 255]
+        };
+        assert_eq!(px[y * 64 + 40], sixth, "the sixth column");
     }
     crate::no_validation_errors();
 }

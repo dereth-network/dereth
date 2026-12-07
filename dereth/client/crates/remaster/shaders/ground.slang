@@ -3,6 +3,7 @@
 module ground;
 
 import bindless;
+import mip;
 import retail;
 
 // The most overlays a splat blends.
@@ -36,10 +37,12 @@ public float2 turned_step(float2 d, uint rot)
     }
 }
 
+// Texture `texture` through sampler `sampler` at `uv`, its level worked out from the steps `dx`
+// and `dy`, with this invocation's bias laid on (`mip`).
 public float4 sampled(uint texture, uint sampler, float2 uv, float2 dx, float2 dy)
 {
     return textures[NonUniformResourceIndex(texture)].SampleGrad(
-        samplers[NonUniformResourceIndex(sampler)], uv, dx, dy);
+        samplers[NonUniformResourceIndex(sampler)], uv, surface_step(dx), surface_step(dy));
 }
 
 // The rows a splat takes: its base, an overlay each, then the maps of its base and of each

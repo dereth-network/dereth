@@ -46,6 +46,7 @@ impl Remaster {
             queue: device.queue,
             queue_family: device.queue_family,
             ray_queries: device.ray_queries,
+            metal_objects: device.metal_objects,
         };
         let depth = dereth_gfx::Format::from_vk(device.depth_format).ok_or_else(|| {
             dereth_gfx::Error::Unsupported(format!(

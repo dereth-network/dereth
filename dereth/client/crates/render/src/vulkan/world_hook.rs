@@ -34,6 +34,9 @@ pub(super) struct RemasterSeam {
     pub queue_family: u32,
     /// It was made with what ray queries need.
     pub ray_queries: bool,
+    /// It gives its Metal objects (`VK_EXT_metal_objects`), its instance made to export its device
+    /// and queue.
+    pub metal_objects: bool,
     hook: Option<Box<dyn WorldHook>>,
     failed: Option<String>,
     /// The frame's pass that keeps its depth, and the pass that resumes the frame.
@@ -49,13 +52,14 @@ impl RemasterSeam {
         requested: bool,
         granted: bool,
         queue_family: u32,
-        ray_queries: bool,
+        (ray_queries, metal_objects): (bool, bool),
     ) -> Self {
         Self {
             requested,
             granted,
             queue_family,
             ray_queries,
+            metal_objects,
             ..Self::default()
         }
     }
@@ -94,6 +98,10 @@ pub struct RemasterDevice {
     /// Whether the device was made with what ray queries need ([`RAY_QUERY_EXTENSIONS`],
     /// `bufferDeviceAddress`, `accelerationStructure` and `rayQuery`).
     pub ray_queries: bool,
+    /// Whether the device gives its Metal objects (`VK_EXT_metal_objects`, on a portability
+    /// implementation over Metal), its instance made to export its device and queue: then what is
+    /// made on it to be exported (its timeline, its images) is made to be.
+    pub metal_objects: bool,
 }
 
 impl std::fmt::Debug for RemasterDevice {
@@ -450,6 +458,7 @@ impl Gpu {
             color_format: super::BACK_BUFFER_FORMAT,
             depth_format: self.depth_format,
             ray_queries: self.remaster.ray_queries,
+            metal_objects: self.remaster.metal_objects,
         })
     }
 

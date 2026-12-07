@@ -593,6 +593,9 @@ pub(crate) struct AirAsk {
     /// Retail's cloud picture, with the clouds' shadow map's place for it, and the sampler that
     /// repeats it, by their indices in the table: none when the clouds do not shade the land.
     pub clouds: Option<(CloudMap, u32, u32)>,
+    /// The levels the shadow map's shader lays on the picture's samples itself: the sampler's
+    /// bias where the device's samplers take none of their own, else 0.
+    pub picture_bias: f32,
 }
 
 fn shader(e: Entry) -> Shader<'static> {
@@ -652,7 +655,7 @@ impl SkyPass {
             fog_constants: PerFrame::new(d, "remaster fog constants", 80, Default::default())?,
             air_copy: None,
             cloud_shadow: None,
-            cloud_constants: PerFrame::new(d, "remaster cloud constants", 48, Default::default())?,
+            cloud_constants: PerFrame::new(d, "remaster cloud constants", 64, Default::default())?,
             fog_volume: None,
         })
     }
@@ -822,11 +825,12 @@ impl SkyPass {
                         t
                     }
                 };
-                let mut bytes = Vec::with_capacity(48);
+                let mut bytes = Vec::with_capacity(64);
                 for v in [
                     map.laying,
                     map.drift,
                     [map.cover, map.depth, map.showing, CLOUD_MAP_SIZE as f32],
+                    [ask.picture_bias, 0.0, 0.0, 0.0],
                 ] {
                     for x in v {
                         bytes.extend_from_slice(&x.to_le_bytes());

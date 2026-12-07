@@ -737,6 +737,11 @@ fn load_entry() -> Result<ash::Entry, RenderError> {
 /// that had already made and dropped many devices, never in the first. So the first device made
 /// in a process also makes one bare instance that is never destroyed, with its own handle on the
 /// loader: the driver is loaded once and stays loaded.
+/// A device as [`Gpu::create_device`] makes it: the device and its queue, what its portability
+/// subset allows, whether it has the remaster's features, whether it has the ray queries' and gives
+/// its Metal objects, and whether it reports its faults.
+type MadeDevice = (ash::Device, vk::Queue, Subset, bool, (bool, bool), bool);
+
 fn pinned_entry() -> Result<ash::Entry, RenderError> {
     static PINNED: std::sync::OnceLock<(ash::Entry, Option<ash::Instance>)> =
         std::sync::OnceLock::new();
@@ -827,18 +832,19 @@ impl Gpu {
             );
         }
         let adapter_driver = driver_line(&instance, physical_device);
-        let (device, queue, allows, granted, ray_queries, faults) = Self::create_device(
-            &instance,
-            physical_device,
-            queue_family,
-            surface.is_some(),
-            &features,
-            (remaster && allowed, rays),
-            asked.1,
-            &mut request,
-        )?;
+        let (device, queue, allows, granted, (ray_queries, metal_objects), faults) =
+            Self::create_device(
+                &instance,
+                physical_device,
+                queue_family,
+                surface.is_some(),
+                &features,
+                (remaster && allowed, rays),
+                asked.1,
+                &mut request,
+            )?;
         #[cfg(not(feature = "remaster"))]
-        let _ = (granted, ray_queries);
+        let _ = (granted, ray_queries, metal_objects);
         let fault_report = faults.then(|| ash::ext::device_fault::Device::new(&instance, &device));
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
@@ -1066,7 +1072,12 @@ impl Gpu {
             #[cfg(feature = "test-support")]
             digest: RefCell::new(digest::FrameDigest::default()),
             #[cfg(feature = "remaster")]
-            remaster: world_hook::RemasterSeam::new(remaster, granted, queue_family, ray_queries),
+            remaster: world_hook::RemasterSeam::new(
+                remaster,
+                granted,
+                queue_family,
+                (ray_queries, metal_objects),
+            ),
         };
         gpu.create_target()?;
         if gpu.surface.is_some() {
@@ -1182,11 +1193,24 @@ impl Gpu {
             .application_name(c"dereth-client")
             .engine_name(c"dereth-render")
             .api_version(api);
-        let info = vk::InstanceCreateInfo::default()
+        // A portability implementation (MoltenVK, over Metal) asked for the remaster gives its
+        // device's Metal objects (`VK_EXT_metal_objects`), which an instance gives its device and
+        // queue for only when it is made to.
+        let mut export_device = vk::ExportMetalObjectCreateInfoEXT::default()
+            .export_object_type(vk::ExportMetalObjectTypeFlagsEXT::METAL_DEVICE);
+        let mut export_queue = vk::ExportMetalObjectCreateInfoEXT::default()
+            .export_object_type(vk::ExportMetalObjectTypeFlagsEXT::METAL_COMMAND_QUEUE);
+        let mut info = vk::InstanceCreateInfo::default()
             .application_info(&app)
             .enabled_extension_names(&extensions)
             .enabled_layer_names(&layers)
             .flags(flags);
+        if cfg!(target_os = "macos") && remaster && has_ext(ash::khr::portability_enumeration::NAME)
+        {
+            info = info
+                .push_next(&mut export_device)
+                .push_next(&mut export_queue);
+        }
         // SAFETY: every pointer in `info` is to a live local or a `'static` name.
         let instance = vkr("vkCreateInstance", unsafe {
             entry.create_instance(&info, None)
@@ -1308,7 +1332,7 @@ impl Gpu {
         (remaster, rays): (bool, bool),
         asked: &[&'static CStr],
         request: &mut DeviceRequest,
-    ) -> Result<(ash::Device, vk::Queue, Subset, bool, bool, bool), RenderError> {
+    ) -> Result<MadeDevice, RenderError> {
         // SAFETY: a pure query.
         let available = vkr("vkEnumerateDeviceExtensionProperties", unsafe {
             instance.enumerate_device_extension_properties(pd)
@@ -1336,9 +1360,11 @@ impl Gpu {
                 extensions.push(name.as_ptr());
             }
         }
-        // The Metal objects behind the device's, for what only Metal offers.
-        #[cfg(target_os = "macos")]
-        if remaster && has(ash::ext::metal_objects::NAME) {
+        // The Metal objects behind the device's, for what only Metal offers. The instance was made
+        // to export them where the remaster was asked for ([`Self::create_instance`]).
+        let metal_objects =
+            cfg!(target_os = "macos") && remaster && has(ash::ext::metal_objects::NAME);
+        if metal_objects {
             extensions.push(ash::ext::metal_objects::NAME.as_ptr());
         }
         let portability = has(ash::khr::portability_subset::NAME);
@@ -1453,7 +1479,14 @@ impl Gpu {
         })?;
         // SAFETY: the family was chosen from the device's own list.
         let queue = unsafe { device.get_device_queue(family, 0) };
-        Ok((device, queue, allows, granted, ray_queries, faults))
+        Ok((
+            device,
+            queue,
+            allows,
+            granted,
+            (ray_queries, metal_objects),
+            faults,
+        ))
     }
 
     fn pick_depth_format(

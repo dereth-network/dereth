@@ -21,6 +21,7 @@
 // would stand against the sky as a spike out of all proportion to the hill under it.
 import bindless;
 import card;
+import mip;
 import retail;
 import weather;
 import world;
@@ -428,6 +429,7 @@ Targets fs_made(Far in, DrawPush push, uint4 words)
 [shader("fragment")]
 Targets fs_far(Far in, uniform DrawPush push)
 {
+    take_mip_bias(push.frame);
     float4 quad = row(push.models, in.model * MODEL_ROWS + M_QUAD);
     float4 color = row(push.models, in.model * MODEL_ROWS + M_COLOR);
     uint4 words = row_u(push.models, in.model * MODEL_ROWS + M_WORDS);
@@ -452,12 +454,12 @@ Targets fs_far(Far in, uniform DrawPush push)
     float2 gx = ddx(in.uv) / grid * bias;
     float2 gy = ddy(in.uv) / grid * bias;
     SamplerState wrap = samplers[NonUniformResourceIndex(push.clamp)];
-    float4 base = textures[NonUniformResourceIndex(words.x)].SampleGrad(wrap, at, gx, gy) * color;
+    float4 base = textures[NonUniformResourceIndex(words.x)].SampleGrad(wrap, at, surface_step(gx), surface_step(gy)) * color;
     if (base.a < quad.w)
     {
         discard;
     }
-    float4 nd = textures[NonUniformResourceIndex(words.y)].SampleGrad(wrap, at, gx, gy);
+    float4 nd = textures[NonUniformResourceIndex(words.y)].SampleGrad(wrap, at, surface_step(gx), surface_step(gy));
     float3 normal = nd.xyz * 2.0 - 1.0;
     // Where the surface stands in the model's own space: across the view's picture, up its height,
     // and along the view by its depth.

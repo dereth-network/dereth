@@ -19,6 +19,7 @@
 // water and the weather is drawn, how much of it is puddle).
 import bindless;
 import ground;
+import mip;
 import retail;
 import weather;
 import world;
@@ -1096,6 +1097,7 @@ float3 flower_specks(float3 c, float2 p, float dist, float foot, float reach)
 [shader("fragment")]
 Targets fs_ground(Varyings in)
 {
+    take_mip_bias(push.frame);
     float2 p = in.world.xy;
     float dist = in.world.w;
     // The steps across the screen, taken before any branch.

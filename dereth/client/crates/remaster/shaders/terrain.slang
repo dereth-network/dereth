@@ -6,6 +6,7 @@
 // bakes it, and fogged per vertex.
 import bindless;
 import ground;
+import mip;
 import retail;
 import weather;
 
@@ -122,10 +123,11 @@ struct Targets
 [shader("fragment")]
 Targets fs_main(Varyings in)
 {
+    take_mip_bias(push.frame);
     // The steps across the screen are taken before any branch, so every splat sample has them.
     float2 dx = ddx(in.uv);
     float2 dy = ddy(in.uv);
-    float4 t = in.texture != 0xFFFFFFFF ? sample(in.texture, push.clamp, in.uv) : float4(1.0, 1.0, 1.0, 1.0);
+    float4 t = in.texture != 0xFFFFFFFF ? sample_surface(in.texture, push.clamp, in.uv) : float4(1.0, 1.0, 1.0, 1.0);
     // The water's share of the ground at the pixel: from the splat's layers, or the cell's own
     // kind under a composite.
     float water = in.kind == KIND_WATER ? 1.0 : 0.0;
