@@ -10,6 +10,8 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 
+## 0.5.18 (2026-12-07)
+
 ## 0.5.17 (2026-12-05)
 - The launcher says when a newer New Dereth land is out, and asks hosts to rebuild.
 
