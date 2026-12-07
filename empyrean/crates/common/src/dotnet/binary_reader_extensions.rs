@@ -28,6 +28,10 @@ impl BinaryReader<'_> {
     /// two from 256 characters up, where the client's two-byte form starts at 128, so a string of
     /// 128–254 characters kept a stray leading character; and it decoded the text as UTF-8.
     ///
+    /// **Except a zero length, read as ACE reads it.** When the one-byte length is 0 but the count
+    /// holds more than that byte, the text is the rest of the counted bytes, less trailing NUL
+    /// padding. The retail client never writes that; OpenAC does (see the comment at that branch).
+    ///
     /// # Errors
     /// [`ReadError::EndOfStream`] when the count, the length or the text runs past the end.
     pub fn read_string32l(&mut self) -> Result<String, ReadError> {
@@ -56,7 +60,18 @@ impl BinaryReader<'_> {
                 (((u32::from(b0 & 0x3F) << 8) | u32::from(b1)) << 16) | u32::from(tail)
             }
         };
-        let text = self.read_cp1252(text_len as usize)?;
+        let text = if b0 == 0 && length > 1 {
+            // Tolerated only so that other clients can log in. OpenAC (up to 0.2.24) writes this
+            // length as 0 and then the password, where the retail client writes the text's real
+            // length. ACE never reads the length (it skips the byte and takes the text from the
+            // byte count), so such clients log in to ACE servers, and Empyrean accepts them too.
+            // The retail client never writes a zero length with anything counted after it, so
+            // every retail login reads exactly as it would without this branch.
+            let counted = self.read_cp1252(length as usize - 1)?;
+            counted.trim_end_matches('\0').to_owned()
+        } else {
+            self.read_cp1252(text_len as usize)?
+        };
         // The field is `length` bytes from `start`; pad it to a multiple of 4, as ACE did.
         let used = u32::try_from(self.position() - start).unwrap_or(u32::MAX);
         self.skip_length(length.saturating_sub(used));

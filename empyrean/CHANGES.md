@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Players using OpenAC can now log in.
 
 ## 0.5.0 (2026-12-07)
 - Fixed retail clients stopping after running 50 meters.

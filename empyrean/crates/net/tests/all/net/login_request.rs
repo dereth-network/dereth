@@ -110,6 +110,35 @@ fn passwords_of_any_length_read_as_the_client_sends_them() {
     }
 }
 
+/// Divergence: V232
+/// OpenAC (up to 0.2.24) writes the password's length as 0, then the password and its padding.
+/// ACE takes the text from the byte count, so such a login reads its password here too.
+#[test]
+fn a_password_sent_with_a_zero_length_as_openac_sends_it_reads_as_ace_reads_it() {
+    let request: Vec<u8> = [
+        &[4u8, 0, b'1', b'8', b'0', b'2', 0, 0][..],
+        &[32, 0, 0, 0],      // the authenticator's length
+        &[2, 0, 0, 0],       // account and password
+        &[0, 0, 0, 0],       // no flags
+        &[4, 3, 2, 1],       // the connection sequence number
+        &[2, 0, b'a', b'b'], // the account
+        &[0, 0, 0, 0],       // no crypto data
+        // The byte count 7 (the zero length byte and the text), then one byte of padding.
+        &[7, 0, 0, 0, 0, b's', b'e', b'c', b'r', b'e', b't', 0],
+    ]
+    .concat();
+    let got = PacketInboundLoginRequest::new(&request).expect("parse");
+    assert_eq!(
+        (
+            got.client_version.as_str(),
+            got.account.as_str(),
+            got.timestamp,
+            got.password.as_deref()
+        ),
+        ("1802", "ab", 0x0102_0304, Some("secret"))
+    );
+}
+
 fn login(
     net: &mut ServerNet,
     host: u8,

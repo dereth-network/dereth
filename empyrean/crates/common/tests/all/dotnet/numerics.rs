@@ -308,3 +308,33 @@ fn binary_reader_primitives_follow_dotnet() {
     let mut r = BinaryReader::new(&data);
     assert_eq!(r.read_string32l(), Ok("x".repeat(130)));
 }
+
+/// Divergence: V232
+/// A one-byte length of 0 with more bytes counted after it, as OpenAC writes a password, reads as
+/// ACE reads it: the rest of the counted bytes, less trailing NUL padding. A zero length with
+/// nothing but padding counted after it is still empty.
+#[test]
+fn read_string32l_reads_the_counted_bytes_when_the_length_is_zero() {
+    // OpenAC's "secret": count 7 (the zero length byte and the text), then one byte of padding.
+    let data = [7u8, 0, 0, 0, 0, b's', b'e', b'c', b'r', b'e', b't', 0, 9];
+    let mut r = BinaryReader::new(&data);
+    assert_eq!(r.read_string32l().as_deref(), Ok("secret"));
+    assert_eq!(r.position(), 12, "the field and its padding");
+    assert_eq!(r.read_byte(), Ok(9), "what follows still reads");
+
+    // The padding counted inside the field is not text.
+    let data = [8u8, 0, 0, 0, 0, b's', b'e', b'c', b'r', b'e', b't', 0];
+    let mut r = BinaryReader::new(&data);
+    assert_eq!(r.read_string32l().as_deref(), Ok("secret"));
+    assert_eq!(r.position(), 12);
+
+    // A count of 1 (the retail client's empty string) and a count of the padding only: empty.
+    for data in [
+        &[1u8, 0, 0, 0, 0, 0, 0, 0][..],
+        &[4u8, 0, 0, 0, 0, 0, 0, 0][..],
+    ] {
+        let mut r = BinaryReader::new(data);
+        assert_eq!(r.read_string32l().as_deref(), Ok(""), "{data:?}");
+        assert_eq!(r.position(), 8, "{data:?}");
+    }
+}
