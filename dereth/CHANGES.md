@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.5.5 (2026-12-07)
 - Web: no more console errors on worlds that don't publish places.
 - Fixed the game window staying behind others when restored from its window menu.
 - Your character now slows to a stop after 50 m without word from the server, as on retail.
