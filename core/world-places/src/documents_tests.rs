@@ -584,3 +584,28 @@ fn spells_that_send_to_a_placeholder_shared_by_many_unrelated_spells_are_left_ou
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert!(sent.contains(&"5175") && sent.contains(&"2492"), "{sent:?}");
 }
+
+/// The same world writes the same documents every time, whatever order the tables the builder
+/// keeps along the way would walk in.
+#[test]
+fn the_same_world_writes_its_portals_and_places_in_the_same_order_every_time() {
+    let mut world = WorldContent::new();
+    for k in 0..24_u16 {
+        let wcid = 2000 + u32::from(k);
+        let at = Spot::at(0xA9B4_0021, [f32::from(k) * 7.0, 10.0, 94.0]);
+        world = world
+            .with_weenie(portal(wcid, &format!("Portal {}", 24 - k), Some(DUNGEON)))
+            .with_placement(0x7A9B_5000 + u32::from(k), wcid, at, &[]);
+    }
+    let first = WorldPlaces::of(&world);
+    let (table, places) = (
+        first.portal_table("Dereth", Source::Hint),
+        first.places_document("Dereth", Source::Hint),
+    );
+    assert_eq!(places.lines().filter(|l| l.contains("Portal ")).count(), 24);
+    for _ in 0..16 {
+        let again = WorldPlaces::of(&world);
+        assert_eq!(again.portal_table("Dereth", Source::Hint), table);
+        assert_eq!(again.places_document("Dereth", Source::Hint), places);
+    }
+}

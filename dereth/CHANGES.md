@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 - On a Mac, the client opened in the background stays behind.
 - Learned places and portals now survive crashes and two clients at once.
+- Dungeon journeys now take the same ledge for a drop every time.
 
 ## 0.5.5 (2026-12-07)
 - Web: no more console errors on worlds that don't publish places.

@@ -26,6 +26,7 @@
 //! Corners are in **grid corners**: corner `(cx, cy)` is the south-west corner of column
 //! `(cx, cy)`, half a spacing west and south of its place.
 
+// ORDER-OK: the import; `candidate_pairs` sorts what it finds.
 use std::collections::HashMap;
 
 use dereth_primitives::Vec3;
@@ -944,6 +945,7 @@ fn gcd(a: u32, b: u32) -> u32 {
 /// The pairs of `near` (polygons by number) that hold edges along one line, at least one of the
 /// two numbered `first` or after.
 pub(crate) fn candidate_pairs(polys: &[NavPoly], near: &[u32], first: u32) -> Vec<(u32, u32)> {
+    // ORDER-OK: the pairs found are sorted before they leave.
     let mut by_line: HashMap<(i32, i32, i64), Vec<u32>> = HashMap::new();
     for &p in near {
         for (a, b) in edges(&polys[p as usize].corners) {

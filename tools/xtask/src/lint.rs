@@ -24,7 +24,8 @@
 //!    ambient sound schedule fall out of a heap's tie-breaking. `std::collections::HashMap`
 //!    iterates in a randomised order that changes per process, so a `HashMap` in one of those
 //!    crates is either a bug or a deliberate choice that needs saying out loud. The crate list is
-//!    [`ORDER_CONTRACT`], derived from the exact-order contract for observable collections.
+//!    [`ORDER_CONTRACT`], derived from the exact-order contract for observable collections, and
+//!    [`ORDER_CONTRACT_FILES`] adds single files of crates that are not on it.
 //!
 //! Both are escapable, because a blanket ban with no escape hatch gets disabled. The escape is a
 //! comment on the same line or the line above:
@@ -86,6 +87,21 @@ pub const ORDER_CONTRACT: &[&str] = &[
     "dereth-audio",
     "dereth-world-render",
     "dereth-animation",
+    // A route, a journey and the order of places and portals are answers that must be the same
+    // on every host and every run.
+    "dereth-navigation",
+    "dereth-world-places",
+];
+
+/// Files under the contract inside a crate that is not: the readers of the VTank files players
+/// share (metas, routes, settings and loot profiles, and the patterns they are written in), whose
+/// rows keep the order the file gives them.
+const ORDER_CONTRACT_FILES: &[&str] = &[
+    "core/plugin-host/src/metfile.rs",
+    "core/plugin-host/src/navfile.rs",
+    "core/plugin-host/src/usdfile.rs",
+    "core/plugin-host/src/loot.rs",
+    "core/plugin-host/src/pattern.rs",
 ];
 
 /// Paths inside an [`ORDER_CONTRACT`] crate that the HashMap ban does not cover.
@@ -96,6 +112,13 @@ pub const ORDER_CONTRACT: &[&str] = &[
 /// session's per-object tables under the ban. Whether they belong under the contract is a decision
 /// for whoever owns them, not a side effect of where the files sit.
 const ORDER_CONTRACT_EXEMPT_PATHS: &[&str] = &["core/client-net/src/client_session"];
+
+/// Whether the `HashMap` ban covers the file at `unix` (`/`-separated) in crate `krate`.
+fn order_contract(krate: &str, unix: &str) -> bool {
+    (ORDER_CONTRACT.contains(&krate)
+        && !ORDER_CONTRACT_EXEMPT_PATHS.iter().any(|p| unix.contains(p)))
+        || ORDER_CONTRACT_FILES.iter().any(|p| unix.ends_with(p))
+}
 
 /// Tokens that mean an `as i32` on this line is a float conversion rather than an integer one.
 const FLOAT_TOKENS: &[&str] = &[
@@ -317,8 +340,7 @@ pub fn lint() -> i32 {
         scanned += 1;
         let krate = crate_of(path);
         let unix = path.to_string_lossy().replace('\\', "/");
-        let order_contract = ORDER_CONTRACT.contains(&krate.as_str())
-            && !ORDER_CONTRACT_EXEMPT_PATHS.iter().any(|p| unix.contains(p));
+        let order_contract = order_contract(&krate, &unix);
         // Integration tests under `tests/` are test code; these bans are about engine code.
         let mut in_tests = path.components().any(|c| c.as_os_str() == "tests");
         let lines: Vec<&str> = text.lines().collect();
@@ -686,6 +708,22 @@ mod tests {
         }
         // dereth-dat and dereth-assets are pure decode: nothing there is enumerated into a visible order.
         assert!(!ORDER_CONTRACT.contains(&"dereth-dat"));
+    }
+
+    #[test]
+    fn the_vtank_readers_are_under_the_order_contract_and_the_rest_of_their_crate_is_not() {
+        let ws = workspace_root();
+        for file in ORDER_CONTRACT_FILES {
+            assert!(ws.join(file).is_file(), "{file} is not there to check");
+            let unix = format!("{}/{file}", ws.to_string_lossy().replace('\\', "/"));
+            assert!(order_contract("dereth-plugin-host", &unix), "{file}");
+        }
+        let lib = format!("{}/core/plugin-host/src/lib.rs", ws.display());
+        assert!(!order_contract("dereth-plugin-host", &lib));
+        // A route and the order of a world's places are answers too.
+        for krate in ["dereth-navigation", "dereth-world-places"] {
+            assert!(order_contract(krate, "src/lib.rs"), "{krate}");
+        }
     }
 
     /// The glam release [`GLAM_HOST_MATH`] was read from.

@@ -57,6 +57,7 @@
 //! is the database's placeholder rather than a place, and its spells are left out. A reader that does not know a line's first field passes it
 //! over, so a client older than these lines still reads the places.
 
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -272,6 +273,7 @@ pub struct WorldPlaces {
 /// The weenies of a source, each read once.
 struct Weenies<'a> {
     content: &'a dyn WorldSource,
+    // ORDER-OK: a memo, looked up by class, never walked.
     read: HashMap<u32, Option<Arc<Weenie>>>,
 }
 
@@ -291,20 +293,24 @@ impl WorldPlaces {
     pub fn of(content: &dyn WorldSource) -> Self {
         let mut weenies = Weenies {
             content,
+            // ORDER-OK: see `Weenies::read`.
             read: HashMap::new(),
         };
         let placements = content.placements();
+        // ORDER-OK: looked up by guid, never walked.
         let by_guid: HashMap<u32, usize> = placements
             .iter()
             .enumerate()
             .map(|(i, p)| (p.guid, i))
             .collect();
+        // ORDER-OK: looked up by guid; each child keeps its first parent in placement order.
         let mut parent: HashMap<u32, u32> = HashMap::new();
         for p in &placements {
             for &child in &p.links {
                 parent.entry(child).or_insert(p.guid);
             }
         }
+        // ORDER-OK: looked up by name, never walked.
         let events: HashMap<String, bool> = content
             .events()
             .into_iter()
@@ -321,6 +327,7 @@ impl WorldPlaces {
             // What the spawners this instance is linked under ask of the world.
             let mut inherited = Vec::new();
             let mut up = p.guid;
+            // ORDER-OK: asked and grown only.
             let mut seen = HashSet::from([up]);
             while let Some(&q) = parent.get(&up) {
                 if !seen.insert(q) {
@@ -397,6 +404,7 @@ impl WorldPlaces {
         }
 
         // A spawner that makes the same portal at the same point more than once lists it once.
+        // ORDER-OK: asked in the portals' order, so the first of each is kept.
         let mut once = HashSet::new();
         portals.retain(|e| {
             once.insert((
@@ -549,6 +557,7 @@ const PLACEHOLDER_NAMES: usize = 8;
 
 /// `sendings` less those whose destination is a placeholder ([`PLACEHOLDER_NAMES`]).
 fn placed_sendings(sendings: Vec<Sending>) -> Vec<Sending> {
+    // ORDER-OK: counted by destination, never walked.
     let mut names: HashMap<String, HashSet<String>> = HashMap::new();
     for x in &sendings {
         names
@@ -558,6 +567,7 @@ fn placed_sendings(sendings: Vec<Sending>) -> Vec<Sending> {
     }
     sendings
         .into_iter()
+        // ORDER-OK: counted.
         .filter(|x| names.get(&position(&x.to)).map_or(0, HashSet::len) <= PLACEHOLDER_NAMES)
         .collect()
 }
@@ -565,6 +575,7 @@ fn placed_sendings(sendings: Vec<Sending>) -> Vec<Sending> {
 /// What spawners ask of the world before they make anything.
 struct Gate<'a> {
     /// Each event the database names (lower case), and whether it runs unless switched off.
+    // ORDER-OK: see the events in `WorldPlaces::of`.
     events: &'a HashMap<String, bool>,
 }
 
@@ -608,6 +619,7 @@ fn spawned(
     depth: usize,
     out: &mut Vec<Portal>,
 ) {
+    // ORDER-OK: asked and grown only; the spawns are taken in their own order.
     let mut seen = HashSet::new();
     for s in &w.spawns {
         let in_world = spawn_where::ON_TOP | spawn_where::SCATTER | spawn_where::SPECIFIC;

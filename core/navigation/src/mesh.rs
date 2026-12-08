@@ -11,6 +11,7 @@
 //! the straight line between where it was entered and left.
 
 use std::cmp::Ordering;
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use dereth_primitives::Vec3;
@@ -76,20 +77,25 @@ struct Out {
 /// by one, numbered after them.
 #[derive(Debug)]
 pub(crate) struct MeshSearch {
+    // ORDER-OK: the search's bookkeeping, looked up by node; never walked.
     book: HashMap<u32, Entry>,
     open: BinaryHeap<Open>,
     best: Option<(f32, u32)>,
+    // ORDER-OK: looked up by place; walked only into `broken`, a set.
     ends: HashMap<u32, f32>,
     toward: Vec3,
     steps: Steps,
     /// The polygons searched place by place.
+    // ORDER-OK: asked whether it holds a polygon; `broken_bounds` keeps it in order.
     broken: HashSet<u32>,
     /// The broken polygons in order, with their bounds.
     broken_bounds: Vec<(u32, (i32, i32, i32, i32))>,
     /// The steps out of whole polygons into the places of broken ones, from the polygon's place
     /// to the broken one's: found for a polygon the first time the search leaves it.
+    // ORDER-OK: looked up by polygon; each list is found in the broken polygons' order.
     into_broken: HashMap<u32, Vec<(u32, u32)>>,
     /// The places searched one by one, by place, as nodes.
+    // ORDER-OK: looked up by place; `loose_places` keeps the nodes' order.
     loose: HashMap<u32, u32>,
     /// The places searched one by one, by node, from the first after the polygons.
     loose_places: Vec<u32>,
@@ -116,11 +122,13 @@ impl MeshSearch {
     pub(crate) fn new(
         region: &Region,
         from: u32,
+        // ORDER-OK: see `MeshSearch::ends`.
         ends: HashMap<u32, f32>,
         toward: Vec3,
         steps: Steps,
         gates: &Gates,
     ) -> Self {
+        // ORDER-OK: sorted into `order` below before it is walked.
         let mut broken: HashSet<u32> = gates.broken().collect();
         for &e in ends.keys() {
             let (ix, iy, _) = region.column_and_z(e);
@@ -136,6 +144,7 @@ impl MeshSearch {
             .collect();
         order.sort_unstable_by_key(|&(b, _)| b);
         let mut search = Self {
+            // ORDER-OK: see the fields.
             book: HashMap::new(),
             open: BinaryHeap::new(),
             best: None,
@@ -144,6 +153,7 @@ impl MeshSearch {
             steps,
             broken,
             broken_bounds: order,
+            // ORDER-OK: see the fields.
             into_broken: HashMap::new(),
             loose: HashMap::new(),
             loose_places: Vec::new(),

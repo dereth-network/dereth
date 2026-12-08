@@ -13,6 +13,7 @@
 //! and a bit written as a one-byte string, `b'…'` or a number. A row that names a column the
 //! table has not declared, or that has another number of values than its columns, is an error.
 
+// ORDER-OK: the import; the reader's tables are looked up only.
 use std::collections::HashMap;
 use std::fmt;
 use std::io::BufRead;
@@ -175,7 +176,9 @@ impl Row<'_> {
 #[derive(Default)]
 struct Reader {
     /// Each table's declared columns.
+    // ORDER-OK: looked up by table, never walked.
     columns: HashMap<String, Vec<String>>,
+    // ORDER-OK: looked up by class while the dump is read, then handed on as an ordered map.
     weenies: HashMap<u32, Weenie>,
     placements: Vec<Placement>,
     links: Vec<(u32, u32)>,

@@ -7,7 +7,7 @@
 //! may be sent to by name, and the spells that send whoever they are cast on to one fixed place. A server reads its own; a launcher reads the public one of a world's
 //! era ([`crate::sql`]).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The world database's numbers for the properties and kinds the places are read from.
@@ -336,7 +336,7 @@ pub trait WorldSource {
 /// writes by hand.
 #[derive(Debug, Clone, Default)]
 pub struct WorldContent {
-    pub weenies: HashMap<u32, Arc<Weenie>>,
+    pub weenies: BTreeMap<u32, Arc<Weenie>>,
     /// In guid order.
     pub placements: Vec<Placement>,
     pub events: Vec<GameEvent>,

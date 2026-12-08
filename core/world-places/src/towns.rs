@@ -18,6 +18,7 @@
 //! town; a named landmark that is not is kept as a landmark, and a name read from portals alone is
 //! not kept. The vendors are what confirm a bare name: without them it is any portal's name.
 
+// ORDER-OK: the import; `vendors` is looked up only.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -98,6 +99,7 @@ pub fn find(
     portals: &[Portal],
     places: &[Place],
 ) -> Vec<Town> {
+    // ORDER-OK: counted by landblock, never walked.
     let mut vendors: HashMap<u32, usize> = HashMap::new();
     for p in places.iter().filter(|p| p.kind == PlaceKind::Vendor) {
         *vendors.entry(p.at.landblock()).or_default() += 1;

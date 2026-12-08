@@ -792,6 +792,7 @@ impl PortalStore {
                 (g.y / SAME_PORTAL).floor() as i64,
             )
         };
+        // ORDER-OK: looked up by square; the edges near one are sorted before use.
         let mut squares: std::collections::HashMap<(i64, i64), Vec<usize>> =
             std::collections::HashMap::new();
         for (i, e) in self.portals.iter().enumerate() {

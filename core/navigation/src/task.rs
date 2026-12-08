@@ -5,6 +5,7 @@
 //!
 //! The units are counted, not timed: the caller decides how many to spend, by its own clock.
 
+// ORDER-OK: the import; the route's ends are looked up only.
 use std::collections::{BTreeSet, HashMap};
 
 use dereth_primitives::{CellId, ObjectId, Position, Quat, Vec3};
@@ -308,6 +309,7 @@ impl<S: NavSource> NavWorld<S> {
         let (ends, toward) = match task.want {
             Want::Approach(reach) => {
                 let target = region.to_region(to);
+                // ORDER-OK: the ends, looked up by place; walked only into a set.
                 let ends: HashMap<u32, f32> = region
                     .clear_near(target, reach, NEAR_RISE)
                     .filter(|&i| open(i))
@@ -322,6 +324,7 @@ impl<S: NavSource> NavWorld<S> {
                 let goal = region
                     .nearest_clear(region.to_region(to), 1.5, open)
                     .ok_or(NoPath::NoStandingPlace(End::Goal))?;
+                // ORDER-OK: the one end.
                 (HashMap::from([(goal, 0.0)]), region.node_point(goal))
             }
         };
@@ -359,6 +362,7 @@ impl<S: NavSource> NavWorld<S> {
         let (ends, toward) = match want {
             Want::Approach(reach) => {
                 let target = region.to_region(to);
+                // ORDER-OK: the ends, looked up by place, never walked.
                 let ends: HashMap<u32, f32> = region
                     .clear_near(target, reach, NEAR_RISE)
                     .filter(|&p| gate(p) != Gate::Blocked)
@@ -369,6 +373,7 @@ impl<S: NavSource> NavWorld<S> {
             Want::Route | Want::Place => {
                 let goal = region
                     .nearest_clear(region.to_region(to), 1.5, |p| gate(p) != Gate::Blocked)?;
+                // ORDER-OK: the one end.
                 (HashMap::from([(goal, 0.0)]), region.node_point(goal))
             }
         };

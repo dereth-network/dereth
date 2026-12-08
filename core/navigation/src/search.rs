@@ -1,7 +1,8 @@
 //! The search over a region's standing places, and the pull that straightens its result.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use dereth_primitives::num::floor_to_i32;
 use dereth_primitives::Vec3;
@@ -26,12 +27,15 @@ pub(crate) enum Gate {
 /// gated place or a place taken out, which a straight line crosses place by place.
 #[derive(Debug, Default)]
 pub(crate) struct Gates {
+    // ORDER-OK: looked up by place; walked only into `polys`, a set.
     map: HashMap<u32, Gate>,
+    // ORDER-OK: asked whether it holds a polygon; the mesh search sorts `broken`.
     polys: HashSet<u32>,
 }
 
 impl Gates {
     /// The gates `map` names, over `region`.
+    // ORDER-OK: see `Gates::map`.
     pub(crate) fn new(region: &Region, map: HashMap<u32, Gate>) -> Self {
         let polys = map
             .keys()
@@ -121,6 +125,7 @@ enum Book {
         came: Vec<u32>,
         closed: Vec<bool>,
     },
+    // ORDER-OK: a search's bookkeeping, looked up by place; never walked.
     Sparse(HashMap<u32, (f32, u32, bool)>),
 }
 
@@ -134,6 +139,7 @@ impl Book {
                 closed: vec![false; n],
             }
         } else {
+            // ORDER-OK: see `Book::Sparse`.
             Self::Sparse(HashMap::new())
         }
     }
@@ -194,11 +200,12 @@ pub(crate) struct Search {
     book: Book,
     open: BinaryHeap<Open>,
     best: Option<(f32, u32)>,
+    // ORDER-OK: looked up by place, never walked.
     ends: HashMap<u32, f32>,
     toward: Vec3,
     steps: Steps,
     /// One-way drops off ledges the search may take: from a place to the places it lands on.
-    drops: HashMap<u32, Vec<u32>>,
+    drops: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Search {
@@ -208,6 +215,7 @@ impl Search {
     pub(crate) fn new(
         region: &Region,
         from: u32,
+        // ORDER-OK: see `Search::ends`.
         ends: HashMap<u32, f32>,
         toward: Vec3,
         steps: Steps,
@@ -225,12 +233,12 @@ impl Search {
             ends,
             toward,
             steps,
-            drops: HashMap::new(),
+            drops: BTreeMap::new(),
         }
     }
 
     /// The same search, allowed these drops off ledges besides walking.
-    pub(crate) fn with_drops(mut self, drops: HashMap<u32, Vec<u32>>) -> Self {
+    pub(crate) fn with_drops(mut self, drops: BTreeMap<u32, Vec<u32>>) -> Self {
         self.drops = drops;
         self
     }

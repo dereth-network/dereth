@@ -393,6 +393,7 @@ const SCAN_ALL: usize = 64;
 #[derive(Debug, Default)]
 struct Targets {
     all: Vec<usize>,
+    // ORDER-OK: looked up by grid cell; each list keeps the nodes' order.
     cells: std::collections::HashMap<(i32, i32), Vec<usize>>,
     min: (i32, i32),
     max: (i32, i32),
@@ -435,7 +436,9 @@ fn reach(
     links: &[(Realm, Realm)],
     anywhere: &[Realm],
     forward: bool,
+    // ORDER-OK: asked whether it holds a realm, never walked.
 ) -> std::collections::HashSet<Realm> {
+    // ORDER-OK: asked and grown only; the queue keeps the order realms are reached in.
     let mut seen = std::collections::HashSet::from([from]);
     let mut queue = vec![from];
     if forward {
@@ -638,6 +641,7 @@ pub fn plan_journey_with_drops(
     }
     let n = nodes.len();
     // Where each portal's exit node is, by portal.
+    // ORDER-OK: looked up by portal, never walked.
     let mut exit_of = std::collections::HashMap::new();
     for (k, (node, _, _)) in nodes.iter().enumerate() {
         if let Node::PortalExit(i) = node {
@@ -655,6 +659,7 @@ pub fn plan_journey_with_drops(
             dereth_primitives::num::floor_to_i32(g.y / GRID),
         )
     };
+    // ORDER-OK: looked up by realm, never walked.
     let mut grids: std::collections::HashMap<Realm, Targets> = std::collections::HashMap::new();
     for (k, (node, p, r)) in nodes.iter().enumerate() {
         if matches!(node, Node::PortalEntry(_)) {

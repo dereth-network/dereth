@@ -4,6 +4,7 @@
 //! The landblock's own data (its terrain's heights) is not kept: it is read from the data files
 //! again.
 
+// ORDER-OK: the import; the region's tables say why their order cannot reach an answer.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -291,7 +292,7 @@ impl Region {
             nodes.push(node);
         }
         let ground = if r.u8()? == 1 {
-            let mut land = HashMap::new();
+            let mut land = crate::region::Lands::new();
             if let Some((bx0, by0, bx1, by1)) = window {
                 for bx in bx0..=bx1 {
                     for by in by0..=by1 {
@@ -324,6 +325,7 @@ impl Region {
         let report = BuildReport::read(&mut r)?;
         let np = r.len(8)?;
         let mut polys = Vec::with_capacity(np);
+        // ORDER-OK: see `Region::poly_index`; filled in polygon order.
         let mut poly_index: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for id in 0..np {
             let mut corners = Vec::new();
@@ -362,6 +364,7 @@ impl Region {
             }
             polys.push(p);
         }
+        // ORDER-OK: see `Region::poly_tiles`.
         let mut poly_tiles = HashMap::new();
         for _ in 0..r.len(16)? {
             poly_tiles.insert((r.i32()?, r.i32()?), r.u32()?..r.u32()?);
@@ -373,6 +376,7 @@ impl Region {
                 to: r.u32()?,
             });
         }
+        // ORDER-OK: see `Region::exits`; each list read back in its written order.
         let mut exits = HashMap::new();
         for _ in 0..r.len(8)? {
             let p = r.u32()?;
@@ -434,6 +438,7 @@ impl Region {
             poly_tiles,
             exits,
             loose_todo: Vec::new(),
+            // ORDER-OK: see `Region::dirty`.
             dirty: HashSet::new(),
             drop_links,
             fences: Vec::new(),

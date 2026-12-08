@@ -5,6 +5,7 @@
 //! without part polygons). Walkable polygons are kept apart as floors: a body stands on them, so
 //! they are never in its way.
 
+// ORDER-OK: the import; `SolidIndex::buckets` says why its order cannot reach an answer.
 use std::collections::HashMap;
 
 use dereth_physics::source::SetupGeometry;
@@ -191,6 +192,7 @@ const BUCKET: f32 = 2.0;
 #[derive(Debug, Default)]
 pub(crate) struct SolidIndex {
     pub shapes: Vec<(Shape, Owner)>,
+    // ORDER-OK: looked up by bucket; each list keeps the shapes' order.
     buckets: HashMap<(i32, i32), Vec<u32>>,
     reach: f32,
 }
@@ -203,6 +205,7 @@ impl SolidIndex {
     pub fn new(reach: f32) -> Self {
         Self {
             shapes: Vec::new(),
+            // ORDER-OK: see `SolidIndex::buckets`.
             buckets: HashMap::new(),
             reach,
         }

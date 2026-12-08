@@ -14,6 +14,7 @@
 //! The store is text, one place a line, so it diffs and survives being edited by hand; see
 //! [`PlaceStore::to_text`].
 
+// ORDER-OK: the import; `PlaceStore::index` says why its order cannot reach an answer.
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -181,6 +182,7 @@ pub struct PlaceStore {
     sendings: Vec<Sending>,
     /// Each kind's places by the landblock they stand in, so a place is found among its
     /// neighbours alone: a world's server may publish thousands.
+    // ORDER-OK: looked up by kind and landblock; each list keeps the places' order.
     index: HashMap<(PlaceKind, u32), Vec<usize>>,
     /// Counts the changes, so a reader can tell when to read again.
     revision: u64,
@@ -198,6 +200,7 @@ impl PlaceStore {
 
     /// The store of `places`, in that order.
     fn of(world: String, places: Vec<KnownPlace>, revision: u64) -> Self {
+        // ORDER-OK: see `PlaceStore::index`.
         let mut index: HashMap<(PlaceKind, u32), Vec<usize>> = HashMap::new();
         for (i, p) in places.iter().enumerate() {
             index.entry((p.kind, block(&p.at))).or_default().push(i);

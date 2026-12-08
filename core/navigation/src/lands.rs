@@ -12,6 +12,7 @@
 //! cliff, joins what it shows apart, and a drop off a cliff goes one way; a walk that crosses
 //! between regions tells the regions so ([`LandRegions::join`]).
 
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -51,8 +52,10 @@ impl Block {
 /// The land's regions, by landblock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandRegions {
+    // ORDER-OK: looked up by landblock, never walked.
     blocks: HashMap<u16, Block>,
     /// Regions a walk was seen to cross between, each to the one it is part of.
+    // ORDER-OK: looked up by region, never walked.
     joined: HashMap<u32, u32>,
 }
 
@@ -145,6 +148,7 @@ const BLOCKS: u32 = 255 * 255;
 #[derive(Default)]
 pub struct RegionBuilder {
     next: u32,
+    // ORDER-OK: see `LandRegions::of_summaries`, which names the regions in landblock order.
     summaries: HashMap<u16, Summary>,
 }
 
@@ -191,6 +195,7 @@ impl LandRegions {
         b.finish()
     }
 
+    // ORDER-OK: walked only to join regions, which come out the same in any order.
     fn of_summaries(summaries: &HashMap<u16, Summary>) -> Self {
         let mut parent: Vec<u32> = (0..=u32::from(u16::MAX) * 128 + 127).collect();
         let walk = |s: &Summary, t: usize| s.walkable >> t & 1 == 1;
@@ -229,9 +234,11 @@ impl LandRegions {
             }
         }
         // Each region named by a number of its own, small and in the order the blocks are.
+        // ORDER-OK: looked up by root, never walked.
         let mut names: HashMap<u32, u32> = HashMap::new();
         let mut ids: Vec<u16> = summaries.keys().copied().collect();
         ids.sort_unstable();
+        // ORDER-OK: see `LandRegions::blocks`.
         let mut blocks = HashMap::new();
         for id in ids {
             let s = &summaries[&id];
@@ -256,6 +263,7 @@ impl LandRegions {
         }
         Self {
             blocks,
+            // ORDER-OK: see `LandRegions::joined`.
             joined: HashMap::new(),
         }
     }

@@ -1,5 +1,6 @@
 //! The planner: regions built on first use and kept, the objects that come and go, and the plan.
 
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -263,10 +264,12 @@ pub struct NavWorld<S> {
     pub(crate) serial: u64,
     /// The stretches of floor of each dungeon region asked about, by its serial: a label per
     /// clear place ([`Region::components`]).
+    // ORDER-OK: looked up by region serial; each region's labels are looked up by place.
     sets: std::cell::RefCell<HashMap<u64, Arc<HashMap<u32, u32>>>>,
     /// The landblocks built as tiles of their own, by block coordinates, that outdoor windows
     /// are put together from: `None` for one with no terrain. Past [`MAX_TILES`] the one used
     /// longest ago goes first.
+    // ORDER-OK: looked up by landblock; `tile_order` keeps the order they are let go in.
     pub(crate) tiles: HashMap<(i32, i32), Option<Arc<Region>>>,
     /// The tiles held, the one used longest ago first.
     tile_order: VecDeque<(i32, i32)>,
@@ -303,6 +306,7 @@ impl<S: NavSource> NavWorld<S> {
             fenced: BTreeSet::new(),
             last_search: SearchWork::default(),
             serial: 0,
+            // ORDER-OK: see the fields.
             sets: std::cell::RefCell::new(HashMap::new()),
             tiles: HashMap::new(),
             tile_order: VecDeque::new(),
@@ -596,6 +600,7 @@ impl<S: NavSource> NavWorld<S> {
     }
 
     /// The labels of the stretches of floor of a dungeon region, worked out once.
+    // ORDER-OK: looked up by place.
     fn sets_of(&self, region: &Region) -> Arc<HashMap<u32, u32>> {
         let mut sets = self.sets.borrow_mut();
         // A region built again is a new serial; the old ones' labels go with them.
@@ -628,7 +633,7 @@ impl<S: NavSource> NavWorld<S> {
             return Vec::new();
         };
         let sets = self.sets_of(region);
-        let mut lowest: HashMap<(u32, u32), (f32, u32, u32)> = HashMap::new();
+        let mut lowest: BTreeMap<(u32, u32), (f32, u32, u32)> = BTreeMap::new();
         for (stand, lands) in region.drops_by_place() {
             let Some(&from) = sets.get(&stand) else {
                 continue;
@@ -700,9 +705,12 @@ impl<S: NavSource> NavWorld<S> {
             let (dx, dy) = ((b.0 - to.0) as f32, (b.1 - to.1) as f32);
             (dx * dx + dy * dy).sqrt()
         };
+        // ORDER-OK: the search's bookkeeping, looked up by landblock; never walked.
         let mut cost: HashMap<(i32, i32), f32> = HashMap::from([(from, 0.0)]);
+        // ORDER-OK: see `cost`.
         let mut came: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
         let mut open = BinaryHeap::from([Open(h(from), from)]);
+        // ORDER-OK: see `cost`.
         let mut seen = std::collections::HashSet::new();
         while let Some(Open(_, b)) = open.pop() {
             if !seen.insert(b) {
@@ -873,7 +881,9 @@ impl<S: NavSource> NavWorld<S> {
     }
 
     /// The places each object stands on, with what passing it costs.
+    // ORDER-OK: looked up by place; walked only into a set.
     pub(crate) fn gates(&self, region: &Region) -> (HashMap<u32, Gate>, Vec<ObjectId>) {
+        // ORDER-OK: obstacles come in id order, so of two on one place the same one wins.
         let mut gates = HashMap::new();
         let mut ids = Vec::new();
         let agent = &self.config.agent;
@@ -1456,6 +1466,22 @@ mod tests {
             "{} polygons for {places} places",
             region.polys.len()
         );
+    }
+
+    #[test]
+    fn the_drop_between_two_floors_is_the_same_ledge_place_every_time_it_is_asked() {
+        // Every place along the high floor's edge drops the same metre onto the low floor, so the
+        // one drop kept between the two is a choice among equals. Each ask reads the drops into
+        // tables of their own; one that walked a table in its own order would choose differently
+        // from ask to ask.
+        let mut nav = ledge(false);
+        nav.region(CELL).expect("built");
+        let low = at(2.0, 5.0);
+        let first = nav.drops(&low, 5.0);
+        assert_eq!(first.len(), 1, "one drop, the high floor to the low");
+        for _ in 0..64 {
+            assert_eq!(nav.drops(&low, 5.0), first);
+        }
     }
 
     #[test]

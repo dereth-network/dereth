@@ -31,7 +31,8 @@
 //! All of it is in **region space**: the landblock space of the region's first landblock, so a
 //! window of several landblocks is one continuous plane.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+// ORDER-OK: the import; each table below says why its order cannot reach an answer.
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use dereth_physics::globals::FLOOR_Z;
@@ -320,8 +321,9 @@ pub(crate) struct Ground {
     pub(crate) static_blocked: Vec<u64>,
     /// Places the body stands in water at: clear, but wading.
     pub(crate) water: Vec<u64>,
+    // ORDER-OK: asked whether it holds a place, and counted; never walked.
     pub(crate) repaired: HashSet<u32>,
-    pub(crate) lands: HashMap<(i32, i32), Arc<LandblockCollision>>,
+    pub(crate) lands: Lands,
     /// The clear places' heights, kept from deciding their clearance while the region's polygons
     /// are built, and let go once they are.
     heights: Vec<f32>,
@@ -335,6 +337,7 @@ pub(crate) struct Ground {
 #[derive(Debug, Clone)]
 pub(crate) struct Layout {
     per: i32,
+    // ORDER-OK: looked up by landblock; `order` keeps the landblocks' order.
     slots: HashMap<(i32, i32), u32>,
     order: Vec<(i32, i32)>,
 }
@@ -365,12 +368,16 @@ fn set_bit(v: &mut [u64], i: u32) {
 /// held.
 type SteepSquares = Option<(Arc<[bool]>, f32, u32)>;
 
+/// The landblocks a region's terrain is read off, by block coordinates.
+// ORDER-OK: looked up by landblock; walked only to copy into another of its kind.
+pub(crate) type Lands = HashMap<(i32, i32), Arc<LandblockCollision>>;
+
+/// [`SteepSquares`] by landblock, read as asked.
+// ORDER-OK: a memo, looked up by landblock and never walked.
+type SteepTable = HashMap<(i32, i32), SteepSquares>;
+
 /// The landblock `(bx, by)`'s [`SteepSquares`], read off `lands` once and kept in `squares`.
-fn steep_squares_of(
-    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
-    squares: &mut HashMap<(i32, i32), SteepSquares>,
-    block: (i32, i32),
-) -> SteepSquares {
+fn steep_squares_of(lands: &Lands, squares: &mut SteepTable, block: (i32, i32)) -> SteepSquares {
     squares
         .entry(block)
         .or_insert_with(|| {
@@ -394,8 +401,8 @@ fn steep_squares_of(
 /// terrain square is wider than that; where it is not (or its landblock is not held), `true`, so
 /// the columns round are looked at one by one. `last` keeps the landblock looked at last.
 fn steep_square_near(
-    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
-    squares: &mut HashMap<(i32, i32), SteepSquares>,
+    lands: &Lands,
+    squares: &mut SteepTable,
     last: &mut Option<((i32, i32), SteepSquares)>,
     origin: (i32, i32),
     s: f32,
@@ -456,7 +463,7 @@ fn steep_square_near(
 /// of `g`, kept in `known` and `steep` by its index.
 fn steep_at(
     g: &Ground,
-    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
+    lands: &Lands,
     (known, steep): (&mut [u64], &mut [u64]),
     origin: (i32, i32),
     s: f32,
@@ -504,8 +511,9 @@ impl Ground {
             clear: vec![0; words],
             static_blocked: vec![0; words],
             water: vec![0; words],
+            // ORDER-OK: see `Ground::repaired`.
             repaired: HashSet::new(),
-            lands: HashMap::new(),
+            lands: Lands::new(),
             heights: Vec::new(),
             layout: None,
         }
@@ -516,6 +524,7 @@ impl Ground {
     pub(crate) fn sparse(per: i32, blocks: &[(i32, i32)]) -> Self {
         let area = usize::try_from(per * per).unwrap_or(0);
         let words = (blocks.len() * area).div_ceil(64);
+        // ORDER-OK: see `Layout::slots`.
         let mut slots = HashMap::new();
         for (i, b) in blocks.iter().enumerate() {
             slots.insert(*b, u32::try_from(i).unwrap_or(u32::MAX));
@@ -535,8 +544,9 @@ impl Ground {
             clear: vec![0; words],
             static_blocked: vec![0; words],
             water: vec![0; words],
+            // ORDER-OK: see `Ground::repaired`.
             repaired: HashSet::new(),
-            lands: HashMap::new(),
+            lands: Lands::new(),
             heights: Vec::new(),
             layout: Some(Layout {
                 per,
@@ -680,8 +690,10 @@ pub struct Region {
     /// The navigation mesh: the polygons the clear places are made into.
     pub(crate) polys: Vec<crate::poly::NavPoly>,
     /// The polygons over each square of [`POLY_INDEX`] columns: those whose bounds reach it.
+    // ORDER-OK: looked up by square; each list keeps the order its polygons were numbered in.
     pub(crate) poly_index: HashMap<(i32, i32), Vec<u32>>,
     /// The tiles of columns whose polygons are built, and the numbers of each one's polygons.
+    // ORDER-OK: looked up by tile, and written to the tile store sorted.
     pub(crate) poly_tiles: HashMap<(i32, i32), std::ops::Range<u32>>,
     /// The places no polygon holds, found as the tiles are built, whose steps to the polygons
     /// beside them are found once every tile is.
@@ -689,9 +701,11 @@ pub struct Region {
     /// Per polygon, the steps out of it to a place searched by itself (one beside a slanting
     /// wall the polygon's edge leaves out, or one sharing its column with another floor): from
     /// the polygon's place to that place.
+    // ORDER-OK: looked up by polygon; walked only sorted, or to count the mesh's parts.
     pub(crate) exits: HashMap<u32, Vec<(u32, u32)>>,
     /// Polygons over a place taken out after a walk through it failed: searched place by place
     /// until the places are put back.
+    // ORDER-OK: asked whether it holds a polygon; the search sorts what it takes from it.
     pub(crate) dirty: HashSet<u32>,
     /// The mesh's links off its ledges, a dungeon's: from a place at a ledge's edge to the place
     /// a body jumping off lands on, more than a step below. Marked, never walked: a route only
@@ -794,6 +808,7 @@ struct Builder<'s, S: ?Sized> {
     solids: SolidIndex,
     floors: Vec<(Poly, u16)>,
     cell_ids: Vec<CellId>,
+    // ORDER-OK: looked up by cell id; `cell_ids` keeps the slots' order.
     cell_slot: HashMap<u32, u16>,
     cells: BTreeSet<u32>,
     report: BuildReport,
@@ -813,6 +828,7 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
             solids: SolidIndex::new(clear + 0.05),
             floors: Vec::new(),
             cell_ids: Vec::new(),
+            // ORDER-OK: see `Builder::cell_slot`.
             cell_slot: HashMap::new(),
             cells: BTreeSet::new(),
             report: BuildReport::default(),
@@ -956,11 +972,7 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
 
     /// The region's pieces, gathered: what is left is sampling the floors, adding the terrain
     /// and deciding what is clear, a slice at a time.
-    fn finishing(
-        mut self,
-        window: Option<(i32, i32, i32, i32)>,
-        lands: HashMap<(i32, i32), Arc<LandblockCollision>>,
-    ) -> Finishing {
+    fn finishing(mut self, window: Option<(i32, i32, i32, i32)>, lands: Lands) -> Finishing {
         self.report.cells = self.cells.len();
         self.report.floors = self.floors.len();
         self.report.solids = self.solids.shapes.len();
@@ -969,7 +981,7 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
             origin: self.origin,
             window,
             steep_lands: lands.clone(),
-            steep_squares: HashMap::new(),
+            steep_squares: SteepTable::new(),
             lands: Some(lands),
             solids: self.solids,
             floors: self.floors,
@@ -977,6 +989,7 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
             cells: self.cells,
             report: self.report,
             stage: Stage::Sample,
+            // ORDER-OK: see `Finishing::raw`.
             raw: HashMap::new(),
             nodes: Vec::new(),
             columns: None,
@@ -1016,13 +1029,14 @@ pub(crate) struct Finishing {
     config: NavConfig,
     origin: (i32, i32),
     window: Option<(i32, i32, i32, i32)>,
-    lands: Option<HashMap<(i32, i32), Arc<LandblockCollision>>>,
+    lands: Option<Lands>,
     solids: SolidIndex,
     floors: Vec<(Poly, u16)>,
     cell_ids: Vec<CellId>,
     cells: BTreeSet<u32>,
     report: BuildReport,
     stage: Stage,
+    // ORDER-OK: the floors sampled, by column: walked only through its keys, sorted.
     raw: HashMap<(i32, i32), Vec<(f32, u16)>>,
     nodes: Vec<Node>,
     columns: Option<Columns>,
@@ -1032,7 +1046,7 @@ pub(crate) struct Finishing {
     built: Option<Box<Region>>,
     poly_todo: Vec<(i32, i32)>,
     /// A dungeon's drops found so far, and the place the search for them is up to.
-    drops: Option<(u32, HashMap<u32, Vec<u32>>)>,
+    drops: Option<(u32, BTreeMap<u32, Vec<u32>>)>,
     /// The next floor, place, terrain tile or tile of polygons to work on.
     next: usize,
     /// The next row of that terrain tile.
@@ -1046,9 +1060,9 @@ pub(crate) struct Finishing {
     /// The terrain a place's nearness to steep ground is read off: the region's own, and for a
     /// landblock built by itself the eight round it, so a place along its edge keeps clear of a
     /// steep slope just over it.
-    steep_lands: HashMap<(i32, i32), Arc<LandblockCollision>>,
+    steep_lands: Lands,
     /// Which terrain squares hold a triangle too steep to stand on, by landblock, as far as asked.
-    steep_squares: HashMap<(i32, i32), SteepSquares>,
+    steep_squares: SteepTable,
 }
 
 /// The places a narrow gap between two floors leaves out. Where two floors a step apart in height
@@ -1058,6 +1072,7 @@ pub(crate) struct Finishing {
 /// edge: each column between gets a place at that height. Whether the body fits there is decided
 /// with every other place's clearance, so a wall in the gap still stops it.
 fn narrow_gaps(
+    // ORDER-OK: walked only through its keys, sorted.
     raw: &HashMap<(i32, i32), Vec<(f32, u16)>>,
     config: &NavConfig,
 ) -> Vec<((i32, i32), f32, u16)> {
@@ -1238,6 +1253,7 @@ impl Finishing {
                 clear: vec![0; words],
                 static_blocked: vec![0; words],
                 water: vec![0; words],
+                // ORDER-OK: see `Ground::repaired`.
                 repaired: HashSet::new(),
                 lands,
                 heights: vec![f32::NAN; usize::try_from(w * h).unwrap_or(0)],
@@ -1491,7 +1507,7 @@ impl Finishing {
             const DROPS_PER_UNIT: u32 = 32;
             if self.drops.is_none() {
                 region.add_exits();
-                self.drops = Some((0, HashMap::new()));
+                self.drops = Some((0, BTreeMap::new()));
             }
             let n = u32::try_from(region.nodes.len()).unwrap_or(u32::MAX);
             let Some((at, found)) = self.drops.as_mut() else {
@@ -1556,6 +1572,7 @@ impl Finishing {
             report,
             serial: 0,
             polys: Vec::new(),
+            // ORDER-OK: the mesh's tables, filled as its tiles are built; see the fields.
             poly_index: HashMap::new(),
             poly_tiles: HashMap::new(),
             loose_todo: Vec::new(),
@@ -1578,7 +1595,7 @@ pub(crate) fn joins(config: &NavConfig) -> (f32, f32) {
 
 /// The terrain at a grid column of region space.
 pub(crate) fn terrain_at(
-    lands: &HashMap<(i32, i32), Arc<LandblockCollision>>,
+    lands: &Lands,
     origin: (i32, i32),
     s: f32,
     ix: i32,
@@ -1647,7 +1664,7 @@ impl Region {
         for g in &geometry {
             b.add_cell(g);
         }
-        Some(b.finishing(None, HashMap::new()))
+        Some(b.finishing(None, Lands::new()))
     }
 
     /// Start building landblock `(bx, by)` as a tile of its own: its terrain, buildings, objects
@@ -1666,7 +1683,7 @@ impl Region {
         let mut b = Builder::new(source, config, (bx, by));
         let id = block_id(bx, by)?;
         let land = source.landblock(id)?;
-        let mut lands = HashMap::new();
+        let mut lands = Lands::new();
         lands.insert((bx, by), land);
         let mut round = Vec::new();
         let mut doors = Vec::new();
@@ -2160,7 +2177,9 @@ impl Region {
     /// The connected sets of clear places, as a label per clear place and the size of each set,
     /// indexed by label.
     #[must_use]
+    // ORDER-OK: a label per place, numbered in place order; looked up by place, never walked.
     pub fn components(&self) -> (HashMap<u32, u32>, Vec<usize>) {
+        // ORDER-OK: the labels are given in place order, whatever the table's.
         let mut label: HashMap<u32, u32> = HashMap::new();
         let mut sizes = Vec::new();
         let mut stack = Vec::new();
@@ -2380,7 +2399,7 @@ impl Region {
         solids: &SolidIndex,
         config: &NavConfig,
         places: std::ops::Range<u32>,
-        out: &mut HashMap<u32, Vec<u32>>,
+        out: &mut BTreeMap<u32, Vec<u32>>,
     ) {
         /// Columns of air beyond a ledge: a metre.
         const AIR: i32 = 4;
@@ -2496,8 +2515,8 @@ impl Region {
     }
 
     /// The drops off the region's ledges, by the place a body stands at: its mesh's links.
-    pub(crate) fn drops_by_place(&self) -> HashMap<u32, Vec<u32>> {
-        let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
+    pub(crate) fn drops_by_place(&self) -> BTreeMap<u32, Vec<u32>> {
+        let mut out: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for l in &self.drop_links {
             out.entry(l.from).or_default().push(l.to);
         }
@@ -2528,7 +2547,9 @@ impl Region {
             parent[a] = b;
         }
         let mut parent: Vec<usize> = (0..self.polys.len()).collect();
+        // ORDER-OK: union-find bookkeeping, looked up by place; only the count of parts leaves.
         let mut loose: HashMap<u32, usize> = HashMap::new();
+        // ORDER-OK: looked up by place.
         let node = |id: u32, parent: &mut Vec<usize>, loose: &mut HashMap<u32, usize>| -> usize {
             if let Some(p) = self.patch_of(id) {
                 return p as usize;
@@ -2563,6 +2584,7 @@ impl Region {
                 }
             }
         }
+        // ORDER-OK: counted only.
         let mut roots: HashSet<usize> = HashSet::new();
         for &i in &clear {
             let a = node(i, &mut parent, &mut loose);
@@ -2572,6 +2594,7 @@ impl Region {
         // either way: where a column holds two floors within a step of a place, the place steps
         // to the nearer, but the farther steps back to it, so a part flooded one way only would
         // depend on where it was started.
+        // ORDER-OK: looked up by place.
         let mut by_place: HashMap<u32, usize> = HashMap::with_capacity(clear.len());
         let mut up: Vec<usize> = Vec::with_capacity(clear.len());
         for &i in &clear {
@@ -2585,6 +2608,7 @@ impl Region {
                 }
             }
         }
+        // ORDER-OK: counted only.
         let places: HashSet<usize> = (0..up.len()).map(|k| find(&mut up, k)).collect();
         (roots.len(), places.len())
     }

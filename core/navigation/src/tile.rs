@@ -5,6 +5,7 @@
 //! landblock built once can be kept between sessions ([`TileStore`]) and read back rather than
 //! built again.
 
+// ORDER-OK: the import; the region's tables say why their order cannot reach an answer.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use dereth_primitives::num::floor_to_i32;
@@ -57,6 +58,7 @@ impl Region {
         // Each node's tile and number there, to put the steps out of polygons right.
         let mut came: Vec<(usize, u32)> = Vec::new();
         let mut polys: Vec<NavPoly> = Vec::new();
+        // ORDER-OK: see `Region::poly_tiles`.
         let mut poly_tiles = HashMap::new();
         let mut exits_raw: Vec<(usize, u32, u32, u32)> = Vec::new();
         let rel: Vec<(i32, i32)> = blocks.iter().map(|&(bx, by)| (bx - x0, by - y0)).collect();
@@ -122,6 +124,7 @@ impl Region {
         // The places in the order their columns are kept.
         let mut order: Vec<usize> = (0..nodes.len()).collect();
         order.sort_by_key(|&i| storage_order(&(i32::from(nodes[i].ix), i32::from(nodes[i].iy))));
+        // ORDER-OK: looked up by tile and place, never walked.
         let mut new_of: HashMap<(usize, u32), u32> = HashMap::with_capacity(nodes.len());
         let mut sorted: Vec<Node> = Vec::with_capacity(nodes.len());
         let mut counts: Vec<((i32, i32), u32)> = Vec::new();
@@ -146,12 +149,14 @@ impl Region {
             }
             new_of.get(&(k, id)).copied()
         };
+        // ORDER-OK: see `Region::exits`; a polygon's list comes from its own tile's, in that order.
         let mut exits: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
         for (k, p, a, b) in exits_raw {
             if let (Some(a), Some(b)) = (place(k, a), place(k, b)) {
                 exits.entry(p).or_default().push((a, b));
             }
         }
+        // ORDER-OK: see `Region::poly_index`; filled in polygon order.
         let mut poly_index: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (id, p) in polys.iter().enumerate() {
             let (px0, py0, px1, py1) = p.bounds();
@@ -188,6 +193,7 @@ impl Region {
             poly_tiles,
             exits,
             loose_todo: Vec::new(),
+            // ORDER-OK: see `Region::dirty`.
             dirty: HashSet::new(),
             drop_links: Vec::new(),
             fences: Vec::new(),
