@@ -16,7 +16,10 @@
 //! [`TripView`](crate::travel::TripView). The player's own movement ends it.
 //!
 //! The store is one text file per world, in the folder the travel was given, beside an optional
-//! hints file read at each start and never written.
+//! hints file read at each start and never written. Each save reads the file again and takes in
+//! what another client on the same world wrote to it since, and replaces it whole, so a crash
+//! leaves the old file. A file that is there but does not read (a later client's, or damaged) is
+//! never written: the session keeps what it learns in memory.
 //!
 //! Planning is never done in the frame: journeys and routes are asked of [`crate::planning`] and
 //! taken up when they are answered, some frames later; the character stands while it waits.
@@ -46,6 +49,8 @@ mod recalls;
 pub use places::PlaceSeen;
 pub use recalls::{recall_set_off, TIES};
 mod published;
+#[cfg(test)]
+mod store_files_tests;
 pub use published::{
     published_documents, Answered, Fetched, PublishedReading, PUBLISHED_AGAIN, PUBLISHED_TRIES,
 };
@@ -602,6 +607,59 @@ const PORTAL_MARGIN: f32 = reach::MARGIN;
 /// How far from a route's end a portal it might walk onto is looked for, meters: beyond any
 /// portal's reach.
 const PORTAL_LOOK: f32 = 15.0;
+
+/// The store file at `path`, as `parse` reads it: `None` when there is none, or it is empty, which
+/// holds nothing to lose.
+///
+/// A write cut short by a crash (before writes replaced files whole) could leave the file empty,
+/// or with its last line cut off: a last line with no line break after it that does not read,
+/// even part way through a character, is dropped and the whole lines before it are read.
+///
+/// # Errors
+/// Why a file that is there does not read: as text, or as a store, anywhere but a cut-short last
+/// line.
+fn read_store_file<T, E: std::fmt::Display>(
+    path: &Path,
+    parse: impl Fn(&str) -> Result<T, E>,
+) -> Result<Option<T>, String> {
+    let bytes = match crate::platform::files::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        // A character cut off at the very end, which only a cut-short last line has.
+        Err(e) if e.utf8_error().error_len().is_none() => {
+            let whole = e.utf8_error().valid_up_to();
+            String::from_utf8_lossy(&e.as_bytes()[..whole]).into_owned()
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    parse(&text)
+        .or_else(|e| {
+            let whole_lines = text
+                .rfind('\n')
+                .filter(|_| !text.ends_with('\n'))
+                .map(|end| &text[..=end]);
+            match whole_lines.map(&parse) {
+                Some(Ok(store)) => {
+                    tracing::warn!(
+                        target: "travel",
+                        "{}: its last line was cut short; read without it",
+                        path.display()
+                    );
+                    Ok(store)
+                }
+                _ => Err(e),
+            }
+        })
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
 
 /// How long a used door is waited for to stand open, seconds; and how many uses it gets before
 /// the walk goes round it for now. A door is judged locked only on the server's answer. With no
@@ -1339,6 +1397,8 @@ pub struct Travel {
     /// ([`Self::take_hints`]), or read from its folder with its places.
     hinted_sendings: Vec<dereth_navigation::Sending>,
     package_sendings: Vec<dereth_navigation::Sending>,
+    /// The store files found there but not read, each said once: never written over.
+    stores_left: BTreeSet<PathBuf>,
     /// The dat store, as the last frame gave it: what a portal's body is read from.
     dats: Option<Arc<RetailDatStore>>,
     /// The character's body spheres, as the last frame gave them.
@@ -1426,6 +1486,7 @@ impl Travel {
             hinted_places: Vec::new(),
             hinted_sendings: Vec::new(),
             package_sendings: Vec::new(),
+            stores_left: BTreeSet::new(),
             dats: None,
             body: Vec::new(),
             reaches: HashMap::new(),
@@ -1734,16 +1795,13 @@ impl Travel {
         self.load_places(world);
         self.portals = PortalStore::new(world);
         if let Some(path) = self.store_path(&file_name(world)) {
-            match crate::platform::files::read_to_string(&path) {
-                Ok(text) => match PortalStore::from_text(&text) {
-                    Ok(s) => {
-                        self.portals = s;
-                        self.portals.world = world.to_owned();
-                    }
-                    Err(e) => tracing::warn!(target: "travel", "{}: {e}", path.display()),
-                },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => tracing::warn!(target: "travel", "{}: {e}", path.display()),
+            match read_store_file(&path, PortalStore::from_text) {
+                Ok(Some(s)) => {
+                    self.portals = s;
+                    self.portals.world = world.to_owned();
+                }
+                Ok(None) => {}
+                Err(e) => self.leave_store(&path, &e),
             }
         }
         if let Some(path) = self.store_path("hints") {
@@ -1868,21 +1926,43 @@ impl Travel {
         Ok(self.published.len())
     }
 
-    fn save_store(&self) {
+    fn save_store(&mut self) {
         let Some(path) = self.store_path(&file_name(&self.portals.world)) else {
             return;
         };
         if self.portals.world.is_empty() {
             return;
         }
+        let mut kept = self.portals.clone();
+        // Another client on this world may have written the file since it was read: what it
+        // learned is taken in, not written over. A write of the other's between this read and the
+        // replace below is still lost from the file, as no lock is taken on it; the other still
+        // holds what it learned, and its next save writes it again.
+        match read_store_file(&path, PortalStore::from_text) {
+            Ok(Some(there)) => kept.take_in(&there),
+            Ok(None) => {}
+            Err(e) => return self.leave_store(&path, &e),
+        }
         // Hints and the server's table stay out: the world's file holds what was learned.
-        let text = self
-            .portals
+        let text = kept
             .without(EdgeSource::Hint)
             .without(EdgeSource::Published)
             .to_text();
-        if let Err(e) = crate::platform::files::write(&path, text) {
+        if let Err(e) = crate::platform::files::replace(&path, text) {
             tracing::warn!(target: "travel", "{}: {e}", path.display());
+        }
+    }
+
+    /// Leave the store file at `path` as it is: it is there but does not read (`why`), a later
+    /// client's or a damaged one, and writing would lose what it holds. What this session learns
+    /// is kept in memory. Said once a file.
+    fn leave_store(&mut self, path: &Path, why: &str) {
+        if self.stores_left.insert(path.to_path_buf()) {
+            tracing::warn!(
+                target: "travel",
+                "{}: {why}; left as it is, and what this session learns is kept in memory only",
+                path.display()
+            );
         }
     }
 

@@ -4,8 +4,10 @@
 //! each portal the player uses sends them, into this world's portal store.
 //!
 //! The places are kept per world, as the portal store is, in `<prefix>places-<world>.tsv`
-//! beside it, and written when something new is learned. The places a server publishes are
-//! taken in under them: what the character saw always wins, and they are never written.
+//! beside it, and written when something new is learned, as the portal store is: over what
+//! another client wrote there since, replacing the file whole, and never over a file that does
+//! not read. The places a server publishes are taken in under them: what the character saw
+//! always wins, and they are never written.
 
 use std::collections::HashSet;
 
@@ -14,7 +16,7 @@ use dereth_navigation::{
 };
 use dereth_primitives::{ObjectId, Position};
 
-use super::{file_name, unix_now, Travel, PORTAL_RECALL};
+use super::{file_name, read_store_file, unix_now, Travel, PORTAL_RECALL};
 
 /// One world's places, and what is under way in learning them.
 #[derive(Debug, Default)]
@@ -114,16 +116,13 @@ impl Travel {
         };
         // With nowhere to keep them, the server's places are still taken in.
         if let Some(path) = self.store_path(&format!("places-{}", file_name(world))) {
-            match crate::platform::files::read_to_string(&path) {
-                Ok(text) => match PlaceStore::from_text(&text) {
-                    Ok(mut s) => {
-                        world.clone_into(&mut s.world);
-                        self.places.store = std::sync::Arc::new(s);
-                    }
-                    Err(e) => tracing::warn!(target: "travel", "{}: {e}", path.display()),
-                },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => tracing::warn!(target: "travel", "{}: {e}", path.display()),
+            match read_store_file(&path, PlaceStore::from_text) {
+                Ok(Some(mut s)) => {
+                    world.clone_into(&mut s.world);
+                    self.places.store = std::sync::Arc::new(s);
+                }
+                Ok(None) => {}
+                Err(e) => self.leave_store(&path, &e),
             }
         }
         self.merge_package_places();
@@ -256,13 +255,26 @@ impl Travel {
         let Some(path) = self.store_path(&name) else {
             return;
         };
-        let text = self
+        let mut kept = self
             .places
             .store
             .without(EdgeSource::Hint)
-            .without(EdgeSource::Published)
-            .to_text();
-        if let Err(e) = crate::platform::files::write(&path, text) {
+            .without(EdgeSource::Published);
+        // What another client on this world wrote since is kept, under what this one saw (as
+        // the portal store's save takes it in).
+        match read_store_file(&path, PlaceStore::from_text) {
+            Ok(Some(mut there)) => {
+                there.merge(kept.places().iter().cloned());
+                there.world.clone_from(&kept.world);
+                there.own_names = kept.own_names;
+                kept = there
+                    .without(EdgeSource::Hint)
+                    .without(EdgeSource::Published);
+            }
+            Ok(None) => {}
+            Err(e) => return self.leave_store(&path, &e),
+        }
+        if let Err(e) = crate::platform::files::replace(&path, kept.to_text()) {
             tracing::warn!(target: "travel", "{}: {e}", path.display());
         }
     }

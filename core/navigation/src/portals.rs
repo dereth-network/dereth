@@ -418,6 +418,9 @@ pub struct PortalStore {
     recalls: Vec<RecallEdge>,
     /// The portals that refused one character, with the server's reason.
     refused: Vec<CharacterRefusal>,
+    /// The refusals forgotten because their character used the portal since: another copy of the
+    /// store that still holds one gives it back only if it came later ([`Self::take_in`]).
+    forgotten: Vec<CharacterRefusal>,
     /// Counts the changes, so a reader can tell when to read again.
     revision: u64,
 }
@@ -437,8 +440,8 @@ pub struct CharacterRefusal {
     pub when: u64,
 }
 
-/// Two stores are equal when they know the same: how many times each was changed is not part of
-/// what they know.
+/// Two stores are equal when they know the same: how many times each was changed, and the
+/// refusals each forgot, are not part of what they know.
 impl PartialEq for PortalStore {
     fn eq(&self, other: &Self) -> bool {
         self.world == other.world
@@ -512,6 +515,7 @@ impl PortalStore {
             portals: Vec::new(),
             recalls: Vec::new(),
             refused: Vec::new(),
+            forgotten: Vec::new(),
             revision: 0,
         }
     }
@@ -548,6 +552,7 @@ impl PortalStore {
                 .collect(),
             recalls: self.recalls.clone(),
             refused: self.refused.clone(),
+            forgotten: self.forgotten.clone(),
             revision: 0,
         }
     }
@@ -633,12 +638,16 @@ impl PortalStore {
 
     /// `character` used `portal`: what it refused that character before is forgotten.
     pub fn forget_refusal_for(&mut self, character: &str, portal: &PortalSighting) {
-        let before = self.refused.len();
-        self.refused.retain(|r| {
-            !(r.character.eq_ignore_ascii_case(character)
-                && same_place(r.wcid, &r.at, portal.wcid, &portal.position))
-        });
-        if self.refused.len() != before {
+        let (forgotten, kept) = std::mem::take(&mut self.refused)
+            .into_iter()
+            .partition(|r| {
+                r.character.eq_ignore_ascii_case(character)
+                    && same_place(r.wcid, &r.at, portal.wcid, &portal.position)
+            });
+        self.refused = kept;
+        let forgotten: Vec<CharacterRefusal> = forgotten;
+        if !forgotten.is_empty() {
+            self.forgotten.extend(forgotten);
             self.revision += 1;
         }
     }
@@ -701,6 +710,51 @@ impl PortalStore {
             } else {
                 self.portals.push(e);
             }
+        }
+    }
+
+    /// Take in `other`, another copy of this world's store (as another client saved it), so this
+    /// one holds what both know. An edge, recall or refusal only `other` knows is added; of one
+    /// both know, the one learned last is kept (an edge's or recall's `verified`, a refusal's
+    /// `when`), this store's on a tie. A refusal this store forgot because its character used the
+    /// portal comes back only if `other`'s is later than the one forgotten.
+    pub fn take_in(&mut self, other: &Self) {
+        let mut changed = false;
+        for e in &other.portals {
+            match self.find_mut(e.source, e.wcid, &e.from) {
+                Some(o) if e.verified > o.verified => *o = e.clone(),
+                Some(_) => continue,
+                None => self.portals.push(e.clone()),
+            }
+            changed = true;
+        }
+        for r in &other.recalls {
+            match self
+                .recalls
+                .iter_mut()
+                .find(|o| o.character == r.character && o.recall == r.recall)
+            {
+                Some(o) if r.verified > o.verified => *o = r.clone(),
+                Some(_) => continue,
+                None => self.recalls.push(r.clone()),
+            }
+            changed = true;
+        }
+        for r in &other.refused {
+            let same = |o: &CharacterRefusal| {
+                o.character.eq_ignore_ascii_case(&r.character)
+                    && same_place(o.wcid, &o.at, r.wcid, &r.at)
+            };
+            match self.refused.iter_mut().find(|o| same(o)) {
+                Some(o) if r.when > o.when => *o = r.clone(),
+                Some(_) => continue,
+                None if self.forgotten.iter().any(|f| same(f) && f.when >= r.when) => continue,
+                None => self.refused.push(r.clone()),
+            }
+            changed = true;
+        }
+        if changed {
+            self.revision += 1;
         }
     }
 
@@ -1437,6 +1491,46 @@ portal\tpublished\t1000\tRanged\t0xA9B40021 84.000 7.500 94.000\t0x01AC0118 60.0
             PortalStore::from_text(&v3).is_ok(),
             "a version 3 store reads"
         );
+    }
+
+    #[test]
+    fn a_store_takes_in_another_copy_keeping_what_was_learned_last_and_not_what_it_forgot() {
+        let far = |x: f32| PortalSighting {
+            wcid: Some(77),
+            ..sighting(x)
+        };
+        let why = "You must complete a quest to interact with that portal.";
+        let mut here = PortalStore::new("W");
+        here.learn_use(&sighting(10.0), &at(0x0106_0104, 8.0, -60.0), 100);
+        here.learn_recall("+Here", Recall::Lifestone, &at(0xA9B4_0021, 1.0, 1.0), 100);
+        here.learn_refusal_for("+Here", &far(90.0), why, 100);
+        let mut there = here.clone();
+        // Each copy learns on its own: this one forgets its refusal once the character uses the
+        // portal; the other uses the first portal again later and learns another.
+        here.forget_refusal_for("+Here", &far(90.0));
+        there.learn_use(&sighting(10.0), &at(0x0106_0104, 9.0, -60.0), 300);
+        there.learn_use(&far(50.0), &at(0x0107_0104, 8.0, -60.0), 300);
+        there.learn_recall("+There", Recall::Lifestone, &at(0xA9B4_0022, 1.0, 1.0), 300);
+        here.take_in(&there);
+        assert_eq!(here.portals().len(), 2, "{:?}", here.portals());
+        assert_eq!(
+            here.portals()[0].verified,
+            300,
+            "the later use of the same portal"
+        );
+        assert_eq!(here.recalls().len(), 2);
+        assert!(
+            !here.to_text().contains("\nrefusal\t"),
+            "a refusal forgotten here is not taken back"
+        );
+        // A refusal the other copy learned after the one forgotten is taken in.
+        there.learn_refusal_for("+Here", &far(90.0), why, 400);
+        here.take_in(&there);
+        assert!(here.to_text().contains("\nrefusal\t+Here\t77\t"));
+        // Taking in the same copy again changes nothing.
+        let revision = here.revision();
+        here.take_in(&there);
+        assert_eq!(here.revision(), revision);
     }
 
     #[test]

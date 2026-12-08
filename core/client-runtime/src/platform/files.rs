@@ -9,8 +9,10 @@
 //! The data files are not these: they are opened once, by the platform, and never written.
 
 use std::cell::Cell;
-use std::io;
+use std::ffi::OsString;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A store for the client's own files: whole-file reads and writes by path, a listing of one
 /// directory's files, the read-only question the keymap save dialog asks, and where caches go.
@@ -126,6 +128,91 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
 /// The store's own.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     (host().write)(path, bytes.as_ref())
+}
+
+/// Replace the whole file in one step, for a file whose loss would cost what cannot be redone: a
+/// crash or a failed write leaves the old file whole, never part of the new one.
+///
+/// On the disk (no store installed) the bytes go to a new file beside it, written through to the
+/// device, which is then renamed over it; a failure removes the new file. An installed store's own
+/// write is taken to replace a file whole, as the browser's storage does. [`write()`] writes in
+/// place instead, which keeps a link or a read-only file what it was.
+///
+/// # Errors
+/// The store's own; on the disk, the folder's when the new file cannot be made beside the old.
+pub fn replace(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let bytes = bytes.as_ref();
+    match HOST.with(Cell::get) {
+        Some(host) => (host.write)(path, bytes),
+        None => replace_on_disk(path, |f| f.write_all(bytes)),
+    }
+}
+
+/// Replace `path` on the disk with what `fill` writes, by a new file beside it renamed over it.
+/// The old file is never opened for writing.
+fn replace_on_disk(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file's path"))?;
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    // The new file is closed before it is renamed over the old.
+    let (new, written) = {
+        let (new, mut file) = new_file_beside(dir, name)?;
+        let written = fill(&mut file).and_then(|()| file.sync_all());
+        (new, written)
+    };
+    // On Windows the rename replaces the old file too; where it cannot (a read-only file, or one
+    // another program holds open), the old file stays and this fails.
+    if let Err(e) = written.and_then(|()| std::fs::rename(&new, path)) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    // The rename itself is made lasting with the folder's entry.
+    #[cfg(unix)]
+    if let Ok(folder) = std::fs::File::open(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    }) {
+        let _ = folder.sync_all();
+    }
+    Ok(())
+}
+
+/// A new, empty file in `dir` named for the file `name` it will replace, never one already there:
+/// each process and each call picks its own name, and one taken moves on to the next.
+fn new_file_beside(dir: &Path, name: &std::ffi::OsStr) -> io::Result<(PathBuf, std::fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // A page has no process id, and no disk to write either.
+    #[cfg(target_family = "wasm")]
+    let process = 0;
+    #[cfg(not(target_family = "wasm"))]
+    let process = std::process::id();
+    for _ in 0..100 {
+        let mut temp = OsString::from(".");
+        temp.push(name);
+        temp.push(format!(
+            ".{process}-{}.new",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = dir.join(temp);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free name for a new file beside the old",
+    ))
 }
 
 /// The files directly in `dir`.
@@ -288,6 +375,50 @@ mod tests {
             io::ErrorKind::NotFound
         );
         install(DISK);
+    }
+
+    /// A new folder of the test's own under the system's temporary folder, never one another
+    /// test made.
+    fn new_folder(kind: &str) -> PathBuf {
+        for n in 0u32.. {
+            let dir = std::env::temp_dir()
+                .join(format!("dereth-files-{kind}-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("a scratch folder: {e}"),
+            }
+        }
+        unreachable!("a free folder name")
+    }
+
+    /// Behaviour: plugins.nav.a-learned-store-survives-a-write-cut-short
+    /// A replace whose writing fails part way (as a crash or a full disk would cut it short)
+    /// leaves the old file byte for byte, with nothing left beside it; one that completes leaves
+    /// the new file alone.
+    #[test]
+    fn a_replace_cut_short_leaves_the_old_file_whole_and_nothing_beside_it() {
+        let dir = new_folder("replace");
+        let path = dir.join("navigation-places-World.tsv");
+        let old = "dereth-places-store\t1\nworld\tWorld\n\
+                   place\tlifestone\tlearned\t509\tLife Stone\t0xA9B40021 30.000 30.000 94.000\t10\t20\t-\t-\n";
+        let new = format!("{old}place\tvendor\tlearned\t-\tShopkeeper\t0xA9B40022 1.000 1.000 94.000\t30\t30\t-\t-\n");
+        std::fs::write(&path, old).expect("the old file");
+        let cut = replace_on_disk(&path, |f| {
+            f.write_all(&new.as_bytes()[..new.len() / 2])?;
+            Err(io::Error::other("the disk is full"))
+        });
+        assert!(cut.is_err(), "the failure is reported");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), old);
+        assert_eq!(
+            list(&dir).expect("listed"),
+            vec![path.clone()],
+            "nothing left beside it"
+        );
+        replace(&path, &new).expect("replaced");
+        assert_eq!(read_to_string(&path).expect("read"), new);
+        assert_eq!(list(&dir).expect("listed"), vec![path.clone()]);
+        std::fs::remove_dir_all(&dir).expect("cleared");
     }
 
     #[test]

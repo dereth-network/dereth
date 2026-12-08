@@ -1090,6 +1090,40 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-learned-store-cut-short-mid-line-reads-its-whole-lines",
+        says: "A world's file of learned places or portals whose last line was cut off part way, \
+               by a crash as it was written, is read up to that line, and saved whole with what \
+               the session learns.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-CUT-SHORT"),
+        station: "dereth-client-runtime::lib::travel::store_files_tests::a_store_file_cut_short_mid_line_reads_its_whole_lines_and_is_saved_with_what_is_learned",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-learned-store-survives-a-write-cut-short",
+        says: "The places and portals a world's client learned are kept in files it replaces whole: \
+               a save cut short, by a crash or a full disk, leaves the file as it was before \
+               that save, and nothing beside it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-REPLACED-WHOLE"),
+        station: "dereth-client-runtime::lib::platform::files::tests::a_replace_cut_short_leaves_the_old_file_whole_and_nothing_beside_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-learned-store-that-does-not-read-is-never-written-over",
+        says: "A world's file of learned places or portals that is there but does not read (a \
+               later client's, or damaged other than in a last line cut short) is never written \
+               over: the session keeps what it learns in memory, says once that it leaves the \
+               file as it is, and the file stays byte for byte.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-UNREAD-KEPT"),
+        station: "dereth-client-runtime::lib::travel::store_files_tests::a_store_file_that_does_not_read_is_left_byte_for_byte_and_the_session_keeps_what_it_learns",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock",
         says: "A plugin's move to a place started within a frame or two of its last one's arrival \
                takes the run lock over: moves in a row set it once, and it is let go once, after \
@@ -1513,6 +1547,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-PLAYER-FIRST"),
         station: "dereth-testkit::cpu::plugins::scenario_the_players_own_movement_ends_a_plugins_movement_and_comes_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.two-clients-on-one-world-keep-what-both-learned",
+        says: "Two clients playing one world from the same folder both keep what they learn: \
+               each save reads the world's files again and keeps what the other wrote there \
+               since, so the files hold the places and portals both learned.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-TWO-CLIENTS"),
+        station: "dereth-client-runtime::lib::travel::store_files_tests::two_clients_on_one_world_saving_in_turn_leave_files_holding_what_both_learned",
         tier: Tier::Cpu,
     },
     behaviour! {
