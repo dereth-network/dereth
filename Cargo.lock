@@ -1769,7 +1769,6 @@ dependencies = [
  "dereth-primitives",
  "dereth-render-params",
  "dereth-ui-overlay",
- "raw-window-handle",
 ]
 
 [[package]]

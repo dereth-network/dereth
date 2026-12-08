@@ -1,10 +1,11 @@
 //! The window seam: what `App` needs from a window, the events it reads, and the window a
 //! `--headless` run does not have.
 //!
-//! The types the seam names -- `WindowHandles`, `Rect`, `ScreenMetrics` and `DisplayMode` -- are
-//! plain data in `dereth-client-contract`, so `WindowHost` names no renderer and no
-//! presentation crate, and neither does `NullWindow`, which is nothing but this trait's
-//! defaults with an extent.
+//! The types the seam names -- `Rect`, `ScreenMetrics` and `DisplayMode` -- are plain data in
+//! `dereth-client-contract`, so `WindowHost` names no renderer and no presentation crate, and
+//! neither does `NullWindow`, which is nothing but this trait's defaults with an extent. The raw
+//! handles a device makes its surface from are not part of the seam: only the device needs them,
+//! and the host hands them to it beside the window.
 //!
 //! `winit` is named in `dereth_desktop::platform::window` and `dereth_desktop::pump` and nowhere else.
 //! The events the pump hands back are `HostEvent`s: plain data, no windowing type in any field.
@@ -49,8 +50,7 @@ pub struct PumpedEvents {
 /// What `App` needs from a window.
 ///
 /// Every method is either a read of the window's geometry, a `SetWindowPos`-shaped write, or the
-/// event drain. No signature names a windowing library, and none names a graphics API beyond the
-/// raw handle pair a device is created from.
+/// event drain. No signature names a windowing library or a graphics API.
 ///
 /// The defaults are `NullWindow`'s: a headless run has no window, so every write is a no-op and
 /// every read that needs one answers `None`. [`Self::has_window`] is the native-handle nonzero
@@ -64,11 +64,6 @@ pub trait WindowHost {
     /// The native window's identity, which the host's cursor images find the window by; `None`
     /// without a window.
     fn raw_handle(&self) -> Option<isize> {
-        None
-    }
-
-    /// The two raw handles `Gpu::new` turns into a surface.
-    fn render_handles(&self) -> Option<dereth_client_contract::window::WindowHandles> {
         None
     }
 

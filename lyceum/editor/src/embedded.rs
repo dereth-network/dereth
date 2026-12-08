@@ -24,7 +24,7 @@ use dereth_client_runtime::platform::window::{NullWindow, WindowHost};
 use dereth_client_runtime::present::NullPresentation;
 use dereth_client_shell::cursor::{CursorImages, CursorInstall, CursorKey};
 use dereth_client_shell::gpu::Renderer;
-use dereth_client_shell::platform::host::Host;
+use dereth_client_shell::platform::host::{Host, OpenedPlatform};
 use dereth_client_shell::platform::window::lifecycle;
 use dereth_client_shell::pointer::HostPointer;
 use dereth_input::host::HostEvent;
@@ -159,7 +159,7 @@ impl Host for PlayHost {
     fn open_platform(
         cfg: &Config,
         events: dereth_client_shell::platform::window::WindowEvents,
-    ) -> Result<Platform, StartupError> {
+    ) -> Result<OpenedPlatform, StartupError> {
         Desktop::open_platform(cfg, events)
     }
 

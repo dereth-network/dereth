@@ -3,11 +3,10 @@
 //!
 //! **Depends on** `dereth-primitives`, `dereth-ui-overlay` (the overlay's types, which [`overlay`]
 //! re-exports) and `dereth-render-params` (the projection parameters and startup filtering, which
-//! [`camera`] and [`sampler`] re-export), plus `raw-window-handle`. **Used by** everything
-//! on either side of the seam between the game and what draws it: the object model and the runtime
-//! (`dereth-client-model`, `dereth-client-runtime`), the SDK, the drawing and UI crates
-//! (`dereth-render`, `dereth-ui`, `dereth-ui-screens`), the device input (`dereth-input`), the
-//! client and its test kit.
+//! [`camera`] and [`sampler`] re-export). **Used by** everything on either side of the seam
+//! between the game and what draws it: the object model and the runtime (`dereth-client-model`,
+//! `dereth-client-runtime`), the SDK, the drawing and UI crates (`dereth-render`, `dereth-ui`,
+//! `dereth-ui-screens`), the device input (`dereth-input`), the client and its test kit.
 //!
 //! **Must never** reach another `dereth-*` crate (but the three named above, which name no game)
 //! or a presentation or platform crate: its direct production dependencies are exactly those named
@@ -105,8 +104,8 @@ pub mod target;
 pub mod teleport;
 pub mod vendor;
 pub mod view;
-/// `WindowHandles`, `Rect` and `ScreenMetrics`: the plain data a host window contributes.
-/// `dereth_render::{device, window_proc}` re-export each.
+/// `Rect` and `ScreenMetrics`: the plain data a host window contributes.
+/// `dereth_render::window_proc` re-exports both.
 pub mod window;
 /// The window message table, the frame sleep and the placement arithmetic.
 pub mod window_proc;

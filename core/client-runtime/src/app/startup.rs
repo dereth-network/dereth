@@ -7,8 +7,8 @@ impl<S: Shell> App<S> {
     ///
     /// The platform and the presentation are the caller's, and they are asked for at the steps
     /// the client builds them: `platform` at step 12, once the data files are open, and
-    /// `present` straight after it, handed the window it just produced -- a device needs the
-    /// window's handles. A headless caller hands back what it already has.
+    /// `present` straight after it, handed the window it just produced and its size -- the device
+    /// is made for that window. A headless caller hands back what it already has.
     ///
     /// # Errors
     /// [`StartupError`] for any of the failures the client treats as fatal.
@@ -206,8 +206,8 @@ impl<S: Shell> App<S> {
         // Step 11 of graphics-engine startup, after which the client is ready.
         //
         // Only when the caller did not bring its own presentation. The device is
-        // built here rather than by [`App::bring_up`] because it needs the window handles the block
-        // above has just produced.
+        // built here rather than by [`App::bring_up`] because it is made for the window the block
+        // above has just produced, at that window's size.
         let mut present = present(&*window, client_w, client_h, &cfg)?;
         // The art packs, before any world is loaded, so the first one is drawn with them.
         if !cfg.art_packs.is_empty() {

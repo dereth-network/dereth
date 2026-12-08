@@ -4,6 +4,7 @@
 use dereth_client_runtime::app::{Platform, StartupError};
 use dereth_client_runtime::config::Config;
 use dereth_client_runtime::platform::clock::SystemClock;
+use dereth_client_shell::platform::host::OpenedPlatform;
 
 use crate::Product;
 
@@ -30,7 +31,7 @@ pub fn launch_uri(url: &str) -> i32 {
 }
 
 /// The windowed platform: the window and its event loop, the system clock and pacer, and the OS
-/// error box.
+/// error box, with the window's raw handles, which the device makes its surface from.
 ///
 /// Step 12 of: `InitUI -> (windowed, title, 800, 600, visible, "")`.
 ///
@@ -39,7 +40,7 @@ pub fn launch_uri(url: &str) -> i32 {
 pub fn open_platform<P: Product>(
     cfg: &Config,
     events: dereth_client_shell::platform::window::WindowEvents,
-) -> Result<Platform, StartupError> {
+) -> Result<OpenedPlatform, StartupError> {
     P::before_window();
     let look = crate::platform::window::WindowLook {
         title: P::TITLE,
@@ -51,11 +52,15 @@ pub fn open_platform<P: Product>(
     };
     let window = crate::platform::window::open_window(cfg, &look, events)
         .map_err(|cause| StartupError::Device { cause })?;
+    let render_handles = window.render_handles();
     // The frame rate limits are the player's options, which the frame pace reads every frame.
-    Ok(Platform {
-        window: Box::new(window),
-        clock: Box::new(SystemClock::new()),
-        pacer: Box::new(SystemClock::new()),
-        dialog: Box::new(crate::platform::dialog::SystemDialog),
+    Ok(OpenedPlatform {
+        platform: Platform {
+            window: Box::new(window),
+            clock: Box::new(SystemClock::new()),
+            pacer: Box::new(SystemClock::new()),
+            dialog: Box::new(crate::platform::dialog::SystemDialog),
+        },
+        render_handles,
     })
 }

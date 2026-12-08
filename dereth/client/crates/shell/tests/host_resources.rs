@@ -1,11 +1,7 @@
 //! Behaviour: none (host readers reach the actual UI without a device or implicit disk access).
 
-use dereth_client_runtime::{
-    app::{Platform, StartupError},
-    config::Config,
-    present::NullPresentation,
-};
-use dereth_client_shell::platform::host::{Host, NullHost};
+use dereth_client_runtime::{app::StartupError, config::Config, present::NullPresentation};
+use dereth_client_shell::platform::host::{Host, NullHost, OpenedPlatform};
 use dereth_client_shell::{app::App, hud::Hud, ui::UiShell};
 use std::{
     cell::RefCell,
@@ -29,7 +25,7 @@ impl Host for ResourceHost {
     fn open_platform(
         cfg: &Config,
         events: dereth_client_shell::platform::window::WindowEvents,
-    ) -> Result<Platform, StartupError> {
+    ) -> Result<OpenedPlatform, StartupError> {
         NullHost::open_platform(cfg, events)
     }
     fn local_utc_offset_secs(_: i64) -> i32 {

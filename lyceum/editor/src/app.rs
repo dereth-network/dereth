@@ -999,9 +999,10 @@ fn add(a: Vec3, b: Vec3) -> Vec3 {
 }
 
 /// The device the editor draws on: the backend asked for (the default otherwise), on the
-/// machine's own graphics card whether or not there is a window.
+/// machine's own graphics card whether or not there is a window. `handles` are the raw handles of
+/// the editor's window; `None` without one.
 fn device(
-    window: &dyn dereth_client_runtime::platform::window::WindowHost,
+    handles: Option<dereth_render::device::WindowHandles>,
     w: u32,
     h: u32,
     cfg: &Config,
@@ -1017,10 +1018,8 @@ fn device(
         force_software: false,
         ..DeviceConfig::default()
     };
-    let gpu = Gpu::new_on(backend, window.render_handles(), &device_cfg).map_err(|e| {
-        StartupError::Device {
-            cause: format!("graphics engine: {e}"),
-        }
+    let gpu = Gpu::new_on(backend, handles, &device_cfg).map_err(|e| StartupError::Device {
+        cause: format!("graphics engine: {e}"),
     })?;
     let scene =
         dereth_scene::gpu::SceneRenderer::on_device(gpu).map_err(|e| StartupError::Device {
@@ -1157,17 +1156,26 @@ impl EditorApp {
         let events = std::rc::Rc::clone(&shell.events);
         let headless = cfg.headless;
         let (w, h) = args.size;
+        // The raw handles of the editor's window, carried from its opening to the device.
+        let render_handles = std::cell::Cell::new(None);
         let mut core = CoreApp::bring_up_with_store(
             cfg,
             Some(base),
-            move |cfg| {
+            |cfg| {
                 if headless {
                     Ok(Platform::headless(w, h))
                 } else {
-                    dereth_desktop::launch::open_platform::<crate::Lyceum>(cfg, events)
+                    dereth_desktop::launch::open_platform::<crate::Lyceum>(cfg, events).map(
+                        |opened| {
+                            render_handles.set(opened.render_handles);
+                            opened.platform
+                        },
+                    )
                 }
             },
-            device,
+            |_window, client_w, client_h, cfg| {
+                device(render_handles.take(), client_w, client_h, cfg)
+            },
         )
         .map_err(|e| e.to_string())?;
         core.start_shell(&mut shell).map_err(|e| e.to_string())?;

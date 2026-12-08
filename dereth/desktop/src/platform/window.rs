@@ -1010,6 +1010,19 @@ fn is_wayland(window: &winit::window::Window) -> bool {
 }
 
 impl WinitWindow {
+    /// The two raw handles `Gpu::new` turns into a surface, read off the winit window. No
+    /// `unsafe` is involved: both are plain values `raw-window-handle` hands back.
+    ///
+    /// It lives here rather than in `crate::gpu` so that it needs no graphics backend feature.
+    /// A window that cannot produce a handle answers `None`, and `Gpu::new(None, …)` is the
+    /// offscreen device, which is what the caller would have made of the error anyway.
+    #[must_use]
+    pub fn render_handles(&self) -> Option<dereth_render::device::WindowHandles> {
+        window_handles(&self.shared.window)
+            .map_err(|e| tracing::warn!("{e}"))
+            .ok()
+    }
+
     /// Where the window stands now, as the window system says.
     fn placed_rect(&self) -> Option<Rect> {
         let p = self.shared.window.outer_position().ok()?;
@@ -1634,19 +1647,6 @@ impl WindowHost for WinitWindow {
     /// On Windows it is the window handle.
     fn raw_handle(&self) -> Option<isize> {
         isize::try_from(u64::from(self.shared.window.id())).ok()
-    }
-
-    /// The two raw handles `Gpu::new` turns into a surface, read off a winit window. No `unsafe`
-    /// is involved: both are plain values `raw-window-handle` hands back.
-    ///
-    /// It lives here rather than in `crate::gpu` so that it needs no graphics backend feature.
-    /// A window that cannot produce a handle
-    /// answers `None`, and `Gpu::new(None, …)` is the offscreen device, which is what the caller
-    /// would have made of the error anyway.
-    fn render_handles(&self) -> Option<dereth_render::device::WindowHandles> {
-        window_handles(&self.shared.window)
-            .map_err(|e| tracing::warn!("{e}"))
-            .ok()
     }
 
     fn client_size(&self) -> (u32, u32) {

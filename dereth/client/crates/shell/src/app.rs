@@ -111,6 +111,8 @@ impl<H: Host> App<H> {
         // routes them. A platform supplied from outside queues none.
         let window_events = crate::platform::window::WindowEvents::default();
         let opened_events = std::rc::Rc::clone(&window_events);
+        // The raw handles of the window the host opens, carried from the opening to the device.
+        let render_handles = std::cell::Cell::new(None);
         Self::bring_up_with_store(
             cfg,
             None,
@@ -123,15 +125,18 @@ impl<H: Host> App<H> {
                     Ok(Platform::headless_live(cfg.width, cfg.height))
                 }
                 None if cfg.headless => Ok(Platform::headless(cfg.width, cfg.height)),
-                None => H::open_platform(cfg, opened_events),
+                None => H::open_platform(cfg, opened_events).map(|opened| {
+                    render_handles.set(opened.render_handles);
+                    opened.platform
+                }),
             },
-            |window, client_w, client_h, cfg| match present {
+            |_window, client_w, client_h, cfg| match present {
                 Some(p) => Ok(p),
                 #[cfg(gpu)]
-                None => Self::device_presentation(window, client_w, client_h, cfg),
+                None => Self::device_presentation(render_handles.take(), client_w, client_h, cfg),
                 #[cfg(not(gpu))]
                 None => {
-                    let _ = (window, cfg);
+                    let _ = cfg;
                     Ok(Box::new(
                         dereth_client_runtime::present::NullPresentation::new(client_w, client_h),
                     ))
@@ -326,14 +331,16 @@ impl<H: Host> App<H> {
 
     /// For the gated [`App::new`] path: construct the graphics engine and apply the three
     /// presentation preferences it needs before anything draws.
+    ///
+    /// `handles` are the raw handles of the window the host opened, which the device makes its
+    /// surface from; `None` is the offscreen device.
     #[cfg(gpu)]
     fn device_presentation(
-        window: &dyn dereth_client_runtime::platform::window::WindowHost,
+        handles: Option<dereth_render::device::WindowHandles>,
         client_w: u32,
         client_h: u32,
         cfg: &Config,
     ) -> Result<Box<dyn ClientPresentation>, StartupError> {
-        let handles = window.render_handles();
         let mut renderer = Self::device_on_selected_backend(handles, client_w, client_h, cfg)?;
         // Startup registers the render variable over preloaded preference shadows. Apply
         // the configured profile before any world/UI draw; no owner settings are written.

@@ -842,11 +842,11 @@ pub fn screen(dats: Option<PathBuf>) -> Result<(), String> {
     let mut screen =
         Screen::new(Recent::load(&recent_file), dats, home()).with_worlds(worlds_home());
     let events: dereth_client_shell::platform::window::WindowEvents = Default::default();
-    let mut platform =
-        dereth_desktop::launch::open_platform::<Lyceum>(&cfg, std::rc::Rc::clone(&events))
-            .map_err(|e| e.to_string())?;
+    let opened = dereth_desktop::launch::open_platform::<Lyceum>(&cfg, std::rc::Rc::clone(&events))
+        .map_err(|e| e.to_string())?;
+    let mut platform = opened.platform;
     let (mut w, mut h) = platform.window.client_size();
-    let mut present = device(platform.window.as_ref(), w, h, &cfg)?;
+    let mut present = device(opened.render_handles, w, h, &cfg)?;
     let mut gui = lyceum_editor::gui::Gui::new();
     let began = std::time::Instant::now();
     loop {
@@ -922,10 +922,11 @@ fn frame(
     present.end_frame().map_err(|e| e.to_string())
 }
 
-/// The device the start screen draws on, in `window` of `w` by `h` pixels.
+/// The device the start screen draws on, in the window whose raw handles are `handles`, of `w` by
+/// `h` pixels.
 #[cfg(gpu)]
 fn device(
-    window: &dyn dereth_client_runtime::platform::window::WindowHost,
+    handles: Option<dereth_render::device::WindowHandles>,
     w: u32,
     h: u32,
     cfg: &dereth_client_runtime::config::Config,
@@ -939,8 +940,8 @@ fn device(
         force_software: false,
         ..DeviceConfig::default()
     };
-    let gpu = Gpu::new_on(backend, window.render_handles(), &device_cfg)
-        .map_err(|e| format!("graphics engine: {e}"))?;
+    let gpu =
+        Gpu::new_on(backend, handles, &device_cfg).map_err(|e| format!("graphics engine: {e}"))?;
     let scene = dereth_scene::gpu::SceneRenderer::on_device(gpu)
         .map_err(|e| format!("graphics engine: {e}"))?;
     Ok(Box::new(dereth_client_shell::gpu::Renderer::around(scene)))

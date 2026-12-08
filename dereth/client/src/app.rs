@@ -3,7 +3,7 @@
 //!
 //! Shared application types are named through the runtime.
 
-use dereth_client_runtime::app::{Platform, StartupError};
+use dereth_client_runtime::app::StartupError;
 
 use dereth_client_runtime::config::Config;
 
@@ -17,13 +17,13 @@ pub type ClientShell = dereth_client_shell::app::ClientShell<crate::Desktop>;
 pub type CoreApp = dereth_client_shell::app::CoreApp<crate::Desktop>;
 
 /// The windowed platform: the window and its event loop, the system clock and pacer, and the OS
-/// error box.
+/// error box, with the window's raw handles, which the device makes its surface from.
 ///
 /// # Errors
 /// [`StartupError::Device`] when the event loop or the window cannot be created.
 pub fn open_platform(
     cfg: &Config,
     events: dereth_client_shell::platform::window::WindowEvents,
-) -> Result<Platform, StartupError> {
+) -> Result<dereth_client_shell::platform::host::OpenedPlatform, StartupError> {
     dereth_desktop::launch::open_platform::<crate::Dereth>(cfg, events)
 }

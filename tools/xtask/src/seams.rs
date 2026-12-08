@@ -136,7 +136,6 @@ pub const CONTRACT_DIRECT: &[&str] = &[
     "dereth-primitives",
     "dereth-render-params",
     "dereth-ui-overlay",
-    "raw-window-handle",
 ];
 
 /// The only `dereth-*` crates allowed anywhere in `dereth-client-contract`'s production tree.
@@ -171,6 +170,7 @@ pub const CORE_FORBIDDEN: &[&str] = &[
     "cpal",
     "ash",
     "gilrs",
+    "raw-window-handle",
 ];
 
 /// What `dereth-client-runtime`'s code must never name.
@@ -2308,7 +2308,6 @@ mod tests {
             (1, "dereth-primitives"),
             (2, "thiserror"),
             (2, "pxfm"),
-            (1, "raw-window-handle"),
             (1, "dereth-ui-overlay"),
             (2, "dereth-primitives"),
             (1, "dereth-render-params"),
@@ -2329,10 +2328,13 @@ mod tests {
 
         let platform = tree(&[
             (0, "dereth-client-contract"),
-            (1, "raw-window-handle"),
+            (1, "dereth-primitives"),
             (2, "winit"),
         ]);
         assert_eq!(contract_violations(&platform).len(), 1);
+
+        let handles = tree(&[(0, "dereth-client-contract"), (1, "raw-window-handle")]);
+        assert_eq!(contract_violations(&handles).len(), 1);
     }
 
     #[test]
@@ -2524,6 +2526,13 @@ mod tests {
         assert_eq!(core_violations(&unnamed, &crates).len(), 1);
         let product = tree(&[(0, "dereth-client-runtime"), (1, "dereth-client")]);
         assert_eq!(core_violations(&product, &crates).len(), 1);
+        // A window's raw handles are the device's business, not the runtime's.
+        let handles = tree(&[
+            (0, "dereth-client-runtime"),
+            (1, "dereth-client-contract"),
+            (2, "raw-window-handle"),
+        ]);
+        assert_eq!(core_violations(&handles, &crates).len(), 1);
     }
 
     #[test]

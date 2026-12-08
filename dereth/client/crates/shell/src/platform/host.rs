@@ -7,6 +7,7 @@
 
 use dereth_client_runtime::app::{Platform, StartupError};
 use dereth_client_runtime::config::Config;
+use dereth_render::device::WindowHandles;
 
 use super::window::WindowEvents;
 use crate::clipboard::HostClipboard;
@@ -29,11 +30,12 @@ pub trait Host: 'static {
     type Clipboard: HostClipboard;
 
     /// The windowed platform: the window and its event loop, the clock, the pacer and the error
-    /// box. `events` is the queue the window fills and the shell routes.
+    /// box, with the window's raw handles for the device. `events` is the queue the window fills
+    /// and the shell routes.
     ///
     /// # Errors
     /// [`StartupError::Device`] when the window cannot be made.
-    fn open_platform(cfg: &Config, events: WindowEvents) -> Result<Platform, StartupError>;
+    fn open_platform(cfg: &Config, events: WindowEvents) -> Result<OpenedPlatform, StartupError>;
 
     /// The shift from UTC the host's `localtime` would apply to `unix_secs`, in seconds, for
     /// every local date the client draws.
@@ -108,6 +110,30 @@ pub trait Host: 'static {
     }
 }
 
+/// A platform as a host opens it: the runtime's platform, and the raw handles of its window that
+/// the device makes its surface from.
+///
+/// The handles travel beside the platform rather than in it: the runtime takes the window through
+/// its own window seam, which has no handles, and only the device needs them.
+#[derive(Debug)]
+pub struct OpenedPlatform {
+    /// The window, the clock, the pacer and the error box, which the runtime takes.
+    pub platform: Platform,
+    /// The window's two raw handles; `None` where the window gives none, and the device is made
+    /// without them (offscreen, or on a page's canvas).
+    pub render_handles: Option<WindowHandles>,
+}
+
+impl From<Platform> for OpenedPlatform {
+    /// A platform whose window gives the device no handles.
+    fn from(platform: Platform) -> Self {
+        Self {
+            platform,
+            render_handles: None,
+        }
+    }
+}
+
 /// The Horizon interface's art as a host has it.
 #[derive(Debug, Clone)]
 pub enum HorizonArt {
@@ -130,7 +156,7 @@ impl Host for NullHost {
 
     type Clipboard = crate::clipboard::NoClipboard;
 
-    fn open_platform(_cfg: &Config, _events: WindowEvents) -> Result<Platform, StartupError> {
+    fn open_platform(_cfg: &Config, _events: WindowEvents) -> Result<OpenedPlatform, StartupError> {
         Err(StartupError::Device {
             cause: "this host has no window".to_string(),
         })

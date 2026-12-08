@@ -25,7 +25,7 @@ use std::sync::Arc;
 use dereth_client_runtime::app::{Platform, StartupError};
 use dereth_client_runtime::config::Config;
 use dereth_client_shell::cursor::{CursorImages, PortableCursors};
-use dereth_client_shell::platform::host::{HorizonArt, Host};
+use dereth_client_shell::platform::host::{HorizonArt, Host, OpenedPlatform};
 use dereth_client_shell::platform::window::WindowEvents;
 use dereth_horizon_art::Pieces;
 
@@ -39,8 +39,9 @@ impl Host for WebHost {
     type Clipboard = clipboard::PageClipboard;
 
     /// The canvas at the configured size, the runtime's clock, a pacer that leaves the pacing to
-    /// the page's animation frames, and the log as the error box.
-    fn open_platform(cfg: &Config, _events: WindowEvents) -> Result<Platform, StartupError> {
+    /// the page's animation frames, and the log as the error box. The canvas gives no raw handles:
+    /// the device draws on it without them.
+    fn open_platform(cfg: &Config, _events: WindowEvents) -> Result<OpenedPlatform, StartupError> {
         Ok(Platform {
             window: Box::new(window::WebWindow::new(window::Page::new(
                 window::PageSize::new(cfg.width, cfg.height),
@@ -50,7 +51,8 @@ impl Host for WebHost {
             clock: Box::new(clock::SystemClock::new()),
             pacer: Box::new(clock::FramePaced),
             dialog: Box::new(dialog::SystemDialog),
-        })
+        }
+        .into())
     }
 
     fn local_utc_offset_secs(unix_secs: i64) -> i32 {

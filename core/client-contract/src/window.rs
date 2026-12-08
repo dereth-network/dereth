@@ -1,23 +1,13 @@
-//! The plain data a host window contributes: the two raw handles, a `RECT` and the monitor
-//! metrics.
+//! The plain data a host window contributes: a `RECT` and the monitor metrics.
 //!
-//! None of the three is presentation and none is a platform call — they are the *shape* of the
-//! answers a window gives, which `dereth_client_runtime::platform::window::WindowHost` returns and
+//! Neither is presentation and neither is a platform call: they are the *shape* of the answers a
+//! window gives, which `dereth_client_runtime::platform::window::WindowHost` returns and
 //! `dereth_desktop::platform::window::WinitWindow` fills in. They live here rather than in the
 //! renderer because that trait is in a core crate, and a core crate may not name a renderer.
 //!
-//! `dereth_render::device::WindowHandles` and `dereth_render::window_proc::{Rect, ScreenMetrics}`
-//! are `pub use`s of what is here.
-
-pub use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-
-/// The two handles a window contributes: enough for `ash-window` to make a surface on any of the
-/// three platforms, and enough for `CreateSwapChainForHwnd` on Windows.
-#[derive(Debug, Clone, Copy)]
-pub struct WindowHandles {
-    pub display: RawDisplayHandle,
-    pub window: RawWindowHandle,
-}
+//! `dereth_render::window_proc::{Rect, ScreenMetrics}` are `pub use`s of what is here. The raw
+//! handles a device makes its surface from are not here: only the window and the device need
+//! them, so they are the renderer's own (`dereth_render::device::WindowHandles`).
 
 /// A monitor's rectangle and the frame metrics reads, in the process's
 /// own (DPI-unaware, therefore virtual) coordinate space.

@@ -45,7 +45,7 @@ impl Host for ReportHost {
     fn open_platform(
         cfg: &dereth_client_runtime::config::Config,
         events: crate::platform::window::WindowEvents,
-    ) -> Result<dereth_client_runtime::app::Platform, dereth_client_runtime::app::StartupError>
+    ) -> Result<crate::platform::host::OpenedPlatform, dereth_client_runtime::app::StartupError>
     {
         NullHost::open_platform(cfg, events)
     }

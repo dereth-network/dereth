@@ -66,10 +66,15 @@ pub(crate) const SAMPLER_COUNT: u32 = crate::sampler::SAMPLER_COUNT;
 
 /// The two handles a window contributes: enough for `ash-window` to make a
 /// surface on any of the three platforms, and enough for `CreateSwapChainForHwnd` on Windows.
-/// The type is [`dereth_client_contract::window::WindowHandles`], because
-/// `dereth_client_runtime::platform::window::WindowHost` returns one; it is re-exported here
-/// because every use of it is here.
-pub use dereth_client_contract::window::WindowHandles;
+///
+/// Only the window that gives them and the device that takes them need these, so they are the
+/// renderer's: the game's side of the client never sees a window's raw handles. A host reads
+/// them off its window as it opens it and hands them to the device beside the window.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowHandles {
+    pub display: RawDisplayHandle,
+    pub window: RawWindowHandle,
+}
 
 /// Whether the remaster may draw on an adapter of this kind. A machine that fell back to a CPU
 /// rasteriser, having no working graphics driver, would take several times as long a frame as the

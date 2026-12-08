@@ -5,10 +5,10 @@
 
 use std::marker::PhantomData;
 
-use dereth_client_runtime::app::{Platform, StartupError};
+use dereth_client_runtime::app::StartupError;
 use dereth_client_runtime::config::Config;
 use dereth_client_shell::cursor::CursorImages;
-use dereth_client_shell::platform::host::Host;
+use dereth_client_shell::platform::host::{Host, OpenedPlatform};
 
 use crate::Product;
 
@@ -30,7 +30,7 @@ impl<P: Product> Host for Desktop<P> {
     fn open_platform(
         cfg: &Config,
         events: dereth_client_shell::platform::window::WindowEvents,
-    ) -> Result<Platform, StartupError> {
+    ) -> Result<OpenedPlatform, StartupError> {
         crate::launch::open_platform::<P>(cfg, events)
     }
 
