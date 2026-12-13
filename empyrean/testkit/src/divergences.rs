@@ -1867,12 +1867,9 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V239",
         kind: "retail",
-        headline: "Turbine chat extents and string lengths are the client's exact layout.",
-        tests: "`empyrean-world::all::social::chat::the_servers_turbine_chat_is_retails_layout`, \
-                every TurbineChat an empyrean-testkit client receives (checked by the harness \
-                helper decode::assert_reencodes); the identity tests expect ACE's bytes with both \
-                extents 8 smaller \
-                (`empyrean-world::all::net::protocol_identity::the_ported_builders_write_aces_bytes_and_dereth_protocol_reads_and_rewrites_them`)",
+        headline: "Retired: ACE now does what the client does here, so the code is a plain port \
+                   again.",
+        tests: "",
     },
     Divergence {
         id: "V240",
@@ -2402,11 +2399,9 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V301",
         kind: "retail",
-        headline: "`/age` and `/birth` read the target as an object id and always answer for the \
-                   player asking.",
-        tests: "`empyrean-world::all::players::character_options_and_queries::requests::query_age_answers_with_the_age`, \
-                `empyrean-world::all::players::character_options_and_queries::requests::query_birth_answers_with_the_date_of_birth` \
-                (targets 0, 0x50000002 and 0x50000103, the last unanswered before)",
+        headline: "Retired: ACE now does what the client does here, so the code is a plain port \
+                   again.",
+        tests: "",
     },
     Divergence {
         id: "V302",
@@ -2542,10 +2537,9 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V317",
         kind: "fix",
-        headline: "The moving-target ballistic solver tries only real roots, so a missile never \
-                   gets a NaN aim.",
-        tests: "`empyrean-world::all::physics::server_physics::the_moving_target_solver_reads_only_real_roots`, \
-                `empyrean-world::all::physics::server_physics::trajectory_ballistic_solvers_match_ace`",
+        headline: "Retired: ACE has since fixed the same defect, so the code is a plain port \
+                   again.",
+        tests: "",
     },
     Divergence {
         id: "V318",
@@ -2779,10 +2773,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V340",
         kind: "fix",
-        headline: "A treasure roll that creates nothing spawns nothing, and the corpse limit no \
-                   longer fails a death when no corpse can be shortened.",
-        tests: "`empyrean-world::all::world::generators::a_wielded_treasure_roll_that_creates_nothing_spawns_nothing`, \
-                `empyrean-world::all::players::death_xp::corpse_limit::a_corpse_over_the_limit_is_added_when_none_can_be_shortened`",
+        headline: "The corpse limit no longer fails a death when no corpse can be shortened.",
+        tests: "`empyrean-world::all::players::death_xp::corpse_limit::a_corpse_over_the_limit_is_added_when_none_can_be_shortened`",
     },
     Divergence {
         id: "V341",
@@ -2824,10 +2816,9 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V350",
         kind: "retail",
-        headline: "Character options are read in the client's layout, so float and string options \
-                   no longer lose the rest of the options and the window layout.",
-        tests: "`empyrean-world::all::players::character_options_and_queries::requests::character_options_with_a_string_quality_keep_options2_and_the_layout`, \
-                `empyrean-world::all::players::character_options_and_queries::requests::a_double_float_quality_leaves_the_gameplay_options_and_their_text_property_whole`",
+        headline: "Retired: ACE now does what the client does here, so the code is a plain port \
+                   again.",
+        tests: "",
     },
     Divergence {
         id: "V351",

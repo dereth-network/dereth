@@ -862,9 +862,8 @@ fn a_profile_of_an_undef_weenie_recycles_the_guid_it_drew() {
     assert!(info.ends_with("recycled GUIDs available: 1"), "{info}");
 }
 
-/// V340 (a fix): a treasure profile (Contain | Treasure, as the world database's chests have
-/// them) whose wielded-treasure roll creates nothing spawns nothing, and the generator goes on.
-/// ACE iterated the roll's null list and threw.
+/// A treasure profile (Contain | Treasure, as the world database's chests have them) whose
+/// wielded-treasure roll creates nothing spawns nothing, and the generator goes on.
 #[test]
 fn a_wielded_treasure_roll_that_creates_nothing_spawns_nothing() {
     let content = MemContent::new()

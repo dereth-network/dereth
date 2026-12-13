@@ -2151,9 +2151,8 @@ fn a_target_straight_above_or_below_has_no_ballistic_aim() {
     }
 }
 
-/// V317: a quartic with two real roots (a target jumping up below the
-/// shooter) answers a real launch velocity and flight time; ACE sorted the NaN placeholders of the
-/// missing roots first and answered NaN.
+/// A quartic with two real roots (a target jumping up below the shooter) answers a real launch
+/// velocity and flight time, not the NaN placeholder of a missing root.
 #[test]
 fn the_moving_target_solver_reads_only_real_roots() {
     let arc = trajectory::solve_ballistic_arc_moving(
@@ -2286,18 +2285,6 @@ fn trajectory_ballistic_solvers_match_ace() {
             f32_in(i, "gravity"),
         );
         let o = &c.output;
-        // V317 (V317): where ACE answered its NaN placeholder (a target on the shooter's own
-        // point), the real positive root is answered instead, or no solution when the only root
-        // is t = 0 (a target outrunning the projectile)
-        if f32_in(o, "time").is_nan() {
-            let ok = (r.num == 0 && r.time == 0.0)
-                || (r.num == 1
-                    && r.time.is_finite()
-                    && r.time > 0.0
-                    && r.s0.x.is_finite()
-                    && r.s0.z.is_finite());
-            return (!ok).then(|| format!("{i} -> {r:?}, ACE {o} (a real root or none expected)"));
-        }
         let ok = i64_of(&o["num"]) == Some(i64::from(r.num))
             && same_v3(r.s0, v3(&o["s0"]))
             && same_v3(r.s1, v3(&o["s1"]))

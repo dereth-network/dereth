@@ -10,10 +10,9 @@ use crate::network::managers::inbound_message_manager::{session_player, HandlerR
 use crate::World;
 
 // ACE: GameActionQueryAge.Handle
-// Not ACE's (retail, V301): the target is read as the u32 object id the client
-// sends (0 for the player itself), so /age on any target is answered, and
-// the answer is always about the requester, whatever target is sent (a PSR account's selected
-// object included); the target is read and ignored.
+// The target is the u32 object id the client sends (0 for the player itself); it is read and
+// ignored, so the answer is always about the requester, whatever target is sent (a PSR account's
+// selected object included).
 pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> HandlerResult {
     let _target = message.decode::<proto::admin::CharacterQueryAge>()?.target;
 

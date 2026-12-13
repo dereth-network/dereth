@@ -12,9 +12,8 @@ use crate::network::managers::inbound_message_manager::{session_player, HandlerR
 use crate::World;
 
 // ACE: GameActionQueryBirth.Handle
-// Not ACE's (retail, V301): as /age, the target is read as the u32 object id
-// the client sends (0 for the player itself), and ignored: the
-// answer is always about the requester, as for /age (retail's client always sends 0 here).
+// As /age, the target is the u32 object id the client sends (0 for the player itself), read and
+// ignored: the answer is always about the requester (retail's client always sends 0 here).
 pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> HandlerResult {
     let _target = message
         .decode::<proto::admin::CharacterQueryBirth>()?

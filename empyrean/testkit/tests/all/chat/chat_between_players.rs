@@ -637,7 +637,7 @@ fn a_general_turbine_chat_message_reaches_the_subscribed_players_and_not_the_oth
         let packet = decode_incoming(&g[0].blob[4..]).expect("a TurbineChat blob");
         assert!(
             !packet.ace_overstated_extent,
-            "V239: both extents are exact, as retail's"
+            "both extents are exact, as retail's"
         );
         match packet.payload {
             IncomingPayload::RoomEvent(e) => assert_eq!(

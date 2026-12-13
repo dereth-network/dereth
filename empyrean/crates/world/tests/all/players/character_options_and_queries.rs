@@ -21,10 +21,9 @@ mod requests {
     /// `GameActionQueryAge`: `GameEventQueryAgeResponse` (0x01C3) with an empty target name and
     /// `CalculateAgeMessage(Age ?? 0)`.
     ///
-    /// Not ACE's (V301, owner 2026-09-24, retail): the target is read as the u32 object id the client
-    /// sends, so a non-self target is answered too, always with the requester's age (V301, owner
-    /// 2026-09-24). ACE read a String16L, which threw on an id whose low word is above 2 (0x5000_0103
-    /// here).
+    /// The target is read as the u32 object id the client sends, so a non-self target is answered
+    /// too, always with the requester's age (a String16L read threw on an id whose low word is above
+    /// 2, 0x5000_0103 here).
     #[test]
     fn query_age_answers_with_the_age() {
         for target in [0, 0x5000_0002, 0x5000_0103] {
@@ -58,8 +57,8 @@ mod requests {
     }
 
     /// `GameActionQueryBirth`: a system chat with the date of birth, `CreationTimestamp` seconds after
-    /// the epoch, in US Eastern time (V312/V333). A non-self target is answered the same (V301: the
-    /// target id is read; V301: the answer is always about the requester).
+    /// the epoch, in US Eastern time (V312/V333). A non-self target is answered the same: the
+    /// target id is read, and the answer is always about the requester.
     #[test]
     fn query_birth_answers_with_the_date_of_birth() {
         for target in [0, 0x5000_0002, 0x5000_0103] {
@@ -269,7 +268,7 @@ mod requests {
         );
     }
 
-    /// V350 (retail): the generic-quality list is read as the client writes it, a string entry a key
+    /// The generic-quality list is read as the client writes it, a string entry a key
     /// and a packed string, so the options2 word and the window layout that follow it are applied.
     /// The body is the client's own player-module layout. (A float entry: the next test.)
     #[test]
@@ -350,7 +349,7 @@ mod requests {
         );
     }
 
-    /// V350 (retail): a player module whose generic-quality list carries a float entry as the
+    /// A player module whose generic-quality list carries a float entry as the
     /// client writes it (a key and an 8-byte double) still has its gameplay-options collection
     /// saved whole, a text property an interface keeps there included.
     #[test]

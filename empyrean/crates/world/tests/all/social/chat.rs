@@ -1280,7 +1280,7 @@ fn general(context: u32, text: &str) -> Vec<u8> {
 fn turbine(blob: &[u8]) -> IncomingPayload {
     assert_eq!(u32_at(blob, 0), TURBINE_CHAT);
     let packet = decode_incoming(&blob[4..]).expect("decodes");
-    assert!(!packet.ace_overstated_extent, "V239: the extents are exact");
+    assert!(!packet.ace_overstated_extent, "the extents are exact");
     packet.payload
 }
 
@@ -1311,7 +1311,7 @@ fn turbine_blob_matches_dereth_protocols_request_encoding() {
     assert_eq!(general(7, "hello"), turbine_blob(3, 2, 7, 2, "hello", A, 2));
 }
 
-/// V239 (retail, owner 2026-09-24): the server's TurbineChat is retail's layout. Both "bytes to
+/// The server's TurbineChat is retail's layout. Both "bytes to
 /// follow" counts are exact (dereth-protocol reads it without its ACE-extent allowance), and each string
 /// carries its own length in the client's packed form, however long the name or the message.
 #[test]

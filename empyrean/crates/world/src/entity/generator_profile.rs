@@ -330,9 +330,7 @@ pub fn spawn(w: &mut World, generator: ObjectGuid, index: usize) -> Option<Vec<W
             }
         }
 
-        // Not ACE's (a fix, V340): a wielded-treasure roll that creates nothing
-        // spawns nothing, and the spawn completes. ACE iterated the null list its roll returned
-        // and threw, ending the spawn.
+        // A wielded-treasure roll that creates nothing spawns nothing, and the spawn completes.
         treasure.unwrap_or_default()
     } else {
         let Some(wo) = world_object_factory_create_new_world_object(w, biota.weenie_class_id)

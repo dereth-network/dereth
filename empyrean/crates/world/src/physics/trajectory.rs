@@ -430,10 +430,8 @@ fn sort_doubles(v: &mut [f64]) {
 /// with constant, linear velocity. Returns the number of solutions (at most 2 are written).
 // ACE: Trajectory.solve_ballistic_arc
 ///
-/// Not ACE's (a fix, V317): only the quartic's real roots are sorted and tried.
-/// ACE sorted all four slots, whose NaN placeholders order first, so with fewer than four roots a
-/// NaN was read in place of a real root and returned as the solution (a NaN launch velocity, e.g.
-/// a monster's arrow at a player jumping or falling below it).
+/// Only the quartic's real roots are sorted and tried: the slots past them hold NaN placeholders,
+/// which would sort first and be read in place of a real root.
 #[must_use]
 #[allow(clippy::many_single_char_names, clippy::cast_possible_truncation)] // ACE's names; (float) casts
 pub fn solve_ballistic_arc_moving(

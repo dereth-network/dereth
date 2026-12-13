@@ -16,22 +16,18 @@ fn unicode_bytes(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
+// ACE: GameMessageTurbineChat.WriteString
 /// The length prefix of a TurbineChat string, in the client's packed form: one byte under 128
-/// characters, two (`0x80 | high`, low) under 0x4000, else four.
-///
-/// **Retail (V239):** each string carries its own length. ACE packed the
-/// message's length for the sender name too, and its two-byte form (`0x80 | (length << 8)` as a
-/// `ushort`) dropped every bit above the low byte; the two forms agree below 256.
+/// characters, two (`0x80 | high`, low) under 0x4000, else four. Each string carries its own
+/// length; the string's UTF-16 bytes follow at the call. (ACE's two-byte form also covers 0x4000
+/// and up, which no chat string reaches.)
 fn write_length(writer: &mut Vec<u8>, length: usize) {
     let mut packed = dereth_protocol::Writer::new();
     packed.compressed_u32(u32::try_from(length).unwrap_or(u32::MAX));
     writer.write_bytes(&packed.into_inner());
 }
 
-/// A "bytes to follow" field: the bytes after the field, to `end`.
-///
-/// **Retail (V239):** exactly the bytes that follow it. ACE counted from the
-/// field's own start plus 4 (`Position - sizePos + 4`), 8 more than follow it.
+/// A "bytes to follow" field: exactly the bytes after the field, to `end`.
 fn size_to_follow(end: usize, size_pos: usize) -> u32 {
     u32::try_from(end - size_pos - 4).unwrap_or(u32::MAX)
 }
