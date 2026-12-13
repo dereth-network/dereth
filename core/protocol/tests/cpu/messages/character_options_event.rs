@@ -284,3 +284,27 @@ fn the_recorded_options_words_are_the_right_way_round() {
     );
     assert_eq!(PlayerModule::DEFAULT_SPELL_FILTERS, 0x3FFF);
 }
+
+/// A float entry of the generic qualities is a 4-byte key and an 8-byte double, as the client's
+/// own table holds them: the reader takes all 12 bytes and the writer gives them back.
+#[test]
+fn a_generic_quality_float_entry_is_a_key_and_a_double() {
+    use dereth_protocol::login::GenericQualitiesData;
+    use dereth_protocol::Writer;
+
+    let mut bytes: Vec<u8> = [0x4u32, 1 | (8 << 16), 2]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    bytes.extend_from_slice(&0.3f64.to_le_bytes());
+
+    let mut r = Reader::new(&bytes);
+    let read = GenericQualitiesData::read(&mut r).expect("decodes");
+    r.expect_exhausted().expect("all 16 bytes are the table");
+    let floats = read.option_floats.as_ref().expect("a float table");
+    assert_eq!(floats.entries, vec![(2, 0.3)]);
+
+    let mut w = Writer::new();
+    read.write(&mut w).expect("encodes");
+    assert_eq!(w.into_inner(), bytes);
+}

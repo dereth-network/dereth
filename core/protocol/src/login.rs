@@ -865,7 +865,8 @@ pub struct GenericQualitiesData {
     pub flags: u32,
     pub option_ints: Option<crate::archive::PackedHash<u32, u32>>,
     pub option_bools: Option<crate::archive::PackedHash<u32, u32>>,
-    pub option_floats: Option<crate::archive::PackedHash<u32, f32>>,
+    /// Doubles: a float entry is a 4-byte key and an 8-byte value.
+    pub option_floats: Option<crate::archive::PackedHash<u32, f64>>,
     pub option_strings: Option<crate::archive::PackedHash<u32, String>>,
 }
 
@@ -883,7 +884,7 @@ impl GenericQualitiesData {
             d.option_bools = Some(r.packed_hash(|r| Ok((r.u32()?, r.u32()?)))?);
         }
         if flags & 0x4 != 0 {
-            d.option_floats = Some(r.packed_hash(|r| Ok((r.u32()?, r.f32()?)))?);
+            d.option_floats = Some(r.packed_hash(|r| Ok((r.u32()?, r.f64()?)))?);
         }
         if flags & 0x8 != 0 {
             d.option_strings = Some(r.packed_hash(|r| Ok((r.u32()?, r.pstring()?)))?);
@@ -910,7 +911,7 @@ impl GenericQualitiesData {
         if let Some(h) = &self.option_floats {
             w.packed_hash(h, |w, k, v| {
                 w.u32(*k);
-                w.f32(*v);
+                w.f64(*v);
                 Ok(())
             })?;
         }
