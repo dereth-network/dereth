@@ -365,6 +365,14 @@ pub fn solve_ballistic_arc(
     let diff_xy = Vector3::new(diff.x, diff.y, 0.0);
     let ground_dist = diff_xy.length();
 
+    // Straight up or down has no ground direction to aim along, and Vector3.Normalize(diffXY)
+    // would be NaN
+    // ACE upstream: 3ab89429 (the pin is still 6287abb6).
+    #[allow(clippy::float_cmp)] // C#'s groundDist == 0
+    if ground_dist == 0.0 {
+        return r;
+    }
+
     let speed2 = proj_speed * proj_speed;
     let speed4 = proj_speed * proj_speed * proj_speed * proj_speed;
     let z = diff.z;
