@@ -11,9 +11,9 @@ pub struct NetworkBundle {
     prop_changed: bool,
     messages: VecDeque<OutboundMessage>,
     client_time: f32,
-    /// ACE `ClientTimeReceived` (upstream 372e750f; the pin is still 6287abb6): when the
-    /// `EchoRequest` that set the client time arrived (the monotonic clock). The `EchoResponse`
-    /// reports how long the request was held before the reply went out.
+    /// ACE `ClientTimeReceived`: when the `EchoRequest` that set the client time arrived (the
+    /// monotonic clock). The `EchoResponse` reports how long the request was held before the reply
+    /// went out.
     pub client_time_received: Duration,
     time_sync: bool,
     ack_seq: bool,

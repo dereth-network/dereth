@@ -2269,13 +2269,6 @@ fn trajectory_ballistic_solvers_match_ace() {
             f32_in(i, "gravity"),
         );
         let o = &c.output;
-        // ACE upstream 3ab89429 (the pin is still 6287abb6): a target straight above or below has
-        // no solution, where ACE at the pin answered a NaN launch velocity.
-        let (from, to) = (v3(&i["proj_pos"]), v3(&i["target"]));
-        if from.x == to.x && from.y == to.y && v3(&o["s0"]).x.is_nan() {
-            let ok = r.num == 0 && r.s0 == Vector3::ZERO;
-            return (!ok).then(|| format!("{i} -> {r:?}, ACE {o} (no solution expected)"));
-        }
         let ok = i64_of(&o["num"]) == Some(i64::from(r.num))
             && same_v3(r.s0, v3(&o["s0"]))
             && same_v3(r.s1, v3(&o["s1"]))

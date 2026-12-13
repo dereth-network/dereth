@@ -278,7 +278,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.ProcessPacket
-    // ACE upstream: 17a0bedb, 3ab89429 (the pin is still 6287abb6).
     /// Verifies, half-processes, reorders and then handles one client packet.
     pub fn process_packet(
         &mut self,
@@ -485,7 +484,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.ProcessFragment
-    // ACE upstream: 6dc988e0 (the pin is still 6287abb6).
     /// Joins split messages and hands complete ones on in fragment-sequence order.
     fn process_fragment(
         &mut self,
@@ -547,7 +545,7 @@ impl NetworkSession {
         }
     }
 
-    // ACE upstream: 6dc988e0 NetworkSession.TryHoldFragments (the pin is still 6287abb6).
+    // ACE: NetworkSession.TryHoldFragments
     /// Counts fragments that are about to be held. False when that would be more than
     /// [`MAX_HELD_FRAGMENTS`]: they are not kept, and the session is terminated.
     fn try_hold_fragments(&mut self, count: usize, core: &mut SessionCore, io: &NetIo<'_>) -> bool {
@@ -598,7 +596,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.CheckOutOfOrderFragments
-    // ACE upstream: 6dc988e0 (the pin is still 6287abb6).
     fn check_out_of_order_fragments(&mut self, core: &mut SessionCore, io: &mut NetIo<'_>) {
         while let Some((queue, message)) = self
             .out_of_order_fragments
@@ -666,7 +663,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.FlagEcho
-    // ACE upstream: 372e750f (the pin is still 6287abb6).
     fn flag_echo(&mut self, client_time: f32, io: &NetIo<'_>) {
         let current_bundle = &mut self.current_bundles[GameMessageGroup::InvalidQueue.index()];
         current_bundle.set_client_time(client_time);
@@ -693,7 +689,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.FlushPackets
-    // ACE upstream: 35002461 (the pin is still 6287abb6).
     /// Stamps and sends every queued packet, caching the sequenced ones for resend.
     fn flush_packets(&mut self, core: &SessionCore, io: &mut NetIo<'_>) {
         while let Some(mut packet) = self.packet_queue.pop_front() {
@@ -899,7 +894,6 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.WriteOptionalHeaders
-    // ACE upstream: 372e750f (the pin is still 6287abb6).
     fn write_optional_headers(
         &self,
         bundle: &NetworkBundle,
@@ -956,7 +950,7 @@ impl NetworkSession {
     }
 }
 
-// ACE upstream: 6dc988e0 NetworkSession.FragmentsHeldBy (the pin is still 6287abb6).
+// ACE: NetworkSession.FragmentsHeldBy
 /// What a complete message counts as while it waits: the fragments its data would fill.
 fn fragments_held_by(message: &ClientMessage) -> usize {
     message

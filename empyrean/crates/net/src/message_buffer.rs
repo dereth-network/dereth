@@ -37,7 +37,6 @@ impl MessageBuffer {
     }
 
     // ACE: MessageBuffer.AddFragment
-    // ACE upstream: 6dc988e0 (the pin is still 6287abb6).
     /// A duplicate index, or any fragment once complete, is ignored. False when the fragment is
     /// not kept.
     pub fn add_fragment(&mut self, fragment: ClientPacketFragment) -> bool {

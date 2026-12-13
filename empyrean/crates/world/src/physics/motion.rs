@@ -1422,7 +1422,6 @@ pub fn apply_physics_motion(
 /// The physics half of `WorldObject.ExecuteMotion`: a fresh raw state whose style is the motion
 /// (forward 0, the hold key the raw state already has), applied with
 /// `apply_raw_movement(true, true)`. Nothing for Ready.
-// ACE upstream: d3daaf83 (the pin is still 6287abb6).
 pub fn execute_motion_physics(w: &mut World, h: PhysHandle, motion_command: u32) {
     if motion_command == MotionCommand::READY.0 {
         return;

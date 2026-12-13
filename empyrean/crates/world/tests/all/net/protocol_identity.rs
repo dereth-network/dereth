@@ -232,17 +232,6 @@ pub(crate) fn retail_ruled(class: &str, ace: &[u8]) -> Option<Vec<u8>> {
         }
         // V235/V293 (revised, V293): AttackConditions is eight bytes, as ACE and retail's server
         // write it, so ACE's bytes stand for 0x01B1/0x01B2.
-        // V239: each "bytes to follow" (after the opcode, and after the seven header words) counts
-        // exactly the bytes that follow it, 8 fewer than ACE's. The vectors' sender names are under
-        // 128 characters and their messages under 256, where ACE's length prefixes are retail's.
-        "GameMessageTurbineChat" if ace.len() > 4 => {
-            let mut v = ace.to_vec();
-            for at in [4, 36] {
-                let n = u32::from_le_bytes(v[at..at + 4].try_into().ok()?) - 8;
-                v[at..at + 4].copy_from_slice(&n.to_le_bytes());
-            }
-            Some(v)
-        }
         // V236: any known-type DataID in 0x4000..=0x7FFF (none of the message vectors has one).
         _ => retail_packed(codec(class)?, ace, ace.len() - body(ace).len()),
     }

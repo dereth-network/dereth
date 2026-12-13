@@ -122,7 +122,6 @@ impl MovementData {
 
         // keeping most of this existing logic, ported from ConvertToClientAccepted
         // the client leaves its stance out when it is the default, NonCombat
-        // ACE upstream: 35002461 (the pin is still 6287abb6).
         if (raw_state.flags & RawMotionFlags::CurrentStyle) != 0 {
             d.current_style = raw_state.current_style;
         } else {

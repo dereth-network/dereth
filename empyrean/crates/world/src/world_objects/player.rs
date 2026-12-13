@@ -27,8 +27,8 @@ pub struct PlayerFields {
     pub is_logging_out: bool,
     // ACE: Player.ForcedLogOffRequested
     pub forced_log_off_requested: bool,
-    /// ACE `logoutFinalized` (upstream 09b62b50; the pin is still 6287abb6): the log-out of this
-    /// player has been finalized, so a second [`finalize_logout`] does nothing.
+    /// ACE `logoutFinalized`: the log-out of this player has been finalized, so a second
+    /// [`finalize_logout`] does nothing.
     pub logout_finalized: bool,
     // ACE: Player.LastContact
     pub last_contact: bool,
@@ -1557,7 +1557,6 @@ pub fn force_logoff(w: &mut crate::World, this: empyrean_entity::ObjectGuid) {
 /// reaches the offline player with the player's final biota ([`release_logged_off_player`]), which
 /// is then marked for the offline players' save. In ACE it changed the in-memory biota only, and
 /// NumDeaths, Killer, the vitals and the rest were lost at the next restart.
-// ACE upstream: 09b62b50 (the pin is still 6287abb6).
 pub fn finalize_logout(w: &mut crate::World, this: empyrean_entity::ObjectGuid) {
     crate::managers::player_manager::remove_player_from_final_logoff_queue(w, this);
 

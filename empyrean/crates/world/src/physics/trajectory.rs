@@ -367,7 +367,6 @@ pub fn solve_ballistic_arc(
 
     // Straight up or down has no ground direction to aim along, and Vector3.Normalize(diffXY)
     // would be NaN
-    // ACE upstream: 3ab89429 (the pin is still 6287abb6).
     #[allow(clippy::float_cmp)] // C#'s groundDist == 0
     if ground_dist == 0.0 {
         return r;

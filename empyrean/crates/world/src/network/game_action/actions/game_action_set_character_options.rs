@@ -169,7 +169,6 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
             // Not ACE's at the pin (retail, V350): a float entry is a 4-byte key and an 8-byte
             // double, as the client writes it (ACE read a key and a string here, so a module
             // carrying float options lost options2 and the window layout).
-            // ACE upstream: 35002461 reads the same (the pin is still 6287abb6).
             for _ in 0..curr_num {
                 message.skip(12); // 4 bytes for key, 8 for value (a double)
             }
@@ -179,7 +178,6 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
             let curr_num = size_info & 0xFFFF;
             // Not ACE's at the pin (retail, V350): a string entry is a 4-byte key and a
             // packed string, as the client writes it (ACE read a key and 4 bytes).
-            // ACE upstream: 35002461 reads the same (the pin is still 6287abb6).
             for _ in 0..curr_num {
                 message.skip(4); // 4 bytes for key
                 message.read_string16l()?; // the packed string

@@ -897,27 +897,6 @@ fn motion_seqs(s: &mut SequenceManager) -> Vec<String> {
     ]
 }
 
-/// ACE upstream 35002461 (the pin is still 6287abb6): the `serialization_motion` cases whose
-/// `MoveToState` leaves the stance out, with ACE's output at 11fb7793.
-const MOVE_TO_STATE_UPSTREAM: [(&str, &str); 4] = [
-    (
-        "00000000040302010000803F00000040000040400000803F000000000000000000000000010002000300040001",
-        "010000000100000000003D00010000003D000000",
-    ),
-    (
-        "2501000001000000070000440F0000650D000065040302010000803F00000040000040400000803F000000000000000000000000010002000300040003",
-        "010000000100000000023D00210000003D000D00",
-    ),
-    (
-        "2505000000000000070000440F0000650E0000650000003F040302010000803F00000040000040400000803F000000000000000000000000010002000300040001",
-        "010000000100000000003D007B0000003D0007000F000D0076BE9F3F000000BF",
-    ),
-    (
-        "051000000100000003000041870000000000803F880000000000803F040302010000803F00000040000040400000803F000000000000000000000000010002000300040000",
-        "010000000100000000003D00830000003D000300870002000000803F",
-    ),
-];
-
 #[test]
 fn movement_data_matches_aces_writer() {
     let file = vectors::load_named("messages", "serialization_motion");
@@ -965,19 +944,7 @@ fn movement_data_matches_aces_writer() {
             }
             k => panic!("unknown kind {k}"),
         };
-        // ACE upstream 35002461 (the pin is still 6287abb6): a MoveToState without a stance goes
-        // out in NonCombat, where ACE at the pin wrote stance index 0. ACE's own output at
-        // 11fb7793 for those cases.
-        let want = case.input["hex"]
-            .as_str()
-            .and_then(|input| {
-                MOVE_TO_STATE_UPSTREAM
-                    .iter()
-                    .find(|(i, _)| *i == input)
-                    .map(|(_, o)| (*o).to_owned())
-            })
-            .unwrap_or_else(|| hex_out(case));
-        assert_eq!(hex(&out), want, "{}", case.input);
+        assert_eq!(hex(&out), hex_out(case), "{}", case.input);
         let expected: Vec<String> = arr(&case.output["seq"])
             .iter()
             .map(|s| s.as_str().expect("seq").to_owned())

@@ -322,7 +322,6 @@ pub fn do_player_enter_world(
     // CharacterEnterWorld accepted this request before the shutdown began, and the character's
     // possessions have been loading since. The shutdown logs the players off only once, so a
     // character that came online now would stay in the world until the log off failsafe.
-    // ACE upstream: 09b62b50 (the pin is still 6287abb6).
     if w.server_manager.shutdown_in_progress {
         crate::sessions::send_character_error(
             w,
