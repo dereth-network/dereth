@@ -744,3 +744,53 @@ fn a_reject_retransmit_takes_no_sequence_and_later_packets_still_verify() {
         "the reject is not kept for a resend"
     );
 }
+
+/// A client packet further ahead than a retransmit request can reach (more than 256 past the one
+/// after the next expected) is not held: it arrives within a second of the last request, so it
+/// asks for nothing, and once the gap behind it is filled it is not handled. A packet just within
+/// reach is held and handled.
+#[test]
+fn a_packet_further_ahead_than_a_retransmit_request_reaches_is_not_held() {
+    use crate::keys::packet;
+
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    // The client's keys for sequences 2 to 261, one per sequence.
+    let keys: Vec<u32> = (2..=261).map(|_| stream.next()).collect();
+    let key = |seq: u32| keys[seq as usize - 2];
+    // Each packet carries one message, whose fragment sequence is one less than its own.
+    let send = |net: &mut empyrean_net::ServerNet, seq: u32| {
+        net.on_datagram(
+            PortKind::C2S,
+            from,
+            &packet(session, seq, seq - 1, key(seq), false),
+            now,
+        );
+    };
+    let handled = |net: &mut empyrean_net::ServerNet| {
+        net.events()
+            .filter(|e| matches!(e, Event::Message { .. }))
+            .count()
+    };
+
+    // 2 is lost; 3 arrives and is held, and 2 is asked for.
+    send(&mut net, 3);
+    // Within the second: 259 is just within reach of the next expected (2), 261 is past it.
+    send(&mut net, 259);
+    send(&mut net, 261);
+    assert_eq!(handled(&mut net), 0);
+
+    // The gap fills: 2, then 4 to 258, then 260.
+    send(&mut net, 2);
+    for seq in 4..=258 {
+        send(&mut net, seq);
+    }
+    send(&mut net, 260);
+    assert_eq!(handled(&mut net), 259, "2 to 260 are handled, 261 is not");
+    assert_eq!(
+        net.session(session)
+            .expect("live")
+            .network
+            .last_received_packet_sequence(),
+        260
+    );
+}

@@ -260,7 +260,7 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.ProcessPacket
-    // ACE upstream: 17a0bedb (the pin is still 6287abb6).
+    // ACE upstream: 17a0bedb, 3ab89429 (the pin is still 6287abb6).
     /// Verifies, half-processes, reorders and then handles one client packet.
     pub fn process_packet(
         &mut self,
@@ -357,7 +357,14 @@ impl NetworkSession {
         // A packet from the future is kept until the gap is filled.
         let desired_seq = self.last_received_packet_sequence.wrapping_add(1);
         if sequence > desired_seq {
-            self.out_of_order_packets.entry(sequence).or_insert(packet);
+            // "Hold only a packet that a retransmit request can reach. DoRequestForRetransmission
+            // ends the session for one further ahead, but it runs at most once a second, and until
+            // then every such packet was held."
+            let within_reach = i64::from(sequence.wrapping_sub(desired_seq.wrapping_add(1)))
+                <= i64::from(CryptoSystem::MAXIMUM_EFFORT_LEVEL);
+            if within_reach {
+                self.out_of_order_packets.entry(sequence).or_insert(packet);
+            }
             if desired_seq.wrapping_add(2) <= sequence
                 && io.now.utc - self.last_request_for_retransmit_time
                     > REQUEST_FOR_RETRANSMIT_INTERVAL

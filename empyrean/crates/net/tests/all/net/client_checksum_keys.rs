@@ -476,7 +476,13 @@ pub(crate) fn by_hand() -> (
 
 /// A client packet: sequence `seq`, one single-fragment message whose fragment sequence is `frag`,
 /// under `key`.
-fn packet(session: SessionId, seq: u32, frag: u32, key: u32, retransmission: bool) -> Vec<u8> {
+pub(crate) fn packet(
+    session: SessionId,
+    seq: u32,
+    frag: u32,
+    key: u32,
+    retransmission: bool,
+) -> Vec<u8> {
     let mut p = OutPacket::new(ProtoHeader {
         seq_id: seq,
         rec_id: session.client_id,
