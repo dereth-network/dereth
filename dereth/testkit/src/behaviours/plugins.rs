@@ -61,6 +61,21 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words",
+        says: "A plugin's friend add of a name no character has fails with the server's own \
+               words, \"refused (That character does not exist.)\", whether the server says them \
+               in a transient line, as the game's own server did, or in a chat line of the default \
+               type. An add of the character itself fails the same way, with the chat line \
+               \"Sorry, but you can't be friends with yourself.\". The same words with no add \
+               out settle nothing, and another transient line while an add is out does not \
+               settle it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-FRIEND-UNKNOWN"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-give-to-an-object-the-world-does-not-hold-is-refused-and-the-item-stays",
         says: "A plugin's give to an object the world does not hold is refused by the server, which \
                says the target is not found and that the item's move failed, with no reason: the give \

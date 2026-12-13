@@ -2064,6 +2064,27 @@ fn refused(frame: &HookFrame<'_>, objects: &[ObjectId]) -> Option<String> {
     })
 }
 
+/// The server's word that a friend add cannot be done, as its refusal: that the character it
+/// names does not exist, in the transient line a server says it with as the game's own did or the
+/// chat line (of the default type) another says it in, or that it names the character itself, in
+/// a chat line. None names the character, so it is the add's that is out: a friend add waits its
+/// turn with the actions the server is busy with, one out at a time.
+fn no_such_character(frame: &HookFrame<'_>) -> Option<String> {
+    use dereth_client_contract::feedback::FeedbackKind;
+    frame.chat.iter().find_map(|m| {
+        let said = match m.feedback.kind {
+            FeedbackKind::ServerTransient => m.body == "That character does not exist.",
+            FeedbackKind::Ordinary => {
+                u32::from(m.ty) == dereth_client_model::chat::text_type::DEFAULT
+                    && (m.body == "That character does not exist"
+                        || m.body == "Sorry, but you can't be friends with yourself.")
+            }
+            _ => false,
+        };
+        said.then(|| format!("refused ({})", m.body))
+    })
+}
+
 /// What a refusal of a buy or a sale may name: the items the plan's requests name, the vendor, and
 /// the character itself (the server refuses a whole transaction as a failed save of the
 /// character, giving the reason with its acknowledgement).
@@ -2380,7 +2401,8 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             .iter()
             .any(|f| f.name.eq_ignore_ascii_case(&name))
             .then_some(Ok(Value::Nil))
-            .or_else(|| refused(frame, &[]).map(Err)),
+            .or_else(|| refused(frame, &[]).map(Err))
+            .or_else(|| no_such_character(frame).map(Err)),
         Kind::FriendRemove(t) => {
             (!view.friends().iter().any(|f| f.id == t)).then_some(Ok(Value::Nil))
         }

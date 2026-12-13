@@ -242,6 +242,7 @@ dereth_testkit::scenarios! {
     scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
     scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
     scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
+    scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words => a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words ["plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words"],
     scenario_a_line_reaches_a_plugin_as_the_player_reads_it => a_line_reaches_a_plugin_as_the_player_reads_it ["plugins.chat.a-line-reaches-a-plugin-as-the-player-reads-it"],
     scenario_a_found_plugin_is_listed_off_until_the_player_ticks_it => a_found_plugin_is_listed_off_until_the_player_ticks_it ["plugins.load.a-found-plugin-is-listed-off-until-the-player-ticks-it"],
     scenario_the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it => the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it ["plugins.samples.the-looter-keeps-what-its-profile-keeps-and-id-notices-reports-it"],
@@ -475,6 +476,87 @@ commands.add("give", "", function() act_on("give", items.give({GIFT}, {FRIEND}))
             .to_vec()
     );
     note_asserted("plugins.actions.a-refusal-of-something-the-character-said-settles-no-action");
+}
+
+/// A friend add of a name no character has fails with the server's own words: as the game's own
+/// server said them, in a transient line, or as a server that says them in chat does, in a line of
+/// the default type. So does an add of the character itself, in the chat line the servers answer
+/// it with. The same words with no add out settle nothing, and another transient line while an add
+/// is out does not settle it.
+fn a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words() {
+    use dereth_protocol::comms::{CommunicationTextboxString, CommunicationTransientString};
+    use dereth_testkit::plugins::ui_event;
+    const MAIN: &str = r#"
+commands.add("add", "", function()
+	task.spawn(function()
+		print("add", pawait(social.friend_add("Nobody")))
+	end)
+end)
+"#;
+    let package = Package {
+        origin: "friends".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.friends\"\nname = \"Friends\"\nversion = \"1.0.0\"\napi = \"0.7\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), MAIN.as_bytes().to_vec()),
+        ]
+        .into(),
+    };
+    let mut run = PluginRun::new();
+    run.load(package);
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    let transient = |text: &str| {
+        ui_event(&CommunicationTransientString {
+            text: text.to_owned(),
+        })
+    };
+    let said = |text: &str| {
+        ui_event(&CommunicationTextboxString {
+            text: text.to_owned(),
+            text_type: 0,
+        })
+    };
+    // Each add sent, and a frame later the server's answer.
+    let add = |run: &mut PluginRun, answer: SessionEvent| {
+        run.type_line("/add");
+        run.advance(1.0 / 30.0);
+        run.server_says(&[answer]);
+    };
+    add(&mut run, transient("That character does not exist."));
+    run.advance(1.0);
+    add(&mut run, said("That character does not exist"));
+    run.advance(1.0);
+    add(
+        &mut run,
+        said("Sorry, but you can't be friends with yourself."),
+    );
+    run.advance(1.0);
+    run.server_says(&[
+        transient("That character does not exist."),
+        said("That character does not exist"),
+    ]);
+    run.advance(1.0);
+    assert_eq!(run.console("test.friends").len(), 3, "nothing more settled");
+    add(&mut run, transient("You can't do that now."));
+    run.advance(11.0);
+    assert_eq!(
+        run.console("test.friends"),
+        [
+            "add\tfalse\trefused (That character does not exist.)",
+            "add\tfalse\trefused (That character does not exist)",
+            "add\tfalse\trefused (Sorry, but you can't be friends with yourself.)",
+            "add\tfalse\ttimeout",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    );
+    note_asserted(
+        "plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words",
+    );
 }
 
 /// A refusal of the action itself still fails it, with the reason the server gave: a buy refused
