@@ -260,6 +260,7 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.ProcessPacket
+    // ACE upstream: 17a0bedb (the pin is still 6287abb6).
     /// Verifies, half-processes, reorders and then handles one client packet.
     pub fn process_packet(
         &mut self,
@@ -276,10 +277,9 @@ impl NetworkSession {
             return;
         }
 
-        // "If the client sent a NAK with a cleartext CRC then process it"
-        if packet.has_flag(PacketFlags::REQUEST_RETRANSMIT)
-            && !packet.has_flag(PacketFlags::ENCRYPTED_CHECKSUM)
-        {
+        // "If the client sent a NAK then process it, whether the packet has a cleartext or an
+        // encrypted CRC"
+        if packet.has_flag(PacketFlags::REQUEST_RETRANSMIT) {
             let mut uncached: Option<Vec<u32>> = None;
             for &sequence in packet
                 .header_optional
@@ -296,9 +296,12 @@ impl NetworkSession {
                 self.enqueue_send_packet(packet_reject_retransmit(&uncached));
             }
             io.stats.c2s_requests_for_retransmit_aggregate_increment();
-            // "cleartext crc NAK is never accompanied by additional data needed by the rest of the
-            // pipeline"
-            return;
+            // "A cleartext crc NAK is never accompanied by additional data needed by the rest of the
+            // pipeline. One in an encrypted packet rides with other headers or fragments, which
+            // still need processing."
+            if !packet.has_flag(PacketFlags::ENCRYPTED_CHECKSUM) {
+                return;
+            }
         }
 
         // ACE-BUG: a client's `RejectRetransmit` is never read. The packets the client will not

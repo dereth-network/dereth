@@ -585,3 +585,60 @@ fn an_echo_response_carries_the_seconds_the_request_was_held() {
         "held 0.25 s, the response says {holding}"
     );
 }
+
+/// A NAK riding an encrypted packet beside other headers and a fragment, as the client sends one
+/// when other traffic is going out: the asked-for packet is resent, and the fragment is still
+/// handled.
+#[test]
+fn a_nak_in_an_encrypted_packet_is_answered_and_the_rest_handled() {
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    net.send(
+        session,
+        OutboundMessage {
+            group: GameMessageGroup::UIQueue,
+            data: message(0xF7B0, 40),
+        },
+    );
+    let first: Vec<_> = net.poll(now).collect();
+    let original = parse_all(&first).remove(0);
+    let wanted = original.header.seq_id;
+
+    let mut p = OutPacket::new(ProtoHeader {
+        seq_id: 2,
+        rec_id: session.client_id,
+        iteration: 1,
+        ..ProtoHeader::default()
+    });
+    p.add_optional_header(PacketFlags::REQUEST_RETRANSMIT, seq_list(&[wanted]))
+        .expect("section");
+    p.add_optional_header(PacketFlags::ECHO_REQUEST, 1.5f32.to_le_bytes().to_vec())
+        .expect("section");
+    p.add_fragment(dereth_transport::Fragment::new(
+        dereth_transport::FragmentHeader {
+            blob_id_low: 1,
+            blob_id_high: 0x8000_0000,
+            num_frags: 1,
+            blob_num: 0,
+            queue_id: 5,
+            blob_frag_size: 0,
+        },
+        message(0xF7B1, 16),
+    ))
+    .expect("fragment");
+    let nak = p.serialize(Some(stream.next())).expect("encrypted");
+    net.on_datagram(PortKind::C2S, from, &nak, now);
+
+    let messages = net
+        .events()
+        .filter(|e| matches!(e, Event::Message { .. }))
+        .count();
+    assert_eq!(messages, 1, "the fragment beside the NAK is handled");
+    let out: Vec<_> = net.poll(now).collect();
+    let resent = parse_all(&out)
+        .into_iter()
+        .find(|p| p.header.seq_id == wanted)
+        .expect("the asked-for packet is resent");
+    assert!(resent.header.header.contains(PacketFlags::RETRANSMISSION));
+    assert_eq!(resent.fragments, original.fragments);
+    assert_eq!(net.statistics().c2s_requests_for_retransmit_aggregate, 1);
+}
