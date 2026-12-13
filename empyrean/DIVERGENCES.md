@@ -1,6 +1,6 @@
 # Deliberate divergences from ACE
 
-Empyrean is a port of [ACE](https://github.com/ACEmulator/ACE) (at commit `6287abb6`), and this is
+Empyrean is a port of [ACE](https://github.com/ACEmulator/ACE) (at commit `11fb7793`), and this is
 the list of places where it deliberately behaves differently. The code names a row by its id: a
 number for the first ones (`V336`), and `V-` and a short name for every later one. Each row has
 one of six kinds:
