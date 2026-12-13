@@ -22,7 +22,8 @@ asks, and the Dereth client's screens follow the server's list.
 - [SETUP.md](SETUP.md): setting up a server, running it, keeping it up to date and moving over
   from ACE.
 - [DIVERGENCES.md](DIVERGENCES.md): where Empyrean deliberately differs from ACE, and why. The code
-  names its rows by number (`V336`).
+  names its rows by id: a number for the first ones (`V336`), `V-` and a short name for every later
+  one. The list is generated from the table in `testkit/src/divergences.rs`.
 - [RELEASING.md](RELEASING.md): how a release is built and published.
 
 This file is the reference for what the guide leaves out: the less common options, the settings

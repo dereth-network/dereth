@@ -9,7 +9,8 @@
 //!   workspace does not carry; see [`check_stations`]), a client crate's integration test module
 //!   anchors at least one of its tests to a behaviour (or says `//! Behaviour: none` when it
 //!   makes no behaviour claim), a server test module carries an `ACE:`, `Vectors:` or
-//!   `Divergence:` anchor, and every test of a network crate names the page of the network's
+//!   `Divergence:` anchor (one that names divergences by id names each well: `V` and a number,
+//!   or `V-` and a lowercase name, [`divergence_ids_are_well_formed`]), and every test of a network crate names the page of the network's
 //!   specification it proves (`/// Spec: <page>: <claim>`, [`NETWORK_SPEC_PAGES`]);
 //! * **comments**: the rules of `comment-lint`, applied to test code (the part that lint leaves
 //!   out), plus one for `cargo test --test <name>` commands whose target no longer exists;
@@ -273,6 +274,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("private-oracle station is in the workspace", "anchors"),
     ("no behaviour anchor", "anchors"),
     ("no ACE anchor", "anchors"),
+    ("malformed divergence id", "anchors"),
     ("ignore without a reason", "ignores"),
     ("test depends on timing", "names"),
 ];
@@ -442,6 +444,55 @@ fn module_stem(file: &str) -> &str {
     } else {
         stem
     }
+}
+
+/// Whether a `Divergence:` anchor's text (after the colon) names its divergences well. An anchor
+/// that starts with an id (`V` then a digit or a hyphen) lists ids, joined by `, `: each is `V`
+/// and a number, or `V-` and lowercase words of letters and digits joined by single hyphens,
+/// beginning with a letter, and what follows the list is a space, a period, a parenthesis or
+/// nothing. An anchor that starts with words names its divergence in words, and passes.
+fn divergence_ids_are_well_formed(text: &str) -> bool {
+    let mut rest = text.trim_start();
+    let starts_id = |s: &str| {
+        let mut c = s.chars();
+        c.next() == Some('V') && c.next().is_some_and(|n| n.is_ascii_digit() || n == '-')
+    };
+    if !starts_id(rest) {
+        return true;
+    }
+    loop {
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(rest.len());
+        let (id, after) = rest.split_at(end);
+        if !(is_numbered_divergence(id) || is_named_divergence(id)) {
+            return false;
+        }
+        match after.strip_prefix(", ") {
+            Some(next) if starts_id(next) => rest = next,
+            _ => return after.is_empty() || after.starts_with([' ', '.', '(', ',', ';']),
+        }
+    }
+}
+
+/// `V` and a number.
+fn is_numbered_divergence(id: &str) -> bool {
+    id.strip_prefix('V')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `V-` and lowercase words of letters and digits joined by single hyphens, beginning with a
+/// letter.
+fn is_named_divergence(id: &str) -> bool {
+    id.strip_prefix("V-").is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.split('-').all(|word| {
+                !word.is_empty()
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+    })
 }
 
 fn is_integration(target: &str) -> bool {
@@ -673,6 +724,20 @@ pub fn scan(ws: &Path) -> Result<Vec<Finding>, String> {
                 what: format!("{} test(s)", tests.len()),
             });
         }
+        if f.package.starts_with("empyrean-") {
+            for d in docs() {
+                if let Some(ids) = d.trim().strip_prefix("Divergence:") {
+                    if !divergence_ids_are_well_formed(ids) {
+                        out.insert(Finding {
+                            path: f.file.clone(),
+                            rule: "malformed divergence id".into(),
+                            line: 1,
+                            what: d.trim().to_owned(),
+                        });
+                    }
+                }
+            }
+        }
     }
 
     // Ignores.
@@ -774,6 +839,38 @@ pub fn test_lint(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A `Divergence:` anchor names numbered and named divergences alike**, in a list or with
+    /// words after it; an id that is neither, or a list left hanging, is a finding. An anchor in
+    /// words names no id and passes.
+    #[test]
+    fn a_divergence_anchor_names_numbered_or_named_ids() {
+        for ok in [
+            " V336",
+            " V453, V459",
+            " V-portal-storms",
+            " V12, V-x2-loot, V40",
+            " V522 (the admin channel is this server's own; ACE has none).",
+            " V601, the status ping's live facts.",
+            " V-chess.",
+            " the WebSocket endpoint is Empyrean's own; ACE speaks UDP only.",
+        ] {
+            assert!(divergence_ids_are_well_formed(ok), "{ok:?}");
+        }
+        for bad in [
+            " V-Portal-storms",
+            " V-portal_storms",
+            " V-portal--storms",
+            " V-2x-loot",
+            " V-",
+            " V12a",
+            " V12, V-Bad",
+            " V12-",
+            " V12/V13",
+        ] {
+            assert!(!divergence_ids_are_well_formed(bad), "{bad:?}");
+        }
+    }
 
     /// **Asheron's Call 2's packages are told by name**, and nothing of the first game's is one.
     #[test]

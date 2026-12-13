@@ -1,8 +1,9 @@
 # Deliberate divergences from ACE
 
 Empyrean is a port of [ACE](https://github.com/ACEmulator/ACE) (at commit `6287abb6`), and this is
-the list of places where it deliberately behaves differently. The code names a row by its number
-(`V336`). Each row has one of six kinds:
+the list of places where it deliberately behaves differently. The code names a row by its id: a
+number for the first ones (`V336`), and `V-` and a short name for every later one. Each row has
+one of six kinds:
 
 - **retail**: Empyrean follows the retail client and server, or the crates it shares with the
   Dereth client, where ACE does not;
@@ -14,10 +15,11 @@ the list of places where it deliberately behaves differently. The code names a r
 - **era**: a rule of an earlier era than the end of retail, chosen by `[era] profile` in
   `empyrean.toml`; the end of retail (the default) keeps ACE's behaviour.
 
-A retired row was too small to note; its number stays so that code citing it still resolves.
+A retired row was too small to note; its id stays so that code citing it still resolves.
 
-This file is generated from the project's divergence register, which also records the detail and
-the evidence behind each row. Edit the register, not this file.
+This file is generated from the register in `empyrean-testkit` (`src/divergences.rs`); edit the
+register, not this file, and rewrite it with
+`DERETH_TEST_GOLDEN=1 cargo test -p empyrean-testkit --lib divergences`.
 
 | id | kind | divergence | tests |
 |---|---|---|---|

@@ -59,6 +59,7 @@ pub use empyrean_net::testing::{ClientStatus, TestClient};
 pub mod capture_replay;
 pub mod dats;
 pub mod decode;
+pub mod divergences;
 mod empty_shard;
 pub mod land;
 #[cfg(feature = "soak")]

@@ -25,8 +25,9 @@
 //! to a crate or file one watches runs that one's tests too, though its own crate is only a
 //! reverse dependent (or no crate at all holds the file); a crate named with `-p` runs them the
 //! same. Athenaeum's format reference is checked so against the rows the server reads,
-//! Empyrean's and Yalain's release declarations against the code and their `releases.toml`, and
-//! the server testkit's message decoding against the protocol's messages.
+//! Empyrean's and Yalain's release declarations against the code and their `releases.toml`, the
+//! server testkit's message decoding against the protocol's messages, and the server's divergence
+//! register against its published list and the ids the server's code cites.
 //!
 //! The browser clients ([`BROWSER_PACKAGES`]) are linted for `wasm32-unknown-unknown` too, as CI's
 //! web job lints them, when one of them or a crate their build takes in changed (or a
@@ -101,7 +102,10 @@ enum Target {
 /// database's schema, the world database it pins and `yalain/releases.toml`. Their tests check
 /// the release each tree ships as declares cleanly. The server testkit's decoder table registers
 /// every server-to-client message the protocol crate knows, and its tests decode and re-encode
-/// messages through it, so a change to a protocol message runs them.
+/// messages through it, so a change to a protocol message runs them. The server's divergence
+/// register renders `empyrean/DIVERGENCES.md`, and its tests check the file is what it renders and
+/// that every divergence id the server's crates cite is one of its rows, so a change to any of
+/// those crates or to the file runs them.
 const WATCHERS: &[Watcher] = &[
     Watcher {
         package: "athenaeum-foundry",
@@ -148,6 +152,32 @@ const WATCHERS: &[Watcher] = &[
         files: &[],
         game_of: "dereth-protocol",
     },
+    Watcher {
+        package: "empyrean-testkit",
+        test: Target::Lib,
+        module: "divergences",
+        crates: EMPYREAN_CRATES,
+        files: &["empyrean/DIVERGENCES.md"],
+        game_of: "empyrean-server",
+    },
+];
+
+/// The server's crates, every one under `empyrean/` but its testkit: the code whose divergence
+/// citations the register's tests read.
+const EMPYREAN_CRATES: &[&str] = &[
+    "empyrean-command",
+    "empyrean-common",
+    "empyrean-content",
+    "empyrean-dat",
+    "empyrean-entity",
+    "empyrean-import",
+    "empyrean-net",
+    "empyrean-relay",
+    "empyrean-server",
+    "empyrean-store",
+    "empyrean-tables",
+    "empyrean-world",
+    "empyrean-world-db",
 ];
 
 impl Watcher {
@@ -1274,7 +1304,7 @@ mod tests {
         let decoding = |tested: &BTreeSet<String>, game: Game| {
             watching(WATCHERS, tested, &[], game)
                 .into_iter()
-                .filter(|w| w.package == "empyrean-testkit")
+                .filter(|w| w.package == "empyrean-testkit" && w.module != "divergences")
                 .map(Watcher::test_args)
                 .collect::<Vec<_>>()
         };
@@ -1299,6 +1329,80 @@ mod tests {
         assert!(decoding(&set(&["dereth-protocol"]), Game::Auberean).is_empty());
         assert!(
             decoding(&set(&["dereth-protocol", "empyrean-testkit"]), Game::All).is_empty(),
+            "the testkit's tests run whole"
+        );
+    }
+
+    /// **A change to a server crate or to the published divergence list runs the divergence
+    /// register's tests**, which check the list is what the register renders and that every id
+    /// the server's code cites is a row; a change elsewhere does not, nor does a check of the second
+    /// game alone, nor one that tests the testkit whole.
+    #[test]
+    fn a_change_to_the_server_or_its_divergence_list_runs_the_registers_tests() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let register = |tested: &BTreeSet<String>, changed: &[String], game: Game| {
+            watching(WATCHERS, tested, changed, game)
+                .into_iter()
+                .filter(|w| w.module == "divergences")
+                .map(Watcher::test_args)
+                .collect::<Vec<_>>()
+        };
+        let ran = register(&set(&["empyrean-world"]), &[], Game::All);
+        assert_eq!(
+            ran,
+            [vec![
+                "-p",
+                "empyrean-testkit",
+                "--lib",
+                "--",
+                "divergences::"
+            ]]
+        );
+        for tested in EMPYREAN_CRATES {
+            assert_eq!(
+                register(&set(&[tested]), &[], Game::Dereth).len(),
+                1,
+                "{tested}"
+            );
+        }
+        // Every crate under `empyrean/` but the testkit is one it watches.
+        let root = workspace_root();
+        let workspace = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let under: BTreeSet<String> = workspace
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+            .filter(|dir| dir.starts_with("empyrean/") && *dir != "empyrean/testkit")
+            .map(|dir| {
+                let manifest = std::fs::read_to_string(root.join(dir).join("Cargo.toml")).unwrap();
+                manifest
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("name = \""))
+                    .and_then(|n| n.strip_suffix('"'))
+                    .unwrap_or_else(|| panic!("{dir} names its package"))
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(under, set(EMPYREAN_CRATES), "the server's crates");
+        let list = files(&["empyrean/DIVERGENCES.md"]);
+        assert_eq!(
+            register(&set(&[]), &list, Game::Dereth).len(),
+            1,
+            "the list is in no crate"
+        );
+
+        // Negative controls.
+        let notes = files(&["empyrean/CHANGES.md", "empyrean/ACE-BUGS.md"]);
+        assert!(register(&set(&["dereth-protocol", "dereth-dat"]), &notes, Game::All).is_empty());
+        assert!(register(&set(&["empyrean-world"]), &list, Game::Auberean).is_empty());
+        assert!(
+            register(
+                &set(&["empyrean-world", "empyrean-testkit"]),
+                &list,
+                Game::All
+            )
+            .is_empty(),
             "the testkit's tests run whole"
         );
     }

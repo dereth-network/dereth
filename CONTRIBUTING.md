@@ -132,12 +132,13 @@ ACE's own code, so they stay with the server.
 A claim about what the client does is a row of the **behaviour registry**
 (`dereth/testkit/src/behaviours/`): an id, a sentence, and the evidence it rests on.
 `dereth/DIVERGENCES.md` lists where this client knowingly differs from the original and is generated
-from the registry; `empyrean/DIVERGENCES.md` lists where the server knowingly differs from ACE.
+from the registry; `empyrean/DIVERGENCES.md` lists where the server knowingly differs from ACE and is
+generated from the table in `empyrean/testkit/src/divergences.rs`.
 
 A **test anchor** says which claim a test proves, and `cargo xtask test-lint` requires one. A client
 integration test carries `/// Behaviour: <id>` naming a registry row (a module that proves no
 behaviour says `//! Behaviour: none (<why>)`); a server test module carries `ACE:` (the ACE source it
-holds the port to), `Vectors:` (the recorded ACE answers it replays) or `Divergence:` (the numbered
+holds the port to), `Vectors:` (the recorded ACE answers it replays) or `Divergence:` (the id of the
 divergence it pins). Tests are named for what they prove, and an `#[ignore]` says why.
 
 Asheron's Call 2's claims are rows of its own registry (`auberean/testkit/src/behaviours/`), and every
