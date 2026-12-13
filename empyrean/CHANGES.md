@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed the ping clients measure to the server.
 - Fixed long stalls after a packet from the server was lost.
 - Fixed players dropping after the server could no longer resend a lost packet.
+- Fixed a login just as a shutdown began holding the shutdown up for five minutes.
 - Fixed doors, such as the Facility Hub's, that could not be used from one side.
 - Fixed point-blank arrows sometimes flying through the monster they were shot at.
 

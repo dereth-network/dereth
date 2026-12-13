@@ -692,6 +692,36 @@ fn a_character_enters_at_its_accounts_access_level_an_admins_body_on_a_players_a
     }
 }
 
+/// A character whose possessions finish loading after a shutdown has begun does not enter the
+/// world: the shutdown's one log-off sweep has already run, so it would stay until the log-off
+/// failsafe. Its session goes back to character select.
+/// ACE: Source/ACE.Server/Managers/WorldManager.cs::DoPlayerEnterWorld
+#[test]
+fn a_character_loaded_after_a_shutdown_began_does_not_enter_the_world() {
+    use empyrean_net::SessionState;
+
+    let (mut w, _, _) = seeded();
+    w.sessions.insert(S, SessionData::default());
+    sessions::set_state(&mut w, S, SessionState::WorldConnected);
+    let character = w
+        .shard
+        .base_database()
+        .get_character_stub_by_guid(ALPHA)
+        .expect("stub");
+    wm::player_enter_world(&mut w, S, character);
+    // The shutdown begins while the possessions load.
+    w.server_manager.shutdown_in_progress = true;
+    wm::run_shard_callbacks(&mut w);
+    empyrean_world::entity::actions::action_queue::run_actions(
+        &mut w,
+        empyrean_world::entity::actions::i_actor::Actor::World,
+    );
+    assert!(w.objects.get(ObjectGuid::new(ALPHA)).is_none());
+    let session = w.sessions.get(S).expect("the session stays");
+    assert_eq!(session.player, None);
+    assert_eq!(session.state, SessionState::AuthConnected);
+}
+
 #[test]
 fn player_enter_world_loads_the_possessions_then_enqueues_do_player_enter_world() {
     let (mut w, _, _) = seeded();

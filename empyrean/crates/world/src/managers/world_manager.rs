@@ -319,6 +319,20 @@ pub fn do_player_enter_world(
     use crate::physics::phys_ext;
     use crate::world_objects::world_object::CtorEnv;
 
+    // CharacterEnterWorld accepted this request before the shutdown began, and the character's
+    // possessions have been loading since. The shutdown logs the players off only once, so a
+    // character that came online now would stay in the world until the log off failsafe.
+    // ACE upstream: 09b62b50 (the pin is still 6287abb6).
+    if w.server_manager.shutdown_in_progress {
+        crate::sessions::send_character_error(
+            w,
+            session,
+            empyrean_net::enums::CharacterError::LogonServerFull,
+        );
+        crate::sessions::set_state(w, session, empyrean_net::SessionState::AuthConnected);
+        return;
+    }
+
     let player_logged_in_on_no_log_landblock =
         crate::world_objects::player_location::handle_no_log_landblock(&mut player_biota);
 
