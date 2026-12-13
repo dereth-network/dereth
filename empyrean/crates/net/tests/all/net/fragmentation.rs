@@ -1,13 +1,13 @@
 //! ACE: Source/ACE.Server/Network/NetworkSession.cs::SendBundle
 //! Large messages fragment/reassemble both ways; SendBundle sends tail before middle; only the UI
-//! queue keeps order; one bundle per 5 ms.
+//! queue keeps order; one bundle per 5 ms; what a session holds of messages it cannot handle yet.
 //! Fixture: locally constructed packets and session state on a virtual clock.
 
 use std::time::Duration;
 
 use dereth_primitives::NetQueue;
 use dereth_transport::wire::PacketFlags;
-use empyrean_net::{ClockSnapshotExt, Event, GameMessageGroup, OutboundMessage};
+use empyrean_net::{ClockSnapshotExt, Event, GameMessageGroup, OutboundMessage, PortKind};
 
 use crate::common::{client_addr, connect, harness, parse_all, raw_connected, session_of, TICK};
 
@@ -280,4 +280,121 @@ fn a_message_past_65535_fragments_is_not_sent_and_the_one_behind_it_still_goes()
     assert!(got[0] == most, "the longest message whole");
     assert!(got[1] == behind);
     assert_eq!(h.clients[c].rejected, 0);
+}
+
+/// A client packet under `key` carrying the given fragments, each `(fragment sequence, count,
+/// index)` with four bytes of data.
+fn fragments_packet(
+    session: empyrean_net::SessionId,
+    seq: u32,
+    key: u32,
+    fragments: &[(u32, u16, u16)],
+) -> Vec<u8> {
+    use dereth_transport::wire::{OutPacket, ProtoHeader};
+    let mut p = OutPacket::new(ProtoHeader {
+        seq_id: seq,
+        rec_id: session.client_id,
+        iteration: 1,
+        ..ProtoHeader::default()
+    });
+    for &(sequence, count, index) in fragments {
+        p.add_fragment(dereth_transport::Fragment::new(
+            dereth_transport::FragmentHeader {
+                blob_id_low: sequence,
+                blob_id_high: 0x8000_0000,
+                num_frags: count,
+                blob_num: index,
+                queue_id: 5,
+                blob_frag_size: 0,
+            },
+            message(0xF7B1, 4),
+        ))
+        .expect("fragment");
+    }
+    p.serialize(Some(key)).expect("encrypted")
+}
+
+/// Fragments that can never become a message to handle are dropped, not held: a fragment of a
+/// message already handled (whole or split), one of a message of no fragments, and a copy of a
+/// complete message already waiting for its turn.
+#[test]
+fn fragments_of_handled_or_empty_messages_are_not_held() {
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    let held = |net: &empyrean_net::ServerNet| {
+        net.session(session).expect("live").network.held_fragments()
+    };
+    let mut seq = 1;
+    let mut send = |net: &mut empyrean_net::ServerNet, fragments: &[(u32, u16, u16)]| {
+        seq += 1;
+        net.on_datagram(
+            PortKind::C2S,
+            from,
+            &fragments_packet(session, seq, stream.next(), fragments),
+            now,
+        );
+    };
+
+    send(&mut net, &[(1, 1, 0)]);
+    send(&mut net, &[(1, 1, 0), (1, 2, 0), (5, 0, 0)]);
+    assert_eq!(
+        held(&net),
+        0,
+        "a handled message's fragments and an empty message's"
+    );
+
+    send(&mut net, &[(3, 1, 0)]);
+    send(&mut net, &[(3, 1, 0)]);
+    assert_eq!(held(&net), 1, "message 3 waits for 2, once");
+    send(&mut net, &[(2, 1, 0)]);
+    assert_eq!(held(&net), 0);
+    let handled = net
+        .events()
+        .filter(|e| matches!(e, Event::Message { .. }))
+        .count();
+    assert_eq!(handled, 3);
+}
+
+/// A session holds at most 16,384 fragments of messages it cannot handle yet; one more ends it.
+#[test]
+fn more_than_16384_held_fragments_end_the_session() {
+    use empyrean_net::SessionTerminationReason;
+
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    let termination = |net: &empyrean_net::ServerNet| {
+        net.session(session)
+            .expect("live")
+            .core
+            .pending_termination
+            .as_ref()
+            .map(|p| p.reason)
+    };
+    // Complete messages from fragment sequence 2 on, all waiting for 1, twenty to a packet.
+    let early: Vec<u32> = (2..2 + 16_384).collect();
+    for (i, chunk) in early.chunks(20).enumerate() {
+        let fragments: Vec<(u32, u16, u16)> = chunk.iter().map(|&s| (s, 1, 0)).collect();
+        let seq = u32::try_from(i).expect("small") + 2;
+        net.on_datagram(
+            PortKind::C2S,
+            from,
+            &fragments_packet(session, seq, stream.next(), &fragments),
+            now,
+        );
+    }
+    assert_eq!(
+        net.session(session).expect("live").network.held_fragments(),
+        16_384
+    );
+    assert_eq!(termination(&net), None);
+
+    let seq = u32::try_from(early.len().div_ceil(20)).expect("small") + 2;
+    net.on_datagram(
+        PortKind::C2S,
+        from,
+        &fragments_packet(session, seq, stream.next(), &[(2 + 16_384, 1, 0)]),
+        now,
+    );
+    assert_eq!(
+        termination(&net),
+        Some(SessionTerminationReason::AbnormalSequenceReceived)
+    );
 }

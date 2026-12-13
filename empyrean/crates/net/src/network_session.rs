@@ -14,7 +14,9 @@ use crate::enums::{SessionState, SessionTerminationReason};
 use crate::game_message_group::GameMessageGroup;
 use crate::handlers::authentication_handler;
 use crate::message_buffer::MessageBuffer;
-use crate::message_fragment::{MessageFragment, MAX_FRAGMENTS, MAX_MESSAGE_BYTES};
+use crate::message_fragment::{
+    MessageFragment, MAX_FRAGMENTS, MAX_FRAGMENT_DATA_SIZE, MAX_MESSAGE_BYTES,
+};
 use crate::network_bundle::NetworkBundle;
 use crate::packets::packet_reject_retransmit::packet_reject_retransmit;
 use crate::server_packet::{ServerPacket, MAX_PACKET_SIZE};
@@ -48,6 +50,12 @@ pub const ECHO_INTERVAL: i32 = 10;
 pub const ECHO_THRESHOLD: f32 = 2.0;
 /// ACE `DiffThreshold` (a `float`, compared after widening to `double`).
 pub const DIFF_THRESHOLD: f32 = 0.01;
+/// ACE `MaxHeldFragments`: the most fragments a session holds for messages it cannot handle yet,
+/// split messages with fragments still to come and complete messages waiting for an earlier one.
+/// "A client with a backlog sends its oldest message first and the others newest first, so the
+/// whole backlog waits here until its last packet arrives. The largest in the retail captures is
+/// 2,257 messages, requests for dat files."
+pub const MAX_HELD_FRAGMENTS: usize = 16_384;
 
 /// ACE's `(ushort)Timers.PortalYearTicks`: the C# narrowing from `double` ([`CsCast`]), which
 /// truncates toward zero and keeps the low 16 bits (the value wraps every 65536 s, as ACE's
@@ -81,6 +89,9 @@ pub struct NetworkSession {
     partial_fragments: HashMap<u32, MessageBuffer>,
     /// ACE `outOfOrderFragments`, with the fragment queue kept for [`Event::Message`].
     out_of_order_fragments: HashMap<u32, (u16, ClientMessage)>,
+    /// ACE `heldFragments`: the fragments held in `partial_fragments` and, counted by
+    /// [`fragments_held_by`], in `out_of_order_fragments`.
+    held_fragments: usize,
     next_send: DotNetDateTime,
     /// Set when the `ConnectResponse` arrives: TimeSync is sent then and every 20 s after.
     pub send_resync: bool,
@@ -128,6 +139,7 @@ impl NetworkSession {
             out_of_order_packets: HashMap::new(),
             partial_fragments: HashMap::new(),
             out_of_order_fragments: HashMap::new(),
+            held_fragments: 0,
             next_send: utc_now,
             send_resync: false,
             next_resync: utc_now,
@@ -161,6 +173,12 @@ impl NetworkSession {
     #[must_use]
     pub const fn last_received_packet_sequence(&self) -> u32 {
         self.last_received_packet_sequence
+    }
+
+    /// The fragments held for messages that cannot be handled yet (see [`MAX_HELD_FRAGMENTS`]).
+    #[must_use]
+    pub const fn held_fragments(&self) -> usize {
+        self.held_fragments
     }
 
     /// The sequences of the sent packets held for retransmission, ascending.
@@ -467,6 +485,7 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.ProcessFragment
+    // ACE upstream: 6dc988e0 (the pin is still 6287abb6).
     /// Joins split messages and hands complete ones on in fragment-sequence order.
     fn process_fragment(
         &mut self,
@@ -474,17 +493,40 @@ impl NetworkSession {
         core: &mut SessionCore,
         io: &mut NetIo<'_>,
     ) {
-        let mut message = None;
         let (sequence, queue) = (fragment.sequence, fragment.queue);
 
+        // "This message was handled already, or it is complete and waits for its turn. A message
+        // of 0 fragments would never be complete."
+        if sequence <= self.last_received_fragment_sequence
+            || fragment.count == 0
+            || self.out_of_order_fragments.contains_key(&sequence)
+        {
+            return;
+        }
+
+        let mut message = None;
+
         if fragment.count != 1 {
-            if let Some(buffer) = self.partial_fragments.get_mut(&sequence) {
-                buffer.add_fragment(fragment);
+            if self.partial_fragments.contains_key(&sequence) {
+                if !self.try_hold_fragments(1, core, io) {
+                    return;
+                }
+                let Some(buffer) = self.partial_fragments.get_mut(&sequence) else {
+                    return;
+                };
+                if !buffer.add_fragment(fragment) {
+                    self.held_fragments -= 1;
+                }
                 if buffer.complete() {
                     message = buffer.try_get_message();
-                    self.partial_fragments.remove(&sequence);
+                    if let Some(removed) = self.partial_fragments.remove(&sequence) {
+                        self.held_fragments -= removed.count();
+                    }
                 }
             } else {
+                if !self.try_hold_fragments(1, core, io) {
+                    return;
+                }
                 let mut new_buffer = MessageBuffer::new(sequence, u32::from(fragment.count));
                 new_buffer.add_fragment(fragment);
                 self.partial_fragments.entry(sequence).or_insert(new_buffer);
@@ -497,12 +539,35 @@ impl NetworkSession {
         if let Some(message) = message {
             if sequence == self.last_received_fragment_sequence.wrapping_add(1) {
                 self.handle_fragment(queue, message, core, io);
-            } else {
+            } else if self.try_hold_fragments(fragments_held_by(&message), core, io) {
                 self.out_of_order_fragments
                     .entry(sequence)
                     .or_insert((queue, message));
             }
         }
+    }
+
+    // ACE upstream: 6dc988e0 NetworkSession.TryHoldFragments (the pin is still 6287abb6).
+    /// Counts fragments that are about to be held. False when that would be more than
+    /// [`MAX_HELD_FRAGMENTS`]: they are not kept, and the session is terminated.
+    fn try_hold_fragments(&mut self, count: usize, core: &mut SessionCore, io: &NetIo<'_>) -> bool {
+        if self.held_fragments + count <= MAX_HELD_FRAGMENTS {
+            self.held_fragments += count;
+            return true;
+        }
+        // "Terminate() starts the time a session is given to send its last packets, so it is
+        // called once"
+        if core.pending_termination.is_none() {
+            core.terminate(
+                SessionTerminationReason::AbnormalSequenceReceived,
+                format!(
+                    "more than {MAX_HELD_FRAGMENTS} fragments held for messages that could not be \
+                     handled yet"
+                ),
+                io.now.utc,
+            );
+        }
+        false
     }
 
     // ACE: NetworkSession.HandleFragment
@@ -533,11 +598,13 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.CheckOutOfOrderFragments
+    // ACE upstream: 6dc988e0 (the pin is still 6287abb6).
     fn check_out_of_order_fragments(&mut self, core: &mut SessionCore, io: &mut NetIo<'_>) {
         while let Some((queue, message)) = self
             .out_of_order_fragments
             .remove(&self.last_received_fragment_sequence.wrapping_add(1))
         {
+            self.held_fragments -= fragments_held_by(&message);
             self.handle_fragment(queue, message, core, io);
         }
     }
@@ -887,6 +954,15 @@ impl NetworkSession {
         // whose parked keys are dropped here (ACE releases its `CryptoSystem`).
         self.connection_data.crypto_client.seq_ids_we_naked.clear();
     }
+}
+
+// ACE upstream: 6dc988e0 NetworkSession.FragmentsHeldBy (the pin is still 6287abb6).
+/// What a complete message counts as while it waits: the fragments its data would fill.
+fn fragments_held_by(message: &ClientMessage) -> usize {
+    message
+        .data
+        .len()
+        .div_ceil(MAX_FRAGMENT_DATA_SIZE.unsigned_abs() as usize)
 }
 
 /// Not ACE's (a fix): the refusal a client reads before it has a
