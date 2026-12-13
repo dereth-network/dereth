@@ -553,3 +553,35 @@ fn check_state_refuses_handshake_packets_out_of_turn() {
     net.on_datagram(PortKind::C2S, other, &ack, now);
     assert_eq!(count(&net), before, "ACK while AuthLoginRequest");
 }
+
+/// An `EchoResponse` returns the client's time with the holding time: the seconds the server held
+/// the `EchoRequest` before it answered, which the client takes off its round trip. Here the request
+/// waits 250 ms for the reply.
+#[test]
+fn an_echo_response_carries_the_seconds_the_request_was_held() {
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    let mut p = OutPacket::new(ProtoHeader {
+        seq_id: 2,
+        rec_id: session.client_id,
+        iteration: 1,
+        ..ProtoHeader::default()
+    });
+    p.add_optional_header(PacketFlags::ECHO_REQUEST, 0.75f32.to_le_bytes().to_vec())
+        .expect("section");
+    let request = p.serialize(Some(stream.next())).expect("encrypted");
+    net.on_datagram(PortKind::C2S, from, &request, now);
+
+    let out: Vec<_> = net.poll(now.advanced(Duration::from_millis(250))).collect();
+    let echo = parse_all(&out)
+        .into_iter()
+        .find(|p| p.header.header.contains(PacketFlags::ECHO_RESPONSE))
+        .expect("an EchoResponse");
+    let body = &echo.optional[&PacketFlags::ECHO_RESPONSE];
+    let client_time = f32::from_le_bytes(body[0..4].try_into().expect("4 bytes"));
+    let holding = f32::from_le_bytes(body[4..8].try_into().expect("4 bytes"));
+    assert_eq!(client_time.to_bits(), 0.75f32.to_bits());
+    assert!(
+        (holding - 0.25).abs() < 1e-4,
+        "held 0.25 s, the response says {holding}"
+    );
+}

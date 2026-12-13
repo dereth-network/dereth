@@ -1,6 +1,7 @@
 // Ported from ACE (ACEmulator), AGPL-3.0: Source/ACE.Server/Network/NetworkBundle.cs
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use crate::OutboundMessage;
 
@@ -10,6 +11,10 @@ pub struct NetworkBundle {
     prop_changed: bool,
     messages: VecDeque<OutboundMessage>,
     client_time: f32,
+    /// ACE `ClientTimeReceived` (upstream 372e750f; the pin is still 6287abb6): when the
+    /// `EchoRequest` that set the client time arrived (the monotonic clock). The `EchoResponse`
+    /// reports how long the request was held before the reply went out.
+    pub client_time_received: Duration,
     time_sync: bool,
     ack_seq: bool,
     pub encrypted_checksum: bool,
@@ -22,6 +27,7 @@ impl Default for NetworkBundle {
             prop_changed: false,
             messages: VecDeque::new(),
             client_time: -1.0,
+            client_time_received: Duration::ZERO,
             time_sync: false,
             ack_seq: false,
             encrypted_checksum: false,

@@ -428,7 +428,7 @@ impl NetworkSession {
         io: &mut NetIo<'_>,
     ) {
         if packet.has_flag(PacketFlags::ECHO_REQUEST) {
-            self.flag_echo(packet.header_optional.echo_request_client_time);
+            self.flag_echo(packet.header_optional.echo_request_client_time, io);
             self.verify_echo(packet.header_optional.echo_request_client_time, core, io);
         }
 
@@ -589,9 +589,11 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.FlagEcho
-    fn flag_echo(&mut self, client_time: f32) {
+    // ACE upstream: 372e750f (the pin is still 6287abb6).
+    fn flag_echo(&mut self, client_time: f32, io: &NetIo<'_>) {
         let current_bundle = &mut self.current_bundles[GameMessageGroup::InvalidQueue.index()];
         current_bundle.set_client_time(client_time);
+        current_bundle.client_time_received = io.now.monotonic;
         current_bundle.encrypted_checksum = true;
     }
 
@@ -815,6 +817,7 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.WriteOptionalHeaders
+    // ACE upstream: 372e750f (the pin is still 6287abb6).
     fn write_optional_headers(
         &self,
         bundle: &NetworkBundle,
@@ -839,8 +842,11 @@ impl NetworkSession {
         if bundle.client_time() != -1.0 {
             packet.add_flags(PacketFlags::ECHO_RESPONSE);
             let client_time = bundle.client_time();
-            // `(float)Timers.PortalYearTicks - bundle.ClientTime`, in `float`.
-            let holding = CsCast::<f32>::cs_cast(io.now.portal_year_ticks) - client_time;
+            // The holding time: the seconds between the EchoRequest's arrival and this reply.
+            // The client takes its round trip as (its time now) - (the echoed time) - (the holding
+            // time).
+            let held = io.now.monotonic.saturating_sub(bundle.client_time_received);
+            let holding: f32 = held.as_secs_f64().cs_cast();
             let w = packet.initialize_data_writer();
             w.extend_from_slice(&client_time.to_le_bytes());
             w.extend_from_slice(&holding.to_le_bytes());

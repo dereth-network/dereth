@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Players using OpenAC can now log in.
+- Fixed the ping clients measure to the server.
 - Fixed doors, such as the Facility Hub's, that could not be used from one side.
 - Fixed point-blank arrows sometimes flying through the monster they were shot at.
 
