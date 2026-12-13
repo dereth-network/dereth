@@ -269,11 +269,11 @@ mod requests {
         );
     }
 
-    /// V350 (retail): the generic-quality list is read as the client writes it — a float entry is a
-    /// key and an `f32`, a string entry a key and a packed string — so the options2 word and the window
-    /// layout that follow it are applied. The body is the client's own player-module layout.
+    /// V350 (retail): the generic-quality list is read as the client writes it, a string entry a key
+    /// and a packed string, so the options2 word and the window layout that follow it are applied.
+    /// The body is the client's own player-module layout. (A float entry: the next test.)
     #[test]
-    fn character_options_with_float_and_string_qualities_keep_options2_and_the_layout() {
+    fn character_options_with_a_string_quality_keep_options2_and_the_layout() {
         use dereth_protocol::archive::PackedHash;
         use dereth_protocol::login::{
             player_module_flags as f, CharacterCharacterOptionsEvent, GenericQualitiesData,
@@ -311,17 +311,13 @@ mod requests {
             spell_filters: 0x3FFF,
             options2: 0x0000_0010,
             generic_qualities: Some(GenericQualitiesData {
-                flags: 0x1 | 0x4 | 0x8,
+                flags: 0x1 | 0x8,
                 option_ints: Some(PackedHash {
                     table_size: 8,
                     entries: vec![(1, 7)],
                 }),
                 option_bools: None,
-                // 0.3's low half is 0x999A: read as a string length it overruns the message.
-                option_floats: Some(PackedHash {
-                    table_size: 8,
-                    entries: vec![(2, 0.3)],
-                }),
+                option_floats: None,
                 option_strings: Some(PackedHash {
                     table_size: 8,
                     entries: vec![(3, "hello".to_owned())],
@@ -354,11 +350,10 @@ mod requests {
         );
     }
 
-    /// A player module whose generic-quality list carries a float entry as the client writes it
-    /// (a key and an 8-byte double) still has its gameplay-options collection saved whole, a text
-    /// property an interface keeps there included.
+    /// V350 (retail): a player module whose generic-quality list carries a float entry as the
+    /// client writes it (a key and an 8-byte double) still has its gameplay-options collection
+    /// saved whole, a text property an interface keeps there included.
     #[test]
-    #[ignore = "waits on the generic-quality float entry being read as 12 bytes (a key and a                 double), in the protocol codec and in this handler's skip"]
     fn a_double_float_quality_leaves_the_gameplay_options_and_their_text_property_whole() {
         use dereth_protocol::archive::PackedHash;
         use dereth_protocol::login::{

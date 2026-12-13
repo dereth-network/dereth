@@ -2826,7 +2826,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         kind: "retail",
         headline: "Character options are read in the client's layout, so float and string options \
                    no longer lose the rest of the options and the window layout.",
-        tests: "`empyrean-world::all::players::character_options_and_queries::requests::character_options_with_float_and_string_qualities_keep_options2_and_the_layout`",
+        tests: "`empyrean-world::all::players::character_options_and_queries::requests::character_options_with_a_string_quality_keep_options2_and_the_layout`, \
+                `empyrean-world::all::players::character_options_and_queries::requests::a_double_float_quality_leaves_the_gameplay_options_and_their_text_property_whole`",
     },
     Divergence {
         id: "V351",
