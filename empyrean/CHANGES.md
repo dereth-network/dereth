@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Players using OpenAC can now log in.
+- Fixed doors, such as the Facility Hub's, that could not be used from one side.
 
 ## 0.5.0 (2026-12-07)
 - Fixed retail clients stopping after running 50 meters.

@@ -328,6 +328,7 @@ fn attach(w: &mut World, h: PhysHandle, mtable_id: u32) -> bool {
     if let Some(o) = w.physics.get_mut(h) {
         o.set_motion(Box::new(DriverSource(Rc::clone(&driver))));
     }
+    pose_parts(w, h, &driver);
     if let Some(e) = phys_ext::ext_mut(w, h) {
         e.motion = Some(BodyMotion {
             driver,
@@ -586,6 +587,8 @@ fn settle(w: &mut World, h: PhysHandle, driver: &Rc<RefCell<MotionDriver>>, tick
         }
     }
 
+    pose_parts(w, h, driver);
+
     // routing (WeenieObject): motions first, then the end of the MoveTo
     let wobj = phys_ext::weenie_obj(w, h);
     let routable = wobj.world_object(w).is_some();
@@ -616,6 +619,24 @@ fn settle(w: &mut World, h: PhysHandle, driver: &Rc<RefCell<MotionDriver>>, tick
         if routable {
             wobj.on_move_complete(w, status);
         }
+    }
+}
+
+/// Poses a body that collides by its parts' BSP in its sequence's current animation frame, as
+/// ACE's `PartArray.UpdateParts` does; without it a door collides at its setup's placement frame,
+/// partly open.
+// DIVERGE (V601): ACE's part array is the body's; here the shared crate's body is handed the frame.
+fn pose_parts(w: &mut World, h: PhysHandle, driver: &Rc<RefCell<MotionDriver>>) {
+    let Some(o) = w.physics.get_mut(h) else {
+        return;
+    };
+    if !o.geometry.caches_physics_bsp() {
+        return;
+    }
+    let d = lock(driver);
+    let frames = d.sequence.get_curr_animframe().map(|af| &af.frames);
+    if o.part_frames.as_deref() != frames {
+        o.part_frames = frames.map(|f| Arc::new(f.clone()));
     }
 }
 
