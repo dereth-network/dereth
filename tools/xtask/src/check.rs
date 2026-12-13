@@ -5,9 +5,12 @@
 //!
 //! * the files `git diff` reports against the merge base of `HEAD` and the base branch, staged,
 //!   unstaged and untracked alike (so on the base branch itself it is the uncommitted work);
-//! * the base is `--base <ref>`, else `$XTASK_BASE`, else the first of `research`, `origin/HEAD`,
-//!   `origin/main` and `main` that exists -- the research branch in the research repository, the
-//!   remote's default branch in a clone of the public one;
+//! * the base is `--base <ref>`, else `$XTASK_BASE`, else the nearest of the branches work is made
+//!   from: `main` and `landed`, each local and on `origin`; the current branch's upstream when that
+//!   is another branch than its own name on the remote (a branch made from a long-running one); and
+//!   the names in `$XTASK_BASE_CANDIDATES`, separated by spaces. The nearest is the one `HEAD` has
+//!   the fewest commits beyond, the first listed on a tie, so a branch made from `landed` is not
+//!   tested again for everything `landed` holds beyond `main`; a clone with only `main` uses it;
 //! * each file belongs to the workspace crate whose directory holds it (`cargo metadata`);
 //! * `-p <crate>` (repeatable) names the crates instead, and nothing else is selected;
 //! * `--game dereth|auberean` keeps one game's crates of either selection ([`crate::game`]).
@@ -21,8 +24,18 @@
 //! A few tests check one crate's files against another's: [`WATCHERS`] names them, and a change
 //! to a crate or file one watches runs that one's tests too, though its own crate is only a
 //! reverse dependent (or no crate at all holds the file); a crate named with `-p` runs them the
-//! same. Athenaeum's format reference is checked so against the rows the server reads, and
-//! Empyrean's and Yalain's release declarations against the code and their `releases.toml`.
+//! same. Athenaeum's format reference is checked so against the rows the server reads,
+//! Empyrean's and Yalain's release declarations against the code and their `releases.toml`, and
+//! the server testkit's message decoding against the protocol's messages.
+//!
+//! The browser clients ([`BROWSER_PACKAGES`]) are linted for `wasm32-unknown-unknown` too, as CI's
+//! web job lints them, when one of them or a crate their build takes in changed (or a
+//! workspace-level file). That clippy runs in the environment the web client's developer runner
+//! prints for building its plugin engine's C++, so it needs zig, as building the web client does.
+//!
+//! The tests on a graphics device are never run here: for each tested crate with a `gpu` test
+//! binary, the command that runs it is printed after the table, to run on a machine with a
+//! hardware device.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -31,8 +44,18 @@ use std::process::Command;
 use crate::game::Game;
 use crate::util::{print_table, run, workspace_root, Outcome, Profile, Report};
 
-/// The branches tried, in order, when neither `--base` nor `$XTASK_BASE` names one.
-const BASE_CANDIDATES: &[&str] = &["research", "origin/HEAD", "origin/main", "main"];
+/// The long-lived branches work is made from, each tried as a local branch and on `origin` when
+/// neither `--base` nor `$XTASK_BASE` names the base.
+const BASE_BRANCHES: &[&str] = &["main", "landed"];
+
+/// The remote whose copies of [`BASE_BRANCHES`] are candidates too.
+const REMOTE: &str = "origin";
+
+/// The browser clients' packages, which CI's web job lints for `wasm32-unknown-unknown`.
+const BROWSER_PACKAGES: &[&str] = &["dereth-web", "dereth-web-front", "auberean-web"];
+
+/// The browser's target.
+const BROWSER_TARGET: &str = "wasm32-unknown-unknown";
 
 /// Workspace-root files that change how every crate builds or lints.
 const WORKSPACE_FILES: &[&str] = &[
@@ -67,6 +90,8 @@ enum Target {
     Tests(&'static str),
     /// A binary's own tests, its modules under `src/`.
     Bin(&'static str),
+    /// The library's own tests, its modules under `src/`.
+    Lib,
 }
 
 /// Every watcher. Athenaeum's format reference describes the world database's rows, kinds and
@@ -74,7 +99,9 @@ enum Target {
 /// is read from its version, its databases' migrations, the world pack's format and schema, the
 /// configuration's renamed keys and `empyrean/releases.toml`; Yalain's from its version, its
 /// database's schema, the world database it pins and `yalain/releases.toml`. Their tests check
-/// the release each tree ships as declares cleanly.
+/// the release each tree ships as declares cleanly. The server testkit's decoder table registers
+/// every server-to-client message the protocol crate knows, and its tests decode and re-encode
+/// messages through it, so a change to a protocol message runs them.
 const WATCHERS: &[Watcher] = &[
     Watcher {
         package: "athenaeum-foundry",
@@ -105,25 +132,35 @@ const WATCHERS: &[Watcher] = &[
         files: &["yalain/releases.toml"],
         game_of: "yalain",
     },
+    Watcher {
+        package: "empyrean-testkit",
+        test: Target::Lib,
+        module: "decode",
+        crates: &["dereth-protocol"],
+        files: &[],
+        game_of: "dereth-protocol",
+    },
+    Watcher {
+        package: "empyrean-testkit",
+        test: Target::Tests("all"),
+        module: "harness::message_decoding",
+        crates: &["dereth-protocol"],
+        files: &[],
+        game_of: "dereth-protocol",
+    },
 ];
 
 impl Watcher {
     /// `cargo test`'s arguments after the profile: the target and its module.
     fn test_args(&self) -> Vec<String> {
-        let (kind, target) = match self.test {
-            Target::Tests(t) => ("--test", t),
-            Target::Bin(b) => ("--bin", b),
-        };
-        [
-            "-p",
-            self.package,
-            kind,
-            target,
-            "--",
-            &format!("{}::", self.module),
-        ]
-        .map(str::to_owned)
-        .to_vec()
+        let mut argv = vec!["-p".to_owned(), self.package.to_owned()];
+        match self.test {
+            Target::Tests(t) => argv.extend(["--test".to_owned(), t.to_owned()]),
+            Target::Bin(b) => argv.extend(["--bin".to_owned(), b.to_owned()]),
+            Target::Lib => argv.push("--lib".to_owned()),
+        }
+        argv.extend(["--".to_owned(), format!("{}::", self.module)]);
+        argv
     }
 }
 
@@ -167,34 +204,116 @@ fn norm(p: &str) -> String {
     }
 }
 
-/// The base ref: `--base`, else `$XTASK_BASE`, else the first candidate that exists.
-fn base_ref(dir: &Path, explicit: Option<&str>) -> Option<String> {
+/// The branches a base is chosen from, in order of preference on a tie: [`BASE_BRANCHES`], each
+/// local then on [`REMOTE`]; then the current branch's upstream (`upstream`, given only when it is
+/// another branch than the current one's own name on the remote); then the space-separated names
+/// of `extra`. Each name is listed once.
+fn base_candidates(upstream: Option<&str>, extra: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let named = BASE_BRANCHES
+        .iter()
+        .flat_map(|b| [(*b).to_owned(), format!("{REMOTE}/{b}")])
+        .chain(upstream.map(str::to_owned))
+        .chain(
+            extra
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .map(str::to_owned),
+        );
+    for name in named {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The current branch's upstream (as `git rev-parse --abbrev-ref @{upstream}` names it), when it
+/// tracks another branch than its own name: `merge` is the upstream's ref on the remote
+/// (`branch.<name>.merge`). A branch pushed under its own name tracks itself, and is no base.
+fn foreign_upstream(branch: &str, merge: &str, upstream: &str) -> Option<String> {
+    (merge != format!("refs/heads/{branch}")).then(|| upstream.to_owned())
+}
+
+/// Of `candidates`, each with the commits `HEAD` has beyond it (`None`: no such branch), the
+/// nearest: the fewest commits, the first listed on a tie.
+fn nearest(measured: &[(String, Option<usize>)]) -> Option<(&str, usize)> {
+    measured
+        .iter()
+        .filter_map(|(name, ahead)| Some((name.as_str(), (*ahead)?)))
+        .min_by_key(|(_, ahead)| *ahead)
+}
+
+/// How the base was found: named (`--base` or `$XTASK_BASE`), or the nearest of the candidates,
+/// each with the commits `HEAD` has beyond it (`None` where the branch does not exist).
+enum Base {
+    Named(String),
+    Nearest {
+        name: String,
+        measured: Vec<(String, Option<usize>)>,
+    },
+}
+
+impl Base {
+    fn name(&self) -> &str {
+        match self {
+            Base::Named(n) | Base::Nearest { name: n, .. } => n,
+        }
+    }
+}
+
+/// The base ref: `--base`, else `$XTASK_BASE`, else the nearest candidate ([`base_candidates`],
+/// [`nearest`]). The error lists the candidates tried.
+fn base_ref(dir: &Path, explicit: Option<&str>) -> Result<Base, Vec<String>> {
     let env = std::env::var("XTASK_BASE").ok().filter(|v| !v.is_empty());
     if let Some(b) = explicit.map(str::to_owned).or(env) {
-        return Some(b);
+        return Ok(Base::Named(b));
     }
-    BASE_CANDIDATES
-        .iter()
-        .find(|c| {
-            git(
+    let trimmed = |s: String| s.trim().to_owned();
+    let upstream = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(trimmed)
+        .and_then(|branch| {
+            let merge = git(dir, &["config", "--get", &format!("branch.{branch}.merge")])?;
+            let upstream = git(
                 dir,
                 &[
                     "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("{c}^{{commit}}"),
+                    "--abbrev-ref",
+                    "--symbolic-full-name",
+                    "@{upstream}",
                 ],
+            )?;
+            foreign_upstream(&branch, merge.trim(), upstream.trim())
+        });
+    let extra = std::env::var("XTASK_BASE_CANDIDATES").ok();
+    let candidates = base_candidates(upstream.as_deref(), extra.as_deref());
+    let measured: Vec<(String, Option<usize>)> = candidates
+        .iter()
+        .map(|c| {
+            let ahead = git(
+                dir,
+                &["rev-list", "--count", &format!("{c}^{{commit}}..HEAD")],
             )
-            .is_some()
+            .and_then(|n| n.trim().parse().ok());
+            (c.clone(), ahead)
         })
-        .map(|c| (*c).to_owned())
+        .collect();
+    let Some((name, _)) = nearest(&measured) else {
+        return Err(candidates);
+    };
+    Ok(Base::Nearest {
+        name: name.to_owned(),
+        measured,
+    })
 }
 
-/// The workspace crates: name, directory (normalised), each one's workspace dependencies, and
-/// the crates with a `retail-dats` or a `retail-corpus` feature.
+/// The workspace crates: name, directory (normalised), each one's workspace dependencies (all of
+/// them, and those its build takes in: not its tests' alone), and the crates with a `retail-dats`
+/// or a `retail-corpus` feature.
 struct Workspace {
     dirs: Vec<(String, String)>,
     deps: BTreeMap<String, BTreeSet<String>>,
+    build_deps: BTreeMap<String, BTreeSet<String>>,
     retail_dats: BTreeSet<String>,
     retail_corpus: BTreeSet<String>,
 }
@@ -251,23 +370,37 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
         dirs.push((name.to_owned(), dir));
     }
     let mut deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut build_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for node in meta["resolve"]["nodes"].as_array().into_iter().flatten() {
         let Some(name) = node["id"].as_str().and_then(|id| name_of.get(id)) else {
             continue;
         };
         let set = deps.entry(name.clone()).or_default();
+        let built = build_deps.entry(name.clone()).or_default();
         for d in node["deps"].as_array().into_iter().flatten() {
             if let Some(dep) = d["pkg"].as_str().and_then(|id| name_of.get(id)) {
                 set.insert(dep.clone());
+                if built_with(d) {
+                    built.insert(dep.clone());
+                }
             }
         }
     }
     Ok(Workspace {
         dirs,
         deps,
+        build_deps,
         retail_dats,
         retail_corpus,
     })
+}
+
+/// Whether a dependency of `cargo metadata`'s resolve graph is in the build, not only in the
+/// tests': one of its kinds is normal (no kind) or a build script's. Without kinds it counts.
+fn built_with(dep: &serde_json::Value) -> bool {
+    dep["dep_kinds"]
+        .as_array()
+        .is_none_or(|ks| ks.iter().any(|k| k["kind"].as_str() != Some("dev")))
 }
 
 /// What a set of changed files selects.
@@ -400,6 +533,118 @@ fn keep_game(game: Game, selected: BTreeSet<String>) -> (BTreeSet<String>, BTree
     selected.into_iter().partition(|c| game.covers(c))
 }
 
+/// The browser clients linted for the browser: those `game` covers that are a tested crate or whose
+/// build (`build_deps`, tests' dependencies left out) takes one in; every one when a
+/// workspace-level file changed.
+fn browser_lint(
+    tested: &BTreeSet<String>,
+    workspace_file: bool,
+    build_deps: &BTreeMap<String, BTreeSet<String>>,
+    game: Game,
+) -> Vec<&'static str> {
+    let reached = reverse_dependents(tested, build_deps);
+    BROWSER_PACKAGES
+        .iter()
+        .copied()
+        .filter(|p| game.covers(p))
+        .filter(|p| workspace_file || tested.contains(*p) || reached.contains(*p))
+        .collect()
+}
+
+/// Clippy's arguments for the browser clients, as CI's web job runs it.
+fn browser_clippy_args<'a>(packages: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = vec!["clippy", "--locked"];
+    argv.extend(packages.iter().flat_map(|p| ["-p", *p]));
+    argv.extend(["--target", BROWSER_TARGET, "--", "-D", "warnings"]);
+    argv
+}
+
+/// `KEY=VALUE` lines as pairs; a line without `=` is not one.
+fn env_pairs(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, v)| (k.trim().to_owned(), v.to_owned()))
+        .collect()
+}
+
+/// Clippy over the browser clients `packages`, in the environment the web client's developer runner
+/// prints for its plugin engine's C++, without a compiler cache: the C build would put one in front
+/// of zig, which it cannot run.
+fn browser_clippy(ws: &Path, profile: Profile, packages: &[&str]) -> Report {
+    let name = "cargo clippy --target wasm32 -D warnings";
+    let mut argv = vec!["run", "-q"];
+    argv.extend_from_slice(profile.cargo_args());
+    argv.extend(["-p", "dereth-web-dev", "--", "--print-env"]);
+    println!("$ cargo {}", argv.join(" "));
+    let env = match Command::new("cargo").args(&argv).current_dir(ws).output() {
+        Ok(out) if out.status.success() => env_pairs(&String::from_utf8_lossy(&out.stdout)),
+        Ok(out) => {
+            return step(
+                name,
+                false,
+                format!(
+                    "the browser build's environment: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            )
+        }
+        Err(e) => return step(name, false, format!("cargo run dereth-web-dev: {e}")),
+    };
+    let argv = browser_clippy_args(packages);
+    println!("$ cargo {}", argv.join(" "));
+    let ok = Command::new("cargo")
+        .args(&argv)
+        .envs(env)
+        .env_remove("RUSTC_WRAPPER")
+        .current_dir(ws)
+        .status()
+        .is_ok_and(|s| s.success());
+    step(name, ok, packages.join(", "))
+}
+
+/// The command that runs `pkg`'s `gpu` test binary on a hardware device: the sweep's sharded run
+/// when the sweep finds the crate (`swept`), else cargo's, with the features the binary needs.
+fn gpu_command(pkg: &str, swept: bool, features: &[String], profile: Profile) -> String {
+    if swept {
+        let debug = if profile == Profile::Dev {
+            " --debug"
+        } else {
+            ""
+        };
+        return format!(
+            "DERETH_TEST_GPU=hardware cargo xtask sweep --shard-binary {pkg}:gpu{debug}"
+        );
+    }
+    let mut argv = vec!["cargo", "test"];
+    argv.extend_from_slice(profile.cargo_args());
+    argv.extend(["-p", pkg]);
+    let features = features.join(",");
+    if !features.is_empty() {
+        argv.extend(["--features", &features]);
+    }
+    argv.extend(["--test", "gpu", "--", "--test-threads=1"]);
+    argv.join(" ")
+}
+
+/// For each of `tested` with a `gpu` test binary, the command that runs it ([`gpu_command`]).
+fn gpu_commands(
+    ws: &Path,
+    tested: &BTreeSet<String>,
+    dirs: &[(String, String)],
+    profile: Profile,
+) -> Vec<String> {
+    dirs.iter()
+        .filter(|(name, _)| tested.contains(name))
+        .filter(|(_, dir)| Path::new(dir).join("tests/gpu/main.rs").is_file())
+        .map(|(name, dir)| {
+            let swept = norm(&crate::sweep::crate_dir(ws, name).to_string_lossy()) == *dir;
+            let features = crate::sweep::shard::tier_features(Path::new(dir), "gpu");
+            gpu_command(name, swept, &features, profile)
+        })
+        .collect()
+}
+
 pub fn check(args: &[String]) -> i32 {
     let ws = workspace_root();
     let profile = Profile::from_args(args);
@@ -421,15 +666,31 @@ pub fn check(args: &[String]) -> i32 {
 
     let named = packages(args);
     let mut relative: Vec<String> = Vec::new();
+    let mut workspace_file = false;
     let (tested, linted) = if named.is_empty() {
-        let Some(base) = base_ref(&ws, value_of(args, "--base")) else {
-            eprintln!(
-                "check: no base branch found (tried {}); name one with --base <ref> or \
-                 XTASK_BASE, or name the crates with -p",
-                BASE_CANDIDATES.join(", ")
-            );
-            return 2;
+        let base = match base_ref(&ws, value_of(args, "--base")) {
+            Ok(b) => b,
+            Err(tried) => {
+                eprintln!(
+                    "check: no base branch found (tried {}); name one with --base <ref> or \
+                     XTASK_BASE, or name the crates with -p",
+                    tried.join(", ")
+                );
+                return 2;
+            }
         };
+        if let Base::Nearest { name, measured } = &base {
+            let found: Vec<String> = measured
+                .iter()
+                .filter_map(|(c, n)| Some(format!("{c} {}", (*n)?)))
+                .collect();
+            println!(
+                "check: base {name}, the nearest of the branches work is made from (commits \
+                 since each: {})",
+                found.join(", ")
+            );
+        }
+        let base = base.name().to_owned();
         let (merge_base, files) = match changed_files(&ws, &base) {
             Ok(x) => x,
             Err(e) => {
@@ -449,6 +710,7 @@ pub fn check(args: &[String]) -> i32 {
             .map(str::to_owned)
             .collect();
         let sel = select(&files, &ws_dir, &meta.dirs);
+        workspace_file = sel.workspace_file;
         let mut linted = sel.changed.clone();
         if sel.workspace_file {
             println!("  a workspace-level file changed: clippy covers every crate");
@@ -501,6 +763,11 @@ pub fn check(args: &[String]) -> i32 {
             w.package, w.module
         );
     }
+    let browser = browser_lint(&tested, workspace_file, &meta.build_deps, game);
+    if !browser.is_empty() {
+        println!("  also linted for {BROWSER_TARGET}: {}", browser.join(", "));
+    }
+    let gpu = gpu_commands(&ws, &tested, &meta.dirs, profile);
 
     let mut reports = Vec::new();
     if !linted.is_empty() {
@@ -532,8 +799,21 @@ pub fn check(args: &[String]) -> i32 {
             "what it checks changed",
         ));
     }
+    if !browser.is_empty() {
+        reports.push(browser_clippy(&ws, profile, &browser));
+    }
     reports.extend(crate::cheap_lints());
-    print_table("xtask check -- before each commit", &reports)
+    let code = print_table("xtask check -- before each commit", &reports);
+    if !gpu.is_empty() {
+        println!(
+            "\n  Not run here: the tests on a graphics device of the crates changed. On a machine \
+             with a hardware device:"
+        );
+        for c in &gpu {
+            println!("    {c}");
+        }
+    }
+    code
 }
 
 #[cfg(test)]
@@ -850,11 +1130,22 @@ mod tests {
         for w in WATCHERS {
             let dir =
                 dir_of(w.package).unwrap_or_else(|| panic!("{} is a workspace crate", w.package));
-            let (folder, path) = match w.test {
-                Target::Tests(t) => (root.join(&dir).join("tests").join(t), w.module.to_owned()),
-                Target::Bin(_) => (root.join(&dir).join("src"), w.module.replace("::", "/")),
+            let path = w.module.replace("::", "/");
+            let (folder, root_file) = match w.test {
+                Target::Tests(t) => (root.join(&dir).join("tests").join(t), "main.rs"),
+                Target::Bin(_) => (root.join(&dir).join("src"), "main.rs"),
+                Target::Lib => (root.join(&dir).join("src"), "lib.rs"),
             };
-            let file = folder.join(format!("{path}.rs"));
+            // A module is its own file, or a folder's `mod.rs`.
+            let module_file = |p: &str| {
+                let file = folder.join(format!("{p}.rs"));
+                if file.is_file() {
+                    file
+                } else {
+                    folder.join(p).join("mod.rs")
+                }
+            };
+            let file = module_file(&path);
             assert!(
                 file.is_file(),
                 "{}'s {:?}: {}",
@@ -862,11 +1153,11 @@ mod tests {
                 w.test,
                 file.display()
             );
-            // The module is declared in its parent: the target's `main.rs`, or the folder's
-            // `mod.rs` above it.
+            // The module is declared in its parent: the target's root file, or the module above
+            // it.
             let (parent, name) = match path.rsplit_once('/') {
-                Some((p, n)) => (folder.join(p).join("mod.rs"), n),
-                None => (folder.join("main.rs"), path.as_str()),
+                Some((p, n)) => (module_file(p), n),
+                None => (folder.join(root_file), path.as_str()),
             };
             let declares = std::fs::read_to_string(&parent)
                 .unwrap_or_else(|e| panic!("{}: {e}", parent.display()));
@@ -894,6 +1185,222 @@ mod tests {
                 assert!(dir_of(c).is_some() || member(), "{c} is a workspace crate");
             }
         }
+    }
+
+    fn measured(pairs: &[(&str, Option<usize>)]) -> Vec<(String, Option<usize>)> {
+        pairs.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect()
+    }
+
+    /// **The base is the nearest branch work is made from**: a branch made from `landed` is
+    /// compared with `landed`, not with `main` and everything `landed` holds beyond it; on a tie
+    /// the first listed wins, and a branch that does not exist is passed over.
+    #[test]
+    fn the_base_is_the_nearest_branch_work_is_made_from() {
+        let from_landed = measured(&[
+            ("main", Some(57)),
+            ("origin/main", Some(57)),
+            ("landed", None),
+            ("origin/landed", Some(1)),
+        ]);
+        assert_eq!(nearest(&from_landed), Some(("origin/landed", 1)));
+        let tie = measured(&[
+            ("main", Some(3)),
+            ("origin/main", Some(3)),
+            ("landed", Some(3)),
+        ]);
+        assert_eq!(nearest(&tie), Some(("main", 3)));
+        let trunk = measured(&[
+            ("main", Some(90)),
+            ("origin/main", Some(90)),
+            ("origin/landed", Some(40)),
+            ("origin/trunk", Some(2)),
+        ]);
+        assert_eq!(nearest(&trunk), Some(("origin/trunk", 2)));
+        // A clone of the public repository has only `main`.
+        let clone = measured(&[
+            ("main", None),
+            ("origin/main", Some(4)),
+            ("landed", None),
+            ("origin/landed", None),
+        ]);
+        assert_eq!(nearest(&clone), Some(("origin/main", 4)));
+        // Negative control: nothing exists, nothing is chosen.
+        assert_eq!(
+            nearest(&measured(&[("main", None), ("landed", None)])),
+            None
+        );
+    }
+
+    /// **The candidates are `main` and `landed`, local and on the remote, then a branch's upstream
+    /// when it tracks another branch, then the names given**, each once; a branch tracking its own
+    /// name on the remote adds nothing.
+    #[test]
+    fn the_base_candidates_are_main_landed_a_foreign_upstream_and_the_names_given() {
+        assert_eq!(
+            base_candidates(None, None),
+            ["main", "origin/main", "landed", "origin/landed"]
+        );
+        assert_eq!(
+            base_candidates(Some("origin/trunk"), Some(" topic  main\tother ")),
+            [
+                "main",
+                "origin/main",
+                "landed",
+                "origin/landed",
+                "origin/trunk",
+                "topic",
+                "other"
+            ]
+        );
+        assert_eq!(
+            foreign_upstream("work", "refs/heads/trunk", "origin/trunk"),
+            Some("origin/trunk".to_owned())
+        );
+        // Negative control: a branch pushed under its own name is no base for itself.
+        assert_eq!(
+            foreign_upstream("work", "refs/heads/work", "origin/work"),
+            None
+        );
+    }
+
+    /// **A change to the protocol's messages runs the server testkit's message decoding tests**,
+    /// its library's decoder table and its decoding scenarios; a change elsewhere does not, nor
+    /// does a check of the second game alone, nor one that tests the testkit whole.
+    #[test]
+    fn a_change_to_the_protocol_runs_the_server_testkits_message_decoding_tests() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let decoding = |tested: &BTreeSet<String>, game: Game| {
+            watching(WATCHERS, tested, &[], game)
+                .into_iter()
+                .filter(|w| w.package == "empyrean-testkit")
+                .map(Watcher::test_args)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            decoding(&set(&["dereth-protocol"]), Game::All),
+            [
+                vec!["-p", "empyrean-testkit", "--lib", "--", "decode::"],
+                vec![
+                    "-p",
+                    "empyrean-testkit",
+                    "--test",
+                    "all",
+                    "--",
+                    "harness::message_decoding::"
+                ],
+            ]
+        );
+        assert_eq!(decoding(&set(&["dereth-protocol"]), Game::Dereth).len(), 2);
+
+        // Negative controls.
+        assert!(decoding(&set(&["dereth-primitives", "empyrean-world"]), Game::All).is_empty());
+        assert!(decoding(&set(&["dereth-protocol"]), Game::Auberean).is_empty());
+        assert!(
+            decoding(&set(&["dereth-protocol", "empyrean-testkit"]), Game::All).is_empty(),
+            "the testkit's tests run whole"
+        );
+    }
+
+    /// **The browser clients are linted for the browser when a crate their build takes in
+    /// changed**, each only for its own build, every one when a workspace-level file changed, and
+    /// with CI's command; a crate only their tests use, or none of theirs, runs nothing.
+    #[test]
+    fn a_change_to_what_a_browser_client_builds_lints_it_for_the_browser() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let mut build: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        build.insert("dereth-web".into(), set(&["dereth-render"]));
+        build.insert("dereth-render".into(), set(&["dereth-primitives"]));
+        build.insert("dereth-web-front".into(), set(&["dereth-launch"]));
+        build.insert(
+            "auberean-web".into(),
+            set(&["auberean-gpu", "dereth-primitives"]),
+        );
+        let lint = |tested: &[&str], ws_file: bool, game: Game| {
+            browser_lint(&set(tested), ws_file, &build, game)
+        };
+        assert_eq!(
+            lint(&["dereth-primitives"], false, Game::All),
+            ["dereth-web", "auberean-web"]
+        );
+        assert_eq!(
+            lint(&["dereth-launch"], false, Game::All),
+            ["dereth-web-front"]
+        );
+        assert_eq!(lint(&["dereth-web"], false, Game::All), ["dereth-web"]);
+        assert_eq!(
+            lint(&[], true, Game::All),
+            ["dereth-web", "dereth-web-front", "auberean-web"]
+        );
+        assert_eq!(
+            lint(&["dereth-primitives"], false, Game::Auberean),
+            ["auberean-web"]
+        );
+        assert_eq!(
+            browser_clippy_args(&["dereth-web", "dereth-web-front", "auberean-web"]).join(" "),
+            "clippy --locked -p dereth-web -p dereth-web-front -p auberean-web \
+             --target wasm32-unknown-unknown -- -D warnings"
+        );
+
+        // Negative controls: a crate outside their builds, and a dependency of tests alone.
+        assert!(lint(&["empyrean-world", "dereth-testkit"], false, Game::All).is_empty());
+        let dev = serde_json::json!({"dep_kinds": [{"kind": "dev", "target": null}]});
+        let normal = serde_json::json!({"dep_kinds": [{"kind": null, "target": null}]});
+        let both = serde_json::json!({"dep_kinds": [{"kind": "dev"}, {"kind": "build"}]});
+        assert!(!built_with(&dev));
+        assert!(built_with(&normal) && built_with(&both));
+    }
+
+    /// The developer runner's environment lines are read as pairs, values kept whole.
+    #[test]
+    fn the_browser_builds_environment_is_read_from_its_lines() {
+        assert_eq!(
+            env_pairs("A=zig clang\nLUAU_INCLUDE_DIRS=C:\\z\\a;C:\\z\\b\n\nnot a pair\nB==x\n"),
+            [
+                ("A".to_owned(), "zig clang".to_owned()),
+                (
+                    "LUAU_INCLUDE_DIRS".to_owned(),
+                    "C:\\z\\a;C:\\z\\b".to_owned()
+                ),
+                ("B".to_owned(), "=x".to_owned()),
+            ]
+        );
+    }
+
+    /// **A changed crate with tests on a graphics device gets the command that runs them, never a
+    /// run**: the sweep's for a crate the sweep finds, cargo's with the binary's features
+    /// otherwise, and nothing for a crate without such tests.
+    #[test]
+    fn a_changed_crate_with_gpu_tests_gets_the_command_that_runs_them() {
+        let root = workspace_root();
+        let dir = |p: &str| norm(&root.join(p).to_string_lossy());
+        let dirs: Vec<(String, String)> = [
+            ("dereth-render", "dereth/client/crates/render"),
+            ("dereth-primitives", "core/primitives"),
+            ("auberean-gpu", "auberean/client/crates/gpu"),
+        ]
+        .iter()
+        .map(|(n, p)| ((*n).to_owned(), dir(p)))
+        .collect();
+        let tested: BTreeSet<String> = dirs.iter().map(|(n, _)| n.clone()).collect();
+        assert_eq!(
+            gpu_commands(&root, &tested, &dirs, Profile::TestRelease),
+            [
+                "DERETH_TEST_GPU=hardware cargo xtask sweep --shard-binary dereth-render:gpu",
+                "cargo test --profile test-release -p auberean-gpu --features retail-dats --test gpu \
+                 -- --test-threads=1",
+            ]
+        );
+        assert_eq!(
+            gpu_command("dereth-client", true, &[], Profile::Dev),
+            "DERETH_TEST_GPU=hardware cargo xtask sweep --shard-binary dereth-client:gpu --debug"
+        );
+        // Negative control: a crate that is not tested gets no command.
+        let untested: BTreeSet<String> = ["dereth-primitives".to_owned()].into();
+        assert!(gpu_commands(&root, &untested, &dirs, Profile::TestRelease).is_empty());
     }
 
     /// `-p` is read wherever it appears, in either spelling.

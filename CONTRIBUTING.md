@@ -7,7 +7,7 @@ games:
 
 | When | Command | Needs | Takes (warm) |
 |---|---|---|---|
-| While working, before each commit | `cargo xtask check` | nothing | 1-2 minutes |
+| While working, before each commit | `cargo xtask check` | nothing; zig when the web client's build changed | 1-2 minutes |
 | Before pushing or opening a PR | `cargo xtask ci tier0` | nothing | about 3 minutes |
 | When a test might lean on data you have | `cargo xtask ci no-data` | nothing | a few minutes |
 | With the retail data | `cargo xtask ci tier1` | the dats, `world.pack`, ACE's world dump and each era's world database; Asheron's Call 2's data files and capture index (below) | about 20 minutes |
@@ -21,10 +21,15 @@ crates (`cargo xtask ci tier1 --game dereth`); `--game all` is the default. `car
 lints and the source rules read the whole repository whatever the filter. `cargo xtask ci auberean`
 is `ci tier1 --game auberean`.
 
-- **`check`** runs clippy and the tests of the crates you changed since your branch left
-  `origin/HEAD` (`--base <ref>` to compare with another branch, `-p <crate>` to name crates
-  instead), clippy over the crates that depend on them, and the fast rules: formatting, the
-  comment and test lints, the seams, the crate headers.
+- **`check`** runs clippy and the tests of the crates you changed since your branch left its base
+  (`--base <ref>` to compare with another branch, `-p <crate>` to name crates instead), clippy over
+  the crates that depend on them, and the fast rules: formatting, the comment and test lints, the
+  seams, the crate headers. The base is the nearest of `main` and `landed` (local or on `origin`),
+  your branch's upstream when it tracks another branch, and the branches named in
+  `XTASK_BASE_CANDIDATES` (separated by spaces): the one your branch has the fewest commits beyond.
+  When a crate the web client builds changed, it also runs CI's clippy over the browser clients
+  for `wasm32-unknown-unknown`, which needs zig as building the web client does. It never runs
+  the tests on a graphics device: for a changed crate that has them, it prints the command.
 - **`ci tier0` is exactly what CI runs. Run it before you push.** It builds everything, runs every
   test that needs no game data, clippy with every warning an error (over the tests that need the
   game data too: clippy only reads them), every rule and the documentation check. CI runs the build,

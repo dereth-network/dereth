@@ -18,7 +18,7 @@
 //!
 //! | when | command | needs |
 //! |---|---|---|
-//! | while working, before each commit | `cargo xtask check` | nothing |
+//! | while working, before each commit | `cargo xtask check` | nothing; zig when the web client's build changed |
 //! | before pushing or opening a PR | `cargo xtask ci tier0` | nothing: exactly what public CI runs |
 //! | when a test might lean on data you have | `cargo xtask ci no-data` | nothing: the tests as public CI runs them |
 //! | with the retail data | `cargo xtask ci tier1` | the dats and `world.pack`; Asheron's Call 2's data files and capture index |
@@ -78,8 +78,11 @@ usage: cargo xtask <task> [--debug]
 When to run what (client and server alike, both games):
   check                     while working, before each commit: clippy and the tests of the crates
                             changed since the base branch (their dependents linted too), and the
-                            fast lints. Needs nothing. --base <ref> (default: research,
-                            origin/HEAD, origin/main or main), -p <crate> to name the crates
+                            fast lints; the browser clients for wasm32 when their build changed
+                            (needs zig); prints, never runs, the gpu tests' commands. --base <ref>
+                            (default: the nearest of main and landed, local or on origin, the
+                            branch's upstream and XTASK_BASE_CANDIDATES), -p <crate> to name the
+                            crates
   ci tier0                  before pushing or opening a PR: exactly what public CI runs. The build,
                             every no-data test, clippy, every rule below and the docs. Needs nothing.
                             --only build,test,clippy,docs,rules: those parts alone (public CI runs
