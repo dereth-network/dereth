@@ -455,9 +455,11 @@ pub struct PhysicsObj {
     /// The client has exactly one of these, on the object's part array, and *both*
     /// the draw and the collision walk read it: it is written by `UpdateParts`
     /// and hands the BSP that same frame. This
-    /// build splits the sequence into `dereth-animation` and the body into this crate, so the frames are
-    /// pushed across the seam instead of read through a shared part array — but they are the same
-    /// frames, and a build that leaves this `None` collides at
+    /// build splits the sequence into `dereth-animation` and the body into this crate, so the frames
+    /// cross the seam instead of being read through a shared part array: a motion source that
+    /// poses its parts hands them over ([`MotionSource::pose_parts`], through
+    /// [`Self::refresh_part_pose`]), and a host whose source does not writes them itself. They are
+    /// the same frames, and a build that leaves this `None` collides at
     /// [`crate::source::SetupPart::placement_frame`], which for a door is a **third-open** pose.
     ///
     /// `None` is the client's object with no current animation, which is what a body with no
@@ -1157,8 +1159,26 @@ impl PhysicsObj {
         }
     }
 
+    /// Attaches the body's motion source, and takes its parts' pose from it
+    /// ([`Self::refresh_part_pose`]).
     pub fn set_motion(&mut self, m: Box<dyn MotionSource>) {
         self.motion = Some(m);
+        self.refresh_part_pose();
+    }
+
+    /// Takes the parts' pose from the motion source, for a body that collides by its parts'
+    /// meshes: physics calls it when the source is attached and after each advance, and a host
+    /// after anything else that moves the animation. Answers whether the pose changed. A body
+    /// without part meshes, without a source, or whose source leaves the pose to its host keeps
+    /// [`Self::part_frames`] as it is.
+    pub fn refresh_part_pose(&mut self) -> bool {
+        if !self.geometry.caches_physics_bsp() {
+            return false;
+        }
+        match self.motion.as_ref() {
+            Some(m) => m.pose_parts(&mut self.part_frames),
+            None => false,
+        }
     }
 
     #[must_use]

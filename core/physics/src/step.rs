@@ -1086,6 +1086,8 @@ impl PhysicsWorld {
             if let Some(m) = o.motion.as_mut() {
                 offset = m.advance(quantum);
             }
+            // The parts take the frame the advance reached, so the body collides as it is posed.
+            o.refresh_part_pose();
             // The animation origin is scaled by scale on the ground and by 0.0 in the air; the
             // rotation is never zeroed.
             offset.origin = offset.origin.mul(scale);

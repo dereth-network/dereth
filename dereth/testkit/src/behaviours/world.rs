@@ -1198,6 +1198,22 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.parts.a-mesh-body-takes-its-pose-from-its-motion-source",
+        says: "A body whose parts carry a collision mesh takes its parts' pose from its motion                source when the source is attached and again after each step, so it collides in                its animation's current frame without its host handing the pose over.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-PART-POSE-FROM-SOURCE"),
+        station: "dereth-physics::cpu::motion::part_pose::a_mesh_body_takes_its_pose_from_its_motion_source_when_attached_and_after_each_step",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.parts.a-pose-its-host-wrote-is-kept-when-its-source-leaves-the-pose-to-it",
+        says: "A body whose motion source leaves the parts' pose to its host keeps the pose the                host wrote through its steps, and a body without a collision mesh is never posed.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-PART-POSE-HOST-KEPT"),
+        station: "dereth-physics::cpu::motion::part_pose::a_pose_its_host_wrote_is_kept_and_a_body_without_a_mesh_is_never_posed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.polygons.a-sphere-reaching-exactly-to-an-edge-or-a-corner-touches-it",
         says: "A sphere reaching exactly to the far end of a polygon's edge, or exactly to one of \
                its corners, touches the polygon, in the overlap test and in the tests of the ground \

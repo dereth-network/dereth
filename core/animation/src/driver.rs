@@ -1246,6 +1246,16 @@ impl MotionSource for MotionDriver {
         self.part_array.setup.is_some() && !self.part_array.spheres().is_empty()
     }
 
+    /// The frames of the sequence's current animation frame, cloned only when they changed.
+    fn pose_parts(&self, pose: &mut Option<Arc<Vec<Frame>>>) -> bool {
+        let frames = self.sequence.get_curr_animframe().map(|af| &af.frames);
+        if pose.as_deref() == frames {
+            return false;
+        }
+        *pose = frames.map(|f| Arc::new(f.clone()));
+        true
+    }
+
     /// The motion interpreter's adjusted and plain maximum speeds.
     ///
     /// The driver owns its movement manager, so the answer is always `Some`. The original

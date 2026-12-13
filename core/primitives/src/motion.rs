@@ -7,6 +7,8 @@
 //! side as a `Box<dyn MotionSource>`, so neither crate names the other's concrete types, and a
 //! collision body with no animation at all implements it with the defaults.
 
+use std::sync::Arc;
+
 use crate::space::Frame;
 use crate::time::LocalTime;
 
@@ -79,6 +81,17 @@ pub trait MotionSource: std::fmt::Debug {
     /// True when the object has no collision geometry at all: no part array, or zero spheres. The
     /// physics update then teleports straight to the new frame with no transition.
     fn has_collision_geometry(&self) -> bool;
+
+    /// The pose of the body's parts in the animation's current frame, for a body that collides
+    /// by its parts' meshes: physics asks when the source is attached and after each advance, so
+    /// the body collides as it is posed. Writes the frames into `pose` only when they differ from
+    /// what it holds, and answers whether it did.
+    ///
+    /// The default leaves `pose` alone and answers `false`: what a source with no parts answers,
+    /// and one whose host writes the pose itself.
+    fn pose_parts(&self, _pose: &mut Option<Arc<Vec<Frame>>>) -> bool {
+        false
+    }
 
     /// The motion interpreter's maximum speed: the adjusted one when `use_adjusted` is set (the
     /// client's own flag for that selection is on), otherwise the plain one. Both are
