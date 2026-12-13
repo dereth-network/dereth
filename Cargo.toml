@@ -147,6 +147,13 @@ members = [
     # C interface, which a Decal plugin (dereth/decal/plugin, C#) loads. Shipped built for
     # i686-pc-windows-msvc, tested on the host too; nothing else depends on it.
     "dereth/decal/host",
+    # Dereth's plugins inside the retail client, on hooks of their own: the plugin host as a 32-bit
+    # Windows library. Shipped built for i686-pc-windows-msvc beside the launcher, tested on the
+    # host too; nothing else depends on it.
+    "dereth/plugin-host/retail",
+    # The retail client started with that host in it: the settings, the client fixes' switches,
+    # the client's check and the start, which the launcher links (and the live harness's starter).
+    "dereth/plugin-host/retail/start",
     # Plugins' HTTPS, which the desktop client and the retail client's host make the same way.
     "dereth/plugin-net",
     # The web client: the SDK in a browser's Web Worker. Its browser half compiles only for
@@ -289,6 +296,7 @@ dereth-client-shell = { path = "dereth/client/crates/shell", default-features = 
 dereth-audio-out = { path = "dereth/client/crates/audio-out" }
 dereth-canvas-gpu = { path = "dereth/client/crates/canvas-gpu" }
 dereth-clipboard = { path = "dereth/client/crates/clipboard" }
+dereth-retail-start = { path = "dereth/plugin-host/retail/start" }
 dereth-console = { path = "dereth/client/crates/console" }
 dereth-priority = { path = "dereth/client/crates/priority" }
 dereth-corpus = { path = "tools/corpus" }

@@ -1,0 +1,8 @@
+id = "network.dereth.hello"
+name = "Hello"
+version = "0.1.0"
+api = "0.1"
+authors = ["Dereth Network"]
+description = "Says hello when it loads, and answers /hello."
+# The host keeps no model of the game yet, so every frame it runs is one before the world.
+contexts = ["world", "pregame"]

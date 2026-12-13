@@ -1,0 +1,47 @@
+[package]
+name = "dereth-retail-start"
+description = "The retail client started with Dereth's plugin host loaded into it: the settings handed to the host, the client fixes' switches, the check that the client is the one the host is for, and the start itself."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+# The live harness's starter: a thin program over the library, never packaged.
+name = "dereth-retail-start"
+path = "src/bin/start.rs"
+required-features = ["test-cli"]
+doc = false
+
+[features]
+# Builds the starter program the live harness drives; the launcher links the library alone.
+test-cli = []
+# Tier switch: runs the unit test that checks the installed acclient 00.00.11.6096 is the client.
+retail-dats = []
+
+[dependencies]
+# The player's file of client fixes.
+toml.workspace = true
+# The client checked by its program's SHA-256.
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[lints.rust]
+# The start writes into the client and runs its threads; every unsafe block is in `windows.rs`.
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+undocumented_unsafe_blocks = "warn"

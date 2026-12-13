@@ -1362,6 +1362,118 @@ pub fn relay_violations(packages: &[WorkspacePackage]) -> Vec<String> {
     dedup(out)
 }
 
+/// The retail plugin host's folder.
+pub const RETAIL_HOST: &str = "dereth/plugin-host/retail";
+
+/// The retail host's hook table: the one file of the public tree that holds the retail client's
+/// addresses and byte signatures.
+pub const RETAIL_HOOK_TABLE: &str = "dereth/plugin-host/retail/hooks/acclient-00.00.11.6096.toml";
+
+/// The retail client's image, as addresses: from its base to past its end.
+const RETAIL_CLIENT_RANGE: std::ops::RangeInclusive<u64> = 0x0040_0000..=0x0096_FFFF;
+
+/// The fewest byte tokens in a row (`8B`, `??`) that read as a byte signature.
+const SIGNATURE_TOKENS: usize = 8;
+
+/// The numbers written in hex on `line` (`0x` and digits, `_` allowed between them).
+fn hex_numbers(line: &str) -> Vec<u64> {
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let starts = b[i] == b'0'
+            && (b[i + 1] == b'x' || b[i + 1] == b'X')
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let digits: String = line[i + 2..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit() || *c == '_')
+            .filter(|c| *c != '_')
+            .collect();
+        if let Ok(v) = u64::from_str_radix(&digits, 16) {
+            out.push(v);
+        }
+        i += 2 + digits.len().max(1);
+    }
+    out
+}
+
+/// Whether `line` holds a run of byte tokens long enough to be a byte signature.
+fn holds_signature(line: &str) -> bool {
+    let mut run = 0;
+    for token in line.split(|c: char| c.is_whitespace() || c == '"' || c == '\'') {
+        let byte =
+            token.len() == 2 && (token == "??" || token.chars().all(|c| c.is_ascii_hexdigit()));
+        if byte {
+            run += 1;
+            if run >= SIGNATURE_TOKENS {
+                return true;
+            }
+        } else if !token.is_empty() {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Rule: the retail host's addresses stay in its hook table. Every file under [`RETAIL_HOST`]
+/// but [`RETAIL_HOOK_TABLE`] (paths relative to the workspace) holds no hex number in the retail
+/// client's address range and no byte signature.
+#[must_use]
+pub fn retail_host_violations(files: &[(PathBuf, String)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (path, text) in files {
+        let rel = path.to_string_lossy().replace('\\', "/");
+        if rel == RETAIL_HOOK_TABLE || !rel.starts_with(&format!("{RETAIL_HOST}/")) {
+            continue;
+        }
+        for (i, line) in text.lines().enumerate() {
+            if hex_numbers(line)
+                .iter()
+                .any(|v| RETAIL_CLIENT_RANGE.contains(v))
+            {
+                out.push(format!(
+                    "{rel}:{}: an address of the retail client outside its hook table",
+                    i + 1
+                ));
+            } else if holds_signature(line) {
+                out.push(format!(
+                    "{rel}:{}: a byte signature outside the hook table",
+                    i + 1
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Every text file under the retail host's folder but its build output, relative to `ws`.
+fn retail_host_files(ws: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut out = Vec::new();
+    let mut dirs = vec![ws.join(RETAIL_HOST)];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for e in entries.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                if !name.starts_with("target") {
+                    dirs.push(p);
+                }
+            } else if let Ok(text) = std::fs::read_to_string(&p) {
+                out.push((p.strip_prefix(ws).unwrap_or(&p).to_path_buf(), text));
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("no files found under {RETAIL_HOST}"));
+    }
+    Ok(out)
+}
+
 /// Every workspace package with its folder and its manifest's dependencies, from `cargo
 /// metadata` (no resolution: every optional dependency and every target is listed).
 fn workspace_packages(ws: &Path) -> Result<Vec<WorkspacePackage>, String> {
@@ -1692,6 +1804,7 @@ pub fn reports() -> Vec<Report> {
             Ok::<_, String>(all)
         });
     let relay = workspace_packages(&ws).map(|p| relay_violations(&p));
+    let retail_host = retail_host_files(&ws).map(|f| retail_host_violations(&f));
     let in_browser = browser::report(&ws, &workspace_packages(&ws));
     // Rule 14: the remaster changes only pixels.
     let remaster_rows = remaster::reports(&ws, &workspace_rs, &row);
@@ -1902,6 +2015,13 @@ pub fn reports() -> Vec<Report> {
             relay,
             "nothing in core/ or dereth/ depends on empyrean/relay".to_owned(),
         ),
+        row(
+            "seam: retail addresses stay in the hook table",
+            retail_host,
+            format!(
+                "no retail client address or byte signature under {RETAIL_HOST} but in {RETAIL_HOOK_TABLE}"
+            ),
+        ),
         in_browser,
     ]
     .into_iter()
@@ -1980,6 +2100,41 @@ mod tests {
         let v = lyceum_violations(&w);
         assert_eq!(v.len(), 1);
         assert!(v[0].contains("dereth-client depends on Lyceum's `lyceum-foundry`"));
+    }
+
+    #[test]
+    fn the_retail_hosts_addresses_and_signatures_stay_in_its_hook_table() {
+        let file = |p: &str, text: &str| (PathBuf::from(p), text.to_owned());
+        let sig = ["8B", "0D", "??", "??", "??", "??", "8B", "01"].join(" ");
+        let address = format!("0x{:08X}", RETAIL_CLIENT_RANGE.start() + 0x1000);
+        let files = vec![
+            file(
+                RETAIL_HOOK_TABLE,
+                &format!("address = {address}\nsignature = \"{sig}\""),
+            ),
+            file(
+                "dereth/plugin-host/retail/src/a.rs",
+                "const HOOK: u32 = 0x6000_0000;",
+            ),
+            file(
+                "dereth/plugin-host/retail/src/b.rs",
+                &format!("let at = {address};"),
+            ),
+            file("dereth/plugin-host/retail/src/c.rs", &format!("// {sig}")),
+            file(
+                "dereth/plugin-host/retail/src/d.rs",
+                "let short = \"8B 0D ?? ??\";",
+            ),
+            file("dereth/client/src/e.rs", &format!("let at = {address};")),
+        ];
+        let v = retail_host_violations(&files);
+        assert_eq!(v.len(), 2, "{v:#?}");
+        assert!(v[0].starts_with("dereth/plugin-host/retail/src/b.rs:1: an address"));
+        assert!(v[1].starts_with("dereth/plugin-host/retail/src/c.rs:1: a byte signature"));
+        assert_eq!(
+            hex_numbers("a 0x0040_0000, b 0x7F, c x0x10"),
+            [0x40_0000, 0x7F]
+        );
     }
 
     #[test]

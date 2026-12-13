@@ -9,7 +9,7 @@
 
 // `behaviour!` is `#[macro_export]`ed by `mod.rs` above this module's declaration, so it is in
 // textual scope here and needs no import.
-use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT};
+use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT, TOOLING};
 
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
@@ -3805,6 +3805,506 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-OP-RESULT-SHAPES"),
         station: "dereth-testkit::cpu::plugins::shapes::scenario_every_result_a_plugin_reads_is_the_shape_the_schema_declares",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-client-drag-let-go-over-a-plugin-window-ends-on-nothing",
+        says: "In the retail client a drag the client carries (an item from a pack, say), let go over \
+               a plugin's window or the host's own, ends on nothing and the item goes back where it \
+               was: while the client holds a press of its own it hears every move, one over the \
+               plugins' windows as a move off its screen, and every release; its drag's ending is \
+               made to find no target where the pointer is over those windows; and the host lets go \
+               only of a capture of the pointer it took itself, never the client's for its press.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1797-RETAIL-DRAG"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_client_drag_let_go_over_a_plugin_window_ends_on_nothing",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-door-is-open-or-shut-as-the-clients-own-body-of-it-is",
+        says: "In the retail client a door is open or shut, to a plugin's journey and to a \
+               plugin's read of it, as the body the client simulates for it is: the server tells \
+               a door's opening and closing by its motion alone, and the client's animation of \
+               the door makes its body ethereal and solid again. A door whose body the client has \
+               made ethereal is open, and one it has made solid is shut, whatever the server last \
+               described; nothing else of the state the server described changes, and an object \
+               the client holds no body for keeps it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1800-RETAIL-DOORS"),
+        station: "dereth-plugin-host-retail::dat::plans::a_door_is_open_or_shut_to_a_journey_and_a_plugin_as_the_clients_own_body_of_it_is",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugin-hears-the-messages-the-client-receives-and-sends",
+        says: "In the retail client, a plugin that reads the message stream hears each message \
+               the client receives and each one it sends, as the client handles it, by name and \
+               by direction.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-MESSAGES"),
+        station: "dereth-plugin-host-retail::cpu::messages::a_plugin_hears_the_messages_the_client_receives_and_sends",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugin-in-the-retail-client-says-hello-and-answers-its-command",
+        says: "Started into the retail client, the plugin host checks that it is the client its hook \
+               table is for and hooks it; each frame steps the plugins, what a plugin prints \
+               reaches the chat once the game is on screen, and a command it claims, entered in \
+               the chat bar, is kept from the client and answered.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-HELLO"),
+        station: "dereth-plugin-host-retail::cpu::hello::start_hooks_the_client_and_a_plugin_says_hello_and_answers_its_command",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugins-action-goes-out-through-the-clients-own-sender",
+        says: "In the retail client, a plugin's action goes through Dereth's own interaction step. \
+               Selecting, using and appraising an object, closing a vendor, changing the stance, \
+               attacking, stopping an attack, casting a spell, turning, the run lock, the \
+               movement keys and jumping, and moving, dropping and merging items go through the \
+               client's own paths for the player's clicks and keys (a \
+               move, a drop or a merge only while the client's split slider would move the count \
+               asked for), and the client's selection is the one plugins read; every other \
+               request of a plugin's action (using one item on another, giving, splitting, \
+               wielding, inscribing, salvaging, buying and selling, trading, the fellowship's, and \
+               raising a skill, an attribute or a vital) goes out through the client's own sender \
+               of game actions, under the client's next action number, as the bytes Dereth's \
+               client sends. A send the client refuses gives the number back, \
+               and an action the host can't carry out yet, or whose way into the client wasn't \
+               found, fails at once as unavailable.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-ACTIONS"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_fellowships_actions_go_out_as_the_retail_clients_own_bytes",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugins-chat-lines-are-said-and-never-taken-for-a-command",
+        says: "In the retail client the lines a plugin sends in the chat (`chat.say`, \
+               `chat.command`) go out through the client's own path for a typed line, held to the \
+               plugin's chat allowance (a refused line is never said), and none is taken for a \
+               command, even one the plugin claimed after sending it: only the player's typing is. \
+               None is kept among the lines the chat bar brings back with the up key: the client \
+               keeps a line there only after the player enters it, past the path the host says \
+               them through.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1791-RETAIL-CHAT"),
+        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_chat_lines_are_said_within_its_allowance_and_never_taken_for_a_command",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugins-option-goes-through-the-clients-own-setter",
+        says: "In the retail client, a plugin's on/off character option goes to the client's own \
+               setter of options, as the options panel's checkbox does, under the option's own \
+               number, so the client's copy, its panel and its own save follow; nothing goes out \
+               through the client's sender. The options plugins read are the client's own, read \
+               back each frame, so the plugin's promise settles once the client's copy shows the \
+               value, an option the client doesn't take fails as it times out, and a change the \
+               player makes in the client's panel reaches the plugins. Where the setter wasn't \
+               found, an option fails at once as unavailable.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-OPTIONS"),
+        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_option_goes_through_the_clients_own_setter_and_is_read_back",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugins-plans-routes-and-journeys-are-carried-out-in-the-retail-client",
+        says: "In the retail client a plugin's walking route (`nav.path`), the place a position is \
+               on and a dungeon's rooms, the plan of a journey (`nav.plan`) and the journey \
+               itself (`nav.path_to`) are the same travel's as in Dereth's own client, planned \
+               over the land read from the installed client's data files, round the objects the \
+               server put in the world. The land, the spell table, the Training Academy's \
+               landblocks and the bodies' shapes are read off the client's thread the first time a \
+               plan is asked for, and the requests wait until they are in; the planner is made on \
+               a thread of its own, and no frame of the client's waits for it; the land keeps its \
+               landblocks within a fixed bound, and the planner the dungeons it has planned in \
+               and the cells it reads, each the longest unused let go first and made again, the \
+               same, when next needed. A journey's steps are carried out as the client's own \
+               movement keys, heading, uses, casts and stance; what it would ask the player is \
+               answered no.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1786-RETAIL-PLANS"),
+        station: "dereth-plugin-host-retail::dat::plans::a_plugins_route_and_plan_are_answered_and_its_journey_is_walked_there",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.retail.a-question-a-plugin-answers-opens-no-dialog-in-the-retail-client",
+        says: "In the retail client, a question the server asks that is a plugin's to answer by \
+               Dereth's own rule (a craft question about the plugin's own combine, or a Yes/No \
+               question right after its own give or use, within thirty seconds and with no give or \
+               use of the player's since) opens no dialog: the plugin hears it, and its answer, or \
+               No once it has waited ten seconds, goes out through the client's own sender of game \
+               actions as the bytes Dereth's client sends. Every other question goes on to the \
+               client's own dialog, the plugins don't hear it and the host answers nothing. Where \
+               the client's handler of questions isn't hooked, every question is the client's and \
+               answering one is unavailable.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-QUESTIONS"),
+        station: "dereth-plugin-host-retail::cpu::actions::a_question_after_a_plugins_own_use_opens_no_dialog_and_its_answer_goes_out",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-question-put-to-the-character-a-plugin-answers-closes-the-games-box",
+        says: "In the retail client, a question put to the character (a fellowship invitation, an \
+               allegiance sworn to it, or a Yes/No the game shows in its own box) that a plugin \
+               answers is answered once: the answer goes out through the client's own sender of \
+               game actions as the bytes Dereth's client sends, the game's box for it closes the \
+               way the client closes one the server takes back, with nothing more sent, and the \
+               host's log says so. The player's own answer in the box, or the server taking the \
+               question back, ends it first, and a plugin's later answer is refused; a kind no \
+               plugin may answer is not kept. Where the client's way to close the box isn't found, \
+               the answer still goes and the box stays up.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1774-RETAIL-QUESTIONS-ANSWERED"),
+        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_answer_to_a_question_put_to_the_character_goes_once_and_the_games_box_closes",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-retail-client-fix-is-a-switch-of-the-players-and-the-palette-leak-is-mended",
+        says: "Started with Dereth's plugin host, the retail client can have faults of its own \
+               mended by the host, each fix a switch of the player's (a file in the host's settings \
+               folder, or the starter's option for one start) with its own default. A fix changes \
+               the client's code at start, before the client runs, only where it finds the \
+               client's own bytes: a place already fixed is left as it is, and one it doesn't \
+               recognize is left alone and said in the host's log. The palette fix, on by default, \
+               mends the client's leak of the modified palettes of creatures, armor and items, \
+               which took one reference too many and were never let go. The large-address fix, \
+               on by default, mends the client's padding of what it packs and unpacks to four \
+               bytes, which went four bytes too far for anything above two gigabytes, where the \
+               client may be given memory, at every place the client pads so and nowhere else. \
+               The shared-data fix, on by default, lets a client start beside another on one \
+               install: the client no longer refuses to run while another does, and it shares its \
+               data files for reading and writing, its own choice of access kept.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-CLIENT-FIXES"),
+        station: "dereth-plugin-host-retail::dat::fixes::every_client_fix_patch_is_where_the_table_says_and_stock_in_the_installed_client",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.retail.a-test-enters-a-named-character-and-logs-it-off-with-no-input",
+        says: "Started for a test, the retail client's plugin host takes a test program's request \
+               over its loopback socket to enter a character of the account by name, at the \
+               character screen only, and to log the character in the world off; each goes \
+               through the client's own Enter World or log-off, with no key or click, and a \
+               request it cannot carry out is answered with why.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-TEST-ENTER"),
+        station: "dereth-plugin-host-retail::cpu::pregame::a_test_enters_a_named_character_and_logs_it_off_with_no_input",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-tests-crash-leaves-a-small-dump-and-a-line-saying-the-fault",
+        says: "Started for a test with crash dumps on, the retail client's plugin host writes a \
+               small dump of the process when the client crashes (its threads, their stacks and \
+               its modules, never its command line, environment or memory beyond the stacks) with \
+               the system's own dump writer, into the host's settings folder, keeping the newest \
+               five, and says in its log the fault by name and where it was, as a module and an \
+               offset; the fault then goes on to the filter that was there before. A test may \
+               crash the client on purpose through its loopback socket, the system's error \
+               reporting kept from showing anything for that process.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-CRASH-DUMP"),
+        station: "dereth-plugin-host-retail::cpu::socket::a_tests_crash_says_the_fault_by_name_and_where_it_was",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.at-the-character-screen-a-plugin-reads-the-list-and-enters-a-character",
+        says: "In the retail client, the plugin host runs its plugins at the character screen: \
+               they hear the account's characters from the server's list as the client receives \
+               it, and a plugin's entry into the world as one of them goes through the client's \
+               own Enter World.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-PREGAME"),
+        station: "dereth-plugin-host-retail::cpu::pregame::at_the_character_screen_a_plugin_reads_the_list_and_enters_a_character",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.close-on-disconnect-ends-the-client-on-the-disconnected-screen-only-when-switched-on",
+        says: "The retail client waits on the screen it shows when its server is gone until the \
+               player presses its one button. With the client fix close-on-disconnect, off unless \
+               the player turns it on, the host ends the client as its own close does five seconds \
+               into that screen, once more at twenty-five, and at sixty says in its log that it gave \
+               up; leaving the screen starts the count again. Each screen the host tells apart is \
+               checked where the client queues it, and one not found there is left out alone.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-CLOSE-ON-DISCONNECT"),
+        station: "dereth-plugin-host-retail::cpu::pregame::switched_on_the_client_is_ended_five_seconds_into_the_disconnected_screen_then_once_more",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.plugin-windows-are-drawn-over-the-retail-client-and-leave-its-device-as-it-was",
+        says: "Inside the retail client, plugin windows are drawn by the widget kit with the \
+               client's own graphics device at the end of each frame, over everything the client \
+               drew; every state the drawing changes is put back, nothing is drawn while the \
+               device is lost, and the pictures made on a device the client replaces are let go of.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-WINDOWS-DRAWN"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugin_window_is_drawn_with_the_clients_device_and_leaves_its_state_as_the_client_set_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.recipe-queries-are-offered-only-where-the-server-answers-them",
+        says: "In the retail client the plugins' recipe queries (`craft.recipes`) are offered only \
+               once the server has said it answers them, in its offer of what it answers beyond the \
+               game; a server sends that offer only to a client that asks for it, which the retail \
+               client does not, so they stay off, and the host's log says why.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1792-RETAIL-RECIPES"),
+        station: "dereth-plugin-host-retail::cpu::actions::recipe_queries_are_offered_only_after_the_servers_offer",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-full-screen-fallback-goes-windowed-where-exclusive-full-screen-is-refused",
+        says: "Where the system refuses the retail client exclusive full screen, the client gives \
+               up with a graphics error and quits. With the client fix full-screen-fallback, on \
+               unless the player turns it off, the host takes the client's own two requests of the \
+               graphics device, making it and resetting it, passes each on as asked, and where \
+               exclusive full screen is refused as an invalid call asks again windowed at the \
+               same size, the client going on with a window over the whole screen; every later \
+               exclusive request goes windowed at once. Every other answer, a device lost for now \
+               among them, is the device's, untouched. A test may refuse every exclusive request \
+               without asking the device.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-FULL-SCREEN-FALLBACK"),
+        station: "dereth-plugin-host-retail::cpu::windows::the_full_screen_fallback_asks_again_windowed_where_exclusive_full_screen_is_refused",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-host-keeps-dereths-own-model-from-the-clients-messages",
+        says: "In the retail client, the plugin host keeps Dereth's own model of the game from \
+               the messages the client receives and sends, as the client handles them, so its \
+               plugins read the same objects and the same player Dereth's own client would.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-MODEL"),
+        station: "dereth-plugin-host-retail::model::recordings::the_hosts_model_matches_dereths_own_object_for_object_on_six_recordings",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-mouse-over-a-plugin-window-is-the-windows-and-the-rest-is-the-clients",
+        says: "Inside the retail client, the pointer, its buttons and the wheel over a plugin \
+               window are the window's and never reach the client, and so is every move of a drag \
+               the window took; everything else, and every key while no line of a plugin window \
+               has the keyboard, goes on to the client untouched.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-WINDOWS-INPUT"),
+        station: "dereth-plugin-host-retail::cpu::windows::the_mouse_over_a_plugin_window_is_the_windows_and_everything_else_goes_on_to_the_client",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-arrow-is-drawn-under-the-retail-clients-interface",
+        says: "In the retail client the plugins' arrow is drawn under the client's own interface, \
+               as the client starts drawing it over its finished view of the world: with the \
+               client's graphics device, in the client's own scene, its state put back after. The \
+               arrow (`overlay.arrow`) is offered only where the client's drawing of its \
+               interface was hooked, and the host's log says what depth buffer the world was \
+               drawn with, there for what is drawn in the world.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1787-RETAIL-OVERLAYS"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_arrow_is_drawn_under_the_clients_interface_and_leaves_its_state_as_it_was",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-blips-are-drawn-on-the-retail-clients-radar",
+        says: "In the retail client the plugins' blips (`overlay.radar`), a journey's among them, \
+               are drawn on the client's own radar where it would draw its own: heading-up from \
+               the middle of its field of blips, read from the radar on the screen, by the field's \
+               radius in pixels over the radar's range where the player stands (75 metres outdoors, \
+               25 inside), the sum cut toward zero; left out at or past a metre inside the range \
+               and outside the field; at 65% of their colour when 5 metres or more above or below \
+               the player; and none while the radar is not shown. Offered only where the radar was \
+               found.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1787-RETAIL-RADAR"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_blips_go_on_the_clients_radar_as_its_own_do",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-hear-the-players-presses-on-the-retail-clients-map",
+        says: "In the retail client a press of the player's on the game's map, where the map shows \
+               a place in the world, is told to the plugins (`map.clicks`) at the next frame: the \
+               place under the pointer (where a marker there is drawn on the pixel pressed), the \
+               button and the modifiers held. The press still reaches the map, told as well as, \
+               never instead of, what the map does with it; one on a plugin's window over the map, \
+               one off the map and any while the map is not shown are told to no one.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1792-RETAIL-MAP-CLICKS"),
+        station: "dereth-plugin-host-retail::cpu::windows::the_players_presses_on_the_clients_map_are_told_to_the_plugins_and_still_reach_the_map",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-know-a-worlds-places-in-the-retail-client",
+        says: "In the retail client the plugins know a world's places and portals as they do in \
+               Dereth's own client, from the same travel: the lifestones, portals, vendors and \
+               people the server puts in the world, learned as the character sees them and kept \
+               in the host's settings folder under the world's name and the server; the era's \
+               place package (the one the starter names, else the newest end-of-retail package \
+               the launcher built) as hints; and the portals and places the world's status \
+               publishes. The places the game's own data names come in once its files are read.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1786-RETAIL-PLACES"),
+        station: "dereth-plugin-host-retail::cpu::intake::the_places_the_server_shows_are_learned_kept_for_the_world_and_read_back",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-map-marks-are-drawn-on-the-retail-clients-map",
+        says: "In the retail client the plugins' points and lines on the map (`overlay.map`), a \
+               shown journey's line among them, are drawn over the client's own map page where the \
+               map would put its own markers: across the area its markers go on, read from the map, \
+               by the place's map coordinates (ten to a unit, from 1,024 in, north up), from where \
+               the map's markers are held on the screen; a place indoors is off the map; none is \
+               drawn while the map is not shown. Offered only where the map was found.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1787-RETAIL-MAP"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_points_and_line_go_on_the_clients_map_as_its_own_markers_do",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-marks-in-the-world-are-drawn-in-the-retail-clients-view",
+        says: "In the retail client the plugins' markers, lines, rings, squares, floating text and \
+               nametags in the world are drawn under the client's interface where its own camera \
+               sees their places, tested against the depth the world was drawn with: hidden where \
+               the world stands in front of them unless drawn over it. A mark farther than 90 \
+               metres is held to the depth of 90 metres, so it shows over the client's sky, which \
+               the client draws nearer than the farthest of the world. The marks in the world \
+               (`overlay.world`) are offered only where the world's part of the screen was found.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1787-RETAIL-WORLD-MARKS"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_far_mark_shows_over_the_sky_and_a_near_mark_behind_a_wall_is_hidden",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-own-drawn-windows-are-drawn-and-heard-in-the-retail-client",
+        says: "In the retail client the plugins' windows of their own drawing (`ui.immediate`, and \
+               typed text into them with `ui.immediate.textinput`) are drawn over the client with \
+               its own graphics device, each command cut to its clip, the plugins' textures kept on \
+               the device; and the player's pointer, buttons, wheel, keys and typed text reach them \
+               first, as the plugin host routes them (the pointer to the frontmost window drawn \
+               under it that takes it, keys and text to the one with the focus while it takes them), \
+               kept from the game while a window takes them. A part of a window's rectangle it draws \
+               nothing in is the game's, the pointer passing over a window is no gesture of the \
+               player's, and a key let go reaches the game whatever kept it going down.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1788-RETAIL-IMMEDIATE"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_own_window_is_drawn_cut_to_its_clip_and_hears_the_players_input",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-paths-and-batches-are-drawn-through-the-retail-clients-view",
+        says: "In the retail client a shown journey's way (the wisp and its motes) and its end (the \
+               selection's ring and the arrow over it), the plugins' paths in their looks, and each \
+               plugin's batch of lines, rings and triangles are drawn under the client's interface \
+               where its own camera sees them, in the interface's own pictures: each place held over \
+               the land's ground (or its own height where that is higher, or indoors), a band turned \
+               across its line on the screen, its width at its distance; tested against the depth the \
+               world was drawn with, hidden where the world stands in front of them unless drawn over \
+               it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1787-RETAIL-PATHS"),
+        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_path_and_batch_are_drawn_through_the_world_and_hidden_behind_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-read-the-characters-contracts-in-the-retail-client",
+        says: "In the retail client the plugins read the character's contracts (`quests`) as the \
+               client's own tracker keeps them: the table the server sends as the character \
+               enters (`Social_SendClientContractTrackerTable`) and each change it sends \
+               (`Social_SendClientContractTracker`), named from the game's data; and ask for \
+               the server's quest list (`quests.flags`), its ask and the line bounding its answer \
+               said as the client says a line, as every line a plugin sends on the player's behalf \
+               is.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1791-RETAIL-QUESTS"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_characters_contracts_reach_the_plugins_as_the_server_sends_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-read-the-games-data-from-the-installed-clients-files",
+        says: "In the retail client a plugin reads the game's data (`game.data`: a landblock, a \
+               dungeon or building cell) from the installed client's own files, and is answered \
+               what Dereth's own client answers from them. The files are read on a thread of the \
+               host's own, never the client's: a landblock or cell not yet read answers pending \
+               (`nil, \"pending\"`) and is read, and is answered whole once in; plain nil only \
+               where the files hold no such thing. Once a plugin has asked, the landblocks round \
+               the character and the cells of the one it stands in are read ahead as it moves. What \
+               is read is kept within a fixed bound, the longest unused let go first. Where the \
+               files are not read, the game's data is not offered, and the host's log says why.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1790-RETAIL-GAME-DATA"),
+        station: "dereth-plugin-host-retail::dat::game_data::a_plugin_reads_the_same_landblock_and_dungeon_cell_as_in_dereths_own_client",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-talk-to-the-players-other-retail-clients-on-this-machine",
+        says: "In the retail client a plugin's messages to its copies in the player's other \
+               clients on this machine (`peers.local`) go over the loopback bus the desktop's \
+               clients use, each client listing its loopback port in a folder they share (the \
+               settings folder's own, or the one the starter names): the same plugin in each other \
+               client hears them with the sending character, and nothing else hears them. A \
+               message the contract refuses (more than twenty a second, more than 64 KiB) is never \
+               sent. With a test's depth probe the host's log says each message sent and heard, and \
+               whom it came from.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1789-RETAIL-PEERS"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_players_retail_clients_on_one_bus_hear_each_others_plugins_and_no_one_else_does",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-servers-plugin-audit-is-answered-with-the-hosts-own-answer",
+        says: "In the retail client, the server's audit of the plugins (which plugins run, and one \
+               plugin by its id or its name) is answered through the client's own sender of game \
+               actions with the bytes Dereth's own client sends for the same plugins; the \
+               client's own answer, which says no plugins run, never goes out.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-AUDIT"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_servers_audit_is_answered_with_dereths_own_answer_never_the_clients",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-view-fit-puts-the-view-back-after-a-display-shrink-it-saw",
+        says: "The retail client saves the size of its 3D view with the character whenever it \
+               changes, and gives it back at every login: after the display shrank, the view \
+               shrank with it and stayed small. With the client fix view-fit, on unless the player \
+               turns it off, the host looks at the display and the view twice a second in the world; \
+               when the display shrinks and the view changes with it, the view as it was is kept, \
+               for the character, in the host's settings folder (the view judged against what was \
+               seen before the display changed, as it is laid out again a little after); once the \
+               display is that size again and the view still isn't back, two seconds after the \
+               display changed or at a later login, the view is put back through its own resizing \
+               and moving, a few tries at most. A change of the view with no display change around \
+               it is the player's: a kept size is let go, and a view nobody shrank is never \
+               touched.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1771-RETAIL-VIEW-FIT"),
+        station: "dereth-plugin-host-retail::cpu::windows::switched_on_the_host_puts_the_3d_view_back_after_a_display_shrink_and_at_the_next_login",
         tier: Tier::Cpu,
     },
     behaviour! {

@@ -1,0 +1,10 @@
+id = "network.dereth.window"
+name = "Dereth"
+version = "0.1.0"
+api = "0.7"
+authors = ["Dereth Network"]
+description = "Dereth's own window over the retail client: the character, the time, and a button that says hello in the chat."
+contexts = ["world", "pregame"]
+
+[capabilities]
+required = ["ui.window"]

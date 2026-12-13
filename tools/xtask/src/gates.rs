@@ -293,6 +293,18 @@ pub const GATES: &[Gate] = &[
         crates: &["dereth-horizon"],
         harnesses: &[],
     },
+    Gate {
+        name: "retail-host",
+        title: "Dereth's plugins inside the retail client",
+        // The host's own tests on this machine's target, over a fake client: its `dat` binary
+        // checks every entry of its hook table, the client fixes' patches and the screens' values
+        // against the installed retail client, and reads the window art and the spots from the
+        // data files. The library the retail client loads is a 32-bit Windows build of the same
+        // crate; it is built and run there, not in this gate. The start's own `dat` test checks the
+        // installed client is the one the host is for.
+        crates: &["dereth-plugin-host-retail", "dereth-retail-start"],
+        harnesses: &[],
+    },
 ];
 
 fn find(name: &str) -> Option<&'static Gate> {
@@ -392,7 +404,9 @@ fn tier_features(krate: &str) -> &'static [&'static str] {
         | "dereth-headless"
         | "dereth-classic-ui"
         | "dereth-classic-dat"
-        | "dereth-horizon" => &["retail-dats"],
+        | "dereth-horizon"
+        | "dereth-plugin-host-retail"
+        | "dereth-retail-start" => &["retail-dats"],
         _ => &[],
     }
 }
@@ -803,7 +817,7 @@ mod tests {
     /// The gate catalogue is what this unit measured.
     #[test]
     fn the_gate_catalogue_is_what_this_unit_measured() {
-        assert_eq!(GATES.len(), 18, "eighteen areas");
+        assert_eq!(GATES.len(), 19, "nineteen areas");
         let harnesses: Vec<(&str, Needs)> = GATES
             .iter()
             .flat_map(|g| g.harnesses.iter().map(move |h| (g.name, h.2)))

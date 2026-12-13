@@ -2300,6 +2300,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-plugin-host-retail"
+version = "0.1.0"
+dependencies = [
+ "dereth-client-sdk",
+ "dereth-clipboard",
+ "dereth-dat",
+ "dereth-navigation",
+ "dereth-plugin-host",
+ "dereth-plugin-immediate",
+ "dereth-plugin-net",
+ "dereth-plugin-ui",
+ "dereth-render-cpu",
+ "dereth-retail-start",
+ "dereth-testkit",
+ "dereth-ui-kit",
+ "dereth-ui-overlay",
+ "png",
+ "serde_json",
+ "toml",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "dereth-plugin-immediate"
 version = "0.0.0"
 dependencies = [
@@ -2479,6 +2503,15 @@ version = "0.0.0"
 dependencies = [
  "dereth-primitives",
  "glam",
+]
+
+[[package]]
+name = "dereth-retail-start"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

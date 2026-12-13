@@ -1,0 +1,1105 @@
+# acclient 00.00.11.6096, built 12 June 2015: the places in it this host hooks, reads or calls, each
+# named for what it does. This is the only file of the retail host that holds the client's addresses
+# and byte signatures.
+#
+# Each entry:
+# - `name`: our own name for it, in kebab-case behavior words;
+# - `kind`: `detour` (our code runs first at a function's entry, its first `steal` bytes moved
+#   aside), `call` (a function of the client's this host calls) or `read` (a value of the client's
+#   this host reads, checked through an `anchor`: an instruction of a signed function that names
+#   it);
+# - `group`: `core` (without it the host stays off) or the capability it backs;
+# - `address` and `signature`: where it is, and the bytes it starts with there; `??` is a byte
+#   that differs from one load to the next or names another place;
+# - `convention` and `arguments`: how it is called, and how many 4-byte arguments it takes on the
+#   stack besides the object it is called on;
+# - `what`: one sentence on what it does.
+#
+# At start the host checks the client's image base, link stamp, image size and file version, then
+# every entry's signature at its address and every read's anchor, before it writes anything.
+
+[client]
+version = "00.00.11.6096"
+image_base = 0x00400000
+image_size = 0x0056D000
+link_stamp = 0x557A956C
+
+[[entry]]
+name = "frame-presented"
+kind = "detour"
+group = "core"
+address = 0x005A0F60
+steal = 7
+signature = "53 56 8B F1 8A 46 10 57 33 FF 33 DB 84 C0 75 10"
+convention = "thiscall"
+arguments = 0
+what = "Shows the finished frame on screen, once a frame on the client's main thread."
+
+# The interface's drag ending: a drag let go where a surface of the plugins stands ends on nothing,
+# so the client's item goes back where it was rather than to whatever of the client's stands under it.
+
+[[entry]]
+name = "drop-made"
+kind = "detour"
+group = "drag-guard"
+address = 0x00459880
+steal = 10
+signature = "53 57 8B F9 8B 87 1C 03 00 00 33 DB 3B C3 0F 84"
+convention = "thiscall"
+arguments = 0
+fields = { target = 0x250, carried = 0x31C, started = 0x324 }
+what = "Ends the interface's drag, from its one release: the element the drag was let go over, kept at the first place, takes what was carried (the second place); with none there, the drag ends on nothing, and the item goes back where it was. Whether a drag is under way is kept at the third place, a byte, cleared here."
+
+[[entry]]
+name = "screen-now"
+kind = "read"
+group = "core"
+address = 0x0083E72C
+anchor = { address = 0x006A1740, operand = 2, signature = "8B 0D ?? ?? ?? ?? 8B 01 FF 60 1C 90 90 90 90 90" }
+fields = { current = 0x8C, next = 0x90 }
+values = { in_world = 0x10000008, character_list = 0x1000000A, disconnected = 0x10000002 }
+what = "Which screen the client shows, from the splash to the character list to the game, or the screen it shows when its server is gone."
+
+# Each of screen-now's values, named where the client queues that screen.
+[entry.value_anchors]
+in_world = { address = 0x004E8680, operand = 0x1, signature = "68 ?? ?? ?? ?? 81 C1 68 FF FF FF E8 ?? ?? ?? ?? C3" }
+character_list = { address = 0x004E8630, operand = 0x12, signature = "56 6A 03 8B F1 E8 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? B0 01 5E" }
+disconnected = { address = 0x0047ADA0, operand = 0x13, signature = "81 EC 90 00 00 00 56 8B F1 8D 4C 24 04 E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68" }
+
+[[entry]]
+name = "render-device"
+kind = "read"
+group = "ui.window"
+address = 0x00870340
+anchor = { address = 0x0043FCD0, operand = 2, signature = "8B 0D ?? ?? ?? ?? 8A 81 AC 00 00 00 83 EC 0C 84" }
+fields = { device = 0x468 }
+what = "The client's renderer, and through it the graphics device it draws each frame with."
+
+[[entry]]
+name = "game-window"
+kind = "read"
+group = "ui.window"
+address = 0x008381A4
+anchor = { address = 0x00439860, operand = 0x255, signature = "83 EC 18 53 55 56 33 ED 57 C6 44 24 12 01 C6 44" }
+what = "The game's window, whose messages bring the player's mouse and keys."
+
+[[entry]]
+name = "input-manager"
+kind = "read"
+group = "facts"
+address = 0x00837FF4
+anchor = { address = 0x00565F90, operand = 7, signature = "83 EC 18 53 55 8B 2D ?? ?? ?? ?? 56 57 8D 44 24 10 50 8B F1" }
+fields = { last_input = 0x10 }
+what = "The client's keyboard and mouse handler, which keeps the game's clock at the player's last key, button or mouse move; the client logs a character off by itself once that is long enough past."
+
+[[entry]]
+name = "dialogs-on-screen"
+kind = "read"
+group = "facts"
+address = 0x00819F20
+anchor = { address = 0x00477460, operand = 1, signature = "A1 ?? ?? ?? ?? 8B 4C 24 04 85 C0 0F 95 C0 85 C9 75 10 84 C0 75 2B A1 ?? ?? ?? ??" }
+what = "How many dialogs the client has on screen outside its groups of dialogs."
+
+[[entry]]
+name = "grouped-dialogs-on-screen"
+kind = "read"
+group = "facts"
+address = 0x00819E98
+anchor = { address = 0x00477460, operand = 0x17, signature = "A1 ?? ?? ?? ?? 8B 4C 24 04 85 C0 0F 95 C0 85 C9 75 10 84 C0 75 2B A1 ?? ?? ?? ??" }
+what = "How many dialogs the client has on screen in its groups of dialogs, one at most a group, its question boxes among them."
+
+[[entry]]
+name = "game-clock"
+kind = "read"
+group = "facts"
+address = 0x008379A8
+anchor = { address = 0x005448F0, operand = 0x21, signature = "55 8B EC 83 E4 F8 83 EC 10 8B 45 0C 56 8B F1 8B" }
+what = "The game's clock in seconds: the server's time as the client keeps it, set again each time the server sends its own."
+
+[[entry]]
+name = "line-typed"
+kind = "detour"
+group = "core"
+address = 0x005821A0
+steal = 5
+signature = "83 EC 0C 53 55 56 57 8B F9 E8 ?? ?? ?? ?? 85 C0"
+convention = "thiscall"
+arguments = 2
+what = "Takes a line entered in the chat bar before the client reads it as a command, an emote or speech; non-zero when the line was taken."
+
+[[entry]]
+name = "scene-drawn"
+kind = "detour"
+group = "overlay.arrow"
+address = 0x004488A0
+steal = 5
+signature = "A1 34 A3 83 00 83 EC 08 56 33 F6 85 C0 C6 05 ?? ?? ?? ?? 01 C7 05 ?? ?? ?? ?? 00 00 00 00 B9"
+convention = "cdecl"
+arguments = 0
+what = "Draws the whole interface over the finished view of the world, once a frame, the world's depth still in place: what goes under the interface is drawn first."
+
+[[entry]]
+name = "game-viewport"
+kind = "call"
+group = "overlay.world"
+address = 0x00448910
+signature = "8B 44 24 04 8B 4C 24 08 83 EC 08 53 55 C7 00 00 00 00 00 56 C7 01 00 00 00 00 8B 0D ?? ?? ?? ?? 57 E8"
+convention = "cdecl"
+arguments = 4
+what = "Works out the part of the screen the world is drawn in, between the interface's panels along its edges: its left, top, width and height, each written where an argument points."
+
+# The plugins' blips on the client's radar: the radar's element (found by its number through
+# find-ui-element), where it stands on the screen, whether it is shown, and its field of blips.
+
+[[entry]]
+name = "radar-panel"
+kind = "call"
+group = "overlay.radar"
+address = 0x004D8E00
+signature = "83 EC 10 53 8B 5C 24 18 55 56 8B F1 8B 06 57 8B 7C 24 28 FF 90 A0 00 00 00 33 ED 85 C0 0F 84"
+convention = "thiscall"
+arguments = 2
+fields = { centre_x = 0x618, centre_y = 0x61C, radius = 0x620 }
+values = { method = 11 }
+what = "Moves the radar's element within its holder, the radar's own method by its place among them, which tells the radar's element from any other; the radar keeps the middle of its field of blips, from its own corner, and the field's radius in pixels at these places."
+
+# The plugins' points and lines on the client's map: the map's page (found by its number through
+# find-ui-element), its player's marker, and the area its markers go on.
+
+[[entry]]
+name = "map-panel"
+kind = "call"
+group = "overlay.map"
+address = 0x004A2680
+signature = "83 EC 70 53 8B 5C 24 78 8B 43 08 83 F8 18 55 56 57 8B F1 75 47"
+convention = "thiscall"
+arguments = 1
+fields = { player_marker = 0x604, area_left = 0x610, area_top = 0x614, area_right = 0x618, area_bottom = 0x61C }
+values = { method = 3, player_marker = 0x100001ED }
+value_anchors = { player_marker = { address = 0x004A1FF2, operand = 1, signature = "68 ?? ?? ?? ?? 8B CE 89 86 00 06 00 00 E8" } }
+what = "Hears the map's messages, the map's own method by its place among them, which tells the map's element from any other; the map keeps its player's marker, and the edges of the area its markers go on, from the markers' holder's corner, at these places."
+
+# A test's look at the pack's grid (found by its number with find-ui-element): each item it shows and
+# where, so a test can drag one through the client's own window. Read only.
+
+[[entry]]
+name = "item-list"
+kind = "call"
+group = "test.drag"
+address = 0x004E59E0
+signature = "53 55 8B 6C 24 0C 8B 45 08 83 F8 1C 56 57 8B F1"
+convention = "thiscall"
+arguments = 1
+fields = { items = 0x608, items_count = 0x610, item = 0x5FC }
+values = { method = 3 }
+what = "A list of items' hearing of its elements' messages, its own method by its place among them, which tells a list of items from any other element; the list keeps its slots' elements as a list (its first slot and its count at these places), and each slot the number of the item it shows at the last place."
+
+# A test's look at the main chat (found by its number with find-ui-element): the lines the player entered in
+# its chat bar, which the up key brings back. Read only, and only with a test's depth probe.
+
+[[entry]]
+name = "main-chat"
+kind = "call"
+group = "test.chat"
+address = 0x004CE6F0
+signature = "56 8B 74 24 08 8B 46 08 48 57 8B F9 74 72 83 E8 06 75 7D 8B 4E 04 8B 01"
+convention = "thiscall"
+arguments = 1
+fields = { history = 0x620, history_count = 0x628 }
+values = { method = 3 }
+what = "The main chat's hearing of its elements' messages, its own method by its place among them, which tells the main chat's element from any other; the panel keeps the lines the player entered in its chat bar, the newest last, as a list of the lines' text at these places: the list's first line and its count."
+
+[[entry]]
+name = "floating-main-chat"
+kind = "call"
+group = "test.chat"
+address = 0x004D2FE0
+signature = "E9 0B B7 FF FF 90 90 90 90 90 90 90 90 90 90 90 E9"
+convention = "thiscall"
+arguments = 1
+values = { method = 3 }
+what = "The floating main chat's hearing of its elements' messages, which goes on to the main chat's own; its own method by its place among them, which tells the floating main chat's element from any other. The floating main chat is the main chat made to float, and keeps its chat bar's lines where the main chat does."
+
+[[entry]]
+name = "element-shown"
+kind = "call"
+group = "overlay.radar"
+address = 0x004603A0
+signature = "A1 ?? ?? ?? ?? 85 C0 56 8B F1 75 04 32 C0 5E C3 57 8B B8 9C 00 00 00"
+convention = "thiscall"
+arguments = 0
+what = "Whether an element of the interface is on the screen: it and every holder up to the interface's own shown."
+
+[[entry]]
+name = "element-screen-left"
+kind = "call"
+group = "overlay.radar"
+address = 0x0069FE00
+signature = "56 8B F1 8B 86 B0 00 00 00 85 C0 74 05 8B 40 20 5E C3"
+convention = "thiscall"
+arguments = 0
+what = "Where an element of the interface starts on the screen from its left, in pixels."
+
+[[entry]]
+name = "element-screen-top"
+kind = "call"
+group = "overlay.radar"
+address = 0x0069FE30
+signature = "56 8B F1 8B 86 B0 00 00 00 85 C0 74 05 8B 40 24 5E C3"
+convention = "thiscall"
+arguments = 0
+what = "Where an element of the interface starts on the screen from its top, in pixels."
+
+[[entry]]
+name = "say-line"
+kind = "call"
+group = "core"
+address = 0x005821A0
+signature = "83 EC 0C 53 55 56 57 8B F9 E8 ?? ?? ?? ?? 85 C0"
+convention = "thiscall"
+arguments = 2
+what = "Runs a line as if the player had entered it in the chat bar."
+
+[[entry]]
+name = "print-chat-line"
+kind = "call"
+group = "core"
+address = 0x005649F0
+signature = "81 EC 48 09 00 00 8A 84 24 54 09 00 00 53 55 56"
+convention = "thiscall"
+arguments = 4
+what = "Shows a line in the chat window: its text, its chat type, whether add-ons hear of it, and the window."
+
+[[entry]]
+name = "chat-system"
+kind = "call"
+group = "core"
+address = 0x0056F230
+signature = "A1 ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 90 85"
+convention = "cdecl"
+arguments = 0
+fields = { last_window = 0x8C }
+what = "Gives the client's handler of entered lines, which keeps the chat window the last one came from."
+
+[[entry]]
+name = "ui-system"
+kind = "call"
+group = "core"
+address = 0x00564D30
+signature = "A1 ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 90 6A"
+convention = "cdecl"
+arguments = 0
+fields = { open_vendor = 0x20 }
+what = "Gives the client's interface handler, which shows chat lines and keeps the vendor it has open; none until the interface exists."
+
+[[entry]]
+name = "make-text"
+kind = "call"
+group = "core"
+address = 0x00402730
+signature = "56 57 8B 7C 24 0C 85 FF 8B F1 74 2C 66 83 3F 00"
+convention = "thiscall"
+arguments = 1
+what = "Makes one of the client's own text values from a wide string."
+
+[[entry]]
+name = "free-text"
+kind = "call"
+group = "core"
+address = 0x004011B0
+signature = "56 8B 31 83 EE 14 8D 46 04 50 FF 15 ?? ?? ?? ??"
+convention = "thiscall"
+arguments = 0
+what = "Lets go of a text value the client made."
+
+# The session: messages from the server, the character list, entering the world and leaving it.
+
+[[entry]]
+name = "message-arrived"
+kind = "detour"
+group = "core"
+address = 0x00542070
+steal = 5
+signature = "56 8B 74 24 08 85 F6 57 0F 84 ?? ?? ?? ?? 66 8B"
+convention = "thiscall"
+arguments = 1
+fields = { bytes = 0x2C, length = 0x30 }
+what = "Takes a whole message from the server into the client's queues, before the client reads it; non-zero when it was queued."
+
+[[entry]]
+name = "player-system"
+kind = "call"
+group = "core"
+address = 0x0055E1D0
+signature = "A1 ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 90 56 8B F1 8B 46 2C"
+convention = "cdecl"
+arguments = 0
+fields = { player_options = 0x34 }
+what = "Gives the client's handler of the player's session, which holds the character's options as the options panel sets them; none until it exists."
+
+[[entry]]
+name = "enter-world-as"
+kind = "call"
+group = "core"
+address = 0x00560600
+signature = "56 8B F1 8A 86 10 02 00 00 84 C0 57 75 3E 8B 0D"
+convention = "thiscall"
+arguments = 1
+what = "Enters the world as a character of the list, as the character screen's Enter World does."
+
+[[entry]]
+name = "leave-world"
+kind = "call"
+group = "core"
+address = 0x005642C0
+signature = "56 8B F1 6A 00 8D 4E 30 E8 ?? ?? ?? ?? 8A 44 24"
+convention = "thiscall"
+arguments = 1
+what = "Logs the character off, back to the character screen: after the client's own wait, or at once when asked."
+
+[[entry]]
+name = "end-client"
+kind = "call"
+group = "session"
+address = 0x00439230
+signature = "C6 05 ?? ?? ?? ?? 01 C3 90 90 90 90 90 90 90 90"
+convention = "cdecl"
+arguments = 0
+what = "Ends the client as its own exit does: it leaves its loop at the end of the frame and closes."
+
+# The client's own messages, as they go.
+
+[[entry]]
+name = "message-sending"
+kind = "detour"
+group = "core"
+address = 0x0054A6A0
+steal = 5
+signature = "A1 18 6F 84 00 66 83 B8 6E 8A 00 00 00 75 05 32"
+convention = "thiscall"
+arguments = 2
+fields = { bytes = 0x2C, length = 0x30 }
+what = "Sends a whole message of the client's to the server; its low byte is non-zero when the message went."
+
+# The client's own sender of game actions, which the plugins' actions go out through.
+
+[[entry]]
+name = "next-action-number"
+kind = "call"
+group = "actions"
+address = 0x005473A0
+signature = "A1 ?? ?? ?? ?? 40 A3 ?? ?? ?? ?? C3 90 90 90 90"
+convention = "cdecl"
+arguments = 0
+what = "Takes the next number of the client's game actions, the one the next action sent carries."
+
+[[entry]]
+name = "return-action-number"
+kind = "call"
+group = "actions"
+address = 0x005473B0
+signature = "FF 0D ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 8B"
+convention = "cdecl"
+arguments = 0
+what = "Gives the last number taken back, for an action that did not go."
+
+[[entry]]
+name = "send-game-action"
+kind = "call"
+group = "actions"
+address = 0x005473D0
+signature = "53 32 DB E8 ?? ?? ?? ?? 85 C0 74 51 56 6A 50 E8"
+convention = "cdecl"
+arguments = 2
+what = "Sends a whole game action, its bytes and their length, on the game-action queue; it keeps the bytes, which come from the client's heap; non-zero when it went."
+
+# The client's own paths for selecting, using and examining an object, as the player's clicks take them.
+
+[[entry]]
+name = "select-object"
+kind = "call"
+group = "actions"
+address = 0x0058D110
+signature = "8B 4C 24 08 85 C9 A1 ?? ?? ?? ?? 56 8B 74 24 08"
+convention = "cdecl"
+arguments = 2
+what = "Selects an object by id (none for zero), and again when forced even if it is selected already."
+
+[[entry]]
+name = "selected-object"
+kind = "read"
+group = "actions"
+address = 0x00871E54
+anchor = { address = 0x0058D110, operand = 7, signature = "8B 4C 24 08 85 C9 A1 ?? ?? ?? ?? 56 8B 74 24 08" }
+what = "The id of the object the client has selected; zero for none."
+
+[[entry]]
+name = "use-object"
+kind = "call"
+group = "actions"
+address = 0x005898B0
+signature = "81 EC 9C 00 00 00 53 55 E8 ?? ?? ?? ?? 85 C0 0F"
+convention = "cdecl"
+arguments = 3
+what = "Uses an object by id, with the client's own checks and pace, as a double click on it does."
+
+[[entry]]
+name = "examine-object"
+kind = "call"
+group = "actions"
+address = 0x006B0510
+signature = "E8 ?? ?? ?? ?? 8B 10 68 ED D1 4D 00 8B C8 FF 52"
+convention = "cdecl"
+arguments = 1
+what = "Examines an object by id: the client asks the server to appraise it and shows what it learns in its examination panel."
+
+# The client's own paths for moving, dropping and merging items, its split slider, its panels and
+# closing a vendor.
+
+[[entry]]
+name = "put-in-container"
+kind = "call"
+group = "actions"
+address = 0x00588F70
+signature = "81 EC 98 00 00 00 6A 00 E8 ?? ?? ?? ?? 83 C4 04"
+convention = "cdecl"
+arguments = 5
+what = "Puts an item in a container: the item, the container, an item in it to drop onto (none for zero), whether to merge into a stack there, and the slot; the count is the split slider's."
+
+[[entry]]
+name = "drop-on-ground"
+kind = "call"
+group = "actions"
+address = 0x00589430
+signature = "81 EC 9C 00 00 00 6A 00 E8 ?? ?? ?? ?? 83 C4 04"
+convention = "cdecl"
+arguments = 3
+what = "Places an item in the world: onto an object (a give, a sale, a merge) or, onto nothing and allowed to drop, on the ground; the count is the split slider's."
+
+[[entry]]
+name = "merge-stacks"
+kind = "call"
+group = "actions"
+address = 0x00588720
+signature = "83 EC 08 53 55 8B 6C 24 14 56 57 55 E8 ?? ?? ??"
+convention = "cdecl"
+arguments = 3
+what = "Merges one stack into another, as much as fits: the split slider's count when the first is the selected object, else the whole stack."
+
+[[entry]]
+name = "split-amount"
+kind = "read"
+group = "actions"
+address = 0x0081D7EC
+anchor = { address = 0x00587D30, operand = 0x10, signature = "8B 44 24 04 8B 48 08 3B 0D ?? ?? ?? ?? 75 06 A1 ?? ?? ?? ??" }
+fields = { amount = 0, size = 4 }
+what = "The split slider: the count it is set to, and the size of the selected stack after it."
+
+[[entry]]
+name = "show-panel"
+kind = "call"
+group = "actions"
+address = 0x0047A4A0
+signature = "E8 ?? ?? ?? ?? 8B 10 68 F8 D1 4D 00 8B C8 FF 52"
+convention = "cdecl"
+arguments = 2
+values = { trade = 20 }
+what = "Shows or hides one of the client's panels by its panel number, as its toolbar does; hiding the trade window ends the trade, as its own close does."
+
+[[entry]]
+name = "close-vendor"
+kind = "call"
+group = "actions"
+address = 0x00564E10
+signature = "8B 41 20 85 C0 74 16 8B 44 24 04 84 C0 75 07 C7"
+convention = "thiscall"
+arguments = 1
+what = "Closes the vendor the client has open, as its panel's close does; with zero it also forgets which vendor was open."
+
+# The client's own combat and spellcasting, as its stance key, attack buttons and spell bar take them.
+
+[[entry]]
+name = "combat-system"
+kind = "call"
+group = "actions"
+address = 0x0056B210
+signature = "A1 ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 90 56 8B F1 89"
+convention = "cdecl"
+arguments = 0
+fields = { stance = 0x1C }
+what = "Gives the client's handler of combat, which keeps the stance, the attack height and the power bar; none until it exists."
+
+[[entry]]
+name = "set-combat-mode"
+kind = "call"
+group = "actions"
+address = 0x0056CB80
+signature = "51 53 56 8B F1 8B 46 1C 57 8B 7C 24 14 3B F8 8B"
+convention = "thiscall"
+arguments = 2
+what = "Changes the stance, and with its checks on (the weapon held, portal space, standing ready) as the stance key does, waiting until the character stands ready."
+
+[[entry]]
+name = "set-attack-height"
+kind = "call"
+group = "actions"
+address = 0x0056D640
+signature = "8B 51 24 8B 44 24 04 3B D0 0F 95 C2 84 D2 89 41"
+convention = "thiscall"
+arguments = 1
+what = "Sets the attack's height and starts the attack at the selected target, as pressing an attack height button does: the power bar starts to build."
+
+[[entry]]
+name = "release-attack"
+kind = "call"
+group = "actions"
+address = 0x0056CE30
+signature = "51 56 8B F1 8A 46 3E 84 C0 0F 84 ?? ?? ?? ?? C6"
+convention = "thiscall"
+arguments = 2
+what = "Lets the attack go at a power (a float, or minus one for the bar's own): the swing goes when the power bar reaches it, as letting an attack button go does."
+
+[[entry]]
+name = "abort-attack"
+kind = "call"
+group = "actions"
+address = 0x0056BBD0
+signature = "56 8B F1 8A 46 3D 84 C0 75 15 8A 46 3E 84 C0 75"
+convention = "thiscall"
+arguments = 0
+what = "Stops the attack being built or repeated, telling the server to cancel it."
+
+[[entry]]
+name = "cast-spell"
+kind = "call"
+group = "actions"
+address = 0x00568DE0
+signature = "81 EC 48 01 00 00 53 56 8D 4C 24 30 E8 ?? ?? ??"
+convention = "cdecl"
+arguments = 2
+what = "Casts a spell the character knows, at the selected object or on the character as the spell is made, as the spell bar casts it."
+
+[[entry]]
+name = "set-option"
+kind = "call"
+group = "actions"
+address = 0x005D4F20
+signature = "8B 44 24 04 85 C0 75 47 8B 91 8C 00 00 00 8A 44"
+convention = "thiscall"
+arguments = 2
+fields = { options = 0x8C, options2 = 0x90 }
+what = "Turns one of the character's on and off options on or off, by its number, as the options panel's checkbox does; the options it keeps in two words of bits."
+
+# The client's own movement, as its movement keys, run lock and jump take it.
+
+[[entry]]
+name = "world-view"
+kind = "read"
+group = "movement"
+address = 0x0083DA58
+anchor = { address = 0x0055AB30, operand = 0x23, signature = "D9 44 24 08 D8 1D ?? ?? ?? ?? DF E0 F6 C4 05 7B" }
+fields = { camera_manager = 0xA0, command_interp = 0xB8, interp_autorun = 0x48, player_body = 0xF8, body_cell = 0x4C, body_rotation = 0x50, body_origin = 0x84 }
+what = "The client's view of the world: its camera, its movement controls (the run lock among them) and the player's body, whose place it simulates."
+
+[[entry]]
+name = "find-body"
+kind = "call"
+group = "movement"
+address = 0x0050FF60
+signature = "8B 0D ?? ?? ?? ?? 85 C9 74 0B 8B 44 24 04 50 E8 ?? ?? ?? ?? C3 33 C0 C3"
+convention = "cdecl"
+arguments = 1
+fields = { state = 0xA8 }
+what = "Finds the body the client simulates for an object by its id, none when it holds none; a body keeps its physics state at state, whose ethereal bit the body's own animations set and clear, as a door's opening and closing do."
+
+[[entry]]
+name = "turn-to-heading"
+kind = "call"
+group = "movement"
+address = 0x006B54B0
+signature = "83 EC 2C 56 8B F1 8B 06 FF 90 90 00 00 00 85 C0"
+convention = "thiscall"
+arguments = 2
+what = "Turns the player in place to a heading, in degrees (a float) clockwise from north, as the first-person camera's turn does."
+
+[[entry]]
+name = "set-heading"
+kind = "call"
+group = "movement"
+address = 0x00514C60
+signature = "83 EC 40 56 8B F1 8D 46 50 50 8D 4C 24 08 E8 ??"
+convention = "thiscall"
+arguments = 2
+what = "Sets a body's heading at once, in degrees (a float) clockwise from north, whatever it is doing."
+
+[[entry]]
+name = "set-autorun"
+kind = "call"
+group = "movement"
+address = 0x006B5790
+signature = "8B 44 24 04 81 EC 94 00 00 00 56 8B F1 33 C9 85"
+convention = "thiscall"
+arguments = 2
+what = "Sets the run lock on or off, and with the second argument set tells the movement of it, as the run lock key does."
+
+[[entry]]
+name = "hold-motion"
+kind = "call"
+group = "movement"
+address = 0x0058C140
+signature = "8B 41 08 81 EC 0C 01 00 00 85 C0 74 49 0F B6 8C"
+convention = "thiscall"
+arguments = 2
+what = "Presses or lets go of one of the movement keys' motions: forward, backward, a side step or a turn."
+
+[[entry]]
+name = "hold-walk-key"
+kind = "call"
+group = "movement"
+address = 0x006B42B0
+signature = "56 8B F1 8B 46 04 85 C0 0F 84 ?? ?? ?? ?? 8B 46 08 85 C0 74"
+convention = "thiscall"
+arguments = 1
+what = "Presses or lets go of the walk key, as the run and walk key does: held, the character walks where it would run."
+
+[[entry]]
+name = "charge-jump"
+kind = "call"
+group = "movement"
+address = 0x0058BFD0
+signature = "56 8B F1 E8 ?? ?? ?? ?? 8B C8 E8 ?? ?? ?? ?? 8B CE"
+convention = "thiscall"
+arguments = 0
+what = "Starts charging a jump, as pressing the jump key does: the power bar fills while it is held."
+
+[[entry]]
+name = "jump"
+kind = "call"
+group = "movement"
+address = 0x0058BFF0
+signature = "E8 ?? ?? ?? ?? 8B C8 E9 ?? ?? ?? ?? 90 90 90 90"
+convention = "thiscall"
+arguments = 1
+what = "Leaps at the power the jump has charged to, as letting the jump key go does."
+
+[[entry]]
+name = "put-down-jump"
+kind = "call"
+group = "movement"
+address = 0x0058C000
+signature = "56 8B F1 E8 ?? ?? ?? ?? 85 C0 74 07 8B C8 E8 ??"
+convention = "thiscall"
+arguments = 0
+what = "Puts a charging jump down without a leap: the power bar stops and the charge is forgotten, as when the server takes the character's movement over."
+
+[[entry]]
+name = "player-moved"
+kind = "detour"
+group = "movement"
+address = 0x0058C1A0
+steal = 5
+signature = "56 8B F1 8B 06 FF 90 90 00 00 00 85 C0 75 06 B0"
+convention = "thiscall"
+arguments = 1
+fields = { pressed = 0x20 }
+values = { first_key = 0x29, last_key = 0x32 }
+what = "Takes an action of the player's movement keys (forward, backward, stop, the side steps, the turns, the run lock, the jump and the walk key, first_key to last_key) or an emote's, pressed or let go, as the keys give it, before the client moves the character: the action's number first in the event, whether it is pressed at pressed; non-zero when it was taken."
+
+# The client's own camera, as its camera keys work it.
+
+[[entry]]
+name = "camera-control"
+kind = "call"
+group = "ui.camera"
+address = 0x00456060
+signature = "56 57 8B 7C 24 0C 8B 17 8D 42 CD 83 F8 0B 8B F1"
+convention = "thiscall"
+arguments = 1
+fields = { callback = 0x4, current_set = 0xBC }
+what = "Carries out one of the camera's controls, pressed or let go, as the camera keys do: called on the camera controller's handler of actions (callback, within the controller), which works the controller's current camera set (current_set, none until the camera is first set up); the event it is given names the control first, and further on whether it is pressed."
+
+# The server's questions to the player, and its audit of the add-ons the client runs.
+
+[[entry]]
+name = "confirmation-asked"
+kind = "detour"
+group = "actions"
+address = 0x00564E40
+steal = 5
+signature = "8B 44 24 04 48 83 F8 06 0F 87 ?? ?? ?? ?? FF 24"
+convention = "thiscall"
+arguments = 3
+what = "Takes a question the server asks the player (its kind, its number and its text) and opens the dialog that asks it."
+
+[[entry]]
+name = "plugin-list-asked"
+kind = "detour"
+group = "audit"
+address = 0x006B6E20
+steal = 8
+signature = "83 EC 08 68 F0 DC 7C 00 8D 4C 24 04 E8 9F D6 E8 FF"
+convention = "thiscall"
+arguments = 1
+what = "Answers the server's question of which add-ons the client runs, under the question's number."
+
+[[entry]]
+name = "plugin-asked"
+kind = "detour"
+group = "audit"
+address = 0x006B6EC0
+steal = 5
+signature = "83 EC 18 56 57 68 ?? ?? ?? ?? 8D 4C 24 14 33 F6"
+convention = "thiscall"
+arguments = 2
+what = "Answers the server's question about one add-on, under the question's number, with the add-on's name."
+
+# The client fixes: bytes of the client's own code the host changes at start, before the client
+# runs, each part of one fix the player switches on or off (its `group`). A patch's signature leaves
+# the bytes it changes open; `at` is where they start from the entry's address, `from` the client's
+# own, `to` the fix's, and `also_fixed` other bytes that mean the site was fixed already. A site
+# with any other bytes is left alone. A patch set (`patch-set`) makes one change at many places of
+# one shape (`shape`, which the host recognizes and which says where its byte is): its `sites`, each
+# holding `from` there, changed to `to`.
+
+[[entry]]
+name = "palette-copy-extra-reference"
+kind = "patch"
+group = "palette-leak"
+address = 0x0053EFE0
+signature = "6A 48 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 14 68 00 08 00 00 8B C8 E8 ?? ?? ?? ?? 85 C0 74 03 ?? ?? ?? C3"
+at = 0x1E
+from = "FF 40 24"
+to = "85 40 24"
+also_fixed = ["90 90 90"]
+what = "Makes a modified copy of a palette and takes a second reference to it, so it is never let go; the fix turns the increase into a test that changes nothing."
+
+[[entry]]
+name = "palette-copy-with-swaps-extra-reference"
+kind = "patch"
+group = "palette-leak"
+address = 0x0053F18A
+signature = "68 00 08 00 00 8B C8 E8 ?? ?? ?? ?? 8B F0 85 F6 74 3C ?? ?? ?? 8B"
+at = 0x12
+from = "FF 46 24"
+to = "85 46 24"
+also_fixed = ["90 90 90"]
+what = "Makes a palette from another with its swaps applied and takes a second reference to it, so it is never let go; the fix turns the increase into a test that changes nothing."
+
+[[entry]]
+name = "single-instance-refusal"
+kind = "patch"
+group = "shared-data"
+address = 0x004122A0
+signature = "56 68 ?? ?? ?? ?? 6A 01 6A 00 6A 00 8B F1 FF 15 ?? ?? ?? ?? 89 86 30 01 00 00 FF 15 ?? ?? ?? ?? 3D B7 00 00 00 ?? 3A 6A"
+at = 0x25
+from = "75"
+to = "EB"
+what = "Refuses to start the client when another is running already, by a named semaphore it finds there; the fix makes its branch to the refusal one to carrying on, so the client starts."
+
+[[entry]]
+name = "data-file-share-mode"
+kind = "patch"
+group = "shared-data"
+address = 0x00677E0D
+signature = "F6 C3 04 B8 00 00 00 C0 74 05 B8 00 00 00 80 33 C9 85 C0 79 05 B9 ?? 00 00 00 6A 00 6A 00 52 6A 00 51"
+at = 0x16
+from = "01"
+to = "03"
+what = "Opens a data file, for reading and writing or for reading only as the client asks, shared with others for reading only; the fix shares it for reading and writing, the access left as the client asks."
+
+# A test's count of the palettes the client's modified-palette makers make and let go (only with
+# the starter's --count-palettes, never in a player's client): the palettes' maker, told from the
+# data files' own by where it returns to in each of the two makers, and their letting go.
+
+[[entry]]
+name = "palette-made"
+kind = "detour"
+group = "palette-leak"
+address = 0x0053EE60
+steal = 5
+signature = "A1 6C 67 84 00 56 50 8B F1 E8 ?? ?? ?? ?? 8B 44"
+convention = "thiscall"
+arguments = 1
+values = { copy_return = 0x0053EFFA, swaps_return = 0x0053F196 }
+what = "Makes a palette of so many colors, for the data files and for the two modified-palette makers, which it returns to at copy_return and swaps_return."
+
+[[entry]]
+name = "palette-let-go"
+kind = "detour"
+group = "palette-leak"
+address = 0x0053ED10
+steal = 5
+signature = "56 8B 74 24 08 85 F6 74 45 8B 0D ?? ?? ?? ?? 3B"
+convention = "cdecl"
+arguments = 1
+fields = { count = 0x24 }
+what = "Lets go of one reference to a palette, freeing it when its count of references, at count, goes from one to none."
+
+[[entry]]
+name = "four-byte-padding-by-signed-remainder"
+kind = "patch-set"
+group = "large-address"
+shape = "signed-remainder-by-four"
+from = "80"
+to = "00"
+sites = [
+    0x004FD1B6, 0x004FD42D, 0x004FD52B, 0x004FD6E1, 0x00500616, 0x00500BA1, 0x00500C92, 0x00501018,
+    0x00501201, 0x0050A284, 0x0051E8A4, 0x0051ED62, 0x0051FEDC, 0x0052009F, 0x0052173C, 0x00521ED3,
+    0x00522382, 0x00522483, 0x0052709D, 0x005271A6, 0x00532085, 0x00532E78, 0x0053481C, 0x005348D2,
+    0x00534B48, 0x00534C96, 0x00552911, 0x00552C36, 0x005A7CC1, 0x005A7D2C, 0x005A7DAD, 0x005ACD64,
+    0x005ACFCC, 0x005B0183, 0x005D5725, 0x005D5DC3, 0x006A1E06, 0x006A1E40, 0x006A1E80, 0x006A20A6,
+    0x006A20E0, 0x006A2120, 0x006A23A6, 0x006A23E2, 0x006A24B8, 0x006A2588, 0x006A2658, 0x006A2726,
+    0x006A2762, 0x006A28C8, 0x006A2D56, 0x006A2D90, 0x006A2DCE, 0x006A2E0E, 0x006A2E4E, 0x006A2E8E,
+    0x006A2ECE, 0x006A2F0E, 0x006A2F4E, 0x006A2F8E, 0x006A2FCE, 0x006A300E, 0x006A304E, 0x006A308E,
+    0x006A30CE, 0x006A3110, 0x006A31E6, 0x006A3222, 0x006A3905, 0x006A3ED6, 0x006A3F12, 0x006A3FE8,
+    0x006A40B8, 0x006A4968, 0x006A4AC8, 0x006A4B96, 0x006A4BD2, 0x006A4CA8, 0x006A4D78, 0x006A4ED9,
+    0x006A5089, 0x006A5179, 0x006A51B3, 0x006A5207, 0x006A5542, 0x006A64C8, 0x006A6628, 0x006A66F8,
+    0x006A6F48, 0x006A7018, 0x006A70E8, 0x006A71B8, 0x006A7288, 0x006A7358, 0x006A77A2, 0x006A7958,
+    0x006A7C68, 0x006A7D38, 0x006A8168, 0x006A8238, 0x006A86C2, 0x006A8882, 0x006A8C82, 0x006A8D69,
+    0x006A8F06, 0x006A8F42, 0x006A9016, 0x006A9052, 0x006A9126, 0x006A9162, 0x006A9236, 0x006A9272,
+    0x006A9518, 0x006A95E8, 0x006A99C6, 0x006A9A02, 0x006A9AD6, 0x006A9B10, 0x006A9B4E, 0x006A9B90,
+    0x006A9D88, 0x006AA208, 0x006AA2D8, 0x006AA3A6, 0x006AA3E2, 0x006AA4B6, 0x006AA4F2, 0x006AA769,
+    0x006AA7A3, 0x006AA899, 0x006AAA48, 0x006AAB18, 0x006AABE6, 0x006AAC20, 0x006AAC60, 0x006AAD36,
+    0x006AAD70, 0x006AADB0, 0x006AAFE9, 0x006AB0D9, 0x006AB12C, 0x006AB689, 0x006AB768, 0x006AB838,
+    0x006AB908, 0x006ABA68, 0x006ABC69, 0x006ABDD8, 0x006ABEA8, 0x006AC3E2, 0x006AC819, 0x006AC8F8,
+    0x006AC9C6, 0x006ACA02, 0x006ACAD6, 0x006ACB10, 0x006ACB50, 0x006ACC28, 0x006ACCF6, 0x006ACD30,
+    0x006ACD70, 0x006ACE46, 0x006ACE80, 0x006ACEC0, 0x006ACF96, 0x006ACFD2, 0x006AD0A6, 0x006AD0E0,
+    0x006AD11E, 0x006AD160, 0x006AD236, 0x006AD270, 0x006AD2B0, 0x006AD388, 0x006AD456, 0x006AD492,
+    0x006AE0A6, 0x006AE0E2, 0x006AE2D8, 0x006AE9F9, 0x006AEB22, 0x006AEB5E, 0x006B0798, 0x006B0866,
+    0x006B08A0, 0x006B08E0, 0x006B0A78, 0x006B0C06, 0x006B0C42, 0x006B394E,
+]
+what = "Pads what the client packs and unpacks to four bytes by a signed remainder of its address, which pads four bytes too far for anything above two gigabytes; the fix clears the mask's sign bit, so the remainder is taken unsigned."
+
+# Whether the client is the application in use, which its own pacing of a frame goes by.
+
+[[entry]]
+name = "client-active"
+kind = "read"
+group = "ui.window"
+address = 0x00838197
+anchor = { address = 0x004392B0, operand = 1, signature = "A0 ?? ?? ?? ?? 56 33 F6 84 C0 57 8B 3D ?? ?? ??" }
+what = "Whether the client is the application in use; while it isn't, it sleeps each frame out to about a tenth of a second, so a client behind draws about ten frames a second."
+
+# Questions put to the character that a plugin answered: the client's own take-back of a question,
+# which closes its boxes for it as the server's withdrawal does, and sends nothing.
+
+[[entry]]
+name = "question-taken-back"
+kind = "call"
+group = "actions"
+address = 0x00564F20
+signature = "8B 44 24 08 8B 4C 24 04 50 51 E8 ?? ?? ?? ?? 83 C4 08 33 C0 C2 08 00 90 90 90 90 90 90 90 90 90 8B 44 24 0C 50 E8 ?? ??"
+convention = "stdcall"
+arguments = 2
+what = "Takes back a question put to the character, as the client does when the server withdraws one: each box that hears of it closes, and nothing is sent. The fellowship invitation's box never hears of it."
+
+# The fellowship invitation's box: made by the fellowship panel, which keeps it and the question's
+# number (the panel does not hear the take-back of a question, so its box stays); and the client's
+# own close of a dialog by its number.
+
+[[entry]]
+name = "fellowship-box-made"
+kind = "detour"
+group = "actions"
+address = 0x00490900
+steal = 6
+signature = "81 EC 14 01 00 00 53 56 8B F1 8B 86 08 06 00 00 57"
+convention = "thiscall"
+arguments = 2
+fields = { box = 0x608, question = 0x604, notices = 0x5F8 }
+what = "Makes the box that asks whether to join a fellowship one was invited to, unless one is up, on the fellowship panel, which keeps the box and the question's number."
+
+[[entry]]
+name = "dialog-closed"
+kind = "call"
+group = "actions"
+address = 0x00478560
+signature = "81 EC 94 00 00 00 53 8B 9C 24 9C 00 00 00 33 D2 3B DA 0F 84 ?? ?? ?? ?? 55 56 8B 35 ?? ?? ?? ?? 3B F2 57 74 12 3B 9E 80 00 00 00"
+convention = "cdecl"
+arguments = 1
+what = "Closes a dialog of the client's by its number: whoever keeps it as theirs hears it closed, and the fellowship panel, hearing its invitation's box closed while it still keeps it, answers the question with the box's answer, No unless its Yes was pressed."
+
+# A test's watch on its client's window (only with the starter's --start-behind, never in a player's
+# client): the window's own handling of its messages, hooked to note when it is made active or
+# given the keyboard. Every message is passed on as it came.
+
+[[entry]]
+name = "game-window-messages"
+kind = "detour"
+group = "window-watch"
+address = 0x00439860
+steal = 5
+signature = "83 EC 18 53 55 56 33 ED 57 C6 44 24 12 01 C6 44"
+convention = "stdcall"
+arguments = 4
+what = "Handles each message the game's window gets, its mouse and keys and its being made the window in use; a test's watch notes those of its being made active or shown, and passes every one on."
+
+# A test's client kept behind (only with the starter's --start-behind, never in a player's client):
+# the client's own making and showing of its game window, and its own calls that would bring it
+# forward, changed so it is made hidden, then shown at its normal size but not made the window in
+# use, and never brought forward: it may sit visible on screen, behind the window in use. Nothing
+# else's window is touched.
+
+[[entry]]
+name = "game-window-made-visible"
+kind = "patch"
+group = "start-behind"
+address = 0x0043BC0B
+signature = "81 E2 00 00 CA 80 81 C2 00 00 00 82 84 C0 89 54 24 10 74 0B 8B C2 0D 00 00 00 ?? 89 44 24 10"
+at = 0x1A
+from = "10"
+to = "00"
+what = "Makes the game's window visible as it is made, when the client is to show it, which shows it and makes it the window in use there and then; the test's patch makes it hidden, so the client's own first showing of it decides."
+
+[[entry]]
+name = "game-window-first-shown"
+kind = "patch"
+group = "start-behind"
+address = 0x0043BDA5
+signature = "8A 84 24 1C 01 00 00 84 C0 74 5B 8B 15 ?? ?? ?? ?? 6A ?? 52 FF 15 ?? ?? ?? ?? A1 ?? ?? ?? ?? 50"
+at = 0x12
+from = "01"
+to = "04"
+what = "Shows the game's window once it is made, as a window shown normally and made the one in use; the test's patch shows it at its normal size and not in use."
+
+[[entry]]
+name = "game-window-brought-forward"
+kind = "patch"
+group = "start-behind"
+address = 0x0043BDBF
+signature = "A1 ?? ?? ?? ?? 50 FF 15 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 51 FF 15 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 52"
+at = 0x0C
+from = "8B 0D"
+to = "EB 3E"
+what = "Makes the newly shown game window the foreground and active one and puts it above the others; the test's patch jumps over the three, so nothing is brought forward."
+
+[[entry]]
+name = "game-window-restyled"
+kind = "patch"
+group = "start-behind"
+address = 0x0043A58B
+signature = "8B 15 ?? ?? ?? ?? 6A ?? 6A 00 6A 00 6A 00 6A 00 6A FE 52 FF 15 ?? ?? ?? ??"
+at = 0x07
+from = "27"
+to = "37"
+what = "Redraws the game window's frame after its style changes with the display, a placement that also activates it; the test's patch places it without activating it."
+
+[[entry]]
+name = "game-window-placed"
+kind = "patch"
+group = "start-behind"
+address = 0x0043A6EB
+signature = "8B 44 24 14 8B 15 ?? ?? ?? ?? 68 ?? 01 00 00 50 57 55 53 8A 5C 24 7C 33 C9 84 DB 0F 95 C1 83 C1 FE 51 52 FF 15 ?? ?? ??"
+at = 0x0B
+from = "00"
+to = "14"
+what = "Places and sizes the game window for the display, a placement that also activates it and moves it above the others; the test's patch neither activates it nor changes its order."
+
+# The full-screen fallback (client fix full-screen-fallback, on unless switched off): the client's
+# two calls that ask the graphics device for a presentation are sent to the host, which passes each
+# on as asked, and asks again windowed where exclusive full screen is refused. Written only with
+# the fix on, or for a test's refusal of exclusive full screen.
+
+[[entry]]
+name = "make-device-call"
+kind = "redirect"
+group = "full-screen-fallback"
+address = 0x005A3A41
+signature = "A1 ?? ?? ?? ?? 8B 40 1C 8B 10 8D 8E 68 04 00 00 51 8D 4C 24 2C 51 8B 4E 20 53 51 8B 8E 08 03 00 00 51 8B 8E 04 03 00 00 51 50 FF 52 40"
+arguments = 7
+at = 0x1B
+from = "8B 8E 08 03 00 00 51 8B 8E 04 03 00 00 51 50 FF 52 40"
+to = "FF B6 08 03 00 00 FF B6 04 03 00 00 50"
+what = "Asks the graphics object to make the client's device for its presentation request, the device going where the renderer keeps it; redirected, the same arguments are pushed and the host's function is called instead."
+
+[[entry]]
+name = "reset-device-call"
+kind = "redirect"
+group = "full-screen-fallback"
+address = 0x005A3811
+signature = "8B 0D ?? ?? ?? ?? 8B 81 68 04 00 00 8B 10 8D 4C 24 20 51 50 FF 52 40"
+arguments = 2
+at = 0x0C
+from = "8B 10 8D 4C 24 20 51 50 FF 52 40"
+to = "8D 4C 24 20 51 50"
+what = "Asks the renderer's device to reset to the client's new presentation request; redirected, the same arguments are pushed and the host's function is called instead."
+
+# The view fit (client fix view-fit, on unless switched off): the display's size, the 3D view's box,
+# and the view's own resizing and moving, as the client's layouts do it. The host only calls and
+# reads these; nothing of the client's is changed.
+
+[[entry]]
+name = "ui-elements"
+kind = "read"
+group = "view-fit"
+address = 0x0083E03C
+anchor = { address = 0x00565BB4, operand = 2, signature = "8B 0D ?? ?? ?? ?? 85 C9 74 76 68 F7 05 00 10 E8" }
+what = "The keeper of the interface's elements, none until the interface exists."
+
+[[entry]]
+name = "find-ui-element"
+kind = "call"
+group = "view-fit"
+address = 0x00459A00
+signature = "53 56 57 8B 79 1C 33 C0 33 D2 85 FF 76 25 8B 71"
+convention = "thiscall"
+arguments = 1
+fields = { left = 0x7C, top = 0x80, right = 0x84, bottom = 0x88 }
+values = { world_view = 0x1000049A, radar = 0x100006D2, map = 0x100001F6, main_chat = 0x1000000E, floating_main_chat = 0x10000601, floating_main_chat_2 = 0x10000600, pack_grid = 0x100001C6 }
+value_anchors = { world_view = { address = 0x004EB6D3, operand = 1, signature = "68 9A 04 00 10 E9 ?? ?? ?? ?? BF ?? ?? ?? ?? 8D" }, radar = { address = 0x004EAB89, operand = 1, signature = "68 ?? ?? ?? ?? 89 86 A0 00 00 00 E8 ?? ?? ?? ?? 8B 8E 9C 00 00 00" } }
+what = "Finds an element of the interface by its number, none when there is no such element; an element keeps its box's edges, from its holder's corner, the 3D view is the element the layouts name first, the radar the one they name next, the map the page its layout gives that number, the main chat the panel its layout gives its number, the floating main chat the panels two other layouts give theirs, and the pack's grid of items the list its layout gives its number."
+
+[[entry]]
+name = "display-width"
+kind = "call"
+group = "view-fit"
+address = 0x0054FD20
+signature = "8B 81 B4 00 00 00 8B 80 A0 00 00 00 C3 90 90 90"
+convention = "thiscall"
+arguments = 0
+what = "Gives the width of the renderer's display, in pixels."
+
+[[entry]]
+name = "display-height"
+kind = "call"
+group = "view-fit"
+address = 0x0054FD30
+signature = "8B 81 B4 00 00 00 8B 80 A4 00 00 00 C3 90 90 90"
+convention = "thiscall"
+arguments = 0
+what = "Gives the height of the renderer's display, in pixels."
+
+[[entry]]
+name = "view-resize"
+kind = "call"
+group = "view-fit"
+address = 0x004D72B0
+signature = "DB 44 24 08 83 EC 10 55 56 DC 0D ?? ?? ?? ?? 57"
+convention = "thiscall"
+arguments = 2
+values = { method = 12 }
+what = "Resizes the 3D view's element to a width and a height, the view going with it, and saves the size with the character; the element's own method, by its place among them."
+
+[[entry]]
+name = "view-move"
+kind = "call"
+group = "view-fit"
+address = 0x004D7440
+signature = "83 EC 10 53 8B 5C 24 18 55 56 8B F1 8B 06 57 8B 7C 24 28 FF 90 A0 00 00 00 33 ED 85 C0 0F 84"
+convention = "thiscall"
+arguments = 2
+values = { method = 11 }
+what = "Moves the 3D view's element to a place within its holder, the view going with it, and saves the place with the character; the element's own method, by its place among them."
+
+# A test's change of the display (through the test socket only, never for a player): the client's
+# own sizing of its display between its screens before the world and the world.
+
+[[entry]]
+name = "force-display-size"
+kind = "call"
+group = "test.display"
+address = 0x0043A990
+signature = "8B 54 24 08 8A 44 24 04 8A 0D ?? ?? ?? ?? 89 15 ?? ?? ?? ?? 8B 54 24 0C"
+convention = "cdecl"
+arguments = 3
+what = "Sizes the display to a width and a height, as the client does for its screens before the world, or, asked not to, back to the player's own size."

@@ -1,0 +1,97 @@
+[package]
+name = "dereth-plugin-host-retail"
+description = "Dereth's plugins inside the retail client, on hooks of its own: the plugin host as a 32-bit Windows library."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[lib]
+# The library the launcher loads into the retail client (built for i686-pc-windows-msvc, the
+# client's own architecture, with the C runtime linked in), and the library its tests drive.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Tier switch: `retail-dats` selects the `dat` test binary, which checks the hook table against
+# the installed client.
+retail-dats = []
+
+[dependencies]
+# The settings the host is handed when the client starts, and the client fixes' table.
+dereth-retail-start.workspace = true
+# The plugin host, its Luau engine and the interpreter compiled plugins run in, as the headless
+# client takes them.
+dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter"] }
+# The plugin host's own lines, collected for the host's log.
+tracing.workspace = true
+# The hook table's format.
+toml.workspace = true
+# The test socket's requests and answers.
+serde_json.workspace = true
+# Plugin windows, laid out and drawn by the widget kit in the game's own window art, as the
+# desktop client draws them over the classic interface.
+dereth-plugin-ui.workspace = true
+dereth-ui-kit.workspace = true
+dereth-ui-overlay.workspace = true
+# The plugins' HTTPS, as the desktop client makes it.
+dereth-plugin-net.workspace = true
+# The travel's stores of a world's portals and places, which the plugins read.
+dereth-navigation.workspace = true
+# The game's pictures decoded for the windows' art.
+dereth-render-cpu.workspace = true
+# A test's picture of the client's frame, written as PNG.
+png.workspace = true
+dereth-plugin-host.workspace = true
+# The plugins' windows of their own drawing, lowered to the overlay's batches as the desktop does.
+dereth-plugin-immediate.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# What the plugins' own windows copy goes on the system's clipboard, and a paste reads it.
+dereth-clipboard.workspace = true
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_ErrorReporting",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# Where the installed client is, for the `dat` tier.
+dereth-dat = { workspace = true, features = ["test-support"] }
+# The recorded sessions, for feeding their messages through the host as the client hands them over.
+dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter", "test-support"] }
+# Dereth's own conformance driver: the model Dereth's client builds from the same recordings.
+dereth-testkit.workspace = true
+
+[lints.rust]
+# The hooks write into the client and call it; every unsafe block is in `windows.rs`,
+# `screen.rs` (the graphics device and the window's messages).
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
+
+[[test]]
+name = "model"
+path = "tests/model/main.rs"
+
+[[test]]
+name = "dat"
+path = "tests/dat/main.rs"
+required-features = ["retail-dats"]
