@@ -27,6 +27,9 @@ pub struct PlayerFields {
     pub is_logging_out: bool,
     // ACE: Player.ForcedLogOffRequested
     pub forced_log_off_requested: bool,
+    /// ACE `logoutFinalized` (upstream 09b62b50; the pin is still 6287abb6): the log-out of this
+    /// player has been finalized, so a second [`finalize_logout`] does nothing.
+    pub logout_finalized: bool,
     // ACE: Player.LastContact
     pub last_contact: bool,
     // ACE: Player.LastJumpTime
@@ -57,6 +60,7 @@ impl Default for PlayerFields {
             pk_logout: false,
             is_logging_out: false,
             forced_log_off_requested: false,
+            logout_finalized: false,
             last_contact: true,
             last_jump_time: empyrean_common::dotnet::datetime::DotNetDateTime::MIN_VALUE,
             prev_obj_send: empyrean_common::dotnet::datetime::DotNetDateTime::MIN_VALUE,
@@ -1553,8 +1557,19 @@ pub fn force_logoff(w: &mut crate::World, this: empyrean_entity::ObjectGuid) {
 /// reaches the offline player with the player's final biota ([`release_logged_off_player`]), which
 /// is then marked for the offline players' save. In ACE it changed the in-memory biota only, and
 /// NumDeaths, Killer, the vitals and the rest were lost at the next restart.
+// ACE upstream: 09b62b50 (the pin is still 6287abb6).
 pub fn finalize_logout(w: &mut crate::World, this: empyrean_entity::ObjectGuid) {
     crate::managers::player_manager::remove_player_from_final_logoff_queue(w, this);
+
+    // A player can get here twice: after a death early in the logout, and when its session is
+    // dropped after a forced logoff. (Here also when the log-out gesture's own end comes due
+    // after such a death.)
+    match player_data_mut(w, this) {
+        Some(p) if p.player.logout_finalized => return,
+        Some(p) => p.player.logout_finalized = true,
+        None => {}
+    }
+
     if let Some(current_landblock) = w.objects.get(this).and_then(|o| o.current_landblock) {
         crate::entity::landblock::remove_world_object(
             w,

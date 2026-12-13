@@ -479,3 +479,49 @@ fn a_character_that_logs_out_leaves_the_world_when_its_gesture_ends() {
         "gone when it ends"
     );
 }
+
+/// A character killed early in its log-out leaves the world when its death is done, and its
+/// log-out is finished then, once: when the gesture's own end comes due afterwards, the departed
+/// player is not saved again, so its log-off time stays the one it left at.
+#[test]
+fn a_character_killed_while_logging_out_finishes_its_log_out_once() {
+    use empyrean_entity::enums::PropertyFloat;
+
+    let mut ts = server();
+    let (client, _session) = connect(&mut ts);
+    enter(&mut ts, client);
+    let g = ObjectGuid::new(PLAYER);
+
+    ts.send_message(
+        client,
+        NetQueue::Logon,
+        &LoginExecuteLogOffRequest {
+            character: ObjectId(PLAYER),
+        },
+    );
+    ts.advance(1.0);
+    empyrean_world::dispatch::die::die(&mut ts.world, g, None, None);
+    assert!(
+        ts.run_until(4.0, |ts| player_manager::get_online_player(
+            &ts.world, PLAYER
+        )
+        .is_none()),
+        "the death done, the log-out finishes"
+    );
+    let logoff = |ts: &TestServer| {
+        ts.world
+            .player_manager
+            .offline_players
+            .get(&PLAYER)
+            .and_then(|o| o.biota.get_property(PropertyFloat::LogoffTimestamp))
+    };
+    let left_at = logoff(&ts);
+
+    // Past the end of the gesture the log-out began with.
+    ts.advance(f64::from(LOGOUT_FRAMES) / 30.0);
+    assert_eq!(
+        logoff(&ts),
+        left_at,
+        "the log-off time is the one it left at"
+    );
+}
