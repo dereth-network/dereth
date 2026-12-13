@@ -52,8 +52,8 @@ use dereth_animation::hooks::AnimEvent;
 use dereth_animation::motion::interp::{motion_allows_jump, MotionCtx};
 use dereth_animation::motion::moveto::{MoveToRequest, TargetSnapshot};
 use dereth_animation::motion::{
-    flags, HoldKey, InterpretedMotionState, MotionEffect, MotionInterp, MovementManager,
-    MovementParameters, RawMotionState, DEFAULT_FLAGS,
+    flags, InterpretedMotionState, MotionEffect, MotionInterp, MovementManager, MovementParameters,
+    RawMotionState, DEFAULT_FLAGS,
 };
 use dereth_animation::table::{MovementStruct, MovementType};
 use dereth_animation::MotionDriver;
@@ -1420,20 +1420,23 @@ pub fn apply_physics_motion(
 }
 
 /// The physics half of `WorldObject.ExecuteMotion`: a fresh raw state whose style is the motion
-/// (forward 0, hold key Run), applied with `apply_raw_movement(true, true)`. Nothing for Ready.
+/// (forward 0, the hold key the raw state already has), applied with
+/// `apply_raw_movement(true, true)`. Nothing for Ready.
+// ACE upstream: d3daaf83 (the pin is still 6287abb6).
 pub fn execute_motion_physics(w: &mut World, h: PhysHandle, motion_command: u32) {
     if motion_command == MotionCommand::READY.0 {
         return;
     }
     // var motionInterp = PhysicsObj.get_minterp();
-    if get_minterp(w, h, |_| ()).is_none() {
+    let Some(current_holdkey) = get_minterp(w, h, |minterp| minterp.raw_state.current_holdkey)
+    else {
         return;
-    }
+    };
 
     let raw_state = RawMotionState {
         forward_command: MotionCommand::NONE, // always 0? must be this for monster sleep animations (skeletons, golems)
         // else the monster will immediately wake back up..
-        current_holdkey: HoldKey::Run,
+        current_holdkey,
         current_style: MotionCommand(motion_command),
         ..RawMotionState::default()
     };

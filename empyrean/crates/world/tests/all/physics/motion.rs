@@ -984,6 +984,28 @@ fn a_players_raw_motion_state_run_forward_moves_the_body_at_the_run_rate() {
     );
 }
 
+/// A motion the server runs on a body keeps the hold key its raw state already has: a body that
+/// walks (hold key None) still walks after it, rather than being switched to Run.
+#[test]
+fn a_server_run_motion_keeps_the_bodys_hold_key() {
+    let mut w = world();
+    let h = player(&mut w, 100.0, 100.0);
+    settled(&mut w, &[h]);
+
+    let walking = RawMotionState {
+        current_holdkey: HoldKey::None,
+        forward_command: MotionCommand(WALK),
+        forward_speed: 1.0,
+        ..RawMotionState::default()
+    };
+    phys_ext::apply_raw_motion_state(&mut w, h, &walking, false);
+    phys_ext::execute_motion_physics(&mut w, h, NONCOMBAT);
+    assert_eq!(
+        phys_ext::get_minterp(&mut w, h, |m| m.raw_state.current_holdkey),
+        Some(HoldKey::None)
+    );
+}
+
 #[test]
 fn a_players_motion_done_reaches_handle_motion_done() {
     let mut w = world();

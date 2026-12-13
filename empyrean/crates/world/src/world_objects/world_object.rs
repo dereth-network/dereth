@@ -1498,7 +1498,7 @@ pub fn execute_motion(
     // run motion command on server through physics animation system
     let body = object(w, this).phys;
     if let Some(h) = body.filter(|_| motion_command != MotionCommand::Ready) {
-        // get_minterp(), a fresh raw state (forward 0, hold key Run, style = the command),
+        // get_minterp(), a fresh raw state (forward 0, the current hold key, style = the command),
         // `UpdateTime = CurrentTime` when idle, then apply_raw_movement(true, true)
         crate::physics::phys_ext::execute_motion_physics(w, h, motion_command.0);
     }
