@@ -305,6 +305,7 @@ impl EditorApp {
                 sampler,
                 depth: OverlayDepth::Over,
                 vertices: faint.clone(),
+                clip: None,
             });
         }
         for (tex, whole, _) in batches.into_values() {
@@ -314,6 +315,7 @@ impl EditorApp {
                 sampler,
                 depth: OverlayDepth::World,
                 vertices: whole,
+                clip: None,
             });
         }
         out

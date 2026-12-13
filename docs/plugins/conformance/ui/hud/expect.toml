@@ -1,4 +1,9 @@
 says = "A HUD is kept as a tree with its anchor, its nodes change like a window's, and a bad anchor, a HUD inside a window or a control in a HUD other than a button, a toggle or a list is refused."
+[case]
+profile = "ui"
+since = "0.2"
+game = "dereth"
+needs = ["input.bar", "input.say"]
 [[step]]
 after = 0
 bar = "conformance.hud"

@@ -1,0 +1,53 @@
+says = "Before the first answer quests.flags() is nil; two asks at once send @myquests and the line that bounds its answer once, keep the answer's lines out of the chat (a pause of seconds inside the list ending nothing), read them once and settle both with the flags, each with its solves, message, limits and when it can be solved again (a line without limits read as such); a command the player sent just before, answered while the request is out, has its answer left in the chat; the player's own @myquests stays in the chat and the flags it names are taken in; a plugin without room for both lines in its allowance (two of its own just sent) fails at the call, and neither is sent."
+[case]
+profile = "quests-flags"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "server.myquests", "world.scripted", "world.scripted.myquests", "world.scripted.myquests_gap"]
+[scenario]
+world = "scripted"
+seconds = 12
+myquests = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 3 solves (1764100000)",
+    "rarenet - 2 solves (1764000000)\"Rare \"net\" - two\" -1 72000",
+]
+myquests_gap = 2
+[[step]]
+after = 1
+say = "@pop"
+[[step]]
+after = 1
+say = "/refresh"
+[[step]]
+after = 7
+myquests = ["pathwardentoken - 2 solves (1764300000)\"Pathwarden Token\" 1 0"]
+[[step]]
+after = 8
+say = "@myquests"
+[[step]]
+after = 11
+say = "/busy"
+[expect]
+console = [
+    "before\tnil",
+    "changed\tshared\tshared killtaskmites:3:nil:nil:nil:1764100000 pathwardentoken:1:Pathwarden Token:1:0:nil rarenet:2:Rare \"net\" - two:-1:72000:1764072000",
+    "first\ttrue\tshared killtaskmites:3:nil:nil:nil:1764100000 pathwardentoken:1:Pathwarden Token:1:0:nil rarenet:2:Rare \"net\" - two:-1:72000:1764072000",
+    "second\ttrue\tshared killtaskmites:3:nil:nil:nil:1764100000 pathwardentoken:1:Pathwarden Token:1:0:nil rarenet:2:Rare \"net\" - two:-1:72000:1764072000",
+    "changed\tshared\tshared killtaskmites:3:nil:nil:nil:1764100000 pathwardentoken:2:Pathwarden Token:1:0:nil rarenet:2:Rare \"net\" - two:-1:72000:1764072000",
+    "busy\tfalse",
+]
+hidden = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 3 solves (1764100000)",
+    "rarenet - 2 solves (1764000000)\"Rare \"net\" - two\" -1 72000",
+    "Unknown command: quests-end",
+]
+sent = [
+    "talk @pop",
+    "talk @myquests",
+    "talk @quests-end",
+    "talk @myquests",
+    "talk hello",
+    "talk again",
+]

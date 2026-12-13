@@ -7,8 +7,8 @@
 |---|---|
 | id | `network.dereth.looter`, version 0.2.0, API 0.7 |
 | files | `plugin.toml`, `main.lua`, `rules.utl` (the loot profile it comes with) |
-| permissions | `act.interactive` ("Opens the corpse and moves what your profile keeps when you click Loot."), `auto.loot` ("Loots each corpse you open, without a click, when Auto is ticked."), `plugins.call` ("Asks the Tank whether it is running, so the two never loot one corpse at once.") |
-| capabilities | `ui.window` required |
+| permissions | `act.interactive` ("Opens the corpse and moves what your profile keeps when you click Loot."), `auto.loot` ("Loots each corpse you open, without a click, when Auto is ticked."), `plugins.call` ("Hears from the Tank whether it is running, so the two never loot one corpse at once.") |
+| capabilities | `ui.window` required; `status` (the status board) optional |
 
 ## What it does
 
@@ -20,9 +20,12 @@ into the pack, one after the other. It counts what it kept per item name in the 
 With **Auto** ticked, it loots every corpse the player opens, with no
 click: an automated action, which needs a world that allows automated looting (a world that
 publishes no policy does). **While the Tank runs, Auto waits**: the Tank loots by its own profile,
-so Looter asks the Tank's `running` service ([services.md](../../services.md)) before it loots a
-corpse (and every two seconds while Auto is ticked), leaves the corpse to the Tank, and says so in
-its window. A click on **Loot** still loots; once the Tank stops, Auto loots again.
+so Looter subscribes to the Tank on the status board (the capability `status`) and hears
+its `running` change; on a host without the board, it asks the Tank's `running` service
+([services.md](../../services.md)) before
+it loots a corpse (and every two seconds while Auto is ticked). Either way it leaves the corpse to
+the Tank, and says so in its window. A click on **Loot** still loots; once the Tank stops, Auto
+loots again.
 
 Its **window**: **Loot** and **Auto**, what it is doing, the **Profile** (a choice of the `.utl`
 files in its data folder and the `rules.utl` it comes with), and two tabs: **Kept** (what it has
@@ -101,7 +104,7 @@ local function loot_container(cid)
 			end
 		end
 	end
-	status(string.format("Kept %d of %d.", kept, seen))
+	set_status(string.format("Kept %d of %d.", kept, seen))
 	busy = false
 end
 ```
@@ -117,7 +120,7 @@ it opened:
 ```lua
 	local ok, why = pawait(act.use(sel.id))
 	if not ok then
-		status("It would not open: " .. tostring(why))
+		set_status("It would not open: " .. tostring(why))
 		return
 	end
 	loot_container(sel.id)
@@ -136,13 +139,28 @@ end)
 ```
 
 **Auto** is the automated path: each corpse opened while nothing else is being looted, unless the
-Tank says it is running. `services.call` needs `plugins.call`; a Tank not loaded fails the call as
-`no_plugin`, which reads as not running:
+Tank says it is running. Where the host keeps the status board, Looter subscribes to the Tank and
+keeps what it last heard; elsewhere it asks the service. `services.call` needs `plugins.call`; a
+Tank not loaded fails the call as `no_plugin`, which reads as not running:
 
 ```lua
+local board = host.has("status") and status or nil
+if board ~= nil then
+	on("status.changed", function(e)
+		if e.plugin == TANK and e.key == "running" then
+			tank_is(e.value == true)
+		end
+	end)
+	board.subscribe(TANK)
+	tank_is(board.read(TANK, "running") == true)
+end
+
 local function ask_tank()
+	if board ~= nil then
+		return tank_running
+	end
 	local ok, running = pawait(services.call(TANK, "running"))
-	tank_running = ok and running == true
+	tank_is(ok and running == true)
 	return tank_running
 end
 
@@ -172,4 +190,7 @@ the opal to the pack, leaves the dagger, and the window says `Kept 2 of 3.`; ID 
 lists a profile put in the data folder beside `rules.utl`, shows each profile's rules in words,
 loots only the gem by the profile chosen in the window, and counts it on the Kept tab;
 `the_looter_waits_while_the_tank_runs` opens a corpse while the Tank runs (left to it, the window
-saying why), loots it by a click, and with the Tank stopped loots the next corpse opened.
+saying why), loots it by a click, and with the Tank stopped loots the next corpse opened, on a host
+without the status board; `dereth/testkit/tests/cpu/plugins/status.rs ::
+the_looter_hears_the_tank_running_on_the_status_board` does the same through the board, the Looter
+never calling the service.

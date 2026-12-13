@@ -1,55 +1,68 @@
-# Dereth plugins: the specification (draft 0.7)
+# Dereth plugins: the specification (0.16)
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
-A **plugin** is a package of Lua scripts (or a compiled WebAssembly component, [wasm.md](wasm.md)) that a client loads to add to the game: a meter, a log, a
-timer, a window of its own. This document and its companions are the plugin interface: what a
-package holds, what a plugin may do, what it hears, what it reads, what it can show, and how a
-host is tested against all of it.
+A **plugin** is a package of Lua scripts (or a compiled WebAssembly component, [wasm.md](wasm.md))
+that a client loads to add to the game: a meter, a log, a timer, a window of its own, a looter. This
+document and its companions are the plugin interface: what a package holds, what a plugin may do,
+what it hears, what it reads and what it can show.
 
-The interface belongs to no one client. Dereth's desktop client, its headless client and its web
-client implement it, and so can any other host: a different client, or an add-on that runs Dereth
-plugins inside another program. A plugin written against this document runs in every host that
-passes the conformance profiles it needs.
+Every Dereth client runs the same plugin API: the desktop client, the browser client, the headless
+client and the retail client ([Dereth's hosts](#dereths-hosts)). Each says which capabilities it
+backs, and a plugin reads that rather than assuming.
 
-**This is draft 0.7.** The API version is `0.7`; a plugin written for `0.1` to `0.6` runs
-unchanged. Until 1.0 a minor version may still change things; after it, minor versions only add.
+**The API version is `0.16`.** A plugin written for `0.1` to `0.15` runs unchanged. From 0.7 on, a
+minor version only adds; only a major removes or changes anything, and 1.0 will run every 0.x
+plugin. A plugin written for a newer API is refused, and the player is told why
+([API versions](manifest.md#api-versions)).
 
-**Plugins are experimental.** A plugin loads only while it is ticked in the plugin panel
-(`/plugin`): the ones the player installs or adds through the launcher start ticked, and the
-others wait for the player. Its windows and HUDs open only when the player asks
-([ui.md](ui.md#opening-a-window)).
+A plugin loads only while it is ticked in the plugin panel (`/plugin`): the ones the player
+installs or adds through the launcher start ticked, and the others wait for the player. Its
+windows and HUDs open only when the player asks ([ui.md](ui.md#opening-a-window)).
+`/plugin enable <id>` and `/plugin disable <id>` work on a plugin the client found: one the
+launcher offers starts enabled, and any other is listed `disabled` until enabled
+([install-and-update](guide/install-and-update.md)). A plugin named to load (`--plugins`) is
+enabled again after a fault, but not disabled.
+
+While a plugin runs, the desktop client runs at least thirty frames a second, even in the
+background where its window draws about ten: the frames between run the network, the world and
+the plugins without drawing.
 
 To write a plugin, start with [the guide](guide/README.md): getting started in Lua and in
 WebAssembly, a plugin's lifecycle and sandbox, installing and updating, publishing, and each
-sample walked through. To look something up, [the reference](reference/README.md) lists every operation,
-permission, capability, UI node, limit and conformance case, generated from the code.
+sample walked through. To look something up, [the reference](reference/README.md) lists every
+operation, permission, capability, UI node and limit, generated from the code.
 
 | document | what it covers |
 |---|---|
-| [manifest.md](manifest.md) | `plugin.toml`: a package's identity, entry file, permissions and capabilities |
-| [packages.md](packages.md) | folders and zips, installing one from a source, the `dereth-plugin` tool |
+| [manifest.md](manifest.md) | `plugin.toml`: a package's identity, entry file, permissions and capabilities, and API versions |
+| [packages.md](packages.md) | folders and zips, a release's hash, installing from a source in the launcher and the browser client, the `dereth-plugin` tool |
 | [sources.md](sources.md) | plugin sources: `plugins.json`, a list of plugins at their latest release, and how a release is checked |
 | [permissions.md](permissions.md) | what a plugin may do, a file the player picks, gestures and automation |
 | [events.md](events.md) | what a plugin hears, and in what order |
 | [api.md](api.md) | the Lua functions: reading the game, chat, commands, tasks, the stores, actions, loot profiles |
 | [actions.md](actions.md) | every action: what it sends, what ends it, its timeout and its domain |
-| [ui.md](ui.md) | declared windows and HUDs: the node types, their properties and their events |
+| [ui.md](ui.md) | declared windows and HUDs: the node types, their properties and their events, and how each of Dereth's interfaces draws them |
+| [immediate.md](immediate.md) | windows of the plugin's own drawing: its frames of triangles, their textures and their limits |
 | [overlays.md](overlays.md) | markers in the world, on the radar and the map, the arrow, shapes and floating text in the world, and nametags |
 | [messages.md](messages.md) | the read-only message stream: each message received or sent, decoded |
-| [services.md](services.md) | services one plugin offers the others in the same client |
+| [audio.md](audio.md) | sounds: one of the game's own or a file of the package, played once at a volume |
+| [services.md](services.md) | services one plugin offers the others in the same client, and the status board |
 | [nav.md](nav.md) | places, moving the character, and routes (`dereth.nav`, VTank `.nav` files) |
 | [pregame.md](pregame.md) | the character list, entering the world, logging off, and why an entry failed |
 | [peers.md](peers.md) | the player's other clients on the machine, and HTTPS to listed domains |
 | [policy.md](policy.md) | a world's plugin policy |
 | [automation.md](automation.md) | combat actions, the player-killer and parity rules, and metas (`dereth.meta`) |
-| [audit.md](audit.md) | the answer to a server that asks which plugins are running |
 | [ubscript.md](ubscript.md) | scripts written for UtilityBelt's scripting, run as they are: its script API, HUDs and ImGui, and what it answers |
+| [ubscript-messages.md](ubscript-messages.md) | the messages and fields of the message stream the UtilityBelt library reads |
+| [wasm.md](wasm.md) | compiled plugins: WebAssembly components against [`wit/dereth-plugin.wit`](wit/dereth-plugin.wit), generated with [`dereth.d.luau`](dereth.d.luau) from the API's schema, and building one |
+| [audit.md](audit.md) | the answer to a server that asks which plugins are running |
 | [auberean.md](auberean.md) | plugins for Auberean, the Asheron's Call 2 client: what they hear of the game and ask of it |
-| [conformance.md](conformance.md) | the conformance suite: test plugins, profiles and the host driver |
-| [wasm.md](wasm.md) | compiled plugins: WebAssembly components against [`wit/dereth-plugin.wit`](wit/dereth-plugin.wit), generated with [`dereth.d.luau`](dereth.d.luau) from the API's schema |
+| [parity.md](parity.md) | Dereth's samples beside the plugins players know, feature by feature |
+| [THIRD-PARTY.md](THIRD-PARTY.md) | the third-party code in Dereth's plugin host and its samples |
 | [guide/](guide/README.md) | the guide: getting started in Lua and WebAssembly, lifecycle and sandbox, install and update, publishing, running the samples, each sample walked through |
-| [reference/](reference/README.md) | the reference, generated from the code: operations, permissions, capabilities, UI nodes, limits, conformance cases |
+| [reference/](reference/README.md) | the reference, generated from the code: operations, permissions, capabilities, UI nodes, limits |
+| [conformance/](conformance/) | Dereth's plugin test cases: each a test plugin and what it must produce |
 
 ## A plugin in one page
 
@@ -80,13 +93,9 @@ version = "1.0.0"
 api = "0.1"
 ```
 
-Twelve sample plugins are in `dereth/plugins/` of the repository, each walked through in
-[the guide](guide/samples/README.md): an XP meter, a chat logger and filter, a looter driven by a
-loot profile, combat and corpse trackers, ID notices that appraise what drops, a navigator that
-points the way and walks there, auto-login, multi-client follow, a buffbot, an inventory log and
-tools in the manner of Mag-Tools, an administrator's commands as a window, and an unattended macro in the manner of VTank (the Tank), as a
-reference for automation. [parity.md](parity.md) sets them beside the plugins players know,
-feature by feature.
+Larger working plugins to read are Dereth's samples (an XP meter, a looter driven by a loot
+profile, a navigator, a buffbot, an unattended macro in the manner of VTank and more), each walked
+through in [the guide](guide/samples/README.md).
 
 ## How a plugin runs
 
@@ -109,8 +118,8 @@ always sees a game state consistent with the events it is handed, and what it ch
 windows is drawn in the same frame.
 
 **Order.** Events are delivered in the order the client applied the messages behind them, so a
-replayed recording yields the same events in the same order. This is what makes the conformance
-suite possible.
+replayed recording yields the same events in the same order. This is what lets Dereth's plugin
+tests replay a recorded session and check what a plugin heard and did.
 
 **Faults.** A failing handler is told in the chat, its first line under the plugin's name, and
 written whole, with its traceback, to the client's log; the other handlers of the same event still
@@ -158,69 +167,154 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `ui.icons` | icons from the game's data |
 | `overlay.world`, `overlay.arrow`, `overlay.radar`, `overlay.map` | markers, shapes, text and nametags in the world, a direction arrow, radar blips, map marks |
 | `map.clicks` | where the player presses the game's world map, heard as `map.clicked` ([events](events.md#clicks-on-the-map)) |
+| `world.picks` | the objects the player picks in the world with the host's key for it, heard as `world.picked` ([events](events.md#picks-in-the-world)) |
+| `world.light` | a floor under the ambient light the world is drawn with, and the light it is drawn with ([overlays](overlays.md#the-worlds-light)) |
+| `audio.play` | sounds a plugin plays once: one of the game's own, or a WAV file of its package, under the player's own sound settings ([audio](audio.md)) |
 | `nav.moveto` | moving the character (turning, the run lock and, with `nav.journey`, running along a path) |
 | `nav.journey` | journeys the client plans and carries out: walking, portals and recalls ([nav](nav.md#journeys)) |
-| `nav.path` | the client's walking route to a target and whether a straight line to it is clear, answered without moving ([nav](nav.md#paths-and-lines-of-sight)) |
+| `nav.path` | the client's walking route to a target, from elsewhere or to near it, whether straight lines to many targets are clear, rays, straight walks, places to stand, what ground a place is on, shots and rooms, answered without moving ([nav](nav.md#paths-and-lines-of-sight)) |
 | `session.pregame` | the character list, logging in and out |
 | `peers.local` | the bus between clients on one machine |
 | `net.http` | the plugin's own HTTPS fetches |
 | `messages` | a read-only stream of decoded messages |
-| `retail_ui` | moving and hiding the game's own panels |
+| `retail_ui` | moving and hiding the game's own panels, and opening and closing its pages |
 | `game.data` | the game's own data, read only: landblocks and dungeon cells |
+| `ui.immediate` | windows of the plugin's own drawing: the triangles it sends, over textures it uploads, and the pointer and keys on them ([immediate.md](immediate.md)) |
+| `ui.camera` | the game's camera, worked by a plugin as its own keys work it ([ui](ui.md)) |
+| `ui.immediate.textinput` | typed and pasted text for those windows, and copying to the clipboard ([immediate.md](immediate.md#input)) |
+| `ui.drag` | game objects dragged between the host's windows and the plugin's own: what the player carries, a drop on the plugin's window, and a drag the plugin starts ([immediate.md](immediate.md#drags)) |
+| `quests` | the character's contracts as the game's quest tracker keeps them, their timers, and abandoning one ([api](api.md#quests)) |
+| `quests.flags` | the character's quest flags as the server lists them, where it does ([api](api.md#quest-flags)) |
+| `toolbar` | the game's shortcut bar: what each slot holds, its changes, and using a slot ([api](api.md#the-shortcut-bar)) |
+| `craft.recipes` | what the character's items make used on one another, with the chance of each, where the world answers ([api](api.md#actions)) |
+| `bindings` | the player's keys, by what they do: the keys on an action or a plugin's command, and, after a gesture, a key the player presses in the host's prompt given to one ([api](api.md#key-bindings)) |
+| `status` | the status board: short values each plugin publishes for the others in the client, read or heard as they change ([services](services.md#the-status-board)) |
 
-Draft 0.7 defines every capability.
+0.16 defines every capability. A host says which it offers, and how far, in `host.capabilities`
+([below](#how-far-a-host-backs-a-capability)). A host that draws nothing (the headless client)
+offers none of the capabilities that need the game drawn ([reference](reference/capabilities.md));
+a host without sound does not offer `audio.play`.
 
-| host | `host.name` | capabilities (0.7) |
+A file a plugin asks for is always the host's own dialog
+([permissions](permissions.md#a-file-the-player-picks)), with the plugin windows still drawn beside
+it. Nothing else is asked: a plugin the player turns on loads at once.
+
+Scripts written for UtilityBelt's scripting run as they are: [ubscript.md](ubscript.md).
+
+### How far a host backs a capability
+
+`host.capabilities` names each capability the host offers with how far it backs it:
+
+| value | meaning |
+|---|---|
+| `"full"` | the host does it, and the player sees it where there is something to see |
+| `"kept"` | the host keeps what the plugin sets (a window's tree, a marker, an immediate-mode window's last frame), answers reads of it and lets a test drive it, but **draws nothing**: a host with no screen, or a client that can't show it |
+| `{ kept = { parts } }` | full, except the named parts, which are kept and not drawn. A part is a node kind of [ui.md](ui.md) (`image`, `canvas`, `chart`, …) or a kind of mark of [overlays.md](overlays.md) (`shape`, `text`, `path`, …) |
+
+A capability that is absent is not offered. A plugin that must be seen checks for `"full"` and
+falls back otherwise.
+
+## Dereth's hosts
+
+| host | `host.name` | capabilities (0.16) |
 |---|---|---|
-| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path`, `session.pregame`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data` |
-| Dereth in a browser | `dereth-web` | as the desktop (`peers.local` and `net.http` where the page offers them) |
-| Dereth, headless | `dereth-headless` | `core`, `ui.window`, `ui.hud` (the trees are kept and can be clicked by a script; nothing is drawn), `session.pregame`, `peers.local` (a bus inside its process, or with `--peers <dir>` the other headless clients naming that folder), `messages`, and `nav.moveto`, `nav.journey`, `nav.path` and `game.data` with `--world` |
-| the retail client, through Decal | `dereth-decal` | `core`, `ui.window` and `ui.hud` (as Decal views), `overlay.world` and `overlay.arrow` (as Decal's 3-D objects), `nav.moveto`, `session.pregame` (the list and logging off; a plugin cannot choose the character), `messages`, `peers.local` (with the desktop clients on the same machine) and `game.data` (the game's own files); an action Decal has no call for fails as `unavailable`, and an attack, a jump and a held movement key are the game's own keys, pressed only with the player's leave and while the game's window is in front ([the Decal host](../../dereth/decal/README.md)) |
+| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.journey`, `nav.path`, `session.pregame`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
+| Dereth in a browser | `dereth-web` | as the desktop but `ui.drag` (`audio.play`, `peers.local` and `net.http` where the page offers them) |
+| Dereth, headless | `dereth-headless` | `core`, `ui.window`, `ui.hud` (the trees are kept and can be clicked by a script; nothing is drawn), `ui.immediate` and `ui.immediate.textinput` (kept on an 800 by 600 screen, input scripted; nothing is drawn), `session.pregame`, `peers.local` (a bus inside its process, or with `--peers <dir>` the other headless clients naming that folder), `messages`, `quests` (the game's text for a contract where it has the game's data), `quests.flags`, `toolbar`, `status`, and `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `craft.recipes` with `--world`; it draws nothing, so it offers none of the capabilities that need the game drawn |
+| the retail client | `dereth-retail` | `core`, `session.pregame`, `messages`, `ui.window`, `ui.hud`, `ui.immediate`, `ui.immediate.textinput`, `quests`, `quests.flags`, `nav.moveto`, `nav.journey`, `nav.path` (walking routes, where a place is and a dungeon's rooms, read from the game's data files; lines of sight, rays, straight walks and places to stand answer that the host cannot tell), `net.http`, `peers.local` (with the player's other retail clients on the machine) and `status`; `ui.camera`, `overlay.arrow`, `overlay.world`, `overlay.radar`, `overlay.map` and `map.clicks` where it finds the parts of the client they need; `game.data` where it read the game's data files; and `craft.recipes` once the server offers to answer recipe queries. It cannot tell who changed the selection: `world.selection_changed`'s `source` is always `unknown` |
 
-**What each interface draws.** The capabilities a host offers do not change with the interface the
-player chooses, and every interface of the desktop and browser clients draws everything: windows,
-HUDs, toasts, the plugin bar, the host's own windows, labels, nametags, floating text, the arrow,
-world markers and shapes, and marks on the radar and the map where the interface has them; and
-each interface's world map tells the plugins where the player presses it. In every one the player
-unlocks the HUDs from the plugin panel to drag any plugin's HUD where they want it
-([ui.md](ui.md#huds)).
+A plugin's sounds (`audio.play`) play as the game's interface sounds do, under the player's sound
+settings. A desktop or browser client with no sound (`--no-sound`, or no sound device it could open
+at the start) does not offer `audio.play`, and the headless client never does.
+
+## What each interface draws
+
+The capabilities a host offers do not change with the interface the player chooses, and every
+interface of the desktop and browser clients draws everything: windows, HUDs, toasts, the plugin
+bar, the host's own windows, labels, nametags, floating text, the arrow, world markers and shapes,
+and marks on the radar and the map where the interface has them; and each interface's world map
+tells the plugins where the player presses it. In every one the player unlocks the HUDs from the
+plugin panel to drag any plugin's HUD where they want it.
 
 | interface | plugin windows | the host's dialog for a file and its own windows |
 |---|---|---|
-| modern | in the game's own window art (its panels' frame and tab, its buttons, check boxes, scrollbars, sliders, fields and dividers), font, icons and colours, standing among the interface's own windows (a press brings one forward) | as the plugin windows, over them |
-| classic | in the classic interface's own art (its pages' ground and title strip, its buttons, check boxes, scrollbar, choices and dividers), text and colours, over the interface's windows and under its own message box | as the plugin windows, over them |
+| modern | in the game's own window art (its panels' frame and tab, its buttons, check boxes, scrollbars, sliders, fields and dividers), font, icons and colors, standing among the interface's own windows (a press brings one forward) | as the plugin windows, over them |
+| classic | in the classic interface's own art (its pages' ground and title strip, its buttons, check boxes, scrollbar, choices and dividers), text and colors, over the interface's windows and under its own message box | as the plugin windows, over them |
 | Horizon | as Horizon's own windows, in its art: framed, stacked and closed like them, the pad's focus, cancel, tabs and on-screen keyboard working on them, an entry each on the pad's menu; HUDs placed in its HUD layout editor, or dragged while unlocked; commands on its cross hotbars | as Horizon's own windows and dialogs |
 
 Where a part of the game's art is missing from the data (an older or a trimmed set of files), that
-part is drawn plainly in the interface's colours and the rest from the art. Under the modern and
+part is drawn plainly in the interface's colors and the rest from the art. Under the modern and
 the classic interface, which take no pad of their own, the pad drives the plugins' surfaces: the
 d-pad moves a focus among their controls, A presses, B closes the window or refuses the host's
-dialog, the
-shoulder buttons turn tabs and View moves from window to window and to the plugin bar. The focus
-is the player's: a window a plugin opens of its own accord never takes it.
+dialog, the shoulder buttons turn tabs and View moves from window to window and to the plugin bar.
+The focus is the player's: a window a plugin opens of its own accord never takes it.
 
-A file a plugin asks for is the host's dialog under every interface
-([permissions](permissions.md#a-file-the-player-picks)): drawn as a dialog of that interface,
-with the plugin windows still drawn beside it. Nothing else is asked: a plugin the player turns
-on loads at once.
+A file a plugin asks for is the host's dialog under every interface, drawn as a dialog of that
+interface. The headless client has no player to pick one: a request for a file waits there,
+unanswered. [ui.md](ui.md) has the rest of what each interface does with a plugin's windows.
 
-**Where Dereth finds plugins.** The desktop and browser clients load the plugins that are on in
-the plugin panel (`/plugin`). The desktop client finds every package in the `plugins` folder of
-its settings folder and beside the program, each off until the player turns it on, and in each
-folder named with `--offer-plugins <dir>` (the launcher's installs and the player's folders it
-lists), each on the first time the client finds it; a folder named with `--plugins <dir>` loads at
-once. `--no-plugins` starts it with none, `--plugin-dev` reloads a plugin whenever one of its files
-changes, and `--plugin-policy` names the world's [policy](policy.md) (the launcher passes it).
-Stores are kept in the `plugin-store` folder beside it. The headless client loads the folders
-named with `--plugins` and keeps stores where `--plugin-store` says, or in memory. The browser
-client finds the plugin folders and zips the player added on its start page (*Add a plugin
-folder…*), and the plugins installed there from plugin sources, which it keeps in the browser's
-private storage with the stores. Players install plugins from plugin sources
-([sources.md](sources.md)) through the launcher, which keeps them for the desktop client, and on
-the browser client's start page.
+**The retail client** draws a plugin's windows, HUDs, plugin bar and the host's own panel in a layer
+over the whole client, in the game's own window art, as the desktop client draws them over its
+classic interface; they stand over everything the client drew, its own panels and the character
+list included. It draws the arrow under the client's interface, the marks and shapes in the world
+over its view, and the marks on its radar and map, where it finds those parts of the client.
+
+## Where Dereth finds plugins
+
+The desktop and browser clients load the plugins that are on in the plugin panel (`/plugin`). The
+desktop client finds every package in the `plugins` folder of its settings folder and beside the
+program, each off until the player turns it on, and in each folder named with
+`--offer-plugins <dir>` (the launcher's installs and the player's folders it lists), each on the
+first time the client finds it; a folder named with `--plugins <dir>` loads at once. `--no-plugins`
+starts it with none, and `--plugin-dev` reloads a plugin whenever one of its files changes,
+checked once a second.
+
+The retail client, started from the launcher, uses the desktop client's settings folder: it finds
+every package in its `plugins` folder, each off until the player turns it on, and the launcher's
+installs and folders, each on the first time it finds them, as the desktop client does; the
+player's choices, the plugins' stores (`plugin-store`) and their data folders
+(`plugin-data/<id>`) are the same ones the desktop client keeps. A folder named to it as it starts
+loads at once.
+
+The headless client loads the folders named with `--plugins`. The browser client finds the plugin
+folders and zips the player added on its start page (*Add a plugin folder…*), and the plugins
+installed there from plugin sources, which it keeps in the browser's private storage with the
+stores. Players install plugins from plugin sources through the launcher, which keeps them for the
+desktop and retail clients, and on the browser client's start page ([packages.md](packages.md)).
 
 Scripts written for UtilityBelt's scripting run as they are, a script's folder dropped in the
-plugins folder: [ubscript.md](ubscript.md).
+plugins folder, in every Dereth host that runs Lua plugins, the browser's included.
 
-Parts of the plugin interface are ported from MIT-licensed plugins for the retail client; their
-notices are in [THIRD-PARTY.md](THIRD-PARTY.md).
+**Where a plugin's things are kept.** The desktop client keeps stores in the `plugin-store` folder
+beside the plugins, a plugin's data folder at `plugin-data/<id>` in the settings folder, and the
+import folder at `plugin-data/dereth.plugins/import/`. The headless client keeps stores where
+`--plugin-store` says, or in memory, and data folders at `--plugin-data <dir>/<id>`. The ids under
+`dereth.plugins` are kept for the client itself (its plugin panel, its stores and its import
+folder), and the launcher refuses a manifest naming one, as the host does.
+
+**The world's policy.** The launcher hands the world's policy (`plugin_policy`) to the desktop
+client (`--plugin-policy <file or URL>`). The browser client takes the URL from its page
+(`?plugin_policy=https://…`), and the headless client from `--plugin-policy <file>`.
+
+**A profile of a plugin's time.** To see where a Lua plugin's time goes, start the desktop client
+with `DERETH_PLUGIN_PROFILE=1`. Every half minute each plugin writes to the client's log
+(`dereth::plugin` at debug) its entries by event (count, total, longest), the host calls it made by
+operation, and the time its own Lua spent by function and by line.
+
+**The headless client's script** has the plugin panel's controls as verbs: `plugin load <folder or
+zip>`, `plugin unload`, `plugin reload`, `plugin list` and `plugin console`. `dereth-headless
+--help` lists every verb.
+
+## The samples
+
+Thirteen sample plugins are in `dereth/plugins/` of the repository, each walked through in
+[the guide](guide/samples/README.md): an XP meter, a chat logger and filter, a looter driven by a
+loot profile, combat and corpse trackers, ID notices that appraise what drops, a navigator that
+points the way and walks there, a quest tracker, auto-login, multi-client follow, a buffbot, an inventory log and
+tools in the manner of Mag-Tools, an administrator's commands as a window, and an unattended macro
+in the manner of VTank (the Tank), as a reference for automation. [parity.md](parity.md) sets them
+beside the plugins players know, feature by feature.
+
+Parts of the plugin interface follow, and parts of the plugin host and the samples are ported
+from, MIT-licensed plugins for the retail client; their notices are in
+[THIRD-PARTY.md](THIRD-PARTY.md).

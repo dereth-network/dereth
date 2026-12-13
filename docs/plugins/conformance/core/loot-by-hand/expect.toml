@@ -1,4 +1,9 @@
 says = "A click starts a loot: the corpse is opened, only the item the profile cannot decide unseen is appraised, and each keeper is moved to the pack after the one before has arrived."
+[case]
+profile = "core"
+since = "0.2"
+game = "dereth"
+needs = ["input.click", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 5

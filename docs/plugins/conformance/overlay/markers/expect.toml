@@ -1,4 +1,9 @@
 says = "A plugin's markers are kept with what they mark and resolved to where it is each frame; a marker goes when removed or when its time is up, and the arrow's turn and distance are from the character."
+[case]
+profile = "overlay"
+since = "0.3"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 3

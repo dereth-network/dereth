@@ -70,6 +70,7 @@ mod poly;
 mod portals;
 pub mod reach;
 mod region;
+pub mod rooms;
 mod search;
 mod solids;
 mod source;

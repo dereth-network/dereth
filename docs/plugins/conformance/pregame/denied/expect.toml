@@ -1,4 +1,9 @@
 says = "In a world whose policy denies session control, a plugin cannot enter the world for the player."
+[case]
+profile = "pregame"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "outcome.moves", "world.pregame"]
 [scenario]
 world = "scripted"
 seconds = 1

@@ -1,0 +1,18 @@
+says = "A list of places given packed, as parallel lists of numbers, is the same places as the list: a map marker's by map coordinates and by cell and offset, and a batch's triangle; packed lists of different lengths, with a text among their numbers, with a field a place does not have, missing a list, mixing two forms or holding more places than a marker may are refused."
+[case]
+profile = "overlay"
+since = "0.16"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 1
+[expect]
+status = "running"
+console = ["lists of different lengths\tfalse", "a text among the numbers\tfalse", "a field a place does not have\tfalse", "a list missing\tfalse", "two forms mixed\tfalse", "more places than a marker holds\tfalse", "as many as a marker holds\ttrue"]
+overlays = """map conformance.points-packed #1 color=#FF4040 line=[42.20N 33.80E, 42.30N 33.90E]
+map conformance.points-packed #2 color=#FF4040 line=[42.20N 33.80E, 42.30N 33.90E]
+map conformance.points-packed #3 color=#FF4040 line=[0x01D90108 10.0 20.0 0.0, 0x01D90108 14.0 20.0 0.5]
+map conformance.points-packed #4 color=#FF4040 line=[0x01D90108 10.0 20.0 0.0, 0x01D90108 14.0 20.0 0.5]
+batch conformance.points-packed lines=0 rings=0 triangles=1
+"""

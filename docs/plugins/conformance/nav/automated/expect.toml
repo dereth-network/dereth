@@ -1,6 +1,11 @@
 says = "A movement with no gesture behind it needs the world's leave: a world that allows navigation only with a gesture refuses it."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "outcome.moves", "world.any"]
 [scenario]
-world = "scripted"
+world = "any"
 seconds = 1
 [host]
 policy_document = """policy_version = 1

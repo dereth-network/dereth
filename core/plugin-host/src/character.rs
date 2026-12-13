@@ -22,9 +22,6 @@ pub const VITAL_STATS: [(u32, &str); 3] = [(1, "health"), (3, "stamina"), (5, "m
 
 /// The augmentations a character can hold, by the integer property that counts each.
 pub const AUGMENTATIONS: &[(u32, &str)] = &[
-    (215, "stat"),
-    (216, "family_stat"),
-    (217, "innate_family"),
     (218, "innate_strength"),
     (219, "innate_endurance"),
     (220, "innate_coordination"),
@@ -46,7 +43,6 @@ pub const AUGMENTATIONS: &[(u32, &str)] = &[
     (236, "bonus_imbue_chance"),
     (237, "faster_regen"),
     (238, "increased_spell_duration"),
-    (239, "resistance_family"),
     (240, "resistance_slash"),
     (241, "resistance_pierce"),
     (242, "resistance_blunt"),
@@ -73,15 +69,13 @@ pub const AUGMENTATIONS: &[(u32, &str)] = &[
     (334, "luminance_damage_reduction_rating"),
     (335, "luminance_crit_damage_rating"),
     (336, "luminance_crit_reduction_rating"),
-    (337, "luminance_surge_effect_rating"),
     (338, "luminance_surge_chance_rating"),
     (339, "luminance_item_mana_usage"),
     (340, "luminance_item_mana_gain"),
-    (341, "luminance_vitality"),
     (342, "luminance_healing_rating"),
     (343, "luminance_skilled_craft"),
     (344, "luminance_skilled_spec"),
-    (345, "luminance_no_destroy_craft"),
+    (365, "luminance_all_skills"),
 ];
 
 /// A character field by name, or `None` for a field this module does not answer.
@@ -181,6 +175,10 @@ pub fn field(frame: &HookFrame<'_>, key: &str) -> Option<Value> {
         "busy" => {
             Value::from(!frame.world.request_lock.is_idle() || frame.world.magic.busy_count > 0)
         }
+        // A motion the body was given (a stance change, a pickup's rise, a cast's recoil, the end
+        // of a step) still playing out: what the client's own stance change waits for. No body,
+        // nothing animating.
+        "animating" => Value::from(frame.body.is_some_and(|b| b.motions_pending)),
         "game_time" => game_time(frame.server_time),
         "info" => view.character_info().map_or(Value::Nil, |i| {
             Value::map()

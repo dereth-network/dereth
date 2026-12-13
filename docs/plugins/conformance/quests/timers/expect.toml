@@ -1,0 +1,60 @@
+says = "A done contract's time to repeat and a contract's own timer count down on the game's clock from when the server sent them, and the instant each runs out stays put; when the repeat timer runs out the contract reads available with no time left; one sent again starts from its new values; a done contract with no timer reads available when it repeats and done when it does not; the progress line reads Available, In Progress, Done or Done to Repeat as the game's panel does."
+[case]
+profile = "quests"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "server.contract", "world.scripted", "world.scripted.contract", "world.scripted.contracts"]
+[scenario]
+world = "scripted"
+seconds = 12
+contracts = [{ id = 7, stage = 3, repeats_in = 3600, done_in = 600 }, { id = 8, stage = 3 }, { id = 10, stage = 3 }, { id = 11, stage = 2, done_in = 5 }]
+[[contract]]
+id = 7
+name = "Rat Hunt"
+repeats = true
+timed = true
+[[contract]]
+id = 8
+name = "Bone Collector"
+[[contract]]
+id = 10
+name = "Daily Patrol"
+repeats = true
+[[contract]]
+id = 11
+name = "Timed Delivery"
+timed = true
+[[step]]
+after = 1
+say = "/read"
+[[step]]
+after = 4
+say = "/read"
+[[step]]
+after = 6
+contract = { id = 7, stage = 3, repeats_in = 2 }
+[[step]]
+after = 7
+say = "/read"
+[[step]]
+after = 10
+say = "/read"
+[expect]
+console = [
+    "7\twaiting\t3599\t599\ttrue\t3000\tDone (to Repeat)",
+    "8\tdone\tnil\tnil\ttrue\tnil\tDone",
+    "10\tavailable\tnil\tnil\ttrue\tnil\tAvailable",
+    "11\tin_progress\tnil\t4\ttrue\tnil\tIn Progress",
+    "7\twaiting\t3596\t596\ttrue\t3000\tDone (to Repeat)",
+    "8\tdone\tnil\tnil\ttrue\tnil\tDone",
+    "10\tavailable\tnil\tnil\ttrue\tnil\tAvailable",
+    "11\tin_progress\tnil\t1\ttrue\tnil\tIn Progress",
+    "7\twaiting\t1\tnil\tfalse\tnil\tDone (to Repeat)",
+    "8\tdone\tnil\tnil\ttrue\tnil\tDone",
+    "10\tavailable\tnil\tnil\ttrue\tnil\tAvailable",
+    "11\tin_progress\tnil\tnil\ttrue\tnil\tIn Progress",
+    "7\tavailable\tnil\tnil\tfalse\tnil\tAvailable",
+    "8\tdone\tnil\tnil\ttrue\tnil\tDone",
+    "10\tavailable\tnil\tnil\ttrue\tnil\tAvailable",
+    "11\tin_progress\tnil\tnil\ttrue\tnil\tIn Progress",
+]

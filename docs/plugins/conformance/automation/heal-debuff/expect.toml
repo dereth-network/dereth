@@ -1,4 +1,9 @@
 says = "A spell is cast only in magic stance (the library takes up the caster and enters it); a Life spell cast as a heal is automated healing, which a world may allow while it denies buffing; the debuffer casts a debuff on a target once until its recast time has passed."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

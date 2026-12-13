@@ -1,0 +1,8 @@
+id = "conformance.tree-text"
+name = "Conformance: tree text"
+version = "0.1.0"
+contexts = ["pregame", "world"]
+api = "0.16"
+
+[capabilities]
+required = ["ui.window"]

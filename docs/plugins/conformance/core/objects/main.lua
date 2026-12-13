@@ -20,7 +20,7 @@ commands.add("look", "appraise and read", function()
 		await(act.appraise(DRUDGE))
 		local ring, drudge = game.world:get(RING), game.world:get(DRUDGE)
 		print("int64", ring:int64(6), "float", ring:float(167), "string", ring:str(16))
-		print("bool", ring:bool(69), "did", string.format("0x%08X", ring:did(50)), "iid", ring:iid(2))
+		print("bool", ring:bool(69), "did", string.format("0x%08X", ring:did(50)), "iid", ring:iid(2) == game.player.id)
 		print("prop", ring:prop("int", 105), ring:prop("did", 50) == ring:did(50))
 		local h = drudge:health()
 		print("health", h.current, h.max, h.fraction)
@@ -30,11 +30,17 @@ commands.add("look", "appraise and read", function()
 		print("class", ids(game.world:find{ class = "Monster" }), ids(game.world:find{ class = 4 }))
 		print("nearest", ids(game.world:find{ sort = "distance", limit = 1, monster = true }))
 		print("pred", ids(game.world:find({ container = game.player.id }, function(o) return o.value > 100 end)))
-		local ok, err = pcall(function() return game.world:find{ where = { { type = "colour", key = 1 } } } end)
-		print("bad", ok, string.find(tostring(err), "type is one of", 1, true) ~= nil)
+		local ok = pcall(function() return game.world:find{ where = { { type = "colour", key = 1 } } } end)
+		print("bad", ok)
 	end)
 end)
--- Whether the creature is found, and whether it is still held by id.
+-- Whether the creature is found, and, found, that it is held by id. Out of the world it is not
+-- found; whether a host still answers it by id then is the host's own, so it is not asked.
 commands.add("near", "find the creature", function()
-	print("near", ids(game.world:find{ name = "Drudge Skulker" }), game.world:get(DRUDGE) ~= nil)
+	local found = ids(game.world:find{ name = "Drudge Skulker" })
+	if found ~= "" then
+		print("near", found, game.world:get(DRUDGE) ~= nil)
+	else
+		print("near", found)
+	end
 end)

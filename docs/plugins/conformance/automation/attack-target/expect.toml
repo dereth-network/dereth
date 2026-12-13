@@ -1,4 +1,9 @@
 says = "An attack's swing goes only at its target: one whose target stops being selected while the power bar charges (another monster selected, as the client's automatic targeting does when a target's body goes) is dropped, never sent at the new selection, and fails target_gone."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy_document", "input.say", "input.select", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

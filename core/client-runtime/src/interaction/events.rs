@@ -770,6 +770,8 @@ pub fn apply_events_at_boundary(
                 //
                 // Type 4 is the fellowship invitation handled separately below.
                 if m.confirmation_type == 1 {
+                    // A question put to the character: a plugin may answer it too.
+                    game.character_questions.ask(1, m.context_id, &m.text);
                     inter.pending_swear_requests.push((m.context_id, m.text));
                     inter.stats.confirmations_raised += 1;
                     continue;
@@ -778,6 +780,7 @@ pub fn apply_events_at_boundary(
                 // queue, separate from gameplay and allegiance confirmations. Their dialog
                 // contexts are independent, so one can remain open while another is shown.
                 if m.confirmation_type == 4 {
+                    game.character_questions.ask(4, m.context_id, &m.text);
                     inter
                         .pending_fellowship_requests
                         .push((m.context_id, m.text));
@@ -828,6 +831,10 @@ pub fn apply_events_at_boundary(
                     }
                 }
                 inter.stats.confirmations_raised += 1;
+                // A plain Yes/No no plugin's act raised is put to the character: the player's, and
+                // a plugin may answer it too.
+                game.character_questions
+                    .ask(m.confirmation_type, m.context_id, &m.text);
                 inter.pending_server_confirmations.push((
                     m.confirmation_type,
                     m.context_id,
@@ -846,6 +853,8 @@ pub fn apply_events_at_boundary(
                 };
                 // A question a plugin was told is no one's once the server takes it back.
                 game.plugin_questions
+                    .withdrawn(m.confirmation_type, m.context_id);
+                game.character_questions
                     .withdrawn(m.confirmation_type, m.context_id);
                 inter
                     .pending_confirmation_aborts

@@ -1,0 +1,4 @@
+id = "conformance.console-and-libraries"
+name = "Conformance: console and libraries"
+version = "0.1.0"
+api = "0.16"

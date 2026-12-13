@@ -1,0 +1,21 @@
+says = "The floor under the world's light goes when the plugin that set it stops, and the world is drawn with its own light again."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["host.also", "input.unload", "world.scripted", "world.scripted.ambient"]
+[scenario]
+world = "scripted"
+seconds = 2
+ambient = 0x333333
+[host]
+also = ["other"]
+[[step]]
+after = 1
+unload = "conformance.light-reset-other"
+[expect]
+status = "running"
+console = [
+  "the other's\t0x3A3A3A\t0x3A3A3A",
+  "the other gone\t0x333333\t0x000000",
+]

@@ -1737,8 +1737,11 @@ dependencies = [
  "dereth-launch",
  "dereth-physics",
  "dereth-plugin-api",
+ "dereth-plugin-disk",
  "dereth-plugin-host",
+ "dereth-plugin-immediate",
  "dereth-plugin-lua",
+ "dereth-plugin-net",
  "dereth-plugin-wasm",
  "dereth-primitives",
  "dereth-priority",
@@ -1846,6 +1849,7 @@ dependencies = [
  "dereth-landscape",
  "dereth-physics",
  "dereth-plugin-api",
+ "dereth-plugin-disk",
  "dereth-plugin-host",
  "dereth-plugin-lua",
  "dereth-plugin-wasm",
@@ -1877,6 +1881,7 @@ dependencies = [
  "dereth-physics",
  "dereth-plugin-api",
  "dereth-plugin-host",
+ "dereth-plugin-immediate",
  "dereth-plugin-lua",
  "dereth-plugin-ui",
  "dereth-primitives",
@@ -2263,15 +2268,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-plugin-disk"
+version = "0.0.0"
+dependencies = [
+ "dereth-plugin-api",
+ "dereth-plugin-host",
+ "tracing",
+]
+
+[[package]]
 name = "dereth-plugin-host"
 version = "0.0.0"
 dependencies = [
  "dereth-assets",
+ "dereth-audio",
  "dereth-client-contract",
  "dereth-client-model",
  "dereth-client-runtime",
  "dereth-navigation",
  "dereth-plugin-api",
+ "dereth-plugin-immediate",
  "dereth-plugin-lua",
  "dereth-plugin-package",
  "dereth-primitives",
@@ -2284,12 +2300,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-plugin-immediate"
+version = "0.0.0"
+dependencies = [
+ "dereth-plugin-api",
+ "dereth-primitives",
+ "dereth-ui-overlay",
+]
+
+[[package]]
 name = "dereth-plugin-lua"
 version = "0.0.0"
 dependencies = [
  "dereth-plugin-api",
  "mlua",
  "web-time",
+]
+
+[[package]]
+name = "dereth-plugin-net"
+version = "0.0.0"
+dependencies = [
+ "dereth-plugin-api",
+ "dereth-plugin-host",
+ "ureq",
 ]
 
 [[package]]
@@ -2535,6 +2569,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
+ "dereth-audio",
  "dereth-chargen",
  "dereth-client",
  "dereth-client-contract",
@@ -2550,6 +2585,7 @@ dependencies = [
  "dereth-physics",
  "dereth-plugin-api",
  "dereth-plugin-host",
+ "dereth-plugin-immediate",
  "dereth-plugin-lua",
  "dereth-plugin-wasm",
  "dereth-primitives",
@@ -2563,6 +2599,7 @@ dependencies = [
  "dereth-world-data",
  "toml",
  "winit",
+ "wit-parser",
 ]
 
 [[package]]

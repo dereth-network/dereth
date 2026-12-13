@@ -6,9 +6,11 @@
 //! `dereth-client-runtime`, `dereth-client-model`, `dereth-rules`,
 //! `dereth-client-contract`, `dereth-client-net`, `dereth-input`, `dereth-ui`, `dereth-ui-screens`,
 //! `dereth-primitives`, `dereth-dat`, `dereth-physics`, `dereth-transport`, `dereth-protocol`), and
-//! the plugin host a conformance case runs (`dereth-plugin-api`, `dereth-plugin-host`,
-//! `dereth-plugin-lua` and `dereth-plugin-wasm`, with `toml` for the cases' expectations, and `dereth-assets` for the scripted
-//! world's spell table, and `dereth-navigation` for its journeys).
+//! the plugin host its plugin driver runs (`dereth-plugin-api`, `dereth-plugin-host`,
+//! `dereth-plugin-lua` and `dereth-plugin-wasm`, and `dereth-plugin-immediate` for the
+//! input on a plugin's own windows, `dereth-assets` for the scripted world's spell table,
+//! `dereth-navigation` for its journeys and `dereth-audio` for its game sounds, with `toml` for
+//! the conformance cases' expectations).
 //! **Used by** nothing: it is a workspace member only so its tests are built and run.
 //!
 //! **Must never** be depended on from any crate's `src/` or from `tools/`, and it holds no oracle
@@ -23,8 +25,8 @@
 //! | [`golden`] | one output file per run instead of a dozen counters |
 //! | [`Inbound::from_corpus`] | messages from the recorded corpus, whose bytes are proved once |
 //! | [`input_steps`] | the action and input driver scenarios share |
-//! | [`plugins`], [`conformance`] | the plugin host over a replayed recording, and the spec's conformance cases run on it |
-//! | [`plugin_reference`] | the plugin reference pages of the spec, generated from the plugin interface's code |
+//! | [`plugins`], [`conformance`] | the plugin host over a replayed recording, and the plugin conformance cases run on it |
+//! | [`plugin_reference`] | the plugin reference pages, generated from the plugin interface's code |
 //!
 //! ```no_run
 //! use dereth_testkit::{HeadlessClient, Given, Inbound, Player};
@@ -67,6 +69,7 @@ pub mod plugin_reference;
 pub mod plugins;
 pub mod replay;
 mod scenarios;
+pub mod scripted_keys;
 pub mod scripted_travel;
 pub mod tier_census;
 pub mod ui_snapshot;

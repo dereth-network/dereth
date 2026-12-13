@@ -1,0 +1,15 @@
+-- Hold the forward key, turn twice while it is held, and let it go: the key stays held through
+-- both turns, and its motion is still pending until let go.
+commands.add("go", "run, turn and let go", function()
+	task.spawn(function()
+		local p = nav.motion("forward")
+		task.sleep(300)
+		print("wide", (pawait(nav.face(90))))
+		print("narrow", (pawait(nav.face(100))))
+		print("motion", p.state)
+		task.sleep(300)
+		nav.release("forward")
+		local ok = pawait(p)
+		print("released", ok)
+	end)
+end)

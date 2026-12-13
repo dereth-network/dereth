@@ -44,9 +44,10 @@ use dereth_world_data::land_source::DatLandSource;
 
 use crate::planning::{Answer, Goal, Job, Planning};
 
+pub mod feed;
 mod places;
 mod recalls;
-pub use places::PlaceSeen;
+pub use places::{PlaceSeen, PlacesFrame, RECALL_KINDS};
 pub use recalls::{recall_set_off, TIES};
 mod published;
 #[cfg(test)]
@@ -135,10 +136,20 @@ pub enum TravelRequest {
     /// Use each recall whose destination is not yet known, to learn it.
     LearnRecalls { id: u64 },
     /// The walking route there, round what stands in the way and through doors, planned but not
-    /// walked.
-    Route { id: u64, target: TravelTarget },
+    /// walked: from `from` (the character when `None`), ending within `near` metres of the target
+    /// when given (an object's at least [`OBJECT_REACH`]).
+    Route {
+        id: u64,
+        target: TravelTarget,
+        from: Option<Position>,
+        near: Option<f32>,
+    },
     /// End journey `id` with `reason`.
     Cancel { id: u64, reason: String },
+    /// What ground `at` is on, and the stretch of it a walk joins.
+    Where { id: u64, at: Position },
+    /// The rooms of the dungeon or building `at` is in, and the ways between them.
+    Rooms { id: u64, at: Position },
 }
 
 /// One leg of a journey, as shown and told.
@@ -249,6 +260,62 @@ pub struct TravelPlan {
     pub seconds: f32,
 }
 
+/// What ground a place is on, and the stretch of it a walk joins.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TravelWhere {
+    /// The place asked about.
+    pub at: Position,
+    /// What ground it is: outdoors, a building's inside or a dungeon; `None` for an inside the
+    /// client cannot tell.
+    pub kind: Option<GroundKind>,
+    /// The stretch of ground a walk from it reaches, by a name of the client's own: two places of
+    /// the same name are joined by walking. `None` where it cannot tell.
+    pub area: Option<String>,
+}
+
+/// What ground a place is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroundKind {
+    Outdoors,
+    Building,
+    Dungeon,
+}
+
+impl GroundKind {
+    /// Its name, as a plugin reads it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Outdoors => "outdoors",
+            Self::Building => "building",
+            Self::Dungeon => "dungeon",
+        }
+    }
+}
+
+impl TravelWhere {
+    /// What `at` is, from the realm the client's planner reads it in.
+    #[must_use]
+    pub fn of(at: Position, realm: Option<dereth_navigation::Realm>) -> Self {
+        use dereth_navigation::Realm;
+        let outdoors = at.cell.0 & 0xFFFF < 0x0100;
+        let kind = match (outdoors, realm) {
+            (true, _) => Some(GroundKind::Outdoors),
+            (false, Some(Realm::Outdoors | Realm::Land(_))) => Some(GroundKind::Building),
+            (false, Some(_)) => Some(GroundKind::Dungeon),
+            (false, None) => None,
+        };
+        let area = realm.map(|r| match r {
+            Realm::Outdoors => String::from("outdoors"),
+            Realm::Land(region) => format!("land:{region}"),
+            Realm::Dungeon(block) => format!("dungeon:{block:04X}"),
+            Realm::Part(cell) => format!("part:{:08X}", cell.0),
+            Realm::Set { part, set } => format!("part:{:08X}:{set}", part.0),
+        });
+        Self { at, kind, area }
+    }
+}
+
 /// A walking route, planned but not walked: the client's own planner's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TravelRoute {
@@ -349,6 +416,13 @@ pub enum TravelEvent {
     Route {
         id: u64,
         route: Result<TravelRoute, String>,
+    },
+    /// The answer to [`TravelRequest::Where`].
+    Where { id: u64, place: TravelWhere },
+    /// The answer to [`TravelRequest::Rooms`]; `None` where the cells cannot be read.
+    Rooms {
+        id: u64,
+        rooms: Option<dereth_navigation::rooms::Rooms>,
     },
     /// Leg `index` began.
     Leg {
@@ -1407,10 +1481,17 @@ pub struct Travel {
     /// not read.
     reaches: HashMap<(u32, u32), Option<f32>>,
     planning: Option<Planning>,
+    /// The bound the planning keeps its dungeon regions within, where one is asked for
+    /// ([`Self::bound_regions`]).
+    region_bound: Option<usize>,
     /// The planning's next job number.
     jobs: u64,
     /// Walking routes asked for (`TravelRequest::Route`): the job, and the request it answers.
     routes_asked: BTreeMap<u64, u64>,
+    /// Places asked about (`TravelRequest::Where`): the job, and the request and place it answers.
+    wheres_asked: BTreeMap<u64, (u64, Position)>,
+    /// Rooms asked for (`TravelRequest::Rooms`): the job, and the request it answers.
+    rooms_asked: BTreeMap<u64, u64>,
     /// Plans asked for (`TravelRequest::Plan`): the job, and the request it answers.
     plans_asked: BTreeMap<u64, u64>,
     /// The objects last handed to the planning: id, kind and where, to tell when they change.
@@ -1491,8 +1572,11 @@ impl Travel {
             body: Vec::new(),
             reaches: HashMap::new(),
             planning: None,
+            region_bound: None,
             jobs: 0,
             routes_asked: BTreeMap::new(),
+            wheres_asked: BTreeMap::new(),
+            rooms_asked: BTreeMap::new(),
             plans_asked: BTreeMap::new(),
             obstacles_sent: Vec::new(),
             fences: Vec::new(),
@@ -1680,12 +1764,25 @@ impl Travel {
         })
     }
 
+    /// Keep the planning's dungeon regions within `bytes`, as
+    /// [`dereth_navigation::NavWorld::bound_regions`] does, from the planning's start on (or now,
+    /// where it has started). A travel with no bound, as made, keeps every one.
+    pub fn bound_regions(&mut self, bytes: usize) {
+        self.region_bound = Some(bytes);
+        if let Some(p) = self.planning.as_mut() {
+            p.ask(Job::BoundRegions(bytes));
+        }
+    }
+
     /// The planning, started over `land` the first time it is needed: false when the world's
     /// data does not read.
     fn planning(&mut self, land: &Arc<DatLandSource>, store: &Arc<RetailDatStore>) -> bool {
         if self.planning.is_none() {
             match Planning::new(land, store, self.files.tiles.clone()) {
-                Ok(p) => {
+                Ok(mut p) => {
+                    if let Some(bytes) = self.region_bound {
+                        p.ask(Job::BoundRegions(bytes));
+                    }
                     self.planning = Some(p);
                     // The objects already known (the doors, the creatures near): the first plan
                     // goes round them as any later one does.
@@ -3232,6 +3329,7 @@ impl Travel {
             to: Goal::Place(*to),
             reach,
             snap: reach.is_none().then_some(6.0),
+            from_snap: None,
         });
         self.release_keys(out);
         if let Some(t) = self.trip.as_mut() {
@@ -3634,6 +3732,19 @@ impl Travel {
                         tracing::info!(target: "travel", "put back {n} places taken out");
                     }
                 }
+                Answer::Where { id, realm } => {
+                    if let Some((request, at)) = self.wheres_asked.remove(&id) {
+                        self.events.push(TravelEvent::Where {
+                            id: request,
+                            place: TravelWhere::of(at, realm),
+                        });
+                    }
+                }
+                Answer::Rooms { id, rooms } => {
+                    if let Some(request) = self.rooms_asked.remove(&id) {
+                        self.events.push(TravelEvent::Rooms { id: request, rooms });
+                    }
+                }
             }
         }
     }
@@ -3678,13 +3789,24 @@ impl Travel {
                         self.wall,
                     ));
                 }
-                TravelRequest::Route { id, target } => {
+                TravelRequest::Route {
+                    id,
+                    target,
+                    from,
+                    near,
+                } => {
                     let asked = (|| {
-                        let from = input.at.ok_or("no_position")?;
+                        // A start the plugin gives is taken to a place to stand, as its goal is.
+                        let from_snap = from.is_some().then_some(12.0);
+                        let from = from.or(input.at).ok_or("no_position")?;
                         let goal = Self::goal_of(target, input).ok_or("no_target")?;
                         input.land.ok_or("no_world")?;
-                        let reach =
-                            matches!(target, TravelTarget::Object(_)).then_some(OBJECT_REACH);
+                        let reach = match (target, near) {
+                            (TravelTarget::Object(_), near) => {
+                                Some(near.map_or(OBJECT_REACH, |n| n.max(OBJECT_REACH)))
+                            }
+                            (_, near) => near,
+                        };
                         let job = self.job();
                         self.planning.as_mut().ok_or("no_world")?.ask(Job::Route {
                             id: job,
@@ -3692,6 +3814,7 @@ impl Travel {
                             to: goal,
                             reach,
                             snap: Some(12.0),
+                            from_snap,
                         });
                         Ok::<_, &str>(job)
                     })();
@@ -3703,6 +3826,29 @@ impl Travel {
                             id,
                             route: Err(e.to_owned()),
                         }),
+                    }
+                }
+                TravelRequest::Where { id, at } => {
+                    let job = self.job();
+                    match self.planning.as_mut() {
+                        Some(planning) => {
+                            planning.ask(Job::Where { id: job, at });
+                            self.wheres_asked.insert(job, (id, at));
+                        }
+                        None => self.events.push(TravelEvent::Where {
+                            id,
+                            place: TravelWhere::of(at, None),
+                        }),
+                    }
+                }
+                TravelRequest::Rooms { id, at } => {
+                    let job = self.job();
+                    match self.planning.as_mut() {
+                        Some(planning) => {
+                            planning.ask(Job::Rooms { id: job, at });
+                            self.rooms_asked.insert(job, id);
+                        }
+                        None => self.events.push(TravelEvent::Rooms { id, rooms: None }),
                     }
                 }
                 TravelRequest::LearnRecalls { id } => {
@@ -4381,6 +4527,7 @@ impl Travel {
             to: Goal::Place(target),
             reach: None,
             snap: Some(6.0),
+            from_snap: None,
         });
         if let Some(t) = self.trip.as_mut() {
             t.ahead = Some((id, None));
@@ -7158,6 +7305,8 @@ mod tests {
             travel.request(TravelRequest::Route {
                 id,
                 target: TravelTarget::Place(scene.to),
+                from: None,
+                near: None,
             });
             let mut cost = Cost {
                 frames: 0,
@@ -7307,6 +7456,7 @@ mod tests {
             to: Goal::Cell(upstairs),
             reach: None,
             snap: None,
+            from_snap: None,
         });
         match planning.answers_waited().as_slice() {
             [Answer::Route {

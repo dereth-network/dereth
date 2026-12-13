@@ -15,14 +15,20 @@ use crate::platform::host::Host;
 /// What the shell keeps for the plugins from one frame to the next.
 #[derive(Debug, Default)]
 pub(crate) struct PluginSurface {
-    /// Which of Ctrl, Shift and Alt are held, for the plugins' hotkeys.
-    modifiers: (bool, bool, bool),
+    /// Which of Ctrl, Shift and Alt are held, for the plugins' hotkeys and their own windows.
+    pub(super) modifiers: (bool, bool, bool),
     /// The plugin host's windows as an interface that seats them itself keeps them.
     views: ViewCache,
     /// Which of the plugins' world labels the world hides, from the depth at their anchors.
     pub(crate) occlusion: dereth_plugin_ui::LabelOcclusion,
     /// The plugins' layer over the modern and the classic interface.
     pub(crate) layer: super::plugin_layer::LayerHost,
+    /// The plugins' windows of their own drawing, over every interface's own windows.
+    pub(crate) immediate: super::plugin_immediate::ImmediateHost,
+    /// What the player carries on the pointer, between the interface and the plugins' windows.
+    pub(crate) drag: super::plugin_drag::Drags,
+    /// The player's keys as the plugins reach them.
+    pub(crate) keys: super::plugin_bindings::PluginKeys,
     /// The client's own question this frame, for the layer to ask (Horizon asks it itself).
     question: Option<dereth_client_runtime::dialogs::HostQuestion>,
     /// Whether the pictures a journey is laid on the ground with are uploaded.
@@ -506,7 +512,42 @@ pub(super) fn host_mut<'a, H: Host>(cx: &'a mut Cx<'_, H>) -> Option<&'a mut Plu
         .map(|h| &mut h.host)
 }
 
+/// The objects the player picked for the plugins since the last frame (the Pick for Plugins key),
+/// told to the plugins that listen.
+pub(super) fn tell_world_picks<H: Host>(cx: &mut Cx<'_, H>) {
+    let picks = cx.take_plugin_picks();
+    if let Some(host) = host_mut(cx) {
+        for object in picks {
+            host.world_pick(object);
+        }
+    }
+}
+
 impl<H: Host> ClientShell<H> {
+    /// Each frame: the plugins' windows of their own drawing, their textures uploaded and their
+    /// frames lowered for this frame's overlay.
+    pub(super) fn follow_immediate(&mut self, cx: &mut Cx<'_, H>) {
+        let size = cx.present().size();
+        let (changes, copied) = match host_mut(cx) {
+            Some(host) => (
+                self.plugins.immediate.frame(host, size),
+                host.take_immediate_copies().pop(),
+            ),
+            None => {
+                self.plugins.immediate.items.clear();
+                (Vec::new(), None)
+            }
+        };
+        super::plugin_immediate::ImmediateHost::apply(changes, cx.present_mut());
+        // What a plugin copied goes on the clipboard, the last of this frame's.
+        if let Some(text) = copied {
+            use crate::clipboard::HostClipboard;
+            if let Err(e) = self.shared.host_clipboard.set_text(&text) {
+                tracing::debug!("a plugin's copy did not reach the clipboard: {e:?}");
+            }
+        }
+    }
+
     /// Each frame, once the interface shown is settled: whether it draws the plugin windows, the
     /// player's answer to the host's dialog for a file, then the dialog to show now (Horizon
     /// shows it in its own top tier, every other interface in the plugins' layer); and for an interface
@@ -552,6 +593,10 @@ impl<H: Host> ClientShell<H> {
         let (views, bar, at) = match host_mut(cx) {
             Some(host) => {
                 super::apply_retail_ui(shell, &mut self.modern.retail_ui_before, &host.retail_ui());
+                for (page, open) in host.take_page_requests() {
+                    set_modern_page(&mut shell.ui, &page, open);
+                }
+                host.set_retail_pages(modern_pages(&shell.ui));
                 for input in layer.layer.take_inputs() {
                     deliver(host, input);
                 }
@@ -621,6 +666,10 @@ impl<H: Host> ClientShell<H> {
                     .collect();
                 if let Some(ui) = self.classic.active_mut() {
                     ui.set_retail_hidden(&hidden);
+                    for (page, open) in host.take_page_requests() {
+                        ui.set_retail_page(&page, open);
+                    }
+                    host.set_retail_pages(ui.retail_pages());
                     for click in ui.take_map_clicks() {
                         host.map_click(&click);
                     }
@@ -730,6 +779,10 @@ impl<H: Host> ClientShell<H> {
             })
             .collect();
         ui.set_retail_ui(&asked);
+        for (page, open) in host.take_page_requests() {
+            ui.set_retail_page(&page, open);
+        }
+        host.set_retail_pages(ui.retail_pages());
         let (places, sizes, bar) = ui.plugin_places();
         remember_places(host, &places, &sizes, bar);
         for ((plugin, window), (x, y)) in window_places(host) {
@@ -758,14 +811,16 @@ impl<H: Host> ClientShell<H> {
         ui.set_plugins(frame);
     }
 
-    /// The plugins' marks in the world: a world marker's dot and a shape's outline, drawn by the
-    /// world against its depth under whichever interface is shown; the plugins' paths and a shown
+    /// The plugins' marks in the world: a world marker's dot, a shape's outline and each plugin's
+    /// batch of filled triangles, drawn by the world against its depth under whichever interface is
+    /// shown; the plugins' paths and a shown
     /// journey's trail, drawn through the world; and the journey's end, marked as a selection is.
     pub(super) fn plugin_world_marks(&mut self, cx: &mut Cx<'_, H>) {
         use dereth_client_contract::overlay::{OverlaySpace, OverlayTexture, PathLook};
         use dereth_plugin_host::overlay::{Kind, ShapeKind};
         use dereth_ui_kit::trail;
         let mut marks = Vec::new();
+        let mut fills = Vec::new();
         let (mut trails, mut goals, mut time) = (Vec::new(), Vec::new(), 0.0);
         // The plugins' paths: each line, its style, and its picture (its texture and width over
         // height); and the pictures new this frame, decoded, to upload.
@@ -789,6 +844,17 @@ impl<H: Host> ClientShell<H> {
                 })
             };
             time = host.overlays().time;
+            // Each plugin's batch of world drawing, as filled triangles in the drawing's space.
+            let place = |p: &dereth_primitives::Position| core.render_point(p);
+            fills = host
+                .batches()
+                .iter()
+                .map(|(_, b)| crate::present::WorldFill {
+                    vertices: b.triangles(&place),
+                    on_top: b.on_top,
+                })
+                .filter(|f| !f.vertices.is_empty())
+                .collect();
             for m in &host.overlays().markers {
                 match m.kind {
                     Kind::World => {
@@ -859,6 +925,7 @@ impl<H: Host> ClientShell<H> {
             }
         }
         cx.present_mut().set_world_marks(marks);
+        cx.present_mut().set_world_fills(fills);
         let (present, ws) = cx.present_with_world();
         // The wisp leaves the body at its middle: the player's height, as its setup and scale
         // stand it.
@@ -1214,6 +1281,8 @@ pub(super) fn plugin_hotkey<H: Host>(
         return false;
     };
     let (ctrl, shift, alt) = *m;
+    // As a hotkey would name it, for a key a plugin asked the player for.
+    shell.plugins.keys.last_key = Some((ctrl, shift, alt, name.clone()));
     if !(ctrl || alt) {
         return false;
     }
@@ -1235,6 +1304,61 @@ pub(super) fn plugin_hotkey<H: Host>(
     match hit {
         Some(h) => host.press_hotkey(&h.plugin, &h.node).is_ok(),
         None => false,
+    }
+}
+
+/// The game's pages under the modern interface, by the toggle keys each answers: a page is the panels
+/// registered for its key, open when one of them shows.
+const MODERN_PAGES: &[(&str, &[&str])] = &[
+    ("inventory", &["ToggleInventoryPanel"]),
+    ("character", &["ToggleAttributesPanel", "ToggleSkillsPanel"]),
+    ("spellbook", &["ToggleSpellbookPanel"]),
+    ("effects", &["TogglePositiveEffectsPanel"]),
+    ("map", &["ToggleMapPanel"]),
+    ("social", &["ToggleSocialPanel"]),
+    ("fellowship", &["ToggleFellowshipPanel"]),
+    ("quests", &["ToggleContractsPanel", "ToggleJournalPanel"]),
+    ("character_info", &["ToggleCharacterInfoPanel"]),
+    ("options", &["ToggleOptionsPanel"]),
+    ("help", &["ToggleUrgentAssistancePanel"]),
+];
+
+/// The toggle key of `page` the interface's panels answer, if any does.
+fn modern_page_key(ui: &dereth_ui::UiSystem, page: &str) -> Option<u32> {
+    let (_, keys) = MODERN_PAGES.iter().find(|(p, _)| *p == page)?;
+    keys.iter()
+        .filter_map(|k| dereth_client_contract::actions::names::action_for_enum_name(k))
+        .map(|a| a.0)
+        .find(|a| !ui.input_action_listeners(*a).is_empty())
+}
+
+/// The game's pages the modern interface has, and whether each is open.
+pub(super) fn modern_pages(ui: &dereth_ui::UiSystem) -> Vec<(String, bool)> {
+    MODERN_PAGES
+        .iter()
+        .filter_map(|(page, _)| {
+            let key = modern_page_key(ui, page)?;
+            let open = ui
+                .input_action_listeners(key)
+                .iter()
+                .any(|h| ui.is_visible(*h));
+            Some(((*page).to_owned(), open))
+        })
+        .collect()
+}
+
+/// A plugin opens or closes one of the game's pages under the modern interface, as its toggle key
+/// would; a page already as asked, or one the interface lacks, is left alone.
+fn set_modern_page(ui: &mut dereth_ui::UiSystem, page: &str, open: bool) {
+    let Some(key) = modern_page_key(ui, page) else {
+        return;
+    };
+    let shown = ui
+        .input_action_listeners(key)
+        .iter()
+        .any(|h| ui.is_visible(*h));
+    if shown != open {
+        ui.dispatch_input_action(key);
     }
 }
 

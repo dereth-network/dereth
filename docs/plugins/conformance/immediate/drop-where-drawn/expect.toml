@@ -1,0 +1,54 @@
+says = "A game object let go over a plugin's own window reaches the plugin only where the window is drawn at least at the visible minimum: over a window that takes the pointer but shows nothing there, or is drawn too faint to see, the drop is the host's, and the plugin hears nothing and has no gesture of it; over a window drawn behind those, the plugin hears the drop, a gesture of the player's."
+[case]
+profile = "immediate"
+since = "0.16"
+game = "dereth"
+needs = ["host.policy_document", "input.drop", "input.pick_up", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 8
+[[object]]
+id = 0x80000060
+name = "Bread"
+type = "food"
+container = "player"
+[host]
+policy_document = """policy_version = 1
+[automation]
+craft = "interactive-only"
+"""
+[[step]]
+after = 1
+pick_up = 0x80000060
+[[step]]
+after = 2
+drop = [500, 400]
+[[step]]
+after = 3
+pick_up = 0x80000060
+[[step]]
+after = 4
+drop = [700, 400]
+[[step]]
+after = 5
+pick_up = 0x80000060
+[[step]]
+after = 6
+drop = [150, 150]
+[expect]
+status = "running"
+console = [
+	"carrying\t2147483744",
+	"carrying\tnil",
+	"transparent\tactivation\t0",
+	"transparent move\tfalse\tdenied_by_world",
+	"carrying\t2147483744",
+	"carrying\tnil",
+	"faint\tactivation\t0",
+	"faint move\tfalse\tdenied_by_world",
+	"carrying\t2147483744",
+	"dropped\t1\t2147483744\t150\t150\ttrue",
+	"carrying\tnil",
+	"seen move\ttrue\tnil",
+]
+sent = ["put_item_in_container 0x80000060 0x50000001 0"]

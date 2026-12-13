@@ -1,0 +1,14 @@
+says = "A plugin whose manifest does not name audio.play may not play a sound: the call is an error and nothing plays."
+[case]
+profile = "audio"
+since = "0.11"
+game = "dereth"
+needs = ["world.scripted", "world.scripted.sounds"]
+[scenario]
+world = "scripted"
+seconds = 2
+sounds = [0x0A000001]
+[expect]
+status = "running"
+console = ["unnamed\tfalse\ttrue"]
+played = []

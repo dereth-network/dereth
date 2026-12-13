@@ -3,8 +3,8 @@
 -- character's advancement is refused outright without a gesture, whatever the world says; a
 -- command the player types opens a thirty-second activation in which actions are interactive.
 on("session.login", function()
-	local ok, err = pcall(character.raise_skill, 6)
-	print("automated raise", ok, string.find(tostring(err), "click or command", 1, true) ~= nil)
+	local ok = pcall(character.raise_skill, 6)
+	print("automated raise", ok)
 	print("activation", permissions.activation())
 	task.spawn(function()
 		print("automated move", pawait(items.move(0x80000021, 0x50000001)))

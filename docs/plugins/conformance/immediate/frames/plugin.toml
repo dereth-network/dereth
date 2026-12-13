@@ -1,0 +1,8 @@
+id = "conformance.immediate-frames"
+name = "Own windows (frames)"
+version = "0.1.0"
+api = "0.8"
+contexts = ["pregame", "world"]
+
+[capabilities]
+required = ["ui.immediate"]

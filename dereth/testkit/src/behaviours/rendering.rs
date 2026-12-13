@@ -691,6 +691,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-floor-under-the-worlds-light-lifts-an-enclosed-room-and-leaves-a-brighter-place-as-it-is",
+        says: "With a floor under the world's ambient light (a plugin's, through world.light), \
+               each channel of the ambient the world is drawn with is at least the floor's: an \
+               enclosed room, whose own ambient is the flat 0.2 white, is drawn with the floor's \
+               ambient and brighter, while outdoors at noon, whose ambient is brighter than the \
+               floor, is drawn as it is. The light without the floor is still read as the room's \
+               own.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-RENDER-LIGHT-FLOOR"),
+        station: "dereth-client::gpu::rendering::light_floor::a_floor_under_the_worlds_light_lifts_an_enclosed_room_and_leaves_noon_outdoors_as_it_is",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-light-shines-only-from-the-rooms-the-players-room-sees",
         says: "A lit object in a room that the player's room cannot see lights nothing, however \
                near it stands: in a room of the drudges' hideout, the exit portal's purple light \

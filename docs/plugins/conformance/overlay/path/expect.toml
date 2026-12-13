@@ -1,4 +1,9 @@
 says = "A plugin draws a path in the world: kept by the host, which starts it at the character and draws it a short step apart as far as its reach, in its look; a path of one point, a look not known, a picture the plugin does not have and a seventeenth path are refused."
+[case]
+profile = "overlay"
+since = "0.7"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 2

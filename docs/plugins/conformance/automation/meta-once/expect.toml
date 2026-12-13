@@ -1,6 +1,11 @@
 says = "A meta checked by VTank's rule runs every true rule of its state, each once per stay in it; setting the state it is in enters it again and its rules run again."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["world.any"]
 [scenario]
-world = "scripted"
+world = "any"
 seconds = 2
 [expect]
 status = "running"

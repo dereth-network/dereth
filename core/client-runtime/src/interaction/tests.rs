@@ -1580,3 +1580,58 @@ fn a_use_of_the_world_made_before_the_arrival_waits_for_it_and_the_players_own_d
     assert_eq!(frame(&mut inter, &mut game, 14.0, None), vec![]);
     assert_eq!(inter.held_uses(), 0);
 }
+
+/// Behaviour: plugins.events.the-players-pick-in-the-world-tells-the-object-and-leaves-the-selection
+#[test]
+fn a_pick_for_plugins_is_kept_for_them_and_neither_selects_nor_lights_the_object() {
+    let mut game = dereth_client_model::World::new();
+    let target = ObjectId(42);
+    game.tables
+        .weenies
+        .insert(target, dereth_client_model::weenie::Weenie::new(target));
+    game.selected = Some(ObjectId(99));
+    let mut inter = Interaction::new();
+    inter.note_cursor((100, 100));
+    assert!(inter.pick_for_plugins((800, 600)));
+    assert_eq!(inter.reason, SearchReason::PluginPick);
+    // A click's search can't take its place while it is in flight.
+    assert!(!inter.pick_for_plugins((800, 600)));
+    inter.pick.set_found_object(target, 1);
+    inter.on_world_object_found(target, &mut game, ServerTime(1.0));
+    assert_eq!(inter.reason, SearchReason::None);
+    assert_eq!(game.selected, Some(ObjectId(99)));
+    assert!(inter.take_pending_lighting().is_empty());
+    assert!(inter.pending_requests().is_empty());
+    assert_eq!(inter.take_plugin_picks(), vec![target]);
+    assert!(inter.take_plugin_picks().is_empty());
+    // Over nothing: no pick is told.
+    assert!(inter.pick_for_plugins((800, 600)));
+    inter.on_world_object_found(ObjectId(0), &mut game, ServerTime(2.0));
+    assert!(inter.take_plugin_picks().is_empty());
+    // Off the game's view (a window over it): no search starts.
+    inter.note_pointer_over_game_view(false);
+    assert!(!inter.pick_for_plugins((800, 600)));
+}
+
+/// Behaviour: plugins.events.a-selection-change-says-who-made-it
+#[test]
+fn a_click_in_the_world_selects_as_the_mouse_and_the_object_going_away_clears_as_the_client() {
+    use dereth_client_model::selection::SelectionSource;
+    let mut game = dereth_client_model::World::new();
+    let target = ObjectId(42);
+    game.tables
+        .weenies
+        .insert(target, dereth_client_model::weenie::Weenie::new(target));
+    assert_eq!(game.selection_source, SelectionSource::Unknown);
+    let mut inter = Interaction::new();
+    inter.reason = SearchReason::Select;
+    inter.pick.set_found_object(target, 1);
+    inter.on_world_object_found(target, &mut game, ServerTime(1.0));
+    assert_eq!(game.selected, Some(target));
+    assert_eq!(game.selection_source, SelectionSource::Mouse);
+    // What the client changes after the click is its own again.
+    assert_eq!(game.selecting_for, SelectionSource::Client);
+    game.delete_object(target, ServerTime(2.0), &mut dereth_client_model::NullSink);
+    assert_eq!(game.selected, None);
+    assert_eq!(game.selection_source, SelectionSource::Client);
+}

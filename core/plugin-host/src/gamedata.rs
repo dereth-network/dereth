@@ -3,7 +3,11 @@
 //!
 //! The host reads nothing itself: a product that has the game's data files hands it a
 //! [`PluginGameData`], which answers a record's bytes by id, and the host decodes them with the
-//! game-data decoders. A host without the files offers no `game.data`.
+//! game-data decoders. A host without the files offers no `game.data`. A product that keeps file
+//! reads off its thread may answer that a record is still being read ([`Read::Pending`]); the
+//! operation then answers pending ([`Pending`]), and the plugin asks again.
+
+use std::cell::Cell;
 
 use dereth_assets::world::{CellLandblock, EnvCell, LandblockInfo};
 use dereth_assets::{Decode, Environment, Region};
@@ -15,6 +19,81 @@ use dereth_primitives::DataId;
 pub trait PluginGameData: std::fmt::Debug {
     fn read_cell(&self, id: u32) -> Option<Vec<u8>>;
     fn read_portal(&self, id: u32) -> Option<Vec<u8>>;
+
+    /// The cell file's record `id` as the product has it at `now` (the host's frame clock, in
+    /// seconds): its bytes, none, or still being read. One that reads on the call, as the default
+    /// does, never answers pending.
+    fn cell_now(&self, id: u32, now: f64) -> Read {
+        let _ = now;
+        self.read_cell(id).map_or(Read::Absent, Read::Bytes)
+    }
+
+    /// The portal file's record `id` as the product has it at `now`, as [`Self::cell_now`].
+    fn portal_now(&self, id: u32, now: f64) -> Read {
+        let _ = now;
+        self.read_portal(id).map_or(Read::Absent, Read::Bytes)
+    }
+}
+
+/// A record of the game's data as a product has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Read {
+    /// Its bytes.
+    Bytes(Vec<u8>),
+    /// The data has no such record.
+    Absent,
+    /// It is being read: asked again later, the product has it, or knows there is none.
+    Pending,
+}
+
+/// A record the answer needs is still being read: the operation answers pending, and asked again
+/// (from the next frame on), the record or nil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pending;
+
+/// The reads one answer makes, noting whether any was still being read.
+struct Reader<'a> {
+    data: &'a dyn PluginGameData,
+    now: f64,
+    pending: Cell<bool>,
+}
+
+impl Reader<'_> {
+    fn new(data: &dyn PluginGameData, now: f64) -> Reader<'_> {
+        Reader {
+            data,
+            now,
+            pending: Cell::new(false),
+        }
+    }
+
+    fn read(&self, r: Read) -> Option<Vec<u8>> {
+        match r {
+            Read::Bytes(b) => Some(b),
+            Read::Absent => None,
+            Read::Pending => {
+                self.pending.set(true);
+                None
+            }
+        }
+    }
+
+    fn read_cell(&self, id: u32) -> Option<Vec<u8>> {
+        self.read(self.data.cell_now(id, self.now))
+    }
+
+    fn read_portal(&self, id: u32) -> Option<Vec<u8>> {
+        self.read(self.data.portal_now(id, self.now))
+    }
+
+    /// `answer`, unless a read it made is still being read.
+    fn answer(&self, answer: Value) -> Result<Value, Pending> {
+        if self.pending.get() {
+            Err(Pending)
+        } else {
+            Ok(answer)
+        }
+    }
 }
 
 /// No game data.
@@ -31,7 +110,7 @@ impl PluginGameData for NoGameData {
 }
 
 /// The region's height table: a landblock vertex's height index to metres.
-fn height_table(data: &dyn PluginGameData) -> Option<Vec<f32>> {
+fn height_table(data: &Reader<'_>) -> Option<Vec<f32>> {
     let bytes = data.read_portal(0x1300_0000)?;
     Region::decode_payload(DataId(0x1300_0000), &bytes)
         .ok()
@@ -48,6 +127,21 @@ fn round(v: f32) -> f64 {
 /// data has no such landblock.
 #[must_use]
 pub fn landblock(data: &dyn PluginGameData, lb: u32) -> Value {
+    landblock_now(data, lb, 0.0).unwrap_or(Value::Nil)
+}
+
+/// Landblock `lb` as [`landblock`] answers it at `now`, or [`Pending`] while a record it needs is
+/// being read.
+///
+/// # Errors
+/// A record it needs is still being read.
+pub fn landblock_now(data: &dyn PluginGameData, lb: u32, now: f64) -> Result<Value, Pending> {
+    let r = Reader::new(data, now);
+    let answer = landblock_from(&r, lb);
+    r.answer(answer)
+}
+
+fn landblock_from(data: &Reader<'_>, lb: u32) -> Value {
     let base = if lb > 0xFFFF { lb >> 16 } else { lb } & 0xFFFF;
     let id = (base << 16) | 0xFFFF;
     let Some(bytes) = data.read_cell(id) else {
@@ -135,6 +229,20 @@ fn rotate(q: dereth_primitives::Quat, v: (f32, f32, f32)) -> (f32, f32, f32) {
 /// has no such cell.
 #[must_use]
 pub fn cell(data: &dyn PluginGameData, id: u32) -> Value {
+    cell_now(data, id, 0.0).unwrap_or(Value::Nil)
+}
+
+/// Cell `id` as [`cell`] answers it at `now`, or [`Pending`] while a record it needs is being read.
+///
+/// # Errors
+/// A record it needs is still being read.
+pub fn cell_now(data: &dyn PluginGameData, id: u32, now: f64) -> Result<Value, Pending> {
+    let r = Reader::new(data, now);
+    let answer = cell_from(&r, id);
+    r.answer(answer)
+}
+
+fn cell_from(data: &Reader<'_>, id: u32) -> Value {
     let Some(bytes) = data.read_cell(id) else {
         return Value::Nil;
     };

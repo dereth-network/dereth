@@ -1,6 +1,6 @@
 //! What the player's scripts tell the panels ([`Notice`]), as plugin events: one event for each
-//! part of the game (`notice.player`, `notice.fellowship` and the rest, [`EVENTS`]), so a plugin
-//! hears what the game's panels hear.
+//! part of the game (`notice.player`, `notice.fellowship` and the rest, as the plugin API's schema
+//! declares them), so a plugin hears what the game's panels hear.
 //!
 //! Each event's table says what the notice is about (`about`, the object's id, nil when the notice
 //! is for every panel), what it says (`what`, a word) and that word's own fields. A notice the
@@ -20,32 +20,6 @@ use crate::reads::{
     allegiance, big, conflict_word, fellow, fellowship, maybe_text, pet_mode_word, quest, some_id,
     text_ref,
 };
-
-/// The notices' events, one for each part of the game, with the fields each one's table carries,
-/// in the order the spec lists them (`docs/plugins/auberean.md`).
-pub const EVENTS: &[(&str, &str)] = &[
-    ("notice.player", "about, what, and the word's fields"),
-    ("notice.selection", "about, what, and the word's fields"),
-    ("notice.examination", "about, what, and the word's fields"),
-    ("notice.chat", "about, what, and the word's fields"),
-    ("notice.dialog", "about, what, and the word's fields"),
-    ("notice.world", "about, what, and the word's fields"),
-    ("notice.combat", "about, what, and the word's fields"),
-    ("notice.skills", "about, what, and the word's fields"),
-    ("notice.shortcuts", "about, what, and the word's fields"),
-    ("notice.inventory", "about, what, and the word's fields"),
-    ("notice.fellowship", "about, what, and the word's fields"),
-    ("notice.allegiance", "about, what, and the word's fields"),
-    ("notice.friends", "about, what, and the word's fields"),
-    ("notice.trade", "about, what, and the word's fields"),
-    ("notice.pet", "about, what, and the word's fields"),
-    ("notice.map", "about, what, and the word's fields"),
-    ("notice.store", "about, what, and the word's fields"),
-    ("notice.craft", "about, what, and the word's fields"),
-    ("notice.quest", "about, what, and the word's fields"),
-    ("notice.book", "about, what, and the word's fields"),
-    ("notice.interface", "about, what, and the word's fields"),
-];
 
 /// The plugin event a notice makes; none for one the client does not read.
 #[must_use]

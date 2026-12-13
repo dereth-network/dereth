@@ -1,4 +1,9 @@
 says = "A plan answers the journey's legs and expected seconds without moving the character; with portals left out, a dungeon has no journey; a share of health a fall may cost is from 0 to 1."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 3

@@ -1,0 +1,37 @@
+says = "What a host cannot play is refused as an error and plays nothing: a game sound the data does not hold, an id that is no sound, a file the package does not hold, one that is no WAV of 8- or 16-bit PCM, one longer than ten seconds, a volume outside 0 to 1, and a sound that is neither an id nor a path; a plugin starts at most eight sounds a second, and a second later it may play again."
+[case]
+profile = "audio"
+since = "0.11"
+game = "dereth"
+needs = ["world.scripted", "world.scripted.sounds"]
+[scenario]
+world = "scripted"
+seconds = 3
+sounds = [0x0A000001]
+[expect]
+status = "running"
+console = [
+  "not in the data\tfalse",
+  "no sound\tfalse",
+  "no such file\tfalse",
+  "not a WAV\tfalse",
+  "too long\tfalse",
+  "too loud\tfalse",
+  "below silence\tfalse",
+  "a word for a volume\tfalse",
+  "neither\tfalse",
+  "nothing\tfalse",
+  "of nine at once\t8",
+  "a second later\ttrue",
+]
+played = [
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+  "file chime.wav 1",
+]

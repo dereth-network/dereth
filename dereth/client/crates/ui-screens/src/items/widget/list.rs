@@ -1156,6 +1156,14 @@ impl ItemListWidget {
         }
         let (ox, oy) = ui.screen_origin(self.handle);
         let i = self.item_index_at_point(ui, x - ox, y - oy)?;
+        self.begin_drag_of(ui, i)
+    }
+
+    /// Start a drag from slot `i`, as [`Self::begin_drag`] does from the slot under a point.
+    pub fn begin_drag_of(&mut self, ui: &mut UiSystem, i: usize) -> Option<DragStart> {
+        if !self.allow_dragging {
+            return None;
+        }
         let flags = (
             self.container_list,
             self.vendor_list,

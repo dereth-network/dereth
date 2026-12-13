@@ -1,0 +1,13 @@
+says = "A plugin whose manifest names ui.camera works the game's camera as its own keys do: a held control goes on until let go, pressing one held already changes nothing, and the default view acts on the press."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 3
+[expect]
+status = "running"
+console = ["host camera\ttrue", "no such control\tfalse"]
+moves = ["press camera turn_left", "press camera closer", "let go camera turn_left", "press camera default"]

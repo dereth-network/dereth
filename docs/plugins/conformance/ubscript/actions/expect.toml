@@ -1,5 +1,9 @@
 says = "A script's actions go through UtilityBelt's queue over the plugin interface's actions: an immediate action at once, the rest one at a time and the highest priority first, each ending with its error, a named and prioritised action, a group in its own order, a removed action never run, and chat lines typed at the interface's pace."
-
+[case]
+profile = "ubscript"
+since = "0.7"
+game = "dereth"
+needs = ["world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 30
@@ -23,6 +27,12 @@ id = 0x80000031
 name = "Pack"
 type = "container"
 container = "player"
+
+[[object]]
+id = 0x80000099
+name = "Collector"
+type = "creature"
+place = { ns = 42.2, ew = 33.8001 }
 
 [expect]
 status = "running"

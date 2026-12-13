@@ -7,7 +7,10 @@
 //! of a scripted world (it stands in for the server, which here is the retail one), HTTPS (this
 //! host offers none), two clients on one bus, the time budget itself (timed), resizing a window and
 //! a read-only text box typed into (Decal's views do neither), and laying windows out by the
-//! reference measures (this host lays them out in Decal's).
+//! reference measures (this host lays them out in Decal's). Also left out: the cases that check the
+//! events a host reports and the lines only the plugins printed (`core/chat-lines`, `core/commands`,
+//! `core/faults`, `ui/hotkeys`), since this host reports no events and its printed lines include the
+//! console's echoes and its own.
 
 use dereth_client_sdk::plugin_api::Value;
 use dereth_testkit::conformance::{case, check, Action, Outcome};
@@ -17,10 +20,7 @@ use crate::abi::{settings, Replay};
 /// The cases this host runs.
 const CASES: &[&str] = &[
     "core/chat-filter",
-    "core/chat-lines",
-    "core/commands",
     "core/events-order",
-    "core/faults",
     "core/refused",
     "core/sandbox",
     "core/store",
@@ -28,7 +28,6 @@ const CASES: &[&str] = &[
     "core/ui-window",
     "ui/bar",
     "ui/controls",
-    "ui/hotkeys",
     "ui/hud",
     "ui/hud-unlock",
 ];

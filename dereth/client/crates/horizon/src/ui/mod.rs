@@ -85,6 +85,12 @@ pub enum Screen {
 /// What the player asked for this frame, for the shell to carry out.
 #[derive(Debug, Default)]
 pub struct Outcome {
+    /// Where in the list the questions begin (the game's, the interface's and the plugin
+    /// host's): what is drawn between the windows and them goes there.
+    pub questions_from: Option<usize>,
+    /// A question stands over everything this frame: a modal prompt, one of the interface's own
+    /// questions, the plugin host's, or the lost connection's box.
+    pub asking: bool,
     pub requests: Vec<UiRequest>,
     pub character_actions: Vec<CharacterAction>,
     /// What character creation asked for.
@@ -152,6 +158,8 @@ pub struct HorizonUi {
     pub drops: Vec<(crate::draw::Rect, Option<kit::Drop>)>,
     /// Whether the pointer is over something of the interface this frame.
     pub pointer_over_ui: bool,
+    /// Where the radar was drawn this frame, in pixels; none while the HUD shows none.
+    pub radar: Option<crate::draw::Rect>,
     /// Whether a text box has the keyboard.
     pub text_focus: bool,
     preview_shown: bool,
@@ -193,6 +201,7 @@ impl HorizonUi {
             wants_escape: false,
             drops: Vec::new(),
             pointer_over_ui: false,
+            radar: None,
             text_focus: false,
             preview_shown: false,
             in_world_since: None,
@@ -316,6 +325,7 @@ impl HorizonUi {
         if !state.in_world && self.screen == Screen::Game && state.connected {
             self.screen = Screen::Lobby;
         }
+        self.radar = None;
         match self.screen {
             Screen::Lobby | Screen::Entering | Screen::Creation => {
                 // The plugin windows over the screen stand over its controls; their HUDs do not.
@@ -406,6 +416,13 @@ impl HorizonUi {
                     .game_keys(&mut ctx, state, &mut self.windows, &mut out);
                 self.hud
                     .frame(&mut p, &mut ctx, state, &mut self.windows, &mut out);
+                self.radar = self
+                    .hud
+                    .layout
+                    .outlines
+                    .iter()
+                    .find(|(name, _)| name == "minimap")
+                    .map(|(_, r)| *r);
                 self.hud.alt_ring(&mut p, &ctx, state);
                 // The plugins' HUDs, bar and arrow: over the HUD's own elements and under every
                 // window.
@@ -491,11 +508,14 @@ impl HorizonUi {
                 if let Some(pressed) = held_press {
                     ctx.input.pressed = pressed;
                 }
+                out.questions_from = Some(p.list.quads.len());
                 prompts(&mut p, &mut ctx, state, &mut out);
+                let before = p.list.quads.len();
                 self.hud.log_out_question(&mut p, &mut ctx, &mut out);
                 self.windows
                     .options_questions(&mut p, &mut ctx, state, &mut out);
                 self.windows.questions(&mut p, &mut ctx, state, &mut out);
+                out.asking |= p.list.quads.len() > before || state.prompts.iter().any(|p| p.modal);
                 drag_step(&mut p, &mut ctx, state, &self.hud.drop_slots, &mut out);
                 if let Some((slot, bind)) = out.cross_bind.take() {
                     self.hud.cross.assign(slot, Some(bind));
@@ -511,6 +531,10 @@ impl HorizonUi {
                 }
             }
         }
+        if out.questions_from.is_none() {
+            out.questions_from = Some(p.list.quads.len());
+        }
+        out.asking |= state.disconnected || state.host_question.is_some();
         if state.disconnected {
             let text = state
                 .failure

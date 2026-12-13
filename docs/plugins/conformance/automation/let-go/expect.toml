@@ -1,4 +1,9 @@
 says = "Stopping is always allowed: with no gesture behind it and in a world that stops a player killer's automation, a plugin still stops the attack it started and lets go of the run lock it set, while starting again needs what any action needs."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy_document", "input.say", "outcome.moves", "world.scripted", "world.scripted.pk", "world.scripted.repeat_attacks"]
 [scenario]
 world = "scripted"
 seconds = 34

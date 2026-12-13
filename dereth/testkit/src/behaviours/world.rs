@@ -617,6 +617,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "movement.position-report.a-turn-to-heading-sends-no-movement-event",
+        says: "The client's turn-to-heading turns the body without changing what it holds, so it \
+               sends no movement event: the heading reaches the server in the position reports.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-TURN-TO-HEADING-NO-EVENT"),
+        station: "dereth-headless::dat::presentation::smooth_movement::a_turn_where_the_character_stands_sends_no_movement_event",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "movement.position-report.a-walking-body-reports-where-it-is-and-a-still-one-falls-silent",
         says: "A player walking tells the shard where he is about once a second, and again \
                whenever he crosses into a new piece of ground, and every one of those reports \
@@ -788,6 +797,16 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O684-TURN"),
         station: "dereth-testkit::dat::world::scenario_a_turn_release_stops_the_turn_the_same_way",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "movement.server-control.turning-the-run-lock-on-takes-control-back-before-the-run-starts",
+        says: "Turning the run lock on while the server holds the character's movement takes \
+               control back first, while the body stands, so the run starts once and is never \
+               stopped to start again: the client sends the run lock's on and off alone.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-RUN-LOCK-RETAKE"),
+        station: "dereth-headless::dat::presentation::smooth_movement::turning_the_run_lock_on_runs_without_a_stop_and_sends_on_and_off_alone",
         tier: Tier::Dat,
     },
     behaviour! {

@@ -49,6 +49,35 @@ use dereth_primitives::ObjectId;
 use crate::qualities::{StatKey, StatType, StatValue};
 use crate::{NoticeSink, World};
 
+/// Who made a change of the selection: the client itself, the player with a key or the mouse, a
+/// frame hook's request, or someone who did not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionSource {
+    /// The client's own change: the object went away, an attack named a target, the selection
+    /// followed something the client did.
+    #[default]
+    Client,
+    /// The player, with a key: one of the game's selection commands.
+    Keyboard,
+    /// The player, with the mouse: a click in the world or on a panel.
+    Mouse,
+    /// A frame hook's request, with the mark it put on it (`None` for an unmarked one).
+    Hook(Option<dereth_client_contract::feedback::RequestTag>),
+    /// A request whose sender did not say who asked: a script's, or an embedder's.
+    Unknown,
+}
+
+impl SelectionSource {
+    /// The mark of a frame hook's request; `None` for every other source.
+    #[must_use]
+    pub const fn mark(self) -> Option<dereth_client_contract::feedback::RequestTag> {
+        match self {
+            Self::Hook(mark) => mark,
+            _ => None,
+        }
+    }
+}
+
 /// Player instance-id quality **`0x0B`** — "last attacker".
 ///
 /// Explicit last-attacker selection and automatic targeting read the same quality.

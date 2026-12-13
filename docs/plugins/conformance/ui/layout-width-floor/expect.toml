@@ -1,4 +1,9 @@
 says = "A node's own width bounds win over its least width: a list no wider than its max_width (in cells) is that wide though a list is otherwise at least 8 cells wide, and one whose min_width is under 8 cells narrows to it."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-width-floor"

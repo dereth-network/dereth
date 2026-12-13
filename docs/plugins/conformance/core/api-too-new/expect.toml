@@ -1,0 +1,9 @@
+says = "A plugin for a newer API than the host's is refused for its version, named in the reason, before the rest of its manifest is judged: a key, a capability or a file the host does not know never stands in its place."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = []
+[expect]
+status = "absent"
+printed_naming = [["conformance.api-too-new", "9.0"]]

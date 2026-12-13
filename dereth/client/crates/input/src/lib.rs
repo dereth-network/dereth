@@ -570,6 +570,14 @@ impl InputManager {
         std::mem::take(&mut self.key_hits)
     }
 
+    /// The keys and buttons held down: pressed, and not yet let go.
+    pub fn held_buttons(&self) -> impl Iterator<Item = ControlCode> + '_ {
+        self.active_controls
+            .iter()
+            .filter(|(_, s)| s.activation & activation::DOWN != 0)
+            .map(|(cs, _)| *cs)
+    }
+
     /// The fire path -- the nine steps.
     ///
     /// Returns true when the event resolved to an action.

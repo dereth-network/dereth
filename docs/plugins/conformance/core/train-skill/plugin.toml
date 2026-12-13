@@ -1,0 +1,7 @@
+id = "conformance.train-skill"
+name = "Conformance: training a skill"
+version = "0.1.0"
+api = "0.10"
+
+[permissions]
+"act.interactive" = "Trains the skill you ask it to."

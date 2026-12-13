@@ -1,0 +1,7 @@
+id = "conformance.light-last-caller-other"
+name = "Conformance: another plugin's light"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["world.light"]

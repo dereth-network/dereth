@@ -99,12 +99,14 @@ impl PluginStorage for FileStorage {
 }
 
 /// What the page hands the host beyond the packages: its bus between tabs, its fetch, and the
-/// world's policy document if the page was given one.
+/// world's policy document if the page was given one, and whether the client has sound.
 #[derive(Debug, Default)]
 pub struct Extras {
     pub peers: Option<Box<dyn dereth_client_sdk::plugins::PluginPeers>>,
     pub net: Option<Box<dyn dereth_client_sdk::plugins::PluginNet>>,
     pub policy: Option<String>,
+    /// Whether the client has a sound device: with none, `audio.play` is not offered.
+    pub sound: bool,
 }
 
 /// The browser's plugin host over `packages`, the ones kept in the page: the page offers them, each
@@ -121,6 +123,9 @@ pub fn host(packages: Vec<Package>, extras: Extras) -> PluginHost {
         HostCapability::OverlayRadar,
         HostCapability::OverlayMap,
         HostCapability::MapClicks,
+        HostCapability::WorldPicks,
+        HostCapability::UiCamera,
+        HostCapability::WorldLight,
         HostCapability::NavMoveto,
         HostCapability::NavJourney,
         HostCapability::NavPath,
@@ -130,6 +135,13 @@ pub fn host(packages: Vec<Package>, extras: Extras) -> PluginHost {
         HostCapability::RetailUi,
         HostCapability::GameData,
         HostCapability::CraftRecipes,
+        HostCapability::Quests,
+        HostCapability::QuestsFlags,
+        HostCapability::Toolbar,
+        HostCapability::Bindings,
+        HostCapability::UiImmediate,
+        HostCapability::UiImmediateText,
+        HostCapability::Status,
     ];
     if extras.peers.is_some() {
         caps.push(HostCapability::PeersLocal);
@@ -137,8 +149,12 @@ pub fn host(packages: Vec<Package>, extras: Extras) -> PluginHost {
     if extras.net.is_some() {
         caps.push(HostCapability::NetHttp);
     }
+    if extras.sound {
+        caps.push(HostCapability::AudioPlay);
+    }
+    let config = HostConfig::new("dereth-web", caps);
     let mut host = PluginHost::new(
-        HostConfig::new("dereth-web", caps),
+        config,
         Box::new(dereth_client_sdk::plugin_lua::LuauEngine::dereth()),
         Box::new(StaticSource::default()),
         Box::new(FileStorage),
@@ -237,6 +253,10 @@ pub fn engine_check() -> Vec<String> {
 
 /// Install the host into the application's frame.
 pub fn install(app: &mut crate::play::App, packages: Vec<Package>, extras: Extras) {
+    let extras = Extras {
+        sound: app.audio.as_ref().is_some_and(|a| a.has_device()),
+        ..extras
+    };
     let host = host(packages, extras)
         .with_game_data(Box::new(dereth_client_sdk::DatGameData(app.store.clone())));
     app.install_frame_hook(Box::new(PluginHook { host }));
@@ -328,6 +348,19 @@ mod tests {
         let host = super::host(vec![kept], super::Extras::default());
         let listed: Vec<(String, bool)> = host.found().into_iter().map(|f| (f.id, f.on)).collect();
         assert_eq!(listed, [("a.b".to_owned(), true)]);
+    }
+
+    /// The browser's host offers what the desktop and headless hosts offer: the status board, and
+    /// who changed the selection.
+    /// Behaviour: plugins.events.a-selection-change-says-who-made-it
+    #[test]
+    fn the_browsers_host_offers_the_status_board_and_says_who_changed_the_selection() {
+        let host = super::host(Vec::new(), super::Extras::default());
+        let config = host.config();
+        assert!(config
+            .capabilities
+            .contains(&dereth_client_sdk::plugin_api::HostCapability::Status));
+        assert!(config.selection_source);
     }
 
     /// Behaviour: none (the browser's own plumbing: a store is a file in the client's store).

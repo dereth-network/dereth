@@ -69,6 +69,75 @@ pub trait Pacer {
     /// none, a bare yield), mark this frame's start, and return the microseconds waited, for the
     /// recorder.
     fn frame_sleep(&mut self, spacing_us: u64) -> u64;
+
+    /// Whether this pacer waits out a frame's spacing. One that does not (a browser's, whose
+    /// animation frames pace the page) has every frame drawn: there is no wait between them to
+    /// fill with frames that are not.
+    fn waits(&self) -> bool {
+        true
+    }
+}
+
+/// Which frames are drawn, and how far apart frames start, when the client keeps ticking more
+/// often than its window's limit draws: frames start at least as often as the tick, and a frame
+/// is drawn once the window's own spacing has passed since the last one drawn; the frames between
+/// run everything but the drawing. With no tick, or a tick no faster than the drawing, every
+/// frame is drawn at the window's spacing, as with no tick at all.
+///
+/// Times are the frame clock's, in seconds: the reading every consumer takes once a frame.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TickPace {
+    last_drawn: Option<f64>,
+}
+
+impl TickPace {
+    /// How much sooner than its spacing a frame may start and still be drawn, in seconds: a frame
+    /// reads the clock a moment after the pacer marks its start, and that moment varies, so a frame
+    /// paced to start exactly when the next drawing is due can read a hair before it.
+    pub const SLACK_SECS: f64 = 0.002;
+
+    /// Whether frames are ticked between the drawn ones: a tick faster than the drawing.
+    const fn ticks_between(draw_us: u64, tick_us: Option<u64>) -> bool {
+        match tick_us {
+            Some(tick) => draw_us > tick,
+            None => false,
+        }
+    }
+
+    /// Whether the frame that read `now` is drawn, with drawn frames at least `draw_us` apart and
+    /// a tick every `tick_us` at most (none: no tick).
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: a frame spacing in microseconds, exact in f64.
+    pub fn draws(&self, now: f64, draw_us: u64, tick_us: Option<u64>) -> bool {
+        !Self::ticks_between(draw_us, tick_us)
+            || self
+                .last_drawn
+                .is_none_or(|t| now - t + Self::SLACK_SECS >= draw_us as f64 / 1e6)
+    }
+
+    /// The frame that read `now` was drawn.
+    pub fn drew(&mut self, now: f64) {
+        self.last_drawn = Some(now);
+    }
+
+    /// The spacing to ask the pacer for after the frame that read `now`: the window's own with no
+    /// tick between drawn frames, else the tick, shortened so that a frame starts just as the next
+    /// drawing falls due.
+    #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )] // LINT-OK: frame spacings in microseconds, exact in f64, and never negative once clamped.
+    pub fn spacing_us(&self, now: f64, draw_us: u64, tick_us: Option<u64>) -> u64 {
+        match tick_us {
+            Some(tick) if Self::ticks_between(draw_us, tick_us) => {
+                let due = self.last_drawn.map_or(now, |t| t + draw_us as f64 / 1e6);
+                (((due - now) * 1e6).max(0.0) as u64).min(tick)
+            }
+            _ => draw_us,
+        }
+    }
 }
 
 /// The frame limiter's arithmetic over a clock it is handed: when the last frame started, and
@@ -717,6 +786,61 @@ mod tests {
         }
         assert_eq!(pacer.spacings(), [50_000, 50_000]);
         store::clear();
+    }
+
+    /// Ticked thirty times a second under a limit of ten, frames start a tick apart and a third
+    /// of them are drawn, one each time the limit's spacing has passed, however the frame reads
+    /// its clock a little after its start; under a limit no slower than the tick, and with no
+    /// tick, every frame is drawn at the limit's spacing.
+    ///
+    /// Behaviour: frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit
+    #[test]
+    fn a_tick_faster_than_the_limit_fills_the_wait_with_frames_that_are_not_drawn() {
+        use super::TickPace;
+        /// Frames run on a clock in microseconds: each reads it `late` after the pacer marks its
+        /// start, and its work takes `work`. Answers each frame's spacing asked and whether it
+        /// was drawn.
+        fn frames(draw: u64, tick: Option<u64>, late: &[u64], n: usize) -> Vec<(u64, bool)> {
+            let (mut pace, mut limiter) = (TickPace::default(), FrameLimiter::default());
+            let now = std::cell::Cell::new(0u64);
+            let mut out = Vec::new();
+            for i in 0..n {
+                now.set(now.get() + late[i % late.len()]);
+                #[allow(clippy::cast_precision_loss)] // LINT-OK: a test's microseconds.
+                let read = now.get() as f64 / 1e6;
+                let drawn = pace.draws(read, draw, tick);
+                if drawn {
+                    pace.drew(read);
+                }
+                let spacing = pace.spacing_us(read, draw, tick);
+                now.set(now.get() + 2_000);
+                limiter.pace(spacing, &mut || now.get(), &mut |w| now.set(now.get() + w));
+                out.push((spacing, drawn));
+            }
+            out
+        }
+        let drawn = |f: &[(u64, bool)]| f.iter().filter(|(_, d)| *d).count();
+        // The very first frame has no start before it to wait from, so the count begins at the
+        // second drawn frame. Read on time: two frames between each drawn one, the second
+        // shortened to land on the drawing.
+        let f = frames(99_000, Some(33_333), &[0], 13);
+        assert_eq!(
+            f[4..].iter().map(|(_, d)| *d).collect::<Vec<_>>(),
+            [true, false, false, true, false, false, true, false, false]
+        );
+        assert_eq!((f[4].0, f[5].0), (33_333, 33_333));
+        assert!(f[6].0 < 33_333, "{f:?}");
+        // Read up to a millisecond late, unevenly: still one drawn in three.
+        let f = frames(99_000, Some(33_333), &[0, 900, 100, 1_000, 0], 34);
+        assert_eq!(drawn(&f[4..]), 10, "{f:?}");
+        // A limit no slower than the tick, or no tick: every frame drawn at the limit's spacing.
+        for (draw, tick) in [(16_666, Some(33_333)), (0, Some(33_333)), (99_000, None)] {
+            let f = frames(draw, tick, &[0], 6);
+            assert!(
+                f.iter().all(|&(s, d)| d && s == draw),
+                "{draw} {tick:?}: {f:?}"
+            );
+        }
     }
 
     /// At first the active window has no limit and the background is held to the original's ten

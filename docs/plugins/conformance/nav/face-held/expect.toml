@@ -1,0 +1,16 @@
+says = "A turn a plugin asks for while it holds a control with no time turns the character as it moves, with a turn key held for a wide turn and at once for a narrow one, and the control stays held, its motion pending, until the plugin lets it go."
+[case]
+profile = "nav"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 5
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = ["wide\ttrue", "narrow\ttrue", "motion\tpending", "released\ttrue"]
+moves = ["hold forward", "hold turn_right", "let go turn_right", "let go forward"]

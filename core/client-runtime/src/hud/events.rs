@@ -1859,12 +1859,13 @@ impl Hud {
             }
             // **`0x0314` and `0x0315`, the contract tracker messages.**
             //
-            // A corpus scan finds neither anywhere, so there is **no capture
-            // oracle for the contract record** and the layout was checked against
-            // `ACE/Source/ACE.Server/Network/Structure/ContractTracker.cs`'s `Write` extension
-            // instead -- `Version`, `ContractId`, `(uint)Stage`, `TimeWhenDone`, `TimeWhenRepeats`,
-            // then the two flags written by the *event* and not by the record. That is exactly
-            // what `dereth_protocol::social` has.
+            // Retail servers sent both: the table once at login, for a character holding
+            // contracts, and one tracker at each change. The public recordings carry neither (their
+            // characters held no contracts), so the layout here was checked against
+            // `ACE/Source/ACE.Server/Network/Structure/ContractTracker.cs`'s `Write` extension --
+            // `Version`, `ContractId`, `(uint)Stage`, `TimeWhenDone`, `TimeWhenRepeats`, then the
+            // two flags written by the *event* and not by the record. That is exactly what
+            // `dereth_protocol::social` has.
             //
             // The reader is `dereth_ui_screens::panels::contracts`, through [`HudView::contracts`].
             Opcode::SOCIAL_SEND_CLIENT_CONTRACT_TRACKER_TABLE => {

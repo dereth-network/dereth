@@ -1,0 +1,80 @@
+says = "A promise of the rooms of the inside a place is in and the ways between them: a doorway with a closed door standing in it, a ledge a body drops off one way from the higher room, and a way out to the land, each with its width; one at a time; none outdoors; and off the loaded ground it fails."
+[case]
+profile = "nav"
+since = "0.14"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.loaded", "world.scripted.room", "world.scripted.wall"]
+[scenario]
+world = "scripted"
+seconds = 3
+loaded = [0xA9B4]
+[[object]]
+id = 0x80000050
+name = "Door"
+type = "misc"
+door = "closed"
+place = { ns = 42.2, ew = 33.820833 }
+# Room 1, ten metres square round the start; room 2 east of it; room 3 south of it, three metres
+# lower.
+[[room]]
+from = [42.179167, 33.779167]
+to = [42.220833, 33.820833]
+cell = 0x01D90101
+[[room]]
+from = [42.179167, 33.820833]
+to = [42.220833, 33.8625]
+cell = 0x01D90102
+[[room]]
+from = [42.1375, 33.779167]
+to = [42.179167, 33.820833]
+floor = -3
+cell = 0x01D90103
+# Room 1: its north side shut, a way out a metre and a half wide on its west side, and a doorway
+# two metres wide into room 2. Rooms 2 and 3: shut but for those.
+[[wall]]
+from = [42.220833, 33.779167]
+to = [42.220833, 33.820833]
+[[wall]]
+from = [42.179167, 33.779167]
+to = [42.2, 33.779167]
+[[wall]]
+from = [42.20625, 33.779167]
+to = [42.220833, 33.779167]
+[[wall]]
+from = [42.179167, 33.820833]
+to = [42.195833, 33.820833]
+[[wall]]
+from = [42.204167, 33.820833]
+to = [42.220833, 33.820833]
+[[wall]]
+from = [42.220833, 33.820833]
+to = [42.220833, 33.8625]
+[[wall]]
+from = [42.179167, 33.8625]
+to = [42.220833, 33.8625]
+[[wall]]
+from = [42.179167, 33.820833]
+to = [42.179167, 33.8625]
+[[wall]]
+from = [42.1375, 33.779167]
+to = [42.179167, 33.779167]
+[[wall]]
+from = [42.1375, 33.820833]
+to = [42.179167, 33.820833]
+[[wall]]
+from = [42.1375, 33.779167]
+to = [42.1375, 33.820833]
+[[step]]
+after = 0.5
+say = "/rooms"
+[expect]
+status = "running"
+console = [
+	"one at a time\tfalse",
+	"inside\tbuilding\t3\ttrue\t100\ttrue",
+	"door\t1\t2\t2\ttrue\tfalse\tnil",
+	"drop\t1\t3\t10\t3\ttrue",
+	"out\t1\t1.5\tnil",
+	"outdoors\toutdoors\t0\t0",
+	"unknown\tfalse",
+]

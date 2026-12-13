@@ -1,4 +1,9 @@
 says = "Entering and leaving portal space and the character's death are events, in order, and a meta's portal and death conditions hold at its next check after them."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["server.die", "server.teleport", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 7

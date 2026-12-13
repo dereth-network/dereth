@@ -1,6 +1,6 @@
 # Automation: combat and metas
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
 Automation is a plugin acting with no player gesture behind it. Every such action needs its
 domain's `auto.<domain>` permission and a world that allows the domain without a gesture (see
@@ -21,6 +21,9 @@ and `game.world:find` then answers only what the radar lists and what the charac
 `height` is `high`, `medium` (the default) or `low`; `power` is from 0 to 1 (default 0.5). The
 swing goes out when the client's power bar reaches the power, as a player's click would.
 `combat.fighting()` is whether the character is in a combat mode. `game.world:find` takes
+`monster = true` (creatures the character can attack that are not players, so not a town's
+people) and `within = <metres>` (from the character).
+
 **How an attack settles.** The server sends no answer of its own to an attack request. Each
 swing ends with attack-done: `0` when the attack sequence goes on (repeating attacks, the next
 swing announced by commence-attack), `ActionCancelled` (`0x0036`) when the sequence ends, after its
@@ -38,11 +41,8 @@ end with no refusal; an attack on a target that has just fallen ends this way at
 reaches the power, and the selection can change while the bar charges: when a target that has
 fallen is taken out of the world, the client's automatic targeting selects the next monster, which
 may be across the room. So an attack whose target stops being the selection before it is answered
-fails `target_gone`: its swing is dropped (or, gone out already, cancelled with
+fails `target_gone`: its swing is dropped (or, gone out already, canceled with
 `Combat_CancelAttack`), never sent at the new selection. A plugin chooses its next target itself.
-
-`monster = true` (creatures the character can attack that are not players, so not a town's
-people) and `within = <metres>` (from the character).
 
 ## Metas: `dereth.meta`
 
@@ -164,7 +164,7 @@ of functions, each optional:
 |---|---|
 | `route(route)` | an embedded route ("walk") is handed to the engine instead of walked by the meta; `route(nil)` for "stop navigation" |
 | `route_empty()` | the route-empty condition |
-| `route_distance()` | the distance-to-any-route-point condition: metres, or nil for no route |
+| `route_distance()` | the distance-to-any-route-point condition: meters, or nil for no route |
 | `option(name)` | "get option": the engine's setting |
 | `command(line)` | a chat action's command: true when the engine answered it (it is then not typed) |
 | `priority(obj)` | the monster-priority count condition: a monster's priority |
@@ -271,8 +271,9 @@ variables: `vars` for the run, `pvars` kept in `store.character` and `gvars` in 
     `getspellexpiration`, `getspellexpirationbyname`, `spellname`, `spelldata`,
     `getknownspells`;
   - quests: `testquestflag`, `getqueststatus`, `getquestktprogress`, `getquestktrequired`,
-    `isrefreshingquests`, read from the server's quest list lines as they arrive in the chat
-    (`expr.refresh_quests()` asks for them with `/myquests`, which needs `chat.send`);
+    `isrefreshingquests`, over the server's quest flags: on a host with `quests.flags` as the host
+    reads them ([quest flags](api.md#quest-flags)), elsewhere from the list's lines as they arrive
+    in the chat (`expr.refresh_quests()` asks for them, which needs `chat.send`);
   - objects: `wobjectfindnearestdoor`, `wobjectfindnearestbytemplatetype` (a template type is
     its kind's number, `wcid`), `wobjectfindininventorybytemplatetype`,
     `wobjectfindininventorybynamerx`, `wobjectfindall`, `wobjectfindallinventory` and their
@@ -306,15 +307,20 @@ variables: `vars` for the run, `pvars` kept in `store.character` and `gvars` in 
 
 ## Patterns
 
-`regex.match`, the chat conditions and `#` use regular expressions in the common dialect:
-classes, groups, named groups `(?<name>…)`, alternation, repetition and anchors. A backslash before
-`<` or `>` is a plain angle bracket.
+`regex.match`, the chat conditions and `#` use regular expressions in the dialect of Rust's `regex`
+crate: classes, groups, named groups `(?<name>…)` (and `(?P<name>…)`), alternation, repetition,
+anchors and inline flags (`(?i)`). `\d`, `\w` and `\s` take Unicode's digits, word characters and
+spaces, and case is folded by Unicode's rules; there are no look-arounds, no back-references and no
+Unicode property classes (`\p{…}`). A backslash before `<` or `>` is a plain angle bracket, and a
+backslash at the very end is a plain backslash. A pattern that compiles to more than 1 MiB is
+refused, as one that does not compile is: `the pattern "…" does not compile: …`. A group that took
+no part in a match is the empty string.
 
 ## Combat helpers: `dereth.combat`
 
 | call | does |
 |---|---|
-| `combat.stop()` (the namespace) | stops attacking: a swing already sent is cancelled with the server, one still charging is dropped, and the plugin's attacks in flight or queued fail as `stopped`; settles at the next frame |
+| `combat.stop()` (the namespace) | stops attacking: a swing already sent is canceled with the server, one still charging is dropped, and the plugin's attacks in flight or queued fail as `stopped`; settles at the next frame |
 | `fight.heal{ vital = "health", below = 0.5, spells = { id, … }, kits = { name, … } }` | at or below the mark, casts the first known spell of the list on the character as a heal, else uses the first kit held; answers the promise, or nil when nothing is to be done |
 | `fight.ready_magic{ caster = name }` | inside a task: into magic stance, where spells are cast; a caster held is kept, else the one named (else the first in the pack) is taken up in place of the weapon held; answers `true` and the weapon put away (or nil), or `false` and why (`no_caster`, or the failed step's reason) |
 | `fight.take_up(item)` | inside a task: wields `item` (an object, or a name in the pack) in place of the weapon held, in peace stance; answers `true`, or `false` and why |

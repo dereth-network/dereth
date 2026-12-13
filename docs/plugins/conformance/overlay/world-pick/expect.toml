@@ -1,0 +1,28 @@
+says = "The player's pick in the world, with the host's key for it, tells each plugin listening the object under the pointer and leaves the selection as it was."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["input.select", "input.world_pick", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 3
+[[object]]
+id = 0x80000021
+name = "Stone"
+type = "misc"
+place = { ns = 42.3, ew = 33.9 }
+[[object]]
+id = 0x80000022
+name = "Pebble"
+type = "misc"
+place = { ns = 42.3, ew = 33.9 }
+[[step]]
+after = 1
+select = 0x80000022
+[[step]]
+after = 1.5
+world_pick = 0x80000021
+[expect]
+status = "running"
+console = ["host picks\ttrue", "picked\t0x80000021\tselected\t0x80000022"]

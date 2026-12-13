@@ -1,4 +1,9 @@
 says = "A world's published policy document sets each domain's rule, denies what it leaves out, and is what plugins read."
+[case]
+profile = "core"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 1

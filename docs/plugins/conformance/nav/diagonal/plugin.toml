@@ -1,0 +1,11 @@
+id = "conformance.nav-diagonal"
+name = "Conformance: diagonal motions and jumps"
+version = "0.1.0"
+api = "0.15"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Moves and jumps when you ask."
+
+[capabilities]
+required = ["nav.moveto"]

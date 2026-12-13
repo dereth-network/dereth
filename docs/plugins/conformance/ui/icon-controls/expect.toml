@@ -1,4 +1,9 @@
 says = "A button or toggle that names a game icon (icon) shows it on a face a control square with no text, or in a square before its text: a strip of icon toggles is a control high and each a control wide."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar"]
 [[step]]
 after = 0
 bar = "conformance.icon-controls"

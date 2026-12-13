@@ -17,6 +17,9 @@ mod frame;
 mod horizon;
 mod horizon_keys;
 mod key_bindings;
+mod plugin_bindings;
+mod plugin_drag;
+mod plugin_immediate;
 mod plugin_layer;
 mod plugin_pad;
 mod plugins;
@@ -455,6 +458,20 @@ trait FrontEnd<H: Host> {
         present: &mut dyn ClientPresentation,
         services: &FrontEndServices<H>,
     ) -> Result<(), dereth_client_runtime::present::PresentError>;
+    /// Draw, with `between` (the plugins' own windows) over the interface's windows and under its
+    /// questions; by default over everything it draws.
+    fn draw_with(
+        &mut self,
+        present: &mut dyn ClientPresentation,
+        services: &FrontEndServices<H>,
+        between: &[dereth_client_contract::overlay::OverlayItem],
+    ) -> Result<(), dereth_client_runtime::present::PresentError> {
+        self.draw(present, services)?;
+        if !between.is_empty() {
+            present.draw_overlay(between)?;
+        }
+        Ok(())
+    }
     fn resize(&mut self, display: (i32, i32));
     fn suspend(&mut self, cx: &mut Cx<'_, H>);
     /// Read the data files again, as a data patch left them: what the interface keeps from them
@@ -462,6 +479,9 @@ trait FrontEnd<H: Host> {
     fn reread_files(&mut self, cx: &mut Cx<'_, H>, services: &mut FrontEndServices<H>);
     /// Whether a text box has the keyboard: a key a plugin's hotkey names is then the text box's.
     fn typing(&mut self) -> bool;
+    /// The game's radar on the screen, in pixels (x, y, width, height), while the interface shows
+    /// one.
+    fn radar_rect(&self) -> Option<[i32; 4]>;
     /// Whether the plugin host's dialog for a file is up in this interface's own top tier: no
     /// plugin's hotkey runs while it is.
     fn asking(&self) -> bool;
@@ -478,6 +498,17 @@ impl<H: Host> FrontEnd<H> for ModernFrontEnd {
         self.ui
             .as_mut()
             .is_some_and(crate::ui::UiShell::wants_text_mode)
+    }
+    fn radar_rect(&self) -> Option<[i32; 4]> {
+        let ui = &self.ui.as_ref()?.ui;
+        let radar = ui
+            .get_child_recursive(
+                ui.root(),
+                dereth_ui_screens::screens::gameplay::window::RADAR,
+            )
+            .filter(|h| ui.is_visible(*h))?;
+        let b = ui.screen_box(radar);
+        Some([b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1])
     }
     fn asking(&self) -> bool {
         false
@@ -770,6 +801,9 @@ impl<H: Host> FrontEnd<H> for dereth_classic_ui::runtime::ClassicUi {
     fn typing(&mut self) -> bool {
         self.input_scope(None).0
     }
+    fn radar_rect(&self) -> Option<[i32; 4]> {
+        dereth_classic_ui::runtime::ClassicUi::radar_rect(self)
+    }
     fn asking(&self) -> bool {
         false
     }
@@ -972,8 +1006,9 @@ impl<H: Host> Ui<'_, '_, H> {
     }
 
     /// This client's own actions that the modern interface answers itself, taken out of what the
-    /// screens left this frame (the performance panel's key and hold sidestep go on to the
-    /// runtime, which answers them in either interface):
+    /// screens left this frame (the performance panel's key, hold sidestep, pick for plugins and
+    /// the keys given to plugins' commands go on to the runtime, which answers them in either
+    /// interface):
     ///
     /// | action | what this interface does |
     /// |---|---|
@@ -990,6 +1025,8 @@ impl<H: Host> Ui<'_, '_, H> {
             e.input_map == dereth_input::dereth::INPUT_MAP
                 && e.action != own::TOGGLE_PERFORMANCE_PANEL
                 && e.action != own::MOVEMENT_HOLD_SIDESTEP
+                && e.action != own::PICK_FOR_PLUGINS
+                && own::plugin_command_index(e.action).is_none()
         });
         input.put_back_unconsumed(rest);
         for e in mine {
@@ -1640,6 +1677,13 @@ impl<H: Host> ClientShell<H> {
         ui.in_sight = present.drawn_objects();
     }
 
+    /// Whether the interface, and the plugins' windows of their own drawing with it, are drawn:
+    /// not while the host covers them (its loading screen) or the explorer's view stands in for
+    /// them. Input goes to the plugins' windows only while they are.
+    pub(crate) fn draws_interface(&self) -> bool {
+        !self.explore.on && !self.host_hides_ui
+    }
+
     /// The interface shown now.
     pub(crate) fn shown_interface(&self) -> dereth_client_contract::options::interface::Interface {
         use dereth_client_contract::options::interface::Interface;
@@ -1981,6 +2025,12 @@ impl<H: Host> ClientShell<H> {
                 }
             }
         }
+        // The plugins' own windows stand over the classic interface's, under its modal box and
+        // the client's question.
+        let modal = self.classic.active().is_some_and(|ui| ui.modal_up());
+        if !modal && !self.plugins.layer.asking() && plugin_immediate::route(cx, self, event) {
+            return;
+        }
         if let HostEvent::KeyboardInput { key, pressed, .. } = event {
             if plugins::plugin_hotkey(cx, self, *key, *pressed) {
                 return;
@@ -2269,6 +2319,17 @@ impl<H: Host> Shell for ClientShell<H> {
         self.front().pointer_over_game_view(cursor)
     }
 
+    /// Is a text field taking the keyboard: the shown interface's (the chat line), or one of a
+    /// plugin window's on the plugins' layer?
+    fn typing(&mut self) -> bool {
+        self.plugins.layer.typing() || self.front_and_services().0.typing()
+    }
+
+    /// Where the shown interface draws the game's radar.
+    fn radar_rect(&self) -> Option<[i32; 4]> {
+        self.front().radar_rect()
+    }
+
     /// Look up element `0x100005F7` and read its visibility bit: is `<EXAM>` on
     /// screen? `false` covers both negative legs: no UI manager and no such element.
     fn examine_panel_open(&mut self) -> bool {
@@ -2387,6 +2448,8 @@ impl<H: Host> Shell for ClientShell<H> {
         self.follow_interface(cx);
         cx.set_chat_interface(self.shown_interface());
         self.follow_plugins(cx);
+        self.follow_drags(cx);
+        self.follow_immediate(cx);
         // A world that names its own places, or brings its own map picture, draws its own map:
         // its pages are framed to its land as its Horizon map is.
         let own = cx.hud().era.draws_own_map();
@@ -2411,6 +2474,7 @@ impl<H: Host> Shell for ClientShell<H> {
             let (front, services) = self.front_and_services();
             front.frame(cx, services, now, notices)
         };
+        self.report_drag(cx);
         if let Some(input) = self.shared.input.as_mut() {
             input.finish_session_retirement(|released| cx.accept_actions(released));
         }
@@ -2619,6 +2683,9 @@ impl<H: Host> Shell for ClientShell<H> {
             self.compose_explore(cx);
             return;
         }
+        // The player's picks for the plugins, and their keys, whatever the interface.
+        plugins::tell_world_picks(cx);
+        self.serve_plugin_keys(cx);
         match self.shown_interface() {
             Interface::Modern => self.compose_plugins_modern(cx),
             Interface::Classic => self.compose_plugins_classic(cx),
@@ -2639,7 +2706,7 @@ impl<H: Host> Shell for ClientShell<H> {
         use dereth_client_contract::options::interface::Interface;
         if self.explore.on {
             present.draw_overlay(&self.explore.items)?;
-        } else if !self.host_hides_ui {
+        } else if self.draws_interface() {
             // The plugins' layer stands among the modern interface's windows, and over the classic
             // interface's windows and under its modal box; the host's dialog for a file stands over
             // everything of the classic interface's but its pointer.
@@ -2647,28 +2714,39 @@ impl<H: Host> Shell for ClientShell<H> {
                 Interface::Modern if self.modern.ui.is_some() => {
                     let layer = &self.plugins.layer;
                     let cmds = &self.shared.ui_draw_list;
-                    present.draw_ui_interleaved(
-                        cmds,
-                        &layer.modern_inserts(cmds),
-                        &layer.slices.top,
-                    )?;
+                    // The plugins' own drawing stands over the interface's windows and the layer's.
+                    let mut top = layer.slices.top.clone();
+                    top.extend(self.plugins.immediate.items.iter().cloned());
+                    present.draw_ui_interleaved(cmds, &layer.modern_inserts(cmds), &top)?;
                 }
                 Interface::Classic => {
                     let layer = &self.plugins.layer;
                     let slices = &layer.slices;
                     let labels = slices.labels.clone();
-                    let (between, over) = if layer.asking() {
+                    let (mut between, mut over) = if layer.asking() {
                         (Vec::new(), slices.over_labels())
                     } else {
                         (slices.over_labels(), Vec::new())
                     };
+                    // The plugins' own drawing over the layer's windows, under the modal box and
+                    // the host's question.
+                    let own = self.plugins.immediate.items.iter().cloned();
+                    if layer.asking() {
+                        over.splice(0..0, own);
+                    } else {
+                        between.extend(own);
+                    }
                     if let Some(ui) = self.classic.active_mut() {
                         ui.draw_ui_with(present, &labels, &between, &over)?;
                     }
                 }
                 _ => {
+                    // The plugins' own drawing over the interface's windows, under its questions.
+                    let own = std::mem::take(&mut self.plugins.immediate.items);
                     let (front, services) = self.front_and_services();
-                    front.draw(present, services)?;
+                    let drawn = front.draw_with(present, services, &own);
+                    self.plugins.immediate.items = own;
+                    drawn?;
                 }
             }
         }
@@ -2869,6 +2947,10 @@ pub(crate) fn route_host_event<H: Host>(
         }
         return;
     }
+    // The plugins' own windows stand over the interface's, under the client's question.
+    if !shell.plugins.layer.asking() && plugin_immediate::route(cx, shell, event) {
+        return;
+    }
     if let HostEvent::KeyboardInput { key, pressed, .. } = event {
         if plugins::plugin_hotkey(cx, shell, *key, *pressed) {
             return;
@@ -2930,6 +3012,14 @@ fn route_horizon_event<H: Host>(
                 input.on_message(crate::pump::from_window(m, time_ms));
             }
         }
+        return;
+    }
+    // The plugins' own windows stand over Horizon's, under its questions.
+    let asking = shell
+        .horizon
+        .active()
+        .is_some_and(dereth_horizon::runtime::HorizonFrontEnd::asking);
+    if !asking && plugin_immediate::route(cx, shell, event) {
         return;
     }
     if let HostEvent::KeyboardInput { key, pressed, .. } = event {

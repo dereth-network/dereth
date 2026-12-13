@@ -1,4 +1,9 @@
 says = "Beneficial spells cast on another character are their own domain, support: a world that denies combat and allows support lets a plugin take up its caster, enter the magic stance and buff another player for support, and refuses its debuff on a monster."
+[case]
+profile = "automation"
+since = "0.7"
+game = "dereth"
+needs = ["host.policy_document", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

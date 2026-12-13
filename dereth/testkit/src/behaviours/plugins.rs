@@ -3,14 +3,40 @@
 //!
 //! Every row here is this client's own rule (the host is an addition to retail, published as a
 //! divergence), and each is asserted by running one of the spec's conformance cases
-//! (`docs/plugins/conformance/core/`) over a replayed recording, with no data file.
+//! (`docs/plugins/conformance/`) over a replayed recording, with no data file. The
+//! `plugins.chat-lines` rows are the exception: each is a line the final retail client prints, in
+//! its words and its type, as a plugin reads it.
 
 // `behaviour!` is `#[macro_export]`ed by `mod.rs` above this module's declaration, so it is in
 // textual scope here and needs no import.
-use super::{Behaviour, Evidence, Tier, THIS_CLIENT};
+use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT};
 
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
+    behaviour! {
+        id: "plugins.actions.a-cast-behind-a-pickup-in-a-stance-goes-when-the-server-lets-the-character-go",
+        says: "In a stance where the character's pickup plays longer than at peace, a cast behind the \
+               pickup goes once the item has arrived and as long again as the pickup plays at peace \
+               (read from the character's motion table), before the character has stood up, and \
+               is not refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PICKUP-SERVER-LETS-GO"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_a_cast_behind_a_pickup_in_the_magic_stance_goes_when_the_server_lets_go",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-cast-behind-a-pickup-waits-for-the-characters-pickup-to-end",
+        says: "A cast asked for while an item is taken from a corpse waits until the character has \
+               stood up from the pickup (or the server has let it go), not only until the item has \
+               arrived, and is not refused as too busy; the client reads the pickup's end from the \
+               character's own motion.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PICKUP-CAST-WAITS"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_a_cast_behind_a_pickup_waits_for_the_pickup_to_end",
+        tier: Tier::Cpu,
+    },
     behaviour! {
         id: "plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time",
         says: "A click on a plugin's button starts a loot: the corpse is opened, only the item the \
@@ -35,6 +61,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-give-to-an-object-the-world-does-not-hold-is-refused-and-the-item-stays",
+        says: "A plugin's give to an object the world does not hold is refused by the server, which \
+               says the target is not found and that the item's move failed, with no reason: the give \
+               fails as refused, the item stays in the pack, and the same item given to an object \
+               the world holds goes.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-GIVE-ABSENT"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_give_to_an_object_the_world_does_not_hold_is_refused_and_the_item_stays",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-plugin-asks-the-world-what-its-items-make-once-a-second-at-most",
         says: "A plugin's craft.recipes asks a world that offered recipe answers what the character's \
                own items make used on one another, and settles with each recipe's product, chance \
@@ -44,6 +82,78 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-CRAFT-RECIPES"),
         station: "dereth-testkit::cpu::plugins::crafting::scenario_a_plugin_asks_the_world_what_its_items_make_once_a_second_at_most",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugin-changes-the-shortcut-bar-only-after-the-players-gesture",
+        says: "The shortcut bar is the character's own: a plugin's change without the player's \
+               gesture is refused, and after one an object goes into a slot as the player's drop \
+               there would put it, and a slot is emptied, each settled when the bar shows it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SHORTCUTS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_changes_the_shortcut_bar_only_after_the_players_gesture",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugin-closes-the-container-it-opened-and-clears-the-selection",
+        says: "A plugin closes the corpse or chest that is open, as the window's close button \
+               closes it, and clears the selection, as the Escape key clears it; each settles \
+               once the client shows it. Closing when none is open, or naming another, fails at \
+               the call.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CLOSE-AND-CLEAR"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_closes_the_container_it_opened_and_clears_the_selection",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugin-reads-a-vendors-terms-and-hears-its-list-change",
+        says: "A plugin reads the open vendor's terms: its name, what it charges and pays as \
+               multiples of an item's value, the item it takes as payment with what the character \
+               can pay, what it buys, and each stock row's amount (unlimited said so); after a \
+               purchase the vendor's list sent again is heard as a change, not another opening, \
+               with less of a finite row and the currency spent.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-VENDOR-TERMS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_reads_a_vendors_terms_and_hears_its_list_change",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugin-reads-the-shortcut-bar-hears-it-change-and-uses-a-slot-without-a-gesture",
+        says: "A plugin reads what each slot of the game's shortcut bar holds, its object's name \
+               and icon, and is told whenever that changes; it uses what a slot holds as it uses \
+               an object, with no gesture needed. An empty slot, or one out of 1 to 18, fails at \
+               the call.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TOOLBAR"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_reads_the_shortcut_bar_hears_it_change_and_uses_a_slot_without_a_gesture",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugins-appraisals-go-out-together-and-hold-up-no-cast",
+        says: "Actions the server answers without holding the character busy (an appraisal, a \
+               selection, an answer to a question) go out on the frame they are asked for, past \
+               anything still awaiting its answer: five appraisals asked together go out together, \
+               and a cast asked for after an appraisal goes out with it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-ACTIONS"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_a_plugins_appraisals_go_out_together_and_hold_up_no_cast",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-plugins-selection-waits-for-what-goes-at-the-selection",
+        says: "A selection a plugin asks for after an action that goes at whatever is selected \
+               waits for it: while the plugin's attack is out its selection of another monster is \
+               not made, and is made once the attack is answered; behind a cast naming no target \
+               that waits its turn, it waits until the cast has gone at what was selected.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SELECTION-WAITS"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_a_plugins_selection_waits_for_what_goes_at_the_selection",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -87,6 +197,28 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-second-pickup-waits-for-the-characters-first-pickup-to-end",
+        says: "A second item taken from a corpse behind the first waits until the character has stood \
+               up from the first pickup.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PICKUP-SECOND-WAITS"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_a_second_pickup_waits_for_the_first_to_end",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-skill-is-trained-only-after-the-players-gesture-at-its-price-in-credits",
+        says: "Training an untrained skill is a character's advancement: a plugin's call without \
+               the player's gesture is refused, and after one it sends the training at the skill's \
+               price in skill credits; a skill the character has trained, or doesn't have, fails \
+               at the call.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TRAIN-SKILL"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_skill_is_trained_only_after_the_players_gesture_at_its_price_in_credits",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-trade-and-a-salvage-end-at-the-servers-word",
         says: "A plugin's sale and purchase at an open vendor end when the vendor shows its wares \
                again, five of a stackable bought being five (the stack size the vendor's list \
@@ -100,6 +232,38 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.actions-out-together-each-settle-once-as-their-answers-come",
+        says: "Actions out together each settle once, as their own answers come: an appraisal never \
+               answered times out without holding up the one asked for after it, which settles \
+               first, and two selections asked for together both settle.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ACTION-ANSWER-ORDER"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_actions_out_together_each_settle_once_as_their_answers_come",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.actions-the-server-is-busy-with-go-one-at-a-time",
+        says: "Actions the server holds the character busy for, or refuses while it is, go one at a \
+               time: a second use waits until the first is answered, and a cast asked for while an \
+               item is taken from a corpse waits until the item has arrived.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BUSY-GATED-ACTIONS"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_actions_the_server_is_busy_with_go_one_at_a_time",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.an-appraisal-during-a-pickup-goes-at-once",
+        says: "An appraisal asked for during a pickup goes out on the frame it is asked for, while the \
+               character stoops for the item and while it rises.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PICKUP-APPRAISAL"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_an_appraisal_during_a_pickup_goes_at_once",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.an-appraisal-settles-its-promise-with-what-it-told",
         says: "A plugin's appraisal settles once the client has the answer, with what the appraisal \
                told, every plugin listening hears that the item was appraised, and an appraisal \
@@ -108,6 +272,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-APPRAISE"),
         station: "dereth-testkit::cpu::plugins::scenario_an_appraisal_settles_its_promise_with_what_it_told",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.an-item-moved-into-a-container-goes-to-the-place-its-slot-names-counting-from-one",
+        says: "items.move's slot counts a container's places from 1: slot 1 sends the move to the \
+               first place, a later slot to the place after it, no slot to the first place, and a \
+               slot of 0 fails at the call.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ITEMS-MOVE-SLOT"),
+        station: "dereth-testkit::cpu::plugins::scenario_an_item_moved_into_a_container_goes_to_the_place_its_slot_names_counting_from_one",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -126,6 +301,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.with-no-body-a-cast-behind-a-pickup-goes-when-the-item-arrives",
+        says: "A client with no body for the character has no motion to read: a cast behind a pickup \
+               goes when the item arrives.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PICKUP-NO-BODY"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_with_no_body_a_cast_behind_a_pickup_goes_when_the_item_arrives",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.without-a-gesture-an-action-needs-its-domain-and-the-worlds-leave",
         says: "An action a plugin takes on its own needs the world's leave for its kind of \
                automation, and one the world denies is refused with a gesture too; a character's \
@@ -135,6 +320,61 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-GESTURES"),
         station: "dereth-testkit::cpu::plugins::scenario_without_a_gesture_an_action_needs_its_domain_and_the_worlds_leave",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.audio.a-host-without-sound-does-not-offer-audio-play",
+        says: "A host without sound does not offer audio.play: a plugin reads that it is not there, \
+               and a call is an error naming it, which plays nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-AUDIO-WITHOUT"),
+        station: "dereth-testkit::cpu::plugins::audio::scenario_a_host_without_sound_does_not_offer_audio_play",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.audio.a-plugin-plays-a-game-sound-or-a-file-of-its-package-at-a-volume",
+        says: "A plugin whose manifest names audio.play plays one of the game's sounds by its id \
+               and a WAV file of its package by its path, each once, at the volume it gives, 1 \
+               when it gives none; the call answers nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-AUDIO-PLAY"),
+        station: "dereth-testkit::cpu::plugins::audio::scenario_a_plugin_plays_a_game_sound_or_a_file_of_its_package_at_a_volume",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.audio.a-plugin-plays-sounds-only-when-its-manifest-names-audio-play",
+        says: "A plugin whose manifest does not name audio.play may not play a sound: the call is \
+               an error and nothing plays.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-AUDIO-UNNAMED"),
+        station: "dereth-testkit::cpu::plugins::audio::scenario_a_plugin_plays_sounds_only_when_its_manifest_names_audio_play",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.audio.a-plugins-sound-reaches-the-desktops-output",
+        says: "On the desktop, a plugin's play of one of the game's waves and of a WAV file it \
+               ships reaches the client's mixer through its frame, and the device's block carries \
+               both audibly; a desktop with no sound does not offer audio.play.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-AUDIO-DESKTOP"),
+        station: "dereth-client::dat::audio::plugin_sounds::a_plugins_game_sound_and_its_own_file_reach_the_desktops_output",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.audio.a-sound-the-host-cannot-play-is-refused-and-plays-nothing",
+        says: "A sound the host cannot play is refused as an error and plays nothing: a game sound \
+               the data does not hold, an id that is no sound, a file the package does not hold, \
+               one that is no WAV of 8- or 16-bit PCM, one longer than ten seconds, a volume \
+               outside 0 to 1, and a sound that is neither an id nor a path; a plugin starts at \
+               most eight sounds a second, and a second later it may play again.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-AUDIO-REFUSED"),
+        station: "dereth-testkit::cpu::plugins::audio::scenario_a_sound_the_host_cannot_play_is_refused_and_plays_nothing",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -238,6 +478,28 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.automation.a-plugin-may-answer-a-question-put-to-the-character",
+        says: "A fellowship invitation, an allegiance sworn to the character and a Yes/No after the \
+               player's own act come to every plugin; social.answer answers one once, whoever \
+               answers first, and every plugin hears who ended it: a plugin, the player or the server.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ANSWERS-CONFORMANCE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_may_answer_a_question_put_to_the_character",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.automation.a-plugins-answer-closes-the-players-box",
+        says: "When a plugin answers a question put to the character, the player's box for it \
+               closes, or never opens, and the server hears one answer; the player's own answer in \
+               the box ends the question for the plugins.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ANSWERS-BOX"),
+        station: "dereth-client-runtime::lib::dialogs::tests::a_plugins_answer_closes_the_players_box_and_the_question_is_answered_once",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.automation.a-vtank-meta-file-imports-and-runs-in-vtanks-order",
         says: "A VTank meta file imports as a meta checked by VTank's rule, each true rule of its \
                state running once per stay in it; its expressions, options, embedded route and meta \
@@ -289,6 +551,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-ATTACK-TARGET"),
         station: "dereth-testkit::cpu::plugins::scenario_an_attacks_swing_goes_only_at_its_target",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.automation.answering-a-question-put-to-the-character-is-a-social-action",
+        says: "Where the world allows social actions only from a gesture, a plugin's own answer to a \
+               question put to the character is refused and its answer from the player's command \
+               goes; the question after the plugin's own give stays its own.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ANSWERS-GATED-CONFORMANCE"),
+        station: "dereth-testkit::cpu::plugins::scenario_answering_a_question_put_to_the_character_is_a_social_action",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -370,6 +643,90 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.bindings.a-key-given-to-a-plugins-command-runs-it-as-a-gesture-and-comes-off-what-had-it",
+        says: "A key the player pressed in the host's prompt, given to one of the plugin's own \
+               command lines, runs that line as the player typing it would, a gesture; a key \
+               given that way comes off the action that had it, and taken off again it runs \
+               nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-COMMAND-KEYS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_key_given_to_a_plugins_command_runs_it_as_a_gesture_and_comes_off_what_had_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.bindings.a-key-is-named-as-the-shown-interfaces-key-page-names-it",
+        says: "A plugin reads a key by the name the shown interface's key page gives it: under \
+               the classic interface that page's own name (Spacebar), where the modern \
+               interface names the same key the game's way.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-NAMES"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_key_is_named_as_the_shown_interfaces_key_page_names_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.bindings.a-key-pressed-in-the-hosts-prompt-reaches-nothing-else-and-comes-off-a-hotkey-that-had-it",
+        says: "While the host's prompt for a key is up, the key the player presses reaches \
+               nothing else: a plugin's hotkey on it does not run. The plugin reads that the key \
+               would be taken from that hotkey, and once it is given to an action the hotkey has \
+               it no longer.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-PROMPT"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_key_pressed_in_the_hosts_prompt_reaches_nothing_else_and_comes_off_a_hotkey_that_had_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.bindings.a-plugin-gives-a-key-the-player-pressed-to-an-action-taking-it-from-whatever-had-it",
+        says: "A plugin reads the keys on the game's actions as names, never as keys. Only after \
+               the player's gesture does it ask for a key, in the host's own prompt, answered \
+               with the key's name and a token for it; it reads what the key would be taken \
+               from, gives it to an action, and the key comes off whatever had it. A key that an \
+               action the player may not change keeps is refused, and Esc cancels the prompt.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_gives_a_key_the_player_pressed_to_an_action_taking_it_from_whatever_had_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.bindings.the-hosts-prompt-takes-only-a-key-pressed-while-it-is-up",
+        says: "The host's prompt for a key takes only a key or mouse button pressed while it is \
+               up: letting go of one already down as it came up, such as the Enter that sent the \
+               typed command asking for it, is passed over, and the next key the player presses \
+               and lets go of is taken.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-HELD-KEYS"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::the_enter_that_sends_a_typed_command_is_not_the_key_its_prompt_takes",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.bindings.under-every-interface-a-key-the-player-presses-in-the-hosts-prompt-goes-where-the-plugin-gives-it",
+        says: "Under the modern, the classic and the Horizon interface alike, a plugin asks the \
+               player for a key in the host's own prompt and gives it to an action, which then \
+               has it in the key map in use; a key given to one of the plugin's commands runs \
+               the command; and Esc cancels the prompt.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-INTERFACES"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::under_every_interface_a_key_the_player_presses_in_the_hosts_prompt_goes_where_the_plugin_gives_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.bindings.under-every-interface-the-check-and-the-bind-agree-on-what-a-key-is-taken-from",
+        says: "Under the modern, the classic and the Horizon interface alike, a key on one of the \
+               game's actions, captured for another, reads as taken from the first when the \
+               plugin checks it, and the bind says it took it from there; the first action has \
+               the key no longer.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-AGREE"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::under_every_interface_the_check_and_the_bind_agree_on_what_a_key_is_taken_from",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.character.a-plugin-reads-the-characters-fellowship-titles-augmentations-bars-and-options",
         says: "A plugin reads the character's fellowship with each fellow's vitals and hears it \
                joined, and reads its titles, augmentations, spell bars, options, attributes, \
@@ -378,6 +735,828 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-CHARACTER"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-blow-on-you-names-the-body-part-and-the-element",
+        says: "A blow on the character reads who struck, the verb, \"your\" and the body part, \
+               the points and the element's word: slashing, piercing, bludgeoning, cold, fire, \
+               acid, electrical or nether.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-BLOW-ON-YOU"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_blow_on_you_names_the_body_part_and_the_element",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-at-a-creature-reads-casting-and-the-spell",
+        says: "When the client starts a cast at a creature, it prints \"Casting\" and the \
+               spell's name, an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CASTING"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_at_a_creature_reads_casting_and_the_spell",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-at-the-wrong-kind-of-target-reads-this-spell-cannot-be-cast-on-it",
+        says: "When a cast is aimed at the wrong kind of target, the client refuses it itself \
+               with \"This spell cannot be cast on\" and the target's name, an error line, and \
+               sends nothing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CANNOT-BE-CAST-ON"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_at_the_wrong_kind_of_target_reads_this_spell_cannot_be_cast_on_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-on-a-creature-reads-as-the-server-words-it",
+        says: "The server's line for a spell cast on a creature reaches a plugin word for word, \
+               as the final client prints it: \"You cast Bludgeoning Vulnerability Other VI on \
+               Granite Golem\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CAST-ON-OTHER"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_on_a_creature_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-on-yourself-reads-as-the-server-words-it",
+        says: "The server's line for a spell cast on oneself reaches a plugin word for word, as \
+               the final client prints it: \"You cast Surge of Protection on yourself\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CAST-ON-SELF"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_on_yourself_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-refreshing-its-own-reads-as-the-server-words-it",
+        says: "The server's line for a spell that refreshes its own reaches a plugin word for \
+               word, as the final client prints it: \"You cast Surge of Regeneration on \
+               yourself, refreshing Surge of Regeneration\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CAST-REFRESHING"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_refreshing_its_own_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-cast-surpassed-reads-as-the-server-words-it",
+        says: "The server's line for a spell outdone by one already held reaches a plugin word \
+               for word, as the final client prints it: \"Drudge Sorcerer cast Might of the \
+               Lugians on you, but it is surpassed by Incantation of Strength Self\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CAST-SURPASSED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_cast_surpassed_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-critical-blow-on-you-starts-critical-hit-and-one-space",
+        says: "A critical blow on the character starts \"Critical hit!\" and one space, unlike \
+               the character's own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CRITICAL-ON-YOU"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_critical_blow_on_you_starts_critical_hit_and_one_space",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-critical-war-spell-you-land-reads-as-the-server-words-it",
+        says: "The server's line for a critical war spell reaches a plugin word for word, as the \
+               final client prints it: \"Critical hit! You stab Swarm Demon for 920 points with \
+               Incantation of Force Bolt.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-WAR-CRITICAL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_critical_war_spell_you_land_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-death-without-loss-reads-as-the-server-words-it",
+        says: "The server's line for a death that kept everything reaches a plugin word for \
+               word, as the final client prints it: \"You have retained all your items. You do \
+               not need to recover your corpse!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CORPSE-NOT-NEEDED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_death_without_loss_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-dirty-fighting-blow-reads-as-the-server-words-it",
+        says: "The server's line for a dirty fighting blow reaches a plugin word for word, as \
+               the final client prints it: \"Dirty Fighting! Tester delivers a Unbalancing Blow \
+               to Tusker Guard!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-DIRTY-FIGHTING"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_dirty_fighting_blow_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-dispel-on-you-reads-as-the-server-words-it",
+        says: "The server's line for a dispel on the character reaches a plugin word for word, \
+               as the final client prints it: \"Shadow Vortex casts Nullify All Magic Other on \
+               you and dispels: Blackmoor’s Favor.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-DISPELS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_dispel_on_you_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-drain-on-you-reads-as-the-server-words-it",
+        says: "The server's line for a drain on the character reaches a plugin word for word, as \
+               the final client prints it: \"You lose 93 points of health due to Panumbris \
+               Shadow casting Vitality Siphon on you\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-DRAIN-LOSS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_drain_on_you_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-drain-you-cast-reads-as-the-server-words-it",
+        says: "The server's line for a drain the character casts reaches a plugin word for word, \
+               as the final client prints it: \"You gain 60 points of health due to casting \
+               Drain Health Other I on Olthoi Warrior\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-DRAIN-GAIN"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_drain_you_cast_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-fellowship-line-reads-fellowship-and-a-name-link",
+        says: "A fellow's line to the fellowship reads \"[Fellowship]\", the name as a link, \
+               \"says,\" and the words in quotes, a fellowship line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-FELLOWSHIP"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_fellowship_line_reads_fellowship_and_a_name_link",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-fizzled-spell-reads-your-spell-fizzled",
+        says: "When a cast fizzles, the line reads \"Your spell fizzled.\", a magic line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-FIZZLED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_fizzled_spell_reads_your_spell_fizzled",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-gift-to-a-frightened-creature-reads-who-cowers-from-you",
+        says: "When the one given to cowers, the line reads its name and \"cowers from you!\", a \
+               broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-COWERS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_gift_to_a_frightened_creature_reads_who_cowers_from_you",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-gift-to-someone-busy-reads-who-is-too-busy-to-accept-it",
+        says: "When the one given to is too busy, the line reads its name and \"is too busy to \
+               accept gifts right now.\", a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TOO-BUSY-FOR-GIFTS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_gift_to_someone_busy_reads_who_is_too_busy_to_accept_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-gift-turned-down-reads-who-is-not-accepting-gifts",
+        says: "When the one given to takes no gifts, the line reads its name and \"is not \
+               accepting gifts right now.\", a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-NOT-ACCEPTING-GIFTS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_gift_turned_down_reads_who_is_not_accepting_gifts",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-give-reads-as-the-server-words-it",
+        says: "The server's line for an item given reaches a plugin word for word, as the final \
+               client prints it: \"You give Agent of the Arcanum Greater Gem of Knowledge.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-GIVE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_give_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-harm-on-you-reads-as-the-server-words-it",
+        says: "The server's line for a harm on the character reaches a plugin word for word, as \
+               the final client prints it: \"Panumbris Shadow casts Heart Rend and drains 26 \
+               points of your health.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-HARM-ON-YOU"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_harm_on_you_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-harm-you-cast-reads-as-the-server-words-it",
+        says: "The server's line for a harm the character casts reaches a plugin word for word, \
+               as the final client prints it: \"With Harm Other I you drain 8 points of health \
+               from Drudge Skulker.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-HARM-YOURS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_harm_you_cast_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-heal-from-another-reads-as-the-server-words-it",
+        says: "The server's line for a heal from another reaches a plugin word for word, as the \
+               final client prints it: \"Bob casts Incantation of Heal Other and restores 44 \
+               points of your health.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-HEALED-BY-OTHER"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_heal_from_another_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-heal-on-someone-unhurt-reads-who-is-already-at-full-health",
+        says: "When the one healed is unhurt, the line reads its name and \"is already at full \
+               health!\", an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-FULL-HEALTH"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_heal_on_someone_unhurt_reads_who_is_already_at_full_health",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-key-used-reads-as-the-server-words-it",
+        says: "The server's line for a key used reaches a plugin word for word, as the final \
+               client prints it: \"The Grand Casino Chest has been unlocked. / Your key has 14 \
+               uses left.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KEY-USED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_key_used_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-key-used-up-reads-as-the-server-words-it",
+        says: "The server's line for a key's last use reaches a plugin word for word, as the \
+               final client prints it: \"The Colosseum Vault has been unlocked. / Your key is \
+               used up.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KEY-USED-UP"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_key_used_up_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kill-reads-the-servers-death-message",
+        says: "When the character kills, the server's death message is printed word for word as \
+               a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KILL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kill_reads_the_servers_death_message",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kill-task-done-reads-as-the-server-words-it",
+        says: "The server's line for a finished kill task reaches a plugin word for word, as the \
+               final client prints it: \"You have killed 50 Paradox-touched Olthoi Eviscerator \
+               Grubs! Your task is complete!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KILL-TASK-DONE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kill_task_done_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kill-task-step-reads-as-the-server-words-it",
+        says: "The server's line for a kill task's count reaches a plugin word for word, as the \
+               final client prints it: \"You have killed 2 Voracious Eaters! You must kill 50 to \
+               complete your task.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KILL-TASK-STEP"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kill_task_step_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kit-that-failed-reads-as-the-server-words-it",
+        says: "The server's line for a kit that failed reaches a plugin word for word, as the \
+               final client prints it: \"You fail to heal yourself. Your Treated Healing Kit has \
+               4 uses left.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KIT-FAILED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kit_that_failed_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kit-used-reads-as-the-server-words-it",
+        says: "The server's line for a kit used reaches a plugin word for word, as the final \
+               client prints it: \"You heal yourself for 110 Health points. Your Treated Healing \
+               Kit has 37 uses left.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KIT-HEAL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kit_used_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-kit-used-up-reads-as-the-server-words-it",
+        says: "The server's line for a kit's last use reaches a plugin word for word, as the \
+               final client prints it: \"You heal yourself for 115 Health points. Your Treated \
+               Healing Kit is used up.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-KIT-USED-UP"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_kit_used_up_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-lines-breaks-at-either-end-are-not-part-of-it",
+        says: "A plugin reads a line as the chat window prints it: a line break at either end is \
+               not part of it, one inside it is.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TRIMMED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_lines_breaks_at_either_end_are_not_part_of_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-lock-not-picked-reads-as-the-server-words-it",
+        says: "The server's line for a lock not picked reaches a plugin word for word, as the \
+               final client prints it: \"You have failed to pick the lock.  It is still locked.  \
+               Your lockpicks have 20 uses left.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-LOCK-NOT-PICKED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_lock_not_picked_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-lock-picked-reads-as-the-server-words-it",
+        says: "The server's line for a lock picked reaches a plugin word for word, as the final \
+               client prints it: \"You have successfully picked the lock!  It is now unlocked. / \
+               Your lockpicks have 31 uses left.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-LOCK-PICKED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_lock_picked_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-locked-door-reads-the-door-is-locked",
+        says: "When the server says a door is locked, the line reads \"The door is locked!\", an \
+               error line, as the server words it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-DOOR-LOCKED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_locked_door_reads_the_door_is_locked",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-mana-stone-charging-reads-as-the-server-words-it",
+        says: "The server's line for a mana stone charging items reaches a plugin word for word, \
+               as the final client prints it: \"The Mana Stone gives 5,000 points of mana to the \
+               following items: Pants, Cloth Cap, Ring / Your items are fully charged.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-MANA-STONE-GIVES"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_mana_stone_charging_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-mana-stone-draining-reads-as-the-server-words-it",
+        says: "The server's line for a mana stone draining an item reaches a plugin word for \
+               word, as the final client prints it: \"The Mana Stone drains 9,000 points of mana \
+               from the Shield of Yanshi. / The Shield of Yanshi is destroyed.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-MANA-STONE-DRAINS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_mana_stone_draining_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-mana-stone-spent-reads-as-the-server-words-it",
+        says: "The server's line for a mana stone used up reaches a plugin word for word, as the \
+               final client prints it: \"The Mana Stone is destroyed.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-MANA-STONE-DESTROYED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_mana_stone_spent_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-missile-that-hit-the-ground-reads-as-the-server-words-it",
+        says: "The server's line for a missile that hit the ground reaches a plugin word for \
+               word, as the final client prints it: \"Your missile attack hit the \
+               environment.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-ENVIRONMENT"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_missile_that_hit_the_ground_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-pet-device-without-charges-reads-as-the-server-words-it",
+        says: "The server's line for an empty summoning device reaches a plugin word for word, \
+               as the final client prints it: \"Your summoning device does not have enough \
+               charges to function!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-PET-NO-CHARGES"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_pet_device_without_charges_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-potion-reads-as-the-server-words-it",
+        says: "The server's line for a potion reaches a plugin word for word, as the final \
+               client prints it: \"The Stamina Tincture restores 60 points of your stamina.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-POTION"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_potion_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-refusal-while-busy-reads-youre-too-busy",
+        says: "When the server turns an action down because the character is still busy, the \
+               line reads \"You're too busy!\", an error line, word for word.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TOO-BUSY"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_refusal_while_busy_reads_youre_too_busy",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-salvage-reads-what-you-obtain-using-your-knowledge",
+        says: "A salvage's result reads \"You obtain\", the amount, the material and its \
+               workmanship as \"(ws 7.00)\", then \"using your knowledge of\" and the skill.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-RESULT"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_salvage_reads_what_you_obtain_using_your_knowledge",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-scroll-already-known-reads-as-the-server-words-it",
+        says: "The server's line for a scroll already known reaches a plugin word for word, as \
+               the final client prints it: \"You already know that spell!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SCROLL-KNOWN"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_scroll_already_known_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-scroll-read-reads-as-the-server-words-it",
+        says: "The server's line for a scroll that taught its spell reaches a plugin word for \
+               word, as the final client prints it: \"The scroll is destroyed.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SCROLL-DESTROYED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_scroll_read_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-scroll-too-hard-reads-as-the-server-words-it",
+        says: "The server's line for a scroll beyond the character's skill reaches a plugin word \
+               for word, as the final client prints it: \"You are not skilled enough in Creature \
+               Enchantment to learn this spell.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SCROLL-TOO-HARD"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_scroll_too_hard_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-show-reads-as-the-server-words-it",
+        says: "The server's line for an item shown reaches a plugin word for word, as the final \
+               client prints it: \"You allow Master Arbitrator to examine your Red Empyrean \
+               Ring.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SHOW"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_show_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-cast-on-you-that-cannot-land-reads-you-are-an-invalid-target",
+        says: "When a creature's spell cannot land on the character, the line reads \"You are an \
+               invalid target for the spell of\" and its name, a magic line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-INVALID-TARGET"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_cast_on_you_that_cannot_land_reads_you_are_an_invalid_target",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-cast-on-you-with-nothing-to-land-on-reads-no-appropriate-targets",
+        says: "When a creature's item spell finds nothing worn to land on, the line reads \"You \
+               have no appropriate targets equipped for\", its name and \"'s spell.\", a magic \
+               line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-NO-APPROPRIATE-TARGETS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_cast_on_you_with_nothing_to_land_on_reads_no_appropriate_targets",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-expired-reads-as-the-server-words-it",
+        says: "The server's line for a spell that ran out reaches a plugin word for word, as the \
+               final client prints it: \"The spell Incantation of Impenetrability on Trousers \
+               has expired.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-EXPIRED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_expired_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-resisted-reads-as-the-server-words-it",
+        says: "The server's line for a spell resisted reaches a plugin word for word, as the \
+               final client prints it: \"Granite Golem resists your spell\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-RESISTS-YOUR-SPELL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_resisted_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-without-its-components-reads-you-dont-have-all-the-components",
+        says: "When the server refuses a cast for want of its components, the line reads \"You \
+               don't have all the components for this spell.\", an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-NO-COMPONENTS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_without_its_components_reads_you_dont_have_all_the_components",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-without-the-mana-reads-you-dont-have-enough-mana",
+        says: "When the server refuses a cast for want of mana, the line reads \"You don't have \
+               enough Mana to cast this spell.\", an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-NO-MANA"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_without_the_mana_reads_you_dont_have_enough_mana",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-spell-you-resist-reads-as-the-server-words-it",
+        says: "The server's line for a spell the character resists reaches a plugin word for \
+               word, as the final client prints it: \"You resist the spell cast by Fire Wisp\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-YOU-RESIST"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_spell_you_resist_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-tell-sent-reads-as-the-server-words-it",
+        says: "The server's line for the character's own tell reaches a plugin word for word, as \
+               the final client prints it: \"You tell Bob, \"on my way\"\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TELL-SENT"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_tell_sent_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-tell-to-you-reads-a-name-link-and-tells-you",
+        says: "A tell to the character reads the sender's name as a link, \"tells you,\" and the \
+               words in quotes, a tell line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TELL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_tell_to_you_reads_a_name_link_and_tells_you",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-tinkering-failure-reads-as-the-server-words-it",
+        says: "The server's line for a tinkering that fails reaches a plugin word for word, as \
+               the final client prints it: \"Tester fails to apply the Emerald Salvage (100) \
+               (workmanship 7.50) to the Copper Acid Staff. The target is destroyed.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TINKER-FAILURE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_tinkering_failure_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-tinkering-success-reads-as-the-server-words-it",
+        says: "The server's line for a tinkering that lands reaches a plugin word for word, as \
+               the final client prints it: \"Tester successfully applies the Steel Salvage (100) \
+               (workmanship 7.30) to the Ivory Acid Bow.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-TINKER-SUCCESS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_tinkering_success_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-war-spell-on-you-reads-as-the-server-words-it",
+        says: "The server's line for a war spell on the character reaches a plugin word for \
+               word, as the final client prints it: \"Shivering Pillar numbs you for 18 points \
+               with Sudden Frost.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-WAR-ON-YOU"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_war_spell_on_you_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.a-war-spell-you-land-reads-as-the-server-words-it",
+        says: "The server's line for a war spell the character lands reaches a plugin word for \
+               word, as the final client prints it: \"You bash Olthoi Slasher for 405 points \
+               with Crushing Shame.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-WAR-YOURS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_a_war_spell_you_land_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-action-soon-after-a-player-killer-battle-reads-too-recently",
+        says: "When an action is refused soon after a player killer fight, the line reads \"You \
+               have been involved in a player killer battle too recently to do that!\", a magic \
+               line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-PK-TOO-RECENTLY"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_action_soon_after_a_player_killer_battle_reads_too_recently",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-aetheria-sigil-reads-as-the-server-words-it",
+        says: "The server's line for an aetheria revealed reaches a plugin word for word, as the \
+               final client prints it: \"A sigil rises to the surface as you bathe the aetheria \
+               in mana. \".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SIGIL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_aetheria_sigil_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-aetheria-surge-reads-as-the-server-words-it",
+        says: "The server's line for an aetheria surge reaches a plugin word for word, as the \
+               final client prints it: \"Aetheria surges on Tester with the power of Surge of \
+               Protection!\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-AETHERIA-SURGE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_aetheria_surge_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-attack-evaded-reads-it-evaded-your-attack",
+        says: "When the target evades the character's attack, the line reads its name and \
+               \"evaded your attack.\", a combat line of his own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-EVADED-YOURS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_attack_evaded_reads_it_evaded_your_attack",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-attack-you-evade-reads-you-evaded-it",
+        says: "When the character evades an attack, the line reads \"You evaded\", the \
+               attacker's name and \"!\", an enemy combat line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-YOU-EVADED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_attack_you_evade_reads_you_evaded_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-essence-already-full-reads-as-the-server-words-it",
+        says: "The server's line for an essence already full reaches a plugin word for word, as \
+               the final client prints it: \"This essence is already full.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-ESSENCE-FULL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_essence_already_full_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-essence-filled-reads-as-the-server-words-it",
+        says: "The server's line for an essence refilled reaches a plugin word for word, as the \
+               final client prints it: \"You add the spirit to the essence.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-ESSENCE-FILLED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_essence_filled_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-item-low-on-mana-reads-as-the-server-words-it",
+        says: "The server's line for an item low on mana reaches a plugin word for word, as the \
+               final client prints it: \"Your Lorica Helm is low on Mana.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-LOW-ON-MANA"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_item_low_on_mana_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.an-item-out-of-mana-reads-as-the-server-words-it",
+        says: "The server's line for an item out of mana reaches a plugin word for word, as the \
+               final client prints it: \"Your Ring is out of Mana.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-OUT-OF-MANA"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_an_item_out_of_mana_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.another-speaker-reads-a-name-link-and-says",
+        says: "Another character's speech reads the name as a link, \"says,\" and the words in \
+               quotes, a speech line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SPEECH"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_another_speaker_reads_a_name_link_and_says",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.arrows-made-read-as-the-server-words-them",
+        says: "The server's line for arrows made reaches a plugin word for word, as the final \
+               client prints it: \"You make a bundle of arrows.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-ARROWS-MADE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_arrows_made_read_as_the_server_words_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.arrows-not-made-read-as-the-server-words-them",
+        says: "The server's line for arrows not made reaches a plugin word for word, as the \
+               final client prints it: \"You fail to make any greater prismatic arrows.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-ARROWS-FAILED"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_arrows_not_made_read_as_the_server_words_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.herbs-crumbled-read-as-the-server-words-them",
+        says: "The server's line for a kit-making step reaches a plugin word for word, as the \
+               final client prints it: \"You crumble the dried and treated leaves together.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-HERBS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_herbs_crumbled_read_as_the_server_words_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.periodic-damage-reads-as-the-server-words-it",
+        says: "The server's line for damage over time reaches a plugin word for word, as the \
+               final client prints it: \"You receive 18 points of periodic nether damage.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-PERIODIC-DAMAGE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_periodic_damage_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.periodic-healing-reads-as-the-server-words-it",
+        says: "The server's line for healing over time reaches a plugin word for word, as the \
+               final client prints it: \"You receive 30 points of periodic healing.\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-PERIODIC-HEALING"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_periodic_healing_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.salvaging-an-invalid-list-reads-the-list-is-invalid",
+        says: "When the list of items to salvage is refused, the line reads \"The list of items \
+               you are attempting to salvage is invalid.\", a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-INVALID-LIST"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_salvaging_an_invalid_list_reads_the_list_is_invalid",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.salvaging-an-unsuitable-item-reads-which-was-not-suitable",
+        says: "When an item cannot be salvaged, the line reads \"The\", its name and \"was not \
+               suitable for salvaging.\", an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-UNSUITABLE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_salvaging_an_unsuitable_item_reads_which_was_not_suitable",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.salvaging-items-being-traded-reads-you-cannot-salvage-them",
+        says: "When the items to salvage are in a trade, the line reads \"You cannot salvage \
+               items that you are trading!\", a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-TRADING"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_salvaging_items_being_traded_reads_you_cannot_salvage_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.salvaging-with-someone-elses-tool-reads-you-do-not-own-that-salvage-tool",
+        says: "When a salvage is asked with a tool the character does not own, the line reads \
+               \"You do not own that salvage tool!\", a broadcast line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-NOT-OWNER"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_salvaging_with_someone_elses_tool_reads_you_do_not_own_that_salvage_tool",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.salvaging-with-something-else-reads-that-is-not-a-salvaging-tool",
+        says: "When a salvage is asked with something that is no salvaging tool, the line reads \
+               \"That is not a salvaging tool.\", an error line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-SALVAGE-NOT-TOOL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_salvaging_with_something_else_reads_that_is_not_a_salvaging_tool",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.spent-components-read-as-the-server-words-them",
+        says: "The server's line for spent components reaches a plugin word for word, as the \
+               final client prints it: \"The spell consumed the following components: Prismatic \
+               Taper\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-COMPONENTS-SPENT"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_spent_components_read_as_the_server_words_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.your-blow-reads-you-hit-it-for-its-points-of-damage",
+        says: "A blow the character lands reads \"You\", the verb for its element and share, the \
+               target, \"for\", the points and \"of\" the element \"damage!\", a combat line of \
+               his own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-YOUR-BLOW"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_your_blow_reads_you_hit_it_for_its_points_of_damage",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.your-blows-conditions-lead-the-line-in-order",
+        says: "A blow of the character's with overpower, a sneak attack and recklessness starts \
+               \"Overpower! Sneak Attack! Recklessness!\" in that order.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-YOUR-CONDITIONS"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_your_blows_conditions_lead_the_line_in_order",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.your-corpse-place-reads-as-the-server-words-it",
+        says: "The server's line for where the corpse lies reaches a plugin word for word, as \
+               the final client prints it: \"Your corpse is located at (42.1N, 33.6E).\".",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-CORPSE-PLACE"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_your_corpse_place_reads_as_the_server_words_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.your-critical-blow-starts-critical-hit-and-two-spaces",
+        says: "A critical blow the character lands starts \"Critical hit!\" and two spaces \
+               before the rest of the line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-YOUR-CRITICAL"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_your_critical_blow_starts_critical_hit_and_two_spaces",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat-lines.your-own-spell-words-read-you-say",
+        says: "The character's own spell words read \"You say,\" and the words in quotes, a \
+               spellcasting line.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-CHAT-LINES-OWN-INCANTATION"),
+        station: "dereth-testkit::cpu::plugins::chat_lines::scenario_your_own_spell_words_read_you_say",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -390,6 +1569,20 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-CHAT-AS-READ"),
         station: "dereth-testkit::cpu::plugins::scenario_a_line_reaches_a_plugin_as_the_player_reads_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat.a-line-the-client-prints-for-a-plugins-action-names-the-action",
+        says: "A line the client prints itself as it carries out an action a plugin asked for (a \
+               spell's Casting line), or as it reports the server refusing that action's item \
+               request, still reaches the player, and reaches the plugins naming that action; the \
+               player's own lines, even in the same frame, a server's line, and the client's lines \
+               at any other time, name none (a plugin's attack refused for want of power among them: \
+               the plugin hears that as its action failing).",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CHAT-OWN-ACTION"),
+        station: "dereth-plugin-host::lib::tests::a_line_the_client_prints_for_a_plugins_action_names_the_action",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -411,6 +1604,17 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-CHAT-FILTER"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_hides_incoming_lines",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat.a-plugins-error-line-shows-in-the-status-line-under-the-modern-and-classic-interface",
+        says: "A plugin's error line shows in the game's status line centered \
+               over the view, as the game's own errors do, under the modern and the classic \
+               interface, and the main chat window leaves it out as it leaves out the game's.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ERROR-LINE"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_plugins_error_line_shows_in_the_status_line_under_the_modern_and_classic_interface",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.chat.a-plugins-own-line-is-never-taken-for-a-command",
@@ -449,6 +1653,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.commands.a-typed-line-is-read-as-its-verb-and-its-trimmed-arguments",
+        says: "A typed command is read from the line with its ends trimmed: its verb without its sigil and \
+               the commas after it, compared without case, and its arguments trimmed and split on spaces \
+               and tabs; plugin, a name over 32 letters and one with a space cannot be claimed.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-COMMAND-LINE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.data.a-plugin-reads-a-landblock-and-a-dungeon-cell-of-the-game-data",
         says: "A plugin reads a landblock of the game's data, its heights in metres, terrain, \
                roads and the cells inside it, and a dungeon cell, the cells its portals lead to \
@@ -459,6 +1674,48 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-GAME-DATA"),
         station: "dereth-testkit::dat::plugins::scenario_a_plugin_reads_a_landblock_and_a_dungeon_cell_of_the_game_data",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.events.a-host-that-cannot-tell-who-changed-the-selection-says-unknown",
+        says: "A host that cannot tell who changed the selection, such as one inside another client \
+               that learns the selection only after the client changed it, says unknown for every \
+               change, and names no plugin.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SELECTION-SOURCE-UNLISTED"),
+        station: "dereth-testkit::cpu::plugins::selection_source::scenario_a_host_that_cannot_tell_who_changed_the_selection_says_unknown",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.events.a-plugin-listens-only-for-the-events-and-messages-the-api-names",
+        says: "A plugin may listen for an event the API names and a message the opcode table names, by its \
+               name, its type, any or raw; listening for any other is refused with an error naming it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-EVENT-NAMES"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_listens_only_for_the_events_and_messages_the_api_names",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.events.a-selection-change-says-who-made-it",
+        says: "Each change of the selection a plugin hears says who made it: a plugin (and which \
+               one), the player with the mouse or a key, the client itself (the selected object \
+               went away), or unknown when the request did not say who asked.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SELECTION-SOURCE"),
+        station: "dereth-testkit::cpu::plugins::selection_source::scenario_a_selection_change_says_who_made_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.events.every-event-a-plugin-hears-is-the-shape-the-schema-declares",
+        says: "Every event the host delivers to a plugin carries the data the plugin API's schema \
+               declares for it: each field it declares, of its type, and no other.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-EVENT-SHAPES"),
+        station: "dereth-testkit::cpu::plugins::shapes::scenario_every_event_a_plugin_hears_is_the_shape_the_schema_declares",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.events.state-changes-arrive-in-the-order-the-client-applied-them",
@@ -472,6 +1729,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.events.the-players-pick-in-the-world-tells-the-object-and-leaves-the-selection",
+        says: "This client's Pick for Plugins key, which has no default binding, tells each plugin \
+               listening for world.picked the object under the pointer in the world; the selection \
+               stays as it was and nothing is used, and a host without world.picks refuses the \
+               listening.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-WORLD-PICK"),
+        station: "dereth-testkit::cpu::plugins::scenario_the_players_pick_in_the_world_tells_the_object_and_leaves_the_selection",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on",
         says: "A plugin whose handlers keep failing, or keep running past their time budget, is \
                stopped each time and then suspended, and the player is told; the rest of the \
@@ -480,6 +1749,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-FAULTS"),
         station: "dereth-testkit::cpu::plugins::scenario_a_failing_or_runaway_plugin_is_suspended",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.faults.an-error-names-the-entry-file-by-its-path-and-a-module-by-its-name",
+        says: "An error names where it was raised, the entry file by its path in the package and a \
+               module by its require name; the host's events name each entry's error, and a \
+               task's error is no entry's.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CHUNK-NAMES"),
+        station: "dereth-testkit::cpu::plugins::scenario_an_error_names_the_entry_file_by_its_path_and_a_module_by_its_name",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -569,6 +1849,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.game.a-record-still-being-read-answers-nil-and-pending-until-the-host-has-it",
+        says: "A landblock or a cell of the game's data the host is still reading answers nil and \
+               pending, asked each frame, until it has it, then the record or plain nil; pending is \
+               no error. A host that reads on the call, as this client's does, never answers \
+               pending.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DATA-PENDING"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.game.a-spell-is-found-by-its-name-known-ones-first",
         says: "A plugin finds a spell by its name, case aside: every spell of the spell table with \
                that name, the ones the character knows first, then the rest, each in id order and \
@@ -588,6 +1880,151 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-SPELL-BOOK"),
         station: "dereth-testkit::cpu::plugins::scenario_the_spell_book_is_read_whole_or_a_page_at_a_time",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.a-host-that-draws-nothing-passes-every-core-case",
+        says: "A host that draws nothing (a headless or a terminal client) offers none of the \
+               capabilities that need the game drawn (the overlays, presses on the map, picks in \
+               the world, the camera, the world's light, the game's pictures and its own panels), \
+               and passes every case of the Core conformance profile; a plugin that requires the \
+               world's light is refused there.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CORE-NO-DRAWING"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_host_that_draws_nothing_passes_every_core_case",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.a-plugin-reads-how-far-the-host-backs-each-capability",
+        says: "host.capabilities names each capability the host offers with how far it backs it: full, kept \
+               and not drawn, or kept in the parts it names; one it does not offer is absent.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-HOST-BACKING"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_reads_how_far_the_host_backs_each_capability",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.every-capability-a-host-names-is-backed",
+        says: "Each capability a host says it has lets a plugin hear every event that capability \
+               brings: a host names none it does not back.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAPABILITIES-BACKED"),
+        station: "dereth-testkit::cpu::plugins::scenario_every_capability_a_host_names_is_backed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.from-one-zero-a-plugin-meets-only-the-contract-it-declares",
+        says: "On a host of API 1.0 or later, a plugin meets only the contract its manifest \
+               declares, a 0.x draft read as 1.0: an operation or action newer than that answers \
+               as unknown, subscribing to a newer event fails and the event never reaches it, and \
+               `host.has` answers false for a newer capability, as an older host would, unless \
+               the manifest lists that capability (what it brings, or names begin with its name, \
+               is then there). Before 1.0 nothing is held back. Each operation, event, action and \
+               capability records the contract version that added it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-VERSION-GATE"),
+        station: "dereth-testkit::cpu::plugins::scenario_from_one_zero_a_plugin_meets_only_the_contract_it_declares",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.the-lua-layers-read-from-their-files-run-alone-and-pass-the-core-and-ui-cases",
+        says: "A Lua engine built from its layers' files alone, the bindings every game shares, \
+               Dereth's layer over them and the libraries for UtilityBelt's scripts, read as it \
+               runs rather than built in, passes every Lua case of the Core and UI profiles.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CONTRACT-LUA-LAYERS"),
+        station: "dereth-testkit::cpu::plugins::lua_layers::scenario_the_lua_layers_read_from_their_files_run_alone_and_pass_the_core_and_ui_cases",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.immediate.a-drop-reaches-a-plugins-own-window-only-where-it-is-drawn",
+        says: "A game object let go over a plugin's window of its own drawing reaches that plugin \
+               only where the window is drawn at least at the visible minimum: over a window that \
+               takes the pointer but shows nothing there, or is drawn too faint to see, the drop is \
+               the host's, and the plugin hears nothing and has no gesture of it; over a window \
+               drawn behind those, the plugin hears the drop as the player's gesture.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DROP-WHERE-DRAWN"),
+        station: "dereth-testkit::cpu::plugins::immediate::scenario_a_drop_reaches_a_plugins_own_window_only_where_it_is_drawn",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.immediate.a-game-object-is-dragged-between-the-hosts-windows-and-a-plugins-own",
+        says: "A game object the player carries on the pointer is a frame fact, and let go over \
+               one of a plugin's windows of its own drawing it reaches that plugin, with the place; \
+               a plugin that starts a drag from a press on its window has the object carried as \
+               the player's and hears how it ended (the host's own drop, a plugin's window, or \
+               given up); without a press the drag is refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DRAG"),
+        station: "dereth-testkit::cpu::plugins::immediate::scenario_a_game_object_is_dragged_between_the_hosts_windows_and_a_plugins_own",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.immediate.a-plugins-own-windows-are-kept-as-its-last-frame-drew-them",
+        says: "A host with no screen keeps a plugin's windows of its own drawing as its last frame drew \
+               them, with the textures it made, filled and released; a frame or texture past the rules \
+               is refused whole and the last one stays; the plugin is told the screen once as it \
+               starts.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-FRAMES"),
+        station: "dereth-testkit::cpu::plugins::immediate::scenario_a_plugins_own_windows_are_kept_as_its_last_frame_drew_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.immediate.a-plugins-own-windows-take-no-input-while-the-host-covers-them",
+        says: "While the host's loading screen covers the interface, the plugins' windows of \
+               their own drawing are not drawn and take no input: a press where one stands \
+               reaches no plugin window; with the interface shown again, it does.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-OWN-WINDOWS-COVERED"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_plugins_own_window_takes_no_input_while_the_host_covers_the_interface",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.immediate.a-press-focuses-a-plugins-own-window-and-keys-follow-the-focus",
+        says: "A press on a plugin's own window reaches it in its pixels and gives the window the \
+               focus; keys reach the focused window while it takes the keyboard; a press where only a \
+               window that takes no pointer stands is the game's and takes the focus away; Escape \
+               reaches the window once and a second gives the focus back to the game.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-FOCUS"),
+        station: "dereth-testkit::cpu::plugins::immediate::scenario_a_press_focuses_a_plugins_own_window_and_keys_follow_the_focus",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own",
+        says: "Under the modern, the classic and the Horizon interface alike, an item the player \
+               drags from a pack and lets go over a plugin's own window reaches that plugin and \
+               moves nowhere; and an item a plugin puts on the pointer from a press on its window is \
+               carried as the interface's own drag, which its own drop puts down where it is let go, \
+               and the plugin hears it ended there. The drag frame fact names an item from the frame \
+               after the one the interface picks it up on.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DRAG-INTERFACES"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::under_modern_an_item_is_dragged_between_the_pack_and_a_plugins_own_window",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.immediate.text-reaches-a-plugins-own-window-only-while-it-has-the-focus",
+        says: "Typed and pasted text reach a plugin's own window only while it has the focus and takes \
+               text, the clipboard read only on the player's paste keystroke; the plugin copies to the \
+               clipboard only while its window has the focus.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-TEXT"),
+        station: "dereth-testkit::cpu::plugins::immediate::scenario_text_reaches_a_plugins_own_window_only_while_it_has_the_focus",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -684,6 +2121,29 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.load.a-manifest-naming-an-x-capability-is-refused",
+        says: "A manifest naming a capability that begins with `x-`, required or optional, is \
+               refused as naming an unknown capability: no capability's name begins so. The \
+               plugin is not loaded, and the player is told which name and why.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-EXTENSIONS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_manifest_naming_an_x_capability_is_refused",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.load.a-one-x-host-runs-a-plugin-for-any-zero-x-as-one-for-one-zero",
+        says: "A host of contract 1.x runs a plugin whose manifest declares any 0.x draft as one \
+               written for 1.0, and one declaring 1.0 up to its own minor; it refuses a newer \
+               minor or another major, naming both versions. A host still on a 0.x draft runs \
+               only plugins of 0.x up to its own minor.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-ZERO-AS-ONE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_one_x_host_runs_a_zero_x_plugin_as_one_for_one_zero",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.load.a-plugin-a-launcher-offers-starts-on-and-an-untick-is-kept",
         says: "A plugin the launcher offers the client (one it installed, or one in a folder on \
                this computer it lists) is ticked the first time the client finds it, and loads \
@@ -697,6 +2157,18 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-OFFERED"),
         station: "dereth-plugin-host::lib::tests::a_plugin_a_launcher_offers_is_ticked_at_first_and_an_untick_is_kept",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.load.a-plugin-for-a-newer-contract-is-refused-for-its-version-first",
+        says: "The client reads a plugin's game and contract version before the rest of its \
+               manifest: a plugin for a newer contract than the client's is not loaded, and the \
+               player is told the version it needs and the one the client has, though its \
+               manifest also holds keys, capabilities or files this client does not know.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-VERSION-FIRST"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_for_a_newer_contract_is_refused_for_its_version_first",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -751,11 +2223,12 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.load.the-plugin-panel-enables-disables-and-reloads",
         says: "The plugin panel lists every plugin with its version and state, and why the one \
-               chosen stopped, under four buttons: Enable, lit for a plugin that is not running, \
+               chosen stopped, under five buttons: Enable, lit for a plugin that is not running, \
                which ticks it and loads it (or starts it again after a fault); Disable, lit for \
                one that is ticked, which unticks it and unloads it; Reload, lit for one running; \
-               and Reload All, lit while any runs. A plugin disabled and enabled again runs. The \
-               panel shows no world policy, console or HUD toggle.",
+               Reload All, lit while any runs; and Forget, lit for one the player agreed to run \
+               outside the sandbox. A plugin disabled and enabled again runs. The panel shows no \
+               world policy, console or HUD toggle.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-PANEL-BUTTONS"),
@@ -950,6 +2423,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-held-control-runs-on-through-the-plugins-turns",
+        says: "In a session the player entered, a plugin that holds the forward key with a motion \
+               of no time and corrects its heading every second runs on through every turn: the \
+               key stays held, its motion pending, the client sends the key's press and release \
+               alone, and the body never slows under 1 m/s.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-HELD-RUN"),
+        station: "dereth-headless::dat::presentation::smooth_movement::a_held_forward_key_runs_on_through_the_plugins_turns",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked",
         says: "A held motion presses one of the game's movement controls (a step forward or back, \
                a sidestep or a turn), with the walk key when asked, for the time asked and then \
@@ -1124,6 +2609,52 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-list-of-known-places-that-narrows-nothing-answers-a-page-nearest-first",
+        says: "nav.known_places and nav.known_portals asked with nothing that narrows them answer \
+               a page, the hundred nearest the character unless a limit says, and the next page \
+               from where the last ended, an empty one past the end; an ask that narrows answers \
+               every match as before, and no ask answers more than 250.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-KNOWN-PLACES-PAGED"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_list_of_known_places_that_narrows_nothing_answers_a_page_nearest_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-motion-with-no-time-is-held-until-the-plugin-lets-it-go",
+        says: "A motion asked for with no time holds its movement control until the plugin lets \
+               that control go, then completes saying how long it was held; letting go of another \
+               control leaves it held.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOTION-HELD"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_motion_with_no_time_is_held_until_the_plugin_lets_it_go",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-move-along-the-clients-route-stands-only-to-turn-at-a-sharp-corner",
+        says: "In a session the player entered, the client's walking route round a building walked \
+               a corner at a time with moves to each corner turns as it runs and stands only to \
+               turn at its sharp corner, for under a second in all.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-ROUTE-STANDS"),
+        station: "dereth-headless::dat::presentation::smooth_movement::a_route_walked_a_corner_at_a_time_stands_only_to_turn_at_its_sharp_corner",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.a-move-along-through-packed-places-runs-them-as-the-places-listed",
+        says: "A move along through places given packed, as parallel lists of numbers, runs \
+               through them as through the same places listed, telling each in order as it is \
+               reached as the place the lists' entries make; empty lists and lists of different \
+               lengths are refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOVE-ALONG-PACKED"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_move_along_through_packed_places_runs_them_as_the_places_listed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock",
         says: "A plugin's move to a place started within a frame or two of its last one's arrival \
                takes the run lock over: moves in a row set it once, and it is let go once, after \
@@ -1136,13 +2667,36 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp",
+        says: "A move turns the character as it runs, a turn key held while the target is more than \
+               20° off and the rest set at once, and stops to turn in place only past 45°: moves \
+               30° off the way the character faces or runs never stand to turn.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOVE-STEER"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_move_turns_as_it_runs_and_stops_to_turn_only_when_sharp",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-move-turns-toward-the-place-runs-and-stops-within-range",
-        says: "A move to a place turns the character toward it, runs with the run lock while it is ahead, \
-               and lets the run lock go within range, where its promise settles.",
+        says: "A move to a place turns the character toward it, in place where it is far off to the \
+               side, runs with the run lock while it is ahead, and lets the run lock go within \
+               range, where its promise settles.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOVE"),
         station: "dereth-testkit::cpu::plugins::scenario_a_move_turns_toward_the_place_runs_and_stops_within_range",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-page-of-a-world-sized-list-of-known-places-fits-the-time-budget",
+        says: "Over a world as large as the end of retail's, 12,600 places and 4,700 portals, an \
+               unfiltered nav.known_places or nav.known_portals builds the values of its page \
+               alone and fits half a plugin's default time budget.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-KNOWN-PLACES-BUDGET"),
+        station: "dereth-plugin-host::lib::tests::an_unfiltered_list_of_a_world_sized_store_makes_one_page_and_fits_half_the_budget",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1208,6 +2762,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-JOURNEY-PLAN"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plan_answers_the_journey_without_moving",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-plugins-heading-corrections-while-running-send-only-position-reports",
+        says: "In a session the player entered, a plugin running by its run lock that corrects its \
+               heading a little every second has each correction set at once and told the server \
+               by the position reports: the client sends only the run lock's two movement events, \
+               and the body never slows under 1 m/s.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SMOOTH-RUN"),
+        station: "dereth-headless::dat::presentation::smooth_movement::narrow_corrections_while_running_send_no_movement_event_and_never_slow_the_run",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.nav.a-plugins-movement-gives-way-when-the-server-takes-control",
@@ -1296,6 +2862,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-route-starts-where-asked-ends-near-and-stops-at-the-loaded-ground",
+        says: "A walking route asked for from elsewhere starts there; one asked to end within a \
+               distance of a place no walk reaches ends at the nearest place a walk does, within \
+               it; one to a place off the loaded ground ends on that ground on the way there, not \
+               complete; a distance outside more than 0 to 50 metres is refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-PATH-OPTIONS"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_a_route_starts_where_asked_ends_near_and_stops_at_the_loaded_ground",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-route-stops-where-it-has-something-to-do",
         says: "A route stands for a pause and for a point's callback that waits, goes on after, \
                and stops where a callback raises an error.",
@@ -1336,6 +2914,65 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-ROUTE-LEGS-PLANNED"),
         station: "dereth-testkit::cpu::plugins::navigator::scenario_a_route_walks_round_a_wall_to_a_waypoint_out_of_sight",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-routes-stretch-reaches-the-host-packed-not-a-table-a-place",
+        says: "A route the routes library walks hands each stretch of up to 256 places to its move \
+               along packed, as a few lists of numbers whatever the stretch's length, where the \
+               same places listed are a table a place; places of two forms go as they are.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-ROUTE-PACKED"),
+        station: "dereth-plugin-lua::lib::tests::a_routes_stretch_of_places_reaches_the_host_as_a_few_lists_not_a_table_a_place",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-search-finds-the-nearest-names-each-word-begins-and-goes-on-from-the-last",
+        says: "nav.search finds the portals and places whose names have a word beginning with \
+               each word typed, a name equal to the text typed first however far and then the \
+               nearest the character, at most its limit (eight unless it \
+               says) with the total that match, over the lists it asks for; a kind narrows the \
+               places alone; and a search that goes on from the last, a key more, answers what \
+               the same search asked afresh does.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SEARCH"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-turn-at-once-sets-the-heading-on-the-spot",
+        says: "A turn a plugin asks for at once sets the heading on the spot, standing or \
+               running: it is done by the next frame, with no turn of the client's and no turn \
+               key, and a run lock stays on through it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-FACE-AT-ONCE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_turn_at_once_sets_the_heading_on_the_spot",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-turn-beside-a-held-control-keeps-it-held",
+        says: "A turn a plugin asks for while it holds a control with no time turns the character \
+               as it moves, with a turn key held for a wide turn and at once for a narrow one, \
+               and the control stays held, its motion pending, until the plugin lets it go.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-FACE-HELD"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_turn_beside_a_held_control_keeps_it_held",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-turn-while-running-keeps-the-plugins-run-lock",
+        says: "A turn a plugin asks for while it runs by the run lock it set turns the character as \
+               it runs, with a turn key held for a wide turn and at once for a narrow one, rather \
+               than with the game's turn-to-heading, which would stop it: the run lock stays on \
+               until the plugin lets it go.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-FACE-RUNNING"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_turn_while_running_keeps_the_plugins_run_lock",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1429,6 +3066,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.a-wide-turn-while-running-sends-a-key-turns-two-movement-events",
+        says: "In a session the player entered, a plugin running by its run lock that turns 60° \
+               every second turns with a turn key held, as a player's key turn: two movement \
+               events for each (the key down and up), and the body never slows under 1 m/s.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-WIDE-TURN"),
+        station: "dereth-headless::dat::presentation::smooth_movement::wide_turns_while_running_send_a_key_turns_two_events_and_never_slow_the_run",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.an-unloaded-or-suspended-plugin-lets-go-of-the-character",
         says: "A plugin unloaded or suspended in the middle of a movement lets go of the character: its \
                movement stops and the run lock it set is let go.",
@@ -1478,6 +3126,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.lines-of-sight-to-many-targets-stop-at-walls-doors-and-creatures-when-asked",
+        says: "A plugin looks along lines of sight to many targets in one call: a wall and a closed \
+               door block a line, naming where it is blocked and the door, and creatures only when \
+               asked; a margin keeps a line clear of a wall's end; a line from elsewhere is looked \
+               along from there; a target off the loaded ground cannot be told; past 128 lines a \
+               frame a target answers busy and the next frame answers again; more than 64 targets \
+               a call is an error.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SIGHTS"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_lines_of_sight_to_many_targets_stop_at_walls_doors_and_creatures_when_asked",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.movement-without-a-gesture-needs-its-domain-and-the-worlds-leave",
         says: "A movement with no gesture behind it needs the world's leave: a world that allows \
                navigation only after the player's click refuses it.",
@@ -1486,6 +3148,58 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-AUTO"),
         station: "dereth-testkit::cpu::plugins::scenario_movement_without_a_gesture_needs_its_domain_and_the_worlds_leave",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.on-the-retail-data-rays-walks-places-to-stand-and-ground-answer-what-a-plugin-asks",
+        says: "In a session the player entered, a ray stops at a building's wall facing back level \
+               and on the ground under the character facing up, and passes a vendor; a straight \
+               walk up the street gets there and one into a building stops short; a place to stand \
+               at the wall is a metre or so off it on the ground, and one high in the air comes down \
+               to the ground only when asked within that far; the street, a place behind the \
+               building and the building's inside share the land's area, a dungeon has its own; \
+               past the loaded ground nothing is told.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-GROUND-RETAIL"),
+        station: "dereth-headless::dat::presentation::ground::on_the_retail_data_rays_walks_places_to_stand_and_ground_answer_what_a_plugin_asks",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.on-the-retail-data-shots-and-rooms-answer-at-holtburg-and-in-a-dungeon",
+        says: "On the retail data, a shot at Holtburg clears the open street along the closed \
+               form's arc, a straight one meets a building's wall the arc clears, one past its \
+               speed's reach says so, and the rooms of a building and of a dungeon come back with \
+               their ways.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SHOT-RETAIL"),
+        station: "dereth-headless::dat::presentation::ground::on_the_retail_data_shots_and_rooms_answer_at_holtburg_and_in_a_dungeon",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.on-the-retail-data-sights-and-routes-answer-what-a-plugin-asks",
+        says: "In a session the player entered, a line of sight behind a vendor is clear, and stops \
+               at the vendor once creatures block it; one behind a building stops at its wall; at \
+               the building's edge a margin blocks the first clear line; a line far off the loaded \
+               ground cannot be told. A route to a place no walk reaches ends within the distance \
+               asked; one from a place up the street starts there; one far off the loaded ground \
+               ends on the way, not complete.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-QUERIES-RETAIL"),
+        station: "dereth-headless::dat::presentation::queries::on_the_retail_data_sights_and_routes_answer_what_a_plugin_asks",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.on-the-retail-data-two-controls-held-together-move-on-a-diagonal",
+        says: "On the retail data, forward and a strafe held together carry the character between \
+               where forward alone and the strafe alone carry it, and a jump with both held leaps \
+               between them too.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DIAGONAL-RETAIL"),
+        station: "dereth-headless::dat::presentation::diagonal::on_the_retail_data_two_controls_held_together_move_on_a_diagonal",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.nav.outdoor-windows-are-put-together-from-landblock-tiles-built-once",
@@ -1499,6 +3213,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.places-a-walk-joins-share-an-area-and-a-walled-in-place-has-another",
+        says: "A plugin asks what ground a place is on: places in the open share an area, a place \
+               walled in has another, shared with the places beside it, and a place off the loaded \
+               ground is outdoors with no area to tell.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-WHERE"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_places_a_walk_joins_share_an_area_and_a_walled_in_place_has_another",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.planning-never-holds-a-frame",
         says: "Journeys and walking routes are planned off the frame: on a thread of their own, \
                or where there is none a few milliseconds of each frame. Asked for a route through \
@@ -1510,6 +3235,19 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-OFF-FRAME"),
         station: "dereth-client-runtime::lib::travel::tests::a_route_through_a_window_of_landblocks_never_built_is_answered_without_holding_a_frame",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.rays-straight-walks-and-places-to-stand-meet-walls-doors-ledges-and-the-ground",
+        says: "Asked at once, a ray stops at a wall with its face toward the ray, at a closed door \
+               naming it and at the ground; a straight walk stops short of a wall and of a closed \
+               door, and at a ledge as a drop; a place to stand near a wall is moved clear of it, \
+               and none is found nearer than asked; an end off the loaded ground cannot be told; a \
+               straight walk costs four lines of sight of the frame's budget.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-GROUND"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_rays_straight_walks_and_places_to_stand_meet_walls_doors_ledges_and_the_ground",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.nav.routes-are-searched-a-polygon-of-the-navigation-mesh-at-a-time",
@@ -1527,6 +3265,19 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-PATCHES"),
         station: "dereth-navigation::dat::mesh::a_dungeons_places_make_polygons_a_hundredth_as_many_and_its_longest_walk_is_walked",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.shots-reach-as-far-as-their-speed-carries-them-over-a-low-wall-and-onto-a-roof",
+        says: "Asked at once, a shot launched at a speed reaches as far as the speed carries it, \
+               along the flat arc or the lob the closed form gives; it clears a low wall a straight \
+               shot meets, and lands on a roof over the place it is aimed at; past its reach it \
+               says so; an end off the loaded ground cannot be told; each part of an arc swept \
+               costs a line of sight of the frame's budget.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SHOT"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_shots_reach_as_far_as_their_speed_carries_them_over_a_low_wall_and_onto_a_roof",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.nav.steering-through-a-bend-never-taps-the-turn-keys",
@@ -1550,6 +3301,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.the-rooms-of-an-inside-name-its-doorways-drops-and-ways-out",
+        says: "A plugin asks for the rooms of the inside a place is in: each room, and each way \
+               between two, a doorway with the closed door standing in it, a ledge dropped off one \
+               way from the higher room, a way out to the land, each with its width; one at a time; \
+               none outdoors; off the loaded ground it fails.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-ROOMS"),
+        station: "dereth-testkit::cpu::plugins::queries::scenario_the_rooms_of_an_inside_name_its_doorways_drops_and_ways_out",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.two-clients-on-one-world-keep-what-both-learned",
         says: "Two clients playing one world from the same folder both keep what they learn: \
                each save reads the world's files again and keeps what the other wrote there \
@@ -1558,6 +3321,18 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-TWO-CLIENTS"),
         station: "dereth-client-runtime::lib::travel::store_files_tests::two_clients_on_one_world_saving_in_turn_leave_files_holding_what_both_learned",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.two-controls-held-together-move-the-character-on-a-diagonal",
+        says: "A motion and a jump's direction may name two controls, forward or backward and a \
+               strafe, held together: the character goes between the two, a diagonal; letting go \
+               of either ends the motion and lets go of both; two controls that make no diagonal \
+               are refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DIAGONAL"),
+        station: "dereth-testkit::cpu::plugins::scenario_two_controls_held_together_move_the_character_on_a_diagonal",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1622,6 +3397,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.overlay.a-floor-under-the-worlds-light-goes-when-the-plugin-that-set-it-stops",
+        says: "The floor under the world's light goes when the plugin that set it stops \
+               (unloaded, disabled, suspended or its process gone), and the world is drawn with \
+               its own light again.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LIGHT-RESET"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it",
         says: "The host draws a plugin's journey while it runs, an arrow to where the leg goes, the way on the map, the portals ahead on the map and radar, and a wisp in the world along the way ahead as far as where the leg goes (with the selection's marker where the journey ends once it is near), until the plugin hides it.",
         since: THIS_CLIENT,
@@ -1639,6 +3425,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-DEPTH"),
         station: "dereth-testkit::cpu::plugins::scenario_a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.overlay.a-packed-point-list-reaches-the-host-as-its-lists-not-a-table-a-point",
+        says: "A path or a map marker of 4,096 places given packed reaches the host as its few \
+               lists, the same few tables whatever its length, where the same places listed are a \
+               table a place: the Lua layer hands the lists on as they are.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-OVERLAY-POINTS-PACKED-COPY"),
+        station: "dereth-plugin-lua::lib::tests::a_packed_path_of_4096_points_reaches_the_host_as_a_few_lists_not_a_table_a_point",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1668,6 +3465,43 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.overlay.a-plugin-sets-a-floor-under-the-worlds-light-and-reads-the-light-drawn",
+        says: "On a host with world.light, a plugin sets a floor under the ambient light the world \
+               is drawn (a color): from the next frame each channel is drawn at least that \
+               bright, so a dark dungeon is lit evenly and a brighter place is unchanged; it reads \
+               the light drawn, the light without the floor and the floor, nothing while no world \
+               is drawn. 0 takes the floor away, and a value that is not a color is refused. \
+               Drawing only, in this client: nothing goes to the server.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LIGHT-FLOOR"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_sets_a_floor_under_the_worlds_light_and_reads_the_light_drawn",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.overlay.a-plugins-batch-is-drawn-in-the-world-under-every-interface",
+        says: "A plugin's batch of world drawing is drawn in the world as filled triangles under every \
+               interface: each line a flat band, each ring a flat band and its wall, each triangle as \
+               given; a batch of nothing draws none.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DRAW-BATCH-DRAWN"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_plugins_batch_is_drawn_in_the_world_as_filled_triangles_under_every_interface",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.overlay.a-plugins-batch-of-world-drawing-replaces-the-one-before",
+        says: "A plugin hands the host its whole batch of world drawing, lines, rings with their walls \
+               and filled triangles, at places in its landblock, on the map or in a cell, with widths \
+               in metres and colours with their opacity, in one call that replaces the batch before; \
+               a batch the host cannot take is refused and leaves the one before.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-DRAW-BATCH"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugins_batch_of_world_drawing_replaces_the_one_before",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.overlay.a-press-on-the-map-is-heard-where-it-falls",
         says: "A press on the game's map reaches every plugin listening with the place under the \
                pointer, one the markers take, the button and the modifiers held; it is no \
@@ -1689,6 +3523,30 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-OVERLAYS"),
         station: "dereth-testkit::cpu::plugins::scenario_markers_are_kept_with_what_they_mark_and_go_when_removed_or_due",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.overlay.places-given-packed-draw-the-same-marks-as-the-places-listed",
+        says: "A map marker's, a path's or a batch triangle's places given packed, as parallel \
+               lists of numbers (map coordinates, or cells and offsets, with heights or without), \
+               are kept and drawn as the same places listed; packed lists of different lengths, \
+               with a text among their numbers, with a field a place does not have, missing a list, \
+               mixing two forms or holding more places than the listed form may are refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-OVERLAY-POINTS-PACKED"),
+        station: "dereth-testkit::cpu::plugins::scenario_places_given_packed_draw_the_same_marks_as_the_places_listed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.overlay.the-last-floor-set-under-the-worlds-light-stands-for-every-plugin",
+        says: "There is one floor under the world's light for every plugin: the last one set \
+               stands, whichever plugin set it, and a plugin whose floor was replaced stopping \
+               leaves it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LIGHT-LAST-CALLER"),
+        station: "dereth-testkit::cpu::plugins::scenario_the_last_floor_set_under_the_worlds_light_stands_for_every_plugin",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1743,6 +3601,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-UNASKED"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_that_names_no_permission_may_do_what_each_covers",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.player.the-character-reads-animating-while-a-motion-it-was-given-plays",
+        says: "A plugin reads the character as animating while a motion its body was given plays \
+               out (a change of stance from the server's answer, a pickup's rise) and not once \
+               it has, nor while it stands settled; with no body it is never animating.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PLAYER-ANIMATING"),
+        station: "dereth-testkit::cpu::plugins::pace::scenario_the_character_reads_animating_while_a_stance_change_or_a_pickup_plays",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1810,6 +3679,133 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-SCREEN-FOLLOWS-ENTRY"),
         station: "dereth-client-shell::lib::front_end::plugin_tests::under_every_interface_a_plugin_that_enters_the_world_takes_the_screen_into_it",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.quest-flags.a-plugin-reads-the-servers-quest-flags-asked-for-once-and-kept-out-of-the-chat",
+        says: "Asked for the server's quest flags, the host sends @myquests and, behind it, a \
+               command no server has, whose answer the server sends after the whole list; two asks \
+               at once send one request, and its lines, the bounding answer among them, are kept \
+               out of the chat and read once for both, however long the list takes. Each flag \
+               reads with its solves, message, limits and when it can be solved again. Before the \
+               first answer a read gives nothing; a command the player sent, answered while the \
+               request is out, has its answer left in the chat; the player's own @myquests stays \
+               in the chat and the flags it names are taken in; a plugin without room for both \
+               lines in its chat allowance fails at the call, and neither is sent.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUEST-FLAGS-SHARED"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_plugin_reads_the_servers_quest_flags_asked_for_once_and_kept_out_of_the_chat",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quest-flags.a-server-that-answers-nothing-is-taken-as-not-sharing-its-quest-flags",
+        says: "A server that answers nothing to the request for its quest flags is taken, ten \
+               seconds on the game's clock after it, as not sharing them: unavailable, with no \
+               answer.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUEST-FLAGS-NO-ANSWER"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_server_that_answers_nothing_is_taken_as_not_sharing_its_quest_flags",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quest-flags.a-server-that-does-not-share-its-quest-flags-answers-as-a-state",
+        says: "A server that says it does not share its quest list answers the request as a state, \
+               unavailable because it is not enabled, that line kept out of the chat; reads give \
+               the same.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUEST-FLAGS-NOT-SHARED"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_server_that_does_not_share_its_quest_flags_answers_as_a_state",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quest-flags.an-answer-naming-no-command-is-no-end-of-the-quest-flags",
+        says: "On a server whose answer to an unknown command names none, that answer ends no \
+               request for the quest flags and stays in the chat, whether it answers a command the \
+               player sent or the request's own bound; the list's lines after it are still taken in \
+               and kept out of the chat, and the list ends ten seconds after the request.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUEST-FLAGS-UNNAMED-END"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_an_answer_naming_no_command_is_no_end_of_the_quest_flags",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quest-flags.the-quest-flag-expressions-read-the-hosts-flags-as-they-read-the-chat",
+        says: "VTank's and UtilityBelt's quest-flag expressions (testquestflag, getqueststatus, \
+               getquestktprogress, getquestktrequired, isrefreshingquests) read the server's \
+               flags as the host keeps them, and answer as they do on a host without them, where \
+               they read the list from the chat: a flag by its name, case aside; one not known \
+               ready, with no solves and none required. Asked again, they read refreshing until \
+               the list's end is in (the chat's reading stops at its first line), and a flag the \
+               new list no longer names is forgotten (the chat's reading keeps it).",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUEST-FLAGS-EXPRESSIONS"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_the_quest_flag_expressions_read_the_hosts_flags_as_they_read_the_chat",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quests.a-contracts-timers-count-down-on-the-games-clock-from-the-servers-word",
+        says: "A done contract's time until it can be done again, and a contract's own timer, count \
+               down on the game's clock from when the server sent them, and the instant each runs \
+               out stays put; once the repeat timer runs out the contract reads available; one \
+               sent again starts from its new values; a done contract with no timer reads \
+               available when the game's record says it repeats and done otherwise; its progress \
+               line is the game's panel's.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUESTS-TIMERS"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_contracts_timers_count_down_on_the_games_clock_from_the_servers_word",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quests.a-plugin-abandons-a-contract-only-from-a-gesture-and-hears-it-go",
+        says: "A plugin abandons a contract only from the player's click or command: it sends the \
+               abandon of that contract, and its promise settles once the server takes the \
+               contract away, after quests.changed names it removed; without a gesture the call is \
+               refused, and a contract the character does not hold fails with nothing sent, as \
+               does any on a world whose game has no contracts.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUESTS-ABANDON"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_plugin_abandons_a_contract_only_from_a_gesture_and_hears_it_go",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quests.a-plugin-hears-each-frames-changes-to-the-contracts-as-one-event",
+        says: "Each frame's changes to the character's contracts are one quests.changed, naming the \
+               contracts added, sent again and taken away, heard after the list shows them; the \
+               contracts the server sends at login are announced as added.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUESTS-CHANGES"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_plugin_hears_each_frames_changes_to_the_contracts_as_one_event",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.quests.a-plugin-reads-the-characters-contracts-with-the-games-text-for-them",
+        says: "A plugin reads each contract the character holds, in id order: its stage, state and \
+               step, the game's name, description and progress words for it, whom to see and \
+               where they stand, and where the quest takes place; a contract the game's data has \
+               no record of is still listed, with its numbers and no text.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-QUESTS-LIST"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_a_plugin_reads_the_characters_contracts_with_the_games_text_for_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.results.every-result-a-plugin-reads-is-the-shape-the-schema-declares",
+        says: "Every answer of a host operation whose result the plugin API's schema declares is \
+               the shape it declares: each field it declares, of its type, and no other but in a \
+               map the schema leaves open.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-OP-RESULT-SHAPES"),
+        station: "dereth-testkit::cpu::plugins::shapes::scenario_every_result_a_plugin_reads_is_the_shape_the_schema_declares",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.samples.auto-login-enters-the-chosen-character-and-retries",
@@ -2046,6 +4042,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-looter-hears-the-tank-running-on-the-status-board",
+        says: "On a host with the status board, the Tank sample publishes whether it runs there \
+               and the Looter sample subscribes to it: the Looter hears the Tank start and stop \
+               at the next frame, Auto ticked or not, without asking the Tank's running service, \
+               and while the Tank runs it leaves the corpses opened to the Tank.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LOOTER-TANK-STATUS"),
+        station: "dereth-testkit::cpu::plugins::windows::scenario_the_looter_hears_the_tank_running_on_the_status_board",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-looter-keeps-what-its-profile-keeps-and-id-notices-reports-it",
         says: "The Looter sample, clicked with a corpse selected, opens it, keeps what its loot \
                profile keeps and leaves the rest, while the ID Notices sample appraises what the \
@@ -2059,9 +4067,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.samples.the-looter-waits-while-the-tank-runs",
         says: "With Auto ticked the Looter sample loots each corpse the player opens, but while the \
-               Tank sample runs (its running service says so) it leaves the corpse to the Tank and \
-               says why in its window; a click on Loot still loots, and Auto loots again once the \
-               Tank stops.",
+               Tank sample runs (on a host without the status board, its running service says so) \
+               it leaves the corpse to the Tank and says why in its window; a click on Loot still \
+               loots, and Auto loots again once the Tank stops.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-LOOTER-TANK"),
@@ -2286,6 +4294,54 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-ONE-LIST"),
         station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigators_one_list_holds_saved_chat_and_map_places_under_its_filter_and_deletes_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-quest-tracker-abandons-a-contract-only-on-a-second-press",
+        says: "The Quest Tracker sample abandons the chosen contract only when Abandon is pressed \
+               twice: the first press asks again and sends nothing, the second sends the abandon, \
+               and the contract leaves the list once the server takes it away.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SAMPLE-QUEST-TRACKER-ABANDON"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_the_quest_tracker_abandons_a_contract_only_on_a_second_press",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-quest-tracker-lists-the-ready-contracts-first-and-counts-down-the-rest",
+        says: "The Quest Tracker sample lists the character's contracts ready first, then those \
+               waiting by when each is ready with a countdown on the game's clock, then those under \
+               way at their step, then those done; one comes ready when its time is up; its filter \
+               keeps the names holding its words, it sorts by name on request, and a contract the \
+               server sends again is shown as sent; its Character tab names the character's \
+               society, rank and enlightenment.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SAMPLE-QUEST-TRACKER-ORDER"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_the_quest_tracker_lists_the_ready_contracts_first_and_counts_down_the_rest",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-quest-tracker-shows-the-other-characters-timers-as-last-seen",
+        says: "The Quest Tracker sample keeps each character's contracts for the world as last seen, \
+               and another character's window lists those ready or waiting, the ready ones first, \
+               with countdowns on the game's clock.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SAMPLE-QUEST-TRACKER-OTHERS"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_the_quest_tracker_shows_the_other_characters_timers_as_last_seen",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-quest-trackers-server-tab-lists-the-servers-quests-ready-first-and-its-flags-apart",
+        says: "The Quest Tracker sample's Server tab asks for the server's quest list on Refresh and \
+               lists its timed quests ready first, then by when each is ready, then those done for \
+               good, solves out of the most there may be, its one-time flags apart; the answer stays \
+               out of the chat, and a server that does not share its list is said so in one line.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-SAMPLE-QUEST-TRACKER-SERVER"),
+        station: "dereth-testkit::cpu::plugins::quests::scenario_the_quest_trackers_server_tab_lists_the_servers_quests_ready_first_and_its_flags_apart",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -3711,6 +5767,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.sandbox.a-plugins-vm-has-luaus-libraries-and-its-console-cuts-a-long-line",
+        says: "A plugin's VM has Luau's standard libraries and no other, its os the API's and its debug \
+               only info and traceback; a console line is kept whole up to 4,096 bytes, and a longer one is \
+               cut on a character boundary to end with an ellipsis within them.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-VM-LIBRARIES"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugins_vm_has_luaus_libraries_and_its_console_cuts_a_long_line",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.services.a-plugin-calls-a-service-another-plugin-offers",
         says: "A plugin calls a service another plugin in the same client offers and gets its \
                answer or its error as a promise; a call to a plugin or a service that is not \
@@ -3720,6 +5787,76 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-SERVICES"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_calls_a_service_another_plugin_offers",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.status.a-host-without-the-status-board-refuses-its-operations-and-event",
+        says: "On a host without the status board, each of its operations and subscribing to its \
+               change event is refused, saying the host has no status, and the host answers that \
+               it does not have the capability.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STATUS-UNLISTED"),
+        station: "dereth-plugin-host::lib::tests::a_host_without_the_status_board_refuses_its_operations_and_event",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.status.a-plugins-status-is-withdrawn-when-it-stops-and-its-subscribers-hear-each-key-go",
+        says: "When a plugin stops, every value it publishes on the status board is withdrawn: \
+               the plugins subscribed to it hear each key go, with no value, at the next frame, and \
+               reading it answers nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STATUS-WITHDRAWN"),
+        station: "dereth-testkit::cpu::plugins::status::scenario_a_plugins_status_is_withdrawn_when_it_stops_and_its_subscribers_hear_each_key_go",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.status.a-status-subscriber-hears-each-key-once-at-the-next-frame-with-its-last-value",
+        says: "A plugin subscribed to another on the status board hears each change of its values \
+               at the frame after the one it was made in: once for each key changed, with the \
+               key's value at the end of that frame, and not at all for a key changed and changed \
+               back. A plugin does not hear its own changes, and two plugins answering each other's \
+               changes go one step a frame.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STATUS-NEXT-FRAME"),
+        station: "dereth-testkit::cpu::plugins::status::scenario_a_status_subscriber_hears_each_key_once_at_the_next_frame_with_its_last_value",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.status.a-status-subscriber-reads-the-board-and-stops-hearing-a-plugin-it-unsubscribes-from",
+        says: "A plugin reads the value another publishes under a key, or all of them, as they \
+               stand (nothing for a key it does not publish); once it unsubscribes from that \
+               plugin it hears none of its changes, though it may still read them.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STATUS-READ"),
+        station: "dereth-testkit::cpu::plugins::status::scenario_a_status_subscriber_reads_the_board_and_stops_hearing_a_plugin_it_unsubscribes_from",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.status.the-status-board-refuses-a-plugins-own-status-and-what-is-past-its-limits-by-name",
+        says: "The status board refuses, each by its name, a plugin subscribing to itself \
+               (own_status), a key of other characters than letters, digits, _, - and . \
+               (bad_key) or over 64 bytes (key_too_long), a value holding bytes (bad_value) or \
+               over 1 KiB as JSON (value_too_large), a 65th key of one plugin (too_many_keys) and \
+               a 65th subscription (too_many_subscriptions); what is at a limit is taken.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STATUS-REFUSALS"),
+        station: "dereth-testkit::cpu::plugins::status::scenario_the_status_board_refuses_a_plugins_own_status_and_what_is_past_its_limits_by_name",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.store.a-tables-keys-cross-as-text-and-the-character-store-waits-for-login",
+        says: "A table handed to the host keeps its whole-number keys as their digits, and one keyed by a \
+               boolean or a table, or nested too deeply, is refused; before a character is logged in the \
+               world and character stores raise saying so.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-STORE-KEYS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_tables_keys_cross_as_text_and_the_character_store_waits_for_login",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -3754,6 +5891,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.tasks.timers-due-together-fire-in-the-order-they-were-started",
+        says: "Timers fire earliest due first, and timers due at the same time in the order they were \
+               started.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TIMER-ORDER"),
+        station: "dereth-testkit::cpu::plugins::scenario_timers_due_together_fire_in_the_order_they_were_started",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.ubscript.a-named-script-active-before-the-world-logs-in-and-hears-its-end",
         says: "A script in a package that names it a UtilityBelt script, active before the world, \
                starts at the character list, logs a character in with UtilityBelt's action, hears \
@@ -3768,9 +5915,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.ubscript.a-script-hears-utilitybelts-events",
         says: "A script hears UtilityBelt's events over the plugin interface's: objects coming and \
-               going, the selection, a container opened with its items, a tell, speech and an \
-               emote with the speaker and the words, a line eaten, a handler that waits while the \
-               next is heard, Once and Until, and the world's tick.",
+               going, the selection and its going with its object, a container opened with its \
+               items, a tell, speech and an emote with the speaker and the words, a line eaten, a \
+               handler that waits while the next is heard, Once and Until, and the world's tick.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-UBSCRIPT-EVENTS"),
@@ -3781,9 +5928,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.ubscript.a-script-reaches-utilitybelts-other-modules",
         says: "A script reaches UtilityBelt's other modules and globals over the plugin interface: \
                its own folder read only and its data folder read and written, JSON, dates and \
-               spans, regular expressions, coordinates, marks in the world, enumerations and their \
-               flags, property tables by typed id or by number, vectors, and the client's message \
-               stream.",
+               spans, regular expressions, coordinates, enumerations and their flags, property \
+               tables by typed id or by number, vectors, and the client's message stream.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-UBSCRIPT-MODULES"),
@@ -3825,6 +5971,16 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-UBSCRIPT-HUDS"),
         station: "dereth-testkit::cpu::plugins::ubscript::scenario_a_scripts_imgui_hud_is_a_declared_window",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.ubscript.a-scripts-marks-are-world-markers-and-text-shapes",
+        says: "A script's marks in the world, UtilityBelt's D3D objects and 3-D text, are the plugin \
+               interface's world markers and text shapes, on a host that draws the world.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-UBSCRIPT-MARKS"),
+        station: "dereth-testkit::cpu::plugins::ubscript::scenario_a_scripts_marks_are_world_markers_and_text_shapes",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4013,6 +6169,28 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "plugins.ui.a-plugin-opens-and-closes-the-fellowship-page",
+        says: "The fellowship page is one of the game's pages: a plugin opens it after the \
+               player's command, closes it, and reads whether it is open.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-UI-FELLOWSHIP-PAGE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_opens_and_closes_the_fellowship_page",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.ui.a-plugin-opens-and-closes-the-games-pages-after-the-players-gesture",
+        says: "A plugin opens one of the game's own pages (the inventory, the character, the \
+               spellbook and the rest) only after the player's click or command, closes one with \
+               no gesture behind it, and reads which pages the interface has and which are open; \
+               a page the interface lacks answers false.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-RETAIL-PAGES"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_opens_and_closes_the_games_pages_after_the_players_gesture",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.ui.a-plugin-window-is-drawn-over-the-game-and-its-button-reaches-the-plugin",
         says: "On the desktop a plugin's window is drawn over the game, framed and lettered in the \
                interface's own style, and a click on one of its buttons reaches the plugin, whose \
@@ -4035,6 +6213,39 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-WINDOWS-CLOSED"),
         station: "dereth-plugin-host::lib::tests::a_plugin_window_opens_only_when_the_player_asks",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.ui.a-plugin-works-the-camera-only-when-its-manifest-names-ui-camera",
+        says: "A plugin whose manifest names ui.camera works the game's camera as its own keys do: \
+               a turn, a raise or lower or a zoom goes on until let go, the default view and first \
+               person act on the press; one whose manifest does not name it is refused.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAMERA"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_works_the_camera_only_when_its_manifest_names_ui_camera",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.ui.a-plugins-own-window-is-drawn-inside-its-rectangle",
+        says: "On the desktop, under each interface, a window a plugin draws itself is drawn over \
+               the game in its own texture's colours, inside its rectangle and nowhere outside it, \
+               and the plugin is told the size of the screen it draws on.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-DRAWN"),
+        station: "dereth-client::gpu::ui::plugin_windows::a_plugins_own_window_is_drawn_inside_its_rectangle_under_each_interface",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "plugins.ui.a-press-and-typing-on-a-plugins-own-window-reach-it",
+        says: "On the desktop, under each interface, a press on a window a plugin draws itself \
+               reaches the plugin in its own pixels and gives the window the focus; keys and typed \
+               text then reach it, and a press off the window takes the focus away.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-INPUT"),
+        station: "dereth-client::gpu::ui::plugin_windows::a_press_and_typing_on_a_plugins_own_window_reach_it_under_each_interface",
+        tier: Tier::Gpu,
     },
     behaviour! {
         id: "plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds",
@@ -4069,6 +6280,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-PLACES"),
         station: "dereth-plugin-ui::lib::frame_tests::a_window_opens_where_and_at_the_size_left_and_stays_on_the_screen",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.ui.a-window-as-text-escapes-its-json-and-a-missing-node-is-named",
+        says: "A window written as text gives each property as JSON with its text escaped as the spec says; \
+               a node reads its own id and kind, and reading or setting a node or a window that is not \
+               there raises an error naming it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TREE-TEXT"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_window_as_text_escapes_its_json_and_a_missing_node_is_named",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4261,6 +6483,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-PANEL-LOOK"),
         station: "dereth-client::gpu::ui::plugin_windows::the_plugin_panel_is_drawn_as_a_window_of_each_interface",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "plugins.ui.under-horizon-the-hosts-question-stands-over-a-plugins-own-window",
+        says: "Under Horizon the host's question stands over a window a plugin draws itself, as it \
+               stands over the interface's windows, and while it is up a press on the plugin's \
+               window does not reach the plugin.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-IMMEDIATE-QUESTION"),
+        station: "dereth-client::gpu::ui::plugin_windows::under_horizon_the_hosts_question_stands_over_a_plugins_own_window",
         tier: Tier::Gpu,
     },
     behaviour! {

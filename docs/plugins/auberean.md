@@ -62,68 +62,98 @@ Each frame a plugin hears, in this order: its contexts ending and beginning; the
 in the order the client told them; then the actions that ended, the player's commands and presses
 on its windows, the service calls, and the timers that came due.
 
+The plugin API's schema declares each event's data, and these tables are generated from it, as
+are the WIT records and the Luau types of Auberean's interface. An object is named by its id as
+text. A name the game gives only as a string reference comes as `<field>_ref` in place of
+`<field>` (a `text_ref`), as the reads give it (below).
+
+<!-- generated from the plugin API's schema: do not edit -->
+
 The events every game shares that an Auberean host delivers:
 
 | event | the table's fields |
 |---|---|
-| `session.pregame` | `characters` (a list of `{ id, name }`), `world`, `account`: the account's characters are listed |
-| `session.login` | `id`, `character`: entering the world, as the character (when the host knows which) |
-| `session.login_failed` | `code` (the server's reason), `reason` (`character_in_world`, `booted` or `refused`) |
-| `session.enter_world` | `id`: the character is in the world |
+| `session.pregame` | `characters` (a list, each { `id` (text), `name` (text) }: the account's characters), `world` (text, or nil), `account` (text, or nil): the account's characters are listed |
+| `session.login` | `id` (text, or nil: the character, when the host knows which), `character` (text, or nil: its name, when the host knows it): entering the world |
+| `session.login_failed` | `code` (a whole number: the server's reason), `reason` (`character_in_world`, `booted` or `refused`) |
+| `session.enter_world` | `id` (text, or nil: the character): the character is in the world |
 | `session.logout` | none: back at the character list from the world |
 | `session.disconnect` | none: the connection ended |
-| `chat.line` | `text`, `kind` (the kind of text, a number; each chat window shows some kinds), `about` (the object it is about, or nil) |
-| `ui.clicked`, `ui.opened`, `ui.closed` | `window`, `id` (a press's) |
-| `action.completed`, `action.failed` | as in Dereth ([events.md](events.md)) |
-| `service.call` | as in Dereth ([services.md](services.md)) |
-| `plugin.loaded`, `context.begin`, `context.end` | as in Dereth |
+| `chat.line` | `text` (text: the line as the chat window shows it, without the line break that ends it), `kind` (a whole number: the kind of text; each chat window shows some kinds), `about` (text, or nil: the object it is about) |
+| `ui.clicked` | `window` (text), `id` (text) |
+| `ui.opened` | `window` (text): the player opened it from the plugin bar |
+| `ui.closed` | `window` (text): the player closed it, from its close box or the plugin bar |
+| `action.completed` | `id` (a whole number), `action` (text: its name, `items.move`), `value` (any value: an appraisal's table, say; nil for most) |
+| `action.failed` | `id` (a whole number), `action` (text), `reason` (text: see [actions](actions.md#how-an-action-ends)) |
+| `service.call` | `id` (a whole number), `from` (text: the calling plugin), `service` (text), `args` (any value), `gesture` (true or false: whether the call followed the player's gesture): a call to a service this plugin offers ([services.md](services.md)); the Lua interface answers it with the offered function |
+| `plugin.loaded` | none: the plugin's entry file has run |
+| `context.begin` | `context` (`world`, `pregame` or `chargen`), `previous` (`world`, `pregame` or `chargen`, or nil: the context before; nil for a plugin just loaded): the plugin is now active |
+| `context.end` | `context` (`world`, `pregame` or `chargen`: the one it was active in), `next` (`world`, `pregame` or `chargen`): the plugin is no longer active, and has let go of the character |
 
 Auberean's own:
 
 | event | the table's fields |
 |---|---|
-| `chat.said` | `speaker` (nil when the server named no one), `text`: someone nearby said something |
-| `chat.told` | `teller`, `name`, `text`: a tell to the player |
-| `social.recruitment_offered` | `leader`, `leader_name`, `fellowship`: a place in a fellowship is offered |
-| `social.oath_offered` | `vassal`, `name`: another player offers their oath |
-| `trade.registered` | `asker`, `asked`, `partner` (the other side's name): a trade was set up |
+| `chat.said` | `speaker` (text, or nil: nil when the server named no one), `text` (text): someone nearby said something |
+| `chat.told` | `teller` (text), `name` (text), `text` (text): a tell to the player |
+| `social.recruitment_offered` | `leader` (text), `leader_name` (text), `fellowship` (text): a place in a fellowship is offered |
+| `social.oath_offered` | `vassal` (text), `name` (text): another player offers their oath |
+| `trade.registered` | `asker` (text), `asked` (text), `partner` (text: the other side's name): a trade was set up |
 | `trade.opened` | none: the trade window opened on both sides |
-| `trade.accepted` | `by`: one side accepted the trade as it stands |
-| `effects.added` | `effect`: an effect was put on the player, by its number |
-| `effects.removed` | `effect`: an effect was taken off the player |
-| `craft.done` | `recipe`, `error` (0: it went), `shown`: the server answered a making |
+| `trade.accepted` | `by` (text): one side accepted the trade as it stands |
+| `effects.added` | `effect` (a whole number: by its number): an effect was put on the player |
+| `effects.removed` | `effect` (a whole number): an effect was taken off the player |
+| `craft.done` | `recipe` (a whole number), `error` (a whole number: 0: it went), `shown` (true or false): the server answered a making |
 
 ### What the panels hear
 
-What the player's scripts tell the game's panels reaches a plugin as one event for each part of the
-game, after the frame's other events and in the order told. Each event's table has `about` (the
-object the notice is about, nil when it is for every panel), `what` (a word saying what it says) and
-that word's fields. A name the game gives only as a string reference comes as `<field>_ref`, as the
-reads give it (below). A notice the client does not read is not told.
+What the player's scripts tell the game's panels reaches a plugin as one event for each part of the game, after the frame's other events and in the order told. Each event's table has `about` and `what`, a word saying what it says, and that word's fields. A notice the client does not read is not told.
 
-| event | `what`, and its fields |
+| event | the table's fields |
 |---|---|
-| `notice.player` | `vital` (`vital`: `health`, `vigor`, `experience`, `focus`, `health_taken` or `vigor_taken`; `current`, `max`), `hero` (`hero`, `focus`, `max_focus`), `vitae` (`kept`, `regained`, `experience`), `conflict` (`conflict`, as `game.social` names it), `death` (`dead`), `mounted` (`mounted`), `effects_changed`, `pulse_missed` (`effect`), `options_read` and `options_changed` (`options`, the yes-or-no options' bits, when known) |
-| `notice.selection` | `changed` (`selected`, nil for nothing), `selectable` (`selectable`), `vitals` (`kind`, `health`, `max_health`, `health_taken`, `vigor`, `max_vigor`, `vigor_taken`), `targeting` (`waiting`: an item waits for its target) |
-| `notice.examination` | `profile` (`request`, `tabs`, `lines`), `request_changed` (`request`), `open`; a request is `kind`, `object`, `tabs`, `data_enum`, `data_id`; a line `kind`, `tabs`, `appearance`, `value`, `time`, `text`, `icon` (a list of `{ picture, color }`) and an effect's own lines (`effect`) |
-| `notice.chat` | `start_tell` (`to`), `settings_read` |
-| `notice.dialog` | `message` (`text`, `at_once`), `resurrection_offered` (`by`), `effect_question` (`target`, `source`, `effect`, `question`) |
-| `notice.world` | `look_changed`, `item_changed`, `damage` (`text`, `color` as red, green, blue and alpha, `seconds`, `scale`) |
-| `notice.combat` | `attacking` (`attacking`), `special_asked` (`skill`, `special`), `special_started` and `special_ended` (`special`), `special_toggled` (`skill`, `on`) |
-| `notice.skills` | `changed` (`skill`), `points` (`experience`, `credits`, `hero_credits`, `whole`), `reset_times` |
-| `notice.shortcuts` | `reloaded`, `recipe_gone` (`recipe`) |
-| `notice.inventory` | `worn` (`change`, `item`, `location`), `contents` (`container`, `change`, `item`, `slot`), `container_state` (`container`, `open`, `state`), `pack_changed`, `money` (`amount`); a `change` is `all`, `added`, `removed`, `failed` or `under_way` |
-| `notice.fellowship` | `changed` (`fellowship`, as `game.social` gives it), `cleared`, `fellow` (`fellow`, `record`), `fellow_gone` (`fellow`), `level` (`fellow`, `level`), `health` and `vigor` (`fellow`, the vital, `taken`), `max_health` and `max_vigor` (`fellow`, `max`), `leader` (`leader`), `cell` (`fellow`, `cell`), `offered` (`leader`, `leader_name`, `fellowship`), `offer_expired` (`leader`) |
-| `notice.allegiance` | `changed` (`allegiance`, as `game.social` gives it), `oath_offered` (`vassal`, `name`), `oath_answered` (`patron`, `answer`) |
-| `notice.friends` | `list` (`friends`), `added` and `removed` (`name`), `state` (`friend`), `own_state` (`mode`) |
-| `notice.trade` | `registered` (`asker`, `asked`, `partner`), `opened`, `closed` (`by`, `reason`), `accepted` and `declined` (`by`), `emptied`, `acceptance_cleared`, `offered` (`by`, `item`, `quantity`), `withdrawn` (`by`, `item`) |
-| `notice.pet` | `added` (`pet`, `name`, `icon`, `mode`), `removed` and `attacked` (`pet`), `named` (`pet`, `name`), `mode` (`pet`, `mode`) |
-| `notice.map` | `marker_added` (`kind`, `object`, `cell`, `picture`, `label`), `marker_removed` (`kind`, `object`), `markers_cleared` (`kind`) |
-| `notice.store` | `catalog` (`header`, `shops`), `catalog_left`, `shown` and `changed` (`store`), `stock` (`item`, `stock`), `left`, `purchase` (`product`, `quantity`, `cost`, `cost_quantity`), `consignments` and `consignments_changed` (`store`), `consignments_left`, `sale_waiting` (`waiting`); a store is `id`, `name`, `description`, `sorter`, `portrait`, `position`, `size` and its `sales` (each `item`, `item_data`, `icon`, `description`, `cost_description`, `cost_icon`, `cost_quantity`, `stock`, `ordinal`, `state`) |
-| `notice.craft` | `panel_changed`, `ingredient_added` (`recipe`, `slot`, `item`, `amount`, `error`), `made` (`recipe`, `error`), `open` (`recipe`), `skill_changed` (`skill`) |
-| `notice.quest` | `journal` (`change`, `quest`, and `all` when the whole list was read again; each quest as `game.journal` gives it), `acts` (`change`, `act`), `scenes` (`scenes`: each `id`, `playable` and its `keyframes`, each `picture`, `music`, `voice`, `subtitle`, `seconds`) |
-| `notice.book` | `open` (`controls`, `look`, `title`, `text`, `picture`) |
-| `notice.interface` | `through_portal` (`inside`), `portal_scene` (`playing`, `scenes`), `save_layout` and `load_layout` (`name`), `chat_service_lost`, `chat_service_ticket` (`taken`) |
+| `notice.player` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `vital` { `vital` (`health`, `vigor`, `experience`, `focus`, `health_taken` or `vigor_taken` or a whole number: which, or its number when it has no word), `current` (a whole number), `max` (a whole number) }; `hero` { `hero` (true or false), `focus` (a whole number), `max_focus` (a whole number) }; `vitae` { `kept` (a number), `regained` (a number), `experience` (a number) }; `conflict` { `conflict` (`peace`, `controlled`, `kingdom_against_kingdom`, `free_for_all` or `kingdom_against_kingdom_anywhere`, or nil: as `game.social` names it; nil for one it has no word for) }; `death` { `dead` (true or false) }; `mounted` { `mounted` (true or false) }; `effects_changed`; `pulse_missed` { `effect` (a whole number) }; `options_read` { `options` (a whole number, or nil: the yes-or-no options' bits, when known) }; `options_changed` { `options` (a whole number, or nil: the yes-or-no options' bits, when known) } |
+| `notice.selection` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `changed` { `selected` (text, or nil: nil for nothing) }; `selectable` { `selectable` (true or false) }; `vitals` { `kind` (a whole number, or absent), `health` (a whole number, or absent), `max_health` (a whole number, or absent), `health_taken` (a whole number, or absent), `vigor` (a whole number, or absent), `max_vigor` (a whole number, or absent), `vigor_taken` (a whole number, or absent) } (none of the fields when the selection has no vitals); `targeting` { `waiting` (true or false: an item waits for its target) } |
+| `notice.examination` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `profile` { `request` (a `examination_request`, or absent), `tabs` (a whole number, or absent), `lines` (a list, each a `examination_line`, or absent) } (none of the fields when there is no profile); `request_changed` { `request` (a `examination_request`, or nil) }; `open` |
+| `notice.chat` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `start_tell` { `to` (text, or absent), `to_ref` (a `text_ref`, or absent) }; `settings_read` |
+| `notice.dialog` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `message` { `text` (text, or absent), `text_ref` (a `text_ref`, or absent), `at_once` (true or false) }; `resurrection_offered` { `by` (text, or absent), `by_ref` (a `text_ref`, or absent) }; `effect_question` { `target` (text, or nil), `source` (text, or nil), `effect` (a whole number), `question` (text, or absent), `question_ref` (a `text_ref`, or absent) } |
+| `notice.world` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `look_changed`; `item_changed`; `damage` { `text` (text, or absent), `color` (a list, each a number, or absent: red, green, blue and alpha), `seconds` (a number, or absent), `scale` (a number, or absent) } (none of the fields when there is no text) |
+| `notice.combat` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `attacking` { `attacking` (true or false) }; `special_asked` { `skill` (a whole number), `special` (a whole number) }; `special_started` { `special` (a whole number) }; `special_ended` { `special` (a whole number) }; `special_toggled` { `skill` (a whole number), `on` (true or false) } |
+| `notice.skills` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `changed` { `skill` (a whole number) }; `points` { `experience` (a whole number), `credits` (a whole number), `hero_credits` (a whole number), `whole` (true or false) }; `reset_times` |
+| `notice.shortcuts` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `reloaded`; `recipe_gone` { `recipe` (a whole number) } |
+| `notice.inventory` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `worn` { `change` (`all`, `added`, `removed`, `failed` or `under_way` or a whole number), `item` (text, or nil), `location` (a whole number) }; `contents` { `container` (text, or nil), `change` (`all`, `added`, `removed`, `failed` or `under_way` or a whole number), `item` (text, or nil), `slot` (a whole number) }; `container_state` { `container` (text, or nil), `open` (true or false), `state` (a whole number) }; `pack_changed`; `money` { `amount` (a whole number) } |
+| `notice.fellowship` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `changed` { `fellowship` (a `fellowship`, or nil: nil while in none) }; `cleared`; `fellow` { `fellow` (text), `record` (a `fellow`, or nil) }; `fellow_gone` { `fellow` (text) }; `level` { `fellow` (text), `level` (a whole number) }; `health` { `fellow` (text), `health` (a whole number), `taken` (a whole number: what players took) }; `max_health` { `fellow` (text), `max` (a whole number) }; `vigor` { `fellow` (text), `vigor` (a whole number), `taken` (a whole number: what players took) }; `max_vigor` { `fellow` (text), `max` (a whole number) }; `leader` { `leader` (text, or nil) }; `cell` { `fellow` (text), `cell` (a whole number) }; `offered` { `leader` (text), `leader_name` (text, or absent), `leader_name_ref` (a `text_ref`, or absent), `fellowship` (text, or absent), `fellowship_ref` (a `text_ref`, or absent) }; `offer_expired` { `leader` (text) } |
+| `notice.allegiance` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `changed` { `allegiance` (a `allegiance`, or nil: nil for none) }; `oath_offered` { `vassal` (text), `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `oath_answered` { `patron` (text), `answer` (a whole number) } |
+| `notice.friends` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `list` { `friends` (a list, each a `friend`) }; `added` { `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `removed` { `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `state` { `friend` (a `friend`, or nil) }; `own_state` { `mode` (a whole number) } |
+| `notice.trade` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `registered` { `asker` (text), `asked` (text), `partner` (text, or absent), `partner_ref` (a `text_ref`, or absent) }; `opened`; `closed` { `by` (text, or nil), `reason` (a whole number) }; `accepted` { `by` (text, or nil) }; `declined` { `by` (text, or nil) }; `emptied`; `acceptance_cleared`; `offered` { `by` (text, or nil), `item` (text, or nil), `quantity` (a whole number) }; `withdrawn` { `by` (text, or nil), `item` (text, or nil) } |
+| `notice.pet` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `added` { `pet` (text), `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `icon` (a whole number), `mode` (`aggressive`, `opportunistic`, `courageous`, `protective`, `assisting`, `defensive`, `supporting`, `cooperative` or `idle`, or nil: nil for one it has no word for) }; `removed` { `pet` (text) }; `named` { `pet` (text), `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `mode` { `pet` (text), `mode` (`aggressive`, `opportunistic`, `courageous`, `protective`, `assisting`, `defensive`, `supporting`, `cooperative` or `idle`, or nil: nil for one it has no word for) }; `attacked` { `pet` (text) } |
+| `notice.map` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `marker_added` { `kind` (a whole number), `object` (text, or nil), `cell` (a whole number), `picture` (a whole number), `label` (text, or absent), `label_ref` (a `text_ref`, or absent) }; `marker_removed` { `kind` (a whole number), `object` (text, or nil) }; `markers_cleared` { `kind` (a whole number) } |
+| `notice.store` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `catalog` { `header` (text, or absent), `header_ref` (a `text_ref`, or absent), `shops` (a list, each a `store`) }; `catalog_left`; `shown` { `store` (a `store`, or nil) }; `changed` { `store` (a `store`, or nil) }; `stock` { `item` (text, or nil), `stock` (a whole number) }; `left`; `purchase` { `product` (text, or absent), `product_ref` (a `text_ref`, or absent), `quantity` (a whole number), `cost` (text, or absent), `cost_ref` (a `text_ref`, or absent), `cost_quantity` (a whole number) }; `consignments` { `store` (a `store`, or nil) }; `consignments_changed` { `store` (a `store`, or nil) }; `consignments_left`; `sale_waiting` { `waiting` (true or false) } |
+| `notice.craft` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `panel_changed`; `ingredient_added` { `recipe` (a whole number), `slot` (a whole number), `item` (text, or nil), `amount` (a whole number), `error` (a whole number) }; `made` { `recipe` (a whole number), `error` (a whole number) }; `open` { `recipe` (a whole number) }; `skill_changed` { `skill` (a whole number) } |
+| `notice.quest` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `journal` { `change` (a whole number), `quest` (a `quest`, or nil), `all` (a list, each a `quest`, or nil: every quest, when the whole list was read again) }; `acts` { `change` (a whole number), `act` (a whole number) }; `scenes` { `scenes` (a list, each a `scene`, or nil) } |
+| `notice.book` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `open` { `controls` (true or false), `look` (a whole number), `title` (text, or absent), `title_ref` (a `text_ref`, or absent), `text` (text, or absent), `text_ref` (a `text_ref`, or absent), `picture` (a whole number) } |
+| `notice.interface` | `about` (text, or nil: the object the notice is about; nil when it is for every panel); and by `what`: `through_portal` { `inside` (true or false) }; `portal_scene` { `playing` (true or false), `scenes` (a list, each a `scene`, or nil) }; `save_layout` { `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `load_layout` { `name` (text, or absent), `name_ref` (a `text_ref`, or absent) }; `chat_service_lost`; `chat_service_ticket` { `taken` (true or false) } |
+
+The shapes several events share. Every table may carry fields a later API version adds; a plugin keeps what it does not know.
+
+| shape | its fields |
+|---|---|
+| `text_ref` | `string` (a whole number), `table` (a whole number): a name the game gives only as a reference to its string tables, in place of the text |
+| `fellow` | `id` (text), `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `level` (a whole number), `health` (a whole number), `max_health` (a whole number), `vigor` (a whole number), `max_vigor` (a whole number), `health_taken` (a whole number: what players took of the health), `vigor_taken` (a whole number: what players took of the vigor), `cell` (a whole number: where the fellow is): a fellow of the player's fellowship, as `game.social` gives one |
+| `fellowship` | `name` (text), `leader` (text, or nil), `share_experience` (true or false), `looting` (a whole number), `fellows` (a list, each a `fellow`: in the order they joined): the player's fellowship, as `game.social` gives it |
+| `member` | `id` (text, or nil: nil for none), `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `title` (text, or absent), `title_ref` (a `text_ref`, or absent), `online` (true or false), `level` (a whole number), `rank` (a whole number), `officer` (true or false), `faction` (a whole number), `species` (a whole number), `gender` (a whole number), `experience_passed` (a whole number): a member of an allegiance |
+| `allegiance` | `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `message` (text, or absent: of the day), `message_ref` (a `text_ref`, or absent), `faction` (a whole number), `total` (a whole number: how many it has), `officers` (a list, each text), `monarch` (a `member`), `patron` (a `member`), `member` (a `member`: the player), `vassals` (a list, each a `member`): the player's allegiance, as `game.social` gives it |
+| `friend` | `name` (text), `location` (text), `mode` (a whole number: 0 offline, 1 available, 2 away, 4 busy): a friend of the player's |
+| `examination_request` | `kind` (a whole number), `object` (text, or nil), `tabs` (a whole number), `data_enum` (a whole number), `data_id` (a whole number): what an examination asks about |
+| `examination_line` | `kind` (a whole number), `tabs` (a whole number), `appearance` (a whole number), `value` (a whole number), `time` (a number), `text` (text, or absent), `text_ref` (a `text_ref`, or absent), `icon` (a list, each { `picture` (a whole number), `color` (a whole number) }: its layers), `effect` (a list, each a `effect_line`: an effect's own lines): a line of an examination |
+| `effect_line` | `kind` (a whole number), `tabs` (a whole number), `appearance` (a whole number), `value` (a whole number), `time` (a number), `text` (text, or absent), `text_ref` (a `text_ref`, or absent), `icon` (a list, each { `picture` (a whole number), `color` (a whole number) }: its layers), `effect` (a list, each any value: lines of its own, as these are): an effect's own line, within a line of an examination |
+| `sale` | `item` (text, or nil), `item_data` (a whole number), `icon` (a whole number), `description` (text, or absent), `description_ref` (a `text_ref`, or absent), `cost_description` (text, or absent), `cost_description_ref` (a `text_ref`, or absent), `cost_icon` (a whole number), `cost_quantity` (a number), `stock` (a whole number), `ordinal` (a whole number), `state` (a whole number): one thing a store sells |
+| `store` | `id` (a whole number), `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `description` (text, or absent), `description_ref` (a `text_ref`, or absent), `sorter` (text, or absent), `sorter_ref` (a `text_ref`, or absent), `portrait` (a whole number), `position` (a whole number), `size` (a whole number), `sales` (a list, each a `sale`): a store |
+| `quest` | `id` (a whole number), `name` (text, or absent), `name_ref` (a `text_ref`, or absent), `description` (text, or absent), `description_ref` (a `text_ref`, or absent), `journal` (text, or absent), `journal_ref` (a `text_ref`, or absent), `status` (a whole number), `challenge` (a whole number: -999: any level), `given` (a number: when, in game seconds), `maxed_out` (true or false), `seconds_remaining` (a whole number), `cancellable` (true or false): a quest of the player's, as `game.journal` gives one |
+| `scene` | `id` (a whole number), `playable` (true or false), `keyframes` (a list, each { `picture` (a whole number, or nil), `music` (a whole number, or nil), `voice` (a whole number, or nil), `subtitle` (text, or absent), `subtitle_ref` (a `text_ref`, or absent), `seconds` (a number, or nil) }): a scene the game plays |
+
+The events a plugin does not subscribe to (its commands, its timers, its reload) are as in Dereth ([events.md](events.md)). Auberean has no message stream.
+
+<!-- end of the generated tables -->
 
 ## Reading the game
 

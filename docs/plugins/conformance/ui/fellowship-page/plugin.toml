@@ -1,0 +1,7 @@
+id = "conformance.fellowship-page"
+name = "Conformance: the fellowship page"
+version = "0.1.0"
+api = "0.15"
+
+[capabilities]
+required = ["retail_ui"]

@@ -1,14 +1,14 @@
 -- UtilityBelt's action queue over the plugin interface's actions: an immediate action at once,
 -- the rest one at a time and the highest priority first, each ending with its error and details,
 -- its callback heard, a group run in its own order, and chat lines typed at the interface's pace.
-local RING, SWORD, PACK, NOBODY = 0x80000011, 0x80000021, 0x80000031, 0x80000099
+local RING, SWORD, PACK, COLLECTOR = 0x80000011, 0x80000021, 0x80000031, 0x80000099
 local function done(a)
 	print("done", a.Name, a.Success, a.Error, a.ErrorDetails)
 end
 -- Queued together: the move goes first (it was alone when it came), then the wield (priority
 -- 20000) before the give (9000), and the appraisal (immediate) does not wait.
 local move = game.Actions.ObjectMove(RING, PACK, 0, false, nil, done)
-local give = game.Actions.ObjectGive(RING, NOBODY, nil, done)
+local give = game.Actions.ObjectGive(RING, COLLECTOR, nil, done)
 -- A drop the server never answers ends at the script's own timeout, not tried again.
 local quick = ActionOptions.new()
 quick.TimeoutMilliseconds = 1000
@@ -32,8 +32,8 @@ print("awaited", await(named).Success, named.IsFinished)
 local group = game.Actions.RunAllOrdered({ ObjectAppraiseAction.new(SWORD), ObjectAppraiseAction.new(RING) })
 group.Await()
 print("group", group.Success, #group.Actions)
--- A removed action never runs.
-local blocker = game.Actions.ObjectUse(RING)
+-- A removed action never runs: it waits behind a pause in the queue, and is taken out.
+local blocker = game.Actions.RunAllOrdered({ SleepAction.new(500) })
 local removed = game.Actions.ObjectAppraise(SWORD, ActionOptions.new({ Priority = 1 }))
 game.ActionQueue.Remove(removed)
 await(blocker)

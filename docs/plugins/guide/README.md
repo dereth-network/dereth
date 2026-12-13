@@ -1,13 +1,12 @@
-# Writing and running Dereth plugins: the guide
+# Writing plugins: the guide
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's.
-This guide explains it and walks through Dereth's own plugins; the
-[specification](../README.md) is the rule, and where the two differ the specification wins.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original
+game client. This guide explains it; the [specification](../README.md) is the rule, and where the two differ
+the specification wins.
 
 A **plugin** is a package (a folder, or a zip of one) holding a manifest, `plugin.toml`, and
-either Lua scripts or one compiled WebAssembly component. A host (Dereth's desktop client, its
-browser client or its headless client) loads it and runs it once per frame
-against the game as the client sees it. A plugin can read the game, hear events, print to the chat
+either Lua scripts or one compiled WebAssembly component. A host loads it and runs it once per
+frame against the game as the client sees it. A plugin can read the game, hear events, print to the chat
 window, claim `/commands`, show windows, HUDs and markers, keep settings, and, with the world's
 leave, act: loot, cast, move the character, log in.
 
@@ -18,6 +17,7 @@ leave, act: loot, cast, move the character, log in.
 | write a first plugin in Lua | [getting-started-lua.md](getting-started-lua.md) |
 | write one in Rust, compiled to WebAssembly | [getting-started-wasm.md](getting-started-wasm.md) |
 | know when a plugin runs, what stops it and what it cannot reach | [lifecycle-and-sandbox.md](lifecycle-and-sandbox.md) |
+| load the plugin you are writing in Dereth's clients, and try it without a window | [getting-started-lua.md](getting-started-lua.md#load-it-in-dereth) |
 | install plugins from sources and keep them updated | [install-and-update.md](install-and-update.md) |
 | publish your own, in a source of your own | [publishing.md](publishing.md) |
 | run the game with the bundled samples and see what each does | [running-the-samples.md](running-the-samples.md) |
@@ -40,11 +40,11 @@ leave, act: loot, cast, move the character, log in.
 | markers, movement, pre-game, peers, HTTPS | the optional capabilities | [overlays.md](../overlays.md), [nav.md](../nav.md), [pregame.md](../pregame.md), [peers.md](../peers.md) |
 | automation | combat, metas, VTank files | [automation.md](../automation.md) |
 | compiled plugins | the WebAssembly interface | [wasm.md](../wasm.md) |
-| conformance | the test plugins every host is checked against | [conformance.md](../conformance.md) |
+| test cases | the test plugins Dereth's hosts are checked against, each with what it must produce | [conformance/](../conformance/) |
 
 ## The samples
 
-Twelve sample plugins are in `dereth/plugins/` of the repository. Each has a page in
+Thirteen sample plugins are in `dereth/plugins/` of the repository. Each has a page in
 [samples/](samples/README.md) that says what it does, what it asks for, and walks through its
 source.
 
@@ -56,6 +56,7 @@ source.
 | [Trackers](samples/trackers.md) | damage dealt and taken, kills, and the corpses around |
 | [ID Notices](samples/id-notices.md) | appraises what drops and reports what matters |
 | [Navigator](samples/navigator.md) | finds a place as you type, marks it and goes there, through portals and by recalls too |
+| [Quest Tracker](samples/quest-tracker.md) | your contracts and when each can be done again, your other characters', and the server's quest list |
 | [Auto-login](samples/autologin.md) | enters the world as a chosen character |
 | [Follow](samples/follow.md) | one client leads, the player's other clients follow |
 | [Buffbot](samples/buffbot.md) | buffs players who ask by tell, and keeps its own buffs up |

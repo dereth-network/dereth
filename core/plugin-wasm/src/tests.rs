@@ -560,3 +560,109 @@ fn the_budget_left_is_the_less_of_the_fuels_and_what_the_hosts_time_leaves() {
     spent.set(Duration::from_millis(3));
     assert_eq!(left(None), 0.0);
 }
+
+/// A guest that, at its start, calls import `name` of module `module` with the text `test.a`, as
+/// the status board's `subscribe` takes it (the text, then where the answer goes).
+fn subscribing_guest(module: &str, name: &str) -> Vec<u8> {
+    let op = dereth_plugin_api::schema::OPS
+        .iter()
+        .find(|op| op.name == "status.subscribe")
+        .expect("the board's subscribe");
+    let (params, results) = crate::abi::import_signature(op);
+    let flat = |t: &crate::FlatTy| match t {
+        crate::FlatTy::I32 => ValType::I32,
+        crate::FlatTy::I64 => ValType::I64,
+        crate::FlatTy::F32 => ValType::F32,
+        crate::FlatTy::F64 => ValType::F64,
+    };
+    let mut types = TypeSection::new();
+    types
+        .ty()
+        .function(params.iter().map(flat), results.iter().map(flat)); // 0 subscribe
+    types.ty().function([ValType::I32; 4], [ValType::I32]); // 1 cabi_realloc, 3 deliver
+    types.ty().function([], [ValType::I32]); // 2 init
+    let mut imports = ImportSection::new();
+    imports.import(module, name, EntityType::Function(0));
+    let mut funcs = FunctionSection::new();
+    funcs.function(1);
+    funcs.function(2);
+    funcs.function(1);
+    let mut memory = MemorySection::new();
+    memory.memory(MemoryType {
+        minimum: 1,
+        maximum: None,
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    let mut exports = ExportSection::new();
+    exports.export("memory", ExportKind::Memory, 0);
+    exports.export("cabi_realloc", ExportKind::Func, 1);
+    exports.export("init", ExportKind::Func, 2);
+    exports.export("deliver", ExportKind::Func, 3);
+    let mut code = CodeSection::new();
+    // cabi_realloc: nothing is allocated.
+    let mut f = Function::new([]);
+    f.instruction(&I::I32Const(2048));
+    f.instruction(&I::End);
+    code.function(&f);
+    // init: subscribe to `test.a`, answer ok (the zeroed result at 1100).
+    let mut f = Function::new([]);
+    for i in [
+        I::I32Const(16),
+        I::I32Const(6),
+        I::I32Const(1024),
+        I::Call(0),
+        I::I32Const(1100),
+        I::End,
+    ] {
+        f.instruction(&i);
+    }
+    code.function(&f);
+    let mut f = Function::new([]);
+    f.instruction(&I::I32Const(1100));
+    f.instruction(&I::End);
+    code.function(&f);
+    let mut data = DataSection::new();
+    data.active(0, &ConstExpr::i32_const(16), b"test.a".iter().copied());
+    let mut m = Module::new();
+    m.section(&types)
+        .section(&imports)
+        .section(&funcs)
+        .section(&memory)
+        .section(&exports)
+        .section(&code)
+        .section(&data);
+    m.finish()
+}
+
+/// Behaviour: none (the engine routes an import of the interface `host` to its operation; whether
+/// the host answers it is the host's, `plugins.status` in the testkit).
+#[test]
+fn an_import_of_the_host_interface_reaches_its_operation_and_any_other_interface_is_refused() {
+    let mut host = Recorder::default();
+    let mut vm = engine(&host).instantiate(LIMITS).unwrap();
+    let module = format!(
+        "dereth:plugin/host@{}",
+        dereth_plugin_api::schema::WIT_VERSION
+    );
+    vm.load_bytes(
+        &mut host,
+        "plugin.wasm",
+        &subscribing_guest(&module, "status-subscribe"),
+    )
+    .unwrap();
+    assert_eq!(
+        host.calls,
+        [("status.subscribe".to_owned(), vec![Value::from("test.a")])]
+    );
+    let mut vm = engine(&host).instantiate(LIMITS).unwrap();
+    let e = vm
+        .load_bytes(
+            &mut host,
+            "plugin.wasm",
+            &subscribing_guest("dereth:plugin/x-dereth-status@0.16.0", "subscribe"),
+        )
+        .unwrap_err();
+    assert!(e.message.contains("does not offer"), "{}", e.message);
+}

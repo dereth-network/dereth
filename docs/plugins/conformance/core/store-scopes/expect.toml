@@ -1,4 +1,9 @@
 says = "The global, world and character stores each keep plain values, and a write past the quota is refused without changing the store."
+[case]
+profile = "core"
+since = "0.2"
+game = "dereth"
+needs = ["host.store_quota", "world.scripted"]
 [scenario]
 world = "scripted"
 character = "Tester"

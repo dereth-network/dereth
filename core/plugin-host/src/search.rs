@@ -32,6 +32,9 @@ pub(crate) enum Src {
     Portal(u32),
     Map(u32),
     Place(u32),
+    /// A town or landmark the map marks that the world's record keeps too: the map's index, then
+    /// the record's ([`crate::places::same_towns`]).
+    Town(u32, u32),
 }
 
 impl Src {
@@ -341,6 +344,15 @@ impl PlaceIndex {
                 self.entries[i].world = world;
             }
         }
+        // A town or landmark learned may be one the map marks, which only pairing them all finds.
+        if places.iter().skip(self.places_len).any(|p| {
+            matches!(
+                p.kind,
+                dereth_navigation::PlaceKind::Town | dereth_navigation::PlaceKind::Landmark
+            )
+        }) {
+            return false;
+        }
         for (k, p) in places.iter().enumerate().skip(self.places_len) {
             let id = index(self.entries.len());
             self.entries.push(Indexed {
@@ -399,8 +411,17 @@ impl PlaceIndex {
                 );
             }
         }
+        // A town the map marks and the world's record keeps too is indexed once, as the record's
+        // entry, so the record's entries stay in its order.
+        let same = stores
+            .map
+            .map(|m| crate::places::same_towns(m, stores.places))
+            .unwrap_or_default();
         if let Some(m) = stores.map {
             for (i, p) in m.iter().enumerate() {
+                if same.binary_search_by_key(&i, |&(m, _)| m).is_ok() {
+                    continue;
+                }
                 if let Some(at) = crate::places::from_map(p.ns, p.ew, 0.0) {
                     add(
                         &mut self.entries,
@@ -418,6 +439,24 @@ impl PlaceIndex {
             for (i, p) in s.places().iter().enumerate() {
                 // A lever is no place to go: it is what opens a door on the way.
                 if p.kind == dereth_navigation::PlaceKind::Lever {
+                    continue;
+                }
+                let town = same
+                    .iter()
+                    .find(|&&(_, s)| s == i)
+                    .and_then(|&(m, _)| Some((m, stores.map?.get(m)?)));
+                if let Some((m, town)) = town {
+                    // Found by the map's name; told changed by the record's.
+                    add(
+                        &mut self.entries,
+                        &town.name,
+                        town.kind.word(),
+                        p.at,
+                        Src::Town(index(m), index(i)),
+                    );
+                    if let Some(e) = self.entries.last_mut() {
+                        e.written = p.name.as_str().into();
+                    }
                     continue;
                 }
                 add(
@@ -823,7 +862,7 @@ mod tests {
             Src::Place(i) => {
                 dereth_navigation::global_distance(&at(0, 0), &places.places()[i as usize].at)
             }
-            Src::Map(_) => f32::MAX,
+            Src::Map(_) | Src::Town(..) => f32::MAX,
         };
         let mut all: Vec<f32> = portals
             .portals()
@@ -1073,7 +1112,7 @@ mod tests {
                 .map(|s| match *s {
                     Src::Portal(i) => portals.portals()[i as usize].name.clone(),
                     Src::Place(i) => places.places()[i as usize].name.clone(),
-                    Src::Map(_) => String::new(),
+                    Src::Map(_) | Src::Town(..) => String::new(),
                 })
                 .collect()
         };

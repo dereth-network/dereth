@@ -303,6 +303,16 @@ impl Audio {
         }
     }
 
+    /// A sound a plugin plays ([`crate::frame_hook::HookFrame::play_sound`]), held to the player's
+    /// own interface sound settings ([`AudioSystem::play_plugin_sound`]).
+    pub fn play_plugin_sound(&mut self, sample: &dereth_audio::wave::Sample, volume: f32) {
+        if let Ok(mut s) = self.system.lock() {
+            if s.play_plugin_sound(sample, volume) {
+                self.stats.sounds_started += 1;
+            }
+        }
+    }
+
     /// Play a layout media sound through either the direct-wave or sound-table arm.
     /// A missing descriptor or owning element refuses. The invalid sound type (0) selects a
     /// nonzero wave id at volume 1.0; every other sound type selects a loaded sound table.

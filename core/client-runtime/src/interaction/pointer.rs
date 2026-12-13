@@ -29,6 +29,41 @@ impl Interaction {
         self.pointer_over_game_view = StartsTrue(over);
     }
 
+    /// The player's Pick for Plugins key: an object search at the pointer over the game's view,
+    /// whose find the plugins are told of ([`Self::take_plugin_picks`]) and which changes nothing
+    /// else. False when no search started: the pointer off the view, or a click's search in flight.
+    pub fn pick_for_plugins(&mut self, screen: (u32, u32)) -> bool {
+        if !self.pointer_over_game_view.0 || self.reason >= SearchReason::Select {
+            return false;
+        }
+        let rect = self.device_viewport(screen);
+        let (x, y) = self.cursor;
+        self.reason = SearchReason::PluginPick;
+        self.stats.picks_requested += 1;
+        if self.pick.find_object(x, y, rect) {
+            true
+        } else {
+            self.reason = SearchReason::None;
+            false
+        }
+    }
+
+    /// The objects the player picked for the plugins since the last call, in order.
+    pub fn take_plugin_picks(&mut self) -> Vec<ObjectId> {
+        std::mem::take(&mut self.plugin_picks)
+    }
+
+    /// The player pressed the key given to plugin command `index`: kept for the host, which runs
+    /// the command it stands for.
+    pub fn press_plugin_command_key(&mut self, index: u32) {
+        self.plugin_command_keys.push(index);
+    }
+
+    /// The plugin command keys the player pressed since the last call, by index, in order.
+    pub fn take_plugin_command_keys(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.plugin_command_keys)
+    }
+
     /// The live input-manager pointer position, as read by the object-found notice.
     #[must_use]
     pub fn cursor(&self) -> (i32, i32) {
@@ -599,6 +634,14 @@ impl Interaction {
         let mut out = Notices::default();
         let mut req = RecordingRequests::default();
         let found = id.0 != 0 && game.weenie(id).is_some_and(|w| w.pwd.bitfield & 0x80 == 0);
+        // A pick for the plugins: told to them, and nothing else (this client's own key).
+        if self.reason == SearchReason::PluginPick {
+            if found {
+                self.plugin_picks.push(id);
+            }
+            self.reason = SearchReason::None;
+            return;
+        }
         if id.0 != 0 && !found {
             // The retail object-found notice rejects absent/hidden weenies by
             // set_found_object(0,-1), whose synchronous zero notice still completes a drop.
@@ -639,7 +682,10 @@ impl Interaction {
                 self.flip_count = 1;
                 self.time_next_flip = now.0 + dereth_animation::parts::SELECTION_FLIP_INTERVAL;
                 if self.reason != SearchReason::Drop && self.reason != SearchReason::TargetedUse {
+                    // A click in the world: the mouse's selection.
+                    game.selecting_for = SelectionSource::Mouse;
                     game.set_selected_object(Some(id), false, &mut out);
+                    game.selecting_for = SelectionSource::Client;
                     self.stats.selections += 1;
                 }
             }

@@ -1,0 +1,33 @@
+says = "An item moved into a container goes to the place its slot names, counting from 1: slot 1 is the first place, a later slot the place after it, no slot the first place, and a slot of 0 fails at the call."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 3
+[[object]]
+id = 0x80000031
+name = "Pack"
+type = "container"
+container = "player"
+[[object]]
+id = 0x80000021
+name = "Stone"
+type = "misc"
+container = "player"
+[[object]]
+id = 0x80000022
+name = "Gem"
+type = "misc"
+container = "player"
+[[object]]
+id = 0x80000023
+name = "Ring"
+type = "jewelry"
+container = "player"
+[expect]
+status = "running"
+console = ["slot 0\tfalse", "slot 1\ttrue\tnil", "slot 2\ttrue\tnil", "no slot\ttrue\tnil"]
+sent = ["put_item_in_container 0x80000021 0x80000031 0", "put_item_in_container 0x80000022 0x80000031 1", "put_item_in_container 0x80000023 0x80000031 0"]

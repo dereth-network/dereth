@@ -1,4 +1,9 @@
 says = "A shape, a world marker or a nametags layer may ask to stay on top of whatever stands in front of it, and a nametags layer labels only its nearest objects, nearest first and as many as its limit."
+[case]
+profile = "overlay"
+since = "0.6"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 2

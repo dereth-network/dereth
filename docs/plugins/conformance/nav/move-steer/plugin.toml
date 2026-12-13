@@ -1,0 +1,11 @@
+id = "conformance.nav-move-steer"
+name = "Conformance: a move turns as it runs"
+version = "0.1.0"
+api = "0.8"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Walks when you ask."
+
+[capabilities]
+required = ["nav.moveto"]

@@ -1,0 +1,7 @@
+id = "conformance.rooms"
+name = "Conformance: rooms"
+version = "0.1.0"
+api = "0.14"
+
+[capabilities]
+required = ["nav.path"]

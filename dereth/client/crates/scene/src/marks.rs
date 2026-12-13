@@ -19,6 +19,27 @@ pub struct WorldMark {
     pub on_top: bool,
 }
 
+/// Filled triangles a front end places in the world: points in the world's own space (Z up), three
+/// a triangle, each with its colour (`0xAARRGGBB`, its top byte the opacity). Drawn as the marks are,
+/// against the world's depth unless on top.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WorldFill {
+    pub vertices: Vec<([f32; 3], u32)>,
+    /// Drawn over whatever stands in front of it.
+    pub on_top: bool,
+}
+
+/// A fill's triangles in the device's order: its whole triangles, each vertex as a mark's is.
+#[must_use]
+pub fn fill_vertices(fill: &WorldFill) -> Vec<u8> {
+    let whole = fill.vertices.len() / 3 * 3;
+    let mut out = Vec::with_capacity(whole * MARK_VERTEX_BYTES);
+    for (p, color) in &fill.vertices[..whole] {
+        push(&mut out, device_order(*p), *color);
+    }
+    out
+}
+
 /// Bytes per vertex: position (three floats), colour, texture coordinate (two floats).
 pub const MARK_VERTEX_BYTES: usize = 24;
 
@@ -199,6 +220,28 @@ mod tests {
         let h = p.iter().map(|v| v.y).fold(f32::MIN, f32::max)
             - p.iter().map(|v| v.y).fold(f32::MAX, f32::min);
         assert!((w - h).abs() < 1e-4 && (w - 6.0 * 2.0 * 20.0 / 600.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_fill_is_its_whole_triangles_in_the_devices_order_with_their_colours() {
+        let fill = super::WorldFill {
+            vertices: vec![
+                ([1.0, 2.0, 3.0], 0x8011_2233),
+                ([4.0, 5.0, 6.0], 0x8011_2233),
+                ([7.0, 8.0, 9.0], 0xFF00_0000),
+                ([0.0, 0.0, 0.0], 0xFF00_0000),
+            ],
+            on_top: false,
+        };
+        let bytes = super::fill_vertices(&fill);
+        assert_eq!(
+            bytes.len(),
+            3 * super::MARK_VERTEX_BYTES,
+            "the odd vertex is no triangle"
+        );
+        assert_eq!(positions(&bytes)[0], glam::Vec3::new(1.0, 3.0, 2.0), "Y up");
+        let color = u32::from_le_bytes(bytes[12..16].try_into().expect("four bytes"));
+        assert_eq!(color, 0x8011_2233, "its own opacity kept");
     }
 
     #[test]

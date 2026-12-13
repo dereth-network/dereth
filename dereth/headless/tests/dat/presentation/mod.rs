@@ -1,4 +1,6 @@
 mod built_in_characters;
+mod diagonal;
+mod ground;
 mod headless_replay_run;
 mod held_key_through_stance_stops;
 mod navigator_go;
@@ -7,5 +9,8 @@ mod navigator_plans_the_academy_exit;
 mod out_of_sight_waypoints;
 mod path_and_sight;
 mod plugin_layout;
+mod plugin_select_asks_health;
 mod program_version;
+mod queries;
+mod smooth_movement;
 mod tank_corner;

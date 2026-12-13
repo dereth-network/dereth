@@ -9,15 +9,18 @@ use dereth_client_sdk::primitives::LocalTime;
 use dereth_client_sdk::runtime::dialogs::{Answer, DialogPresenter, Prompt, Question, QuestionId};
 use dereth_client_sdk::runtime::present::Presentation;
 use dereth_client_sdk::runtime::shell::{PlainHud, Shell};
-use dereth_client_sdk::runtime::ui_context::UiContext;
+use dereth_client_sdk::runtime::ui_context::{SelectionAsks, UiContext};
 
-/// The front end with no UI but the game's questions.
+/// The front end with no UI but the game's questions, and the selection's read-out.
 #[derive(Debug, Default)]
 pub struct HeadlessShell {
     pub questions: Questions,
     /// The script logged the character off (`logoff`), until its next `enter`: the run stays at
     /// the character list rather than ending there.
     pub logging_off: bool,
+    /// What the selection asks the server about what is selected, as any interface's read-out of
+    /// the selection asks it.
+    selection: SelectionAsks,
 }
 
 impl Shell for HeadlessShell {
@@ -30,6 +33,13 @@ impl Shell for HeadlessShell {
 
     fn stays_after_log_off(&self) -> bool {
         self.logging_off
+    }
+
+    /// The selection's read-out: selecting a creature, another player or somebody's pet asks the
+    /// server for its health (and something of the player's own for its mana), whoever selected
+    /// it, a script or a plugin, as the game's own interface does.
+    fn drive_world_script(&mut self, cx: &mut UiContext<'_, Self>, _now: LocalTime) {
+        self.selection.frame(cx);
     }
 }
 

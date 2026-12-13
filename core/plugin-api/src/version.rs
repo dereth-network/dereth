@@ -2,11 +2,13 @@
 
 use std::fmt;
 
-/// An API version, `MAJOR.MINOR`.
+/// An API version, `MAJOR.MINOR`: the contract's version, which a plugin's manifest declares as
+/// the newest whose items it uses.
 ///
 /// A host runs a plugin when the majors are equal and the host's minor is at least the plugin's.
-/// Minor versions only add; a major version may break. While the major is 0 the spec is a draft,
-/// and the same rule applies to it.
+/// A minor only adds; only a major removes, renames or changes what something means. 1.0 holds
+/// everything 0.x did, so a host of 1.0 or later reads a plugin's `0.N` as `1.0`. While the
+/// host's major is 0 the spec is a draft, and a 0.x host runs only 0.x plugins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ApiVersion {
     pub major: u16,
@@ -14,8 +16,23 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    /// The version this build of the interface implements: spec draft 0.7.
-    pub const CURRENT: Self = Self { major: 0, minor: 7 };
+    /// The version this build of the interface implements: spec draft 0.16.
+    pub const CURRENT: Self = Self {
+        major: 0,
+        minor: 16,
+    };
+
+    /// 1.0, which a host of 1.0 or later reads a plugin's `0.N` as.
+    pub const ONE: Self = Self { major: 1, minor: 0 };
+
+    /// The contract the first released host ran. An item of the contract that came before it
+    /// is marked as added in it, the minor that added it not being recorded.
+    pub const FIRST_RELEASED: Self = Self { major: 0, minor: 7 };
+
+    #[must_use]
+    pub const fn new(major: u16, minor: u16) -> Self {
+        Self { major, minor }
+    }
 
     /// Parse `"MAJOR.MINOR"`. Anything else, a patch number included, is refused.
     #[must_use]
@@ -30,10 +47,48 @@ impl ApiVersion {
         })
     }
 
+    /// `v` as a host implementing `self` reads it: a `0.N` is `1.0` to a host of 1.0 or later,
+    /// and every other version is itself.
+    #[must_use]
+    pub fn reads(self, v: Self) -> Self {
+        if self.major >= 1 && v.major == 0 {
+            Self::ONE
+        } else {
+            v
+        }
+    }
+
     /// Whether a host implementing `self` runs a plugin that asks for `wanted`.
     #[must_use]
     pub fn runs(self, wanted: Self) -> bool {
+        let wanted = self.reads(wanted);
         self.major == wanted.major && self.minor >= wanted.minor
+    }
+
+    /// Why a host implementing `self` does not run a plugin that asks for `wanted`, the versions
+    /// named; `None` when it runs it.
+    #[must_use]
+    pub fn refusal(self, wanted: Self) -> Option<String> {
+        if self.runs(wanted) {
+            None
+        } else if self.reads(wanted).major < self.major {
+            Some(format!(
+                "it is written for plugin API {}, and this host has {self}",
+                wanted.major
+            ))
+        } else {
+            Some(format!(
+                "it needs plugin API {wanted}, and this host has {self}"
+            ))
+        }
+    }
+
+    /// Whether, on a host implementing `self`, a plugin that declares `declared` may use an item
+    /// of the contract added in `since`: from 1.0, a plugin meets only the contract it declares,
+    /// as an older host would show it; before 1.0 nothing is held back.
+    #[must_use]
+    pub fn admits(self, declared: Self, since: Self) -> bool {
+        self.major == 0 || self.reads(since) <= self.reads(declared)
     }
 }
 
@@ -47,14 +102,77 @@ impl fmt::Display for ApiVersion {
 mod tests {
     use super::ApiVersion;
 
+    fn v(s: &str) -> ApiVersion {
+        ApiVersion::parse(s).expect(s)
+    }
+
     #[test]
     fn a_host_runs_a_plugin_of_its_major_and_no_newer_minor() {
-        let host = ApiVersion { major: 1, minor: 3 };
-        assert!(host.runs(ApiVersion { major: 1, minor: 0 }));
-        assert!(host.runs(ApiVersion { major: 1, minor: 3 }));
-        assert!(!host.runs(ApiVersion { major: 1, minor: 4 }));
-        assert!(!host.runs(ApiVersion { major: 0, minor: 1 }));
-        assert!(!host.runs(ApiVersion { major: 2, minor: 0 }));
+        let host = v("1.3");
+        for runs in ["1.0", "1.3"] {
+            assert!(host.runs(v(runs)), "{runs}");
+        }
+        for refused in ["1.4", "2.0", "1.10"] {
+            assert!(!host.runs(v(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_one_x_host_reads_a_zero_x_plugin_as_one_zero() {
+        let host = v("1.3");
+        for runs in ["0.1", "0.7", "0.10", "0.99", "1.0", "1.1", "1.3"] {
+            assert!(host.runs(v(runs)), "{runs}");
+            assert_eq!(host.refusal(v(runs)), None, "{runs}");
+        }
+        assert_eq!(host.reads(v("0.10")), v("1.0"));
+        assert_eq!(host.reads(v("1.2")), v("1.2"));
+        assert_eq!(
+            host.refusal(v("2.0")).as_deref(),
+            Some("it needs plugin API 2.0, and this host has 1.3")
+        );
+        assert_eq!(
+            v("2.1").refusal(v("1.0")).as_deref(),
+            Some("it is written for plugin API 1, and this host has 2.1")
+        );
+        assert!(
+            !v("2.0").runs(v("0.3")),
+            "0.N is 1.0, which a 2.x host does not run"
+        );
+    }
+
+    #[test]
+    fn a_zero_x_host_runs_only_zero_x_plugins_of_no_newer_minor() {
+        let host = v("0.10");
+        for runs in ["0.1", "0.9", "0.10"] {
+            assert!(host.runs(v(runs)), "{runs}");
+        }
+        assert_eq!(
+            host.refusal(v("0.11")).as_deref(),
+            Some("it needs plugin API 0.11, and this host has 0.10")
+        );
+        assert_eq!(
+            host.refusal(v("1.0")).as_deref(),
+            Some("it needs plugin API 1.0, and this host has 0.10")
+        );
+    }
+
+    #[test]
+    fn from_one_zero_a_plugin_meets_only_the_contract_it_declares() {
+        // Before 1.0 nothing is held back.
+        assert!(v("0.10").admits(v("0.2"), v("0.10")));
+        assert!(v("0.10").admits(v("0.2"), v("1.4")));
+        // From 1.0, an item newer than the declared version is not there, and every 0.x item is
+        // 1.0's.
+        let host = v("1.5");
+        assert!(host.admits(v("1.2"), v("1.2")));
+        assert!(host.admits(v("1.2"), v("0.10")));
+        assert!(
+            host.admits(v("0.3"), v("0.10")),
+            "0.3 and 0.10 are both 1.0"
+        );
+        assert!(host.admits(v("0.3"), v("1.0")));
+        assert!(!host.admits(v("1.2"), v("1.3")));
+        assert!(!host.admits(v("0.9"), v("1.1")));
     }
 
     #[test]

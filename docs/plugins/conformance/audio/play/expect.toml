@@ -1,0 +1,25 @@
+says = "A plugin plays one of the game's sounds by its id and a WAV file of its package by its path, each once, at the volume it gives (1 when it gives none); a call answers nothing."
+[case]
+profile = "audio"
+since = "0.11"
+game = "dereth"
+needs = ["world.scripted", "world.scripted.sounds"]
+[scenario]
+world = "scripted"
+seconds = 2
+sounds = [0x0A000001]
+[expect]
+status = "running"
+console = [
+  "host sound\ttrue",
+  "game\ttrue",
+  "quieter\ttrue",
+  "file\ttrue",
+  "silent\ttrue",
+]
+played = [
+  "game 0x0A000001 1",
+  "game 0x0A000001 0.5",
+  "file chime.wav 0.25",
+  "file chime.wav 0",
+]

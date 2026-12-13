@@ -1,0 +1,23 @@
+says = "A server that says it does not share its quest list answers the request as a state, unavailable because it is not enabled, its line kept out of the chat; on a server whose answer to an unknown command names none, that answer is left in the chat and the request ends ten seconds after it was sent; reads then answer the same."
+[case]
+profile = "quests-flags"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.myquests", "world.scripted.unknown_commands"]
+[scenario]
+world = "scripted"
+seconds = 12
+myquests = ["The command \"myquests\" is not currently enabled on this server."]
+unknown_commands = "bare"
+[[step]]
+after = 1
+say = "/refresh"
+[expect]
+console = [
+    "changed\tunavailable",
+    "answer\ttrue\tunavailable\tnot_enabled\tnil",
+    "read\tunavailable\tnot_enabled",
+]
+hidden = [
+    "The command \"myquests\" is not currently enabled on this server.",
+]

@@ -1,0 +1,25 @@
+says = "Typed and pasted text reach a plugin's own window only while it has the focus and takes text, the clipboard read only on the player's paste keystroke; the plugin copies to the clipboard only while its window has the focus."
+[case]
+profile = "immediate"
+since = "0.8"
+game = "dereth"
+needs = ["input.paste", "input.press", "input.type"]
+[[step]]
+after = 1
+type = "early"
+[[step]]
+after = 2
+paste = "early paste"
+[[step]]
+after = 3
+press = [150, 150]
+[[step]]
+after = 4
+type = "hé!"
+[[step]]
+after = 5
+paste = "from the clipboard"
+[expect]
+status = "running"
+console = ["copy before\tfalse", "text\thé!", "paste\tfrom the clipboard"]
+copied = ["text hé!", "paste from the clipboard"]

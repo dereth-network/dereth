@@ -84,6 +84,10 @@ impl<H: Host> FrontEnd<H> for HorizonFrontEnd {
     fn typing(&mut self) -> bool {
         self.ui.text_focus
     }
+    fn radar_rect(&self) -> Option<[i32; 4]> {
+        let px = |v: f32| dereth_primitives::num::to_i32(v.round());
+        self.ui.radar.map(|r| [px(r.x), px(r.y), px(r.w), px(r.h)])
+    }
     fn asking(&self) -> bool {
         HorizonFrontEnd::host_question(self).is_some()
     }
@@ -211,6 +215,14 @@ impl<H: Host> FrontEnd<H> for HorizonFrontEnd {
         _services: &FrontEndServices<H>,
     ) -> Result<(), dereth_client_runtime::present::PresentError> {
         HorizonFrontEnd::draw(self, present)
+    }
+    fn draw_with(
+        &mut self,
+        present: &mut dyn ClientPresentation,
+        _services: &FrontEndServices<H>,
+        between: &[dereth_client_contract::overlay::OverlayItem],
+    ) -> Result<(), dereth_client_runtime::present::PresentError> {
+        HorizonFrontEnd::draw_with(self, present, between)
     }
     fn resize(&mut self, _display: (i32, i32)) {}
     fn suspend(&mut self, cx: &mut Cx<'_, H>) {

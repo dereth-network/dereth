@@ -2,7 +2,7 @@
 // Generated from the plugin API's schema; the Lua definitions come from the same schema.
 // Do not edit: regenerate it (`docs/plugins/wasm.md` says how).
 
-package dereth:plugin@0.7.0;
+package dereth:plugin@0.16.0;
 
 /// The host: every operation a plugin reaches. An operation that fails (a missing
 /// permission, wrong arguments) answers `err` with the reason.
@@ -49,7 +49,7 @@ interface host {
     /// The milliseconds of its time budget the entry in progress has left; 0 once it has run out.
     task-budget-left: func() -> result<f64, string>;
 
-    /// Report an error the plugin caught: told in the chat, the whole of it in the log.
+    /// Report an error a task raised: kept in the console as `error in a task: <message>`, its first line told in the chat, and counted toward the plugin's errors.
     task-error: func(message: string) -> result<_, string>;
 
     /// A value kept in a store scope (`global`, `world` or `character`).
@@ -91,7 +91,7 @@ interface host {
     /// A data-id property of an object (a number naming game data), or null.
     object-did: func(object: s64, key: s64) -> result<value, string>;
 
-    /// An instance-id property of an object (another object's id), or null.
+    /// An instance-id property of an object (another object's id): its own qualities, then the last appraisal, then its public description (container, wielder, monarch, house owner, pet owner); or null.
     object-iid: func(object: s64, key: s64) -> result<value, string>;
 
     /// What the client knows of an object's health (`current`, `max`, `fraction`), or null.
@@ -130,6 +130,24 @@ interface host {
     /// The character's spell book, in id order: every spell it knows that the spell table has, or `count` of them from the `from`th (from 1).
     magic-known: func(%from: option<s64>, count: option<s64>) -> result<value, string>;
 
+    /// Every contract the character holds, as the game's quest tracker keeps it, in id order: each as `quests.get` gives it. Empty until the server sends some; a server sends none for a character holding none. Needs `quests`.
+    quests-list: func() -> result<value, string>;
+
+    /// The contract with this number the character holds, or null. Needs `quests`.
+    quests-get: func(id: s64) -> result<value, string>;
+
+    /// The character's quest flags as the server last listed them (`{ state = "shared", flags, read_at }`), or that it does not share them (`{ state = "unavailable", why }`); null before the first answer. `quests.refresh_flags()` asks. Needs `quests.flags`.
+    quests-flags: func() -> result<value, string>;
+
+    /// The game's shortcut bar: `{ slots }`, each slot that holds something with its `slot` (1 to 18), `kind` (`item`, or `spell` for a spell alone), `item` or `spell`, the object's `name` and `icon`; null before the character is in the world. Needs `toolbar`.
+    toolbar-get: func() -> result<value, string>;
+
+    /// The keys on `target` as the shown interface's key page names them (`Ctrl+F5`), in the order they were given; empty for none. `target` is one of the game's actions the player may give a key, by its name (`UseQuickSlot_5`), or `{ command = "…" }`, a line of one of the plugin's own commands as typed after the `/`. Needs `bindings`.
+    bindings-of: func(target: value) -> result<value, string>;
+
+    /// What giving `target` the key `token` stands for (from `bindings.capture`) would do, as `bindings.bind` would: `{ state = "free" }`, `{ state = "unchanged" }` (it has the key), `{ state = "taken", from }` (it would come off each of `from`), or `{ state = "refused", from }` (one of `from` is the game's own and keeps it). Each of `from` is an action's name, or `{ command, plugin }`. Needs `bindings`.
+    bindings-check: func(target: value, token: s64) -> result<value, string>;
+
     /// A text file of the plugin's own package.
     files-package: func(path: string) -> result<option<string>, string>;
 
@@ -154,10 +172,10 @@ interface host {
     /// How many portals and places the client knows of this world, by where each was learned: `{ portals = { learned, published, hint }, places = { data, learned, published, hint } }`, a source left out when none is known from it. `hint` is the era's package; `data`, the places the game's data names.
     nav-knowledge: func() -> result<value, string>;
 
-    /// The portals this world's store knows: where each stands and sends, how it is known (learned, published, hint), its uses, failures and level range, and why it was retired. A `filter` keeps those whose name holds `name`, standing in `landblock` (a landblock id; a portal leading into it too), within `within` meters of `near` (the character when left out), nearest first when measured, at most `limit`.
+    /// The portals this world's store knows: where each stands and sends, how it is known (learned, published, hint), its uses, failures and level range, and why it was retired. A `filter` keeps those whose name holds `name`, standing in `landblock` (a landblock id; a portal leading into it too), within `within` meters of `near` (the character when left out), nearest first when measured, at most `limit` (never more than 250) from the `from`th (counting from 1). An ask with none of `name`, `landblock` and `within` narrows nothing: it answers a page, the `limit` (100 unless given) nearest `near` or the character, from the `from`th, in name order where there is nowhere to measure from. The next page starts at `from + limit`; a page shorter than its `limit` is the last. A world knows thousands: read it a page at a time, never whole.
     nav-known-portals: func(filter: option<value>) -> result<value, string>;
 
-    /// The places the client knows of this world: the towns, landmarks and houses the game's data names, and each lifestone, portal, vendor, person and house it was shown or the server publishes, where it stands, how it is known, when it was seen, and a house's owner. A `filter` as `nav.known_portals` takes, and `kind`, a kind or a list of kinds.
+    /// The places the client knows of this world: the towns, landmarks and houses the game's data names, and each lifestone, portal, vendor, person and house it was shown or the server publishes, where it stands, how it is known, when it was seen, and a house's owner. A `filter` as `nav.known_portals` takes, paged the same way, and `kind`, a kind or a list of kinds (which narrows the list).
     nav-known-places: func(filter: option<value>) -> result<value, string>;
 
     /// Where the character's recalls land it: each recall (`spell <id>`, `lifestone`, `marketplace`, `house`, `mansion`, `allegiance`) and its landing, learned from its uses and from what sets it (a tie, a lifestone, the last portal taken).
@@ -165,6 +183,21 @@ interface host {
 
     /// Whether a straight line from the character (or `from`) to an object or a place is clear of the world's walls, ground and the objects that stop a body, a metre above each end; null where the host cannot tell.
     nav-sight: func(target: value, %from: option<value>) -> result<option<bool>, string>;
+
+    /// Lines of sight to up to 64 objects or places in one call, each as `nav.sight` looks along it, with `opts` (`from`, `margin`, `creatures`, `height`, `target_height`): one record per target, in order, `{ clear, at, object }`, `{}` where the host cannot tell, or `{ busy = true }` past the frame's budget of sight tests.
+    nav-sights: func(targets: value, opts: option<value>) -> result<value, string>;
+
+    /// Whether a body walking straight from one place to another (objects or places, on the ground) gets there: `{ clear = true }`, or `{ clear = false, stop, why, object }`, `why` one of `wall`, `object` and `drop`; null where the host cannot tell. Counts as four lines of sight against the frame's budget, past which it answers `{ busy = true }`.
+    nav-walkable: func(%from: value, to: value) -> result<value, string>;
+
+    /// The place a body is put down to stand at a place or an object, within `opts.within` metres of it (2 when absent, at most 10): `{ at, ground, distance }`, `{}` where there is none that near, null where the host cannot tell, or `{ busy = true }` past the frame's budget.
+    nav-stand: func(place: value, opts: option<value>) -> result<value, string>;
+
+    /// Where a ray from one place to another (objects or places, each as it stands, or a place at its own height) first meets something, a sphere of `opts.radius` metres (0.05 to 0.5, 0.15 when absent): `{ clear = true }`, or `{ clear = false, at, what, object, normal }`, `what` one of `ground`, `wall` and `object`; null where the host cannot tell, or `{ busy = true }` past the frame's budget.
+    nav-ray: func(%from: value, to: value, opts: option<value>) -> result<value, string>;
+
+    /// Whether a projectile launched from one place (an object or a place, `opts.height` metres up, 1 when absent) at `opts.speed` metres a second reaches another (`opts.target_height` up) under gravity, along the flat arc or, with `opts.high`, the lob, or in a straight line with `opts.straight`, and whether the arc is clear: `{ reach = false }`, or `{ reach = true, angle, apex, seconds, clear }` with `at`, `what` and `object` where it is not; null where the host cannot tell, or `{ busy = true }` past the frame's budget. Each part of the arc swept counts as one line of sight.
+    nav-shot: func(%from: value, to: value, opts: option<value>) -> result<value, string>;
 
     /// A VTank meta file's text, read: `{ rules }`. With `page`, one page of its rules, about 16 KiB of the text (one rule at least): `{ rules, total, next }`, `total` the meta's rule count and `next` the page to ask for after this one, unless these were the last. The first page is `{}`; after it the host holds the text until the last page, and `text` is not read again.
     meta-parse: func(text: string, page: option<value>) -> result<value, string>;
@@ -193,7 +226,7 @@ interface host {
     /// Send a message to this plugin's copies in the player's other clients.
     peers-send: func(channel: string, data: value) -> result<value, string>;
 
-    /// Add a marker (`world`, `radar`, `map` or `arrow`); answers its id.
+    /// Add a marker (`world`, `radar`, `map` or `arrow`); answers its id. A map marker's or a path's `points` are a list of places, or the same places packed: one table of parallel lists of numbers, `{ ns, ew }` or `{ cell, x, y }`, each with `z` or without, all as long, point `i` made of each list's entry `i`.
     overlay-add: func(kind: string, marker: value) -> result<value, string>;
 
     /// Remove a marker.
@@ -202,10 +235,13 @@ interface host {
     /// Remove every marker of a kind, or all.
     overlay-clear: func(kind: option<string>) -> result<_, string>;
 
-    /// A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null.
+    /// Replace this plugin's batch of world drawing: lines, rings and filled triangles, drawn until the next (`draw.batch`); nil draws none. A triangle's `points` may be packed as a path's are, or as `{ x, y, z }` lists in the player's landblock.
+    overlay-batch: func(batch: value) -> result<_, string>;
+
+    /// A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null. A host still reading it answers pending (Lua: `nil, "pending"`; a compiled plugin: the error `pending`): asked again, from the next frame on, it answers. Pending is no error.
     data-landblock: func(landblock: s64) -> result<value, string>;
 
-    /// A dungeon or building cell of the game's data: its place, its portals and the cells seen from it, its floor's outline and its box, or null.
+    /// A dungeon or building cell of the game's data: its place, its portals and the cells seen from it, its floor's outline and its box, or null. A host still reading it answers pending, as `data.landblock` does.
     data-cell: func(cell: s64) -> result<value, string>;
 
     /// Hide or show (`hidden`) and move (`x`, `y`) one of the game's own panels.
@@ -213,6 +249,15 @@ interface host {
 
     /// Give one of the game's own panels back as the player had it.
     retail-ui-reset: func(panel: string) -> result<_, string>;
+
+    /// Open one of the game's own pages (`inventory`, `character`, `spellbook`, `effects`, `map`, `social`, `quests`, `character_info`, `options`, `help`), after the player's click or command: false when this interface has no such page. It opens at the next frame.
+    retail-ui-open: func(page: string) -> result<bool, string>;
+
+    /// Close one of the game's own pages: false when this interface has no such page. It closes at the next frame.
+    retail-ui-close: func(page: string) -> result<bool, string>;
+
+    /// The game's own pages this interface has, each with whether it is open: `{ [page] = open }`.
+    retail-ui-pages: func() -> result<value, string>;
 
     /// Offer a service to the other plugins in this client (only those `allow` lists, a list of plugin ids, when given); its calls arrive as `service.call` events.
     services-offer: func(service: string, allow: option<value>) -> result<_, string>;
@@ -225,6 +270,21 @@ interface host {
 
     /// The services this plugin may call: `{ plugin, service }` each.
     services-list: func() -> result<value, string>;
+
+    /// Publish a value under one of the plugin's keys on the status board, or withdraw it with none. A key is letters, digits, `_`, `-` and `.`, at most 64 bytes; a value is a plain value (no bytes), at most 1 KiB as JSON; a plugin publishes at most 64 keys; needs `status`.
+    status-publish: func(key: string, value: option<value>) -> result<_, string>;
+
+    /// The value a plugin publishes under a key, or null; needs `status` and the `plugins.call` permission.
+    status-read: func(plugin: string, key: string) -> result<value, string>;
+
+    /// Every value a plugin publishes, by key (empty when it publishes none); needs `status` and the `plugins.call` permission.
+    status-read-all: func(plugin: string) -> result<value, string>;
+
+    /// Hear each change of a plugin's values as `status.changed`, at the frame after the one it changed in, once for each key with its last value. Not the plugin's own; at most 64 plugins; needs `status` and the `plugins.call` permission.
+    status-subscribe: func(plugin: string) -> result<_, string>;
+
+    /// Stop hearing a plugin's changes; needs `status` and the `plugins.call` permission.
+    status-unsubscribe: func(plugin: string) -> result<_, string>;
 
     /// The world's plugin policy.
     policy-info: func() -> result<value, string>;
@@ -256,6 +316,15 @@ interface host {
     /// The selected object, or null.
     world-selection: func() -> result<value, string>;
 
+    /// Set a floor under the ambient light the world is drawn with, `0xRRGGBB`: each channel is drawn at least that bright from the next frame; 0 takes the floor away. One floor for every plugin, the last one set; it goes when the plugin that set it stops. Drawing only, in this client. Needs `world.light`.
+    world-light-floor: func(floor: s64) -> result<_, string>;
+
+    /// The ambient light the world is drawn with now and without the floor, and the floor, each `0xRRGGBB`; null while no world is drawn. Needs `world.light`.
+    world-light: func() -> result<value, string>;
+
+    /// Play a sound once: one of the game's own by its id (`0x0AXXXXXX`), or a WAV file of the plugin's package by its path; at `volume`, from 0 to 1 (1 when absent), under the player's own sound settings. Needs `audio.play`, and the `audio.play` permission named in the manifest.
+    audio-play: func(sound: value, volume: option<f64>) -> result<_, string>;
+
     /// Declare (or replace) a window from its UI tree; a new one opens only while the plugin answers the player.
     ui-window: func(tree: value) -> result<_, string>;
 
@@ -274,13 +343,31 @@ interface host {
     /// Show a declared window again, while the plugin answers the player; otherwise it stays closed.
     ui-show: func(window: string) -> result<_, string>;
 
+    /// The plugin's windows of its own drawing for this frame, in place of the last: `frame` names each window, its triangles and their clips, `data` holds their vertices and indices; needs `ui.immediate`.
+    ui-immediate-frame: func(frame: value, data: list<u8>) -> result<_, string>;
+
+    /// Make texture `id` `width` by `height` (cleared, or from `pixels`), or with `region` `[x, y, w, h]` replace that part of it from `pixels`: RGBA, 8 bits each; needs `ui.immediate`.
+    ui-immediate-texture: func(id: s64, width: s64, height: s64, region: option<value>, pixels: option<list<u8>>) -> result<_, string>;
+
+    /// Free texture `id`.
+    ui-immediate-release: func(id: s64) -> result<_, string>;
+
+    /// Put `text` on the clipboard, while one of the plugin's windows of its own drawing has the focus; needs `ui.immediate.textinput`.
+    ui-immediate-copy: func(text: string) -> result<_, string>;
+
+    /// Put a game object on the pointer, as the player picking it up would, while the player holds a button down on one of the plugin's windows of its own drawing: let go over the host's windows or the world, the host does what its own drop does there; over a plugin's window, that plugin hears `ui.dropped`. `ui.drag_ended` tells how it ended; needs `ui.drag`.
+    ui-drag: func(object: s64) -> result<_, string>;
+
     /// Show a line briefly at the top of the screen with the plugin's name (1 to 30 seconds, 5 when left out; three at once a plugin).
     ui-toast: func(text: string, seconds: option<f64>) -> result<_, string>;
+
+    /// Press (`pressed` true) or let go of one of the game's camera controls, as its own key: `turn_left`, `turn_right`, `raise`, `lower`, `closer` and `farther` go on until let go, `default` and `first_person` act on the press; a plugin's held controls are let go of when it stops. Needs the `ui.camera` permission named in the manifest, on a host with `ui.camera`.
+    ui-camera: func(control: string, pressed: bool) -> result<_, string>;
 
     /// What the plugin bar shows the plugin doing: running, paused or idle.
     ui-status: func(status: string) -> result<_, string>;
 
-    /// The host's name and API version.
+    /// The host's name and API version, and its capabilities.
     host-info: func() -> result<value, string>;
 
     /// Whether the host offers a capability.
@@ -293,6 +380,1105 @@ interface host {
     time-unix: func() -> result<s64, string>;
 }
 
+/// The data of each event, which `deliver` hands as JSON: a record for each event, named
+/// as the event is (`chat.line` is `chat-line`). An event's map may carry fields a later API
+/// version adds. Nothing imports this interface; it describes the JSON.
+interface events {
+    use host.{value};
+
+    /// a place in the world, as `world.object_moved` and the journeys give it
+    record place {
+        /// the cell
+        cell: s64,
+        /// metres within the cell's landblock
+        x: f64,
+        y: f64,
+        z: f64,
+        /// degrees
+        heading: f64,
+        /// north (positive) or south, on the map; outdoors only
+        ns: option<f64>,
+        /// east (positive) or west, on the map; outdoors only
+        ew: option<f64>,
+    }
+
+    /// a place on the map, to a thousandth
+    record coords {
+        ns: f64,
+        ew: f64,
+    }
+
+    /// a door that stopped a journey (a shut door)
+    record door {
+        /// the door
+        object: s64,
+        name: option<string>,
+        why: string,
+        /// its lock's, once appraised
+        resist: option<s64>,
+    }
+
+    /// one leg of a journey (nav)
+    record leg {
+        /// which of `walk`, `door`, `portal`, `recall`, `hand_back`, `drop`; the fields of the others are none
+        kind: string,
+        to: option<place>,
+        /// the points walked through
+        path: option<list<place>>,
+        /// the door
+        object: option<s64>,
+        name: option<string>,
+        /// where it stands
+        %from: option<place>,
+        /// how it is known
+        source: option<string>,
+        /// its class, when known
+        class: option<s64>,
+        /// `spell <id>`, `lifestone`, `marketplace`, `house`, `mansion` or `allegiance`
+        recall: option<string>,
+        /// the item used for it, when one is
+        item: option<s64>,
+        token: option<string>,
+        /// metres
+        height: option<f64>,
+    }
+
+    /// a slot of the game's shortcut bar that holds something, as `toolbar.get` gives it
+    record shortcut {
+        /// 1 to 18, as `character.set_shortcut` numbers them
+        slot: s64,
+        /// what it holds: an object, or a spell alone
+        kind: string,
+        /// the object; nil for a spell
+        item: option<s64>,
+        /// the spell a shortcut of a spell names; nil for an object
+        spell: option<s64>,
+        /// the object's name; nil while the client does not know it
+        name: option<string>,
+        /// the object's icon in the game's data
+        icon: option<s64>,
+    }
+
+    record session-pregame-characters {
+        id: s64,
+        name: string,
+    }
+
+    /// `session.pregame`: the character list is up, after connecting and after each log-off; the same table as `session.info()`
+    record session-pregame {
+        characters: list<session-pregame-characters>,
+        %world: option<string>,
+        account: option<string>,
+        phase: string,
+        portal-space: bool,
+        context: string,
+    }
+
+    /// `session.login`
+    record session-login {
+        /// the player's object id
+        id: s64,
+        /// the character's name
+        character: string,
+    }
+
+    /// `session.login_failed`: the server refused an entry (see pre-game)
+    record session-login-failed {
+        code: s64,
+        reason: string,
+    }
+
+    /// `session.enter_world`
+    record session-enter-world {
+        id: s64,
+    }
+
+    // `session.portal_enter` carries no fields.
+
+    // `session.portal_exit` carries no fields.
+
+    // `session.logout` carries no fields.
+
+    // `session.disconnect` carries no fields.
+
+    /// `session.world_policy`
+    record session-world-policy {
+        published: bool,
+        /// each domain and `session` to its rule
+        rules: value,
+    }
+
+    /// `world.object_created`
+    record world-object-created {
+        id: s64,
+        name: option<string>,
+        /// see the Lua interface
+        class: option<string>,
+    }
+
+    /// `world.object_changed`: an object's first frame sets its baseline
+    record world-object-changed {
+        id: s64,
+        /// the keys whose value differs from the last frame's, in this order; `flags` is the public description's flags, `appraisal` a new appraisal, `health` a fellow's figures or a creature's appraisal
+        changed: list<string>,
+    }
+
+    /// `world.object_moved`: said when an object with a place in the world is a metre or more from where the last one put it; its first place sets the baseline, and an object taken into a container is forgotten
+    record world-object-moved {
+        id: s64,
+        position: place,
+        /// metres from where it was last said to be
+        moved: f64,
+    }
+
+    /// `world.object_removed`
+    record world-object-removed {
+        id: s64,
+    }
+
+    /// `world.selection_changed`
+    record world-selection-changed {
+        /// nil when nothing is selected
+        id: option<s64>,
+        previous: option<s64>,
+        /// who changed it, from API 0.16: the client itself, the player with a key or the mouse, a plugin, or a sender the host cannot name
+        source: string,
+        /// from API 0.16, the id of the plugin whose action changed it, when one did
+        plugin: option<string>,
+    }
+
+    /// `character.vital`
+    record character-vital {
+        vital: string,
+        current: s64,
+        max: s64,
+        previous: s64,
+    }
+
+    /// `character.xp`
+    record character-xp {
+        total: s64,
+        unassigned: s64,
+        /// the change in `total`; 0 when only `unassigned` moved
+        gained: s64,
+    }
+
+    /// `character.luminance`
+    record character-luminance {
+        earned: s64,
+        max: s64,
+        gained: s64,
+    }
+
+    /// `character.death`: the character died (its count of deaths rose)
+    record character-death {
+        /// the character's count of deaths
+        deaths: s64,
+    }
+
+    /// `character.enchantment_added`
+    record character-enchantment-added {
+        spell: s64,
+        name: string,
+        /// seconds; nil when it does not run out
+        remaining: option<f64>,
+    }
+
+    /// `character.enchantment_removed`
+    record character-enchantment-removed {
+        spell: s64,
+        name: string,
+    }
+
+    /// `character.fellowship`: a fellow's vitals are `world.object_changed` with `health`, and `game.player.fellowship`
+    record character-fellowship {
+        /// `changed`: a fellow came or went, or the leader or the name changed
+        change: string,
+        /// nil once left
+        name: option<string>,
+        /// their ids
+        members: list<s64>,
+    }
+
+    /// `quests.changed`: after the change: `quests.list` answers the new list. Unlike the character's other values, the contracts the server sends at login are announced, as `added`. Needs `quests`
+    record quests-changed {
+        /// contracts the character holds now and did not before
+        added: list<s64>,
+        /// contracts the server sent again: a stage or a timer changed, or was restated
+        updated: list<s64>,
+        /// contracts no longer held: abandoned, or taken away by the server
+        removed: list<s64>,
+    }
+
+    /// `quests.flags_changed`: the server's answer about the character's quest flags changed: a request answered, or the player's own `@myquests` naming a flag; `quests.flags()` reads it. Needs `quests.flags`
+    record quests-flags-changed {
+        /// as `quests.flags()` now answers
+        state: string,
+    }
+
+    /// `toolbar.changed`: a slot of the shortcut bar changed: something put in or taken out, by the player, a plugin or the server, or the bar arriving at login. Needs `toolbar`
+    record toolbar-changed {
+        /// every slot that holds something now, as `toolbar.get` gives them
+        slots: list<shortcut>,
+    }
+
+    /// `inventory.container_opened`: its contents have arrived
+    record inventory-container-opened {
+        /// the corpse, chest or other container
+        id: s64,
+    }
+
+    /// `inventory.container_closed`
+    record inventory-container-closed {
+        id: s64,
+    }
+
+    /// `inventory.item_added`
+    record inventory-item-added {
+        id: s64,
+        /// the player's id for the main pack and for what is worn
+        container: s64,
+    }
+
+    /// `inventory.item_removed`
+    record inventory-item-removed {
+        id: s64,
+    }
+
+    /// `inventory.item_moved`
+    record inventory-item-moved {
+        id: s64,
+        container: s64,
+        previous: s64,
+    }
+
+    /// `items.appraised`: an appraisal arrived, whoever asked for it
+    record items-appraised {
+        id: s64,
+    }
+
+    /// `craft.confirm`: the server asks whether to go on with a combine this plugin sent (`act.use_on`), as it does when the character's craft dialog option is on. Only the plugin whose combine it is hears it, and answers it with `act.confirm`; one left unanswered for 10 seconds is answered No. A question about the player's own combine is the player's, and no plugin hears it
+    record craft-confirm {
+        /// answered with `act.confirm`
+        question: s64,
+        item: s64,
+        target: s64,
+        text: string,
+        /// the one the server gives, 0 to 1; absent when its text gives none
+        chance: option<f64>,
+    }
+
+    /// `game.confirm`: the server asks Yes or No after a give or a use this plugin sent (`items.give`, `act.use`, `act.use_on`), with nothing else given or used since. Only that plugin hears it, and answers it with `act.confirm`; one left unanswered for 10 seconds is answered No. A question after the player's own give or use is the player's, and no plugin hears it
+    record game-confirm {
+        /// answered with `act.confirm`
+        question: s64,
+        /// `augmentation` for using an augmentation
+        %type: string,
+        after: string,
+        /// what the plugin gave to, or what it used
+        object: s64,
+        text: string,
+    }
+
+    /// `social.question`: the server puts a question to the character: the player is asked as the game always asks, and a plugin may answer too with `social.answer`; the first answer the client sends is the answer. A question about a plugin's own give, use or combine is never one of these
+    record social-question {
+        /// answered with `social.answer`
+        question: s64,
+        /// `fellowship`: someone invites the character into their fellowship; `allegiance`: someone swears allegiance to it; `yes_no`: a Yes/No after the player's own give or use
+        %type: string,
+        text: string,
+    }
+
+    /// `social.question_ended`: a question put to the character (`social.question`) ended: answered, or taken back by the server
+    record social-question-ended {
+        question: s64,
+        /// `server` when the server took it back unanswered
+        by: string,
+        /// the answer; absent when the server took it back
+        yes: option<bool>,
+        /// the id of the plugin that answered, when one did
+        plugin: option<string>,
+    }
+
+    /// `commerce.vendor_opened`
+    record commerce-vendor-opened {
+        /// the vendor
+        id: s64,
+    }
+
+    /// `commerce.vendor_closed`
+    record commerce-vendor-closed {
+        id: s64,
+    }
+
+    /// `commerce.vendor_changed`: the open vendor's list, rates or currency changed (the server sends its list again after a purchase or a sale); `vendor.info()` reads it
+    record commerce-vendor-changed {
+        id: s64,
+    }
+
+    /// `commerce.trade_opened`
+    record commerce-trade-opened {
+        partner: s64,
+    }
+
+    /// `commerce.trade_changed`: an item was added or taken back, or either side accepted
+    record commerce-trade-changed {
+        partner: s64,
+    }
+
+    // `commerce.trade_closed` carries no fields.
+
+    /// `chat.line`
+    record chat-line {
+        /// its place among this frame's lines, from 0, for `chat.hide`
+        line: s64,
+        /// the line as the chat window prints it, without a line break at either end
+        text: string,
+        /// below; the line's type number when it has no name
+        kind: value,
+        /// the line's type number, which `kind` names
+        %type: s64,
+        window: s64,
+        prefix: option<string>,
+        /// on a line the client printed itself as it carried out a plugin's action (a spell's "Casting" line), or as it reported the server turning down that action's move, gift, wield or purchase of an item: that action's id, so a plugin knows its own action's lines from the player's
+        action: option<s64>,
+    }
+
+    /// `ui.clicked`
+    record ui-clicked {
+        window: string,
+        id: string,
+    }
+
+    /// `ui.changed`
+    record ui-changed {
+        window: string,
+        id: string,
+        /// the node's new value: text, a number or a boolean by its kind
+        value: value,
+    }
+
+    /// `ui.selected`
+    record ui-selected {
+        window: string,
+        id: string,
+        /// the selected rows, from 1
+        rows: list<s64>,
+        /// the list's column the pointer chose the row in, from 1; nil for a tab, or a row the pad chose
+        column: option<s64>,
+    }
+
+    /// `ui.closed`: the player closed it, from its close box or the plugin bar
+    record ui-closed {
+        window: string,
+    }
+
+    /// `ui.opened`: the player opened it from the plugin bar
+    record ui-opened {
+        window: string,
+    }
+
+    /// `ui.resized`: the player let go of a resizable window's edge, corner or grip at this size, within the bounds the window declares
+    record ui-resized {
+        window: string,
+        /// character cells
+        width: s64,
+        /// lines
+        height: s64,
+    }
+
+    /// `ui.minimized`: the player rolled the window up to its title bar with its minimize button (ui.md)
+    record ui-minimized {
+        window: string,
+    }
+
+    /// `ui.restored`: the player showed a rolled up window whole again with its minimize button
+    record ui-restored {
+        window: string,
+    }
+
+    /// `ui.immediate.screen`: told as the plugin becomes active and whenever it changes, without subscribing, on a host with `ui.immediate` (immediate.md)
+    record ui-immediate-screen {
+        /// the area the plugin's windows of its own drawing are drawn in, in its logical pixels
+        width: f64,
+        height: f64,
+        /// the screen's pixels to one of them
+        scale: f64,
+    }
+
+    /// `ui.dropped`: the player let go of a game object where one of the plugin's own windows is drawn; nothing happens in the game, on a host with `ui.drag` (immediate.md)
+    record ui-dropped {
+        /// the window, its own number
+        window: s64,
+        /// what was dropped
+        object: s64,
+        /// where, as the window's input gives places
+        x: f64,
+        y: f64,
+    }
+
+    /// `ui.drag_ended`: a drag the plugin started (`ui.drag`) ended
+    record ui-drag-ended {
+        object: s64,
+        /// the host's own drop took it, a plugin's window did, or it was given up
+        outcome: string,
+    }
+
+    /// `ui.immediate.input`: the player's pointer, keys and text on one of the plugin's own windows (immediate.md)
+    record ui-immediate-input {
+        /// which of `move`, `down`, `up`, `wheel`, `left`, `key`, `text`, `paste`, `focus`, `blur`; the fields of the others are none
+        kind: string,
+        /// the window, by its number
+        window: s64,
+        /// the pointer, in logical pixels
+        x: option<f64>,
+        y: option<f64>,
+        button: option<string>,
+        /// notches, up positive
+        wheel: option<f64>,
+        /// the key's name
+        key: option<string>,
+        down: option<bool>,
+        ctrl: option<bool>,
+        shift: option<bool>,
+        alt: option<bool>,
+        text: option<string>,
+    }
+
+    /// `ui.canvas`: all in the canvas's own pixels: the wheel turned over a canvas declared `pointer = true`, or the pointer dragged across it (ui.md)
+    record ui-canvas {
+        window: string,
+        id: string,
+        /// the pointer
+        x: f64,
+        y: f64,
+        /// notches, up positive
+        wheel: f64,
+        /// the drag this move
+        dx: f64,
+        dy: f64,
+    }
+
+    record map-clicked-modifiers {
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    }
+
+    /// `map.clicked`: the player pressed the game's world map (below)
+    record map-clicked {
+        /// the place under the pointer
+        position: coords,
+        button: string,
+        /// each true while held
+        modifiers: map-clicked-modifiers,
+    }
+
+    /// `world.picked`: the player picked an object in the world for the plugins, with the host's key for it; the selection is unchanged (below)
+    record world-picked {
+        /// the object under the pointer
+        object: s64,
+    }
+
+    /// `action.completed`
+    record action-completed {
+        id: s64,
+        /// its name, `items.move`
+        action: string,
+        /// an appraisal's table, say; nil for most
+        value: value,
+    }
+
+    /// `service.call`: a call to a service this plugin offers (services.md); the Lua interface answers it with the offered function
+    record service-call {
+        id: s64,
+        /// the calling plugin
+        %from: string,
+        service: string,
+        args: value,
+        /// whether the call followed the player's gesture
+        gesture: bool,
+    }
+
+    /// `status.changed`: a value on the status board, of a plugin this one subscribes to, has changed: once for each key changed in a frame, at the next frame. Needs `status`
+    record status-changed {
+        /// the plugin that publishes it
+        plugin: string,
+        key: string,
+        /// its value at the end of the frame it changed in; nil when it was withdrawn
+        value: value,
+    }
+
+    /// `action.failed`
+    record action-failed {
+        id: s64,
+        action: string,
+        /// see actions
+        reason: string,
+        /// for a journey a shut door stopped
+        door: option<door>,
+    }
+
+    /// `nav.point_reached`: a move along of this plugin's reached one of its points (nav)
+    record nav-point-reached {
+        /// the move along's promise
+        id: s64,
+        /// of the point reached, from 1
+        index: s64,
+    }
+
+    /// `nav.journey_planned`: a journey of this plugin's was planned (nav)
+    record nav-journey-planned {
+        /// the journey's promise
+        id: s64,
+        legs: list<leg>,
+        seconds: f64,
+        /// why it was planned again; absent the first time
+        reason: option<string>,
+    }
+
+    /// `nav.journey_leg`: a leg of the journey began
+    record nav-journey-leg {
+        /// which of `walk`, `door`, `portal`, `recall`, `hand_back`, `drop`; the fields of the others are none
+        kind: string,
+        id: s64,
+        /// from 1
+        index: s64,
+        to: option<place>,
+        /// the points walked through
+        path: option<list<place>>,
+        /// the door
+        object: option<s64>,
+        name: option<string>,
+        /// its lock's, once appraised
+        resist: option<s64>,
+        /// where it stands
+        %from: option<place>,
+        /// how it is known
+        source: option<string>,
+        /// its class, when known
+        class: option<s64>,
+        /// `spell <id>`, `lifestone`, `marketplace`, `house`, `mansion` or `allegiance`
+        recall: option<string>,
+        /// the item used for it, when one is
+        item: option<s64>,
+        token: option<string>,
+        /// metres
+        height: option<f64>,
+    }
+
+    /// `nav.journey_learned`: what a use on the journey taught
+    record nav-journey-learned {
+        /// which of `portal`, `refusal`, `recall`; the fields of the others are none
+        kind: string,
+        id: s64,
+        name: option<string>,
+        to: option<place>,
+        reason: option<string>,
+        recall: option<string>,
+    }
+
+    /// `peers.message`: a message from this plugin in another client on the machine
+    record peers-message {
+        /// the sending client's character
+        %from: string,
+        channel: string,
+        data: value,
+    }
+
+    // `plugin.loaded` carries no fields.
+
+    /// `context.begin`: the plugin is now active
+    record context-begin {
+        context: string,
+        /// the context before; nil for a plugin just loaded
+        previous: option<string>,
+    }
+
+    /// `context.end`: the plugin is no longer active, and has let go of the character
+    record context-end {
+        /// the one it was active in
+        context: string,
+        next: string,
+    }
+
+    record frame-facts-time {
+        /// the host's frame clock in seconds
+        local: f64,
+        /// the game's clock
+        server: f64,
+    }
+
+    record frame-facts-player-place {
+        cell: s64,
+        x: f64,
+        y: f64,
+        z: f64,
+        heading: f64,
+    }
+
+    record frame-facts-drag {
+        object: s64,
+    }
+
+    record frame-facts-window {
+        foreground: bool,
+        minimized: bool,
+        width: s64,
+        height: s64,
+    }
+
+    record frame-facts-input {
+        /// the player is typing
+        text: bool,
+        /// the pointer is over the interface
+        pointer: bool,
+    }
+
+    record frame-facts-camera-viewport {
+        x: s64,
+        y: s64,
+        width: s64,
+        height: s64,
+    }
+
+    record frame-facts-camera {
+        /// 16 numbers
+        view: list<f64>,
+        /// 16 numbers
+        projection: list<f64>,
+        viewport: frame-facts-camera-viewport,
+    }
+
+    record frame-facts-radar {
+        x: s64,
+        y: s64,
+        width: s64,
+        height: s64,
+    }
+
+    /// `frame.facts`: what the frame's messages do not say, last each frame, for a plugin that keeps its own copy of the game; each but `time` only when the host fills it (the frame facts), and `pick`, `window`, `input`, `camera` and `radar` only where the host draws a window
+    record frame-facts {
+        time: frame-facts-time,
+        /// the selected object's id
+        selection: option<s64>,
+        /// as the client's own physics has it; nil with no body
+        player-place: option<frame-facts-player-place>,
+        /// the player moved the character themselves this frame
+        player-input: option<bool>,
+        /// the object under the pointer
+        pick: option<s64>,
+        /// the game object the player carries on the pointer, on a host with `ui.drag`
+        drag: option<frame-facts-drag>,
+        window: option<frame-facts-window>,
+        input: option<frame-facts-input>,
+        camera: option<frame-facts-camera>,
+        /// the game's radar on the screen, in pixels; nil while the interface shows none
+        radar: option<frame-facts-radar>,
+    }
+
+    /// `command`: the player typed a command the plugin claimed, or pressed a hotkey that runs one; a Lua plugin's `commands.add` function
+    record command {
+        /// the verb
+        name: string,
+        /// the rest of the line
+        args: string,
+        /// the rest, in words
+        words: list<string>,
+    }
+
+    /// `task.timer`: a timer came due; a Lua plugin's `task.every` or `task.after` function
+    record task-timer {
+        /// the timer
+        id: s64,
+    }
+
+    /// `plugin.reload`: the plugin was loaded again: its data is what `plugin.unload` answered
+    type plugin-reload = value;
+
+    // `plugin.unload` carries nothing (`null`).
+
+    // `messages.raw.received` carries bytes: `deliver` is handed `null`, and `events-bytes` answers them.
+
+    // `messages.raw.sent` carries bytes: `deliver` is handed `null`, and `events-bytes` answers them.
+
+    /// `messages.<name>`: a message, decoded: `messages.<name>` by its name or its type in hexadecimal, `messages.any` for every one
+    record message {
+        /// its name, or `0x` and its type for one the table does not name
+        name: string,
+        /// its type
+        opcode: s64,
+        dir: string,
+        /// the object a wrapped game event was addressed to
+        recipient: option<s64>,
+        /// the decoder that read it, or nil
+        codec: option<string>,
+        /// the decoded message, its field names the decoder's own, versioned by `messages.version`; nil with no decoder
+        fields: value,
+    }
+}
+
+/// What each operation answering a `value` holds, where the schema declares it: a record or a
+/// type for each, named as the operation is (`vendor.info` is `vendor-info`); for one that
+/// answers a map or `null`, the map's record. A map may carry fields a later API version
+/// adds. Nothing imports this interface; it describes the JSON.
+interface results {
+    use host.{value};
+    use events.{place, shortcut};
+
+    /// a spell of the spell table, as `magic.spell` gives it
+    record spell {
+        id: s64,
+        name: string,
+        /// the spell's icon in the game's data
+        icon: option<s64>,
+        /// the character knows it
+        known: bool,
+        /// 1 War, 2 Life, 3 Item, 4 Creature, 5 Void
+        school: s64,
+        level: s64,
+        /// the spell table's category, which its levels and its higher namesakes share
+        category: option<s64>,
+        description: option<string>,
+        /// the skill the spell is pitched at
+        difficulty: option<s64>,
+        /// its base mana cost
+        mana: option<s64>,
+        /// seconds; nil for a spell that does not run out
+        duration: option<f64>,
+    }
+
+    /// a row of the open vendor's stock or of a basket, as `vendor.info` gives it
+    record vendor-row {
+        /// the item
+        id: s64,
+        name: string,
+        /// the vendor's price for a stock or a buy basket row; what it pays for a sell basket row
+        price: s64,
+        /// -1 for a stock without end
+        amount: s64,
+        /// a stock row: it sells without end
+        unlimited: option<bool>,
+        /// a stock row: its kind
+        wcid: option<s64>,
+        /// a stock row
+        icon: option<s64>,
+        /// a stock row: its item type
+        %type: option<s64>,
+        /// a stock row: how many one row of it holds
+        stack: option<s64>,
+        /// a stock row
+        max-stack: option<s64>,
+        /// a stock row: the whole stack's
+        value: option<s64>,
+        /// a stock row
+        burden: option<s64>,
+        /// a stock row: it takes a pack's place (a pack or a focus)
+        pack-slot: option<bool>,
+    }
+
+    /// a contract the character holds, as `quests.get` gives it
+    record quest {
+        /// the contract's number
+        id: s64,
+        /// as the server gives it: 1 not taken, 2 under way, 3 done, 4 and up under way at step `stage - 4`
+        stage: s64,
+        /// `available`: it can be taken, or done again; `in_progress`; `waiting`: done, until `ready_at`; `done`: done and not to be repeated; `other`: a stage the game names nothing for
+        state: string,
+        /// `stage - 4`, for a stage of 4 and up
+        step: option<s64>,
+        /// seconds until it can be done again; nil when no repeat timer runs
+        ready-in: option<f64>,
+        /// when it can be done again, on the game's clock (`time.unix`); nil with `ready_in`
+        ready-at: option<s64>,
+        /// seconds left on the contract's own timer; nil when none runs
+        timer-left: option<f64>,
+        /// when that timer runs out, on the game's clock; nil with `timer_left`
+        timer-ends-at: option<s64>,
+        /// the game's name for it; nil when this host has no record of the contract
+        name: option<string>,
+        description: option<string>,
+        /// the progress line the game's quest panel shows: `Available`, `In Progress`, `Done`, `Done (… to Repeat)`, or a step's own words
+        status: option<string>,
+        /// whom to see: the one who ends it while it is under way, else the one who starts it
+        contact: option<string>,
+        /// where the contact stands, when the game says
+        contact-place: option<place>,
+        /// where the quest takes place, when the game says
+        area-place: option<place>,
+    }
+
+    /// a quest flag the server lists for the character, as `quests.flags` gives it
+    record quest-flag {
+        /// its name, as the server gives it
+        name: string,
+        /// how many times the character has solved it
+        solves: s64,
+        /// when it last did, in Unix seconds
+        last-solved: s64,
+        /// the server's text for it; nil when the server gives none
+        message: option<string>,
+        /// the most times it can be solved, -1 for no limit; nil when the server gives none
+        max-solves: option<s64>,
+        /// the seconds between solves; nil when the server gives none
+        delay: option<s64>,
+        /// when it can be solved again, in Unix seconds; nil when it never can (solved as many times as it may be)
+        ready-at: option<s64>,
+    }
+
+    /// `player.int`: The character's own integer property `key`, or null.
+    type player-int = option<s64>;
+
+    /// `object.distance`: The object's distance from the character in metres, or null.
+    type object-distance = option<f64>;
+
+    /// `object.int`: An integer property of an object, or null.
+    type object-int = option<s64>;
+
+    /// `object.float`: A float property of an object, or null.
+    type object-float = option<f64>;
+
+    /// `object.string`: A string property of an object, or null.
+    type object-string = option<string>;
+
+    /// `object.bool`: A boolean property of an object, or null.
+    type object-bool = option<bool>;
+
+    /// `object.int64`: A 64-bit integer property of an object, or null.
+    type object-int64 = option<s64>;
+
+    /// `object.did`: A data-id property of an object (a number naming game data), or null.
+    type object-did = option<s64>;
+
+    /// `object.iid`: An instance-id property of an object (another object's id): its own qualities, then the last appraisal, then its public description (container, wielder, monarch, house owner, pet owner); or null.
+    type object-iid = option<s64>;
+
+    /// `object.health`: What the client knows of an object's health (`current`, `max`, `fraction`), or null.
+    record object-health {
+        /// when the host knows the whole figures
+        current: option<s64>,
+        max: option<s64>,
+        /// 0 to 1; nil when `max` is 0
+        fraction: option<f64>,
+    }
+
+    /// `inventory.items`: The ids of the items the character holds.
+    type inventory-items = list<s64>;
+
+    /// `inventory.open_container`: The container the character has open, or null.
+    type inventory-open-container = option<s64>;
+
+    /// `inventory.free_slots`: Free slots in the main pack, or null.
+    type inventory-free-slots = option<s64>;
+
+    record inventory-packs-item {
+        id: s64,
+        name: string,
+        /// the items it holds
+        capacity: s64,
+        /// the items in it
+        used: s64,
+    }
+
+    /// `inventory.packs`: The character's packs in the order the main pack shows them, the main pack first: `id`, `name`, `capacity`, `used` each, or null.
+    type inventory-packs = option<list<inventory-packs-item>>;
+
+    record vendor-info-currency {
+        /// the item it takes as payment
+        wcid: s64,
+        name: string,
+        /// the count of it the vendor's list last told
+        server-count: s64,
+    }
+
+    record vendor-info-buys {
+        /// the item type mask it buys
+        types: s64,
+        /// nil: no limit
+        min-value: option<s64>,
+        /// nil: no limit
+        max-value: option<s64>,
+        /// it buys magic items
+        magic: bool,
+    }
+
+    /// `vendor.info`: The open vendor, or null.
+    record vendor-info {
+        /// the vendor
+        id: s64,
+        /// the vendor's name
+        name: option<string>,
+        /// what it pays, as a multiple of an item's value
+        buy-rate: f64,
+        /// what it charges, as a multiple of an item's value
+        sell-rate: f64,
+        /// nil when it deals in pyreals
+        currency: option<vendor-info-currency>,
+        /// what the client lets the character spend there
+        money: s64,
+        /// what it buys
+        buys: vendor-info-buys,
+        /// what it sells
+        stock: list<vendor-row>,
+        /// the buy basket
+        buy-list: list<vendor-row>,
+        /// the sell basket
+        sell-list: list<vendor-row>,
+    }
+
+    /// `trade.info`: The open trade, or null.
+    record trade-info {
+        partner: option<s64>,
+        partner-name: string,
+        /// the items the player offers
+        mine: list<s64>,
+        /// the items the partner offers
+        theirs: list<s64>,
+        /// the player accepted
+        accepted: bool,
+        partner-accepted: bool,
+    }
+
+    /// `magic.spell`: A spell of the spell table, or null.
+    type magic-spell = option<spell>;
+
+    /// `magic.find`: Every spell of the spell table with this name, case aside, as `magic.spell` gives each: the ones the character knows first, then the rest, each in id order. One name can be several spells.
+    type magic-find = list<spell>;
+
+    record magic-known-item {
+        id: s64,
+        name: string,
+        school: s64,
+        level: s64,
+        category: option<s64>,
+        difficulty: option<s64>,
+        mana: option<s64>,
+    }
+
+    /// `magic.known`: The character's spell book, in id order: every spell it knows that the spell table has, or `count` of them from the `from`th (from 1).
+    type magic-known = list<magic-known-item>;
+
+    /// `quests.list`: Every contract the character holds, as the game's quest tracker keeps it, in id order: each as `quests.get` gives it. Empty until the server sends some; a server sends none for a character holding none. Needs `quests`.
+    type quests-list = list<quest>;
+
+    /// `quests.get`: The contract with this number the character holds, or null. Needs `quests`.
+    type quests-get = option<quest>;
+
+    record quests-flags-item {
+        /// which of `shared`, `unavailable`; the fields of the others are none
+        state: string,
+        /// by name
+        %flags: option<list<quest-flag>>,
+        /// when the list was read, in Unix seconds
+        read-at: option<s64>,
+        /// `not_enabled`: the server says so; `no_answer`: it answered nothing
+        why: option<string>,
+    }
+
+    /// `quests.flags`: The character's quest flags as the server last listed them (`{ state = "shared", flags, read_at }`), or that it does not share them (`{ state = "unavailable", why }`); null before the first answer. `quests.refresh_flags()` asks. Needs `quests.flags`.
+    type quests-flags = option<quests-flags-item>;
+
+    /// `toolbar.get`: The game's shortcut bar: `{ slots }`, each slot that holds something with its `slot` (1 to 18), `kind` (`item`, or `spell` for a spell alone), `item` or `spell`, the object's `name` and `icon`; null before the character is in the world. Needs `toolbar`.
+    record toolbar-get {
+        /// the slots that hold something, in slot order
+        slots: list<shortcut>,
+    }
+
+    /// `bindings.of`: The keys on `target` as the shown interface's key page names them (`Ctrl+F5`), in the order they were given; empty for none. `target` is one of the game's actions the player may give a key, by its name (`UseQuickSlot_5`), or `{ command = "…" }`, a line of one of the plugin's own commands as typed after the `/`. Needs `bindings`.
+    type bindings-of = list<string>;
+
+    record bindings-check-item {
+        /// which of `free`, `unchanged`, `taken`, `refused`; the fields of the others are none
+        state: string,
+        /// what has the key now, and would lose it
+        %from: option<list<value>>,
+    }
+
+    /// `bindings.check`: What giving `target` the key `token` stands for (from `bindings.capture`) would do, as `bindings.bind` would: `{ state = "free" }`, `{ state = "unchanged" }` (it has the key), `{ state = "taken", from }` (it would come off each of `from`), or `{ state = "refused", from }` (one of `from` is the game's own and keeps it). Each of `from` is an action's name, or `{ command, plugin }`. Needs `bindings`.
+    type bindings-check = bindings-check-item;
+
+    /// `files.package_list`: Every file of the plugin's own package, by path.
+    type files-package-list = list<string>;
+
+    /// `files.data_list`: Every file in the plugin's data folder, by path.
+    type files-data-list = list<string>;
+
+    /// `text.match`: The first match of a pattern in a text, with its groups, or null.
+    record text-match {
+        /// the whole match
+        text: string,
+        /// each group, from 1; empty for one that took part in no match
+        groups: list<string>,
+        /// the named groups
+        named: value,
+    }
+
+    record session-info-characters {
+        id: s64,
+        name: string,
+    }
+
+    /// `session.info`: The session: its phase, the character list, portal space.
+    record session-info {
+        characters: list<session-info-characters>,
+        %world: option<string>,
+        account: option<string>,
+        phase: string,
+        portal-space: bool,
+        context: string,
+    }
+
+    // `peers.send` answers nothing (`null`).
+
+    /// `overlay.add`: Add a marker (`world`, `radar`, `map` or `arrow`); answers its id. A map marker's or a path's `points` are a list of places, or the same places packed: one table of parallel lists of numbers, `{ ns, ew }` or `{ cell, x, y }`, each with `z` or without, all as long, point `i` made of each list's entry `i`.
+    type overlay-add = s64;
+
+    record services-list-item {
+        plugin: string,
+        service: string,
+    }
+
+    /// `services.list`: The services this plugin may call: `{ plugin, service }` each.
+    type services-list = list<services-list-item>;
+
+    /// `policy.info`: The world's plugin policy.
+    record policy-info {
+        published: bool,
+        /// each domain and `session` to its rule
+        rules: value,
+        peers-local: option<s64>,
+        notes: option<string>,
+    }
+
+    /// `world.find`: The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).
+    type world-find = list<s64>;
+
+    /// `world.selection`: The selected object, or null.
+    type world-selection = option<s64>;
+
+    /// `world.light`: The ambient light the world is drawn with now and without the floor, and the floor, each `0xRRGGBB`; null while no world is drawn. Needs `world.light`.
+    record world-light {
+        /// the ambient light the world is drawn with now, `0xRRGGBB`
+        ambient: s64,
+        /// the ambient light it would be drawn with without the floor
+        without-floor: s64,
+        /// the floor in force, 0 for none
+        floor: s64,
+    }
+
+    /// `host.info`: The host's name and API version, and its capabilities.
+    record host-info {
+        /// the API version
+        api: string,
+        /// the message stream's version
+        messages: s64,
+        name: string,
+        version: string,
+        /// each capability the host offers to how it backs it
+        capabilities: value,
+    }
+}
+
 /// A compiled plugin.
 world plugin {
     import host;
@@ -302,6 +1488,7 @@ world plugin {
     export init: func() -> result<_, string>;
 
     /// One event: its name and its data (JSON). Answers a value (JSON; `null` for none), which
-    /// for `plugin.unload` is the state handed to the next load.
+    /// for `plugin.unload` is the state handed to the next load. The interface `events`
+    /// describes each event's data.
     export deliver: func(event: string, data: string) -> result<string, string>;
 }

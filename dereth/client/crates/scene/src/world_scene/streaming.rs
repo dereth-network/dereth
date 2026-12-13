@@ -280,6 +280,7 @@ impl SceneDraw {
             terrain_detail_key,
             light_pools: LightPools::new(0.0),
             viewer_light: true,
+            ambient_floor: 0,
             static_pool_key: None,
             light_cells: None,
             character_parts: Vec::new(),

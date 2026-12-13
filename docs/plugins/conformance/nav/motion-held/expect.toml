@@ -1,0 +1,16 @@
+says = "A motion asked with no time holds its control until the plugin lets that control go, then completes saying how long it was held; letting go of another control leaves it held."
+[case]
+profile = "nav"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 3
+[[step]]
+after = 0.5
+say = "/side"
+[expect]
+status = "running"
+console = ["other\tpending", "side\ttrue\ttrue"]
+moves = ["hold strafe_right", "let go strafe_right"]

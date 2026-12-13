@@ -1,0 +1,7 @@
+id = "conformance.shortcuts"
+name = "Conformance: shortcuts"
+version = "0.1.0"
+api = "0.10"
+
+[permissions]
+"act.interactive" = "Puts what you ask on your shortcut bar."

@@ -613,6 +613,7 @@ mod imp {
                                         },
                                         depth: OverlayDepth::Over,
                                         vertices: crate::ui_draw::overlay_vertices(&vertices),
+                                        clip: None,
                                     });
                                     self.ui_stats.quads_drawn += 1;
                                 }
@@ -658,6 +659,7 @@ mod imp {
                                 sampler: OverlaySampler::POINT_CLAMP,
                                 depth: OverlayDepth::Over,
                                 vertices: crate::ui_draw::overlay_vertices(&vertices),
+                                clip: None,
                             });
                             self.ui_stats.fills_drawn += 1;
                         }
@@ -738,6 +740,7 @@ mod imp {
                                     sampler: OverlaySampler::POINT_CLAMP,
                                     depth: OverlayDepth::Over,
                                     vertices: crate::ui_draw::overlay_vertices(&verts),
+                                    clip: None,
                                 });
                             }
                             // An element asked for an outline the font cannot draw: the
@@ -768,6 +771,7 @@ mod imp {
                         sampler: OverlaySampler::POINT_CLAMP,
                         depth: OverlayDepth::Over,
                         vertices: crate::ui_draw::overlay_vertices(&vertices),
+                        clip: None,
                     });
                 }
                 // **The element draw's selection arm, and it comes after the glyphs.**
@@ -790,6 +794,7 @@ mod imp {
                                 sampler: OverlaySampler::POINT_CLAMP,
                                 depth: OverlayDepth::Over,
                                 vertices: crate::ui_draw::overlay_vertices(&vertices),
+                                clip: None,
                             });
                             self.ui_stats.inverts_drawn += 1;
                         }
@@ -1406,6 +1411,10 @@ mod imp {
     impl crate::present::ClientPresentation for Renderer {
         fn set_world_marks(&mut self, marks: Vec<crate::present::WorldMark>) {
             self.device.world_marks = marks;
+        }
+
+        fn set_world_fills(&mut self, fills: Vec<crate::present::WorldFill>) {
+            self.device.world_fills = fills;
         }
 
         fn depth_probes_supported(&self) -> bool {

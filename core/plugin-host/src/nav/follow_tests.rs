@@ -1,7 +1,7 @@
-//! A follow behind a scripted leader, on a scripted body, at a fixed frame clock: the leader runs
-//! a course at a set pace and its place reaches the follower in updates a fifth of a second
-//! apart (or as far apart as a test sets); the body runs and walks by the run lock and the walk
-//! key, turns with the turn keys at a set rate, and takes a heading at once.
+//! A follow behind a scripted leader (and a move to it), on a scripted body, at a fixed frame
+//! clock: the leader runs a course at a set pace and its place reaches the follower in updates a
+//! fifth of a second apart (or as far apart as a test sets); the body runs and walks by the run
+//! lock and the walk key, turns with the turn keys at a set rate, and takes a heading at once.
 
 use std::collections::BTreeSet;
 
@@ -828,4 +828,78 @@ fn a_follower_told_its_leader_stopped_stands_back_before_the_leaders_place_shows
             "{length} m: it stands once the leader stands"
         );
     }
+}
+
+/// Behaviour: plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp
+/// A move to a creature 60° off to the side turns in place to face it and runs. The creature
+/// steps 40° one way and then 40° the other, and the move turns with it as it runs, until it runs
+/// 80° from where it first turned; then the creature is back at that first heading, sharp off the
+/// way the character runs. The move stops and asks for the turn at once, under a second after
+/// its first: the turn in place it asked before it ran is over, not one still under way toward
+/// the same heading to be waited out.
+#[test]
+fn a_move_asks_a_second_turn_in_place_at_once_toward_the_heading_of_its_first() {
+    let view = NoView;
+    let world = World::new();
+    let table = CommandInterp::new();
+    let mut scene = Scene::new((0.0, 0.0, 0.0), (0.0, 0.0));
+    // The creature 60 m from the character, `b` degrees clockwise from north.
+    let at_bearing = |me: &Position, b: f64| {
+        let (x, y) = xy(me);
+        let r = b.to_radians();
+        place(
+            x + 60.0 * dereth_primitives::num::math::sin(r),
+            y + 60.0 * dereth_primitives::num::math::cos(r),
+            0.0,
+        )
+    };
+    scene.leader = at_bearing(&scene.me, 60.0);
+    let mut nav = Nav::default();
+    let mut log = Log::default();
+    let target = super::Anchor::Object(LEADER);
+    assert!(nav
+        .start(PLUGIN, 1, Goal::MoveTo { target, range: 2.0 }, 0.0)
+        .is_none());
+    let dt = 1.0 / 30.0;
+    let mut now = 0.0;
+    let mut faces: Vec<f64> = Vec::new();
+    // The creature's steps, each at a time and to a bearing from where the character is then.
+    let mut steps = vec![(0.6, 20.0), (1.0, -20.0), (1.4, 60.0)]
+        .into_iter()
+        .peekable();
+    let mut ran_at_80 = false;
+    while now < 1.9 {
+        now += dt;
+        scene.lock_frame(&mut log, now);
+        scene.carry(dt);
+        if let Some(&(_, b)) = steps.peek().filter(|(t, _)| now >= *t) {
+            if b == 60.0 {
+                let heading = places::heading(&scene.me);
+                ran_at_80 = scene.autorun && places::turn(heading, 60.0).abs() > 75.0;
+            }
+            scene.leader = at_bearing(&scene.me, b);
+            steps.next();
+        }
+        let before = log.faces;
+        let mut frame =
+            HookFrame::new(&view, &world, &table, now, now, &[], &[]).with_places(&scene);
+        assert!(nav.step(&mut frame).is_none(), "the move goes on");
+        let out = frame.into_output();
+        scene.apply(&out.nav, &mut log, now);
+        if log.faces > before {
+            faces.push(now);
+        }
+    }
+    assert!(
+        ran_at_80,
+        "the move ran 80° from its first turn as the creature stepped back"
+    );
+    assert!(
+        faces.first().is_some_and(|t| *t < 0.1),
+        "it first turned in place at once: {faces:?}"
+    );
+    assert!(
+        faces.iter().any(|t| (1.4..1.6).contains(t)),
+        "it turned in place again as soon as it stopped: {faces:?}"
+    );
 }

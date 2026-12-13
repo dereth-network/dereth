@@ -1,0 +1,35 @@
+says = "The contracts the server sends at login are announced as added, and quests.list gives them in id order, each with its stage, its state, its step, the game's name, description and progress words for it, whom to see and where they stand (map coordinates outdoors, none indoors) and where the quest is; one the game's data lacks is listed with its numbers and no text; quests.get answers one, and nothing for one not held."
+[case]
+profile = "quests"
+since = "0.10"
+game = "dereth"
+needs = ["world.scripted", "world.scripted.contract", "world.scripted.contracts"]
+[scenario]
+world = "scripted"
+seconds = 2
+contracts = [{ id = 7, stage = 6 }, { id = 8, stage = 2 }, { id = 9, stage = 1 }]
+[[contract]]
+id = 7
+name = "Rat Hunt"
+description = "Kill ten rats in the cellar."
+progress = "Rats killed: %d"
+start = "Ilsa"
+finish = "Bram"
+start_at = { ns = 42.1, ew = 33.6 }
+finish_at = { ns = 42.3, ew = 33.9 }
+area_at = { cell = 0x01D90108 }
+repeats = true
+[[contract]]
+id = 8
+name = "Bone Collector"
+description = "Bring back ten bones."
+start = "Ilsa"
+start_at = { ns = 42.1, ew = 33.6 }
+[expect]
+console = [
+    "changed\t7 8 9\t\t",
+    "7\t6\tin_progress\t2\tRat Hunt\tKill ten rats in the cellar.\tRats killed: 2\tBram\t42.3 33.9\tcell 1d90108",
+    "8\t2\tin_progress\tnil\tBone Collector\tBring back ten bones.\tIn Progress\tIlsa\t42.1 33.6\tnone",
+    "9\t1\tavailable\tnil\tnil\tnil\tAvailable\tnil\tnone\tnone",
+    "get\tBone Collector\tnil",
+]

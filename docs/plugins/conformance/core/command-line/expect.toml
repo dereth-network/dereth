@@ -1,0 +1,22 @@
+says = "A typed command is read with the line's ends trimmed, its verb without its sigil and trailing commas and compared without case, its arguments trimmed and split on spaces and tabs; plugin, a name over 32 letters and one with a space cannot be claimed."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["input.say"]
+[[step]]
+after = 1
+say = "  /CONF-LINE,  alpha   beta  "
+[[step]]
+after = 2
+say = "@conf-line"
+[expect]
+status = "running"
+console = [
+    "plugin\tfalse\ttrue",
+    "33 letters\tfalse",
+    "32 letters\ttrue",
+    "a space\tfalse",
+    "args\t[alpha   beta]\t2\talpha|beta",
+    "args\t[]\t0\t",
+]

@@ -51,6 +51,7 @@ fn rect(
         sampler: OverlaySampler::POINT_CLAMP,
         depth: OverlayDepth::Over,
         vertices: vec![v(l, t), v(r, t), v(l, b), v(r, t), v(r, b), v(l, b)],
+        clip: None,
     }
 }
 

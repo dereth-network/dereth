@@ -71,6 +71,8 @@ impl Interaction {
             self.stats.selection_cycles_without_geometry += 1;
         }
         let lookup = |id| phys.get(id);
+        // The selections the cycle makes are the player's key's.
+        game.selecting_for = SelectionSource::Keyboard;
         game.select_next(
             closer,
             ignore_current,
@@ -96,7 +98,22 @@ impl Interaction {
                 }
             }
         }
+        game.selecting_for = SelectionSource::Client;
         self.absorb(game, out, req);
+    }
+
+    /// The actions step alone, with no body: the selection, item and combat keys, for a host that
+    /// runs the frame's other steps itself. Answers the actions it did not take.
+    pub fn run_actions(
+        &mut self,
+        actions: Vec<crate::actions::Action>,
+        game: &mut dereth_client_model::World,
+        phys: &crate::selection_geometry::SceneSelectionPhysics,
+        radar_radius: f32,
+        ready: bool,
+        now: dereth_primitives::LocalTime,
+    ) -> Vec<crate::actions::Action> {
+        self.on_actions(actions, game, phys, radar_radius, ready, now, None)
     }
 
     #[allow(clippy::too_many_arguments)] // existing listener facts plus the actual finish-jump body owner
@@ -141,6 +158,7 @@ impl Interaction {
             if e.id == action::COMBAT_TOGGLE_COMBAT {
                 if e.is_start() {
                     self.pending_combat_toggle = true;
+                    self.combat_toggle_cause = None;
                 }
                 continue;
             }
@@ -328,11 +346,17 @@ impl Interaction {
                                 );
                             }
                             TargetMode::Examine => {
+                                game.selecting_for = SelectionSource::Keyboard;
                                 game.set_selected_object(Some(player), false, &mut out);
+                                game.selecting_for = SelectionSource::Client;
                                 self.set_target_mode(TargetMode::None);
                                 self.examine_object(game, &mut req, player);
                             }
-                            _ => game.set_selected_object(Some(player), false, &mut out),
+                            _ => {
+                                game.selecting_for = SelectionSource::Keyboard;
+                                game.set_selected_object(Some(player), false, &mut out);
+                                game.selecting_for = SelectionSource::Client;
+                            }
                         }
                         self.absorb(game, out, RecordingRequests::default());
                     }
@@ -356,7 +380,9 @@ impl Interaction {
                                 game.split,
                                 ServerTime(now.0),
                             );
+                            game.selecting_for = SelectionSource::Keyboard;
                             game.set_selected_object(Some(to), false, &mut out);
+                            game.selecting_for = SelectionSource::Client;
                         } else {
                             out.emit(dereth_client_model::Notice::DisplayString {
                                 feedback: dereth_client_contract::feedback::Feedback::LOCAL,
@@ -757,7 +783,9 @@ impl Interaction {
                     let where_is_he = phys
                         .get(attacker)
                         .map(|p| (p.player_space.0, p.player_space.1));
+                    game.selecting_for = SelectionSource::Keyboard;
                     game.select_last_attacker(where_is_he, radar_radius, &mut out);
+                    game.selecting_for = SelectionSource::Client;
                     self.stats.selection_last_attacker += 1;
                     self.absorb(game, out, RecordingRequests::default());
                 }
@@ -803,7 +831,9 @@ impl Interaction {
                 action::SELECTION_PREVIOUS_SELECTION => {
                     if let Some(prev) = game.prev_selected.filter(|id| id.0 != 0) {
                         let mut out = Notices::default();
+                        game.selecting_for = SelectionSource::Keyboard;
                         game.set_selected_object(Some(prev), false, &mut out);
+                        game.selecting_for = SelectionSource::Client;
                         self.stats.selection_previous_restores += 1;
                         self.absorb(game, out, RecordingRequests::default());
                     }
@@ -886,7 +916,9 @@ impl Interaction {
         match pick {
             Some(id) => {
                 let mut out = Notices::default();
+                game.selecting_for = SelectionSource::Keyboard;
                 game.set_selected_object(Some(id), false, &mut out);
+                game.selecting_for = SelectionSource::Client;
                 self.stats.selection_fellow_cycles += 1;
                 self.absorb(game, out, RecordingRequests::default());
             }
@@ -895,7 +927,9 @@ impl Interaction {
                 // where the next-member empty-table leg returns instead.
                 // Faithful, and unreachable on a shard: a fellowship always holds its founder.
                 let mut out = Notices::default();
+                game.selecting_for = SelectionSource::Keyboard;
                 game.set_selected_object(None, false, &mut out);
+                game.selecting_for = SelectionSource::Client;
                 self.stats.selection_fellow_cycles += 1;
                 self.absorb(game, out, RecordingRequests::default());
             }
@@ -977,7 +1011,9 @@ impl Interaction {
                 game.combat.target_willingly_lost = true;
                 let mut out = Notices::default();
                 // Clear the selection with `force = false`.
+                game.selecting_for = SelectionSource::Keyboard;
                 game.set_selected_object(None, false, &mut out);
+                game.selecting_for = SelectionSource::Client;
                 self.stats.escape_deselects += 1;
                 self.absorb(game, out, RecordingRequests::default());
             }

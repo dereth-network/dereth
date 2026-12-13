@@ -793,14 +793,20 @@ pub trait GameView: std::fmt::Debug {
     /// Tracked contracts in tracker-table order, ascending by contract id.
     ///
     /// The default is empty, which is what every host that has received no `0x0314`/`0x0315`
-    /// answers — and that is the overwhelmingly common case: neither opcode appears anywhere in
-    /// the recorded corpus. So
+    /// answers — a character holding no contracts is sent no table at all, and the public
+    /// recordings carry neither opcode. So
     /// `dereth_ui_screens::panels::contracts::ContractsPanel::rebuilds` is what separates "a character with
     /// no contracts" from "the panel never ran".
     ///
     /// This is not display order: the panel re-sorts by name or status on every rebuild.
     fn contracts(&self) -> Vec<ContractEntry> {
         Vec::new()
+    }
+
+    /// The game's record of contract `id` ([`ContractRecord`]), from the contract table the world
+    /// plays with; `None` when the table has no such contract or none is loaded.
+    fn contract_record(&self, _id: u32) -> Option<ContractRecord> {
+        None
     }
 
     /// How many `0x0226 House_HouseStatus` notices this session has received.

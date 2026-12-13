@@ -1,4 +1,9 @@
 says = "A hotkey runs its plugin's command as if the player had typed it, a gesture; a hotkey whose command the plugin has not claimed (the host's own `/plugin` among them) is told to the player and runs nothing, and a hotkey with no Ctrl or Alt is refused."
+[case]
+profile = "ui"
+since = "0.6"
+game = "dereth"
+needs = ["input.bar", "input.hotkey"]
 [[step]]
 after = 0
 bar = "conformance.hotkeys"
@@ -14,12 +19,11 @@ hotkey = "host"
 [expect]
 status = "running"
 console = ["plain key\tfalse", "ran\trun fast\t2\ttrue"]
-printed = [
-    "[Conformance: hotkeys] plain key false",
-    "[Plugins] Conformance: hotkeys loaded.",
-    "[Conformance: hotkeys] ran run fast 2 true",
-    "[Plugins] conformance.hotkeys's hotkey runs /nothere, which it has not claimed",
-    "[Plugins] conformance.hotkeys's hotkey runs /plugin, which it has not claimed",
+printed = []
+events = [
+    "loaded conformance.hotkeys",
+    "hotkey_unclaimed conformance.hotkeys /nothere",
+    "hotkey_unclaimed conformance.hotkeys /plugin",
 ]
 ui = """
 window conformance.hotkeys main open=true

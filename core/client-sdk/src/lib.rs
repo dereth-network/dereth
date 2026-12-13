@@ -6,7 +6,8 @@
 //! are expressed in (`dereth-primitives`, `dereth-dat`, `dereth-assets`, `dereth-physics`,
 //! `dereth-animation`, `dereth-world-data`, `dereth-landscape`, `dereth-transport`,
 //! `dereth-protocol`, `dereth-rules`), and the plugin host (`dereth-plugin-api`,
-//! `dereth-plugin-host`, `dereth-plugin-wasm`, and with the `lua` feature `dereth-plugin-lua`). **Used by** the headless client (`dereth-headless`), and by
+//! `dereth-plugin-host`, `dereth-plugin-wasm`, the plugins' folders (`dereth-plugin-disk`), and
+//! with the `lua` feature `dereth-plugin-lua`). **Used by** the headless client (`dereth-headless`), and by
 //! any other client or tool built on this code.
 //!
 //! **Must never** reach the product: nothing under `dereth/client/` is in any of its dependency
@@ -36,6 +37,7 @@ pub use dereth_dat as dat;
 pub use dereth_landscape as landscape;
 pub use dereth_physics as physics;
 pub use dereth_plugin_api as plugin_api;
+pub use dereth_plugin_disk as plugin_disk;
 pub use dereth_plugin_host as plugins;
 #[cfg(feature = "lua")]
 pub use dereth_plugin_lua as plugin_lua;

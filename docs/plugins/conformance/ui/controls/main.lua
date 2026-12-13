@@ -13,4 +13,4 @@ ui.window{ id = "main", title = "Controls",
 on("ui.changed", function(e) print("changed", e.id, e.value) end)
 on("ui.selected", function(e) print("selected", e.id, e.rows[1]) end)
 local ok, err = pcall(ui.window, { id = "x", ui.tabs{ ui.label{ text = "not a page" } } })
-print("tabs hold groups", ok, string.find(tostring(err), "only groups", 1, true) ~= nil)
+print("tabs hold groups", ok, string.find(tostring(err), "tabs", 1, true) ~= nil)

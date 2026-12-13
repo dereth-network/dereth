@@ -1,4 +1,9 @@
 says = "The character store opens once a character is logged in, and holds numbers, strings, lists and tables but not functions."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["world.replay"]
 [scenario]
 session = "long-solo-play"
 character = "+Aldric"

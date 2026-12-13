@@ -5,15 +5,16 @@ commands.add("conf", "a command the player types", function(args)
 	print("conf ran", args, permissions.activation() > 29)
 end)
 on("session.login", function()
-	for _, line in ipairs({
-		"/conf,",
-		"／plugin unload conformance.chatsend",
-		"/ｐｌｕｇｉｎ unload conformance.chatsend",
-		"＠plugin unload conformance.chatsend",
-		"@PLUGIN, unload conformance.chatsend",
+	-- Each refused, naming the command it is, however it was spelled.
+	for _, sent in ipairs({
+		{ "/conf,", "conf" },
+		{ "／plugin unload conformance.chatsend", "plugin" },
+		{ "/ｐｌｕｇｉｎ unload conformance.chatsend", "plugin" },
+		{ "＠plugin unload conformance.chatsend", "plugin" },
+		{ "@PLUGIN, unload conformance.chatsend", "plugin" },
 	}) do
-		local ok, err = pcall(chat.say, line)
-		print("send", ok, string.find(tostring(err), "plugin's command", 1, true) ~= nil)
+		local ok, err = pcall(chat.say, sent[1])
+		print("send", ok, string.find(tostring(err), "/" .. sent[2], 1, true) ~= nil)
 	end
 	print("send later", (pcall(chat.say, "/later now")))
 	commands.add("later", "claimed after its line was sent", function(args)

@@ -1,0 +1,39 @@
+says = "Each frame's changes to the character's contracts are one quests.changed: a contract added, one sent again with a new stage, and one taken away each named in its list, with the list already showing the change; two in one frame share one event."
+[case]
+profile = "quests"
+since = "0.10"
+game = "dereth"
+needs = ["server.contract", "world.scripted", "world.scripted.contract", "world.scripted.contracts"]
+[scenario]
+world = "scripted"
+seconds = 6
+contracts = [{ id = 7, stage = 2 }]
+[[contract]]
+id = 7
+name = "Rat Hunt"
+progress = "Rats killed: %d"
+[[step]]
+after = 2
+contract = { id = 8, stage = 1 }
+[[step]]
+after = 3
+contract = { id = 7, stage = 5 }
+[[step]]
+after = 4
+contract = { id = 8, remove = true }
+[[step]]
+after = 5
+contract = { id = 7, stage = 3 }
+[[step]]
+after = 5
+contract = { id = 9, stage = 2 }
+[expect]
+console = [
+    "changed\t7\t\t\t7:2",
+    "changed\t8\t\t\t7:2 8:1",
+    "changed\t\t7\t\t7:5 8:1",
+    "step\t1\tRats killed: 1",
+    "changed\t\t\t8\t7:5",
+    "step\t1\tRats killed: 1",
+    "changed\t9\t7\t\t7:3 9:2",
+]

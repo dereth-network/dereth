@@ -297,17 +297,14 @@ impl Marker {
         let points = match v.get("points") {
             Value::Nil => Vec::new(),
             p => {
-                let list = p
-                    .as_list()
-                    .ok_or_else(|| bad("a map marker's points must be a list of places"))?;
+                let list = places::Points::of(p, false)
+                    .ok_or_else(|| bad("a map marker's points must be a list of places"))??;
                 if list.len() > MAX_POINTS {
                     return Err(bad(format!(
                         "a map marker holds at most {MAX_POINTS} points"
                     )));
                 }
-                list.iter()
-                    .map(places::from_value)
-                    .collect::<Result<_, _>>()?
+                list.places()?
             }
         };
         let to = match (v.get("to_object"), v.get("to_position")) {
@@ -799,6 +796,154 @@ mod tests {
         assert!(
             Marker::from_value(Kind::Arrow, &Value::map().with("colour", "#FFFFFF"), 0.0).is_err()
         );
+    }
+
+    fn numbers(n: &[f64]) -> Value {
+        Value::List(n.iter().map(|&x| Value::from(x)).collect())
+    }
+
+    fn path(points: Value) -> Result<Marker, dereth_plugin_api::CallError> {
+        Marker::from_value(
+            Kind::Shape,
+            &Value::map().with("shape", "path").with("points", points),
+            0.0,
+        )
+    }
+
+    #[test]
+    fn a_packed_list_of_points_is_the_same_path_as_the_plain_list() {
+        let (ns, ew, z) = ([42.15, 42.25, 42.3], [33.8, 33.8, 33.81], [1.0, 2.5, 0.0]);
+        let plain = |with_z: bool| {
+            Value::List(
+                (0..3)
+                    .map(|i| {
+                        let p = Value::map().with("ns", ns[i]).with("ew", ew[i]);
+                        if with_z {
+                            p.with("z", z[i])
+                        } else {
+                            p
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let packed = Value::map()
+            .with("ns", numbers(&ns))
+            .with("ew", numbers(&ew));
+        assert_eq!(path(packed.clone()), path(plain(false)));
+        assert_eq!(
+            path(packed.with("z", numbers(&z))),
+            path(plain(true)),
+            "with heights"
+        );
+        let cells = Value::List(
+            (0..2)
+                .map(|i| {
+                    let f = f64::from(i);
+                    Value::map()
+                        .with("cell", 0x01D9_0108_i64)
+                        .with("x", 10.0 + f)
+                        .with("y", 20.0)
+                        .with("z", 0.5 * f)
+                })
+                .collect(),
+        );
+        let packed = Value::map()
+            .with("cell", Value::List(vec![Value::Int(0x01D9_0108); 2]))
+            .with("x", numbers(&[10.0, 11.0]))
+            .with("y", numbers(&[20.0, 20.0]))
+            .with("z", numbers(&[0.0, 0.5]));
+        let (a, b) = (path(packed).expect("packed"), path(cells).expect("plain"));
+        assert_eq!(a, b);
+        let map = |points: Value| {
+            Marker::from_value(Kind::Map, &Value::map().with("points", points), 0.0)
+        };
+        assert_eq!(
+            map(Value::map()
+                .with("ns", numbers(&ns))
+                .with("ew", numbers(&ew))),
+            map(plain(false))
+        );
+    }
+
+    #[test]
+    fn a_packed_list_of_points_is_refused_for_each_fault_by_name() {
+        let refused = |points: Value| match path(points) {
+            Err(dereth_plugin_api::CallError::BadArgs(why)) => why,
+            other => panic!("not refused: {other:?}"),
+        };
+        let two = numbers(&[42.1, 42.2]);
+        assert_eq!(
+            refused(
+                Value::map()
+                    .with("ns", two.clone())
+                    .with("ew", numbers(&[33.8]))
+            ),
+            "packed points' lists are not all as long: ew has 1, ns 2"
+        );
+        assert_eq!(
+            refused(Value::map().with("ns", two.clone()).with(
+                "ew",
+                Value::List(vec![Value::from(33.8), Value::from("east")])
+            )),
+            "packed points' ew[2] is not a number"
+        );
+        assert_eq!(
+            refused(Value::map().with("ns", two.clone()).with("ew", 33.8)),
+            "packed points' ew is a list of numbers"
+        );
+        assert_eq!(
+            refused(
+                Value::map()
+                    .with("ns", two.clone())
+                    .with("ew", two.clone())
+                    .with("heading", two.clone())
+            ),
+            "packed points have no field \"heading\""
+        );
+        let neither =
+            "packed points are lists of ns and ew, or of cell, x and y, each with z or without";
+        assert_eq!(refused(Value::map().with("ns", two.clone())), neither);
+        assert_eq!(
+            refused(Value::map().with("x", two.clone()).with("y", two.clone())),
+            neither,
+            "a path's points are never in the player's landblock's frame"
+        );
+        assert_eq!(
+            refused(
+                Value::map()
+                    .with("ns", two.clone())
+                    .with("ew", two.clone())
+                    .with("cell", Value::List(vec![Value::Int(1); 2]))
+            ),
+            neither
+        );
+        assert_eq!(
+            refused(
+                Value::map()
+                    .with("cell", numbers(&[1.0, 2.5]))
+                    .with("x", two.clone())
+                    .with("y", two.clone())
+            ),
+            "packed points' cell[2] is not a cell id"
+        );
+        let many: Vec<f64> = (0..=super::MAX_POINTS)
+            .map(|i| 42.0 + i as f64 * 1e-4)
+            .collect();
+        assert_eq!(
+            refused(
+                Value::map()
+                    .with("ns", numbers(&many))
+                    .with("ew", numbers(&vec![33.8; many.len()]))
+            ),
+            format!("a map marker holds at most {} points", super::MAX_POINTS)
+        );
+        assert!(path(
+            Value::map()
+                .with("ns", numbers(&many[1..]))
+                .with("ew", numbers(&vec![33.8; many.len() - 1]))
+        )
+        .is_ok());
     }
 
     #[test]

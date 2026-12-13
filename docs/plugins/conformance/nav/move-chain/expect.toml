@@ -1,6 +1,11 @@
 says = "A plugin's move started as its last one arrives takes the run lock over: three moves in a row set it once, and it is let go once, after the last."
+[case]
+profile = "nav"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
 [scenario]
-world = "scripted"
+world = "any"
 seconds = 14
 [[step]]
 after = 0.5

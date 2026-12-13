@@ -73,6 +73,9 @@ pub struct RequestLock {
     /// that the three variables are three variables, and so that nothing is tempted to time out on
     /// it.
     pub at: ServerTime,
+    /// The marked request the client was carrying out when it took the lock, if it was carrying
+    /// one out: the server's refusal of the attempt is that request's.
+    pub cause: Option<dereth_client_contract::feedback::RequestTag>,
 }
 
 impl RequestLock {
@@ -83,9 +86,21 @@ impl RequestLock {
 
     /// Record the requested object id and request type.
     pub fn record(&mut self, object: ObjectId, kind: InventoryRequest, now: ServerTime) {
+        self.record_for(None, object, kind, now);
+    }
+
+    /// [`Self::record`], taken while carrying out the marked request `cause`.
+    pub fn record_for(
+        &mut self,
+        cause: Option<dereth_client_contract::feedback::RequestTag>,
+        object: ObjectId,
+        kind: InventoryRequest,
+        now: ServerTime,
+    ) {
         self.pending = kind;
         self.object = Some(object);
         self.at = now;
+        self.cause = cause;
     }
 
     /// The server-move handler's `0x00A0` arm: **the object the handler runs on is
@@ -151,6 +166,7 @@ impl RequestLock {
         self.pending = InventoryRequest::None;
         self.object = None;
         self.at = ServerTime(0.0);
+        self.cause = None;
     }
 }
 

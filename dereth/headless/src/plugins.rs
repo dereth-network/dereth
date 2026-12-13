@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use dereth_client_sdk::plugin_api::{HostCapability, PluginId};
 use dereth_client_sdk::plugins::package::{is_package_root, MANIFEST_FILE};
-use dereth_client_sdk::plugins::{HostConfig, Package, PluginSource, PluginStorage};
+use dereth_client_sdk::plugins::{HostConfig, Package, PluginSource};
 
 /// The most files one folder package may hold before it is refused unread.
 const MAX_FILES: usize = 2_000;
@@ -126,98 +126,15 @@ impl PluginSource for DirSource {
     }
 }
 
-/// Stores as JSON files: `<root>/<plugin id>/<scope>.json`, a scope's `:` written as `_`.
-#[derive(Debug, Clone)]
-pub struct DirStorage {
-    pub root: PathBuf,
-}
-
-impl DirStorage {
-    fn path(&self, plugin: &str, scope: &str) -> PathBuf {
-        let safe: String = scope
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '.' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        self.root.join(plugin).join(format!("{safe}.json"))
-    }
-}
-
-impl PluginStorage for DirStorage {
-    fn load(&mut self, plugin: &str, scope: &str) -> Option<String> {
-        std::fs::read_to_string(self.path(plugin, scope)).ok()
-    }
-
-    fn save(&mut self, plugin: &str, scope: &str, text: &str) {
-        let p = self.path(plugin, scope);
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&p, text) {
-            tracing::warn!("plugin store {}: {e}", p.display());
-        }
-    }
-}
-
-/// Each plugin's data folder, `<root>/<plugin id>/` (`--plugin-data`): files the player puts there
-/// for it, and files it saves.
-#[derive(Debug, Clone)]
-pub struct DirFiles {
-    pub root: PathBuf,
-}
-
-impl dereth_client_sdk::plugins::PluginFiles for DirFiles {
-    fn list(&mut self, plugin: &str) -> Vec<String> {
-        let base = self.root.join(plugin);
-        let mut out = Vec::new();
-        let mut stack = vec![PathBuf::new()];
-        while let Some(rel) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(base.join(&rel)) else {
-                continue;
-            };
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let path = rel.join(&name);
-                if e.file_type().is_ok_and(|t| t.is_dir()) {
-                    stack.push(path);
-                } else {
-                    out.push(
-                        path.components()
-                            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                            .collect::<Vec<_>>()
-                            .join("/"),
-                    );
-                }
-            }
-        }
-        out
-    }
-
-    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.root.join(plugin).join(path)).ok()
-    }
-
-    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let p = self.root.join(plugin).join(path);
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
-    }
-}
+/// Stores as JSON files and each plugin's data folder, as the desktop keeps them.
+pub use dereth_client_sdk::plugin_disk::{DirFiles, DirStorage};
 
 /// The host this client is: no windows drawn, but their trees kept, so `ui dump` and `ui click`
-/// can test a plugin's window logic; the character list and logging in and out; a bus between
-/// clients (in this process, or with `--peers <dir>` the headless clients naming that folder); and,
-/// with a world (`--world`), the character's movement. Nothing is
+/// can test a plugin's window logic, and the plugins' windows of their own drawing kept on a
+/// screen of [`IMMEDIATE_SCREEN`] pixels, so `immediate press`, `key`, `type` and `paste` can
+/// test their input; the character list and logging in and out; a bus between
+/// clients (in this process, or with `--peers <dir>` the headless clients naming that folder); the
+/// character's contracts (`quests`) and the server's quest flags (`quests.flags`); and, with a world (`--world`), the character's movement. Nothing is
 /// drawn, so no overlays, and there is no network for plugins.
 #[must_use]
 pub fn host_config(world: bool) -> HostConfig {
@@ -228,6 +145,12 @@ pub fn host_config(world: bool) -> HostConfig {
         HostCapability::SessionPregame,
         HostCapability::PeersLocal,
         HostCapability::Messages,
+        HostCapability::Quests,
+        HostCapability::QuestsFlags,
+        HostCapability::Toolbar,
+        HostCapability::UiImmediate,
+        HostCapability::UiImmediateText,
+        HostCapability::Status,
     ];
     if world {
         caps.push(HostCapability::NavMoveto);
@@ -236,8 +159,25 @@ pub fn host_config(world: bool) -> HostConfig {
         caps.push(HostCapability::GameData);
         caps.push(HostCapability::CraftRecipes);
     }
-    HostConfig::new("dereth-headless", caps)
+    let mut config = HostConfig::new("dereth-headless", caps);
+    // Windows and HUDs, and the plugins' windows of their own drawing and the text for them, are
+    // kept for a script to read and drive, and drawn nowhere.
+    for cap in [
+        HostCapability::UiWindow,
+        HostCapability::UiHud,
+        HostCapability::UiImmediate,
+        HostCapability::UiImmediateText,
+    ] {
+        config
+            .backing
+            .insert(cap, dereth_client_sdk::plugin_api::Backing::Kept);
+    }
+    config
 }
+
+/// The screen the plugins' windows of their own drawing are kept on, in pixels, one to one with
+/// theirs.
+pub const IMMEDIATE_SCREEN: (f64, f64) = (800.0, 600.0);
 
 /// How long a client's port listing lives without being refreshed, in seconds.
 const PEER_STALE_SECS: u64 = 60;
@@ -391,10 +331,45 @@ impl dereth_client_sdk::plugins::PluginPeers for LoopbackPeers {
 
 #[cfg(test)]
 mod tests {
-    //! Behaviour: none (the headless client's own transport between its processes; the bus's
-    //! behavior is pinned by `peers/message`).
+    //! Behaviour: none (the headless client's own transport between its processes, the bus's
+    //! behavior pinned by `peers/message`; and what it says it keeps, its behavior pinned by the
+    //! `immediate` cases).
     use super::LoopbackPeers;
     use dereth_client_sdk::plugins::{PeerMessage, PluginPeers};
+
+    /// The headless client says it keeps, and draws nowhere, the declared windows and HUDs and
+    /// the plugins' own windows and their text; everything else it offers it backs fully.
+    #[test]
+    fn the_headless_client_says_it_keeps_the_windows_it_draws_nowhere() {
+        let capabilities = super::host_config(false).backings();
+        for cap in [
+            "ui.window",
+            "ui.hud",
+            "ui.immediate",
+            "ui.immediate.textinput",
+        ] {
+            assert_eq!(capabilities.get(cap).as_str(), Some("kept"), "{cap}");
+        }
+        assert_eq!(capabilities.get("core").as_str(), Some("full"));
+    }
+
+    /// The headless client draws nothing, so it offers nothing that needs the game drawn (the
+    /// world's light among them), with a world or without.
+    #[test]
+    fn the_headless_client_offers_nothing_that_needs_the_game_drawn() {
+        for world in [false, true] {
+            let capabilities = super::host_config(world).backings();
+            for cap in dereth_client_sdk::plugin_api::HostCapability::ALL {
+                if cap.needs_drawing() {
+                    assert!(
+                        capabilities.get(cap.name()).is_nil(),
+                        "{cap} with world {world}"
+                    );
+                }
+            }
+            assert!(capabilities.get("world.light").is_nil());
+        }
+    }
 
     #[test]
     fn two_clients_naming_one_folder_hear_each_other_and_not_themselves() {
@@ -427,6 +402,43 @@ mod tests {
     }
 
     /// A folder of its own for one test.
+    /// A store round-trips through its file, its scope's `:` written as `_`.
+    #[test]
+    fn a_store_round_trips_through_its_file() {
+        use dereth_client_sdk::plugins::PluginStorage as _;
+        let root = scratch("store");
+        let mut s = super::DirStorage { root: root.clone() };
+        s.save("t.xp", "character:Aldric", "{\"n\":1}");
+        assert_eq!(
+            s.load("t.xp", "character:Aldric").as_deref(),
+            Some("{\"n\":1}")
+        );
+        assert!(root.join("t.xp").join("character_Aldric.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Each plugin's files are kept by path under its own data folder, listed but for hidden
+    /// ones, and read back as written.
+    #[test]
+    fn a_plugins_data_folder_keeps_its_files_by_path_and_lists_all_but_hidden_ones() {
+        use dereth_client_sdk::plugins::PluginFiles as _;
+        let root = scratch("data");
+        let mut f = super::DirFiles { root: root.clone() };
+        f.write("t.xp", "routes/home.nav", b"route")
+            .expect("written");
+        f.write("t.xp", "profile.txt", b"profile").expect("written");
+        std::fs::write(root.join("t.xp").join(".hidden"), b"x").expect("written");
+        let mut listed = f.list("t.xp");
+        listed.sort();
+        assert_eq!(listed, ["profile.txt", "routes/home.nav"]);
+        assert_eq!(
+            f.read("t.xp", "routes/home.nav").as_deref(),
+            Some(&b"route"[..])
+        );
+        assert_eq!(f.read("t.xp", "missing.txt"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn scratch(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!(
             "dereth-headless-peers-{tag}-{}",

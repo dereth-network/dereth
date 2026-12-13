@@ -131,6 +131,7 @@ true`). `plugin console <id>` prints what a plugin printed, and the errors it me
 | [ID Notices](samples/id-notices.md) | open a corpse or chest; walk near a portal; set the value in its window; `/idn watch drudge`, then walk near one | `[ID]` lines for valuable items, rares, named spells and scrolls you do not know; portals, players and the drudge coming into view, the drudge with a toast |
 | [Inventory](samples/inventory.md) | log in two characters in turn; `/inv find ring` on the second; appraise a ring; `/inv stack` | both characters' rings listed with where each is; a line of what the ring is; partial stacks merged |
 | [Navigator](samples/navigator.md) | type `holt` in Where to?, pick Holtburg, **Go**; `/nav travel portal Drudge Hideout` | the town found as you type, marked in the world and on the map, and the character going there; a journey into the dungeon through its portal, drawn on the map and radar |
+| [Quest Tracker](samples/quest-tracker.md) | `/quests`; pick a contract; type in the filter | your contracts, the ready ones first and a countdown on the rest; whom to see and where; on the Other characters tab, what is ready on your other characters; on the Server tab after **Refresh**, the server's quest list where it shares one |
 | [Auto-login](samples/autologin.md) | pick your character in its window, log out | the character entered again as soon as the character list is up |
 | [Follow](samples/follow.md) | two clients: **Lead** in one, pick the leader and **Follow** in the other | the second character following the first |
 

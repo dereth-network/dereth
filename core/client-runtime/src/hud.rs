@@ -626,6 +626,10 @@ pub struct Hud {
     /// time, which is step 7 and not step 4, so a
     /// line decoded while the network was pumped waits here until the UI ticks.
     pub pending_chat: Vec<(Option<u64>, ChatMessage)>,
+    /// The lines a frame hook printed, waiting for the interface's other receiver: the floating
+    /// text takes a `0x1A` line, which the main chat window's default filter leaves out, as it
+    /// takes the client's own and the server's. Their chat half is in [`Self::pending_chat`].
+    pub pending_spew: Vec<ChatMessage>,
     /// Every line [`Self::take_chat_lines`] has handed a chat window, oldest first, each once,
     /// until the host takes them for its record of the session's chat. A line waiting in
     /// [`Self::pending_chat`] over several frames is still recorded once, when it is delivered.

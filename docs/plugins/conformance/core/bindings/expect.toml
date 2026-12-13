@@ -1,0 +1,31 @@
+says = "A plugin reads the keys on an action as names; only after the player's gesture does it ask for a key in the host's prompt and give it to an action, having read what the key would be taken from, and the key comes off whatever had it; a key an action the player may not change keeps is refused, and Esc cancels the prompt."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["host.bindings", "input.key_for", "input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 6
+[bindings]
+kept = ["MovementForward"]
+[bindings.keys]
+UseQuickSlot_5 = ["5"]
+UseQuickSlot_6 = ["6"]
+MovementForward = ["W"]
+[[step]]
+after = 1
+say = "/keys"
+[[step]]
+after = 2
+key_for = "6"
+[[step]]
+after = 3
+key_for = "W"
+[[step]]
+after = 4
+key_for = "Esc"
+[expect]
+status = "running"
+console = ["of\t5", "no such action\tfalse", "capture without a gesture\tfalse", "bind without a gesture\tfalse", "pressed\t6\tnumber", "check\ttaken:UseQuickSlot_6", "check own\tunchanged:", "bind\ttrue\tUseQuickSlot_6", "now\t5,6\t", "unbind\ttrue", "now\t6", "unbind none\tfalse", "check kept\trefused:MovementForward", "bind kept\tfalse", "cancelled\ttrue\tnil"]
+keys = ["captured 6", "bind UseQuickSlot_5 6", "unbind UseQuickSlot_5 5", "captured W", "cancelled"]

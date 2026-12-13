@@ -17,6 +17,57 @@ use dereth_primitives::DataId;
 
 use crate::{AmbientSoundDescriptor, AudioAssets};
 
+/// The bytes of a `0x0A` wave record as the data files hold it: PCM of `channels` channels of
+/// `bits` bits at `rate`, its samples `data`.
+#[must_use]
+pub fn wave_record(id: DataId, channels: u16, bits: u16, rate: u32, data: &[u8]) -> Vec<u8> {
+    let align = channels * (bits / 8);
+    let mut header = Vec::new();
+    header.extend_from_slice(&WAVE_FORMAT_PCM.to_le_bytes());
+    header.extend_from_slice(&channels.to_le_bytes());
+    header.extend_from_slice(&rate.to_le_bytes());
+    header.extend_from_slice(&(rate * u32::from(align)).to_le_bytes());
+    header.extend_from_slice(&align.to_le_bytes());
+    header.extend_from_slice(&bits.to_le_bytes());
+    header.extend_from_slice(&0u16.to_le_bytes());
+    let mut record = Vec::new();
+    record.extend_from_slice(&id.raw().to_le_bytes());
+    record.extend_from_slice(&u32::try_from(header.len()).expect("small").to_le_bytes());
+    record.extend_from_slice(&u32::try_from(data.len()).expect("small").to_le_bytes());
+    record.extend_from_slice(&header);
+    record.extend_from_slice(data);
+    record
+}
+
+/// The bytes of a WAV file (RIFF `WAVE`): PCM of `channels` channels of `bits` bits at `rate`, its
+/// samples `data`.
+#[must_use]
+pub fn wav_file(channels: u16, bits: u16, rate: u32, data: &[u8]) -> Vec<u8> {
+    let align = channels * (bits / 8);
+    let len = |n: usize| u32::try_from(n).expect("small").to_le_bytes();
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&WAVE_FORMAT_PCM.to_le_bytes());
+    fmt.extend_from_slice(&channels.to_le_bytes());
+    fmt.extend_from_slice(&rate.to_le_bytes());
+    fmt.extend_from_slice(&(rate * u32::from(align)).to_le_bytes());
+    fmt.extend_from_slice(&align.to_le_bytes());
+    fmt.extend_from_slice(&bits.to_le_bytes());
+    let mut body = b"WAVE".to_vec();
+    body.extend_from_slice(b"fmt ");
+    body.extend_from_slice(&len(fmt.len()));
+    body.extend_from_slice(&fmt);
+    body.extend_from_slice(b"data");
+    body.extend_from_slice(&len(data.len()));
+    body.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        body.push(0);
+    }
+    let mut file = b"RIFF".to_vec();
+    file.extend_from_slice(&len(body.len()));
+    file.extend_from_slice(&body);
+    file
+}
+
 /// A wave record plus its decoded header, held together the way a dat read holds them.
 #[derive(Debug, Clone)]
 struct StubWave {

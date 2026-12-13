@@ -1,0 +1,23 @@
+says = "The server refuses a give to an object the world does not hold (it says the target is not found and that the item's move failed), so the give fails and the item stays in the pack; given to one the world holds, it goes."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 3
+[[object]]
+id = 0x80000081
+name = "Collector"
+type = "creature"
+place = { ns = 42.2, ew = 33.8001 }
+[[object]]
+id = 0x80000082
+name = "Token"
+type = "misc"
+container = "player"
+[expect]
+status = "running"
+console = ["absent\tfalse\trefused (0x0000)", "still held\ttrue", "present\ttrue\tnil"]
+sent = ["give 0x80000082 0x80000099 1", "give 0x80000082 0x80000081 1"]

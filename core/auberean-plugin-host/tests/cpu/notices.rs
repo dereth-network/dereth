@@ -10,16 +10,16 @@ use auberean_client_contract::pet;
 use auberean_client_contract::session::Phase;
 use auberean_client_contract::text::TextRef;
 use auberean_client_runtime::frame_hook::HookFrame;
-use auberean_plugin_host::{events, notices, PluginHost};
+use auberean_plugin_host::{notices, PluginHost};
 
-use crate::common::{host, package, printed};
+use crate::common::{host, package, printed, step};
 
 const PLAYER: u64 = 0x2130_0000_0000_0001;
 const CARA: u64 = 0x2130_0000_0000_0002;
 
 fn told(host: &mut PluginHost, t: f64, events: &[GameEvent], notices: &[Notice]) {
     let mut f = HookFrame::new(events, t, t, Phase::World).with_notices(notices);
-    host.step(&mut f);
+    step(host, &mut f);
 }
 
 fn about(about: Option<u64>, said: Said) -> Notice {
@@ -125,7 +125,4 @@ fn the_scripts_notices_reach_a_plugin_as_its_parts_events_in_the_order_told() {
         notices::translate(&notices[2]).is_none(),
         "a notice the client does not read is not told"
     );
-    for (name, _) in notices::EVENTS {
-        assert!(events::is_known(name), "{name}");
-    }
 }

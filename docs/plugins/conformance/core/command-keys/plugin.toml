@@ -1,0 +1,7 @@
+id = "conformance.command-keys"
+name = "Conformance: keys for a plugin's commands"
+version = "0.1.0"
+api = "0.10"
+
+[permissions]
+"act.interactive" = "Gives your keys to its commands when you ask."

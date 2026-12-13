@@ -1,0 +1,6 @@
+id = "conformance.batch"
+name = "Conformance: batch"
+version = "0.1.0"
+api = "0.10"
+[capabilities]
+required = ["overlay.world"]

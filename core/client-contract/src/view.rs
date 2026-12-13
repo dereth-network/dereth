@@ -1018,6 +1018,30 @@ pub struct ContractEntry {
     pub repeat_remaining: Option<f64>,
 }
 
+/// The game's own record of a contract, as its contract table holds it: what the game shows for
+/// it whatever the character's progress.
+///
+/// The record's quest-flag names are not carried: only whether it names a repeat time and a timer
+/// of its own, which is all the progress text and the timed line read of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ContractRecord {
+    pub name: String,
+    pub description: String,
+    /// The progress words for a step, with `%d` where the step goes; empty when it has none.
+    pub progress: String,
+    /// Who starts it, and who ends it.
+    pub start_npc: String,
+    pub end_npc: String,
+    /// Where each stands, and where the quest takes place; `None` where the record names no place.
+    pub start_place: Option<dereth_primitives::Position>,
+    pub end_place: Option<dereth_primitives::Position>,
+    pub area_place: Option<dereth_primitives::Position>,
+    /// It can be done again: the record names a repeat time.
+    pub repeats: bool,
+    /// It has a timer of its own.
+    pub timed: bool,
+}
+
 /// House data in the shape the six sections that read it need.
 ///
 /// The two price lines cross as **strings** for the reason [`ContractEntry`] gives:

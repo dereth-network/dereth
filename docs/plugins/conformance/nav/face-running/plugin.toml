@@ -1,0 +1,11 @@
+id = "conformance.nav-face-running"
+name = "Conformance: a turn while running"
+version = "0.1.0"
+api = "0.8"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Runs and turns when you ask."
+
+[capabilities]
+required = ["nav.moveto"]

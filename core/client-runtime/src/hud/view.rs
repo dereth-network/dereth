@@ -1927,6 +1927,26 @@ impl GameView for HudView<'_> {
         out
     }
 
+    /// The contract table's record of `id`: its text, its three places (a zero cell is no place)
+    /// and whether it names a repeat time and a timer of its own.
+    fn contract_record(&self, id: u32) -> Option<dereth_client_contract::ContractRecord> {
+        let raw = self.hud.contract_table.as_ref()?.contracts.get(&id)?;
+        let c = contract_of(raw);
+        let place = |p: dereth_primitives::Position| (p.cell.0 != 0).then_some(p);
+        Some(dereth_client_contract::ContractRecord {
+            name: c.contract_name,
+            description: c.description,
+            progress: c.description_progress,
+            start_npc: c.name_npc_start,
+            end_npc: c.name_npc_end,
+            start_place: place(raw.location_npc_start),
+            end_place: place(raw.location_npc_end),
+            area_place: place(raw.location_quest_area),
+            repeats: !c.questflag_repeat_time.is_empty(),
+            timed: !c.questflag_timer.is_empty(),
+        })
+    }
+
     /// Look up `id` in the allegiance profile, for
     /// the allegiance UI's final swear-button condition.
     fn allegiance_has_member(&self, id: ObjectId) -> bool {

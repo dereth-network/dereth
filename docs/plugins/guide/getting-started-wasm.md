@@ -10,16 +10,16 @@ exports two functions, `init` (what a Lua entry file's top level does) and `deli
 by name), and every table crosses the boundary as JSON text. Rust is the language shown here;
 anything that builds a component from a WIT world can make one.
 
-The test suite's own compiled plugin, the [XP Meter](samples/xp-meter.md) in Rust, is a finished
-example ([`dereth/testkit/tests/fixtures/compiled-plugin`](../../../dereth/testkit/tests/fixtures/compiled-plugin));
-this page builds the pieces up.
+Dereth's test suite has a finished example, its XP Meter sample in Rust; this page builds the
+pieces up.
 
 ## What you need
 
 - A Rust toolchain with the `wasm32-unknown-unknown` target (`rustup target add
   wasm32-unknown-unknown`).
-- This repository, for the WIT file (`docs/plugins/wit/dereth-plugin.wit`) and the author's tool
-  (`tools/plugin`, run as `cargo run -p dereth-plugin -- …` from the repository's root).
+- This repository, for the WIT file ([`docs/plugins/wit/dereth-plugin.wit`](../wit/dereth-plugin.wit)).
+  Dereth's author's tool, `dereth-plugin`, saves the build and packing steps below, but none is
+  needed.
 
 ## 1. The crate
 
@@ -162,21 +162,16 @@ api = "0.5"
 entry = "plugin.wasm"
 ```
 
-From the repository's root, the author's tool builds the crate and writes the component into the
-package folder:
+Build the crate for `wasm32-unknown-unknown` in release, make the module a component (with
+`wasm-tools component new`, say), and save it as `plugin.wasm` in the package folder. Dereth's
+author's tool does both in one step (`dereth-plugin build`), and also writes the hash of the
+crate's sources into the component (the custom section `dereth-source-sha256`).
 
-```text
-cargo run -p dereth-plugin -- build path/to/hello path/to/hello-package
-```
-
-It compiles the crate for `wasm32-unknown-unknown` in release (into `target/plugin-builds` under
-the current folder, or under `CARGO_TARGET_DIR`), makes the module a component, writes the hash of
-the crate's sources into it (the custom section `dereth-source-sha256`) and saves it as
-`plugin.wasm`. The package holds no sources: only the manifest and the component (and any data
-files). From there it is a package like any other: load it with `--plugins`, check it with
-`dereth-plugin check path/to/hello-package` (which checks the component as the host does, below),
-and publish it as [publishing.md](publishing.md) describes, building the component before the
-release is packed.
+The package holds no sources: only the manifest and the component (and any data files). From
+there it is a package like any other: load it in Dereth ([as a Lua plugin is
+loaded](getting-started-lua.md#load-it-in-dereth)), check it with `dereth-plugin check`, which checks
+the component as the host does (below), and publish it in a plugin
+source ([sources.md](../sources.md)), building the component before the release is packed.
 
 ## 6. What the host checks
 
@@ -188,5 +183,5 @@ Its memory is capped at the host's limit, and its work is counted in fuel: 100,0
 entries and loop iterations) per millisecond of the call budget, the same count on every host. A
 trap (a panic, a runaway loop, memory exhausted) fails the entry as a Lua error would.
 
-The desktop and headless clients run the module in an interpreter; the browser client in the
-browser's own WebAssembly.
+Dereth's desktop, headless and retail clients run the module in an interpreter; the browser client
+in the browser's own WebAssembly.

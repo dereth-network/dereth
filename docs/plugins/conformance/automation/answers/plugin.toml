@@ -1,0 +1,7 @@
+id = "conformance.answers"
+name = "Conformance: answers"
+version = "0.1.0"
+api = "0.16"
+
+[permissions]
+"auto.social" = "Answers the questions put to the character."

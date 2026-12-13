@@ -928,6 +928,7 @@ fn batch(
             sampler,
             vertices: Vec::new(),
             depth: dereth_client_contract::overlay::OverlayDepth::Over,
+            clip: None,
         });
     }
     match items.last_mut() {

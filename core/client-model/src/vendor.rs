@@ -874,7 +874,7 @@ impl crate::world::World {
 
     /// The same test directly on a stock row's description.
     #[must_use]
-    fn stock_needs_pack_slot(p: &PublicWeenieDesc) -> bool {
+    pub fn stock_needs_pack_slot(p: &PublicWeenieDesc) -> bool {
         p.bitfield & crate::inventory::use_object::use_bitfield::REQUIRES_PACK_SLOT != 0
             || p.items_capacity.unwrap_or(0) != 0
             || p.containers_capacity.unwrap_or(0) != 0
@@ -1861,7 +1861,8 @@ impl crate::world::World {
 
     /// Record the outstanding shop request and increment the busy count after sending.
     fn record_shop_request(&mut self, vendor: ObjectId, now: dereth_primitives::ServerTime) {
-        self.request_lock.record(
+        self.request_lock.record_for(
+            self.scroll.cause,
             vendor,
             crate::inventory::requests::InventoryRequest::ShopEvent,
             now,

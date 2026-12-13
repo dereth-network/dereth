@@ -1,4 +1,9 @@
 says = "A follow closes on its object to within range and holds there until stopped; stopping it lets the run lock go and fails its promise as stopped."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 8

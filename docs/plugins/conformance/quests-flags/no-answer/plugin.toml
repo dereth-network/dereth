@@ -1,0 +1,7 @@
+id = "conformance.quests-flags-no-answer"
+name = "Conformance: quest flags no-answer"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["quests.flags"]

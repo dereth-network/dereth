@@ -1,4 +1,9 @@
 says = "A journey to a dungeon walks to the portal that leads there, uses it and walks on to the goal; its legs and what the use taught reach the plugin as events, its promise settles on arrival, and the world's store keeps the portal's destination as learned."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 12

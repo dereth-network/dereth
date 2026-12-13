@@ -1,0 +1,8 @@
+id = "conformance.close-and-clear"
+name = "Conformance: closing and clearing"
+version = "0.1.0"
+api = "0.9"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Opens, closes and selects when you ask."

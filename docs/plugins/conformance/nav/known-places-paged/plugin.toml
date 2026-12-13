@@ -1,0 +1,4 @@
+id = "conformance.known-places-paged"
+name = "Conformance: known places paged"
+version = "0.1.0"
+api = "0.16"

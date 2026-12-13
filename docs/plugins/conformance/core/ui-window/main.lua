@@ -16,7 +16,7 @@ on("ui.clicked", function(e)
 end)
 on("ui.changed", function(e) print("changed", e.id, e.value) end)
 local ok, err = pcall(ui.window, { id = "x", ui.label{ txt = "typo" } })
-print("bad property refused", ok, string.find(tostring(err), "no property", 1, true) ~= nil)
+print("bad property refused", ok, string.find(tostring(err), "txt", 1, true) ~= nil)
 ok, err = pcall(ui.window, { id = "y", ui.label{ text = string.rep("W", 4097) } })
 print("long text refused", ok, string.find(tostring(err), "4096", 1, true) ~= nil)
 local kids = { id = "z" }

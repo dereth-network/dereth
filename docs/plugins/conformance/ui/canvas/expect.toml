@@ -1,4 +1,9 @@
 says = "A canvas keeps its draw commands and takes new ones, a chart keeps its series, and a draw command of no known operation is refused."
+[case]
+profile = "ui"
+since = "0.6"
+game = "dereth"
+needs = ["input.bar", "world.scripted"]
 [[step]]
 after = 0
 bar = "conformance.canvas"

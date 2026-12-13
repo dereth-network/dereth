@@ -3,7 +3,7 @@
 //! An object's properties come from two places: what every client is told about it when it comes
 //! into view (its public description: name, type, value, stack, container, icon), and what an
 //! appraisal adds (the property tables, spells, weapon and armour figures). The keys are the game's
-//! own property numbers, plus a block of keys above `0x0C000000` (integers) and `0x0A000000`
+//! own property numbers, plus a block of keys from `0x0D000000` (integers) and `0x0A000000`
 //! (floats) that name figures the game keeps outside its tables, as loot profiles written for the
 //! retail client's plugins spell them.
 
@@ -303,20 +303,37 @@ pub fn did(world: &World, id: ObjectId, key: u32) -> Option<u32> {
 }
 
 /// An instance-id property of `id` (another object: an owner, a wielder, a container): its own
-/// qualities, then the appraisal.
+/// qualities, then the appraisal, then the public description (its container, wielder, monarch,
+/// house owner and pet owner), as `properties` lists them.
 #[must_use]
 pub fn iid(world: &World, id: ObjectId, key: u32) -> Option<u32> {
     if let Some(StatValue::Iid(v)) = own(world, id, StatType::Iid, key) {
         return Some(v.0);
     }
-    let a = world.appraisal.get(id)?;
-    a.tables
-        .iids
-        .as_ref()?
-        .entries
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| v.0)
+    let appraised = world.appraisal.get(id).and_then(|a| {
+        a.tables
+            .iids
+            .as_ref()?
+            .entries
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.0)
+    });
+    appraised.or_else(|| public_iid(world.weenie(id)?, key))
+}
+
+/// The instance ids an object's public description carries, by property number.
+fn public_iid(w: &Weenie, key: u32) -> Option<u32> {
+    let d = &w.pwd;
+    match key {
+        2 => holder(d.container_id),
+        3 => holder(d.wielder_id),
+        26 => d.monarch,
+        32 => d.house_owner_iid,
+        44 => d.pet_owner,
+        _ => None,
+    }
+    .map(|v| v.0)
 }
 
 /// What the client knows of `id`'s health: `{ current, max, fraction }` from the fellowship's
@@ -499,15 +516,9 @@ pub fn properties(world: &World, id: ObjectId, only: Option<&str>) -> Value {
             dids.insert(k, Value::from(v));
         }
     }
-    for (k, v) in [
-        (2, holder(d.container_id)),
-        (3, holder(d.wielder_id)),
-        (26, d.monarch),
-        (32, d.house_owner_iid),
-        (44, d.pet_owner),
-    ] {
-        if let Some(v) = v {
-            iids.insert(k, Value::from(v.0));
+    for k in [2, 3, 26, 32, 44] {
+        if let Some(v) = public_iid(w, k) {
+            iids.insert(k, Value::from(v));
         }
     }
     // What the last appraisal added.

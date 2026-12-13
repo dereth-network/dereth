@@ -19,8 +19,8 @@ pub enum Value {
     Str(String),
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
-    /// A plugin's bytes: a Luau `buffer`, a compiled plugin's `list<u8>`, a binary attachment of
-    /// a plugin process's frame. Only an operation's own argument of the type
+    /// A plugin's bytes: a Luau `buffer` or a compiled plugin's `list<u8>`. Only an operation's
+    /// own argument of the type
     /// ([`crate::schema::Ty::Bytes`]) holds it, never a list's or a map's entry; JSON has no
     /// bytes, and writes it as `null`.
     Bytes(Vec<u8>),

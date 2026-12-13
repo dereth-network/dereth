@@ -1,0 +1,20 @@
+says = "A plugin hands the host its whole batch of world drawing, lines, rings and filled triangles, in one call that replaces the batch before; a batch the host cannot take is refused and leaves the one before."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "outcome.overlays", "world.any"]
+[scenario]
+world = "any"
+seconds = 3
+[[step]]
+after = 1
+say = "/draw"
+[[step]]
+after = 2
+say = "/top"
+[expect]
+status = "running"
+console = ["drawn", "a batch with circles\tfalse", "more triangles than a batch holds\tfalse"]
+overlays = """batch conformance.batch lines=0 rings=0 triangles=1 on_top
+"""

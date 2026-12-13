@@ -1,0 +1,9 @@
+says = "A manifest naming a capability that begins with x-, even as optional, is refused as naming an unknown capability, and the player is told which and why."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = []
+[expect]
+status = "absent"
+printed_naming = [["x-dereth.status", "no capability's name begins with x-"]]

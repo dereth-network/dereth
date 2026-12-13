@@ -1,0 +1,8 @@
+id = "conformance.immediate-text"
+name = "Own windows (text)"
+version = "0.1.0"
+api = "0.8"
+contexts = ["pregame", "world"]
+
+[capabilities]
+required = ["ui.immediate", "ui.immediate.textinput"]

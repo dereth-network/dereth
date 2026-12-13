@@ -359,6 +359,15 @@ impl UiSystem {
         }
     }
 
+    /// The elements an input action shows or hides (those registered for it with attribute `0x57`): the
+    /// panels a toggle key opens and closes.
+    #[must_use]
+    pub fn input_action_listeners(&self, action: u32) -> &[ElemHandle] {
+        self.input_action_listeners
+            .get(&action)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// The visibility test: every own-visible bit must be set and the
     /// parent chain must end at the manager's root. An unattached element is not visible.
     #[must_use]

@@ -6,9 +6,10 @@
 -- words. Items the profile cannot decide from what every client sees are appraised first; the
 -- others never are. What was kept is counted per character (the Mag-LootLogger part).
 --
--- While the Tank runs it loots by its own profile, so Auto stands down: Looter asks the Tank's
--- `running` service, says why in its window, and loots again by itself once the Tank stops. A click
--- on Loot still loots.
+-- While the Tank runs it loots by its own profile, so Auto stands down: Looter hears the Tank's
+-- `running` on the status board (or, on a host without the board, asks the Tank's `running`
+-- service), says why in its window, and loots again by itself once the Tank stops. A click on Loot
+-- still loots.
 --
 --   /loot                  loot the open container (or the selected corpse)
 --   /loot auto [on|off]    loot each corpse opened, or stop
@@ -107,7 +108,7 @@ local function refresh()
 	win:get("rules").rows = described
 end
 
-local function status(text)
+local function set_status(text)
 	status_text = text
 	refresh()
 end
@@ -116,19 +117,19 @@ end
 local function use_profile(name)
 	local text = profile_text(name)
 	if text == nil then
-		status("No profile " .. name .. " in the looter's folder.")
+		set_status("No profile " .. name .. " in the looter's folder.")
 		return false
 	end
 	local ok, p = pcall(loot.load, text)
 	if not ok then
-		status("The profile " .. name .. " does not read: " .. tostring(p))
+		set_status("The profile " .. name .. " does not read: " .. tostring(p))
 		return false
 	end
 	rules, profile_name = p, name
 	pcall(function()
 		store.character.profile = name
 	end)
-	status("Loot profile: " .. name .. ".")
+	set_status("Loot profile: " .. name .. ".")
 	return true
 end
 
@@ -179,7 +180,7 @@ local function loot_container(cid)
 			end
 		end
 	end
-	status(string.format("Kept %d of %d.", kept, seen))
+	set_status(string.format("Kept %d of %d.", kept, seen))
 	busy = false
 end
 
@@ -192,12 +193,12 @@ local function loot_now()
 	end
 	local sel = game.selection()
 	if sel == nil or (sel.class ~= "Corpse" and sel.class ~= "Container") then
-		status("Select or open a corpse or chest first.")
+		set_status("Select or open a corpse or chest first.")
 		return
 	end
 	local ok, why = pawait(act.use(sel.id))
 	if not ok then
-		status("It would not open: " .. tostring(why))
+		set_status("It would not open: " .. tostring(why))
 		return
 	end
 	loot_container(sel.id)
@@ -211,20 +212,41 @@ local function set_auto(on)
 	refresh()
 end
 
--- Whether the Tank is running, by its service; not loaded or not answering, it is not.
-local function ask_tank()
-	local ok, running = pawait(services.call(TANK, "running"))
+local function tank_is(running)
 	local was = tank_running
-	tank_running = ok and running == true
+	tank_running = running
 	if was ~= tank_running then
 		print(tank_running and "the Tank is running: Auto waits" or "the Tank stopped: Auto loots again")
 		refresh()
 	end
+end
+
+-- The Tank publishes whether it runs on the status board, where the host keeps one: Looter hears
+-- each change. Without the board, it asks the Tank's `running` service.
+local board = host.has("status") and status or nil
+if board ~= nil then
+	on("status.changed", function(e)
+		if e.plugin == TANK and e.key == "running" then
+			tank_is(e.value == true)
+		end
+	end)
+	board.subscribe(TANK)
+	tank_is(board.read(TANK, "running") == true)
+end
+
+-- Whether the Tank is running: as last heard on the board, or by its service; not loaded or not
+-- answering, it is not.
+local function ask_tank()
+	if board ~= nil then
+		return tank_running
+	end
+	local ok, running = pawait(services.call(TANK, "running"))
+	tank_is(ok and running == true)
 	return tank_running
 end
 
 task.every(2000, function()
-	if auto then
+	if auto and board == nil then
 		task.spawn(ask_tank)
 	end
 end)

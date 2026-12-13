@@ -178,6 +178,27 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.host.every-capability-a-host-names-is-backed",
+        says: "Each capability an Auberean host may offer lets a plugin hear every event that \
+               capability brings: the game names none its hosts do not back.",
+        since: THIS_CLIENT,
+        divergence: "CD2-plugins",
+        evidence: Evidence::Private("AC2-EVID-PLUGINS-CAPABILITIES-BACKED"),
+        station: "auberean-plugin-host::cpu::host::every_capability_an_auberean_host_may_offer_is_backed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.host.every-event-a-plugin-hears-is-the-shape-the-schema-declares",
+        says: "Every event the host makes for a plugin, of the game's events and of the notices \
+               the panels hear, carries the data the plugin API's schema declares for it: each \
+               field it declares, of its type, and no other.",
+        since: THIS_CLIENT,
+        divergence: "CD2-plugins",
+        evidence: Evidence::Private("AC2-EVID-PLUGINS-EVENT-SHAPES"),
+        station: "auberean-plugin-host::cpu::shapes::every_event_and_notice_the_client_tells_is_the_shape_the_schema_declares",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.host.past-its-share-of-a-frame-a-plugins-events-wait",
         says: "A plugin's time in one frame has a share; past it, the events still due for the \
                plugin wait, in order, for the next frame, before that frame's own.",
@@ -201,7 +222,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.host.the-games-events-reach-handlers-in-order",
         says: "The game's events (the character list, effects, what is said, trades and the rest) \
                reach the plugins listening for them in the order the game told them, the game's \
-               ids written as text.",
+               ids written as text, and a chat line's text as the chat window shows it, without \
+               the line break the game's text ends in.",
         since: THIS_CLIENT,
         divergence: "CD2-plugins",
         evidence: Evidence::Private("AC2-EVID-PLUGINS-HEARD"),

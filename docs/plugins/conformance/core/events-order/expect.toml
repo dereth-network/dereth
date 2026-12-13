@@ -1,4 +1,9 @@
 says = "A plugin hears the login, the entry into the world, and then each change of experience, vitals and selection, in the order the client applied the messages behind them."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["world.replay"]
 [scenario]
 session = "long-solo-play"
 character = "+Aldric"

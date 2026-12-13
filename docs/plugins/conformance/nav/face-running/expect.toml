@@ -1,0 +1,16 @@
+says = "A turn a plugin asks for while it runs by the run lock it set turns the character as it runs, with a turn key held for a wide turn and at once for a narrow one, and the run lock stays on until the plugin lets it go."
+[case]
+profile = "nav"
+since = "0.8"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 5
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = ["wide\ttrue", "narrow\ttrue"]
+moves = ["autorun on", "hold turn_right", "let go turn_right", "autorun off"]

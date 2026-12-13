@@ -596,6 +596,12 @@ pub fn chord_name(vk: u16, chord: u8) -> String {
     )
 }
 
+/// A key of `map` as the classic interface's key page names it: `Ctrl+W`, `Spacebar`.
+#[must_use]
+pub fn label(map: &dereth_input::MasterInputMap, chord: dereth_input::ControlChord) -> String {
+    dereth_input::labels::binding_label(map, chord, &ClassicLabels)
+}
+
 struct ClassicLabels;
 impl dereth_input::labels::LabelProvider for ClassicLabels {
     fn resolve_token(&self, _: u32, _: &str) -> Option<String> {

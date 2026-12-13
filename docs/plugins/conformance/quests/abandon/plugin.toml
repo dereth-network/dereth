@@ -1,0 +1,10 @@
+id = "conformance.quests-abandon"
+name = "Conformance: quests abandon"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["quests"]
+
+[permissions]
+"act.interactive" = "Abandons a contract when you type /abandon."

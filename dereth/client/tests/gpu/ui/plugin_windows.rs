@@ -5,7 +5,9 @@
 //! title; the plugin bar's button closes the main window; the host's dialog for a file is drawn
 //! beside the plugins in the game's frame, and the plugin panel as a window of each interface;
 //! the Tank sample's window on its pages, a page scrolling under its tabs on a screen too short
-//! for it; an unlocked HUD dragged where the player puts it.
+//! for it; an unlocked HUD dragged where the player puts it; a window of a plugin's own drawing
+//! over each interface, inside its rectangle, a press and typing on it reaching its plugin, and
+//! Horizon's question standing over it.
 //! Fixture: a headless `App` in gameplay on
 //! the retail dats with a plugin host installed and plugin packages built in memory; the pointer
 //! is driven through the window's own events, and the frame is read back from the device.
@@ -84,6 +86,11 @@ fn host() -> PluginHost {
 }
 
 fn host_of(main: &str) -> PluginHost {
+    host_offering(main, &[])
+}
+
+/// As [`host_of`], the host offering `more` capabilities besides its core and windows.
+fn host_offering(main: &str, more: &[HostCapability]) -> PluginHost {
     let files = [
         (
             "plugin.toml".to_owned(),
@@ -99,11 +106,14 @@ fn host_of(main: &str) -> PluginHost {
     };
     let config = HostConfig::new(
         "dereth-desktop",
-        vec![
+        [
             HostCapability::Core,
             HostCapability::UiWindow,
             HostCapability::UiHud,
-        ],
+        ]
+        .into_iter()
+        .chain(more.iter().copied())
+        .collect(),
     );
     let mut host = PluginHost::new(
         config,
@@ -1045,4 +1055,220 @@ fn draw_a_plugin_packages_window_under_horizon_for_a_person_to_look_at() {
     }
     let name = std::env::var("DERETH_NAV_SHOT_NAME").unwrap_or_else(|_| String::from("navigator"));
     capture(&mut app, &name);
+}
+
+/// A plugin drawing a window of its own: a quad over the whole screen, over a one-pixel texture,
+/// in a window of 80 by 60 at (100, 100).
+const OWN: &str = r#"
+local function quad(w, h)
+    local data = buffer.create(4 * 20 + 6 * 4)
+    for i, c in ipairs({ { 0, 0 }, { w, 0 }, { w, h }, { 0, h } }) do
+        local at = (i - 1) * 20
+        buffer.writef32(data, at, c[1])
+        buffer.writef32(data, at + 4, c[2])
+        buffer.writef32(data, at + 8, 0.5)
+        buffer.writef32(data, at + 12, 0.5)
+        buffer.writeu32(data, at + 16, 0xFFFFFFFF)
+    end
+    for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+        buffer.writeu32(data, 80 + (i - 1) * 4, v)
+    end
+    ui.immediate.frame({ windows = { {
+        id = 1, rect = { 100, 100, 80, 60 },
+        captures = { pointer = true, keyboard = true, text = true },
+        lists = { {
+            vertices = { at = 0, len = 80 }, indices = { at = 80, len = 24 },
+            commands = { { clip = { 0, 0, w, h }, texture = 1, first = 0, count = 6 } },
+        } },
+    } } }, data)
+end
+local px = buffer.create(4)
+buffer.writeu8(px, 0, 0xE0)
+buffer.writeu8(px, 1, 0x20)
+buffer.writeu8(px, 2, 0xC0)
+buffer.writeu8(px, 3, 0xFF)
+ui.immediate.texture(1, 1, 1, px)
+on("ui.immediate.screen", function(e)
+    print(e.width, e.height, e.scale)
+    quad(e.width, e.height)
+end)
+on("ui.immediate.input", function(e)
+    if e.kind ~= "move" and e.kind ~= "left" then
+        print(e.kind, e.x, e.y, e.key, e.text)
+    end
+end)
+"#;
+
+/// Behaviour: plugins.ui.a-plugins-own-window-is-drawn-inside-its-rectangle
+/// Under each interface, a plugin's window of its own drawing is drawn over the game in its
+/// texture's colour, inside its rectangle and nowhere outside it; the plugin is told the screen
+/// it draws on.
+#[test]
+fn a_plugins_own_window_is_drawn_inside_its_rectangle_under_each_interface() {
+    const PINK: (u8, u8, u8) = (0xE0, 0x20, 0xC0);
+    let _gpu = gpu_lock();
+    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        let mut app = gameplay_with(
+            host_offering(OWN, &[HostCapability::UiImmediate]),
+            interface == Interface::Classic,
+        );
+        if interface != Interface::Modern {
+            choose(&mut app, interface);
+        }
+        let console = hook(&mut app)
+            .host
+            .console("test.window")
+            .unwrap_or_default();
+        assert_eq!(
+            console.first().map(String::as_str),
+            Some("800\t600\t1"),
+            "{interface:?}"
+        );
+        let frame = capture(&mut app, &format!("plugin-own-{interface:?}"));
+        for (x, y) in [(101.0, 101.0), (140.0, 130.0), (178.5, 158.5)] {
+            assert!(
+                near(px(&frame, x, y), PINK),
+                "{interface:?}: ({x}, {y}) inside is {:?}",
+                px(&frame, x, y)
+            );
+        }
+        for (x, y) in [(98.5, 130.0), (181.5, 130.0), (140.0, 98.5), (140.0, 161.5)] {
+            assert!(
+                !near(px(&frame, x, y), PINK),
+                "{interface:?}: ({x}, {y}) outside is drawn"
+            );
+        }
+    }
+}
+
+/// Behaviour: plugins.ui.a-press-and-typing-on-a-plugins-own-window-reach-it
+/// Under each interface, a press on a plugin's window of its own drawing reaches the plugin in its
+/// own pixels and gives the window the focus, keys and typed text then reach it, and a press off
+/// the window takes the focus away and is told nothing more.
+#[test]
+fn a_press_and_typing_on_a_plugins_own_window_reach_it_under_each_interface() {
+    let _gpu = gpu_lock();
+    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        let mut app = gameplay_with(
+            host_offering(
+                OWN,
+                &[HostCapability::UiImmediate, HostCapability::UiImmediateText],
+            ),
+            interface == Interface::Classic,
+        );
+        if interface != Interface::Modern {
+            choose(&mut app, interface);
+        }
+        let heard = |app: &mut App| -> Vec<String> {
+            hook(app)
+                .host
+                .console("test.window")
+                .unwrap_or_default()
+                .into_iter()
+                .skip(1)
+                .collect()
+        };
+        click(&mut app, (140.0, 130.0));
+        app.queue_window_event(HostEvent::KeyboardInput {
+            key: dereth_input::keys::Key::new(0x41, 0x1E),
+            pressed: true,
+            text: Some("a".into()),
+        });
+        app.frame();
+        app.queue_window_event(HostEvent::KeyboardInput {
+            key: dereth_input::keys::Key::new(0x41, 0x1E),
+            pressed: false,
+            text: None,
+        });
+        app.frame();
+        app.frame();
+        assert_eq!(
+            heard(&mut app),
+            [
+                "focus\tnil\tnil\tnil\tnil",
+                "down\t140\t130\tnil\tnil",
+                "up\t140\t130\tnil\tnil",
+                "key\tnil\tnil\ta\tnil",
+                "text\tnil\tnil\tnil\ta",
+                "key\tnil\tnil\ta\tnil",
+            ],
+            "{interface:?}"
+        );
+        click(&mut app, (400.0, 400.0));
+        let said = heard(&mut app);
+        assert_eq!(
+            said.last().map(String::as_str),
+            Some("blur\tnil\tnil\tnil\tnil"),
+            "{interface:?}"
+        );
+    }
+}
+
+/// Behaviour: plugins.ui.under-horizon-the-hosts-question-stands-over-a-plugins-own-window
+/// Under Horizon, the host's question stands over a plugin's window of its own drawing as it
+/// stands over the interface's windows, and while it is up a press on the plugin's window does not
+/// reach the plugin.
+#[test]
+fn under_horizon_the_hosts_question_stands_over_a_plugins_own_window() {
+    const PINK: (u8, u8, u8) = (0xE0, 0x20, 0xC0);
+    let _gpu = gpu_lock();
+    let package = |id: &str, main: &str| {
+        let manifest = format!(
+            "id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = \"0.7\"\ncontexts = [\"pregame\", \"world\"]\n"
+        );
+        Package {
+            origin: id.to_owned(),
+            files: [
+                ("plugin.toml".to_owned(), manifest.into_bytes()),
+                ("main.lua".to_owned(), main.as_bytes().to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+        }
+    };
+    // The plugin's window covers the whole screen.
+    let own = OWN.replace("rect = { 100, 100, 80, 60 }", "rect = { 0, 0, w, h }");
+    let pick = "task.spawn(function() pawait(files.import({ prompt = \"A route.\" })) end)\n";
+    let mut files = MemoryFiles::default();
+    files.files.insert(
+        ("dereth.plugins".into(), "import/east.nav".into()),
+        b"route".to_vec(),
+    );
+    let mut host = PluginHost::new(
+        HostConfig::new(
+            "dereth-desktop",
+            vec![
+                HostCapability::Core,
+                HostCapability::UiWindow,
+                HostCapability::UiHud,
+                HostCapability::UiImmediate,
+            ],
+        ),
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(StaticSource {
+            packages: vec![package("test.own", &own), package("test.pick", pick)],
+        }),
+        Box::new(MemoryStorage::default()),
+    )
+    .with_files(Box::new(files));
+    host.load_all();
+    let mut app = gameplay_with(host, false);
+    choose(&mut app, Interface::Horizon);
+    let frame = capture(&mut app, "plugin-own-under-horizon-question");
+    let total = frame.0 * frame.1;
+    let pink = (0..frame.1)
+        .flat_map(|y| (0..frame.0).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            #[allow(clippy::cast_precision_loss)]
+            near(px(&frame, x as f32, y as f32), PINK)
+        })
+        .count();
+    assert!(
+        pink > total as usize / 2 && pink < total as usize,
+        "the plugin's window is drawn, and the question over part of it: {pink} of {total} pixels pink"
+    );
+    let heard = |app: &mut App| hook(app).host.console("test.own").unwrap_or_default().len();
+    let before = heard(&mut app);
+    click(&mut app, (400.0, 300.0));
+    assert_eq!(heard(&mut app), before, "the question keeps the press");
 }

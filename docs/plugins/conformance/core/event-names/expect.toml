@@ -1,0 +1,16 @@
+says = "A plugin listens only for an event the API names and a message the table names (by name, by its type, any or raw); any other is refused, naming it."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = []
+[expect]
+status = "running"
+console = [
+    "unknown event\tfalse\ttrue",
+    "unknown message\tfalse\ttrue",
+    "a known event\ttrue",
+    "a named message\ttrue",
+    "by its type\ttrue",
+    "any\ttrue\ttrue\ttrue",
+]

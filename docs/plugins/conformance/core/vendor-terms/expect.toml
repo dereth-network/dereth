@@ -1,0 +1,42 @@
+says = "A vendor's terms: its name and rates, the item it takes as payment with the count the server told and what the character can pay, what it buys, a stock row's amount (finite, or unlimited), and after a purchase in that currency its list again as a change, with one fewer of the row; the server's count is what the character holds plus what the purchase cost, as ACE tells it, and the client counts it all as the character's until its next list."
+[case]
+profile = "core"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 8
+[[object]]
+id = 0x80000040
+name = "Tester the Note Changer"
+type = "creature"
+place = { ns = 42.2, ew = 33.80001 }
+vendor = { buys = "food", sell_rate = 1.5, buy_rate = 0.5, currency = { name = "Trade Note", wcid = 20630 } }
+[[object]]
+id = 0x80000041
+name = "Bread"
+type = "food"
+container = 0x80000040
+value = 2
+stock = 3
+[[object]]
+id = 0x80000042
+name = "Prismatic Taper"
+type = "spell_component"
+container = 0x80000040
+value = 5
+max_stack = 1000
+[[object]]
+id = 0x80000043
+name = "Trade Note"
+type = "misc"
+container = "player"
+stack = 7
+max_stack = 100
+[[step]]
+after = 1
+say = "/go"
+[expect]
+console = ["opened\t2147483712", "open\ttrue\tnil", "vendor\tTester the Note Changer\t1.5\t0.5", "currency\tTrade Note\t20630\t7\t7", "buys\ttrue\t0\tnil\ttrue", "bread\t3\t3\tfalse\t2\t32", "taper\t-1\ttrue\t1000", "changed\t2147483712\t2\t7\t7\t4", "buy\ttrue\tnil"]
+sent = ["use 0x80000040", "vendor_buy 0x80000040 0x80000041x1"]

@@ -1,0 +1,30 @@
+says = "From the player's command, quests.abandon sends the abandon of that contract, and its promise settles once the server takes it away, after quests.changed names it removed; without a gesture it is refused; one not held fails, and nothing is sent."
+[case]
+profile = "quests"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.contract", "world.scripted.contracts"]
+[scenario]
+world = "scripted"
+seconds = 4
+contracts = [{ id = 7, stage = 2 }, { id = 8, stage = 2 }]
+[[contract]]
+id = 7
+name = "Rat Hunt"
+[[step]]
+after = 1
+say = "/abandon 99"
+[[step]]
+after = 2
+say = "/abandon 7"
+[expect]
+console = [
+    "changed\t7 8\t\t",
+    "unasked\tfalse",
+    "abandon\t99\tfalse\trefused by the client",
+    "held\tfalse",
+    "changed\t\t\t7",
+    "abandon\t7\ttrue\tnil",
+    "held\tfalse",
+]
+sent = ["abandon_contract 7"]

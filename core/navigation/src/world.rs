@@ -98,6 +98,9 @@ pub enum ObstacleKind {
     Portal,
 }
 
+/// How far from a way's middle a door stands in it, metres.
+const DOOR_IN_WAY: f32 = 2.0;
+
 /// How much further than a solid object's a portal the walk is not taking is kept off, metres:
 /// room for the body's steering to swing without touching it.
 pub const PORTAL_CLEARANCE: f32 = 1.0;
@@ -277,6 +280,13 @@ pub struct NavWorld<S> {
     tile_store: Option<Box<dyn TileStore>>,
     /// How many tiles have been built rather than read back.
     tiles_built: usize,
+    /// The bound on the dungeon regions kept, in the bytes [`Region::memory_bytes`] counts
+    /// ([`Self::bound_regions`]); 0 keeps every one.
+    region_bound: usize,
+    /// Each region's last use, by serial, and the uses so far: what orders the dungeon regions
+    /// for letting go.
+    region_used: std::cell::RefCell<BTreeMap<u64, u64>>,
+    region_uses: std::cell::Cell<u64>,
 }
 
 /// What a window of landblocks wants next.
@@ -312,6 +322,61 @@ impl<S: NavSource> NavWorld<S> {
             tile_order: VecDeque::new(),
             tile_store: None,
             tiles_built: 0,
+            region_bound: 0,
+            region_used: std::cell::RefCell::new(BTreeMap::new()),
+            region_uses: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Keep the dungeon regions within `bytes` from now on, as [`Region::memory_bytes`] counts
+    /// them: as a dungeon's region is built, those used longest ago are let go until it fits (the
+    /// new one is kept whatever its size), and each is built again when next needed, the same as
+    /// before. A planner with no bound, as made, keeps every one. The outdoor window is one at a
+    /// time already, and its tiles are bounded by [`MAX_TILES`].
+    pub fn bound_regions(&mut self, bytes: usize) {
+        self.region_bound = bytes.max(1);
+    }
+
+    /// The dungeon regions kept: how many, and their bytes as [`Region::memory_bytes`] counts them.
+    #[must_use]
+    pub fn dungeon_regions(&self) -> (usize, usize) {
+        self.regions
+            .iter()
+            .filter(|r| r.window().is_none())
+            .fold((0, 0), |(n, b), r| (n + 1, b + r.memory_bytes()))
+    }
+
+    /// Region `serial` was used now.
+    pub(crate) fn region_touched(&self, serial: u64) {
+        let now = self.region_uses.get() + 1;
+        self.region_uses.set(now);
+        self.region_used.borrow_mut().insert(serial, now);
+    }
+
+    /// Let go of the dungeon regions used longest ago until `incoming` more bytes of dungeon fit
+    /// within the bound; none where there is no bound.
+    pub(crate) fn make_room_for(&mut self, incoming: usize) {
+        if self.region_bound == 0 {
+            return;
+        }
+        loop {
+            let (_, held) = self.dungeon_regions();
+            if held + incoming <= self.region_bound {
+                return;
+            }
+            let used = self.region_used.borrow();
+            let Some(oldest) = self
+                .regions
+                .iter()
+                .filter(|r| r.window().is_none())
+                .min_by_key(|r| used.get(&r.serial).copied().unwrap_or(0))
+                .map(|r| r.serial)
+            else {
+                return;
+            };
+            drop(used);
+            self.regions.retain(|r| r.serial != oldest);
+            self.region_used.borrow_mut().remove(&oldest);
         }
     }
 
@@ -592,11 +657,171 @@ impl<S: NavSource> NavWorld<S> {
         })
     }
 
+    /// The rooms of the dungeon or building `p` is in, and the ways between them ([`crate::rooms`]),
+    /// its region built where it has not been; the land's (none) for a place outdoors. `None` for
+    /// a cell the source cannot supply.
+    pub fn rooms(&mut self, p: &Position) -> Option<crate::rooms::Rooms> {
+        use crate::rooms::{measure_portal, Room, Rooms, RoomsKind, Way, MAX_ROOM_CELLS};
+        if p.cell.0 & 0xFFFF < 0x0100 {
+            return Some(Rooms::outdoors());
+        }
+        let kind = if self.opens_outdoors(p.cell)? {
+            RoomsKind::Building
+        } else {
+            RoomsKind::Dungeon
+        };
+        // The cells its portals join inside the landblock, and each portal: its two cells (the
+        // second `None` for the land), its middle and its width.
+        let block = p.cell.0 & 0xFFFF_0000;
+        let mut cells = vec![p.cell.0];
+        let mut seen = BTreeSet::from([p.cell.0]);
+        let mut portals: BTreeMap<(u32, Option<u32>), (Vec3, f32)> = BTreeMap::new();
+        let mut i = 0;
+        while i < cells.len() {
+            let id = cells[i];
+            i += 1;
+            let Some(g) = self.source.env_cell(CellId(id)) else {
+                continue;
+            };
+            for portal in &g.portals {
+                let (at, width) = measure_portal(&portal.portal, &g.frame);
+                let key = if portal.other_cell_id == OUTDOORS {
+                    (id, None)
+                } else if portal.other_cell_id & 0xFFFF_0000 == block {
+                    let other = portal.other_cell_id;
+                    if seen.len() < MAX_ROOM_CELLS && seen.insert(other) {
+                        cells.push(other);
+                    }
+                    (id.min(other), Some(id.max(other)))
+                } else {
+                    continue;
+                };
+                let e = portals.entry(key).or_insert((at, width));
+                if width > e.1 {
+                    *e = (at, width);
+                }
+            }
+        }
+        cells.sort_unstable();
+        let room_of: BTreeMap<u32, u32> = cells.iter().zip(1..).map(|(c, r)| (*c, r)).collect();
+        // What a body finds at each: from the places of the region, where it is built.
+        let mut middles: BTreeMap<u32, Position> = BTreeMap::new();
+        let mut sizes: BTreeMap<u32, f32> = BTreeMap::new();
+        let mut walks: BTreeSet<(u32, u32)> = BTreeSet::new();
+        let mut drops: BTreeMap<(u32, u32), f32> = BTreeMap::new();
+        let built = self.region(p.cell).ok().map(|region| {
+            let spacing = region.spacing();
+            let mut held: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            for id in region.places() {
+                let place = region.place(id);
+                if place.clear && room_of.contains_key(&place.cell.0) {
+                    held.entry(place.cell.0).or_default().push(id);
+                }
+            }
+            for (cell, ids) in &held {
+                #[allow(clippy::cast_precision_loss)] // a count of places
+                let n = ids.len() as f32;
+                let points: Vec<Vec3> = ids.iter().map(|i| region.node_point(*i)).collect();
+                let mid = Vec3::new(
+                    points.iter().map(|q| q.x).sum::<f32>() / n,
+                    points.iter().map(|q| q.y).sum::<f32>() / n,
+                    points.iter().map(|q| q.z).sum::<f32>() / n,
+                );
+                let nearest = ids
+                    .iter()
+                    .zip(&points)
+                    .min_by(|a, b| dist(*a.1, mid).total_cmp(&dist(*b.1, mid)))
+                    .map(|(i, _)| *i);
+                if let Some(i) = nearest {
+                    let mut at = region.position(i);
+                    at.cell = CellId(*cell);
+                    middles.insert(*cell, at);
+                }
+                sizes.insert(*cell, n * spacing * spacing);
+                for i in ids {
+                    for j in region.neighbours(*i) {
+                        let other = region.place(j).cell.0;
+                        if other != *cell && room_of.contains_key(&other) {
+                            walks.insert((*cell.min(&other), *cell.max(&other)));
+                        }
+                    }
+                }
+            }
+            for (stand, lands) in region.drops_by_place() {
+                let from = region.place(stand).cell.0;
+                for land in lands {
+                    let to = region.place(land).cell.0;
+                    if from == to || !room_of.contains_key(&from) || !room_of.contains_key(&to) {
+                        continue;
+                    }
+                    let height = region.node_point(stand).z - region.node_point(land).z;
+                    let e = drops.entry((from, to)).or_insert(height);
+                    *e = e.min(height);
+                }
+            }
+        });
+        let rooms = cells
+            .iter()
+            .map(|c| Room {
+                id: room_of[c],
+                cells: vec![CellId(*c)],
+                middle: middles.get(c).copied(),
+                size: sizes.get(c).copied().unwrap_or(0.0),
+            })
+            .collect();
+        let mut ways = Vec::new();
+        for ((a, b), (at, width)) in portals {
+            let place = Position::new(CellId(a), dereth_primitives::Frame::new(at, Quat::IDENTITY));
+            let door = self
+                .obstacles
+                .values()
+                .filter(|o| matches!(o.kind, ObstacleKind::Door(_)))
+                .find(|o| global_distance(&o.position, &place) <= DOOR_IN_WAY)
+                .map(|o| o.id);
+            let mut way = Way {
+                a: room_of[&a],
+                b: b.map(|b| room_of[&b]),
+                at: place,
+                width,
+                door,
+                drop: None,
+                one_way: false,
+                blocked: false,
+            };
+            if let (Some(b), Some(())) = (b, built) {
+                if !walks.contains(&(a, b)) {
+                    // Down from one into the other, the room above first; neither, nothing goes
+                    // through.
+                    match (drops.get(&(a, b)), drops.get(&(b, a))) {
+                        (Some(h), _) => {
+                            way.drop = Some(*h);
+                            way.one_way = true;
+                        }
+                        (None, Some(h)) => {
+                            way.a = room_of[&b];
+                            way.b = Some(room_of[&a]);
+                            way.drop = Some(*h);
+                            way.one_way = true;
+                        }
+                        (None, None) => way.blocked = true,
+                    }
+                }
+            }
+            ways.push(way);
+        }
+        Some(Rooms { kind, rooms, ways })
+    }
+
     /// The dungeon region built round `p`, if one is.
     fn dungeon_at(&self, p: &Position) -> Option<&Region> {
-        self.regions
+        let found = self
+            .regions
             .iter()
-            .find(|r| r.window.is_none() && r.covers(p))
+            .find(|r| r.window.is_none() && r.covers(p));
+        if let Some(r) = found {
+            self.region_touched(r.serial);
+        }
+        found
     }
 
     /// The labels of the stretches of floor of a dungeon region, worked out once.

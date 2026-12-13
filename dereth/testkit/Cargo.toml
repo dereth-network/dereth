@@ -68,8 +68,12 @@ dereth-transport.workspace = true
 # the Luau engine, and `toml` for each case's `expect.toml`.
 dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
+# A plugin's windows of its own drawing: the player's input on them.
+dereth-plugin-immediate.workspace = true
 # The journey search, for the scripted world's travel.
 dereth-navigation.workspace = true
+# The scripted world's game sounds, as the data holds them.
+dereth-audio.workspace = true
 dereth-plugin-lua.workspace = true
 dereth-plugin-wasm = { workspace = true, default-features = true }
 toml.workspace = true
@@ -91,6 +95,9 @@ dereth-assets.workspace = true
 # taken here at the same version and with the same features so that a `Win32Message` this crate
 # builds is the one the client's pump reads.
 winit = { workspace = true, features = ["rwh_06"] }
+# Reads the generated WIT interface as WIT tools do, to prove it is WIT. The version the author's
+# tool's `wit-component` already brings in.
+wit-parser = "0.245"
 
 [lints]
 workspace = true

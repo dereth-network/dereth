@@ -1,4 +1,9 @@
 says = "An appraisal settles its promise with what it told and raises the appraised event; one nobody answers fails as a timeout."
+[case]
+profile = "core"
+since = "0.2"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 8

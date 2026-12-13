@@ -1,0 +1,73 @@
+says = "A search finds the portals and places whose names have a word beginning with each word typed, a name equal to what was typed first and then the nearest, at most its limit (eight when none is given) with the total that match, over the lists it asks for (a kind narrowing the places alone); and a search that goes on from the last, a key more, answers what the same search asked afresh does."
+[case]
+profile = "nav"
+since = "0.16"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.place", "world.scripted.portal"]
+[scenario]
+world = "scripted"
+seconds = 2
+[[place]]
+kind = "npc"
+name = "Person"
+at = [42.2, 33.82]
+step = [0, 0.02]
+count = 600
+[[portal]]
+name = "Gate"
+class = 2068
+at = [42.23, 33.8]
+step = [0.02, 0]
+count = 120
+to = { cell = 0x019E0114, x = 10, y = -40, z = 0 }
+[[portal]]
+name = "Drudge Hideout"
+class = 2068
+at = [43.0, 34.0]
+to = { cell = 0x019E0114, x = 10, y = -40, z = 0 }
+[[place]]
+kind = "npc"
+name = "Drudge Hollow Guard"
+at = [43.1, 34.1]
+[[place]]
+kind = "npc"
+name = "Hidden Glade Warden"
+at = [43.2, 34.2]
+[[place]]
+kind = "npc"
+name = "Gate"
+at = [45.0, 36.0]
+[[place]]
+kind = "lifestone"
+name = "Life Stone"
+at = [44.0, 35.0]
+[[step]]
+after = 0.5
+say = "/search"
+[expect]
+status = "running"
+console = [
+	"words\t1\t1\tDrudge Hideout",
+	"found as\tportal\ttrue\ttrue",
+	"nearest\t8\t600\tPerson 1,Person 2,Person 3,Person 4,Person 5,Person 6,Person 7,Person 8",
+	"limit\t3\t600\tPerson 1,Person 2,Person 3",
+	"both\t8\t725\tPerson 1,Gate 1,Person 2,Gate 2,Person 3,Gate 3,Person 4,Gate 4",
+	"places\t3\t604\tPerson 1,Person 2,Person 3",
+	"portals\t3\t121\tGate 1,Gate 2,Gate 3",
+	"kind\t1\t1\tLife Stone",
+	"kind and portals\t2\t122\tGate 1,Gate 2",
+	"within\t4\t4\tPerson 1,Person 2,Person 3,Person 4",
+	"equal\t3\t121\tGate,Gate 1,Gate 2",
+	"typed\tg\t3\t123\tGate 1,Gate 2,Gate 3",
+	"typed\tga\t3\t121\tGate 1,Gate 2,Gate 3",
+	"typed\tgat\t3\t121\tGate 1,Gate 2,Gate 3",
+	"typed\tgate\t3\t121\tGate,Gate 1,Gate 2",
+	"typed\tgate \t3\t121\tGate,Gate 1,Gate 2",
+	"typed\tgate 1\t3\t32\tGate 1,Gate 10,Gate 11",
+	"typed\tgate 11\t3\t11\tGate 11,Gate 110,Gate 111",
+	"afresh\tgate 1\t3\t32\tGate 1,Gate 10,Gate 11",
+	"afresh\tgate 11\t3\t11\tGate 11,Gate 110,Gate 111",
+	"back\t3\t121\tGate,Gate 1,Gate 2",
+	"no portals\t1\t1\tGate",
+	"portals again\t3\t121\tGate,Gate 1,Gate 2",
+]

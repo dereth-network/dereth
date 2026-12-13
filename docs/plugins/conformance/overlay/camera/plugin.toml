@@ -1,0 +1,10 @@
+id = "conformance.camera"
+name = "Conformance: the camera"
+version = "0.1.0"
+api = "0.10"
+
+[permissions]
+"ui.camera" = "Turns the camera round your character."
+
+[capabilities]
+required = ["ui.camera"]

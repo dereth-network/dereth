@@ -1,10 +1,10 @@
 -- UtilityBelt's other modules and globals over the plugin interface: the sandboxed files (the
 -- script's own folder read only, its data folder read and written), JSON, dates and spans, regular
--- expressions, coordinates, marks in the world, enumerations and their flags, property tables by
--- typed id or number, vectors, and the client's message stream.
+-- expressions, coordinates, enumerations and their flags, property tables by typed id or number,
+-- vectors, and the client's message stream.
 local acc = require("acclient")
 local fs = require("filesystem")
-local RING, DRUDGE = 0x80000011, 0x80000021
+local RING = 0x80000011
 
 local data = fs.GetData()
 data.WriteText("notes/a.txt", "hello")
@@ -28,16 +28,9 @@ print("regex", m.Success, m.Groups["who"].Value, Regex.IsMatch("abc", "B", Regex
 local here, north = acc.Coordinates.new(42.0, 33.0, 0), acc.Coordinates.new(42.1, 33.0, 0)
 print("coords", math.floor(here.DistanceToFlat(north) + 0.5), here.HeadingTo(north))
 
-local arrow = acc.DecalD3D.NewD3DObj()
-arrow.SetShape(acc.DecalD3DShape.VerticalArrow)
-arrow.Color = 0xFFFF0000
-arrow.Anchor(DRUDGE, 0.2, 0, 0, 0)
-arrow.Visible = true
-acc.DecalD3D.MarkObjectWith3DText(DRUDGE, "Here", "Arial", 0xFF00FF00)
-
 print("enum", tostring(IntId.Value), IntId.Value.ToNumber(), ObjectType.Creature, CombatMode.Melee + CombatMode.Missile, (CombatMode.Melee + CombatMode.Missile).HasFlags(CombatMode.Missile), IntId[19] == IntId.Value)
 local ring = game.World.Get(RING)
-print("dict", ring.IntValues[19], ring.IntValues[IntId.Value], ring.IntValues.ContainsKey(IntId.Value), ring.DataValues[DataId.Icon] ~= nil)
+print("dict", ring.IntValues[19], ring.IntValues[IntId.Value], ring.IntValues.ContainsKey(IntId.Value), string.format("0x%08X", ring.DataValues[DataId.Icon]))
 
 local v = Vector2.new(1, 2) + Vector2.new(3, 4)
 print("vector", v.X, v.Y, tostring(Vector3.new(1, 2, 3)))

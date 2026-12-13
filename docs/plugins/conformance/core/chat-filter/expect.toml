@@ -1,4 +1,9 @@
 says = "A plugin hides incoming lines, and those lines are not shown."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["world.replay"]
 [scenario]
 session = "long-solo-play"
 character = "+Aldric"

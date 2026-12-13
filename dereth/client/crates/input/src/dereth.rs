@@ -107,6 +107,7 @@ pub const ACTIONS: &[DerethAction] = {
                 "Look At Your Front (Horizon interface)",
             )
         },
+        one_shot(a::PICK_FOR_PLUGINS, class::INTERFACE, "Pick for Plugins"),
     ]
 };
 
@@ -137,6 +138,22 @@ impl ActionMap {
                     description: a.action.0,
                 },
             );
+        }
+        // The keys the player gives plugins' commands: bindable here, and so taken from whatever
+        // else had a key given to one, but on no key page.
+        for i in 0..dereth_client_contract::actions::dereth::PLUGIN_COMMANDS {
+            if let Some(action) = dereth_client_contract::actions::dereth::plugin_command(i) {
+                self.insert(
+                    INPUT_MAP,
+                    action,
+                    ActionMapValue {
+                        toggle_type: ToggleType::OneShot,
+                        action_class: class::INTERFACE,
+                        action_name: action.0,
+                        description: action.0,
+                    },
+                );
+            }
         }
     }
 }
@@ -184,6 +201,31 @@ mod tests {
         assert_eq!(name(perf), Some("Performance Panel"));
         for a in ACTIONS {
             assert!(m.is_user_bindable(INPUT_MAP, a.action), "{}", a.name);
+        }
+    }
+
+    #[test]
+    fn the_pick_for_plugins_key_is_on_every_interfaces_key_page() {
+        use crate::presentation::{rows_of, Interface};
+        let pick = dereth_client_contract::actions::dereth::PICK_FOR_PLUGINS;
+        let row = rows_of(pick).next().expect("a row on the key pages");
+        assert_eq!(row.map, INPUT_MAP);
+        for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+            assert!(row.listed(interface, None), "{interface:?}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_commands_keys_are_bindable_in_this_map_and_on_no_key_page() {
+        use dereth_client_contract::actions::dereth::{plugin_command, PLUGIN_COMMANDS};
+        let mut m = ActionMap::default();
+        m.add_dereth_actions();
+        for i in [0, PLUGIN_COMMANDS - 1] {
+            let a = plugin_command(i).expect("in range");
+            assert!(m.is_user_bindable(INPUT_MAP, a));
+            assert_eq!(m.toggle_type(INPUT_MAP, a), ToggleType::OneShot);
+            assert!(crate::presentation::rows_of(a).next().is_none());
+            assert_eq!(name(a), None);
         }
     }
 }

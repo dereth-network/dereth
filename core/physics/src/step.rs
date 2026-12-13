@@ -455,6 +455,13 @@ impl PhysicsWorld {
         self.objects.get_mut(h)
     }
 
+    /// Every object the world holds, with its handle, in no order anything depends on.
+    pub fn objects(&self) -> impl Iterator<Item = (PhysHandle, &PhysicsObj)> + '_ {
+        self.objects
+            .handles()
+            .filter_map(|h| self.objects.get(h).map(|o| (h, o)))
+    }
+
     #[must_use]
     pub fn by_object_id(&self, id: ObjectId) -> Option<PhysHandle> {
         self.object_table.get(id.0).copied()

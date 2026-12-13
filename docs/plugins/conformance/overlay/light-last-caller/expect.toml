@@ -1,0 +1,22 @@
+says = "There is one floor under the world's light for every plugin: the last one set stands, whichever plugin set it, and the plugin whose floor was replaced stopping leaves it."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["host.also", "input.unload", "world.scripted", "world.scripted.ambient"]
+[scenario]
+world = "scripted"
+seconds = 2
+ambient = 0x333333
+[host]
+also = ["other"]
+[[step]]
+after = 1
+unload = "conformance.light-last-caller-other"
+[expect]
+status = "running"
+console = [
+  "the other's\t0x3A3A3A\t0x3A3A3A",
+  "mine\t0x383838\t0x383838",
+  "the other gone\t0x383838\t0x383838",
+]

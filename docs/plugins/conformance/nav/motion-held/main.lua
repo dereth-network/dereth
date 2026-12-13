@@ -1,0 +1,12 @@
+-- A sidestep held until the plugin lets it go, and one another plugin's release does not touch.
+commands.add("side", "step right until let go", function()
+	task.spawn(function()
+		local p = nav.motion("strafe_right")
+		task.sleep(1500)
+		nav.release("strafe_left")
+		print("other", p.state)
+		nav.release("strafe_right")
+		local ok, r = pawait(p)
+		print("side", ok, r.held >= 1500 and r.held < 1700)
+	end)
+end)

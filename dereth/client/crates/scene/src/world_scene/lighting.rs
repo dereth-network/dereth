@@ -1066,6 +1066,28 @@ impl SceneDraw {
         world_ambient(calc_object_light(l.sunlight, l.ambient_level), c)
     }
 
+    /// The ambient render state the world is drawn with: [`Self::world_ambient_color`] as the
+    /// light update quantises it, with the floor under it ([`Self::set_ambient_floor`]).
+    #[must_use]
+    pub fn world_ambient_state(&self, ws: &WorldState) -> u32 {
+        0xFF00_0000 | self.world_light(ws).ambient
+    }
+
+    /// The world's ambient light, `0xRRGGBB`: as it is drawn, with the floor under it, and as it
+    /// would be drawn without the floor.
+    #[must_use]
+    pub fn world_light(&self, ws: &WorldState) -> dereth_client_runtime::frame_hook::WorldLight {
+        let own = ambient_render_state(self.world_ambient_color(ws)) & 0x00FF_FFFF;
+        dereth_client_runtime::frame_hook::WorldLight::floored(own, self.ambient_floor)
+    }
+
+    /// A floor under the world's ambient light, `0xRRGGBB` (0 for none): from the next draw each
+    /// channel of the ambient render state is at least that bright, wherever the viewer stands;
+    /// a channel already brighter is left as it is.
+    pub fn set_ambient_floor(&mut self, floor: u32) {
+        self.ambient_floor = floor & 0x00FF_FFFF;
+    }
+
     /// The `D3DLIGHT9`s one object mesh is drawn with:
     /// sunlight use set to 1 (the sun alone) for the landscape's outdoor objects, and
     /// every dynamic light in distance order

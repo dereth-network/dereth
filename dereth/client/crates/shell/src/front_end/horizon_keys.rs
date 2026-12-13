@@ -13,7 +13,7 @@ use dereth_input::{ActionId, ControlChord, InputMapId};
 use crate::input::InputShell;
 
 /// How many keys a row of the page shows: a key bound beyond them takes the place of the first.
-const KEY_SLOTS: usize = 3;
+pub(super) const KEY_SLOTS: usize = 3;
 
 /// The camera's zoom actions in the camera map, and the wheel turn the mouse-turning settings
 /// give each.
@@ -50,9 +50,9 @@ pub(crate) struct HorizonKeys {
 }
 
 /// The game's names for keys, from its string tables.
-struct Labels<'a> {
-    strings: std::cell::RefCell<&'a mut dereth_horizon::strings::Strings>,
-    store: &'a dereth_dat::RetailDatStore,
+pub(super) struct Labels<'a> {
+    pub(super) strings: std::cell::RefCell<&'a mut dereth_horizon::strings::Strings>,
+    pub(super) store: &'a dereth_dat::RetailDatStore,
 }
 
 impl dereth_input::labels::LabelProvider for Labels<'_> {

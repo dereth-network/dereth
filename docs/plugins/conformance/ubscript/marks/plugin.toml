@@ -1,0 +1,9 @@
+id = "conformance.ub-marks"
+name = "Marks"
+version = "0.1.0"
+api = "0.7"
+ubscript = true
+entry = "index.lua"
+
+[capabilities]
+required = ["overlay.world"]

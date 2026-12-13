@@ -72,6 +72,211 @@ fn unflat((x, y): (f64, f64), z: f64) -> Option<Position> {
     from_coords(y / UNIT - ORIGIN, x / UNIT - ORIGIN, z)
 }
 
+/// A way of the scripted rooms as it is found: the room it leads from, the one it leads to (none
+/// out to the land), its middle on the ground and its width.
+type FoundWay = (usize, Option<usize>, (f64, f64), f64);
+
+/// The most a floor rises from one room to the next that a body steps up: more is a drop.
+const ROOM_STEP: f64 = 1.0;
+
+/// How near a wall lies to a room's edge to stand along it, and a door to a way's middle to stand
+/// in it, metres.
+const ON_EDGE: f64 = 0.05;
+const DOOR_IN_WAY: f64 = 1.0;
+
+/// The rooms of the scripted world joined to the one `at` is in, and the ways between them: each
+/// room a rectangle, each way an opening in an edge two rooms share, or in one no other room
+/// shares (out to the land), less the walls lying along it, its widest gap. A closed door within
+/// a metre of a way's middle stands in it; floors more than a step apart make it a drop, one way,
+/// from the higher. The land's (none) for a place in no room; a building where a way leads out, a
+/// dungeon where none does.
+fn scripted_rooms(at: &Position, places: &ScriptedPlaces) -> dereth_navigation::rooms::Rooms {
+    use dereth_navigation::rooms::{Room, Rooms, RoomsKind, Way};
+    // Each room's rectangle: x from, x to, y from, y to.
+    let rects: Vec<(f64, f64, f64, f64)> = places
+        .rooms
+        .iter()
+        .map(|r| {
+            let (a, b) = (flat(&r.from), flat(&r.to));
+            (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1))
+        })
+        .collect();
+    let (px, py) = flat(at);
+    let Some(home) = rects
+        .iter()
+        .position(|r| (r.0..=r.1).contains(&px) && (r.2..=r.3).contains(&py))
+    else {
+        return Rooms::outdoors();
+    };
+    // Each edge: whether it runs along x (`true`: y fixed), the fixed coordinate, and its span.
+    let edges = |r: &(f64, f64, f64, f64)| {
+        [
+            (true, r.2, (r.0, r.1)),
+            (true, r.3, (r.0, r.1)),
+            (false, r.0, (r.2, r.3)),
+            (false, r.1, (r.2, r.3)),
+        ]
+    };
+    // What of `span` along a line is left once `covered` is taken out: each gap.
+    let gaps = |span: (f64, f64), mut covered: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+        covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Vec::new();
+        let mut from = span.0;
+        for (a, b) in covered {
+            if a > from {
+                out.push((from, a.min(span.1)));
+            }
+            from = from.max(b);
+        }
+        if from < span.1 {
+            out.push((from, span.1));
+        }
+        out.retain(|(a, b)| b - a > ON_EDGE);
+        out
+    };
+    // The walls lying along a line, as spans of it.
+    let walls_along = |along_x: bool, fixed: f64| -> Vec<(f64, f64)> {
+        places
+            .walls
+            .iter()
+            .filter_map(|(c, d)| {
+                let (c, d) = (flat(c), flat(d));
+                let (cf, df, cv, dv) = if along_x {
+                    (c.1, d.1, c.0, d.0)
+                } else {
+                    (c.0, d.0, c.1, d.1)
+                };
+                ((cf - fixed).abs() < ON_EDGE && (df - fixed).abs() < ON_EDGE)
+                    .then(|| (cv.min(dv), cv.max(dv)))
+            })
+            .collect()
+    };
+    let point = |along_x: bool, fixed: f64, v: f64| if along_x { (v, fixed) } else { (fixed, v) };
+    // Every way, between two rooms (indices) or out of one.
+    let mut found: Vec<FoundWay> = Vec::new();
+    for (i, r) in rects.iter().enumerate() {
+        for (along_x, fixed, span) in edges(r) {
+            let mut shared = Vec::new();
+            for (j, s) in rects.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                for (other_x, other_fixed, other_span) in edges(s) {
+                    if other_x != along_x || (other_fixed - fixed).abs() > ON_EDGE {
+                        continue;
+                    }
+                    let (a, b) = (span.0.max(other_span.0), span.1.min(other_span.1));
+                    if b - a <= ON_EDGE {
+                        continue;
+                    }
+                    shared.push((a, b));
+                    if j > i {
+                        let open = gaps((a, b), walls_along(along_x, fixed));
+                        if let Some((ga, gb)) = open
+                            .into_iter()
+                            .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+                        {
+                            found.push((
+                                i,
+                                Some(j),
+                                point(along_x, fixed, (ga + gb) / 2.0),
+                                gb - ga,
+                            ));
+                        }
+                    }
+                }
+            }
+            let mut covered = walls_along(along_x, fixed);
+            covered.extend(shared);
+            for (ga, gb) in gaps(span, covered) {
+                found.push((i, None, point(along_x, fixed, (ga + gb) / 2.0), gb - ga));
+            }
+        }
+    }
+    // The rooms joined to the one `at` is in.
+    let mut joined = vec![home];
+    let mut k = 0;
+    while k < joined.len() {
+        let i = joined[k];
+        k += 1;
+        for (a, b, ..) in &found {
+            for (x, y) in [(Some(*a), *b), (*b, Some(*a))] {
+                if x == Some(i) {
+                    if let Some(y) = y.filter(|y| !joined.contains(y)) {
+                        joined.push(y);
+                    }
+                }
+            }
+        }
+    }
+    joined.sort_unstable();
+    let id_of = |i: usize| -> u32 {
+        u32::try_from(joined.iter().position(|j| *j == i).unwrap_or(0) + 1).unwrap_or(0)
+    };
+    let rooms = joined
+        .iter()
+        .map(|&i| {
+            let (r, room) = (rects[i], &places.rooms[i]);
+            Room {
+                id: id_of(i),
+                cells: room.cell.map(dereth_primitives::CellId).into_iter().collect(),
+                middle: unflat(((r.0 + r.1) / 2.0, (r.2 + r.3) / 2.0), room.floor),
+                #[allow(clippy::cast_possible_truncation)] // LINT-OK: square metres
+                size: ((r.1 - r.0) * (r.3 - r.2)) as f32,
+            }
+        })
+        .collect();
+    let mut ways = Vec::new();
+    for (a, b, mid, width) in found {
+        if !joined.contains(&a) {
+            continue;
+        }
+        let floor = |i: usize| places.rooms[i].floor;
+        let Some(at) = unflat(mid, floor(a)) else {
+            continue;
+        };
+        let door = places
+            .closed_doors
+            .iter()
+            .find(|(_, d)| {
+                let d = flat(d);
+                dereth_primitives::num::math::hypot(d.0 - mid.0, d.1 - mid.1) <= DOOR_IN_WAY
+            })
+            .map(|(id, _)| dereth_primitives::ObjectId(*id));
+        #[allow(clippy::cast_possible_truncation)] // LINT-OK: metres
+        let mut way = Way {
+            a: id_of(a),
+            b: b.map(id_of),
+            at,
+            width: width as f32,
+            door,
+            drop: None,
+            one_way: false,
+            blocked: false,
+        };
+        if let Some(b) = b {
+            let fall = floor(a) - floor(b);
+            if fall.abs() > ROOM_STEP {
+                if fall < 0.0 {
+                    (way.a, way.b) = (id_of(b), Some(id_of(a)));
+                }
+                #[allow(clippy::cast_possible_truncation)] // LINT-OK: metres
+                {
+                    way.drop = Some(fall.abs() as f32);
+                }
+                way.one_way = true;
+            }
+        }
+        ways.push(way);
+    }
+    let kind = if ways.iter().any(|w| w.b.is_none()) {
+        RoomsKind::Building
+    } else {
+        RoomsKind::Dungeon
+    };
+    Rooms { kind, rooms, ways }
+}
+
 /// The walking route from `from` to `goal` round the walls and ledges of `places`: the shortest
 /// over the corners off each one's ends, each leg clear of every one.
 fn walking_route(from: &Position, goal: &Position, places: &ScriptedPlaces) -> Option<TravelRoute> {
@@ -82,6 +287,104 @@ fn walking_route(from: &Position, goal: &Position, places: &ScriptedPlaces) -> O
         .chain(places.ledges.iter().map(|(a, b, _)| (flat(a), flat(b))))
         .collect();
     route_round(from, goal, &walls, places)
+}
+
+/// What `nav.where` answers of a place in the scripted world: the outdoors everywhere, and as its
+/// area the first point of a lattice round the start (every four metres, forty either way) a walk
+/// from it reaches, so places a walk joins share one and a place walled in another. A place off
+/// the loaded ground has none.
+fn scripted_where(
+    at: &Position,
+    places: &ScriptedPlaces,
+) -> dereth_client_runtime::travel::TravelWhere {
+    use dereth_client_runtime::travel::{GroundKind, TravelWhere};
+    let area = places.is_loaded(at).then(|| {
+        let start = dereth_plugin_host::places::from_coords(
+            crate::plugins::START_NS,
+            crate::plugins::START_EW,
+            0.0,
+        )?;
+        let (sx, sy) = flat(&start);
+        let mut index = 0_u32;
+        for i in -10..=10 {
+            for j in -10..=10 {
+                index += 1;
+                let Some(p) = unflat((sx + f64::from(i) * 4.0, sy + f64::from(j) * 4.0), 0.0)
+                else {
+                    continue;
+                };
+                if places.is_loaded(&p) && walking_route(at, &p, places).is_some() {
+                    return Some(format!("scripted:{index}"));
+                }
+            }
+        }
+        None
+    });
+    TravelWhere {
+        at: *at,
+        kind: Some(GroundKind::Outdoors),
+        area: area.flatten(),
+    }
+}
+
+/// The route `nav.path` asks for, from `from` to `goal`: round the walls; to the place nearest
+/// `goal` a walk reaches within `near` metres when given and none reaches `goal` itself; and, for
+/// a goal off the loaded ground, provisional, to the last loaded place on the straight way there,
+/// not complete.
+fn asked_route(
+    from: &Position,
+    goal: &Position,
+    near: Option<f32>,
+    places: &ScriptedPlaces,
+) -> Result<TravelRoute, String> {
+    use dereth_primitives::num::math::hypot;
+    if !places.is_loaded(from) {
+        return Err(String::from("no_position"));
+    }
+    let (end, complete) = if places.is_loaded(goal) {
+        (*goal, true)
+    } else {
+        let (a, b) = (flat(from), flat(goal));
+        let len = hypot(b.0 - a.0, b.1 - a.1);
+        let z = f64::from(goal.frame.origin.z);
+        let mut last = *from;
+        let mut step = 1.0;
+        while step < len {
+            let t = step / len;
+            match unflat((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), z) {
+                Some(p) if places.is_loaded(&p) => last = p,
+                _ => break,
+            }
+            step += 1.0;
+        }
+        (last, false)
+    };
+    let mut route = walking_route(from, &end, places).or_else(|| {
+        let near = f64::from(near?);
+        let g = flat(&end);
+        let z = f64::from(end.frame.origin.z);
+        let mut r = 1.0;
+        while r <= near {
+            let best = (0..16_u8)
+                .filter_map(|k| {
+                    let a = f64::from(k) * std::f64::consts::TAU / 16.0;
+                    let (sin, cos) = dereth_primitives::num::math::sin_cos(a);
+                    let p = unflat((g.0 + r * sin, g.1 + r * cos), z)?;
+                    places.is_loaded(&p).then_some(())?;
+                    walking_route(from, &p, places)
+                })
+                .min_by(|x, y| x.length.total_cmp(&y.length));
+            if best.is_some() {
+                return best;
+            }
+            r += 1.0;
+        }
+        None
+    });
+    if let Some(r) = route.as_mut() {
+        r.complete = complete;
+    }
+    route.ok_or_else(|| String::from("no_route"))
 }
 
 /// Where a walking leg from `from` to `goal` goes on only by a drop: the way round the walls
@@ -584,15 +887,27 @@ impl ScriptedTravel {
                     });
                     self.replan(&mut events, now, &from, None);
                 }
-                TravelRequest::Route { id, target } => {
-                    let route = match (here, self.target(target, places)) {
-                        (Some(from), Some(goal)) => walking_route(&from, &goal, places)
-                            .ok_or_else(|| String::from("no_route")),
+                TravelRequest::Route {
+                    id,
+                    target,
+                    from,
+                    near,
+                } => {
+                    let route = match (from.or(here), self.target(target, places)) {
+                        (Some(from), Some(goal)) => asked_route(&from, &goal, near, places),
                         (None, _) => Err(String::from("no_position")),
                         (_, None) => Err(String::from("no_target")),
                     };
                     events.push(TravelEvent::Route { id, route });
                 }
+                TravelRequest::Where { id, at } => events.push(TravelEvent::Where {
+                    id,
+                    place: scripted_where(&at, places),
+                }),
+                TravelRequest::Rooms { id, at } => events.push(TravelEvent::Rooms {
+                    id,
+                    rooms: places.is_loaded(&at).then(|| scripted_rooms(&at, places)),
+                }),
                 TravelRequest::LearnRecalls { id } => events.push(TravelEvent::Failed {
                     id,
                     reason: String::from("no_recalls"),

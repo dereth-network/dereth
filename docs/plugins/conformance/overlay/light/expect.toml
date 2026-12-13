@@ -1,0 +1,22 @@
+says = "A plugin sets a floor under the ambient light the world is drawn with: from the next frame each channel is drawn at least that bright, and the plugin reads the light drawn, the light without the floor and the floor; a dimmer floor changes nothing, 0 takes it away, and a value that is not a color is refused."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["world.scripted", "world.scripted.ambient"]
+[scenario]
+world = "scripted"
+seconds = 3
+ambient = 0x333333
+[expect]
+status = "running"
+console = [
+  "host light\ttrue",
+  "before the world\tnil",
+  "own\t0x333333\t0x333333\t0x000000",
+  "at once\t0x333333\t0x333333\t0x383820",
+  "not a color\tfalse\tfalse",
+  "floored\t0x383833\t0x333333\t0x383820",
+  "dimmer\t0x333333\t0x333333\t0x202020",
+  "none\t0x333333\t0x333333\t0x000000",
+]

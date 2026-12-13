@@ -1,4 +1,9 @@
-says = "A plugin whose manifest does not name net.http makes no HTTPS request, even to a domain it lists: the request fails, saying so."
+says = "A plugin whose manifest does not name net.http makes no HTTPS request, even to a domain it lists: the request fails, naming the permission."
+[case]
+profile = "core"
+since = "0.13"
+game = "dereth"
+needs = ["host.net", "input.say"]
 [net]
 "https://news.example.org/board.txt" = "board.txt"
 [[step]]
@@ -6,4 +11,4 @@ after = 1
 say = "/noop"
 [expect]
 status = "running"
-console = ["board\tfalse\tthis plugin's manifest does not name net.http"]
+console = ["board\tfalse\ttrue"]

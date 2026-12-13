@@ -13,11 +13,10 @@ never edited by hand.
 | [capabilities.md](capabilities.md) | every host capability | generated from the capabilities |
 | [ui-nodes.md](ui-nodes.md) | every UI node kind, its properties and the type each takes | generated from the UI tree's checks |
 | [limits.md](limits.md) | the numbers the host holds every plugin to | generated from the host's constants |
-| [conformance-cases.md](conformance-cases.md) | every conformance case by profile, what it proves and what it runs in | generated from the cases' own files |
-| [../events.md](../events.md) | every event and the fields of its table, in delivery order | written by hand; a test holds its table to the host's list of events |
+| [../events.md](../events.md) | every event and the fields of its table, in delivery order | its tables generated from the API's schema by the test `the_specs_event_tables_are_what_the_schema_generates`; the text around them written by hand |
 | [../actions.md](../actions.md) | every action: what it sends, what ends it, its timeout and its domain | written by hand |
 | [../api.md](../api.md) | the Lua API: `on`, promises, handles, the libraries | written by hand |
-| [../wit/dereth-plugin.wit](../wit/dereth-plugin.wit), [../dereth.d.luau](../dereth.d.luau) | the compiled-plugin interface and the Luau type definitions | generated from the API's schema |
+| [../wit/dereth-plugin.wit](../wit/dereth-plugin.wit), [../dereth.d.luau](../dereth.d.luau) | the compiled-plugin interface and the Luau type definitions | generated from the API's schema by the test `the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates` |
 
 The [specification](../README.md) states the rules these pages list; the [guide](../guide/README.md)
 explains them with worked plugins.

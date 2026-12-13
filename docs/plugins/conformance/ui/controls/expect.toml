@@ -1,4 +1,9 @@
 says = "A tabs node, a number and a choice are kept in the tree; the player's change of each reaches the plugin as an event and stays on the node, and a tabs node that holds anything but group pages is refused."
+[case]
+profile = "ui"
+since = "0.5"
+game = "dereth"
+needs = ["input.bar", "input.set"]
 [[step]]
 after = 0
 bar = "conformance.controls"

@@ -36,6 +36,11 @@ impl Pacer for FramePaced {
     fn frame_sleep(&mut self, _spacing_us: u64) -> u64 {
         0
     }
+
+    /// The page's animation frames come when the browser says, and each is drawn.
+    fn waits(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +68,15 @@ mod tests {
             assert_eq!(pace_frame(&mut FramePaced, true, false), 0, "{fps:?}");
         }
         store::clear();
+    }
+
+    /// The browser's frames are never filled with frames that draw nothing while a plugin runs:
+    /// its pacer does not wait, so every frame is drawn, where the desktop's waits between them.
+    ///
+    /// Behaviour: frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit
+    #[test]
+    fn a_browser_frame_is_always_drawn_while_a_plugin_runs() {
+        assert!(!FramePaced.waits());
+        assert!(SystemClock::new().waits());
     }
 }

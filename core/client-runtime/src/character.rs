@@ -656,6 +656,20 @@ impl MovementCommands {
                     // state-changed branch -- so they are driven from the one `Option` here.
                     K::AutoRun { speed, message } => {
                         self.autorun_speed = speed;
+                        // Turning the run lock on takes control back from the server first,
+                        // while the body still stands, as a movement key does: left to the
+                        // frame's own retake, it would come once the run is under way and stop
+                        // the running body to start it again.
+                        if message.is_some()
+                            && self.lists.auto_run
+                            && self.lists.take_control_from_server()
+                        {
+                            out.run = self
+                                .lists
+                                .set_hold_run(self.lists.hold_run, self.ui_toggles_run);
+                            self.control_retake_pending = true;
+                            self.control_retakes_from_commands += 1;
+                        }
                         if let Some(text) = message {
                             self.notices.push(text);
                             self.auto_run_notices_sent += 1;

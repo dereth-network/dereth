@@ -1,6 +1,11 @@
 says = "A VTank meta file read as data writes back as VTank writes it, its embedded route and meta view kept, and a rule added as data runs once written and loaded."
+[case]
+profile = "automation"
+since = "0.7"
+game = "dereth"
+needs = ["world.any"]
 [scenario]
-world = "scripted"
+world = "any"
 seconds = 2
 [expect]
 status = "running"

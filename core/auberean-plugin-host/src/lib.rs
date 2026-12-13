@@ -1064,23 +1064,29 @@ impl PluginHost {
         view: Option<&View>,
     ) -> Option<String> {
         let origin = package.origin.clone();
+        // The game and the contract version first: a plugin for another game or a newer contract
+        // is refused for that, whatever else its manifest holds.
+        let declared = package.declared();
+        let early = declared
+            .id
+            .map_or_else(|| origin.clone(), |id| id.to_string());
+        if let Some(why) = declared.game.and_then(|g| Game::Auberean.refuses(g)) {
+            return self.refuse(&early, &why);
+        }
+        if let Some(why) = declared
+            .api
+            .and_then(|api| ApiVersion::CURRENT.refusal(api))
+        {
+            return self.refuse(&early, &why);
+        }
         let m = match package.manifest() {
             Ok(m) => m,
             Err(e) => return self.refuse(&origin, &e.to_string()),
         };
         let what = m.id.to_string();
+        // A manifest that names no game is for Dereth.
         if let Some(why) = Game::Auberean.refuses(m.game) {
             return self.refuse(&what, &why);
-        }
-        if !ApiVersion::CURRENT.runs(m.api) {
-            return self.refuse(
-                &what,
-                &format!(
-                    "it needs plugin API {}, and this host has {}",
-                    m.api,
-                    ApiVersion::CURRENT
-                ),
-            );
         }
         let missing: Vec<String> = m
             .required

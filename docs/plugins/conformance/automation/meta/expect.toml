@@ -1,4 +1,9 @@
 says = "A meta checks its current state's rules on a timer and runs the action of each rule whose condition holds; states change on its actions, and its rules may move the character."
+[case]
+profile = "automation"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "outcome.moves", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 12

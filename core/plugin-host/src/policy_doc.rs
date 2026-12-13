@@ -1,5 +1,5 @@
 //! A world's policy document: the small TOML file a world publishes to say which kinds of plugin
-//! automation it allows (`docs/plugins/policy.md`).
+//! automation it allows, as `docs/plugins/policy.md` describes it.
 //!
 //! ```toml
 //! policy_version = 1

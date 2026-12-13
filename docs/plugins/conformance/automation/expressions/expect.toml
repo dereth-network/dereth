@@ -1,4 +1,9 @@
 says = "Expressions in VTank's language evaluate with its operators, precedence, variables, lists, patterns and game functions; an unsupported function or a malformed expression is an error, not a value."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["world.scripted"]
 [scenario]
 world = "scripted"
 character = "Tester"

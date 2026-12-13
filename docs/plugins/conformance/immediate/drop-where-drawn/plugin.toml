@@ -1,0 +1,10 @@
+id = "conformance.immediate-drop-where-drawn"
+name = "Own windows (a drop where drawn)"
+version = "0.1.0"
+api = "0.16"
+
+[capabilities]
+required = ["ui.immediate", "ui.drag"]
+
+[permissions]
+"act.interactive" = "Moves what you drop on its window."

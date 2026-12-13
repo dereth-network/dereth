@@ -394,6 +394,7 @@ return function(U)
 					end
 				end
 			end
+			-- UtilityBelt counts a container's places from 0, items.move from 1.
 			return call(a, D.items.move, id, target, (num(f(a, "slot")) or 0) + 1)
 		end,
 	})
@@ -1093,7 +1094,7 @@ return function(U)
 
 	-- Chat lines: `InvokeChat`. A line naming another plugin's command (`/vt`, `/ub`) goes to the
 	-- part of this library that answers it; the rest are typed, waiting while the plugin interface's
-	-- pace for chat (one line a second, three at once) holds them back.
+	-- chat allowance (three lines in any three seconds) holds them back.
 	function U.invoke_chat(a, text)
 		text = string.gsub(text, "^%s+", "")
 		local routed, err, details = U.route_chat(text)
@@ -1113,7 +1114,7 @@ return function(U)
 				return nil
 			end
 			why = tostring(why)
-			if string.find(why, "one chat line a second", 1, true) and U.now() < deadline then
+			if string.find(why, "three chat lines in any three seconds", 1, true) and U.now() < deadline then
 				D.task.sleep(250)
 			elseif string.find(why, "a plugin's command", 1, true) then
 				return "UnknownCommand", why, false

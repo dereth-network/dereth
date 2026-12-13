@@ -19,6 +19,7 @@
 use std::any::Any;
 
 use dereth_client_contract::chat::interface::ChatMessage;
+use dereth_client_contract::feedback::RequestTag;
 use dereth_client_contract::{GameView, UiRequest};
 use dereth_client_model::cmd::CommandInterp;
 
@@ -89,6 +90,13 @@ pub trait FrameHook: std::fmt::Debug {
         false
     }
 
+    /// Whether the hook wants frames at the tick's pace even where the window's limit draws
+    /// fewer ([`dereth_client_contract::options::frame_rate::PLUGIN_TICK_SPACING_US`]): while
+    /// it does, the frames between the drawn ones run everything but the drawing.
+    fn wants_ticks(&self) -> bool {
+        false
+    }
+
     /// The hook as `Any`, so that the product that installed it can reach its own type again.
     fn as_any(&self) -> &dyn Any;
 
@@ -145,13 +153,243 @@ pub struct HookFrame<'a> {
     /// The places the game's data names (its towns, landmarks and houses), the world map's own,
     /// once read.
     pub map_places: Option<&'a [dereth_client_contract::panels::map::MapPlace]>,
+    /// What the client's window and its drawing show this frame, where it has them.
+    pub screen: Option<&'a ScreenFacts>,
+    /// The player's body as the client animates it this frame; `None` with no body (no world
+    /// loaded).
+    pub body: Option<BodyMotion>,
+    /// The ambient light the world is drawn with, where the client draws one.
+    pub light: Option<WorldLight>,
     hidden: Vec<usize>,
     printed: Vec<ChatMessage>,
     requests: Vec<UiRequest>,
+    request_marks: Vec<Option<RequestTag>>,
     verbs: Option<Vec<String>>,
     nav: Vec<NavRequest>,
     session_requests: Vec<SessionRequest>,
     travel_requests: Vec<crate::travel::TravelRequest>,
+    camera: Vec<(CameraKey, bool)>,
+    light_floor: u32,
+    sounds: Vec<HookSound>,
+}
+
+/// A sound a hook asked to play once, decoded: one of the game's own or a file of a plugin's.
+#[derive(Debug, Clone)]
+pub struct HookSound {
+    /// What it is.
+    pub source: SoundSource,
+    /// The sound, decoded for the mixer.
+    pub sample: std::sync::Arc<dereth_audio::wave::Sample>,
+    /// From 0 to 1, before the player's own sound volume.
+    pub volume: f32,
+}
+
+/// Where a [`HookSound`] came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SoundSource {
+    /// One of the game's own sounds, by its wave id.
+    Game(dereth_primitives::DataId),
+    /// A file of a plugin's package, by its path in the package.
+    File(String),
+}
+
+/// The ambient light a frame's world is drawn with, each `0xRRGGBB`: the light it is drawn with,
+/// and the light it would be drawn with without a hook's floor under it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorldLight {
+    pub ambient: u32,
+    pub without_floor: u32,
+}
+
+impl WorldLight {
+    /// The world's own ambient light `own`, drawn with the floor `floor` under it: each channel the
+    /// brighter of the two; a floor of 0 leaves it as it is.
+    #[must_use]
+    pub const fn floored(own: u32, floor: u32) -> Self {
+        let own = own & 0x00FF_FFFF;
+        let floor = floor & 0x00FF_FFFF;
+        let mut ambient = 0;
+        let mut shift = 0;
+        while shift < 24 {
+            let (a, b) = ((own >> shift) & 0xFF, (floor >> shift) & 0xFF);
+            ambient |= (if a > b { a } else { b }) << shift;
+            shift += 8;
+        }
+        Self {
+            ambient,
+            without_floor: own,
+        }
+    }
+}
+
+/// What the client's window and its drawing show in a frame, for a hook that keeps its own copy of
+/// the game: what the frame's messages do not say about the screen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScreenFacts {
+    /// The object under the pointer, as last found; none over nothing.
+    pub pick: Option<dereth_primitives::ObjectId>,
+    /// Whether the window is the one the player is using.
+    pub foreground: bool,
+    pub minimized: bool,
+    /// The window's client area, in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// A text field (the chat line) has the keyboard.
+    pub typing: bool,
+    /// The pointer is over the game's own interface rather than the world.
+    pub over_interface: bool,
+    /// The camera, while a world is drawn.
+    pub camera: Option<CameraFacts>,
+    /// The game's radar on the screen, in pixels (x, y, width, height), while the interface shows
+    /// one.
+    pub radar: Option<[i32; 4]>,
+}
+
+/// The camera a frame's world is drawn with, in the frame of the player's landblock (meters, Z up).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CameraFacts {
+    /// From the landblock's frame to the camera's (X right, Y up, Z forward), row by row, for
+    /// column vectors.
+    pub view: [f64; 16],
+    /// From the camera's frame to clip space (a perspective with depth 0 at the near plane and 1
+    /// at the far one, X and Y from -1 to 1 across the viewport, Y up), row by row.
+    pub projection: [f64; 16],
+    /// The part of the window the world is drawn in: x, y, width, height in pixels.
+    pub viewport: [u32; 4],
+}
+
+impl CameraFacts {
+    /// The camera at `origin` with axes `right`, `forward` and `up` (each a unit vector in the
+    /// landblock's frame), a vertical field of view of `fov` radians, the planes `near` and
+    /// `far`, and the world drawn into `viewport`.
+    #[must_use]
+    pub fn new(
+        origin: [f32; 3],
+        (right, forward, up): ([f32; 3], [f32; 3], [f32; 3]),
+        fov: f32,
+        (near, far): (f32, f32),
+        viewport: [u32; 4],
+    ) -> Self {
+        let d = |v: [f32; 3]| v.map(f64::from);
+        let o = d(origin);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let row = |a: [f64; 3]| [a[0], a[1], a[2], -dot(a, o)];
+        let (r, u, f) = (row(d(right)), row(d(up)), row(d(forward)));
+        let view = [
+            r[0], r[1], r[2], r[3], u[0], u[1], u[2], u[3], f[0], f[1], f[2], f[3], 0.0, 0.0, 0.0,
+            1.0,
+        ];
+        let focal = 1.0 / dereth_primitives::num::math::tan(f64::from(fov) * 0.5);
+        let aspect = f64::from(viewport[2].max(1)) / f64::from(viewport[3].max(1));
+        let (n, fa) = (f64::from(near), f64::from(far));
+        let q = fa / (fa - n);
+        let projection = [
+            focal / aspect,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            focal,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            q,
+            -q * n,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+        ];
+        Self {
+            view,
+            projection,
+            viewport,
+        }
+    }
+
+    /// Where the place `at` (in the landblock's frame) falls in the window, in pixels; none
+    /// behind the camera.
+    #[must_use]
+    pub fn project(&self, at: [f64; 3]) -> Option<(f64, f64)> {
+        let p = [at[0], at[1], at[2], 1.0];
+        let mul = |m: &[f64; 16], v: [f64; 4]| {
+            let mut out = [0.0; 4];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = (0..4).map(|j| m[i * 4 + j] * v[j]).sum();
+            }
+            out
+        };
+        let clip = mul(&self.projection, mul(&self.view, p));
+        if clip[3] <= 0.0 {
+            return None;
+        }
+        let (x, y) = (clip[0] / clip[3], clip[1] / clip[3]);
+        let [vx, vy, w, h] = self.viewport.map(f64::from);
+        Some((vx + (1.0 + x) * w * 0.5, vy + (1.0 - y) * h * 0.5))
+    }
+}
+
+/// The player's body as the client animates it: the motion the server or the player gave it,
+/// still playing or done.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BodyMotion {
+    /// It holds a pickup's pose: the server bent it to take something up and has not yet stood it
+    /// up again.
+    pub stooping: bool,
+    /// A motion it was given is still playing out (the rise after a pickup, a stance change, the
+    /// start or end of a step).
+    pub motions_pending: bool,
+    /// While it stoops: how long, in seconds, the pickup it holds plays in the body's default
+    /// stance (at peace, from standing), read from its motion table; `None` when the table does
+    /// not say.
+    pub pickup_secs: Option<f64>,
+}
+
+impl BodyMotion {
+    /// The body's motion as it stands.
+    #[must_use]
+    pub fn of(body: &crate::character::Character) -> Self {
+        use dereth_animation::MotionCommand as C;
+        let driver = body.driver();
+        let forward = driver.movement.interp.interpreted_state.forward_command;
+        let stooping = matches!(
+            forward,
+            C::PICKUP | C::PICKUP5 | C::PICKUP10 | C::PICKUP15 | C::PICKUP20
+        );
+        Self {
+            stooping,
+            motions_pending: driver.movement.motions_pending(),
+            pickup_secs: if stooping {
+                default_stance_secs(&driver, forward)
+            } else {
+                None
+            },
+        }
+    }
+}
+
+/// How long `motion` plays in the body's default stance, from that stance's default motion: the
+/// frames of each animation of the link between them, over its frame rate.
+fn default_stance_secs(
+    driver: &dereth_animation::driver::MotionDriver,
+    motion: dereth_animation::MotionCommand,
+) -> Option<f64> {
+    let table = driver.motion_table.table()?;
+    let style = table.default_style();
+    let from = table.style_default(style)?;
+    let link = table.get_link(style, from, 1.0, motion, 1.0)?;
+    let mut secs = 0.0;
+    for anim in &link.anims {
+        let frames = driver.assets.animation(anim.anim_id)?.num_frames;
+        let high = u32::try_from(anim.high_frame).map_or(frames, |h| h.min(frames));
+        let low = u32::try_from(anim.low_frame).unwrap_or(0).min(high);
+        if anim.framerate == 0.0 {
+            return None;
+        }
+        secs += f64::from(high - low) / f64::from(anim.framerate.abs());
+    }
+    Some(secs)
 }
 
 /// No travel: a frame with no journey and nothing told.
@@ -198,6 +436,13 @@ impl WireMessage {
                     world_name: name.clone(),
                 },
             )),
+            // The player's own object id (`Login_PlayerCreate`), which the session keeps for
+            // itself, written back out.
+            E::PlayerCreated(id) => {
+                let mut b = 0xF746_u32.to_le_bytes().to_vec();
+                b.extend_from_slice(&id.0.to_le_bytes());
+                Some(b)
+            }
             E::TurbineChat(body) => {
                 let mut b = 0xF7DE_u32.to_le_bytes().to_vec();
                 b.extend_from_slice(body);
@@ -209,6 +454,36 @@ impl WireMessage {
             dir: dereth_protocol::codecs::Dir::S2c,
             blob,
         })
+    }
+
+    /// The received messages of a run of session events, in order: as [`Self::received`], but each
+    /// game event that arrived ordered keeps its `OrderedEventHeader` (the session tells it just
+    /// before the event), so its blob is the message as it crossed the wire.
+    #[must_use]
+    pub fn all_received(events: &[dereth_client_net::client_session::SessionEvent]) -> Vec<Self> {
+        use dereth_client_net::client_session::SessionEvent as E;
+        let mut out = Vec::new();
+        let mut envelope = None;
+        for e in events {
+            if let E::OrderedEnvelope { iid, stamp } = e {
+                envelope = Some((*iid, *stamp));
+                continue;
+            }
+            let Some(mut m) = Self::received(e) else {
+                envelope = None;
+                continue;
+            };
+            if let (E::UiEvent { .. }, Some((iid, stamp))) = (e, envelope.take()) {
+                let mut whole = Vec::with_capacity(12 + m.blob.len());
+                whole.extend_from_slice(&dereth_protocol::OrderedEventHeader::MAGIC.to_le_bytes());
+                whole.extend_from_slice(&iid.0.to_le_bytes());
+                whole.extend_from_slice(&stamp.to_le_bytes());
+                whole.extend_from_slice(&m.blob);
+                m.blob = whole;
+            }
+            out.push(m);
+        }
+        out
     }
 
     /// A blob the client sent.
@@ -252,6 +527,118 @@ pub trait Places {
     ) -> Option<bool> {
         None
     }
+    /// A line of sight from `from` to `to` as [`Self::sight`] looks along it, with what `ask` asks
+    /// of it beyond: the margin it keeps from what would block it, and whether creatures block it;
+    /// and, where it is blocked, where and by which object. `None` where it cannot tell, as for
+    /// either end on ground it has not loaded.
+    fn sight_detail(
+        &self,
+        from: &dereth_primitives::Position,
+        to: &dereth_primitives::Position,
+        _ask: &SightAsk,
+    ) -> Option<SightSeen> {
+        self.sight(from, to).map(|clear| SightSeen {
+            clear,
+            at: None,
+            object: None,
+        })
+    }
+    /// Where a ray from `from` to `to`, a sphere of `radius` metres, first meets something:
+    /// `Some(None)` where it meets nothing, `None` where it cannot tell (no world, or an end on
+    /// ground it has not loaded).
+    fn ray(
+        &self,
+        _from: &dereth_primitives::Position,
+        _to: &dereth_primitives::Position,
+        _radius: f32,
+    ) -> Option<Option<RayHit>> {
+        None
+    }
+    /// Whether a body walking straight from `from` to `to`, both places on the ground, gets
+    /// there, and where and why it stops where it does not; `None` where it cannot tell.
+    fn walk_straight(
+        &self,
+        _from: &dereth_primitives::Position,
+        _to: &dereth_primitives::Position,
+    ) -> Option<WalkSeen> {
+        None
+    }
+    /// The place a body is put down to stand at `at`, within `within` metres of it:
+    /// `Some(None)` where there is none that near, `None` where it cannot tell.
+    fn stand(
+        &self,
+        _at: &dereth_primitives::Position,
+        _within: f32,
+    ) -> Option<Option<dereth_primitives::Position>> {
+        None
+    }
+}
+
+/// Where a ray first meets something, and what.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RayHit {
+    /// Where it meets it.
+    pub at: dereth_primitives::Position,
+    /// What it meets.
+    pub what: RayWhat,
+    /// The surface's normal there, a unit vector, where it can tell.
+    pub normal: Option<dereth_primitives::Vec3>,
+}
+
+/// What a ray meets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RayWhat {
+    /// The ground of the land.
+    Ground,
+    /// A wall, a floor or a ceiling of a building or a dungeon, or a fixed part of the world.
+    Wall,
+    /// An object of the game (a door, a creature when asked, a chest).
+    Object(dereth_primitives::ObjectId),
+}
+
+/// What a straight walk found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WalkSeen {
+    /// Whether a body walking straight gets there.
+    pub clear: bool,
+    /// Where it stops, when it does not get there.
+    pub stop: Option<dereth_primitives::Position>,
+    /// Why it stops.
+    pub why: Option<WalkWhy>,
+}
+
+/// Why a straight walk stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkWhy {
+    /// A wall or a fixed part of the world.
+    Wall,
+    /// An object of the game (a closed door, a statue).
+    Object(dereth_primitives::ObjectId),
+    /// The ground falls away by more than a step.
+    Drop,
+}
+
+/// What a line of sight is asked for beyond whether the world stands in its way.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SightAsk {
+    /// Metres kept from what would block the line: a line passing nearer than this to a wall's
+    /// edge, a door or (when they block it) a creature is blocked.
+    pub margin: f32,
+    /// Whether creatures block it too, those in [`Self::except`] aside.
+    pub creatures: bool,
+    /// The objects that never block it: the ones it runs from and to.
+    pub except: Vec<dereth_primitives::ObjectId>,
+}
+
+/// What a line of sight found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SightSeen {
+    /// Whether the line is clear.
+    pub clear: bool,
+    /// Where it is first blocked, where it is and it can tell.
+    pub at: Option<dereth_primitives::Position>,
+    /// The object that blocks it there (a door, a creature), where one does.
+    pub object: Option<dereth_primitives::ObjectId>,
 }
 
 /// No positions: a frame with no world.
@@ -314,6 +701,40 @@ impl Places for StreamPlaces<'_> {
         to: &dereth_primitives::Position,
     ) -> Option<bool> {
         self.sight?.clear(from, to)
+    }
+
+    fn sight_detail(
+        &self,
+        from: &dereth_primitives::Position,
+        to: &dereth_primitives::Position,
+        ask: &SightAsk,
+    ) -> Option<SightSeen> {
+        self.sight?.look(from, to, ask)
+    }
+
+    fn ray(
+        &self,
+        from: &dereth_primitives::Position,
+        to: &dereth_primitives::Position,
+        radius: f32,
+    ) -> Option<Option<RayHit>> {
+        self.sight?.ray(from, to, radius)
+    }
+
+    fn walk_straight(
+        &self,
+        from: &dereth_primitives::Position,
+        to: &dereth_primitives::Position,
+    ) -> Option<WalkSeen> {
+        self.sight?.walk(from, to)
+    }
+
+    fn stand(
+        &self,
+        at: &dereth_primitives::Position,
+        within: f32,
+    ) -> Option<Option<dereth_primitives::Position>> {
+        self.sight?.stand(at, within)
     }
 }
 
@@ -399,6 +820,77 @@ pub enum NavRequest {
     CancelJump,
 }
 
+/// The game's camera controls a hook may work, as their own keys do: a turn, a raise or lower and a
+/// zoom go on while held; the default view and first person act on the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CameraKey {
+    Default,
+    TurnLeft,
+    TurnRight,
+    Raise,
+    Lower,
+    Closer,
+    Farther,
+    FirstPerson,
+}
+
+impl CameraKey {
+    /// Every control, in the order the plugin API lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Default,
+        Self::TurnLeft,
+        Self::TurnRight,
+        Self::Raise,
+        Self::Lower,
+        Self::Closer,
+        Self::Farther,
+        Self::FirstPerson,
+    ];
+
+    /// The game's action for the control.
+    #[must_use]
+    pub const fn action(self) -> dereth_client_contract::actions::ActionId {
+        use dereth_client_contract::actions::camera as c;
+        match self {
+            Self::Default => c::MOVE_TO_DEFAULT,
+            Self::TurnLeft => c::ROTATE_LEFT,
+            Self::TurnRight => c::ROTATE_RIGHT,
+            Self::Raise => c::ROTATE_UP,
+            Self::Lower => c::ROTATE_DOWN,
+            Self::Closer => c::ZOOM_IN,
+            Self::Farther => c::ZOOM_OUT,
+            Self::FirstPerson => c::FIRST_PERSON,
+        }
+    }
+
+    /// The name the plugin API gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::TurnLeft => "turn_left",
+            Self::TurnRight => "turn_right",
+            Self::Raise => "raise",
+            Self::Lower => "lower",
+            Self::Closer => "closer",
+            Self::Farther => "farther",
+            Self::FirstPerson => "first_person",
+        }
+    }
+
+    /// The control the plugin API names `name`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Whether it goes on while held (else it acts on the press alone).
+    #[must_use]
+    pub const fn held(self) -> bool {
+        !matches!(self, Self::Default | Self::FirstPerson)
+    }
+}
+
 /// The game's movement controls a hook may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NavKey {
@@ -467,6 +959,10 @@ pub struct HookOutput {
     pub printed: Vec<ChatMessage>,
     /// Requests for this frame's interaction step.
     pub requests: Vec<UiRequest>,
+    /// The mark the hook put on each of [`Self::requests`], in the same order: the lines the
+    /// client prints as it carries a marked request out carry its mark
+    /// ([`dereth_client_contract::feedback::Feedback::cause`]).
+    pub request_marks: Vec<Option<RequestTag>>,
     /// The command verbs claimed from now on, when the step changed them.
     pub verbs: Option<Vec<String>>,
     /// Movements for the player's character, in order.
@@ -475,6 +971,23 @@ pub struct HookOutput {
     pub session: Vec<SessionRequest>,
     /// Journeys asked of the travel, in order.
     pub travel: Vec<crate::travel::TravelRequest>,
+    /// The camera controls pressed (`true`) and let go of, in order.
+    pub camera: Vec<(CameraKey, bool)>,
+    /// The floor under the world's ambient light from the next frame, `0xRRGGBB`; 0 for none.
+    pub light_floor: u32,
+    /// Sounds to play, in order.
+    pub sounds: Vec<HookSound>,
+}
+
+impl HookOutput {
+    /// Take the requests, each with its mark.
+    pub fn take_marked_requests(&mut self) -> Vec<(UiRequest, Option<RequestTag>)> {
+        let mut marks = std::mem::take(&mut self.request_marks).into_iter();
+        std::mem::take(&mut self.requests)
+            .into_iter()
+            .map(|r| (r, marks.next().flatten()))
+            .collect()
+    }
 }
 
 impl<'a> HookFrame<'a> {
@@ -510,13 +1023,20 @@ impl<'a> HookFrame<'a> {
             travel_store: None,
             world_places: None,
             map_places: None,
+            screen: None,
+            body: None,
+            light: None,
             hidden: Vec::new(),
             printed: Vec::new(),
             requests: Vec::new(),
+            request_marks: Vec::new(),
             verbs: None,
             nav: Vec::new(),
             session_requests: Vec::new(),
             travel_requests: Vec::new(),
+            camera: Vec::new(),
+            light_floor: 0,
+            sounds: Vec::new(),
         }
     }
 
@@ -580,6 +1100,27 @@ impl<'a> HookFrame<'a> {
         self
     }
 
+    /// The same frame, with what the client's window and its drawing show.
+    #[must_use]
+    pub const fn with_screen(mut self, screen: Option<&'a ScreenFacts>) -> Self {
+        self.screen = screen;
+        self
+    }
+
+    /// The same frame, with the player's body's motion, where there is a body.
+    #[must_use]
+    pub const fn with_body(mut self, body: Option<BodyMotion>) -> Self {
+        self.body = body;
+        self
+    }
+
+    /// The same frame, with the ambient light the world is drawn with, where one is drawn.
+    #[must_use]
+    pub const fn with_light(mut self, light: Option<WorldLight>) -> Self {
+        self.light = light;
+        self
+    }
+
     /// The same frame, with the objects the server answered as locked since the hook last ran.
     #[must_use]
     pub const fn with_locked(mut self, locked: &'a [dereth_primitives::ObjectId]) -> Self {
@@ -633,7 +1174,14 @@ impl<'a> HookFrame<'a> {
 
     /// Queue a request for this frame's interaction step, as the UI would.
     pub fn request(&mut self, request: UiRequest) {
+        self.request_marked(request, None);
+    }
+
+    /// [`Self::request`], with a mark of the hook's own: the lines the client prints as it carries
+    /// the request out carry the mark back.
+    pub fn request_marked(&mut self, request: UiRequest, mark: Option<RequestTag>) {
         self.requests.push(request);
+        self.request_marks.push(mark);
     }
 
     /// Claim these command verbs from now on (replacing the claimed set). A verb the client's own
@@ -655,11 +1203,33 @@ impl<'a> HookFrame<'a> {
             hidden: self.hidden,
             printed: self.printed,
             requests: self.requests,
+            request_marks: self.request_marks,
             verbs: self.verbs,
             nav: self.nav,
             session: self.session_requests,
             travel: self.travel_requests,
+            camera: self.camera,
+            light_floor: self.light_floor,
+            sounds: self.sounds,
         }
+    }
+
+    /// Press (`true`) or let go of one of the game's camera controls, as its own key: held, a
+    /// turn, a raise or lower or a zoom goes on until it is let go.
+    pub fn camera(&mut self, key: CameraKey, down: bool) {
+        self.camera.push((key, down));
+    }
+
+    /// The floor under the world's ambient light, `0xRRGGBB`, from the next frame on; 0 for none.
+    /// The last floor a step sets stands.
+    pub fn light_floor(&mut self, floor: u32) {
+        self.light_floor = floor & 0x00FF_FFFF;
+    }
+
+    /// Play a sound once, after this step: the client holds it to the player's own sound settings,
+    /// and a client with no sound plays nothing.
+    pub fn play_sound(&mut self, sound: HookSound) {
+        self.sounds.push(sound);
     }
 }
 

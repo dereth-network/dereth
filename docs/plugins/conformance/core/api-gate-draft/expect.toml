@@ -1,0 +1,11 @@
+says = "Before API 1.0 a host holds nothing back from a plugin for the version it declares: every operation and capability it has is there."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["host.later"]
+[host]
+later = { "time.clock" = "1.1", "ui.window" = "1.1" }
+[expect]
+status = "running"
+console = ["os.clock\ttrue", "ui.window\ttrue"]

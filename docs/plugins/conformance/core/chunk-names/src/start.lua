@@ -1,0 +1,11 @@
+-- An error names where it was raised: the entry file by its path, a module by its name.
+local boom = require("lib.boom")
+commands.add("boom", "fails in the entry file", function()
+	error("in the entry file")
+end)
+commands.add("deep", "fails in a module", function()
+	boom.fail()
+end)
+commands.add("later", "fails in a task", function()
+	task.spawn(boom.fail)
+end)

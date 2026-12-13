@@ -18,7 +18,7 @@ The numbers the host holds every plugin to, from the host's own constants. Each 
 |---|---|---|
 | files | 2000 | the most files one package may hold |
 | size | 64 MiB | the most bytes one package may hold, unpacked |
-| file types | `.lua`, `.luau`, `.toml`, `.json`, `.xml`, `.txt`, `.md`, `.png`, `.ttf`, `.otf`, `.utl`, `.nav`, `.met`, `.sig`, `.wasm` | the only file extensions a package may hold |
+| file types | `.lua`, `.luau`, `.toml`, `.json`, `.xml`, `.txt`, `.md`, `.png`, `.ttf`, `.otf`, `.utl`, `.nav`, `.met`, `.sig`, `.wasm`, `.wav` | the only file extensions a package may hold |
 
 ## Output, tasks and stores
 
@@ -42,6 +42,21 @@ The numbers the host holds every plugin to, from the host's own constants. Each 
 | after a refusal | 30 s | how long a plugin's next file request waits after the player refuses one, doubling with each refusal |
 | refusals | 5 | the refusals in a session after which a plugin is asked for no more files until it is reloaded |
 
+## Sight and routes
+
+| limit | value | what it bounds |
+|---|---|---|
+| lines of sight | 128 a frame | the most lines of sight one plugin may test, `nav.sight` and `nav.sights` together; past them a target answers busy |
+| targets | 64 | the most targets one `nav.sights` call may look at |
+| near | 50 m | the farthest from its target `nav.path`'s `near` may ask a route to end |
+| straight walk | 48 m, 4 lines of sight | the longest straight walk `nav.walkable` looks along, and what one costs of the frame's lines of sight |
+| place to stand | 2 m, at most 10 m | how far from a place `nav.stand` looks for one to stand, unless asked otherwise, and at most |
+| ray | 0.05 m to 0.5 m | the radius of the sphere `nav.ray` sweeps |
+| shot | 100 m, 200 m/s | the farthest a shot `nav.shot` looks along the ground, and its fastest launch |
+| shot's parts | about 2.5 m, 6 to 24 | the parts a shot's flight is swept in, each a line of sight of the frame's budget |
+| rooms | 1 | the `nav.rooms` a plugin may wait on at once |
+| known places | 100 a page, at most 250 | the entries `nav.known_places` and `nav.known_portals` answer an ask that narrows nothing, unless its `limit` says, and the most any ask of them answers |
+
 ## UI and markers
 
 | limit | value | what it bounds |
@@ -55,14 +70,14 @@ The numbers the host holds every plugin to, from the host's own constants. Each 
 | picture | 1024 by 1024 pixels | the largest picture kept, from the package or fetched |
 | pictures | 32 MiB | the most one plugin's pictures may take, decoded |
 | markers | 256 | the most markers one plugin may keep |
-| map points | 4096 | the most points one map marker may hold |
+| map points | 4096 | the most points one map marker or path may hold, listed or packed |
 
 ## Movement and the session
 
 | limit | value | what it bounds |
 |---|---|---|
-| turn | 15° | how far off the target's bearing the character may be and still run; beyond it, it stops and turns in place |
-| turn again | 2 s | how long a turn is given to finish before it is asked for again |
+| turn | 45° | how far off the target's bearing a move to may be and still turn as it runs; beyond it, it stops and turns in place |
+| turn again | 2 s | how long a turn is given to finish before it is asked for again (at once, when it stands still short of its heading) |
 | player first | 5 s | after the player moves the character, how long a movement no gesture asked for is refused (`player_moving`) |
 | stuck | 6 s | without coming half a metre closer, a move fails as `stuck` |
 | slowest pace | 2 m/s | a move slower than this fails as `timeout` |

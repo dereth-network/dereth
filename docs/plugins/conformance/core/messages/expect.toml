@@ -1,4 +1,9 @@
 says = "A plugin hears each message the client sent and received, by its name or as any message, decoded into its fields, and has no way to send one."
+[case]
+profile = "core"
+since = "0.6"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4
@@ -14,5 +19,5 @@ after = 1
 say = "/id"
 [expect]
 status = "running"
-console = ["stream version	1", "sent	Item_Appraise	0x00C8	0x80000011", "received	Item_SetAppraiseInfo	received	0x80000011	objects::ItemSetAppraiseInfo	1", "any	true	true", "send	true	true"]
+console = ["stream version	1", "sent	Item_Appraise	0x00C8	0x80000011", "received	Item_SetAppraiseInfo	received	0x80000011	true	1", "any	true	true", "send	true	true"]
 sent = ["appraise 0x80000011"]

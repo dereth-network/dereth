@@ -29,7 +29,7 @@ pub const HOST_MODULE: &str = "dereth:plugin/host";
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub bytes: Vec<u8>,
-    /// For each import in order: the index of its operation in [`schema::OPS`].
+    /// For each import in order: the index of its operation ([`schema::import_op`]).
     pub imports: Vec<usize>,
 }
 
@@ -87,15 +87,19 @@ fn flat_of(t: wasmparser::ValType) -> Option<FlatTy> {
     })
 }
 
-/// Whether an import module name is the interface at a version this host serves: the same major
-/// and a minor no newer than the schema's.
-fn serves(module: &str) -> bool {
-    let Some(version) = module
-        .strip_prefix(HOST_MODULE)
-        .and_then(|v| v.strip_prefix('@'))
-    else {
-        return false;
-    };
+/// The operation index ([`schema::import_op`]) of import `name` from module `module`: one of the
+/// interface `host`'s functions, at a version this host serves.
+fn import_index(module: &str, name: &str) -> Option<usize> {
+    let version = module.strip_prefix(HOST_MODULE)?.strip_prefix('@')?;
+    if !serves(version) {
+        return None;
+    }
+    OPS.iter().position(|o| o.wit_name() == name)
+}
+
+/// Whether an interface's version is one this host serves: the same major and a minor no newer
+/// than the schema's.
+fn serves(version: &str) -> bool {
     let parse = |v: &str| -> Option<(u32, u32)> {
         let mut it = v.split('.');
         Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
@@ -142,16 +146,15 @@ pub fn prepare(module: &[u8], max_pages: u64) -> Result<Prepared, String> {
                     let i = i.map_err(|e| e.to_string())?;
                     match i.ty {
                         wasmparser::TypeRef::Func(t) | wasmparser::TypeRef::FuncExact(t) => {
-                            let op = serves(i.module)
-                                .then(|| OPS.iter().position(|o| o.wit_name() == i.name))
-                                .flatten()
-                                .ok_or_else(|| {
-                                    format!(
-                                        "it imports {}/{}, which the host does not offer",
-                                        i.module, i.name
-                                    )
-                                })?;
-                            let want = import_signature(&OPS[op]);
+                            let op = import_index(i.module, i.name).ok_or_else(|| {
+                                format!(
+                                    "it imports {}/{}, which the host does not offer",
+                                    i.module, i.name
+                                )
+                            })?;
+                            let want = import_signature(
+                                schema::import_op(op).expect("an index import_index answered"),
+                            );
                             if types.get(t as usize) != Some(&want) {
                                 return Err(format!(
                                     "it imports {} with the wrong signature",

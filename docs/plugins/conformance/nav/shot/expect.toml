@@ -1,0 +1,37 @@
+says = "Asked at once: a shot launched at a speed reaches as far as the speed carries it, along the flat arc or the lob that the closed form gives, over a wall a straight shot meets, and onto a roof over the place it is aimed at; past its reach it says so; an end off the loaded ground cannot be told; each part of an arc swept costs a line of sight of the frame's budget."
+[case]
+profile = "nav"
+since = "0.14"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.ceiling", "world.scripted.loaded", "world.scripted.wall"]
+[scenario]
+world = "scripted"
+seconds = 3
+loaded = [0xA9B4]
+# A wall two metres high, fifteen metres east.
+[[wall]]
+from = [42.179167, 33.8625]
+to = [42.220833, 33.8625]
+height = 2
+# A ceiling three metres up, from thirty-five to sixty-five metres east.
+[[ceiling]]
+from = [42.158333, 33.945833]
+to = [42.241667, 34.070833]
+height = 3
+[[step]]
+after = 0.5
+say = "/shot"
+[[step]]
+after = 1.5
+say = "/budget"
+[expect]
+status = "running"
+console = [
+	"straight\ttrue\tfalse\twall\ttrue",
+	"flat\ttrue\ttrue\ttrue\ttrue\ttrue",
+	"lob\ttrue\ttrue\ttrue\ttrue",
+	"ceiling\ttrue\tfalse\twall\ttrue\ttrue",
+	"far\tfalse\ttrue\ttrue",
+	"unknown\tnil\tfalse\tfalse",
+	"shots\t21\ttrue\tnil",
+]

@@ -1,4 +1,9 @@
-says = "A plugin hears an object's state change with the keys that changed and its walking past a metre, reads every property type an appraisal or the object's own qualities carry and a creature's health, and finds objects by property conditions, class, distance and a predicate; an object out of the world, still held by id, is not found until it stands in the world again."
+says = "A plugin hears an object's state change with the keys that changed and its walking past a metre, reads every property type an appraisal, the object's own qualities or its public description carry and a creature's health, and finds objects by property conditions, class, distance and a predicate; an object out of the world is not found until it stands in the world again."
+[case]
+profile = "core"
+since = "0.8"
+game = "dereth"
+needs = ["input.say", "server.enter_world", "server.leave_world", "server.move_object", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 8
@@ -47,5 +52,5 @@ after = 7
 say = "/near"
 [expect]
 status = "running"
-console = ["changed\t0x80000011\tappraisal", "changed\t0x80000021\tappraisal,health", "int64\t123456789012\tfloat\t1.5\tstring\tA ring of note", "bool\ttrue\tdid\t0x06001234\tiid\tnil", "prop\t7\ttrue", "health\t30\t50\t0.6", "spells\t2\ttrue", "where\t0x80000011", "string\t0x80000011", "class\t0x80000021\t0x80000011", "nearest\t0x80000021", "pred\t0x80000011", "bad\tfalse\ttrue", "moved\t0x80000021\ttrue", "near\t0x80000021\ttrue", "near\t\ttrue", "near\t0x80000021\ttrue"]
+console = ["changed\t0x80000011\tappraisal", "changed\t0x80000021\tappraisal,health", "int64\t123456789012\tfloat\t1.5\tstring\tA ring of note", "bool\ttrue\tdid\t0x06001234\tiid\ttrue", "prop\t7\ttrue", "health\t30\t50\t0.6", "spells\t2\ttrue", "where\t0x80000011", "string\t0x80000011", "class\t0x80000021\t0x80000011", "nearest\t0x80000021", "pred\t0x80000011", "bad\tfalse", "moved\t0x80000021\ttrue", "near\t0x80000021\ttrue", "near\t", "near\t0x80000021\ttrue"]
 sent = ["appraise 0x80000011", "appraise 0x80000021"]

@@ -1,0 +1,64 @@
+says = "An object the player carries on the pointer is a frame fact, and let go over a plugin's own window it reaches the plugin there; a drag the plugin starts from a press on its window is carried as the player's, ending in the host's own drop, on a plugin's window, or given up, and the plugin hears which; with no press it is refused."
+[case]
+profile = "immediate"
+since = "0.10"
+game = "dereth"
+needs = ["input.cancel_drag", "input.drop", "input.hold", "input.pick_up", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 8
+[[object]]
+id = 0x80000060
+name = "Bread"
+type = "food"
+container = "player"
+[[object]]
+id = 0x80000061
+name = "Dagger"
+type = "melee_weapon"
+container = "player"
+[[step]]
+after = 1
+pick_up = 0x80000060
+[[step]]
+after = 2
+drop = [150, 150]
+[[step]]
+after = 3
+hold = [150, 150]
+[[step]]
+after = 4
+drop = [500, 400]
+[[step]]
+after = 5
+hold = [150, 150]
+[[step]]
+after = 6
+drop = [160, 120]
+[[step]]
+after = 7
+hold = [150, 150]
+[[step]]
+after = 7.5
+cancel_drag = true
+[expect]
+status = "running"
+console = [
+	"unpressed\tfalse",
+	"carrying\t2147483744",
+	"dropped\t1\t2147483744\t150\t150",
+	"carrying\tnil",
+	"drag\t2147483745",
+	"carrying\t2147483745",
+	"ended\t2147483745\thost",
+	"carrying\tnil",
+	"drag\t2147483745",
+	"carrying\t2147483745",
+	"dropped\t1\t2147483745\t160\t120",
+	"ended\t2147483745\tplugin",
+	"carrying\tnil",
+	"drag\t2147483745",
+	"carrying\t2147483745",
+	"ended\t2147483745\tcancelled",
+	"carrying\tnil",
+]

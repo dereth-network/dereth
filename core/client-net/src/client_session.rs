@@ -137,6 +137,10 @@ pub enum SessionEvent {
     /// A UI-queue message with its ordering resolved: the blob **without** any `OrderedEventHeader`, so it
     /// begins with its own type dword.
     UiEvent { opcode: Opcode, blob: Vec<u8> },
+    /// The `OrderedEventHeader` the `UiEvent` right after it arrived in: the object and the stamp it
+    /// was ordered by. The game layer needs none of it; it is there for a reader of the messages as
+    /// they crossed the wire.
+    OrderedEnvelope { iid: ObjectId, stamp: u32 },
     /// A WorldObjects message that passed the instance gate.
     WorldObject { opcode: Opcode, body: Vec<u8> },
     /// Reset the smart box with argument 1 during character log-on **phase 2**, immediately before
@@ -482,7 +486,7 @@ impl<T: Transport> Session<T> {
         // the object's own `StampWindow`**, which is where `UiOrdering::route` parked it.
         let now = self.now;
         for blob in self.ui.object_arrived(id, now) {
-            self.deliver_ui_blob(&strip_order_header(&blob));
+            self.deliver_ui_blob(&blob);
         }
     }
 
@@ -885,13 +889,15 @@ impl<T: Transport> Session<T> {
 
     /// The UI queue's opcode switch.
     ///
-    /// The blob begins with its own type dword; the `OrderedEventHeader` has already been stripped by the
-    /// router. Every arm goes through [`dereth_protocol::read_checked`], which is the **second** half of
+    /// The blob begins with its own type dword, or with the `OrderedEventHeader` it was ordered by,
+    /// which is taken off here and told as [`SessionEvent::OrderedEnvelope`] before the `UiEvent` it
+    /// came with. Every arm goes through [`dereth_protocol::read_checked`], which is the **second** half of
     /// the double opcode check: a message whose body disagrees with the arm it was routed to is
     /// dropped silently, not panicked on. The check is not redundant with the switch, because
     /// replayed blobs re-enter here from the parked list and from the crucial-events replay.
     #[allow(clippy::too_many_lines)] // one arm per message; splitting it would hide the switch
-    fn deliver_ui_blob(&mut self, blob: &[u8]) {
+    fn deliver_ui_blob(&mut self, whole: &[u8]) {
+        let (envelope, blob) = split_order_header(whole);
         let Some(op) = leading_opcode(blob) else {
             self.events.push(SessionEvent::Dropped {
                 queue: NetQueue::UiQueue,
@@ -947,7 +953,7 @@ impl<T: Transport> Session<T> {
                     .push(SessionEvent::PlayerDescription(Box::new(d)));
                 // The crucial-events gate opens — replay everything held, in order.
                 for held in self.ui.crucial_events_received() {
-                    self.deliver_ui_blob(&strip_order_header(&held));
+                    self.deliver_ui_blob(&held);
                 }
             }
             Opcode::LOGIN_CHARACTER_SCREEN_MESSAGE => {
@@ -1094,6 +1100,12 @@ impl<T: Transport> Session<T> {
             }
             _ => {
                 // Everything else is the game layer's: hand it over with its ordering resolved.
+                if let Some(h) = envelope {
+                    self.events.push(SessionEvent::OrderedEnvelope {
+                        iid: h.iid,
+                        stamp: h.stamp,
+                    });
+                }
                 self.events.push(SessionEvent::UiEvent {
                     opcode: op,
                     blob: blob.to_vec(),
@@ -1183,13 +1195,20 @@ fn leading_opcode(blob: &[u8]) -> Option<Opcode> {
     ])))
 }
 
-/// Strip a `OrderedEventHeader` if one is present, as the UI dispatch path does.
-fn strip_order_header(blob: &[u8]) -> Vec<u8> {
-    if blob.len() >= dereth_protocol::OrderedEventHeader::PACK_SIZE
+/// A blob's `OrderedEventHeader`, when it begins with one, and the rest of it.
+fn split_order_header(blob: &[u8]) -> (Option<dereth_protocol::OrderedEventHeader>, &[u8]) {
+    let size = dereth_protocol::OrderedEventHeader::PACK_SIZE;
+    if blob.len() >= size
         && leading_opcode(blob).map(|o| o.0) == Some(dereth_protocol::OrderedEventHeader::MAGIC)
     {
-        blob[dereth_protocol::OrderedEventHeader::PACK_SIZE..].to_vec()
+        let dword =
+            |at: usize| u32::from_le_bytes([blob[at], blob[at + 1], blob[at + 2], blob[at + 3]]);
+        let header = dereth_protocol::OrderedEventHeader {
+            iid: ObjectId(dword(4)),
+            stamp: dword(8),
+        };
+        (Some(header), &blob[size..])
     } else {
-        blob.to_vec()
+        (None, blob)
     }
 }

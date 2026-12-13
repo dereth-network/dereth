@@ -186,10 +186,12 @@ impl<S: NavSource> NavWorld<S> {
                     (None, _) => r.window().is_none(),
                 }
         }) {
+            self.region_touched(self.regions[i].serial);
             return Ok(Located::Have(i));
         }
         let Some(wanted) = wanted else {
             if let Some(i) = self.regions.iter().position(|r| r.covers(from)) {
+                self.region_touched(self.regions[i].serial);
                 return Ok(Located::Have(i));
             }
             return Ok(Located::Interior(from.cell));
@@ -214,13 +216,19 @@ impl<S: NavSource> NavWorld<S> {
             .map_or(rect, |chain| widen(&chain, self.config.margin_blocks))
     }
 
-    /// Keep a built region, numbered; a new outdoor window replaces the last.
+    /// Keep a built region, numbered; a new outdoor window replaces the last, and a new dungeon
+    /// lets go of those used longest ago where they would pass the bound
+    /// ([`NavWorld::bound_regions`]). A task holds a region by its serial, so one let go is found
+    /// again, built anew, when it is next needed.
     fn insert(&mut self, mut region: Region) -> usize {
         self.serial += 1;
         region.serial = self.serial;
         if region.window().is_some() {
             self.regions.retain(|r| r.window().is_none());
+        } else {
+            self.make_room_for(region.memory_bytes());
         }
+        self.region_touched(region.serial);
         self.regions.push(region);
         self.regions.len() - 1
     }

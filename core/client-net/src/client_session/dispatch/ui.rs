@@ -175,7 +175,7 @@ impl UiOrdering {
         match window.add_returning(stamp, blob, now) {
             (StampResult::Deliver, delivered) => {
                 if let Some(b) = delivered {
-                    out.ready.push(strip(&b));
+                    out.ready.push(b);
                 }
                 out.resume = Some(iid);
             }
@@ -199,7 +199,7 @@ impl UiOrdering {
         };
         while let Some(entry) = window.next_ready(now) {
             if let Some(blob) = entry {
-                return Some(strip(&blob));
+                return Some(blob);
             }
         }
         None
@@ -277,16 +277,6 @@ fn whole_blob(m: &IncomingMessage) -> Vec<u8> {
     let mut v = m.opcode.to_le_bytes().to_vec();
     v.extend_from_slice(&m.body);
     v
-}
-
-fn strip(blob: &[u8]) -> Vec<u8> {
-    if blob.len() >= OrderedEventHeader::PACK_SIZE
-        && u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) == OrderedEventHeader::MAGIC
-    {
-        blob[OrderedEventHeader::PACK_SIZE..].to_vec()
-    } else {
-        blob.to_vec()
-    }
 }
 
 /// The queue the client uses for a given queue id. Kept here because the routing table is the
@@ -375,9 +365,14 @@ mod tests {
         let mut u = UiOrdering::new();
         let d = u.route(&blob_msg(&event(ObjectId(0), 1, 7), 0), t(0.0), &|_| false);
         assert_eq!(d.ready.len(), 1);
-        // The 12-byte header is stripped before dispatch.
+        // The blob is handed on whole, its 12-byte header first: the session takes the header off
+        // at dispatch, and keeps it for the raw message stream.
         assert_eq!(
             u32::from_le_bytes(d.ready[0][0..4].try_into().unwrap()),
+            OrderedEventHeader::MAGIC
+        );
+        assert_eq!(
+            u32::from_le_bytes(d.ready[0][12..16].try_into().unwrap()),
             QualitiesPrivateUpdateInt::OPCODE.0
         );
     }

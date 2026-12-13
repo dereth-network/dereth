@@ -1,0 +1,10 @@
+id = "conformance.move-along-packed"
+name = "Conformance: move along packed places"
+version = "0.1.0"
+api = "0.16"
+
+[permissions]
+"act.interactive" = "Runs through the places you ask."
+
+[capabilities]
+required = ["nav.moveto", "nav.journey"]

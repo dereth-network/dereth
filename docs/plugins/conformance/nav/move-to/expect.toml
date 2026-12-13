@@ -1,4 +1,9 @@
 says = "A move to a place turns the character toward it, runs with the run lock, and lets it go within range; the promise settles on arrival."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 8

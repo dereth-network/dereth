@@ -1,4 +1,9 @@
 says = "The host draws a plugin's journey while it runs: an arrow to where the leg goes, the way still to go on the map, the portal ahead on the map and radar, and a wisp along the way ahead as far as the portal."
+[case]
+profile = "overlay"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.overlays", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 1.5

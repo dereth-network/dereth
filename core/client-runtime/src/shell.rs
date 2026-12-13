@@ -135,6 +135,15 @@ pub trait Shell: Sized {
     fn pointer_over_game_view(&self, cursor: (i32, i32)) -> bool {
         true
     }
+    /// Whether a text field (the chat line) has the keyboard: the player is typing.
+    fn typing(&mut self) -> bool {
+        false
+    }
+    /// The game's radar on the screen, in pixels (x, y, width, height), while the interface shows
+    /// one.
+    fn radar_rect(&self) -> Option<[i32; 4]> {
+        None
+    }
     /// Whether the examination panel is on screen.
     fn examine_panel_open(&mut self) -> bool {
         false

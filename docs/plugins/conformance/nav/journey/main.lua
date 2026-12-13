@@ -18,7 +18,8 @@ commands.add("go", "travel to the hideout", function()
 			end,
 		}))
 		print("arrived", r.distance <= 1, r.portals)
-		for _, p in ipairs(nav.known_portals()) do
+		-- The store's portals of that name, as the store keeps them: a world's whole list is paged.
+		for _, p in ipairs(nav.known_portals({ name = "Drudge Hideout" })) do
 			print("known", p.name, p.source, p.uses)
 		end
 	end)

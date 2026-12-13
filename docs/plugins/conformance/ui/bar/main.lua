@@ -3,6 +3,6 @@
 local win = ui.window{ id = "main", title = "Bar", ui.label{ text = "hello" } }
 win:close()
 ui.status("paused")
-print("bad status", (pcall(ui.status, "asleep")))
+print("bad ui.status", (pcall(ui.status, "asleep")))
 on("ui.opened", function(e) print("opened", e.window) end)
 on("ui.closed", function(e) print("closed", e.window) end)

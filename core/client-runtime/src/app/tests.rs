@@ -7,7 +7,7 @@ fn navigation_offers_only_the_recall_commands_the_world_announces() {
     let mut world = dereth_client_model::World::new();
     world.player = Some(dereth_primitives::ObjectId(1));
     let has = |features: EraFeatures, recall: dereth_navigation::Recall| {
-        nav_character(&world, None, features)
+        crate::travel::feed::character(&world, None, features)
             .recall_commands
             .iter()
             .any(|(r, _)| *r == recall)
@@ -636,10 +636,12 @@ mod backdrop_vista;
 mod bulk_patch;
 mod found_as_drawn;
 mod patch_rebuild;
+mod places_learned;
 mod position_hold;
 mod refused_records;
 mod rooms_held;
 mod teleport_arrival;
+mod travel_feed;
 mod travel_rounds;
 mod world_refusal;
 mod world_watch;

@@ -10,7 +10,8 @@ license = "MIT"
 [permissions]
 "act.interactive" = "Opens the corpse and moves what your profile keeps when you click Loot."
 "auto.loot" = "Loots each corpse you open, without a click, when Auto is ticked."
-"plugins.call" = "Asks the Tank whether it is running, so the two never loot one corpse at once."
+"plugins.call" = "Hears from the Tank whether it is running, so the two never loot one corpse at once."
 
 [capabilities]
 required = ["ui.window"]
+optional = ["status"]

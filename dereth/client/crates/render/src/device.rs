@@ -962,6 +962,15 @@ impl Gpu {
         dispatch!(self, g => g.set_viewport(v));
     }
 
+    /// Draw only inside `clip` (back-buffer pixels, placed as a viewport is) until the next
+    /// scissor or viewport; `None` takes the clip away, back to the viewport's own edges. A clip
+    /// outside the viewport draws nothing.
+    #[track_caller]
+    pub fn set_scissor(&self, clip: Option<crate::camera::Viewport>) {
+        let clip = clip.map(|c| self.inset().map_or(c, |region| region.place(c)));
+        dispatch!(self, g => g.set_scissor(clip));
+    }
+
     #[track_caller]
     pub fn reset_viewport(&self) {
         match self.inset() {

@@ -1,6 +1,6 @@
 # The manifest: `plugin.toml`
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
 A package is a folder (or a zip of one) with `plugin.toml` at its root, its Lua files and its data
 files. The manifest names the plugin and says what it needs.
@@ -9,7 +9,7 @@ files. The manifest names the plugin and says what it needs.
 id = "example.xpmeter"            # lowercase reverse-DNS; unique
 name = "XP Meter"                 # shown to the player
 version = "1.2.0"                 # SemVer 2
-api = "0.1"                       # the lowest API version it needs
+api = "0.1"                       # the newest API version whose items it uses
 game = "dereth"                   # optional: the game it is for; dereth when absent
 entry = "main.lua"                # optional; main.lua when absent
 description = "..."               # optional
@@ -22,7 +22,7 @@ homepage = "https://..."          # optional
 
 [capabilities]                    # optional
 required = ["ui.window"]          # not loaded without these
-optional = ["ui.hud"]             # checked at run time with host.has()
+optional = ["ui.hud", "audio.play"]   # checked at run time with host.has()
 
 contexts = ["world"]              # optional: where it is active; world, pregame, chargen
 replaces = ["example.oldname"]   # optional: ids this plugin takes the place of
@@ -41,26 +41,33 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
   capability must not be silently dropped. A repeated key is an error of the TOML itself.
 - `id`: labels of lowercase letters, digits and `-`, each starting with a letter, separated by
   single dots, at least two labels, at most 128 bytes. An id whose first label is `dereth` is
-  kept for the client itself (its plugin panel, its stores and its import folder are kept under
-  `dereth.plugins`) and is refused, by the host, the launcher and every tool that reads a
-  manifest.
+  kept for the host itself (its plugin panel, its stores and its import folder are kept under
+  `dereth.plugins`) and is refused by every host and every tool that reads a manifest. The prefix
+  is kept for plugin ids only: it names no command, and a host names its own command and windows
+  as it likes.
 - `version`: `MAJOR.MINOR.PATCH` with no leading zeros, optionally followed by `-pre` and `+build`.
-- `api`: `MAJOR.MINOR`. A host runs a plugin when the majors are equal and the host's minor is at
-  least the plugin's.
+- `api`: `MAJOR.MINOR`, the newest API version whose items the plugin uses. A host runs a plugin
+  when the majors are equal and the host's minor is at least the plugin's; a 1.x host reads a
+  `0.N` as `1.0` ([API versions](#api-versions)). A host reads `game` and `api` before the rest of
+  the manifest, and refuses a plugin it does not run for that alone. From 1.0, a plugin meets only
+  the API it declares, and what it lists as optional
+  ([what a plugin meets](#what-a-plugin-meets-the-api-it-declares)).
 - `game`: the game the plugin is written for, `dereth` (Asheron's Call, played in Dereth) or
   `auberean` (Asheron's Call 2, played in Auberean); `dereth` when absent. A host runs only its
   own game's plugins: another game's is refused, and the player is told it is a plugin for that
   game ("it is a plugin for Auberean, not Dereth"). The types of the interface are the same for
   both; what a plugin reads, hears and asks of the game is its game's own.
 - `entry`: a relative `/`-separated path inside the package, with no empty, `.` or `..` part, and
-  the file must exist. A `.lua` or `.luau` entry runs in the Lua engine; a `.wasm` entry is a
-  compiled plugin ([wasm.md](wasm.md)). A host with no engine for the entry refuses the package
-  with that reason.
+  the file must exist. A
+  `.lua` or `.luau` entry runs in the Lua engine; a `.wasm` entry is a compiled plugin
+  ([wasm.md](wasm.md)). A host with no engine for the entry refuses the package with that reason.
 - Every permission must be one of [permissions.md](permissions.md), and its value is the reason
   the player is shown when asked.
 - Every capability under `required` must be one of the host capabilities in the
   [README](README.md). One under `optional` that the host does not know (a newer host's) is left
   out: the plugin loads, and `host.has` answers false for it.
+- No capability's name begins `x-`: a manifest naming one, under either list, is refused, and the
+  player is told which and why.
 - `contexts`: a non-empty list of `world` (a character is in the world), `pregame` (the login
   and character screens, entering the world, after a disconnection) and `chargen` (the
   character creation screens); `["world"]` when absent. A plugin is active only while the
@@ -90,7 +97,94 @@ folder's name>` (lowercase, each run of other characters a `-`), the name the fo
 
 - Files are addressed by `/`-separated paths relative to the package root.
 - A package may hold only text and data: `.lua`, `.luau`, `.toml`, `.json`, `.xml`, `.txt`, `.md`,
-  `.png`, `.ttf`, `.otf`, and the automation file formats `.utl`, `.nav`, `.met`. No native code
+  `.png`, `.ttf`, `.otf`, `.wav` (sounds, [audio.md](audio.md)), the automation file formats
+  `.utl`, `.nav`, `.met`, a compiled plugin's `.wasm` ([wasm.md](wasm.md)), and `.sig` (a file some
+  older packages carry: kept as any other file, and read as no signature). No native code
   and no executables.
 - At most 2,000 files and 64 MiB.
 - `require("lib.util")` loads `lib/util.lua` (or `lib/util.luau`) from the package, once.
+
+## API versions
+
+The API version, `MAJOR.MINOR`, is the one number a plugin declares (`api` in its manifest, the
+newest API version whose items it uses) and reads (`host.api`, and `host.info().api`). The WIT
+package's version is the API version as WIT writes it: API `0.16` is `@0.16.0`. The message bytes
+are the game's own protocol, named by `game`.
+
+**Every Dereth client runs the same API.** The desktop, browser, headless and retail clients each
+run plugins of API 0.16, and each says which capabilities it backs and how far
+(`host.capabilities`, [the README](README.md#dereths-hosts)): a plugin reads that rather than
+assuming.
+
+### The promise
+
+- **A minor only adds:** operations, events, actions, capabilities, permissions, fields of an
+  event's data or an answer, UI node kinds and their properties, kinds of mark, optional manifest
+  keys, and values of a set a plugin reads as open (a failure's name, a chat kind). It may also
+  raise a limit a host guarantees, and close a security hole, which the change log says.
+- **Only a major removes, renames or changes what something means:** an operation's parameters or
+  its result, a value's meaning, what a plugin may do, a guaranteed limit, an order events arrive
+  in, the manifest's required keys.
+- **A deprecated item keeps working until the next major.** It is deprecated in a minor, with its
+  replacement named, and works unchanged for the rest of that major; only a major removes it, and
+  only one that was deprecated in a released minor before that major.
+- **From 0.7 on, a minor only adds.** No 0.x minor from 0.7 on removes or changes anything.
+- **1.0 holds everything 0.x did.** A host of 1.x reads a plugin's `api = "0.N"` as `1.0`, so a
+  plugin written for any 0.x runs on every 1.x host.
+
+### How versions meet
+
+A host runs a plugin when, the plugin's `0.N` read as `1.0` on a 1.x host, the majors are equal
+and the host's minor is at least the plugin's. Until 1.0 ships, the host's major is 0: a 0.x host
+runs a plugin of `0.1` up to its own minor, and refuses a newer minor and any 1.x plugin, saying
+why.
+
+| the plugin declares | the host runs | what happens |
+|---|---|---|
+| `0.2` | `0.16` | it loads |
+| `0.17` or `1.0` | `0.16` | it is refused: "it needs plugin API 1.0, and this host has 0.16" |
+| `0.7`, `0.16` | `1.x` | it loads, read as `1.0` |
+| `1.2` | `1.5` | it loads |
+| `1.5` | `1.2` | it is refused: "it needs plugin API 1.5, and this host has 1.2" |
+| `2.0` | `1.x` | it is refused for its version |
+
+A host reads the manifest's `game` and `api` before anything else in it, and refuses a plugin it
+does not run for that reason alone, naming the versions, whatever else the manifest holds: a newer
+manifest may hold keys, capabilities or files this host does not know.
+
+### What a plugin meets: the API it declares
+
+From 1.0, a host holds a plugin to the API its manifest declares (a `0.N` read as `1.0`), as an
+older host would show it. A plugin may use an operation, action, event or capability when the host
+has it and either it is no newer than the plugin's `api`, or it belongs to a capability the
+plugin's manifest lists (the capability of that name, one whose name it begins with before a dot,
+or one that brings it as an event). Anything else:
+- an operation or an action answers `unknown`;
+- an event never reaches the plugin, and subscribing to it answers `unknown`;
+- `host.has` answers false for the capability.
+
+Fields of answers and of events' data, values of a set a plugin reads as open, frame facts and the
+message stream are not held back: a field newer than the plugin's version may simply be absent on
+an older host, so a plugin that reads one allows for nil.
+
+Before 1.0 nothing is held back: a plugin written for any 0.x meets everything the host has, and
+every item added in a 0.x is 1.0's. Each operation and event of the schema, each capability and
+each action records the version that added it ([the reference](reference/operations.md)); one the
+first released host (0.7) had is marked 0.7, whenever it came. To use something newer than its
+`api` where the host has it, a plugin lists its capability as optional and checks `host.has`; to
+use an addition to a capability with no name of its own, it raises its `api`.
+
+### What each version added
+
+| version | what it added |
+|---|---|
+| 0.7 | the first released API |
+| 0.8 | windows of the plugin's own drawing (`ui.immediate`, `ui.immediate.textinput`) and the frame facts (`frame.facts`) |
+| 0.9 | `commerce.vendor_changed`, and the actions `act.clear_selection`, `act.close_container` and `nav.release` |
+| 0.10 | the character's contracts (`quests`, `quests.flags`), the shortcut bar (`toolbar`), the player's keys (`bindings`), picks in the world (`world.picks`), the camera (`ui.camera`), the world's light (`world.light`), drags (`ui.drag`), the game's pages (`retail_ui.open`, `retail_ui.close`), marks in batches, and training a skill |
+| 0.11 | sounds (`audio.play`) |
+| 0.12 | many lines of sight at once (`nav.sights`), and routes from elsewhere or to near a place |
+| 0.13 | rays, straight walks, places to stand and what ground a place is on (`nav.ray`, `nav.walkable`, `nav.stand`, `nav.where`) |
+| 0.14 | missile arcs and the rooms around a place (`nav.shot`, `nav.rooms`) |
+| 0.15 | a forward or backward control held with a strafe, and the fellowship page |
+| 0.16 | the questions put to the character (`social.question`, `social.answer`), the status board between plugins (`status`), and who changed the selection (`world.selection_changed`'s `source` and `plugin`) |

@@ -1,0 +1,16 @@
+says = "A host without sound does not offer audio.play: a plugin reads that it is not there, and a call is an error naming it, which plays nothing."
+[case]
+profile = "audio"
+since = "0.11"
+game = "dereth"
+needs = ["host.audio", "world.scripted", "world.scripted.sounds"]
+[scenario]
+world = "scripted"
+seconds = 2
+sounds = [0x0A000001]
+[host]
+audio = false
+[expect]
+status = "running"
+console = ["host sound\tfalse", "call\tfalse\ttrue"]
+played = []

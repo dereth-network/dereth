@@ -1,4 +1,9 @@
 says = "A command a plugin claims reaches it with its arguments when the player types it, and a verb that is one of the client's own commands cannot be claimed."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["input.say", "world.replay"]
 [scenario]
 session = "long-solo-play"
 character = "+Aldric"
@@ -11,12 +16,11 @@ after = 6
 say = "/CONF"
 [expect]
 status = "running"
-console = ["claim t\tfalse\ttrue", "conf\talpha  beta\t2", "conf\t\t0"]
+console = ["claim t\tfalse", "conf\talpha  beta\t2", "conf\t\t0"]
 printed = [
-    "[Conformance: commands] claim t false true",
-    "[Plugins] Conformance: commands loaded.",
-    "[Conformance: commands] conf alpha  beta 2",
     "conf answered alpha  beta",
-    "[Conformance: commands] conf  0",
     "conf answered ",
+]
+events = [
+    "loaded conformance.commands",
 ]

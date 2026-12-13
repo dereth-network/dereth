@@ -99,6 +99,13 @@ pub enum UiRequest {
         context: u32,
         yes: bool,
     },
+    /// Answer question `context` put to the character (an allegiance sworn to it, a fellowship
+    /// invitation, a Yes/No after the player's own act) for a plugin: the player's box for it
+    /// closes.
+    AnswerPutQuestion {
+        context: u32,
+        yes: bool,
+    },
     /// Close the external container after use, then unregister its range handler.
     CloseExternalContainer(ObjectId),
     /// Hiding the slumlord panel retires every range registration

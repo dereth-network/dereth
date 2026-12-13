@@ -1,0 +1,19 @@
+[package]
+name = "dereth-plugin-disk"
+description = "Plugins' folders on disk, for the products that keep them: packages found under folders, stores as files, and each plugin's data folder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# Plugin ids.
+dereth-plugin-api.workspace = true
+# Packages, and the sources, stores and data folders the plugin host asks a product for.
+dereth-plugin-host.workspace = true
+# A store that could not be written, told.
+tracing.workspace = true
+
+[lints]
+workspace = true

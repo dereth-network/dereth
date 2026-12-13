@@ -1,4 +1,9 @@
 says = "An image node shows a PNG from the plugin's package, or one it fetched as an image, by name; a fetched file that is not a PNG fails, and a picture over 1024 pixels a side is not kept, from the package or fetched."
+[case]
+profile = "ui"
+since = "0.13"
+game = "dereth"
+needs = ["host.net", "input.bar", "world.scripted"]
 [[step]]
 after = 0
 bar = "conformance.image"

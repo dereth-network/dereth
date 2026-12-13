@@ -1,0 +1,16 @@
+says = "A turn a plugin asks for at once sets the heading on the spot, standing or running: it is done by the next frame, with no turn of the client's and no turn key, and a run lock stays on through it."
+[case]
+profile = "nav"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 5
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = ["standing\ttrue\ttrue\t150", "running\ttrue\ttrue\t300"]
+moves = ["autorun on", "autorun off"]

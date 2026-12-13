@@ -1,14 +1,12 @@
 # Plugin sources: `plugins.json`
 
-**Provenance: design.** Plugin sources are this client's own addition, not the original's; every statement here is what Dereth's launcher and its author's tool do, and what another host reading a source must do.
+**Provenance: design.** Plugin sources are not part of the original game client; every statement here is what a host or a launcher reading a source must do, and what an author's tool writing one does.
 
 A **plugin source** is one file, `plugins.json`, at a stable `https://` address, listing many
 plugins, each at its latest release, with where its zip is and the zip's SHA-256. Anyone can run
 one: an author for their own plugins, a group for theirs, a guide site for the ones it recommends.
-The launcher and the web client start with Dereth's own source and nothing installed; the player
-adds others by pasting their address
-([install-and-update.md](guide/install-and-update.md#the-launcher-plugin-sources)).
-The author's tool writes and updates the file ([publishing.md](guide/publishing.md)).
+A player adds a source by pasting its address. How Dereth's launcher and browser client do this,
+and Dereth's author's tool, which writes and updates the file, are in [packages.md](packages.md).
 
 The idea is Dalamud's: its plugin repositories are a hosted JSON list a launcher reads, added by
 URL behind a warning, with an auto-update setting and a per-plugin override. This format adds a
@@ -55,7 +53,7 @@ SHA-256 for every zip and a check of each zip against its entry.
 
 | field | | what it is |
 |---|---|---|
-| `format` | required | the format's version, the integer `1`. A host refuses a list of a higher format whole ("update Dereth"), and one with none. |
+| `format` | required | the format's version, the integer `1`. A host refuses a list of a higher format whole ("update the client"), and one with none. |
 | `name` | optional | the source's name, as a launcher shows it; else the address's host. |
 | `plugins` | required | the plugins, one entry each. |
 
@@ -82,7 +80,7 @@ SHA-256 for every zip and a check of each zip against its entry.
 **One release per plugin.** A source lists each plugin at its latest release only, and a new
 release replaces its entry. There is no list of older releases and no testing channel: a fix is
 a newer release. A release whose `api` is newer than a client's is listed there but not
-installable ("needs a newer Dereth"), and a plugin installed from that source stays at the release
+installable ("needs a newer client"), and a plugin installed from that source stays at the release
 it has until a release that client runs is listed.
 
 **Growing the format.** A host ignores a field it does not know, so a field is added without a new
@@ -90,7 +88,7 @@ format. `format` changes only when an old host would read the new list wrongly.
 
 **Reading leniently.** An entry that does not read (a field missing or of the wrong kind, an id
 that is not one, an id in the `dereth.` namespace, a second entry for one id) is set aside with
-the reason, and the others are read. The launcher shows how many were set aside.
+the reason, and the others are read. A launcher shows how many were set aside.
 
 ## Checking a release
 
@@ -101,29 +99,20 @@ A host takes a zip only when all of these hold, and keeps nothing otherwise:
 3. **Its manifest says what the entry says:** the same `id`, `version`, `api` and `game`, the same
    set of `permissions` and the same set of `domains`. So what a launcher shows before the download (what
    the plugin uses) is what the package holds.
-4. **The client runs its API version** ([the rule](README.md)).
+4. **The client runs its API version** ([the rule](manifest.md#how-versions-meet)).
 
-The launcher and the web client add two rules of their own:
+A host or a launcher that installs from sources adds a rule of its own, and may add more (Dereth's
+are in [packages.md](packages.md#installing-from-a-source-the-launcher)):
 
-- **Ids under `network.dereth.`** install only from Dereth's own source: an id says nothing about
-  who made a plugin, and a plugin from elsewhere claiming one of Dereth's ids would take its place
-  in the client, with its stores.
 - **An installed plugin updates only from the source it came from**, and only to a release whose
   version takes precedence over the one installed (SemVer's precedence: a pre-release below its
   release, build metadata ignored). Another source listing the same id offers nothing for it.
 
 ## Hosting a list
 
-Any static host that serves files over HTTPS will do for the launcher. The web client reads every
-source from a page on another host, so a list and its zips need their host to send
+Any static host that serves files over HTTPS will do for a launcher. A client in a web page reads
+every source from a page on another host, so a list and its zips need their host to send
 `Access-Control-Allow-Origin: *`, as Cloudflare Pages with a `_headers` file, GitHub Pages, GitLab
 Pages and `raw.githubusercontent.com` do. A page cannot tell a host that sends none from one that
-is offline: the web client says it could not read that source there. GitHub's release downloads
-send no such header, so a page cannot download a zip that is a release asset; the web client leaves
-such a plugin to the launcher, which can.
-
-The template's Pages workflow makes the list and the zips from the repository's GitHub releases
-and deploys them to GitHub Pages, with no branch to keep ([publishing.md](guide/publishing.md)). Dereth's own source has a host of
-its own, `https://plugins.dereth.network/plugins.json`: `cargo xtask deploy plugins` builds it from
-the samples in `dereth/plugins/` that `dereth/plugins/published.toml` names, and puts it on its
-Cloudflare Pages project, with headers that let any page read it, the list kept five minutes and each versioned zip a year.
+is offline, and GitHub's release downloads send no such header, so a page cannot download a zip
+that is a release asset.

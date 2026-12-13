@@ -1,6 +1,7 @@
 //! Scripted settings, screenshots, and render feedback.
 
 use super::*;
+use crate::travel::feed;
 
 impl<S: Shell> App<S> {
     /// The world's identity for the travel's store ([`Config::travel_world`]).
@@ -74,34 +75,26 @@ impl<S: Shell> App<S> {
             .filter(|_| playable)
             .map(crate::character::Character::position);
         let land = character.map(|c| std::sync::Arc::clone(c.land()));
-        let obstacles = character.map(|c| nav_obstacles(&self.objects.world, c));
+        let obstacles = character.map(|c| feed::obstacles(&self.objects.world, c));
         // The cells a house's barrier would stop the character at: routes go round them.
         let fences = character.map(|c| c.world.fenced_cells(c.handle));
-        let portals = nav_portals(&self.objects.world, character);
+        let portals = character.map_or_else(Vec::new, |c| feed::portals(&self.objects.world, c));
         let idle = self.teleport.anim.state == crate::teleport::TeleportAnimState::Off;
         let world = self.travel_world();
         if self.nav_spells.is_none() && at.is_some() {
-            self.nav_spells = self
-                .store
-                .read(crate::hud::SPELL_TABLE)
-                .ok()
-                .and_then(|b| {
-                    <dereth_assets::tables::SpellTable as dereth_assets::Decode>::decode_payload(
-                        crate::hud::SPELL_TABLE,
-                        &b,
-                    )
-                    .ok()
-                })
-                .map(std::sync::Arc::new);
+            self.nav_spells = feed::spell_table(&self.store);
         }
         if self.nav_academies.is_none() && at.is_some() {
-            self.nav_academies = Some(academy_blocks(&self.store));
+            self.nav_academies = Some(feed::academy_blocks(&self.store));
         }
-        let hand_backs = nav_hand_backs(
-            &self.objects.world,
-            character,
-            self.nav_academies.as_deref().unwrap_or(&[]),
-        );
+        let hand_backs = character.map_or_else(Vec::new, |c| {
+            feed::hand_backs(
+                &self.objects.world,
+                &c.position(),
+                c,
+                self.nav_academies.as_deref().unwrap_or(&[]),
+            )
+        });
         let mut chat = Vec::new();
         // Without `--nav-proof`, `--nav-prep`'s lines are typed once, five seconds into the world.
         if self.nav_proof.is_none()
@@ -148,7 +141,7 @@ impl<S: Shell> App<S> {
         let objects = &self.objects;
         let object =
             |id: dereth_primitives::ObjectId| objects.presence(id).and_then(|p| p.position);
-        let holds = |name: &str| nav_held(&objects.world, name);
+        let holds = |name: &str| feed::held(&objects.world, name);
         let answer = self.interaction.take_travel_answer();
         // The character's body, which a portal's reach is measured for.
         let body = self
@@ -166,19 +159,19 @@ impl<S: Shell> App<S> {
             land: land.as_ref(),
             store: &self.store,
             character: dereth_navigation::CharacterState {
-                jump_speed: super::nav_jump_speed(
+                jump_speed: feed::jump_speed(
                     self.hud.player_desc(&self.objects.world),
                     self.hud.skill_table.as_ref(),
                     self.hud.quality_filter.as_ref(),
                     &self.objects.world.world_rules,
                 ),
-                ..nav_character(
+                ..feed::character(
                     &self.objects.world,
                     self.nav_spells.as_deref(),
                     self.hud.era.features(),
                 )
             },
-            stance: nav_stance(&self.objects.world),
+            stance: feed::stance(&self.objects.world),
             portals,
             world,
             // The player's own movement since the travel last ran, or about to be carried out this

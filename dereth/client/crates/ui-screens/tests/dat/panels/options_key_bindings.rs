@@ -223,9 +223,14 @@ fn the_page_draws_a_row_per_bindable_action_with_the_keys_the_merged_map_reports
         dereth_input::presentation::ROWS.len() - 12,
         "one row per listed (map, action)"
     );
+    // The bindable entries no page lists: those twelve, the quickslots 10 to 18 but one, and the
+    // keys the player gives plugins' commands, bindable in this client's own map so a key given to
+    // one comes off whatever had it, and on no page.
+    let plugin_command_keys =
+        usize::try_from(dereth_client_contract::actions::dereth::PLUGIN_COMMANDS).unwrap_or(0);
     assert_eq!(
         bindable,
-        p.rows.len() + 10 - 1 + 12,
+        p.rows.len() + 10 - 1 + 12 + plugin_command_keys,
         "of the {bindable} bindable entries"
     );
     assert_eq!(
@@ -1489,11 +1494,15 @@ fn modern_omits_only_the_six_requested_rows_and_keeps_their_bindable_actions() {
             .unwrap()
             .shown(dereth_input::presentation::Interface::Classic));
     }
-    assert_eq!(p.rows.len(), 297);
+    // 297 rows, and this client's Pick for Plugins key, the one row of its own map the page
+    // lists: plugins run under this interface too, and its key has no default.
+    assert_eq!(p.rows.len(), 298);
+    let pick = dereth_client_contract::actions::dereth::PICK_FOR_PLUGINS;
     assert!(p
         .rows
         .iter()
-        .all(|r| r.input_map != dereth_input::dereth::INPUT_MAP));
+        .all(|r| r.input_map != dereth_input::dereth::INPUT_MAP || r.action == pick));
+    assert!(p.row_of(dereth_input::dereth::INPUT_MAP, pick).is_some());
 }
 
 /// The page lists the rows of the shared set this interface acts on and no others: none of the

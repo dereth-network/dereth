@@ -1,4 +1,9 @@
 says = "A plugin draws lines, rings, squares and floating text in the world, each resolved every frame to an outline in the world where its object or place is, and the nametags layer labels each object of the kinds it names within its range."
+[case]
+profile = "overlay"
+since = "0.6"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 2

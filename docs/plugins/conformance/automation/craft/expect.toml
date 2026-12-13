@@ -1,4 +1,9 @@
 says = "craft.recipes fails as no_recipes until the world offers recipe answers, refuses an item that is not the character's, and then settles with the world's answer; the server's craft question about the plugin's own combine comes to it as craft.confirm with the chance, act.confirm answers it once, and a second answer finds no question."
+[case]
+profile = "automation"
+since = "0.7"
+game = "dereth"
+needs = ["host.policy", "server.answer_recipes", "server.ask_craft", "server.offer_recipes", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 5

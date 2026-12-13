@@ -140,6 +140,10 @@ pub enum OverlayItem {
         sampler: OverlaySampler,
         depth: OverlayDepth,
         vertices: Vec<OverlayVertex>,
+        /// The rectangle of the back buffer (in its pixels) outside which nothing of the batch is
+        /// drawn; `None` draws it wherever its triangles fall, as every batch was drawn before
+        /// clipping existed.
+        clip: Option<Viewport>,
     },
     /// A preview space, drawn into `rect` (in back-buffer pixels) at this point in the order.
     Preview { space: PreviewSpace, rect: Viewport },

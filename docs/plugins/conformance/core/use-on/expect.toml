@@ -1,4 +1,9 @@
 says = "An item used on a target sends one use-with-target request and settles at the server's acknowledgement: a wielded caster's own spell cast on the character keeps the caster in hand, a kit from the pack is used on the character and a lockpick on a door; an item used on what it does not take is refused by the client with nothing sent, and a use's purpose is only a heal."
+[case]
+profile = "core"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 6

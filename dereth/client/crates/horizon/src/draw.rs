@@ -80,10 +80,33 @@ impl Overlay {
     /// # Errors
     /// Whatever the device answers.
     pub fn draw<P: Presentation + ?Sized>(&self, present: &mut P) -> Result<(), PresentError> {
-        if self.0.items().is_empty() {
-            return Ok(());
+        self.draw_with(present, &[])
+    }
+
+    /// From the next [`Self::compose`], start a batch at quad `at` of the list, for
+    /// [`Self::draw_with`] to draw something there.
+    pub fn split_at(&mut self, at: Option<usize>) {
+        self.0.split_at(at);
+    }
+
+    /// Draw this frame's batches over the frame, in order, with `between` drawn where the list's
+    /// quad [`Self::split_at`] named begins. Inside the frame bracket.
+    ///
+    /// # Errors
+    /// Whatever the device answers.
+    pub fn draw_with<P: Presentation + ?Sized>(
+        &self,
+        present: &mut P,
+        between: &[OverlayItem],
+    ) -> Result<(), PresentError> {
+        let items = self.0.items();
+        let (under, over) = items.split_at(self.0.split().min(items.len()));
+        for part in [under, between, over] {
+            if !part.is_empty() {
+                present.draw_overlay(part)?;
+            }
         }
-        present.draw_overlay(self.0.items())
+        Ok(())
     }
 
     /// This frame's batches, as [`Self::compose`] built them.

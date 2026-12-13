@@ -25,6 +25,13 @@ api.act = {
 	select = function(id)
 		return request("act.select", { id = id })
 	end,
+	clear_selection = function()
+		return request("act.clear_selection")
+	end,
+	-- `act.close_container([id])`: the open corpse or chest closed.
+	close_container = function(id)
+		return request("act.close_container", { id = id })
+	end,
 	use = function(id)
 		return request("act.use", { id = id })
 	end,
@@ -49,6 +56,85 @@ api.craft = {
 	-- answers.
 	recipes = function(items)
 		return request("craft.recipes", { items = items })
+	end,
+}
+
+-- The character's contracts, as the game's quest tracker keeps them.
+api.quests = {
+	list = function()
+		return hostcall("quests.list")
+	end,
+	get = function(id)
+		return hostcall("quests.get", id)
+	end,
+	-- `quests.abandon(id)`: give up a contract; settled once the server takes it away.
+	abandon = function(id)
+		return request("quests.abandon", { id = id })
+	end,
+	-- The character's quest flags as the server last listed them, or that it does not share them;
+	-- nil before the first answer.
+	flags = function()
+		return hostcall("quests.flags")
+	end,
+	-- `quests.refresh_flags()`: ask the server for them; settled with the answer.
+	refresh_flags = function()
+		return request("quests.refresh_flags")
+	end,
+}
+
+-- The player's keys, by what they do: an action's name (`"UseQuickSlot_5"`) or one of the
+-- plugin's own commands (`{ command = "pin 3" }`).
+api.bindings = {
+	-- The keys on it, by name.
+	of = function(target)
+		return hostcall("bindings.of", target)
+	end,
+	-- What giving it the key `token` stands for would do: `{ state, from }`.
+	check = function(target, token)
+		return hostcall("bindings.check", target, token)
+	end,
+	-- `bindings.capture()`: the host's prompt for a key; settled with `{ key, token }`, or nil
+	-- when the player cancels. Only after a gesture.
+	capture = function()
+		return request("bindings.capture")
+	end,
+	-- `bindings.bind(target, token)`: give it the key, taken from whatever had it. Only after a
+	-- gesture.
+	bind = function(target, token)
+		return request("bindings.bind", { target = target, token = token })
+	end,
+	-- `bindings.unbind(target, key)`: take the key named `key` off it. Only after a gesture.
+	unbind = function(target, key)
+		return request("bindings.unbind", { target = target, key = key })
+	end,
+}
+
+-- The game's shortcut bar.
+api.toolbar = {
+	-- `{ slots }`: each slot that holds something; nil before the character is in the world.
+	get = function()
+		return hostcall("toolbar.get")
+	end,
+}
+
+-- The status board between the plugins in this client: short values each publishes under keys of
+-- its own, read by the others or heard as `status.changed` once they subscribe.
+api.status = {
+	-- `status.publish(key, value)`: publish a value under one of the plugin's keys; nil withdraws it.
+	publish = function(key, value)
+		return hostcall("status.publish", key, value)
+	end,
+	read = function(plugin, key)
+		return hostcall("status.read", plugin, key)
+	end,
+	read_all = function(plugin)
+		return hostcall("status.read_all", plugin)
+	end,
+	subscribe = function(plugin)
+		return hostcall("status.subscribe", plugin)
+	end,
+	unsubscribe = function(plugin)
+		return hostcall("status.unsubscribe", plugin)
 	end,
 }
 
@@ -147,6 +233,9 @@ api.social = {
 	friend_add = function(name)
 		return request("social.friend_add", { name = name })
 	end,
+	answer = function(question, yes)
+		return request("social.answer", { question = question, yes = yes })
+	end,
 	friend_remove = function(id)
 		return request("social.friend_remove", { id = id })
 	end,
@@ -156,11 +245,21 @@ api.character = {
 	raise_skill = function(id)
 		return request("character.raise_skill", { id = id })
 	end,
+	train_skill = function(id)
+		return request("character.train_skill", { id = id })
+	end,
 	raise_attribute = function(id)
 		return request("character.raise_attribute", { id = id })
 	end,
 	raise_vital = function(id)
 		return request("character.raise_vital", { id = id })
+	end,
+	set_shortcut = function(slot, id)
+		return request("character.set_shortcut", { slot = slot, id = id })
+	end,
+	-- `character.use_shortcut(slot)`: use what shortcut slot `slot` (1 to 18) holds, as `act.use`.
+	use_shortcut = function(slot)
+		return request("character.use_shortcut", { slot = slot })
 	end,
 	set_option = function(name, value)
 		return request("character.set_option", { name = name, value = value })
@@ -190,6 +289,40 @@ local function id_or(v)
 		return rawget(v, "id")
 	end
 	return v
+end
+
+-- Lines of sight to `targets` (objects, handles or places) with `opts`, as `nav.sights` answers:
+-- each target, and `opts.from`, as an id where it is an object.
+local function sight_records(targets, opts)
+	local list = {}
+	for i, t in ipairs(targets) do
+		list[i] = id_or(t)
+	end
+	local o
+	if opts ~= nil then
+		o = {}
+		for k, v in pairs(opts) do
+			o[k] = v
+		end
+		if o.from ~= nil then
+			o.from = id_or(o.from)
+		end
+	end
+	return hostcall("nav.sights", list, o)
+end
+
+-- Point `i` of a list of places: a plain list's own table, or, for a packed list (a table of
+-- parallel lists of numbers, one for each field of a point), a place made of the lists' entries `i`.
+-- A packed list goes to the host as it is: only a point asked for is made into a table.
+local function point_at(points, i)
+	if points[1] ~= nil then
+		return points[i]
+	end
+	local p = {}
+	for k, list in pairs(points) do
+		p[k] = list[i]
+	end
+	return p
 end
 
 -- A movement target: an object (handle or id) or a place table.
@@ -244,16 +377,16 @@ api.nav = {
 		args.range = range
 		return request("nav.move_to", args)
 	end,
-	-- `nav.move_along(points, { range, on_point })`: one movement through a list of places,
-	-- strictly: run with the forward key and steered between them, each come within `range` of
-	-- (2 m) in turn and no corner cut. `on_point(i, point)` hears each reached.
+	-- `nav.move_along(points, { range, on_point })`: one movement through a list of places, plain
+	-- or packed, strictly: run with the forward key and steered between them, each come within
+	-- `range` of (2 m) in turn and no corner cut. `on_point(i, point)` hears each reached.
 	move_along = function(points, opts)
 		opts = opts or {}
 		local p = request("nav.move_along", { points = points, range = opts.range })
 		if opts.on_point then
 			local function heard(e)
 				if e.id == p.id then
-					opts.on_point(e.index, points[e.index])
+					opts.on_point(e.index, point_at(points, e.index))
 				end
 			end
 			api.on("nav.point_reached", heard)
@@ -267,8 +400,11 @@ api.nav = {
 	follow = function(object, range)
 		return request("nav.follow", { object = id_or(object), range = range })
 	end,
-	face = function(heading)
-		return request("nav.face", { heading = heading })
+	-- `nav.face(heading, { at_once })`: turn to `heading` (degrees); `at_once`, set it on the
+	-- spot instead, standing or running.
+	face = function(heading, opts)
+		opts = opts or {}
+		return request("nav.face", { heading = heading, at_once = opts.at_once })
 	end,
 	-- `nav.jump{ ms, heading, walk, direction }`: face `heading` (when given), charge the jump for
 	-- `ms` (0 to 1000; the power bar is full at 1000) holding the walk key when `walk` and the
@@ -283,13 +419,18 @@ api.nav = {
 		})
 	end,
 	-- `nav.motion(kind, ms, { walk })`: hold one movement control (`forward`, `backward`,
-	-- `strafe_left`, `strafe_right`, `turn_left`, `turn_right`) for `ms`, then let go.
+	-- `strafe_left`, `strafe_right`, `turn_left`, `turn_right`) for `ms`, then let go; with no
+	-- `ms`, until `nav.release(kind)`.
 	motion = function(kind, ms, opts)
 		return request("nav.motion", {
 			kind = kind,
 			ms = ms,
 			walk = opts ~= nil and opts.walk and true or false,
 		})
+	end,
+	-- `nav.release(kind)`: let go of the control a motion with no `ms` holds.
+	release = function(kind)
+		hostcall("act.request", "nav.release", { kind = kind })
 	end,
 	autorun = function(on)
 		return request("nav.autorun", { on = on and true or false })
@@ -360,16 +501,70 @@ api.nav = {
 			},
 		})
 	end,
-	-- `nav.path(target)`: the walking route there as the client plans it, round walls and
+	-- `nav.path(target, opts)`: the walking route there as the client plans it, round walls and
 	-- through doors, without moving: a promise of `{ points, doors, length, complete }`. `target`
-	-- is an object, a place or `{ cell = 0x… }`.
-	path = function(target)
-		return request("nav.path", { target = journey_target(target) })
+	-- is an object, a place or `{ cell = 0x… }`; `opts.from` (an object or a place) plans it from
+	-- there, and `opts.near` (metres) ends it within that far of the target.
+	path = function(target, opts)
+		local from = opts ~= nil and opts.from or nil
+		return request("nav.path", {
+			target = journey_target(target),
+			from = from ~= nil and id_or(from) or nil,
+			near = opts ~= nil and opts.near or nil,
+		})
 	end,
-	-- `nav.sight(target [, from])`: whether a straight line from the character (or `from`) to an
-	-- object or a place is clear, a metre above each end; nil where the host cannot tell.
-	sight = function(target, from)
-		return hostcall("nav.sight", id_or(target), from ~= nil and id_or(from) or nil)
+	-- `nav.sight(target [, from [, opts]])`: whether a straight line from the character (or
+	-- `from`) to an object or a place is clear, a metre above each end; nil where the host cannot
+	-- tell. `opts` asks what `nav.sights` does of each line.
+	sight = function(target, from, opts)
+		if opts == nil then
+			return hostcall("nav.sight", id_or(target), from ~= nil and id_or(from) or nil)
+		end
+		local o = {}
+		for k, v in pairs(opts) do
+			o[k] = v
+		end
+		o.from = from
+		return sight_records({ target }, o)[1].clear
+	end,
+	-- `nav.sights(targets, opts)`: lines of sight to up to 64 objects or places at once, one record
+	-- per target in order: `{ clear, at, object }`, `{}` where the host cannot tell, or
+	-- `{ busy = true }` past the frame's budget. `opts`: `from`, `margin`, `creatures`, `height`,
+	-- `target_height`.
+	sights = sight_records,
+	-- `nav.walkable(from, to)`: whether a body walking straight from one object or place to
+	-- another gets there: `{ clear = true }`, or `{ clear = false, stop, why, object }`.
+	walkable = function(from, to)
+		return hostcall("nav.walkable", id_or(from), id_or(to))
+	end,
+	-- `nav.stand(place, opts)`: the place a body is put down to stand at or near an object or a
+	-- place, within `opts.within` metres: `{ at, ground, distance }`, or `{}` where none is that
+	-- near.
+	stand = function(place, opts)
+		return hostcall("nav.stand", id_or(place), opts)
+	end,
+	-- `nav.ray(from, to, opts)`: where a ray between two objects or places first meets something:
+	-- `{ clear = true }`, or `{ clear = false, at, what, object, normal }`.
+	ray = function(from, to, opts)
+		return hostcall("nav.ray", id_or(from), id_or(to), opts)
+	end,
+	-- `nav.where(place)`: a promise of what ground an object or a place is on:
+	-- `{ kind, landblock, cell, area }`, two places with the same `area` joined by walking.
+	where = function(place)
+		return request("nav.where", { place = id_or(place) })
+	end,
+	-- `nav.shot(from, to, opts)`: whether a projectile launched at `opts.speed` metres a second
+	-- reaches from one object or place to another, along what arc, and whether the arc is clear:
+	-- `{ reach = false }`, or `{ reach = true, angle, apex, seconds, clear, at, what, object }`.
+	-- `opts`: `speed`, `high` (the lob), `straight` (no fall), `radius`, `height`,
+	-- `target_height`.
+	shot = function(from, to, opts)
+		return hostcall("nav.shot", id_or(from), id_or(to), opts)
+	end,
+	-- `nav.rooms(place)`: a promise of the rooms of the dungeon or building an object or a place is
+	-- in, and the ways between them: `{ kind, rooms, ways }`.
+	rooms = function(place)
+		return request("nav.rooms", { place = id_or(place) })
 	end,
 	-- The journey this plugin has under way, or nil.
 	journey = function()
@@ -391,12 +586,16 @@ api.nav = {
 	knowledge = function()
 		return hostcall("nav.knowledge")
 	end,
+	-- The portals this world's store knows. `filter` (optional): `name`, `landblock`, `near`,
+	-- `within`, `limit` and `from`. With nothing that narrows it, a page: the 100 nearest (or
+	-- `limit`, at most 250) from the `from`th; the next page is `from + limit`.
 	known_portals = function(filter)
 		return hostcall("nav.known_portals", filter)
 	end,
 	-- The places the client knows of this world: those the game's data names (towns, landmarks
 	-- and houses, `source = "data"`), and those it learned by sight or the server publishes.
-	-- `filter` (optional) as `known_portals`'s, and `kind`, a kind or a list of kinds.
+	-- `filter` (optional) as `known_portals`'s, paged the same way, and `kind`, a kind or a list
+	-- of kinds.
 	known_places = function(filter)
 		return hostcall("nav.known_places", filter)
 	end,
@@ -476,7 +675,8 @@ api.markers = {
 -- `draw.ring{ object|position, radius, … }`, `draw.square{ object|position, radius, … }`,
 -- `draw.text{ object|position, label, height, color }`,
 -- `draw.path{ points, look, image, width, height, color, glow, fade, drift, reach, from_player }`
--- (kept by the host, which draws it from the character on and moves it as time passes); each
+-- (kept by the host, which draws it from the character on and moves it as time passes; its points
+-- a list of places, or packed lists of numbers handed over as they are); each
 -- answers a handle with `:remove()`. What stands in front of a shape hides it unless it says
 -- `on_top = true`.
 local function shape(name)
@@ -493,6 +693,11 @@ api.draw = {
 	square = shape("square"),
 	text = shape("text"),
 	path = shape("path"),
+	-- `draw.batch{ lines, rings, triangles, on_top }`: the plugin's whole batch of world drawing,
+	-- replacing the one before; nil draws none.
+	batch = function(t)
+		hostcall("overlay.batch", t)
+	end,
 	clear = function()
 		hostcall("overlay.clear", "shape")
 	end,
@@ -676,6 +881,15 @@ api.game = {
 	player_int = function(key)
 		return hostcall("player.int", key)
 	end,
+	-- The ambient light the world is drawn with (`world.light`): `{ ambient, without_floor, floor }`,
+	-- each `0xRRGGBB`; nil while no world is drawn.
+	light = function()
+		return hostcall("world.light")
+	end,
+	-- A floor under that light, `0xRRGGBB`, from the next frame; 0 takes it away.
+	light_floor = function(floor)
+		hostcall("world.light_floor", floor)
+	end,
 	inventory = setmetatable({
 		-- Every item the player holds, as handles: a new list each call, of ids asked of the host
 		-- once an entry.
@@ -717,9 +931,16 @@ api.game.data = {
 	end,
 }
 
+-- Sounds (`audio.play`): `audio.play(sound, volume)` plays one of the game's own by its id, or a
+-- WAV file of the package by its path, once, at a volume from 0 to 1 (1 when absent).
+api.audio = {
+	play = function(sound, volume)
+		hostcall("audio.play", sound, volume)
+	end,
+}
 
 -- The game's own panels (`retail_ui`): hide, show or move one; `reset` gives it back as the
--- player had it.
+-- player had it. `open` and `close` one of its pages; `pages` says which there are and are open.
 api.retail_ui = {
 	panels = { "chat", "vitals", "side_vitals", "toolbar", "radar", "panels", "environment", "combat",
 		"power_bar", "examination" },
@@ -737,6 +958,15 @@ api.retail_ui = {
 	end,
 	reset = function(panel)
 		hostcall("retail_ui.reset", panel)
+	end,
+	open = function(page)
+		return hostcall("retail_ui.open", page)
+	end,
+	close = function(page)
+		return hostcall("retail_ui.close", page)
+	end,
+	pages = function()
+		return hostcall("retail_ui.pages")
 	end,
 }
 
@@ -856,6 +1086,45 @@ builtin["dereth.nav"] = function()
 		return indices, places
 	end
 
+	-- A stretch's places packed for the host, as parallel lists of numbers: by map coordinates
+	-- where every place has them, else by cell and offset where every place has a cell, each list
+	-- as the host reads a place's field (a height or an offset not given is 0). Nil where they
+	-- are of two forms or a field is not a number the packed form takes: those go as they are.
+	local function packed(places)
+		local function number(v)
+			return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+		end
+		local by_map = true
+		for _, p in ipairs(places) do
+			if p.ns == nil or p.ew == nil then
+				by_map = false
+				break
+			end
+		end
+		local fields = by_map and { "ns", "ew", "z" } or { "cell", "x", "y", "z" }
+		local lists = {}
+		for _, f in ipairs(fields) do
+			lists[f] = {}
+		end
+		for k, p in ipairs(places) do
+			if not by_map and p.ns ~= nil and p.ew ~= nil then
+				-- The host reads this one by its map coordinates, the others by their cells.
+				return nil
+			end
+			for _, f in ipairs(fields) do
+				local v = p[f]
+				if v == nil and f ~= "ns" and f ~= "ew" and f ~= "cell" then
+					v = 0
+				end
+				if not number(v) or (f == "cell" and (v % 1 ~= 0 or v < 0 or v > 0xFFFFFFFF)) then
+					return nil
+				end
+				lists[f][k] = v
+			end
+		end
+		return lists
+	end
+
 	-- Run one stretch from `i`, telling `on_point` each point short of its last as it is passed.
 	-- It is broken off where the rest is to be walked otherwise: the next leg to be planned
 	-- round what stands in it, the point's `on_point` still at work (the character waits for
@@ -865,7 +1134,7 @@ builtin["dereth.nav"] = function()
 		local indices, places = stretch(route, i, step)
 		local passed, cut, busy, failed = 0, false, false, nil
 		local move
-		move = api.nav.move_along(places, {
+		move = api.nav.move_along(packed(places) or places, {
 			range = range,
 			on_point = function(k)
 				if cut or k >= #places then
@@ -3885,15 +4154,38 @@ builtin["dereth.expr"] = function()
 		return list_of(out)
 	end
 
-	-- Quests: the server's quest list (`/myquests`), read from its lines as they arrive ---------------
+	-- Quests: the server's quest list (`@myquests`). Where the host keeps it (`quests.flags`), from
+	-- the host's reading of it; elsewhere read from its lines as they arrive ------------------------
 
 	local quests = { flags = {}, refreshing = false, listening = false }
 	X.quests = quests
+	-- The host's flags, keyed as the expressions name them.
+	local function take_flags()
+		local answer = api.quests.flags()
+		if answer == nil then
+			return
+		end
+		local flags = {}
+		for _, f in ipairs(answer.flags or {}) do
+			flags[string.lower(f.name)] = {
+				solves = f.solves,
+				last = f.last_solved,
+				max = f.max_solves or 0,
+				delta = f.delay or 0,
+			}
+		end
+		quests.flags = flags
+	end
 	local function listen_quests()
 		if quests.listening then
 			return
 		end
 		quests.listening = true
+		if api.host.has("quests.flags") then
+			take_flags()
+			api.on("quests.flags_changed", take_flags)
+			return
+		end
 		api.on("chat.line", function(e)
 			local name, solves, last, rest = string.match(e.text or "", '^(%S+) %- (%d+) solves %((%d+)%)(.*)$')
 			if name ~= nil then
@@ -3910,11 +4202,21 @@ builtin["dereth.expr"] = function()
 			end
 		end)
 	end
-	-- `expr.refresh_quests()`: ask the server for the character's quest list (needs `chat.send`).
+	-- `expr.refresh_quests()`: ask the server for the character's quest list (two chat lines of the
+	-- plugin's allowance where the host keeps the list, one elsewhere).
 	function X.refresh_quests()
 		listen_quests()
 		quests.refreshing = true
-		api.chat.command("/myquests")
+		if api.host.has("quests.flags") then
+			api.quests.refresh_flags():next(function()
+				quests.refreshing = false
+				take_flags()
+			end, function()
+				quests.refreshing = false
+			end)
+		else
+			api.chat.command("/myquests")
+		end
 	end
 	local function quest(flag)
 		listen_quests()

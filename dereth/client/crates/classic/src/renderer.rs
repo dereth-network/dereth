@@ -1377,6 +1377,7 @@ fn push_batch(
         sampler: OverlaySampler::POINT_CLAMP,
         depth: OverlayDepth::Over,
         vertices: vertices.to_vec(),
+        clip: None,
     });
 }
 

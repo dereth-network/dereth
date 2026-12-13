@@ -1,4 +1,9 @@
 says = "A canvas declared with pointer = true tells its plugin, as ui.canvas, the wheel turned over it and a drag across it, with the pointer, the notches and the drag in the canvas's own pixels."
+[case]
+profile = "ui"
+since = "0.6"
+game = "dereth"
+needs = ["input.canvas", "world.scripted"]
 [[step]]
 after = 0
 canvas = "map.c"

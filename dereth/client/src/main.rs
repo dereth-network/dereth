@@ -133,6 +133,7 @@ fn run_with(
             .and_then(|exe| dereth_client::plugins::bundled_dir_for(&exe)),
         watch: cfg.plugin_dev,
         policy: cfg.plugin_policy.clone(),
+        call_budget_ms: None,
     });
 
     let nav_published = cfg.nav_published.clone();

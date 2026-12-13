@@ -1,0 +1,7 @@
+id = "conformance.quests-flags-expressions"
+name = "Conformance: quest flags in expressions"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["quests.flags"]

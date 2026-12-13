@@ -13,6 +13,17 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+- New plugin functionality:
+  - plugins can draw windows of their own;
+  - they can read a vendor's terms, open the game's own windows, and take items dragged onto them;
+  - they can draw in the world, turn the camera and brighten dark dungeons; new Pick for Plugins key;
+  - they can read and use your shortcut bar, and set keys when you ask;
+  - they can read your contracts and quest flags;
+  - they can play sounds, and know lines of sight, missile arcs and rooms;
+  - they can answer fellowship invitations, allegiance oaths and Yes/No questions for you;
+  - they can share a status board, and tell who changed the selection;
+  - their actions no longer wait in line, and their movement turns while running;
+  - a plugin made for a newer client says so when it can't load.
 - On a Mac, the client opened in the background stays behind.
 - Learned places and portals now survive crashes and two clients at once.
 - Dungeon journeys now take the same ledge for a drop every time.

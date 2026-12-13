@@ -202,6 +202,9 @@ pub enum Command {
     Plugin(PluginCommand),
     /// `ui ...` -- a plugin window's tree, or a player's input on it.
     Ui(UiCommand),
+    /// `immediate ...` -- the plugins' windows of their own drawing as kept, or the player's input
+    /// on them.
+    Immediate(ImmediateCommand),
     /// `chat` -- the lines queued for the chat windows since the last `chat`.
     Chat,
     /// `replay [<secs>]` -- carry on feeding the recording `login` stopped in, at its recorded
@@ -235,6 +238,25 @@ pub enum PluginCommand {
     List,
     /// `plugin console <id>`: the plugin's console lines.
     Console(String),
+}
+
+/// `immediate ...`: the plugins' windows of their own drawing, kept on an 800 by 600 screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImmediateCommand {
+    /// `immediate dump`: what is kept of them, as the conformance suite writes it.
+    Dump,
+    /// `immediate pointer <x> <y>`: the pointer moves there.
+    Pointer(f32, f32),
+    /// `immediate press <x> <y> [left|right|middle]`: a click there.
+    Press(f32, f32, String),
+    /// `immediate key <name> [ctrl] [shift] [alt]`: a key pressed and let go, with those held.
+    Key(String, bool, bool, bool),
+    /// `immediate type <text>`: the player types text.
+    Type(String),
+    /// `immediate paste <text>`: the paste keystroke, that text on the clipboard.
+    Paste(String),
+    /// `immediate copied`: what the plugins copied to the clipboard since the last time.
+    Copied,
 }
 
 /// What `ui` does.
@@ -576,6 +598,46 @@ fn parse_args(n: usize, verb: &str, args: &[&str]) -> Result<Command, ScriptErro
         ("plugin", ["list"]) => Ok(Command::Plugin(PluginCommand::List)),
         ("plugin", ["console", id]) => Ok(Command::Plugin(PluginCommand::Console((*id).to_owned()))),
         ("plugin", _) => Err(err(n, "plugin takes load <folder>, unload <id>, reload <id>, list or console <id>")),
+        ("immediate", ["dump"]) => Ok(Command::Immediate(ImmediateCommand::Dump)),
+        ("immediate", ["copied"]) => Ok(Command::Immediate(ImmediateCommand::Copied)),
+        ("immediate", ["pointer" | "press", x, y, rest @ ..]) if rest.len() <= 1 => {
+            let num = |v: &str| {
+                v.parse::<f32>()
+                    .map_err(|_| err(n, format!("immediate: {v:?} is not a number")))
+            };
+            let (x, y) = (num(x)?, num(y)?);
+            if args[0] == "pointer" {
+                if !rest.is_empty() {
+                    return Err(err(n, "immediate pointer takes <x> <y>"));
+                }
+                Ok(Command::Immediate(ImmediateCommand::Pointer(x, y)))
+            } else {
+                let button = rest.first().copied().unwrap_or("left");
+                if !matches!(button, "left" | "right" | "middle") {
+                    return Err(err(n, format!("immediate press: no button {button:?}")));
+                }
+                Ok(Command::Immediate(ImmediateCommand::Press(x, y, button.to_owned())))
+            }
+        }
+        ("immediate", ["key", key, mods @ ..]) => {
+            let held = |m: &str| mods.contains(&m);
+            if let Some(m) = mods.iter().find(|m| !matches!(**m, "ctrl" | "shift" | "alt")) {
+                return Err(err(n, format!("immediate key: {m:?} is not ctrl, shift or alt")));
+            }
+            Ok(Command::Immediate(ImmediateCommand::Key(
+                (*key).to_owned(),
+                held("ctrl"),
+                held("shift"),
+                held("alt"),
+            )))
+        }
+        ("immediate", ["type", text @ ..]) if !text.is_empty() => {
+            Ok(Command::Immediate(ImmediateCommand::Type(text.join(" "))))
+        }
+        ("immediate", ["paste", text @ ..]) if !text.is_empty() => {
+            Ok(Command::Immediate(ImmediateCommand::Paste(text.join(" "))))
+        }
+        ("immediate", _) => Err(err(n, "immediate takes dump, copied, pointer <x> <y>, press <x> <y> [button], key <name> [ctrl] [shift] [alt], type <text> or paste <text>")),
         ("ui", ["dump"]) => Ok(Command::Ui(UiCommand::Dump)),
         ("ui", ["layout"]) => Ok(Command::Ui(UiCommand::Layout)),
         ("ui", ["click", plugin, window, node]) => Ok(Command::Ui(UiCommand::Click {
@@ -652,6 +714,40 @@ mod tests {
         assert!(parse("answer maybe").is_err());
         assert!(parse("plugin").is_err());
         assert!(parse("ui set a b c").is_err());
+    }
+
+    #[test]
+    fn the_commands_on_plugins_own_windows_parse() {
+        assert_eq!(
+            parse(
+                "immediate press 150 150\nimmediate press 1.5 2 right\nimmediate pointer 3 4\n\
+                 immediate key escape\nimmediate key c ctrl shift\nimmediate type hello there\n\
+                 immediate paste x\nimmediate dump\nimmediate copied\n"
+            )
+            .expect("parses"),
+            vec![
+                Command::Immediate(ImmediateCommand::Press(150.0, 150.0, "left".into())),
+                Command::Immediate(ImmediateCommand::Press(1.5, 2.0, "right".into())),
+                Command::Immediate(ImmediateCommand::Pointer(3.0, 4.0)),
+                Command::Immediate(ImmediateCommand::Key("escape".into(), false, false, false)),
+                Command::Immediate(ImmediateCommand::Key("c".into(), true, true, false)),
+                Command::Immediate(ImmediateCommand::Type("hello there".into())),
+                Command::Immediate(ImmediateCommand::Paste("x".into())),
+                Command::Immediate(ImmediateCommand::Dump),
+                Command::Immediate(ImmediateCommand::Copied),
+            ]
+        );
+        for bad in [
+            "immediate",
+            "immediate press 1",
+            "immediate press a b",
+            "immediate press 1 2 thumb",
+            "immediate pointer 1 2 left",
+            "immediate key c meta",
+            "immediate type",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -26,4 +26,4 @@ license = "MIT"
 
 [capabilities]
 required = ["nav.moveto", "ui.window"]
-optional = ["nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes"]
+optional = ["nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes", "status"]

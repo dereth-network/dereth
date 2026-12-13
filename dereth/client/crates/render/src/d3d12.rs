@@ -201,6 +201,9 @@ pub struct Gpu {
     sharp_lod_bias: bool,
     /// The part of the target the frames draw into as a screen of their own, while one is set.
     pub(crate) inset: std::cell::Cell<Option<dereth_primitives::Inset>>,
+    /// The viewport set this frame, which a scissor taken away goes back to; `None` for the
+    /// whole target, as the frame began.
+    viewport_now: std::cell::Cell<Option<crate::camera::Viewport>>,
     bound_sampler: std::cell::Cell<Option<u32>>,
     rtv_size: u32,
     srv_size: u32,
@@ -482,6 +485,7 @@ impl Gpu {
             texture_filtering: crate::sampler::STARTUP_FILTERING,
             sharp_lod_bias: false,
             inset: std::cell::Cell::new(None),
+            viewport_now: std::cell::Cell::new(None),
             bound_sampler: std::cell::Cell::new(None),
             rtv_size,
             srv_size,
@@ -1235,6 +1239,7 @@ impl Gpu {
     /// # Errors
     /// Any failure from the runtime; [`RenderError::DeviceLost`] when the device is gone.
     pub fn begin_frame(&mut self) -> Result<(), RenderError> {
+        self.viewport_now.set(None);
         let begun = self.begin_frame_on_device();
         begun.map_err(|e| self.explain_loss(e))
     }
@@ -2711,6 +2716,7 @@ impl Gpu {
         if v.width == 0 || v.height == 0 {
             return;
         }
+        self.viewport_now.set(Some(v));
         // SAFETY: the list is open and the rectangle is inside the render target, which
         // `clamp_viewport` above guarantees.
         unsafe {
@@ -2740,6 +2746,39 @@ impl Gpu {
             width: self.config.width,
             height: self.config.height,
         });
+    }
+
+    /// Draw only inside `clip`, within the viewport, until the next scissor or viewport; `None`
+    /// takes the clip away, back to the viewport's edges. A clip outside the viewport is an empty
+    /// rectangle, which draws nothing.
+    #[track_caller]
+    pub fn set_scissor(&self, clip: Option<crate::camera::Viewport>) {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a scissor")
+        {
+            return;
+        }
+        let whole = crate::camera::Viewport {
+            x: 0,
+            y: 0,
+            width: self.config.width,
+            height: self.config.height,
+        };
+        let viewport = self.viewport_now.get().unwrap_or(whole);
+        let s = clip.map_or(viewport, |c| {
+            crate::camera::intersect_viewports(c, viewport)
+        });
+        // SAFETY: the list is open and the rectangle lies within the viewport, which lies within
+        // the render target; an empty rectangle is allowed and draws nothing.
+        unsafe {
+            self.list.RSSetScissorRects(&[RECT {
+                left: s.x as i32,
+                top: s.y as i32,
+                right: (s.x + s.width) as i32,
+                bottom: (s.y + s.height) as i32,
+            }]);
+        }
     }
 
     /// The client's clear restricted to one rectangle -- **depth only**.

@@ -6,17 +6,75 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use auberean_client_contract::event::{
-    ChatEvent, EffectEvent, GameEvent, SessionEvent, TradeEvent,
+    ChatEvent, ChatLine, EffectEvent, GameEvent, SessionEvent, TradeEvent,
 };
 use auberean_client_contract::session::{Character, CharacterList, Phase};
 use auberean_client_contract::{Action, ChatWindowAction, SocialAction};
 
-use crate::common::{frame, host, host_with, package, printed, Shared, Stores, TestClock};
+use crate::common::{
+    frame, host, host_configured, host_with, package, printed, Shared, Stores, TestClock,
+};
 
 /// Active before the world and in it, so a test need not enter the world.
 const EVERYWHERE: &str = "contexts = [\"pregame\", \"world\"]\n";
 
 const PLAYER: u64 = 0x2130_0000_0000_0001;
+
+/// The conformance suite's plugin that checks every capability the host has is backed: each
+/// event a capability brings, from the plugin API's own table, can be heard where the host offers
+/// that capability.
+fn capabilities_backed_plugin() -> String {
+    let rows: String = dereth_plugin_api::HostCapability::ALL
+        .iter()
+        .filter(|c| !c.events().is_empty())
+        .map(|c| {
+            let quoted: Vec<String> = c.events().iter().map(|e| format!("\"{e}\"")).collect();
+            format!("\t[\"{}\"] = {{ {} }},\n", c.name(), quoted.join(", "))
+        })
+        .collect();
+    format!(
+        r#"local brings = {{
+{rows}}}
+local names = {{}}
+for name in pairs(brings) do
+	table.insert(names, name)
+end
+table.sort(names)
+local offered = 0
+for _, name in ipairs(names) do
+	if host.has(name) then
+		offered = offered + 1
+		for _, event in ipairs(brings[name]) do
+			local ok, err = pcall(on, event, function() end)
+			if not ok then
+				print(name, "names", event, "but it cannot be heard:", err)
+			end
+		end
+	end
+end
+print("checked", offered > 0)
+"#
+    )
+}
+
+/// Each capability an Auberean host may offer lets a plugin hear every event it brings: the
+/// conformance suite's case, run by a host offering every capability the game names.
+///
+/// Behaviour: plugins.host.every-capability-a-host-names-is-backed
+#[test]
+fn every_capability_an_auberean_host_may_offer_is_backed() {
+    let mut h = host_configured(Shared::default(), Stores::default(), |c| {
+        c.capabilities = dereth_plugin_api::Game::Auberean.capabilities().to_vec();
+    });
+    h.request_load(package(
+        "test.backed",
+        "auberean",
+        "",
+        &capabilities_backed_plugin(),
+    ));
+    frame(&mut h, 0.0, Phase::World, &[]);
+    assert_eq!(printed(&mut h)[0], "test.backed: checked\ttrue");
+}
 
 /// A manifest for Auberean loads and runs; one for Dereth (or naming no game, which is Dereth's)
 /// is refused with the reason told, and only the first is listed.
@@ -87,6 +145,49 @@ fn the_games_events_reach_the_handlers_listening_in_the_order_told() {
             "test.ears: listed Tester 0x2130000000000001",
             "test.ears: 0x00000000000000ab says hello",
             "test.ears: accepted by 0x2130000000000001",
+        ]
+    );
+}
+
+/// A chat line reaches a plugin as the chat window shows it, a row: without the line break the
+/// game's text ends in (and the carriage return before it, where there is one), a break inside
+/// it kept, and a text with no break at its end as it is.
+///
+/// Behaviour: plugins.host.the-games-events-reach-handlers-in-order
+#[test]
+fn a_chat_line_reaches_a_plugin_without_the_line_break_that_ends_it() {
+    let mut h = host();
+    h.request_load(package(
+        "test.lines",
+        "auberean",
+        EVERYWHERE,
+        r#"on("chat.line", function(e) print("[" .. e.text .. "]") end)"#,
+    ));
+    frame(&mut h, 0.0, Phase::World, &[]);
+    printed(&mut h);
+    let line = |text: &str| {
+        GameEvent::Chat(ChatEvent::Line(ChatLine {
+            kind: 4,
+            about: None,
+            text: text.into(),
+        }))
+    };
+    let events = [
+        line("You hear a bell.\n"),
+        line("First row\nSecond row\n"),
+        line("Written on Windows\r\n"),
+        line("No break at its end"),
+        line("A blank row after it\n\n"),
+    ];
+    frame(&mut h, 0.1, Phase::World, &events);
+    assert_eq!(
+        printed(&mut h),
+        [
+            "test.lines: [You hear a bell.]",
+            "test.lines: [First row\nSecond row]",
+            "test.lines: [Written on Windows]",
+            "test.lines: [No break at its end]",
+            "test.lines: [A blank row after it\n]",
         ]
     );
 }

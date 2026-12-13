@@ -369,7 +369,10 @@ fn the_buffbot_buys_its_components_again_when_low_and_goes_back_to_its_post() {
             name: "Tester the Archmage".into(),
             obj_type: item_type::CREATURE,
             place: Some((START_NS, START_EW + 40.0 / 240.0)),
-            vendor: Some(ScriptedVendor { buys: 0 }),
+            vendor: Some(ScriptedVendor {
+                buys: 0,
+                ..Default::default()
+            }),
             ..ScriptedObject::default()
         },
         ScriptedObject {

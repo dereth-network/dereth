@@ -21,6 +21,7 @@
 
 pub mod audit;
 pub mod capability;
+pub mod checked;
 pub mod draw;
 pub mod engine;
 pub mod event;
@@ -34,7 +35,7 @@ pub mod ui;
 pub mod value;
 pub mod version;
 
-pub use capability::HostCapability;
+pub use capability::{Backing, HostCapability};
 pub use engine::{
     CallError, HostCalls, Limits, ScriptEngine, ScriptError, ScriptErrorKind, ScriptInstance,
     VmClock,
@@ -42,7 +43,7 @@ pub use engine::{
 pub use event::Event;
 pub use game::Game;
 pub use manifest::{Context, Manifest, ManifestError, PluginId};
-pub use permission::{AutoDomain, Permission};
+pub use permission::{AutoDomain, Availability, Permission};
 pub use policy::{DomainRule, WorldPolicy};
 pub use ui::{NodeKind, UiError, UiNode};
 pub use value::Value;

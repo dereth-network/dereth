@@ -1,5 +1,7 @@
 //! What the tests share: packages made from text, a host running Auberean's bindings, a clock the
-//! test moves, stores the test can read, and frames made by hand.
+//! test moves, stores the test can read, and frames made by hand. Every event the host delivers is
+//! held to the shape the plugin API's schema declares for Auberean, and each frame fails the test
+//! on one that is not.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -12,7 +14,8 @@ use auberean_client_contract::view::View;
 use auberean_client_contract::Action;
 use auberean_client_runtime::frame_hook::HookFrame;
 use auberean_plugin_host::{bindings, HostConfig, Package, PluginHost, PluginStorage, VmClock};
-use dereth_plugin_api::Limits;
+use dereth_plugin_api::checked::{assert_shapes, Checked};
+use dereth_plugin_api::{Game, Limits};
 use dereth_plugin_lua::{Bindings, LuauEngine};
 
 /// Auberean's bindings for the Luau engine.
@@ -89,12 +92,32 @@ pub fn limits() -> Limits {
     }
 }
 
-/// A host with Auberean's Luau engine, the clock and the stores given.
+/// A host with Auberean's Luau engine, the clock and the stores given; the engine holds each event
+/// to its declared shape ([`Checked`]).
 pub fn host_with(clock: Shared, stores: Stores) -> PluginHost {
+    host_configured(clock, stores, |_| {})
+}
+
+/// A host as [`host_with`] makes it, its configuration changed by `f`.
+pub fn host_configured(
+    clock: Shared,
+    stores: Stores,
+    f: impl FnOnce(&mut HostConfig),
+) -> PluginHost {
     let mut config = HostConfig::new("test-host", "1.0");
     config.limits = limits();
-    PluginHost::new(config, Box::new(clock), Box::new(stores))
-        .with_engine(Box::new(LuauEngine::new(AUBEREAN)))
+    f(&mut config);
+    PluginHost::new(config, Box::new(clock), Box::new(stores)).with_engine(Box::new(Checked::new(
+        Game::Auberean,
+        Box::new(LuauEngine::new(AUBEREAN)),
+    )))
+}
+
+/// Step `host` through `f`, then fail on any event it delivered that is not the shape the schema
+/// declares.
+pub fn step(host: &mut PluginHost, f: &mut HookFrame<'_>) {
+    host.step(f);
+    assert_shapes();
 }
 
 /// A host whose clock stands still, with stores in memory.
@@ -105,7 +128,7 @@ pub fn host() -> PluginHost {
 /// One frame at `t` in `phase` with `events`: the actions the plugins asked for.
 pub fn frame(host: &mut PluginHost, t: f64, phase: Phase, events: &[GameEvent]) -> Vec<Action> {
     let mut f = HookFrame::new(events, t, t, phase);
-    host.step(&mut f);
+    step(host, &mut f);
     f.take_actions()
 }
 
@@ -118,7 +141,7 @@ pub fn frame_seeing(
     view: &View,
 ) -> Vec<Action> {
     let mut f = HookFrame::new(events, t, t, phase).with_view(view);
-    host.step(&mut f);
+    step(host, &mut f);
     f.take_actions()
 }
 

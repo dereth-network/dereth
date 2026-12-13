@@ -43,6 +43,21 @@ pub fn clamp_viewport(v: Viewport, target_w: u32, target_h: u32) -> Viewport {
     }
 }
 
+/// Where `a` and `b` overlap; an empty rectangle (no width or no height) where they don't.
+#[must_use]
+pub fn intersect_viewports(a: Viewport, b: Viewport) -> Viewport {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x.saturating_add(a.width)).min(b.x.saturating_add(b.width));
+    let y1 = (a.y.saturating_add(a.height)).min(b.y.saturating_add(b.height));
+    Viewport {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
+    }
+}
+
 /// The game viewport -- the 3D viewport is the display with
 /// the docked UI bars subtracted. Only the *name* of the edge enum is unconfirmed.
 ///

@@ -1,0 +1,21 @@
+says = "A plugin changes the shortcut bar only after the player's gesture: an object goes into a slot as the player's drop there would put it, and a slot is emptied, each settled when the bar shows it."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 3
+[[object]]
+id = 0x80000021
+name = "Stone"
+type = "misc"
+container = "player"
+[[step]]
+after = 1
+say = "/pin"
+[expect]
+status = "running"
+console = ["automated shortcut\tfalse", "out of range\tfalse", "empty slot\tfalse", "pin\ttrue\tnil", "unpin\ttrue\tnil"]
+sent = ["add_shortcut 2 0x80000021", "remove_shortcut 2"]

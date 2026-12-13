@@ -118,6 +118,8 @@ pub struct HorizonFrontEnd {
     pub frame_input: InputFrame,
     list: DrawList,
     overlay: Overlay,
+    /// A question stood over everything last frame.
+    asking: bool,
     /// The requests no step of the interface took, for the runtime's own owners.
     pub outbox: Outbox,
     last_time: Option<f64>,
@@ -230,6 +232,8 @@ pub struct HorizonFrontEnd {
     focus_enabled: [bool; 14],
     /// Gamepad mode's state.
     pub pad_mode: pad_mode::PadMode,
+    /// An item to put in the player's hand at the next frame, as though picked up from its tile.
+    carry_asked: Option<ObjectId>,
 }
 
 impl HorizonFrontEnd {
@@ -248,6 +252,7 @@ impl HorizonFrontEnd {
             frame_input: InputFrame::default(),
             list: DrawList::default(),
             overlay: Overlay::default(),
+            asking: false,
             outbox: Outbox::owned(),
             last_time: None,
             preview_clock: None,
@@ -303,6 +308,7 @@ impl HorizonFrontEnd {
             chat_words: None,
             focus_enabled: [true; 14],
             pad_mode: pad_mode::PadMode::default(),
+            carry_asked: None,
         }
     }
 
@@ -754,6 +760,9 @@ impl HorizonFrontEnd {
         let in_game = self.in_gameplay();
         let chat = hold_early_chat(&mut self.early_chat, in_game, entering, chat);
         let mut state = crate::state::snapshot(cx, chat);
+        if let Some(item) = self.carry_asked.take() {
+            self.carry_now(&state, item);
+        }
         state.renderers = cx.renderer_status();
         state.full_screen = cx.full_screen_offered().then(|| cx.full_screen());
         #[cfg(feature = "fidelity")]
@@ -948,6 +957,8 @@ impl HorizonFrontEnd {
         let out = self
             .ui
             .frame(&mut self.list, screen_f, dt, &state, &mut self.frame_input);
+        self.overlay.split_at(out.questions_from);
+        self.asking = out.asking;
         self.examine_open = self
             .ui
             .windows
@@ -1250,6 +1261,14 @@ impl HorizonFrontEnd {
             self.host_reply = None;
         }
         self.host_question = question;
+    }
+
+    /// Whether a question stood over everything last frame (a modal prompt, one of the
+    /// interface's own questions, the plugin host's, or the lost connection's box): the plugins'
+    /// own windows under it take no input.
+    #[must_use]
+    pub fn asking(&self) -> bool {
+        self.asking
     }
 
     /// The plugin host's question this interface shows.
@@ -1839,6 +1858,19 @@ impl HorizonFrontEnd {
         self.overlay.draw(present)
     }
 
+    /// As [`Self::draw`], with `between` over the interface's windows and under its questions
+    /// (the game's, the interface's own and the plugin host's).
+    ///
+    /// # Errors
+    /// Whatever the device answers.
+    pub fn draw_with<P: dereth_client_runtime::present::Presentation + ?Sized>(
+        &self,
+        present: &mut P,
+        between: &[dereth_client_contract::overlay::OverlayItem],
+    ) -> Result<(), dereth_client_runtime::present::PresentError> {
+        self.overlay.draw_with(present, between)
+    }
+
     /// What the overlay has drawn so far.
     #[must_use]
     pub fn overlay_stats(&self) -> crate::draw::OverlayStats {
@@ -1859,6 +1891,30 @@ impl HorizonFrontEnd {
     /// The game's panels the plugins hide or move this frame ([`crate::retail_ui`]).
     pub fn set_retail_ui(&mut self, asked: &[crate::retail_ui::Ask]) {
         crate::retail_ui::follow(&mut self.ui, asked);
+    }
+
+    /// The game's pages plugins may open (`retail_ui.open`), each with whether it is open: those
+    /// Horizon has a window for.
+    #[must_use]
+    pub fn retail_pages(&self) -> Vec<(String, bool)> {
+        RETAIL_PAGES
+            .iter()
+            .filter(|(_, id)| self.ui.windows.offers(*id))
+            .map(|(page, id)| ((*page).to_owned(), self.ui.windows.is_open(*id)))
+            .collect()
+    }
+
+    /// A plugin opens (at the next frame, as a key would) or closes one of the game's pages. A page
+    /// Horizon has no window for is left alone.
+    pub fn set_retail_page(&mut self, page: &str, open: bool) {
+        let Some((_, id)) = RETAIL_PAGES.iter().find(|(p, _)| *p == page) else {
+            return;
+        };
+        if open {
+            self.ui.windows.open_later(*id);
+        } else {
+            self.ui.windows.close(*id);
+        }
     }
 
     /// What the player did on the plugins' windows, HUDs and bar since the last call.
@@ -1898,6 +1954,74 @@ impl HorizonFrontEnd {
             .size_hint(plugin, window, width, height);
     }
 
+    /// The item the player carries in hand, picked up from a tile and dragged, or asked for with
+    /// [`Self::carry`]; none while a shortcut, a spell or a control is dragged.
+    #[must_use]
+    pub fn carried(&self) -> Option<ObjectId> {
+        self.carry_asked.or_else(|| {
+            self.ui
+                .drag
+                .as_ref()
+                .filter(|d| {
+                    d.active
+                        && d.from_shortcut.is_none()
+                        && d.spell.is_none()
+                        && d.stance.is_none()
+                        && d.command.is_none()
+                })
+                .map(|d| d.item)
+        })
+    }
+
+    /// Put `item` in the player's hand at the next frame, lifted as a drag of its tile is, with
+    /// the button held: the release drops it where it lands. An item not among the player's own
+    /// (in a pack or worn) is not taken.
+    pub fn carry(&mut self, item: ObjectId) {
+        self.carry_asked = Some(item);
+    }
+
+    fn carry_now(&mut self, state: &crate::ui::game::GameState, item: ObjectId) {
+        let Some(it) = state
+            .pack
+            .iter()
+            .chain(state.equipped.iter())
+            .chain(
+                state
+                    .side_packs
+                    .iter()
+                    .flat_map(|(pack, items)| std::iter::once(pack).chain(items.iter())),
+            )
+            .find(|i| i.id == item)
+        else {
+            return;
+        };
+        self.ui.drag = Some(crate::ui::Drag {
+            item,
+            look: Some(it.clone()),
+            spell_look: None,
+            from_shortcut: None,
+            icon: it.ac_icon,
+            origin: self.frame_input.mouse,
+            active: true,
+            on_click: None,
+            spell: None,
+            from_spell_slot: None,
+            component: false,
+            stance: None,
+            command: None,
+        });
+        self.frame_input.down[0] = true;
+    }
+
+    /// Something outside the interface took the item in hand as the button was let go: it drops
+    /// nowhere.
+    pub fn carried_taken(&mut self) {
+        if self.carried().is_some() {
+            self.carry_asked = None;
+            self.ui.drag = None;
+        }
+    }
+
     /// The interface is put away for another: every press it holds is let go, and its boxes come
     /// down unanswered.
     pub fn suspend(&mut self) {
@@ -1905,6 +2029,7 @@ impl HorizonFrontEnd {
         self.frame_input = InputFrame::default();
         self.world_press = [false; 2];
         self.ui.drag = None;
+        self.carry_asked = None;
         self.dialogs.generation += 1;
     }
 
@@ -2034,6 +2159,17 @@ fn spell_tab_keys(keys: Option<&crate::ui::game::KeyBindingsView>) -> (String, S
     };
     (first(COMBAT_PREV_SPELL_TAB), first(COMBAT_NEXT_SPELL_TAB))
 }
+
+/// The game's pages, by the names plugins give them, and Horizon's window for each.
+const RETAIL_PAGES: &[(&str, crate::ui::panels::WindowId)] = &[
+    ("inventory", crate::ui::panels::WindowId::Inventory),
+    ("character", crate::ui::panels::WindowId::Character),
+    ("spellbook", crate::ui::panels::WindowId::Actions),
+    ("map", crate::ui::panels::WindowId::Map),
+    ("social", crate::ui::panels::WindowId::Social),
+    ("quests", crate::ui::panels::WindowId::Journal),
+    ("options", crate::ui::panels::WindowId::Options),
+];
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,10 @@
+-- A server that answers nothing: after ten seconds the answer is a state, not an error.
+on("quests.flags_changed", function(e)
+	print("changed", e.state, quests.flags().why)
+end)
+commands.add("refresh", "ask", function()
+	task.spawn(function()
+		local ok, a = pawait(quests.refresh_flags())
+		print("answer", ok, a.state, a.why)
+	end)
+end)

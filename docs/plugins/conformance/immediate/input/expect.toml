@@ -1,0 +1,47 @@
+says = "A press on a plugin's own window reaches it in its pixels and gives the window the focus; keys reach the focused window while it takes the keyboard; a press where only a window that takes no pointer stands is the game's and takes the focus away; Escape reaches the window once and a second gives the focus back to the game."
+[case]
+profile = "immediate"
+since = "0.8"
+game = "dereth"
+needs = ["input.key", "input.press"]
+[[step]]
+after = 1
+press = [150, 150]
+[[step]]
+after = 2
+key = "a"
+[[step]]
+after = 3
+press = [320, 220]
+[[step]]
+after = 4
+key = "a"
+[[step]]
+after = 5
+press = [120, 110]
+button = "right"
+[[step]]
+after = 6
+key = "escape"
+[[step]]
+after = 7
+key = "escape"
+[[step]]
+after = 8
+key = "b"
+[expect]
+status = "running"
+console = [
+	"focus\t1\tnil\tnil\tnil\tnil\tnil",
+	"down\t1\t150\t150\tleft\tnil\tnil",
+	"up\t1\t150\t150\tleft\tnil\tnil",
+	"key\t1\tnil\tnil\tnil\ta\ttrue",
+	"key\t1\tnil\tnil\tnil\ta\tfalse",
+	"blur\t1\tnil\tnil\tnil\tnil\tnil",
+	"focus\t1\tnil\tnil\tnil\tnil\tnil",
+	"down\t1\t120\t110\tright\tnil\tnil",
+	"up\t1\t120\t110\tright\tnil\tnil",
+	"key\t1\tnil\tnil\tnil\tescape\ttrue",
+	"key\t1\tnil\tnil\tnil\tescape\tfalse",
+	"blur\t1\tnil\tnil\tnil\tnil\tnil",
+]

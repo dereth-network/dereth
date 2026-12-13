@@ -1,0 +1,4 @@
+id = "conformance.move-slot"
+name = "Conformance: move-slot"
+version = "0.1.0"
+api = "0.16"

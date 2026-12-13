@@ -292,10 +292,11 @@ fn a_script_that_does_not_compile_fails_the_check() {
     assert!(e.contains("lib/util.lua:2"), "{e}");
     std::fs::write(dir.0.join("lib/util.lua"), "return 1\n").expect("util");
     assert!(crate::check::check(&dir.0).is_ok());
-    // A plugin that needs a newer API than this tool's Dereth fails too.
+    // A plugin that needs a newer API than this tool's Dereth fails too, for its version, though
+    // its manifest holds a key this version does not know.
     std::fs::write(
         dir.0.join("plugin.toml"),
-        "id = \"example.broken\"\nname = \"Broken\"\nversion = \"1.0.0\"\napi = \"0.99\"\n",
+        "id = \"example.broken\"\nname = \"Broken\"\nversion = \"1.0.0\"\napi = \"0.99\"\nfuture = true\n",
     )
     .expect("manifest");
     assert!(crate::check::check(&dir.0)

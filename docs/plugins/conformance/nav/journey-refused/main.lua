@@ -6,7 +6,9 @@ commands.add("go", "travel to the hideout", function()
 			on_planned = function(e)
 				for _, leg in ipairs(e.legs) do
 					if leg.kind == "portal" then
-						print("planned", leg.name, e.reason or "first")
+						local names = e.reason ~= nil
+							and string.find(e.reason, "Underground Passage", 1, true) ~= nil
+						print("planned", leg.name, e.reason == nil and "first" or "again", names)
 					end
 				end
 			end,
@@ -15,7 +17,7 @@ commands.add("go", "travel to the hideout", function()
 			end,
 		}))
 		print("arrived", r.distance <= 1)
-		for _, p in ipairs(nav.known_portals()) do
+		for _, p in ipairs(nav.known_portals({ name = "Underground Passage" })) do
 			if p.retired ~= nil and p.source == "learned" then
 				print("retired", p.name, p.source)
 			end

@@ -144,6 +144,13 @@ pub struct InputShell {
     /// finds nothing to do.
     combat_input_mode: u32,
     pub stats: InputStats,
+    /// A plugin's key capture is up: the key-hit handler stays registered whatever the key pages
+    /// ask, so the player's next key reaches nothing else.
+    plugin_capture: bool,
+    /// The keys and buttons already held down when a plugin's key capture came up, until each is
+    /// let go or pressed again. Letting go of one is not a key pressed for the capture: the Enter
+    /// that sent the command asking for it is still down as it comes up.
+    plugin_capture_held: Vec<dereth_input::ControlCode>,
     /// The events the last frame produced, drained by the application.
     events: Vec<InputEvent>,
     runtime_pending: Vec<dereth_client_contract::actions::Action>,
@@ -348,6 +355,8 @@ impl InputShell {
         let target_callback = manager.new_callback();
         let modern = manager.keymap.clone();
         Ok(Self {
+            plugin_capture: false,
+            plugin_capture_held: Vec::new(),
             manager,
             client,
             text_callback,
@@ -443,12 +452,57 @@ impl InputShell {
     /// While it is filled, `fire_input_event` walks no input map, so the key being bound
     /// does not also fire whatever it is currently bound to.
     pub fn set_key_hit_handler(&mut self, on: bool) {
+        self.manager.set_key_hit_handler(on || self.plugin_capture);
+    }
+
+    /// Hold the key-hit handler for a plugin's key capture (`true`), or let it go: the next key
+    /// the player presses reaches nothing but the capture ([`Self::take_key_hits`]).
+    ///
+    /// Only a key pressed while the capture is up is taken: a key or button already held as it
+    /// comes up is passed over when let go.
+    pub fn set_plugin_capture(&mut self, on: bool) {
+        if on && !self.plugin_capture {
+            let _ = self.manager.take_key_hits();
+            self.plugin_capture_held = self.manager.held_buttons().collect();
+        }
+        if !on {
+            self.plugin_capture_held.clear();
+        }
+        self.plugin_capture = on;
         self.manager.set_key_hit_handler(on);
     }
 
-    /// The controls diverted to the key-hit handler since the last drain, oldest first.
+    /// Whether a plugin's key capture holds the key-hit handler.
+    #[must_use]
+    pub fn plugin_capturing(&self) -> bool {
+        self.plugin_capture
+    }
+
+    /// The controls diverted to the key-hit handler since the last drain, oldest first. None
+    /// while a plugin's key capture holds the handler: those are the capture's
+    /// ([`Self::take_plugin_key_hits`]).
     pub fn take_key_hits(&mut self) -> Vec<dereth_input::ControlChord> {
+        if self.plugin_capture {
+            return Vec::new();
+        }
         self.manager.take_key_hits()
+    }
+
+    /// The controls diverted to the key-hit handler since the last drain, for a plugin's key
+    /// capture, less the releases of keys and buttons that were already held as it came up.
+    pub fn take_plugin_key_hits(&mut self) -> Vec<dereth_input::ControlChord> {
+        let mut hits = self.manager.take_key_hits();
+        let held = &mut self.plugin_capture_held;
+        hits.retain(|hit| {
+            let Some(i) = held.iter().position(|c| *c == hit.control) else {
+                return true;
+            };
+            // Let go, or (after a focus loss forgot it) pressed afresh: either way it is held from
+            // before no longer.
+            held.swap_remove(i);
+            hit.activation & dereth_input::activation::UP == 0
+        });
+        hits
     }
 
     /// Process one `MSG`, with its `GetMessageTime()`.
@@ -1085,6 +1139,55 @@ mod tests {
             assert_eq!(input.keymap_file_name().as_deref(), Some(file));
             assert_eq!(input.keymap_path(), Some(std::path::Path::new(file)));
         }
+    }
+
+    /// A plugin's key capture passes over letting go of a key or a mouse button that was already
+    /// down as it came up, and takes a key pressed while it is up, that one pressed again among
+    /// them.
+    ///
+    /// Behaviour: plugins.bindings.the-hosts-prompt-takes-only-a-key-pressed-while-it-is-up
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_plugins_capture_takes_only_keys_and_buttons_pressed_while_it_is_up() {
+        use dereth_input::activation;
+        use dereth_input::keys::MouseButton;
+        const ENTER: Key = Key::new(0x0D, 0x1C);
+        const F6: Key = Key::new(0x75, 0x40);
+        let mut shell = InputShell::new(&store(), None).expect("input tables");
+        let mut pump = crate::pump::Pump::new();
+        shell.on_message(pump.key_message_for_key(ENTER, true, 1_000));
+        let right = |pump: &mut crate::pump::Pump, pressed, time| {
+            pump.button_message(MouseButton::Right, pressed, time)
+                .expect("a right-button message")
+        };
+        shell.on_message(right(&mut pump, true, 1_010));
+
+        shell.set_plugin_capture(true);
+        shell.on_message(pump.key_message_for_key(ENTER, false, 1_100));
+        shell.on_message(right(&mut pump, false, 1_110));
+        assert_eq!(
+            shell.take_plugin_key_hits(),
+            [],
+            "letting go of what was down before is no key for the capture"
+        );
+
+        shell.on_message(pump.key_message_for_key(F6, true, 1_200));
+        shell.on_message(pump.key_message_for_key(F6, false, 1_300));
+        shell.on_message(pump.key_message_for_key(ENTER, true, 1_400));
+        shell.on_message(pump.key_message_for_key(ENTER, false, 1_500));
+        let hits: Vec<(u16, bool)> = shell
+            .take_plugin_key_hits()
+            .iter()
+            .map(|h| (h.control.offset(), h.activation & activation::UP != 0))
+            .collect();
+        assert_eq!(
+            hits,
+            [(0x40, false), (0x40, true), (0x1C, false), (0x1C, true)],
+            "F6 and Enter, pressed while it is up, each pressed and let go"
+        );
     }
 
     /// The classic key page is where this client's own actions take a key: one already in use

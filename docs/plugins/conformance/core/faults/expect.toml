@@ -1,20 +1,26 @@
 says = "A plugin whose handlers keep failing is suspended after ten failures within a minute, and the client carries on."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["input.say"]
 [[step]]
 after = 3
 say = "/nothing"
 [expect]
 status = "suspended"
-printed = [
-    "[Plugins] Conformance: faults loaded.",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] Conformance: faults: error: main.lua:2: always",
-    "[Plugins] conformance.faults was suspended (10 errors within a minute). /plugin reload conformance.faults starts it again.",
+printed = []
+events = [
+    "loaded conformance.faults",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "fault conformance.faults main.lua:2: always",
+    "suspended conformance.faults faults",
 ]

@@ -1,6 +1,6 @@
 # The character list, logging in and out
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
 A plugin loaded before login (every host loads its plugins at start) hears the session around the
 world (`session.pregame` capability):

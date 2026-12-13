@@ -1,0 +1,17 @@
+says = "A plugin's windows of its own drawing are kept as its last frame drew them, with the textures it made, filled and released; a frame or texture past the rules is refused whole and the last one stays; the plugin is told the screen as it starts."
+[case]
+profile = "immediate"
+since = "0.8"
+game = "dereth"
+needs = []
+[expect]
+status = "running"
+console = ["past its bytes\tfalse", "too wide\tfalse", "region outside\tfalse", "screen\t800\t600\t1"]
+immediate = """
+screen 800x600 scale=1
+plugin conformance.immediate-frames
+texture 7 2x2
+window 1 rect=10,20,100,50 captures=pointer cursor=hand
+  list vertices=4 indices=6
+    command clip=10,20,110,70 texture=7 first=0 count=6 base=0
+"""

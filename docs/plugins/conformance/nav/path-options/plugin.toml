@@ -1,0 +1,7 @@
+id = "conformance.path-options"
+name = "Conformance: route options"
+version = "0.1.0"
+api = "0.12"
+
+[capabilities]
+required = ["nav.path"]

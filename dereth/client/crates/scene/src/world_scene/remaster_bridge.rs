@@ -1212,7 +1212,7 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
     // --- the light inputs -----------------------------------------------------------------
     let lighting = &draw.land.lighting;
     let fog = draw.world_fog_state(ws);
-    let ambient = dereth_world_render::lighting::ambient_render_state(draw.world_ambient_color(ws));
+    let ambient = draw.world_ambient_state(ws);
     let [_, ar, ag, ab] = ambient.to_be_bytes();
     let pools = draw.light_pools();
     let pool_light = |l: &dereth_world_render::lighting::RenderLight| rm::Light {

@@ -1666,7 +1666,8 @@ fn corpus() -> &'static [Replayed] {
 pub fn an_ordered_reply_waits_for_the_object_it_is_about() {
     use dereth_client_net::client_session::UiOrdering;
 
-    /// The blob as it was parked keeps its ordering header; a routed one has already lost it.
+    /// The ordering hands every blob on with its ordering header, which the session takes off at
+    /// dispatch; what is compared is what follows it.
     fn released(
         u: &mut UiOrdering,
         id: ObjectId,
@@ -1713,7 +1714,7 @@ pub fn an_ordered_reply_waits_for_the_object_it_is_about() {
                     dereth_primitives::LocalTime(i as f64),
                     &|_| known,
                 );
-                delivered.extend(d.ready);
+                delivered.extend(d.ready.into_iter().map(|b| b[ORDER_HEADER..].to_vec()));
                 every_seam &= d.events.is_empty();
             }
             if k >= n {

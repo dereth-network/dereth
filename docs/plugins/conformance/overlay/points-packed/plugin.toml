@@ -1,0 +1,6 @@
+id = "conformance.points-packed"
+name = "Conformance: points packed"
+version = "0.1.0"
+api = "0.16"
+[capabilities]
+required = ["overlay.world", "overlay.map"]

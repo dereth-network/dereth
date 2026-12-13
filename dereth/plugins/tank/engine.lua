@@ -3379,6 +3379,9 @@ function E.show_status()
 		shown = s
 		ui.status(s)
 	end
+	if E.publish_running ~= nil then
+		E.publish_running()
+	end
 end
 
 function E.stop(why)

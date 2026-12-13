@@ -1,4 +1,9 @@
 says = "A plugin hears the character list, enters the world as the character it picks, hears why an entry was refused, and tries again."
+[case]
+profile = "pregame"
+since = "0.3"
+game = "dereth"
+needs = ["outcome.moves", "world.pregame"]
 [scenario]
 world = "scripted"
 seconds = 5

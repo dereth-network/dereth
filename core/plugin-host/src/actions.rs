@@ -1,17 +1,33 @@
-//! The action queue: what plugins ask the game to do, sent one request at a time and settled when
-//! the client sees how it ended.
+//! The action queue: what plugins ask the game to do, sent as the game allows and settled when the
+//! client sees how it ended.
 //!
 //! A plugin's action becomes the requests the retail interface makes for the same gesture
 //! ([`UiRequest`]), so it passes the same checks and sends the same messages. The queue holds every
-//! plugin's actions in the order they were asked for and sends the next only when nothing of
-//! theirs is outstanding and the client itself is not busy with an item (the interface's own rule:
-//! one item request at a time). Each action has a completion signal, read from the frame (an
-//! appraisal delivered, an item where it was sent, a use acknowledged, a vendor's answer), and a
-//! timeout; its promise is settled with the one that comes first.
+//! plugin's actions in the order they were asked for. Two kinds go out differently:
+//!
+//! - **Immediate** actions ([`Kind::is_immediate`]: a selection, an appraisal, a recipe query, an
+//!   answer to a question, an inscription, an option) are ones the server answers without holding
+//!   the character busy and the client sends whatever else is outstanding. Each goes out on the
+//!   frame it is asked for, past anything still waiting, unless one whose answer could be taken
+//!   for its own is still out.
+//! - **Busy-gated** actions (every other: uses, casts, item moves, attacks, stances, vendors,
+//!   trades, fellowships) are the ones the server holds the character busy for, or refuses while
+//!   it is: they go one at a time, in order among themselves, the next only when the last is
+//!   settled and the client is free for it (no item request outstanding, the interface's own rule;
+//!   for a use or a cast, no use or cast awaiting its acknowledgement). An item taken up from the
+//!   world (or put into it) is settled when it arrives, but the server holds the character busy
+//!   after that for as long again as the pickup plays at peace, so the next waits while the
+//!   character's body still stoops or rises from it, and no longer than that length after the
+//!   item's arrival.
+//!
+//! Each action has a completion signal, read from the frame (an appraisal delivered, an item where
+//! it was sent, a use acknowledged, a vendor's answer), and a timeout; its promise is settled with
+//! the one that comes first.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use dereth_client_contract::view::{InventoryIntent, PlayerOption, Vital};
+use dereth_client_contract::feedback::RequestTag;
+use dereth_client_contract::view::{DropTarget, InventoryIntent, PlayerOption, Vital};
 use dereth_client_contract::UiRequest;
 use dereth_client_runtime::frame_hook::{HookFrame, Outcome};
 use dereth_plugin_api::{AutoDomain, CallError, Value};
@@ -30,7 +46,13 @@ pub const MAX_QUEUED: usize = 256;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Select(ObjectId),
+    /// Nothing selected.
+    ClearSelection,
+    /// The open corpse or chest closed.
+    CloseContainer(ObjectId),
     Use(ObjectId),
+    /// What a shortcut slot holds used, as `Use`.
+    UseShortcut(ObjectId),
     UseOn {
         item: ObjectId,
         target: ObjectId,
@@ -40,6 +62,11 @@ pub enum Kind {
     Recipes(Vec<ObjectId>),
     /// The answer to the craft question `context` about the plugin's own combine.
     Confirm {
+        context: u32,
+        yes: bool,
+    },
+    /// The answer to question `context` put to the character (`social.question`).
+    Answer {
         context: u32,
         yes: bool,
     },
@@ -82,13 +109,18 @@ pub enum Kind {
     FriendAdd(String),
     FriendRemove(ObjectId),
     RaiseSkill(u32),
+    TrainSkill(u32),
     RaiseAttribute(u32),
     RaiseVital(u32),
     SetOption(PlayerOption, bool),
+    /// A shortcut slot (from 0) made to hold this object, or emptied.
+    SetShortcut(usize, Option<ObjectId>),
     Cast(u32),
     /// Into combat (`true`) or back to peace.
     CombatMode(bool),
     Attack(ObjectId),
+    /// A contract the character holds given up.
+    AbandonContract(u32),
 }
 
 impl Kind {
@@ -97,11 +129,15 @@ impl Kind {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Select(_) => "act.select",
+            Self::ClearSelection => "act.clear_selection",
+            Self::CloseContainer(_) => "act.close_container",
             Self::Use(_) => "act.use",
+            Self::UseShortcut(_) => "character.use_shortcut",
             Self::UseOn { .. } => "act.use_on",
             Self::Appraise(_) => "act.appraise",
             Self::Recipes(_) => "craft.recipes",
             Self::Confirm { .. } => "act.confirm",
+            Self::Answer { .. } => "social.answer",
             Self::Move { .. } => "items.move",
             Self::Split { .. } => "items.split",
             Self::Merge { .. } => "items.merge",
@@ -129,12 +165,54 @@ impl Kind {
             Self::FriendAdd(_) => "social.friend_add",
             Self::FriendRemove(_) => "social.friend_remove",
             Self::RaiseSkill(_) => "character.raise_skill",
+            Self::TrainSkill(_) => "character.train_skill",
             Self::RaiseAttribute(_) => "character.raise_attribute",
             Self::RaiseVital(_) => "character.raise_vital",
             Self::SetOption(..) => "character.set_option",
+            Self::SetShortcut(..) => "character.set_shortcut",
             Self::Cast(_) => "magic.cast",
             Self::CombatMode(_) => "combat.set_mode",
             Self::Attack(_) => "combat.attack",
+            Self::AbandonContract(_) => "quests.abandon",
+        }
+    }
+
+    /// Whether it goes out on the frame it is asked for rather than waiting its turn behind the
+    /// busy-gated actions: the server answers it without holding the character busy and never
+    /// refuses it as too busy, and the client sends it whatever else awaits an answer (an
+    /// appraisal or a health query mid-cast, a confirmation while its use is still out).
+    #[must_use]
+    pub fn is_immediate(&self) -> bool {
+        matches!(
+            self,
+            Self::Select(_)
+                | Self::ClearSelection
+                | Self::Appraise(_)
+                | Self::Recipes(_)
+                | Self::Confirm { .. }
+                | Self::Answer { .. }
+                | Self::Inscribe(_)
+                | Self::SetOption(..)
+                | Self::AbandonContract(_)
+        )
+    }
+
+    /// Whether `self` and `other`, both immediate, could be settled by the same signal: two
+    /// selections, two appraisals of one object, two answers to one question, two inscriptions of
+    /// one item, two changes of one option. The later waits until the earlier is settled.
+    fn shares_answer(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Select(_) | Self::ClearSelection, Self::Select(_) | Self::ClearSelection) => {
+                true
+            }
+            (Self::Appraise(a), Self::Appraise(b)) | (Self::Inscribe(a), Self::Inscribe(b)) => {
+                a == b
+            }
+            (Self::Confirm { context: a, .. }, Self::Confirm { context: b, .. })
+            | (Self::Answer { context: a, .. }, Self::Answer { context: b, .. }) => a == b,
+            (Self::SetOption(a, _), Self::SetOption(b, _)) => a == b,
+            (Self::AbandonContract(a), Self::AbandonContract(b)) => a == b,
+            _ => false,
         }
     }
 
@@ -159,7 +237,12 @@ impl Kind {
     fn waits_for_use(&self) -> bool {
         matches!(
             self,
-            Self::Use(_) | Self::UseOn { .. } | Self::Cast(_) | Self::Salvage(_)
+            Self::Use(_)
+                | Self::UseShortcut(_)
+                | Self::UseOn { .. }
+                | Self::Cast(_)
+                | Self::Salvage(_)
+                | Self::CloseContainer(_)
         )
     }
 
@@ -167,11 +250,13 @@ impl Kind {
     fn timeout(&self) -> f64 {
         match self {
             Self::Select(_)
+            | Self::ClearSelection
             | Self::Inscribe(_)
             | Self::FillComponents
             | Self::VendorClose
             | Self::SetOption(..)
-            | Self::Confirm { .. } => 2.0,
+            | Self::Confirm { .. }
+            | Self::Answer { .. } => 2.0,
             Self::Appraise(_) | Self::CombatMode(_) => 5.0,
             // A target out of reach is walked to first; the server gives that 15 s.
             Self::Attack(_) => 20.0,
@@ -197,6 +282,22 @@ pub struct Plan {
     pub domain: Option<AutoDomain>,
     /// Actions no plugin may take without a gesture.
     pub gesture_only: bool,
+}
+
+impl Plan {
+    /// Whether it goes at whatever is selected: an attack (its swing goes at the selection when
+    /// the power bar fills) or a cast naming no target. A selection asked for after it waits until
+    /// it is sent, or, for an attack, settled, so it is never turned at something else.
+    fn aims_at_selection(&self) -> bool {
+        match self.kind {
+            Kind::Attack(_) => true,
+            Kind::Cast(_) => !self
+                .requests
+                .iter()
+                .any(|r| matches!(r, UiRequest::Select(_))),
+            _ => false,
+        }
+    }
 }
 
 fn bad(msg: impl Into<String>) -> CallError {
@@ -350,29 +451,33 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
             let id = id_of(&arg("id"), "act.select's id")?;
             one(Kind::Select(id), UiRequest::Select(id), None)
         }
+        // Nothing selected, as the Escape key leaves it.
+        "act.clear_selection" => one(Kind::ClearSelection, UiRequest::Select(ObjectId(0)), None),
+        // The open corpse or chest closed, as its window's close button closes it; one already
+        // closed, or another, is not the one open.
+        "act.close_container" => {
+            let open = frame
+                .world
+                .ground_object
+                .ok_or_else(|| CallError::Failed("no corpse or chest is open".into()))?;
+            if !arg("id").is_nil() && id_of(&arg("id"), "act.close_container's id")? != open {
+                return Err(CallError::Failed(
+                    "that is not the corpse or chest that is open".into(),
+                ));
+            }
+            one(
+                Kind::CloseContainer(open),
+                UiRequest::CloseExternalContainer(open),
+                Some(AutoDomain::Loot),
+            )
+        }
         "act.appraise" => {
             let id = id_of(&arg("id"), "act.appraise's id")?;
             one(Kind::Appraise(id), UiRequest::Appraise(id), None)
         }
         "act.use" => {
             let id = id_of(&arg("id"), "act.use's id")?;
-            let w = frame.world.weenie(id);
-            let ty = w.map_or(0, |w| w.pwd.obj_type);
-            let bits = w.map_or(0, |w| w.pwd.bitfield);
-            let domain = if ty & dereth_rules::weenie::item_type::CONTAINER != 0
-                || bits & dereth_rules::weenie::bitfield::CORPSE != 0
-            {
-                AutoDomain::Loot
-            } else {
-                AutoDomain::Nav
-            };
-            Plan {
-                kind: Kind::Use(id),
-                // Marked as the plugin's first, so a question that follows it is the plugin's.
-                requests: vec![UiRequest::PluginUses(id), UiRequest::Use(id)],
-                domain: Some(domain),
-                gesture_only: false,
-            }
+            use_plan(frame, Kind::Use(id), id)
         }
         "act.use_on" => {
             let item = id_of(&arg("item"), "act.use_on's item")?;
@@ -470,6 +575,20 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                     Some(AutoDomain::Craft),
                 )
             }
+        }
+        "social.answer" => {
+            let context = arg("question")
+                .as_i64()
+                .and_then(|i| u32::try_from(i).ok())
+                .ok_or_else(|| bad("social.answer's question must be a question's number"))?;
+            let yes = arg("yes")
+                .as_bool()
+                .ok_or_else(|| bad("social.answer's answer must be true or false"))?;
+            one(
+                Kind::Answer { context, yes },
+                UiRequest::AnswerPutQuestion { context, yes },
+                Some(AutoDomain::Social),
+            )
         }
         "items.move" => {
             let item = id_of(&arg("id"), "items.move's id")?;
@@ -821,6 +940,28 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 },
             )
         }
+        "character.train_skill" => {
+            let skill = count_of(&arg("id"), "the skill")?.unwrap_or(0);
+            let adv = view
+                .skill_advancement(skill)
+                .ok_or_else(|| CallError::Failed(format!("no skill {skill} to train")))?;
+            // Below trained, the raise cost is the skill's price in credits.
+            if adv.sac >= SAC_TRAINED {
+                return Err(CallError::Failed(format!(
+                    "skill {skill} is trained already"
+                )));
+            }
+            if adv.cost_to_raise == 0 {
+                return Err(CallError::Failed(format!("skill {skill} can't be trained")));
+            }
+            gesture(
+                Kind::TrainSkill(skill),
+                UiRequest::TrainSkillAdvancementClass {
+                    skill,
+                    credits: adv.cost_to_raise,
+                },
+            )
+        }
         "character.raise_attribute" => {
             let attribute = count_of(&arg("id"), "the attribute")?.unwrap_or(0);
             let adv = view
@@ -846,6 +987,44 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                     xp: adv.cost_to_raise,
                 },
             )
+        }
+        "character.use_shortcut" => {
+            let n = count_of(&arg("slot"), "the shortcut slot")?.unwrap_or(0);
+            let slot = shortcut_slot(n, "character.use_shortcut")?;
+            let item = frame
+                .world
+                .player_system
+                .shortcut_at(slot)
+                .ok_or_else(|| CallError::Failed(format!("shortcut slot {n} holds nothing")))?;
+            // What the slot holds, used as `act.use` uses it.
+            use_plan(frame, Kind::UseShortcut(item), item)
+        }
+        "character.set_shortcut" => {
+            let n = count_of(&arg("slot"), "the shortcut slot")?.unwrap_or(0);
+            let slot = shortcut_slot(n, "character.set_shortcut")?;
+            let held = frame.world.player_system.shortcut_at(slot);
+            match arg("id") {
+                Value::Nil => {
+                    let item = held.ok_or_else(|| {
+                        CallError::Failed(format!("shortcut slot {n} holds nothing"))
+                    })?;
+                    gesture(
+                        Kind::SetShortcut(slot, None),
+                        UiRequest::RemoveShortcut(item),
+                    )
+                }
+                v => {
+                    let item = id_of(&v, "the shortcut's object")?;
+                    // As the player dropping it on the slot: the toolbar's own checks decide.
+                    gesture(
+                        Kind::SetShortcut(slot, Some(item)),
+                        UiRequest::DragDrop {
+                            item,
+                            target: DropTarget::ShortcutSlot(u32::try_from(slot).unwrap_or(0)),
+                        },
+                    )
+                }
+            }
         }
         "character.set_option" => {
             let o = arg("name");
@@ -975,15 +1154,61 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 gesture_only: false,
             }
         }
+        "quests.abandon" => {
+            let id = count_of(&arg("id"), "the contract's number")?.unwrap_or(0);
+            gesture(
+                Kind::AbandonContract(id),
+                UiRequest::AbandonContract { contract_id: id },
+            )
+        }
         other => return Err(CallError::Unknown(other.to_owned())),
     })
 }
 
-/// Whether the action `name` may only follow a gesture: the character's own advancement and
-/// options.
+/// Whether the action `name` may only follow a gesture: the character's own advancement, options
+/// and shortcut bar (but using a slot, which is using an object), giving up a contract (its
+/// progress is lost, and the game's own button asks nothing), and the player's keys.
 #[must_use]
 pub fn gesture_only(name: &str) -> bool {
-    name.starts_with("character.")
+    (name.starts_with("character.") && name != "character.use_shortcut")
+        || name == "quests.abandon"
+        || name.starts_with("bindings.")
+}
+
+/// A shortcut slot as an action names it, from 1, as the bar's index from 0.
+fn shortcut_slot(n: u32, action: &str) -> Result<usize, CallError> {
+    usize::try_from(n)
+        .ok()
+        .filter(|s| (1..=dereth_client_model::player::SHORTCUT_SLOTS).contains(s))
+        .map(|s| s - 1)
+        .ok_or_else(|| {
+            bad(format!(
+                "{action}'s slot must be 1 to {}",
+                dereth_client_model::player::SHORTCUT_SLOTS
+            ))
+        })
+}
+
+/// A use of `id` as `kind`: in the loot domain for a container or a corpse, the nav domain
+/// otherwise.
+fn use_plan(frame: &HookFrame<'_>, kind: Kind, id: ObjectId) -> Plan {
+    let w = frame.world.weenie(id);
+    let ty = w.map_or(0, |w| w.pwd.obj_type);
+    let bits = w.map_or(0, |w| w.pwd.bitfield);
+    let domain = if ty & dereth_rules::weenie::item_type::CONTAINER != 0
+        || bits & dereth_rules::weenie::bitfield::CORPSE != 0
+    {
+        AutoDomain::Loot
+    } else {
+        AutoDomain::Nav
+    };
+    Plan {
+        kind,
+        // Marked as the plugin's first, so a question that follows it is the plugin's.
+        requests: vec![UiRequest::PluginUses(id), UiRequest::Use(id)],
+        domain: Some(domain),
+        gesture_only: false,
+    }
 }
 
 /// A character action: only ever with a gesture.
@@ -1042,6 +1267,8 @@ struct Baseline {
     fellowship_open: Option<bool>,
     /// The recipe query's request number.
     request: u32,
+    /// Whether it moves an item between the character and the world ([`moves_with_the_world`]).
+    pickup: bool,
 }
 
 /// The action in flight.
@@ -1057,6 +1284,20 @@ struct Sent {
     base: Baseline,
     /// The last refusal the server sent while it was in flight.
     error: Option<u32>,
+    /// For a pickup between the character and the world: how long the pickup the character's
+    /// body was seen stooping for plays at peace, in seconds, where its motion table said.
+    pickup_secs: Option<f64>,
+}
+
+/// A pickup between the character and the world, settled, whose motion the server still holds
+/// the character busy for.
+#[derive(Debug, Clone, Copy)]
+struct PickupHold {
+    /// The latest the busy-gated actions wait: the pickup's own timeout, from when it was sent.
+    until: f64,
+    /// When the server lets the character go: the item's arrival, plus the pickup's length at
+    /// peace (the server's own wait, whatever the stance). `None` when the body did not say.
+    free: Option<f64>,
 }
 
 /// A question the server asked about a plugin's own act.
@@ -1084,7 +1325,10 @@ impl Question {
 pub struct ActionQueue {
     next_id: i64,
     queue: VecDeque<Queued>,
+    /// The busy-gated action in flight.
     sent: Option<Sent>,
+    /// The immediate actions in flight, in the order they were sent.
+    out: Vec<Sent>,
     /// Each plugin's recent appraisal times.
     appraisals: BTreeMap<String, VecDeque<f64>>,
     /// Actions settled without being sent (refused, or failed before their turn).
@@ -1106,16 +1350,90 @@ pub struct ActionQueue {
     /// The craft questions, and the questions after a plugin's give or use, told to a plugin, by
     /// the server's context: whose each is, and when it was told.
     pub(crate) questions: BTreeMap<u32, (String, f64)>,
+    /// The questions put to the character the plugins were told of, by the server's context.
+    pub(crate) put_told: std::collections::BTreeSet<u32>,
+    /// The last of their endings the plugins were told of.
+    pub(crate) put_seen: u64,
+    /// The plugin whose answer to a question put to the character went out, by its context.
+    pub(crate) put_answers: BTreeMap<u32, String>,
+    /// A pickup between the character and the world has settled, and the server holds the
+    /// character busy until its motion ends: the busy-gated actions wait while the character's
+    /// body still stoops or rises from it, until the server lets it go at the latest.
+    pickup: Option<PickupHold>,
+    /// The last actions the client sent, newest last, each with its plugin: a change the client
+    /// makes as it carries out one of an action's requests is that plugin's.
+    sent_by: VecDeque<(i64, String)>,
+}
+
+/// How many of the actions sent [`ActionQueue::sent_by`] answers for: far more than are sent
+/// between a request and the frame that sees what it did.
+const SENT_BY: usize = 64;
+
+/// The mark an action's requests carry to the client: the action's id.
+#[must_use]
+pub fn action_mark(id: i64) -> Option<RequestTag> {
+    u64::try_from(id).ok().map(RequestTag)
+}
+
+/// The action a line's mark names, for a line the client printed as it carried out one of an
+/// action's requests.
+#[must_use]
+pub fn marked_action(mark: RequestTag) -> Option<i64> {
+    i64::try_from(mark.0).ok()
 }
 
 /// How often one plugin may ask what its items make, at most: once in this many seconds.
 pub const RECIPE_QUERY_SECS: f64 = 1.0;
 
 impl ActionQueue {
+    /// The plugin whose action's requests carry `mark`, among the last actions sent.
+    #[must_use]
+    pub fn sent_by(&self, mark: RequestTag) -> Option<&str> {
+        let id = marked_action(mark)?;
+        self.sent_by
+            .iter()
+            .rev()
+            .find(|(sent, _)| *sent == id)
+            .map(|(_, plugin)| plugin.as_str())
+    }
+
     /// The questions the server asked since the last frame about a plugin's own act, each with
     /// the plugin it is told to: a craft question, the plugin whose combine the client sent last;
     /// a question after a give or a use, the plugin whose give or use it sent last. A question
     /// answered or gone is forgotten.
+    /// The questions put to the character asked since the plugins were last told, and the endings
+    /// of those they were told of, each with the plugin whose answer ended it.
+    pub fn put_news(
+        &mut self,
+        frame: &HookFrame<'_>,
+    ) -> (
+        Vec<dereth_client_model::questions::PutQuestion>,
+        Vec<(
+            dereth_client_model::questions::EndedQuestion,
+            Option<String>,
+        )>,
+    ) {
+        use dereth_client_model::questions::Ender;
+        let q = &frame.world.character_questions;
+        let asked = q
+            .open
+            .iter()
+            .filter(|x| self.put_told.insert(x.context))
+            .cloned()
+            .collect();
+        let mut ended = Vec::new();
+        for e in q.ended.iter().filter(|e| e.seq > self.put_seen) {
+            let answered_by = self.put_answers.remove(&e.context);
+            if self.put_told.remove(&e.context) {
+                ended.push((e.clone(), answered_by.filter(|_| e.by == Ender::Plugin)));
+            }
+        }
+        if let Some(last) = q.ended.back() {
+            self.put_seen = self.put_seen.max(last.seq);
+        }
+        (asked, ended)
+    }
+
     pub fn new_questions(&mut self, frame: &HookFrame<'_>) -> Vec<(String, Question)> {
         let craft = &frame.world.crafting.questions;
         let after_act = &frame.world.plugin_questions.questions;
@@ -1256,6 +1574,13 @@ impl ActionQueue {
             out.push(stopped(&s.q));
         }
         out.extend(
+            self.out
+                .iter()
+                .filter(|s| s.q.plugin == plugin)
+                .map(|s| stopped(&s.q)),
+        );
+        self.out.retain(|s| s.q.plugin != plugin);
+        out.extend(
             self.queue
                 .iter()
                 .filter(|q| q.plugin == plugin)
@@ -1277,6 +1602,7 @@ impl ActionQueue {
         self.early.retain(|s| s.plugin != plugin);
         self.appraisals.remove(plugin);
         self.sent = self.sent.take().filter(|s| s.q.plugin != plugin);
+        self.out.retain(|s| s.q.plugin != plugin);
         self.last_attacker.take_if(|p| p == plugin).is_some()
     }
 
@@ -1295,16 +1621,28 @@ impl ActionQueue {
     /// Whether anything is queued or in flight.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.queue.is_empty() && self.sent.is_none() && self.early.is_empty()
+        self.queue.is_empty() && self.sent.is_none() && self.out.is_empty() && self.early.is_empty()
     }
 
-    /// The actions this frame settles: the one in flight, if its signal or its timeout came, and
-    /// queued ones that waited too long.
+    /// The actions this frame settles: those in flight whose signal or timeout came, in the order
+    /// they were asked for, and queued ones that waited too long.
     pub fn settle(&mut self, frame: &HookFrame<'_>) -> Vec<Settled> {
         let now = frame.local_time;
         let mut out = std::mem::take(&mut self.early);
-        if let Some(mut s) = self.sent.take() {
+        let flying: Vec<Sent> = self
+            .sent
+            .take()
+            .into_iter()
+            .chain(std::mem::take(&mut self.out))
+            .collect();
+        let mut ended = Vec::new();
+        for mut s in flying {
             s.frames += 1;
+            if let Some(secs) = frame.body.and_then(|b| b.pickup_secs) {
+                if s.base.pickup {
+                    s.pickup_secs = Some(secs);
+                }
+            }
             let result = check(&mut s, frame);
             if matches!(&result, Some(Err(r)) if r == TARGET_GONE) {
                 self.abort_swing = true;
@@ -1316,22 +1654,34 @@ impl ActionQueue {
                 tracing::debug!(target: "dereth::plugin::actions", "{} {} {} timed out after {:.2} s ({} frames, outcomes this frame {:?})",
                     s.q.plugin, s.q.id, s.q.plan.kind.name(), now - s.at, s.frames, frame.outcomes);
             }
-            match result {
-                Some(result) => out.push(Settled {
-                    plugin: s.q.plugin.clone(),
-                    id: s.q.id,
-                    action: s.q.plan.kind.name(),
-                    result,
-                }),
-                None if now - s.at > s.q.plan.kind.timeout() => out.push(Settled {
-                    plugin: s.q.plugin.clone(),
-                    id: s.q.id,
-                    action: s.q.plan.kind.name(),
-                    result: Err("timeout".into()),
-                }),
-                None => self.sent = Some(s),
+            let result = match result {
+                Some(result) => result,
+                None if now - s.at > s.q.plan.kind.timeout() => Err("timeout".into()),
+                None if s.q.plan.kind.is_immediate() => {
+                    self.out.push(s);
+                    continue;
+                }
+                None => {
+                    self.sent = Some(s);
+                    continue;
+                }
+            };
+            if s.base.pickup {
+                self.pickup = Some(PickupHold {
+                    until: s.at + s.q.plan.kind.timeout(),
+                    free: s.pickup_secs.map(|secs| now + secs),
+                });
             }
+            ended.push(Settled {
+                plugin: s.q.plugin.clone(),
+                id: s.q.id,
+                action: s.q.plan.kind.name(),
+                result,
+            });
         }
+        // Those answered in the same frame, in the order they were asked for.
+        ended.sort_by_key(|s| s.id);
+        out.extend(ended);
         let mut kept = VecDeque::new();
         for q in std::mem::take(&mut self.queue) {
             if now - q.queued_at > QUEUE_WAIT_SECS {
@@ -1349,30 +1699,119 @@ impl ActionQueue {
         out
     }
 
-    /// Send the next action, if nothing is in flight and the client is free for it.
+    /// Send what may go this frame, in the order asked for: every immediate action whose answer
+    /// no earlier one still awaits, and the next busy-gated action if none is in flight and the
+    /// client is free for it.
     pub fn start(&mut self, frame: &mut HookFrame<'_>) {
-        if self.sent.is_some() {
-            return;
+        let mut gated_open = self.sent.is_none() && !self.picking_up(frame);
+        // An attack in flight goes at the selection until it is settled.
+        let mut aimed = self
+            .sent
+            .as_ref()
+            .is_some_and(|s| matches!(s.q.plan.kind, Kind::Attack(_)));
+        let mut kept = VecDeque::new();
+        // The immediate actions left waiting this frame: one after them with the same answer
+        // keeps its place behind them.
+        let mut waiting: Vec<Kind> = Vec::new();
+        for q in std::mem::take(&mut self.queue) {
+            if q.plan.kind.is_immediate() {
+                let selection = matches!(q.plan.kind, Kind::Select(_) | Kind::ClearSelection);
+                let held = (selection && aimed)
+                    || self
+                        .out
+                        .iter()
+                        .map(|s| &s.q.plan.kind)
+                        .chain(&waiting)
+                        .any(|k| k.shares_answer(&q.plan.kind));
+                if held {
+                    waiting.push(q.plan.kind.clone());
+                    kept.push_back(q);
+                    continue;
+                }
+                match self.ready(&q, frame) {
+                    Ready::Go => {
+                        let s = self.send(q, frame);
+                        self.out.push(s);
+                    }
+                    Ready::Wait => {
+                        waiting.push(q.plan.kind.clone());
+                        kept.push_back(q);
+                    }
+                    Ready::Fail(why) => self.fail_early(q, why),
+                }
+                continue;
+            }
+            // Busy-gated: one in flight, the rest after it in order.
+            if gated_open {
+                match self.ready(&q, frame) {
+                    Ready::Go => {
+                        gated_open = false;
+                        aimed |= matches!(q.plan.kind, Kind::Attack(_));
+                        let s = self.send(q, frame);
+                        self.sent = Some(s);
+                        continue;
+                    }
+                    Ready::Fail(why) => {
+                        self.fail_early(q, why);
+                        continue;
+                    }
+                    Ready::Wait => gated_open = false,
+                }
+            }
+            aimed |= q.plan.aims_at_selection();
+            kept.push_back(q);
         }
-        let now = frame.local_time;
-        let Some(q) = self.queue.front() else {
-            return;
+        self.queue = kept;
+    }
+
+    /// Whether the character is still in the motion of a pickup that has settled: its body stoops
+    /// or is rising from it, and the server has not yet let it go (a stance whose pickup plays
+    /// longer than at peace rises after the server is done). With no body there is no motion to
+    /// read, and the next action goes once the item has arrived, as it did before the motion was
+    /// read.
+    fn picking_up(&mut self, frame: &HookFrame<'_>) -> bool {
+        let Some(hold) = self.pickup else {
+            return false;
         };
+        let now = frame.local_time;
+        let moving = now <= hold.until
+            && hold.free.is_none_or(|free| now < free)
+            && frame.body.is_some_and(|b| b.stooping || b.motions_pending);
+        if !moving {
+            self.pickup = None;
+        }
+        moving
+    }
+
+    /// Settle `q` failed without sending it, at the next frame.
+    fn fail_early(&mut self, q: Queued, why: &str) {
+        self.early.push(Settled {
+            plugin: q.plugin,
+            id: q.id,
+            action: q.plan.kind.name(),
+            result: Err(why.into()),
+        });
+    }
+
+    /// Whether the client is free for `q` this frame, or it is to fail unsent.
+    fn ready(&mut self, q: &Queued, frame: &HookFrame<'_>) -> Ready {
+        let now = frame.local_time;
         let w = frame.world;
         if q.plan.kind.uses_item_lock() && !w.request_lock.is_idle() {
-            return;
+            return Ready::Wait;
         }
         if q.plan.kind.waits_for_use() && w.magic.busy_count > 0 {
-            return;
+            return Ready::Wait;
         }
         // The interface takes one use each fifth of a second; a use sent sooner would be
         // dropped by the client's own throttle.
-        if matches!(q.plan.kind, Kind::Use(_) | Kind::UseOn { .. })
-            && w.last_used.is_some_and(|t| {
-                frame.server_time < t.0 + dereth_client_model::inventory::use_object::USE_THROTTLE
-            })
-        {
-            return;
+        if matches!(
+            q.plan.kind,
+            Kind::Use(_) | Kind::UseShortcut(_) | Kind::UseOn { .. } | Kind::CloseContainer(_)
+        ) && w.last_used.is_some_and(|t| {
+            frame.server_time < t.0 + dereth_client_model::inventory::use_object::USE_THROTTLE
+        }) {
+            return Ready::Wait;
         }
         if matches!(q.plan.kind, Kind::Appraise(_)) {
             let times = self.appraisals.entry(q.plugin.clone()).or_default();
@@ -1380,28 +1819,20 @@ impl ActionQueue {
                 times.pop_front();
             }
             if times.len() >= APPRAISALS_PER_SECOND {
-                return;
+                return Ready::Wait;
             }
-            times.push_back(now);
         }
         // A recipe query: only to a world that answers them, and once a second at most.
         if let Kind::Recipes(_) = &q.plan.kind {
             if !w.crafting.recipes_offered {
-                let q = self.queue.pop_front().expect("the front");
-                self.early.push(Settled {
-                    plugin: q.plugin,
-                    id: q.id,
-                    action: q.plan.kind.name(),
-                    result: Err("no_recipes".into()),
-                });
-                return;
+                return Ready::Fail("no_recipes");
             }
             if self
                 .recipes_asked
                 .get(&q.plugin)
                 .is_some_and(|t| now - t < RECIPE_QUERY_SECS)
             {
-                return;
+                return Ready::Wait;
             }
         }
         // An answer: only to a question still open, and only by the plugin it was told to.
@@ -1411,28 +1842,47 @@ impl ActionQueue {
                     .questions
                     .iter()
                     .any(|x| x.context == *context);
-            let why = if !open {
-                Some("no_such_question")
-            } else if self.questions.get(context).map(|(p, _)| p) != Some(&q.plugin) {
-                Some("not_yours")
-            } else {
-                None
-            };
-            if let Some(why) = why {
-                let q = self.queue.pop_front().expect("the front");
-                self.early.push(Settled {
-                    plugin: q.plugin,
-                    id: q.id,
-                    action: q.plan.kind.name(),
-                    result: Err(why.into()),
-                });
-                return;
+            if !open {
+                return Ready::Fail("no_such_question");
+            }
+            if self.questions.get(context).map(|(p, _)| p) != Some(&q.plugin) {
+                return Ready::Fail("not_yours");
             }
         }
-        let Some(mut q) = self.queue.pop_front() else {
-            return;
-        };
+        // An answer to a question put to the character: only while it is open, and only the first
+        // plugin's.
+        if let Kind::Answer { context, .. } = &q.plan.kind {
+            if w.character_questions.get(*context).is_none()
+                || self.put_answers.contains_key(context)
+            {
+                return Ready::Fail("no_such_question");
+            }
+        }
+        // Spells are cast in magic stance, as the spell bar is only there in it; the server lets
+        // a cast in any other stance end with nothing cast, so it is not sent.
+        if matches!(q.plan.kind, Kind::Cast(_))
+            && frame.view.combat_mode() != dereth_client_contract::combat_mode::MAGIC
+        {
+            return Ready::Fail("not_in_magic_mode");
+        }
+        Ready::Go
+    }
+
+    /// Send `q`'s requests: it is in flight from now.
+    fn send(&mut self, mut q: Queued, frame: &mut HookFrame<'_>) -> Sent {
+        let now = frame.local_time;
         let mut request = 0;
+        if let Kind::Answer { context, .. } = &q.plan.kind {
+            self.put_answers
+                .entry(*context)
+                .or_insert_with(|| q.plugin.clone());
+        }
+        if let Kind::Appraise(_) = &q.plan.kind {
+            self.appraisals
+                .entry(q.plugin.clone())
+                .or_default()
+                .push_back(now);
+        }
         if let Kind::Recipes(items) = &q.plan.kind {
             self.last_request = self.last_request.wrapping_add(1).max(1);
             request = self.last_request;
@@ -1447,42 +1897,59 @@ impl ActionQueue {
         }
         if matches!(
             q.plan.kind,
-            Kind::Give { .. } | Kind::Use(_) | Kind::UseOn { .. }
+            Kind::Give { .. } | Kind::Use(_) | Kind::UseShortcut(_) | Kind::UseOn { .. }
         ) {
             self.last_actor = Some(q.plugin.clone());
-        }
-        // Spells are cast in magic stance, as the spell bar is only there in it; the server lets
-        // a cast in any other stance end with nothing cast, so it is not sent.
-        if matches!(q.plan.kind, Kind::Cast(_))
-            && frame.view.combat_mode() != dereth_client_contract::combat_mode::MAGIC
-        {
-            self.early.push(Settled {
-                plugin: q.plugin.clone(),
-                id: q.id,
-                action: q.plan.kind.name(),
-                result: Err("not_in_magic_mode".into()),
-            });
-            return;
         }
         let mut base = baseline(&q.plan.kind, frame);
         base.request = request;
         tracing::debug!(target: "dereth::plugin::actions", "{} {} {} sent: {:?}",
             q.plugin, q.id, q.plan.kind.name(), q.plan.requests);
+        // Each request carries the action's id, so the lines the client prints as it carries
+        // them out name the action.
+        let mark = action_mark(q.id);
         for r in &q.plan.requests {
-            frame.request(r.clone());
+            frame.request_marked(r.clone(), mark);
+        }
+        if !q.plan.requests.is_empty() {
+            if self.sent_by.len() == SENT_BY {
+                self.sent_by.pop_front();
+            }
+            self.sent_by.push_back((q.id, q.plugin.clone()));
         }
         if matches!(q.plan.kind, Kind::Attack(_)) {
             self.last_attacker = Some(q.plugin.clone());
         }
-        self.sent = Some(Sent {
+        Sent {
             q,
             at: now,
             frames: 0,
             locked: false,
             base,
             error: None,
-        });
+            pickup_secs: None,
+        }
     }
+}
+
+/// Whether a queued action may go this frame.
+enum Ready {
+    Go,
+    /// Not yet: the client is not free for it, or its pace holds it.
+    Wait,
+    /// Never: it fails with this reason, unsent.
+    Fail(&'static str),
+}
+
+/// A skill's advancement class at which it counts as trained (untrained is 1).
+const SAC_TRAINED: u32 = 2;
+
+/// A skill's advancement class (0 when the character has no such skill).
+fn skill_class(frame: &HookFrame<'_>, skill: u32) -> i64 {
+    frame
+        .view
+        .skill_advancement(skill)
+        .map_or(0, |a| i64::from(a.sac))
 }
 
 fn skill_level(frame: &HookFrame<'_>, skill: u32) -> i64 {
@@ -1499,6 +1966,7 @@ fn baseline(kind: &Kind, frame: &HookFrame<'_>) -> Baseline {
     let view = frame.view;
     let mut b = Baseline {
         busy: w.magic.busy_count,
+        pickup: moves_with_the_world(kind, frame),
         ..Baseline::default()
     };
     match kind {
@@ -1510,6 +1978,7 @@ fn baseline(kind: &Kind, frame: &HookFrame<'_>) -> Baseline {
                 .map_or(1, u32::from);
         }
         Kind::RaiseSkill(s) => b.level = skill_level(frame, *s),
+        Kind::TrainSkill(s) => b.level = skill_class(frame, *s),
         Kind::RaiseAttribute(a) => {
             b.level = view
                 .attribute_advancement(*a, false)
@@ -1526,6 +1995,25 @@ fn baseline(kind: &Kind, frame: &HookFrame<'_>) -> Baseline {
         _ => {}
     }
     b
+}
+
+/// Whether an item request moves its item between the character and the world: out of a corpse, a
+/// chest or off the ground into the character's packs or onto its body, or the other way. The
+/// server plays a pickup for it and holds the character busy until the motion ends.
+fn moves_with_the_world(kind: &Kind, frame: &HookFrame<'_>) -> bool {
+    let Some(player) = frame.world.player else {
+        return false;
+    };
+    let held = crate::observe::held_items(frame);
+    let mine = |id: ObjectId| id == player || held.contains_key(&id.0);
+    match *kind {
+        Kind::Move { item, container } | Kind::Split { item, container } => {
+            mine(item) != mine(container)
+        }
+        Kind::Merge { item, target } => mine(item) != mine(target),
+        Kind::Wield(item) => !mine(item),
+        _ => false,
+    }
 }
 
 /// Refusals of something the character said, not did: a tell to someone who is not there, a
@@ -1666,6 +2154,9 @@ const ACTION_CANCELLED: u32 = 0x0036;
 /// How an attack fails whose target stopped being the selection before it was answered.
 pub const TARGET_GONE: &str = "target_gone";
 
+/// How an action fails that the client's own checks stopped: nothing was sent.
+const CLIENT_REFUSED: &str = "refused by the client";
+
 /// The in-flight action's state this frame: `Some` once it has ended.
 #[allow(clippy::too_many_lines)]
 fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
@@ -1703,10 +2194,15 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
     };
     match s.q.plan.kind.clone() {
         Kind::Select(id) => (w.selected == Some(id)).then_some(Ok(Value::Nil)),
+        Kind::ClearSelection => w.selected.is_none().then_some(Ok(Value::Nil)),
+        Kind::CloseContainer(id) => (w.ground_object != Some(id)).then_some(Ok(Value::Nil)),
         Kind::Inscribe(_) | Kind::FillComponents | Kind::SetOption(..) if matches!(s.q.plan.kind, Kind::SetOption(o, v) if view.player_option(o) != v) => {
             None
         }
         Kind::Inscribe(_) | Kind::FillComponents | Kind::SetOption(..) => Some(Ok(Value::Nil)),
+        Kind::SetShortcut(slot, item) => {
+            (w.player_system.shortcut_at(slot) == item).then_some(Ok(Value::Nil))
+        }
         Kind::Appraise(id) => {
             (w.appraisal.delivery(id) > s.base.delivery).then(|| Ok(crate::reads::appraisal(w, id)))
         }
@@ -1727,7 +2223,20 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
                     .any(|q| q.context == context))
             .then_some(Ok(Value::Nil))
         }
-        Kind::Use(id) | Kind::UseOn { item: id, .. } => {
+        // Settled when the question ends: by this answer, or first by the player's or the
+        // server's.
+        Kind::Answer { context, .. } => {
+            let q = &w.character_questions;
+            if q.get(context).is_some() {
+                return None;
+            }
+            Some(match q.ended.iter().rev().find(|e| e.context == context) {
+                // Only the first plugin's answer goes out, so a plugin's ending is this one.
+                Some(e) if e.by == dereth_client_model::questions::Ender::Plugin => Ok(Value::Nil),
+                _ => Err("no_such_question".to_owned()),
+            })
+        }
+        Kind::Use(id) | Kind::UseShortcut(id) | Kind::UseOn { item: id, .. } => {
             if let Some(r) = use_done(frame) {
                 return Some(r);
             }
@@ -1837,7 +2346,13 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             .fellowship()
             .is_some_and(|f| f.members.iter().any(|m| m.id == t))
             .then_some(Ok(Value::Nil))
-            .or_else(|| refused(frame, &[t]).map(Err)),
+            .or_else(|| refused(frame, &[t]).map(Err))
+            .or_else(|| {
+                // The client invites only a player it knows, into a fellowship the character is
+                // in; any other recruit it sends nothing for.
+                let sendable = w.fellowship.is_some() && weenie(t).is_some_and(|x| x.is_player());
+                (s.frames == 1 && !sendable).then(|| Err(CLIENT_REFUSED.to_owned()))
+            }),
         Kind::FellowshipDismiss(t) => (!view
             .fellowship()
             .is_some_and(|f| f.members.iter().any(|m| m.id == t)))
@@ -1845,7 +2360,17 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         Kind::FellowshipLeader(t) => view
             .fellowship()
             .is_some_and(|f| f.leader == t)
-            .then_some(Ok(Value::Nil)),
+            .then_some(Ok(Value::Nil))
+            .or_else(|| {
+                // The client hands the leadership only to another member of the character's
+                // fellowship; for anyone else it sends nothing.
+                let sendable = w
+                    .fellowship
+                    .as_ref()
+                    .is_some_and(|f| f.members.contains_key(&t))
+                    && player != Some(t);
+                (s.frames == 1 && !sendable).then(|| Err(CLIENT_REFUSED.to_owned()))
+            }),
         Kind::FellowshipOpenness => {
             let now = view.fellowship().map(|f| f.open_fellow);
             (now != s.base.fellowship_open).then_some(Ok(Value::Nil))
@@ -1862,6 +2387,9 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         Kind::RaiseSkill(skill) => {
             (skill_level(frame, skill) > s.base.level).then_some(Ok(Value::Nil))
         }
+        Kind::TrainSkill(skill) => {
+            (skill_class(frame, skill) > s.base.level).then_some(Ok(Value::Nil))
+        }
         Kind::RaiseAttribute(a) => (view
             .attribute_advancement(a, false)
             .map_or(0, |x| i64::from(x.value))
@@ -1872,6 +2400,10 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             .map_or(0, |x| i64::from(x.value))
             > s.base.level)
             .then_some(Ok(Value::Nil)),
+        // Settled once the server takes the contract away.
+        Kind::AbandonContract(id) => {
+            (!w.contract_trackers().contains_key(&id)).then_some(Ok(Value::Nil))
+        }
     }
 }
 

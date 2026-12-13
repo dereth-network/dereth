@@ -1,0 +1,16 @@
+says = "A plugin reads the character as animating while a motion its body was given plays out, here a change of stance from the server's answer, and not before it nor once it has."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.motions"]
+[scenario]
+world = "scripted"
+seconds = 3
+motions = true
+[[step]]
+after = 0.5
+say = "/stance"
+[expect]
+status = "running"
+console = ["animating\tfalse\ttrue\tfalse"]

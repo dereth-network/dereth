@@ -1,11 +1,11 @@
 //! Navigation: a plugin's movement of the player's character.
 //!
 //! A plugin never holds a key. It asks for a movement and the host steers the character the way a
-//! player at the keyboard would: it turns the character in place toward the target with the
-//! client's turn-to-heading movement, then sets the run lock (autorun) and lets it go on arrival,
-//! stopping to turn again when the target drifts off to the side, unless it will pass within range
-//! of it as it runs. The server sees ordinary
-//! movement. A path of the plugin's own points (`nav.move_along`) is run with the forward key
+//! player at the keyboard would: it sets the run lock (autorun) and turns as it runs (a turn key
+//! held for a wide turn, a narrow one set at once), and lets the run lock go on arrival; where the
+//! target is too far off to the side to turn at a run, unless it will pass within range of it as
+//! it runs, it stops and turns in place with the client's turn-to-heading movement first. The
+//! server sees ordinary movement. A path of the plugin's own points (`nav.move_along`) is run with the forward key
 //! instead, steered as a journey's walk is (the same follower), and waypoint routes
 //! (`dereth.nav`) are walked so; the way round what stands in between is the client's own
 //! planner's, asked for as a journey or a path (below). A follow (`nav.follow`) runs by the run
@@ -19,9 +19,12 @@
 //! | `nav.move_to(target, range)` | within `range` metres of the target (on the ground) | `stuck` (no progress for 6 s), `timeout`, `target_gone`, `no_position`, `interrupted`, `stopped`, `replaced` |
 //! | `nav.move_along(points, range)` | having come within `range` of each point in turn, opening a shut door on the way | `stuck` (no nearer for 6 s), `door_shut: …`, `no_position`, `interrupted`, `stopped`, `replaced` |
 //! | `nav.follow(object, range)` | never; it keeps within `range` until stopped | `lost` (the object gone for 3 s), `interrupted`, `stopped`, `replaced` |
-//! | `nav.face(heading)` | facing within 5° of the heading | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
+//! | `nav.face(heading, { at_once })` | facing within 5° of the heading; `at_once`, the heading set the frame it is asked | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
 //! | `nav.jump{ ms, heading, walk, direction }` | a frame after the leap | `timeout` (3 s to face), `interrupted`, `stopped`, `replaced` |
 //! | `nav.motion(kind, ms, { walk })` | once the control has been held `ms` | `interrupted`, `stopped`, `replaced` |
+//!
+//! A turn the plugin asks for while it holds a control with no time (`nav.face` beside a held
+//! `nav.motion`) is made beside it: the control stays held and its motion pending.
 //!
 //! A jump and a held motion press the game's own movement controls, as the client's own steering:
 //! a jump faces its heading first, then presses the jump, and while it charges holds the walk key
@@ -69,9 +72,9 @@ use crate::chase::{Chase, Drive};
 use crate::overlay::Anchor;
 use crate::places;
 
-/// How far off the target's bearing, in degrees, a move to may be and still run; beyond it, it
-/// stops and turns in place.
-pub const TURN_TOLERANCE: f64 = 15.0;
+/// How far off the target's bearing, in degrees, a move to may be and still turn as it runs;
+/// beyond it, it stops and turns in place (as a move along does at a corner).
+pub const TURN_TOLERANCE: f64 = 45.0;
 /// Seconds without coming half a metre closer before a move fails as `stuck`.
 pub const STUCK_SECS: f64 = 6.0;
 /// Seconds a followed object may be out of sight before the follow fails as `lost`.
@@ -92,6 +95,13 @@ pub const PLAYER_YIELD_SECS: f64 = 5.0;
 pub const JUMP_MAX_SECS: f64 = 1.0;
 /// The longest a motion is held in one movement.
 pub const MOTION_MAX_SECS: f64 = 10.0;
+/// A turn within this many degrees, made while running, is set at once (the dead band of the
+/// game's own move-to); a wider one is turned with a turn key held.
+const STEER_BAND: f64 = 20.0;
+/// How near the bearing, in degrees, a turn key held while running turns before it is let go
+/// and the rest is set at once.
+const TURN_DONE: f64 = 5.0;
+
 /// How near a shut door across its way a move along comes before it uses the door, metres, and
 /// how far to either side of the way the door may stand.
 pub const DOOR_NEAR: f64 = 1.5;
@@ -130,21 +140,27 @@ pub enum Goal {
         object: ObjectId,
         range: f64,
     },
+    /// Face `heading`; `at_once`, set on the body at once rather than turned to.
     Face {
         heading: f64,
+        at_once: bool,
     },
     /// Face `heading` (when given), charge the jump for `hold` seconds holding the walk key and
-    /// `direction` (when given), then leap.
+    /// the controls of `direction` (when given: one, or a forward or backward control and a strafe
+    /// beside it, a diagonal), then leap.
     Jump {
         heading: Option<f64>,
         hold: f64,
         walk: bool,
-        direction: Option<NavKey>,
+        direction: Option<(NavKey, Option<NavKey>)>,
     },
-    /// Hold one movement control for `secs` seconds, with the walk key when `walk`.
+    /// Hold one movement control, and a strafe `also` beside a forward or backward one (a
+    /// diagonal), for `secs` seconds, or until the plugin lets either go ([`Nav::release`]) when
+    /// `None`, with the walk key when `walk`.
     Motion {
         key: NavKey,
-        secs: f64,
+        also: Option<NavKey>,
+        secs: Option<f64>,
         walk: bool,
     },
 }
@@ -165,6 +181,19 @@ impl Goal {
     /// Whether it runs the character by the run lock.
     const fn uses_run_lock(&self) -> bool {
         matches!(self, Self::MoveTo { .. } | Self::Follow { .. })
+    }
+
+    /// Whether it holds a control that moves the character (not a turn) until the plugin lets
+    /// it go: a turn the plugin asks for meanwhile is made beside it.
+    const fn holds_on(&self) -> bool {
+        matches!(
+            self,
+            Self::Motion {
+                secs: None,
+                key: NavKey::Forward | NavKey::Backward | NavKey::StrafeLeft | NavKey::StrafeRight,
+                ..
+            }
+        )
     }
 }
 
@@ -229,6 +258,10 @@ pub struct Nav {
     plans: std::collections::BTreeMap<u64, (String, i64)>,
     /// Walking routes asked for (`nav.path`) and not yet answered, the same way.
     routes: std::collections::BTreeMap<u64, (String, i64)>,
+    /// Places asked about (`nav.where`) and not yet answered, the same way.
+    wheres: std::collections::BTreeMap<u64, (String, i64)>,
+    /// Rooms asked for (`nav.rooms`) and not yet answered, the same way.
+    rooms: std::collections::BTreeMap<u64, (String, i64)>,
     next_travel: u64,
     /// Requests for the travel, sent at the next step.
     travel_out: Vec<TravelRequest>,
@@ -246,6 +279,11 @@ pub struct Nav {
     player_moved: Option<f64>,
     /// The movement controls the host holds for the movement running.
     held: Vec<NavKey>,
+    /// A plugin's held control (a motion with no time) kept on beside its turn: the motion
+    /// running again once the turn ends.
+    beside: Option<Running>,
+    /// Movements that ended beside the one a call or a step answers, to be settled with it.
+    ended: Vec<Settled>,
     /// The doors the server has answered a use of as locked, until one is seen open: a move along
     /// meeting one does not use it again.
     locked_doors: std::collections::BTreeSet<ObjectId>,
@@ -261,6 +299,8 @@ pub struct Nav {
     progress: Vec<(String, &'static str, Value)>,
     /// Controls to let go of at the next step: the movement holding them ended between frames.
     unheld: Vec<NavKey>,
+    /// When the client's turn-to-heading was last asked for, while one may still be under way.
+    turn_asked: Option<f64>,
     /// The door each failed journey could not get through, by plugin and promise: what its
     /// `action.failed` carries.
     shut_doors: std::collections::BTreeMap<(String, i64), Value>,
@@ -306,6 +346,20 @@ impl Nav {
             return self.start(plugin, id, goal, now).or(Some(s));
         }
         let old = self.running.take();
+        // A turn the plugin asks for while it holds a control is made beside it, the control
+        // held on; anything else ends the held control too.
+        let turning = matches!(goal, Goal::Face { .. });
+        let (old, keep) = match old {
+            Some(r) if turning && r.plugin == plugin && r.goal.holds_on() => {
+                self.beside = Some(r);
+                (None, true)
+            }
+            Some(r) if turning && r.plugin == plugin && self.beside.is_some() => (Some(r), true),
+            old => {
+                self.end_beside("replaced");
+                (old, false)
+            }
+        };
         let chain = self.chain.take();
         let along = matches!(goal, Goal::MoveAlong { .. });
         // The plugin's move along before this one, under way or just arrived.
@@ -336,7 +390,7 @@ impl Nav {
                 self.let_go(&owner);
             }
         }
-        if before.is_none() {
+        if before.is_none() && !keep {
             self.drop_held();
         }
         self.running = Some(Running {
@@ -362,6 +416,18 @@ impl Nav {
     /// step.
     fn drop_held(&mut self) {
         self.unheld.append(&mut self.held);
+    }
+
+    /// The held control kept beside a turn ends with `why`, settled with the next step's.
+    fn end_beside(&mut self, why: &str) {
+        if let Some(b) = self.beside.take() {
+            self.ended.push(settled(&b, Err(why.to_owned())));
+        }
+    }
+
+    /// Movements that ended beside the ones answered, to settle now.
+    pub fn take_ended(&mut self) -> Vec<Settled> {
+        std::mem::take(&mut self.ended)
     }
 
     /// Press `key` for the movement running.
@@ -502,12 +568,47 @@ impl Nav {
         self.plans.insert(travel, (plugin.to_owned(), id));
     }
 
-    /// Ask the travel for the walking route to `target`, for `plugin`'s action `id`.
-    pub fn route(&mut self, plugin: &str, id: i64, target: TravelTarget) {
+    /// Ask the travel for the walking route to `target`, for `plugin`'s action `id`: from `from`
+    /// (the character when `None`), ending within `near` metres of it when given.
+    pub fn route(
+        &mut self,
+        plugin: &str,
+        id: i64,
+        target: TravelTarget,
+        from: Option<dereth_primitives::Position>,
+        near: Option<f32>,
+    ) {
+        let travel = self.travel_id();
+        self.travel_out.push(TravelRequest::Route {
+            id: travel,
+            target,
+            from,
+            near,
+        });
+        self.routes.insert(travel, (plugin.to_owned(), id));
+    }
+
+    /// Ask the travel what ground `at` is on, for `plugin`'s action `id`.
+    pub fn where_place(&mut self, plugin: &str, id: i64, at: dereth_primitives::Position) {
         let travel = self.travel_id();
         self.travel_out
-            .push(TravelRequest::Route { id: travel, target });
-        self.routes.insert(travel, (plugin.to_owned(), id));
+            .push(TravelRequest::Where { id: travel, at });
+        self.wheres.insert(travel, (plugin.to_owned(), id));
+    }
+
+    /// Ask the travel for the rooms of the dungeon or building `at` is in, for `plugin`'s action
+    /// `id`.
+    pub fn rooms_of(&mut self, plugin: &str, id: i64, at: dereth_primitives::Position) {
+        let travel = self.travel_id();
+        self.travel_out
+            .push(TravelRequest::Rooms { id: travel, at });
+        self.rooms.insert(travel, (plugin.to_owned(), id));
+    }
+
+    /// Whether `plugin` waits on rooms it asked for.
+    #[must_use]
+    pub fn rooms_waiting(&self, plugin: &str) -> bool {
+        self.rooms.values().any(|(p, _)| p == plugin)
     }
 
     /// Whether `plugin`'s journey is drawn, and its travel id.
@@ -554,6 +655,28 @@ impl Nav {
                             id: action,
                             action: "nav.plan",
                             result: plan.as_ref().map(plan_value).map_err(Clone::clone),
+                        });
+                    }
+                }
+                TravelEvent::Where { id, place } => {
+                    if let Some((plugin, action)) = self.wheres.remove(id) {
+                        settled_out.push(Settled {
+                            plugin,
+                            id: action,
+                            action: "nav.where",
+                            result: Ok(where_value(place)),
+                        });
+                    }
+                }
+                TravelEvent::Rooms { id, rooms } => {
+                    if let Some((plugin, action)) = self.rooms.remove(id) {
+                        settled_out.push(Settled {
+                            plugin,
+                            id: action,
+                            action: "nav.rooms",
+                            result: rooms.as_ref().map(rooms_value).ok_or_else(|| {
+                                "no_target: the place's cells cannot be read".to_owned()
+                            }),
                         });
                     }
                 }
@@ -657,8 +780,51 @@ impl Nav {
         }
         self.let_go(plugin);
         let r = self.running.take_if(|r| r.plugin == plugin)?;
+        self.end_beside("stopped");
         self.drop_held();
         Some(settled(&r, Err("stopped".into())))
+    }
+
+    /// `plugin` lets go of the control `key` its held motion holds until let go (`nav.release`):
+    /// the motion completes, answering how long it was held, and its controls are let go at the
+    /// next step. Anything else of `plugin`'s, or another's, stays.
+    pub fn release(&mut self, plugin: &str, key: NavKey, now: f64) -> Option<Settled> {
+        let holds = |r: &Running| {
+            r.plugin == plugin
+                && matches!(r.goal, Goal::Motion { key: k, also, secs: None, .. }
+                    if k == key || also == Some(key))
+        };
+        if self.beside.as_ref().is_some_and(holds) {
+            // The turn beside it goes on; only the motion's controls (and its walk key) are let
+            // go.
+            let b = self.beside.take()?;
+            if let Goal::Motion {
+                key, also, walk, ..
+            } = b.goal
+            {
+                self.let_go_key(key);
+                if let Some(also) = also {
+                    self.let_go_key(also);
+                }
+                if walk {
+                    self.let_go_key(NavKey::Walk);
+                }
+            }
+            let held = b.pressed.map_or(0.0, |at| (now - at) * 1000.0);
+            return Some(settled(&b, Ok(Value::map().with("held", held.round()))));
+        }
+        let r = self.running.take_if(|r| holds(r))?;
+        self.drop_held();
+        let held = r.pressed.map_or(0.0, |at| (now - at) * 1000.0);
+        Some(settled(&r, Ok(Value::map().with("held", held.round()))))
+    }
+
+    /// Let go of `key` alone, at the next step, where it is held.
+    fn let_go_key(&mut self, key: NavKey) {
+        if let Some(i) = self.held.iter().position(|k| *k == key) {
+            self.held.remove(i);
+            self.unheld.push(key);
+        }
     }
 
     /// Forget `plugin`'s movement (it is being unloaded or was suspended): it stops without a
@@ -666,6 +832,7 @@ impl Nav {
     pub fn forget(&mut self, plugin: &str) {
         if self.running.as_ref().is_some_and(|r| r.plugin == plugin) {
             self.running = None;
+            self.beside = None;
             self.drop_held();
         }
         if self.journey.as_ref().is_some_and(|j| j.plugin == plugin) {
@@ -719,8 +886,9 @@ impl Nav {
     #[must_use]
     pub fn is_running(&self, plugin: &str, id: i64) -> bool {
         self.running
-            .as_ref()
-            .is_some_and(|r| r.plugin == plugin && r.id == id)
+            .iter()
+            .chain(&self.beside)
+            .any(|r| r.plugin == plugin && r.id == id)
     }
 
     /// The plugin the run lock is on for, when the host set it.
@@ -788,7 +956,7 @@ impl Nav {
         }
     }
 
-    fn face(r: &mut Running, frame: &mut HookFrame<'_>, heading: f64, now: f64) {
+    fn face(&mut self, r: &mut Running, frame: &mut HookFrame<'_>, heading: f64, now: f64) {
         let due = r
             .turned
             .is_none_or(|(h, t)| places::turn(h, heading).abs() > 5.0 || now - t > TURN_RETRY_SECS);
@@ -796,6 +964,7 @@ impl Nav {
             #[allow(clippy::cast_possible_truncation)]
             frame.nav(NavRequest::Face(heading as f32));
             r.turned = Some((heading, now));
+            self.turn_asked = Some(now);
         }
     }
 
@@ -819,6 +988,7 @@ impl Nav {
             self.release = false;
             self.asked_run = None;
             Self::let_go_of(frame, &mut self.held);
+            self.end_beside("interrupted");
             return self
                 .running
                 .take()
@@ -852,6 +1022,7 @@ impl Nav {
                 self.run(frame, &p, false);
             }
             Self::let_go_of(frame, &mut self.held);
+            self.end_beside("interrupted");
             return self
                 .running
                 .take()
@@ -863,6 +1034,7 @@ impl Nav {
             return if now - r.started > 1.0 {
                 self.run(frame, &plugin, false);
                 Self::let_go_of(frame, &mut self.held);
+                self.end_beside("no_position");
                 Some(settled(&r, Err("no_position".into())))
             } else {
                 self.running = Some(r);
@@ -873,17 +1045,46 @@ impl Nav {
             // The travel lets go of the keys later in this frame.
             Goal::MoveAlong { .. } if letting_go => None,
             Goal::MoveAlong { range, .. } => self.along(&mut r, frame, &me, range, now),
-            Goal::Face { heading } => {
-                if places::turn(places::heading(&me), heading).abs() < 5.0 {
+            Goal::Face { heading, at_once } => {
+                let off = places::turn(places::heading(&me), heading);
+                // Running by the run lock the plugin set, or by a control it holds, it turns as it
+                // runs, as a follow does: the game's turn-to-heading would stop it, and the run
+                // lock with it.
+                let running = self.run_owner.as_deref() == Some(plugin.as_str())
+                    || self.beside.as_ref().is_some_and(|b| b.plugin == plugin);
+                let end = if at_once {
+                    // Set on the body, standing or running, and told the server by the position
+                    // report alone. A turn-to-heading the client may still be making would carry
+                    // the body on to its own heading: standing, one to where it now faces
+                    // replaces it and ends at once.
+                    #[allow(clippy::cast_possible_truncation)]
+                    frame.nav(NavRequest::Heading(heading as f32));
+                    if !running && self.turn_asked.is_some_and(|t| now - t <= FACE_SECS) {
+                        #[allow(clippy::cast_possible_truncation)]
+                        frame.nav(NavRequest::Face(heading as f32));
+                    }
+                    self.turn_asked = None;
+                    Some(Ok(Value::map().with("heading", heading)))
+                } else if off.abs() < 5.0 {
                     Some(Ok(Value::map().with("heading", heading)))
                 } else if now - r.started > FACE_SECS {
                     Some(Err("timeout".to_owned()))
                 } else {
-                    if !stopping {
-                        Self::face(&mut r, frame, heading, now);
+                    if running && off.abs() <= STEER_BAND {
+                        self.set_turn(frame, None);
+                        #[allow(clippy::cast_possible_truncation)]
+                        frame.nav(NavRequest::Heading(heading as f32));
+                    } else if running {
+                        self.set_turn(frame, Some(off > 0.0));
+                    } else if !stopping {
+                        self.face(&mut r, frame, heading, now);
                     }
                     None
+                };
+                if end.is_some() && running {
+                    self.set_turn(frame, None);
                 }
+                end
             }
             Goal::MoveTo { target, range } => {
                 let at: Option<Position> = match target {
@@ -893,6 +1094,7 @@ impl Nav {
                 match at {
                     None => {
                         self.run(frame, &plugin, false);
+                        self.set_turn(frame, None);
                         Some(Err("target_gone".to_owned()))
                     }
                     Some(at) => {
@@ -904,13 +1106,16 @@ impl Nav {
                         let (_, best_at) = *best;
                         let first = *r.from.get_or_insert(d);
                         if d <= range {
+                            self.set_turn(frame, None);
                             self.arrived(&r, now);
                             Some(Ok(Value::map().with("distance", (d * 10.0).round() / 10.0)))
                         } else if now - best_at > STUCK_SECS {
                             self.run(frame, &plugin, false);
+                            self.set_turn(frame, None);
                             Some(Err("stuck".to_owned()))
                         } else if now - r.started > first / SLOWEST_PACE + 20.0 {
                             self.run(frame, &plugin, false);
+                            self.set_turn(frame, None);
                             Some(Err("timeout".to_owned()))
                         } else {
                             if !stopping {
@@ -933,7 +1138,7 @@ impl Nav {
                             Some(Err("timeout".to_owned()))
                         } else {
                             if !stopping {
-                                Self::face(&mut r, frame, h, now);
+                                self.face(&mut r, frame, h, now);
                             }
                             None
                         }
@@ -945,10 +1150,20 @@ impl Nav {
                         if walk {
                             self.press(frame, NavKey::Walk);
                         }
-                        if let Some(d) = direction {
+                        if let Some((d, also)) = direction {
                             self.press(frame, d);
+                            if let Some(also) = also {
+                                self.press(frame, also);
+                            }
                         }
                         r.pressed = Some(now);
+                        // A jump with no charge leaps in the frame it is pressed: however long the
+                        // client's frames, it is charged for no time.
+                        if hold <= 0.0 {
+                            frame.nav(NavRequest::Hold(NavKey::Jump, false));
+                            self.held.retain(|k| *k != NavKey::Jump);
+                            r.leapt = Some(now);
+                        }
                         None
                     }
                 },
@@ -971,16 +1186,24 @@ impl Nav {
                     }
                 }
             },
-            Goal::Motion { key, secs, walk } => match r.pressed {
+            Goal::Motion {
+                key,
+                also,
+                secs,
+                walk,
+            } => match r.pressed {
                 None => {
                     if walk {
                         self.press(frame, NavKey::Walk);
                     }
                     self.press(frame, key);
+                    if let Some(also) = also {
+                        self.press(frame, also);
+                    }
                     r.pressed = Some(now);
                     None
                 }
-                Some(at) if now - at >= secs => {
+                Some(at) if secs.is_some_and(|secs| now - at >= secs) => {
                     Self::let_go_of(frame, &mut self.held);
                     Some(Ok(Value::map().with("held", ((now - at) * 1000.0).round())))
                 }
@@ -1020,7 +1243,13 @@ impl Nav {
             },
         };
         match end {
-            Some(result) => Some(settled(&r, result)),
+            Some(result) => {
+                // The held control a turn was made beside runs on.
+                if let Some(b) = self.beside.take() {
+                    self.running = Some(b);
+                }
+                Some(settled(&r, result))
+            }
             None => {
                 self.running = Some(r);
                 None
@@ -1227,9 +1456,12 @@ impl Nav {
         Some(None)
     }
 
-    /// Run toward `at` while it is ahead; when it is off to the side, stop and turn in place first.
-    /// A turn is never asked for while running: the client's turn-to-heading ends forward motion
-    /// when it finishes. Close by, it runs on past a target it will pass within `range` of.
+    /// Run toward `at`, turning as it runs, as a follow does: a turn within [`STEER_BAND`] set at
+    /// once, a wider one with a turn key held until all but done. Past [`TURN_TOLERANCE`] it
+    /// stops and turns in place with the client's turn-to-heading, and runs once that turn is
+    /// done; close by, it runs on past a target it will pass within `range` of. The client's
+    /// turn-to-heading is never asked for while running: it ends forward motion when it finishes.
+    #[allow(clippy::cast_possible_truncation)]
     fn steer(
         &mut self,
         r: &mut Running,
@@ -1240,20 +1472,49 @@ impl Nav {
         now: f64,
     ) {
         let b = places::bearing(me, at);
-        let off = places::turn(places::heading(me), b).abs();
+        let heading = places::heading(me);
+        let toward = places::turn(heading, b);
+        let off = toward.abs();
         let plugin = r.plugin.clone();
         let running = self.run_owner.as_deref() == Some(plugin.as_str()) && self.lock(frame);
         // How near it passes, running on as it faces.
         let passes =
             places::ground_distance(me, at) * dereth_primitives::num::math::sin(off.to_radians());
-        if off > TURN_TOLERANCE && !(running && off < 90.0 && passes <= PASS_WITHIN * range) {
+        let sharp =
+            off > TURN_TOLERANCE && !(running && off < 90.0 && passes <= PASS_WITHIN * range);
+        // A turn in place still under way: the character stands until it is done, rather than
+        // run off with the rest of it to turn.
+        let turning = !running
+            && r.turned
+                .is_some_and(|(h, _)| places::turn(heading, h).abs() > TURN_DONE);
+        if sharp || turning {
+            self.set_turn(frame, None);
             self.run(frame, &plugin, false);
             // Running, it stops this frame and turns from the next: the stop would end the turn.
             if !running {
-                Self::face(r, frame, b, now);
+                self.face(r, frame, b, now);
             }
+            return;
+        }
+        // Running again, the turn in place is over: the next is asked for afresh.
+        r.turned = None;
+        self.run(frame, &plugin, true);
+        // A turn key held goes on turning that way until all but done; a frame long enough to turn
+        // past the bearing leaves the rest to be set at once rather than turned back with the
+        // other key, unless it went past by more than a turn set at once takes.
+        let held_toward = if self.held.contains(&NavKey::TurnRight) {
+            Some(true)
+        } else if self.held.contains(&NavKey::TurnLeft) {
+            Some(false)
         } else {
-            self.run(frame, &plugin, true);
+            None
+        };
+        let keyed = held_toward == Some(toward > 0.0);
+        if off > STEER_BAND || (keyed && off > TURN_DONE) {
+            self.set_turn(frame, Some(toward > 0.0));
+        } else {
+            self.set_turn(frame, None);
+            frame.nav(NavRequest::Heading(b as f32));
         }
     }
 }
@@ -1328,6 +1589,78 @@ pub fn plan_value(plan: &TravelPlan) -> Value {
             Value::List(plan.legs.iter().map(leg_value).collect()),
         )
         .with("seconds", (f64::from(plan.seconds) * 10.0).round() / 10.0)
+}
+
+/// What `nav.where` answers: `{ kind, landblock, cell, area }`, the kind and the area where the
+/// client can tell them.
+#[must_use]
+pub fn where_value(place: &dereth_client_runtime::travel::TravelWhere) -> Value {
+    let mut v = Value::map()
+        .with("landblock", i64::from(place.at.cell.0 >> 16))
+        .with("cell", i64::from(place.at.cell.0));
+    if let Some(kind) = place.kind {
+        v = v.with("kind", kind.name());
+    }
+    if let Some(area) = &place.area {
+        v = v.with("area", area.as_str());
+    }
+    v
+}
+
+/// What `nav.rooms` answers: `{ kind, rooms, ways }`, each room `{ id, cells, middle, size }` and
+/// each way `{ a, b, at, width, door, drop, one_way, blocked, outside }`.
+#[must_use]
+pub fn rooms_value(r: &dereth_navigation::rooms::Rooms) -> Value {
+    let round = |x: f32, by: f64| (f64::from(x) * by).round() / by;
+    let rooms = r
+        .rooms
+        .iter()
+        .map(|room| {
+            let mut v = Value::map()
+                .with("id", i64::from(room.id))
+                .with(
+                    "cells",
+                    Value::List(
+                        room.cells
+                            .iter()
+                            .map(|c| Value::Int(i64::from(c.0)))
+                            .collect(),
+                    ),
+                )
+                .with("size", round(room.size, 10.0));
+            if let Some(m) = &room.middle {
+                v = v.with("middle", places::to_value(m));
+            }
+            v
+        })
+        .collect();
+    let ways = r
+        .ways
+        .iter()
+        .map(|w| {
+            let mut v = Value::map()
+                .with("a", i64::from(w.a))
+                .with("at", places::to_value(&w.at))
+                .with("width", round(w.width, 100.0))
+                .with("one_way", w.one_way)
+                .with("blocked", w.blocked);
+            v = match w.b {
+                Some(b) => v.with("b", i64::from(b)),
+                None => v.with("outside", true),
+            };
+            if let Some(d) = w.door {
+                v = v.with("door", i64::from(d.0));
+            }
+            if let Some(h) = w.drop {
+                v = v.with("drop", round(h, 100.0));
+            }
+            v
+        })
+        .collect();
+    Value::map()
+        .with("kind", r.kind.name())
+        .with("rooms", Value::List(rooms))
+        .with("ways", Value::List(ways))
 }
 
 /// A walking route as plugins read it: `{ points, doors, length, complete }`, each door

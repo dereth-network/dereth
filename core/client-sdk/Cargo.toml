@@ -40,6 +40,7 @@ dereth-protocol.workspace = true
 dereth-rules = { workspace = true, default-features = true }
 dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
+dereth-plugin-disk.workspace = true
 dereth-plugin-lua = { workspace = true, optional = true }
 dereth-plugin-wasm.workspace = true
 

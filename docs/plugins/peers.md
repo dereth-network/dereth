@@ -1,6 +1,6 @@
 # Other clients, and the network
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
 ## Other clients on the machine: `peers`
 
@@ -18,10 +18,15 @@ is any plain value, at most 64 KiB as JSON; a plugin sends at most 20 a second. 
 may cap how many other clients a plugin hears from (`peers_local`): messages from clients beyond
 the cap are dropped, and a cap of 0 makes `peers.send` an error.
 
-The transport is the host's and never leaves the machine: the desktop client uses loopback
-datagrams, each client listing its port in the settings folder; the browser client a broadcast
-channel between the site's tabs; the headless client a bus inside its process, or with
-`--peers <dir>` loopback datagrams between the headless clients that name the same folder.
+The transport is the host's and never leaves the machine. A message reaches only the clients on
+the same transport:
+- **the desktop client** uses loopback datagrams, each client listing its port in the
+  `plugin-peers` folder of its settings folder;
+- **the retail client** uses the same loopback datagrams. Started from the launcher it shares the
+  Dereth client's settings folder, so the player's desktop and retail clients hear each other;
+- **the browser client** uses a broadcast channel between the site's tabs;
+- **the headless client** uses a bus inside its process, or with `--peers <dir>` loopback datagrams
+  between the headless clients that name the same folder.
 
 ## HTTPS: `net`
 
@@ -39,18 +44,23 @@ ui.get("main.map").src = img                                      -- see ui.md, 
 ```
 
 `net.fetch{ url, method, headers, body, as }`: `method` is `GET` (the default), `POST`, `PUT` or
-`DELETE`; `as = "image"` answers a name an image node shows instead of the body, and fails with
-`the answer is not a PNG image` for anything else, and for a picture over 1,024 pixels a side or
-one that would take the plugin's pictures over 32 MiB decoded ([ui.md](ui.md)). Only `https://` URLs to a listed host, at the
+`DELETE`; `as = "image"` answers a name an image node shows instead of the body, `net:<n>`, `n`
+counting the pictures the host has taken from fetches, every plugin's together, from 1 (`net:1`),
+and fails with `the answer is not a PNG image` for anything else, which takes no number; a picture over 1,024 pixels a side fails with
+`the picture <name> is <width> by <height> pixels, over 1024 by 1024`, and one that would take the
+plugin's pictures over 32 MiB decoded fails too ([ui.md](ui.md)); a PNG refused so takes its number,
+which its error names. An answer over 8 MiB fails before it is read as a picture, and takes none. A plugin whose manifest does not
+name `net.http` makes no request: each fails, naming `net.http`. Only `https://` URLs to a listed host, at the
 port listed with it (443 when it names none), are allowed; a URL naming credentials or an address
 rather than a host name is refused, and so is a manifest listing an address or a label that is a
 number (`127.0.0.1`, `10.0.0.1`, `0x7f.1`, `123.example.org`). A host name that resolves only to
 addresses of the player's own machine or a private network (loopback, private, shared and
-link-local ranges) is not reached: the desktop client connects only to the public addresses a
-name resolves to, and makes the connection itself, through no proxy. (A browser's own fetch
-resolves names itself; there the browser's protections apply.) At most four requests at a time
+link-local ranges) is not reached: a host connects only to the public addresses a name resolves
+to, and makes the connection itself, through no proxy. (A browser's own fetch resolves names
+itself; there the browser's protections apply.) At most four requests at a time
 per plugin, bodies at most 8 MiB, no redirects. The
 answer settles the promise at a later frame; a failure's reason is the transfer's.
 
-The desktop client fetches off the frame's thread; the browser client uses the browser's fetch (the
-site's cross-origin rules apply as well); the headless client has no network for plugins.
+The desktop and retail clients fetch off the frame's thread. The browser client uses the browser's
+fetch, which resolves names itself: there the browser's protections and the site's cross-origin
+rules apply. The headless client has no network for plugins, and offers no `net.http`.

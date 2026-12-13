@@ -62,6 +62,56 @@ impl Interaction {
         std::mem::take(&mut self.pending_confirmation_aborts)
     }
 
+    /// The questions put to the character that a plugin answered since the dialog service last
+    /// asked: their boxes close without answering again.
+    pub fn take_question_dismissals(&mut self) -> Vec<(i32, u32)> {
+        std::mem::take(&mut self.pending_question_dismissals)
+    }
+
+    /// The player answers question `context_id` of `confirmation_type` in the game's box. A
+    /// question put to the character that a plugin has already answered is not answered again.
+    pub fn player_answers(
+        &mut self,
+        world: &mut dereth_client_model::World,
+        confirmation_type: i32,
+        context_id: u32,
+        accepted: bool,
+    ) {
+        let questions = &mut world.character_questions;
+        if questions.get(context_id).is_none() && questions.has_ended(confirmation_type, context_id)
+        {
+            return;
+        }
+        questions.end(
+            context_id,
+            dereth_client_model::questions::Ender::Player,
+            Some(accepted),
+        );
+        self.confirm_server_confirmation(confirmation_type, context_id, accepted);
+    }
+
+    /// A plugin answers question `context` put to the character: the answer goes to the server as
+    /// the box's would, and the player's box for it closes without answering again. False when the
+    /// question is not open.
+    pub fn plugin_answers(
+        &mut self,
+        world: &mut dereth_client_model::World,
+        context: u32,
+        yes: bool,
+    ) -> bool {
+        let Some(q) = world.character_questions.end(
+            context,
+            dereth_client_model::questions::Ender::Plugin,
+            Some(yes),
+        ) else {
+            return false;
+        };
+        self.confirm_server_confirmation(q.confirmation_type, context, yes);
+        self.pending_question_dismissals
+            .push((q.confirmation_type, context));
+        true
+    }
+
     /// This frame's type-1 `0x0274`s — somebody swearing to the player.
     pub fn take_swear_requests(&mut self) -> Vec<(u32, String)> {
         std::mem::take(&mut self.pending_swear_requests)

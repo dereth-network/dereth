@@ -1,4 +1,9 @@
 says = "A walking route goes round a wall to a monster behind it, through a closed door in a wall's gap (naming the door to open), and not at all to a place walled in; a line of sight is blocked by a wall and by a closed door and clear across open ground; nothing moves the character."
+[case]
+profile = "nav"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.wall"]
 [scenario]
 world = "scripted"
 seconds = 3

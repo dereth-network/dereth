@@ -702,8 +702,10 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "CD-minimized-draws-nothing",
         title: "A minimized window draws nothing",
         change: "While its window is minimized the client draws and presents no frames; the \
-                 world, the network, input, plugins and chat go on as before, at the same pace. \
-                 The final client drew every frame while minimized, about ten a second.",
+                 world, the network, input, plugins and chat go on as before, at the background \
+                 pace, or thirty frames a second while a plugin is running \
+                 (CD-plugins-tick-in-the-background). The final client drew every frame while \
+                 minimized, about ten a second.",
         why: "Nobody can see a minimized window, and drawing it cost several clients on one \
               computer a large share of its graphics card and processor.",
     },
@@ -729,6 +731,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                  launcher installs start ticked), and with no plugin loaded it behaves as retail.",
         why: "Players relied on add-ons; a sandboxed host can be carried to the web and seen \
               truthfully by a world.",
+    },
+    Divergence {
+        id: "CD-plugins-tick-in-the-background",
+        title: "Plugins keep their pace in the background",
+        change: "While a plugin is running, the desktop client runs at least thirty frames a \
+                 second whatever its frame rate limit, and draws only as often as the limit \
+                 says: in the background, at first, it still draws about ten a second, and the \
+                 frames between run the network, the world, the interface and the plugins \
+                 without drawing. With no plugin running it keeps the limit for every frame. \
+                 The final client ran its whole loop about ten times a second in the \
+                 background, and anything that ran inside it with it.",
+        why: "A plugin acts through the client's frames, so one playing for the player in a \
+              window in the background answered three times slower than one in front, or one \
+              on the client with no window.",
     },
     Divergence {
         id: "CD-refused-arrival-stays-at-its-spot",

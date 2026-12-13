@@ -1,0 +1,10 @@
+id = "conformance.event-names"
+name = "Conformance: event names"
+version = "0.1.0"
+api = "0.16"
+
+[permissions]
+messages = "Listens for messages by their names."
+
+[capabilities]
+required = ["messages"]

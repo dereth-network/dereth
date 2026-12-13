@@ -1,0 +1,6 @@
+id = "conformance.path-packed"
+name = "Conformance: a path packed"
+version = "0.1.0"
+api = "0.16"
+[capabilities]
+required = ["overlay.world"]

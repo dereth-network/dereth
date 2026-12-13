@@ -1,0 +1,7 @@
+id = "conformance.retail-pages"
+name = "Conformance: retail-pages"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["retail_ui"]

@@ -1,0 +1,28 @@
+says = "On a server whose answer to an unknown command names none (Unknown command!), that answer is no end of the list: the answer to a command the player sent just before the request, arriving while it is out, and the answer to the request's own bound both stay in the chat; the list's lines after them are still taken in and kept out of the chat, and the list ends ten seconds after the request."
+[case]
+profile = "quests-flags"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.myquests", "world.scripted.myquests_gap", "world.scripted.unknown_commands"]
+[scenario]
+world = "scripted"
+seconds = 14
+myquests = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 3 solves (1764100000)",
+]
+myquests_gap = 1
+unknown_commands = "bare"
+[[step]]
+after = 1
+say = "@pop"
+[[step]]
+after = 1
+say = "/refresh"
+[expect]
+console = ["answer\ttrue\tshared\tkilltaskmites pathwardentoken"]
+hidden = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 3 solves (1764100000)",
+]
+sent = ["talk @pop", "talk @myquests", "talk @quests-end"]

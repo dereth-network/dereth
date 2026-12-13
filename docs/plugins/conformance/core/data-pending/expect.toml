@@ -1,0 +1,21 @@
+says = "A landblock the host is still reading answers nil and pending, asked each frame, until the frames it takes have passed, and then what the data holds; a landblock the data does not hold answers plain nil throughout, and pending is no error."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["host.data_pending", "input.say"]
+[host]
+data_pending = { landblock = 0xFFFF, frames = 3 }
+[[step]]
+after = 1
+say = "/nothing"
+[expect]
+status = "running"
+console = [
+    "1\t2 nil pending\t1 nil nil",
+    "2\t2 nil pending\t1 nil nil",
+    "3\t2 nil pending\t1 nil nil",
+    "4\t1 nil nil\t1 nil nil",
+    "5\t1 nil nil\t1 nil nil",
+]
+events = ["loaded conformance.data-pending"]

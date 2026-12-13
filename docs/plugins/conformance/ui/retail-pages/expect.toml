@@ -1,0 +1,17 @@
+says = "A plugin opens one of the game's pages only after the player's command, closes one with no gesture behind it, and reads which pages there are and which are open, each change showing at the next frame; a page this interface lacks answers false, and a name that is no page is an error."
+[case]
+profile = "ui"
+since = "0.10"
+game = "dereth"
+needs = ["host.retail_ui", "input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 36
+[host]
+retail_ui = true
+[[step]]
+after = 1
+say = "/go"
+[expect]
+status = "running"
+console = ["unasked open\tfalse", "pages\tfalse nil", "no such page\tfalse", "open\ttrue\tfalse", "after open\ttrue nil", "close\ttrue\ttrue", "after close\tfalse nil"]

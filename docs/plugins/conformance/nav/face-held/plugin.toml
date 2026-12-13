@@ -1,0 +1,11 @@
+id = "conformance.nav-face-held"
+name = "Conformance: a turn beside a held control"
+version = "0.1.0"
+api = "0.9"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Walks and turns when you ask."
+
+[capabilities]
+required = ["nav.moveto"]

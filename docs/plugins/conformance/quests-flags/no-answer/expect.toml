@@ -1,0 +1,18 @@
+says = "A server that answers nothing to the request is taken, ten seconds on the game's clock after it was sent, as not sharing its quest flags: unavailable, with no answer; nothing is hidden."
+[case]
+profile = "quests-flags"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 14
+[[step]]
+after = 1
+say = "/refresh"
+[expect]
+console = [
+    "changed\tunavailable\tno_answer",
+    "answer\ttrue\tunavailable\tno_answer",
+]
+hidden = []

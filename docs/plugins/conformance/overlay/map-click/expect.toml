@@ -1,4 +1,9 @@
 says = "A press on the game's map reaches the plugin listening with the place under the pointer, the button and the modifiers held, and is no gesture; the place is one the markers take, and a press off the world is not heard."
+[case]
+profile = "overlay"
+since = "0.7"
+game = "dereth"
+needs = ["input.map_click", "outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 3

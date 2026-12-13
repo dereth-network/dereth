@@ -91,6 +91,13 @@ pub enum Permission {
     FilesImport,
     /// Moving and hiding the retail interface's panels.
     RetailUi,
+    /// Windows of its own drawing over the game, and what the player types into them.
+    UiImmediate,
+    /// Turning, raising, lowering and zooming the game's camera, and its default and first-person
+    /// views.
+    UiCamera,
+    /// Playing sounds: the game's own, or files of its package.
+    AudioPlay,
 }
 
 /// What a plugin needs to do what a permission covers.
@@ -105,6 +112,8 @@ pub enum Availability {
     PlayerPicks,
     /// Its manifest: `net.http` named, and the domains each request reaches listed.
     Declared,
+    /// Its manifest: the permission named, so the player sees it before the plugin runs.
+    Named,
 }
 
 impl Availability {
@@ -116,6 +125,7 @@ impl Availability {
             Self::WorldPolicy => "every plugin, as the world's policy allows",
             Self::PlayerPicks => "every plugin, a file the player picks each time",
             Self::Declared => "a plugin whose manifest names it and lists the domains",
+            Self::Named => "a plugin whose manifest names it",
         }
     }
 }
@@ -141,6 +151,9 @@ impl Permission {
             Self::PluginsCall,
             Self::FilesImport,
             Self::RetailUi,
+            Self::UiImmediate,
+            Self::UiCamera,
+            Self::AudioPlay,
         ]);
         v
     }
@@ -170,6 +183,9 @@ impl Permission {
             Self::PluginsCall => "plugins.call",
             Self::FilesImport => "files.import",
             Self::RetailUi => "retail_ui",
+            Self::UiImmediate => "ui.immediate",
+            Self::UiCamera => "ui.camera",
+            Self::AudioPlay => "audio.play",
         }
     }
 
@@ -206,9 +222,19 @@ impl Permission {
             }
             Self::PeersLocal => "Talking to the other clients on the same machine.",
             Self::NetHttp => "HTTPS to the domains the manifest lists.",
-            Self::PluginsCall => "Calling the services other plugins in this client offer.",
+            Self::PluginsCall => {
+                "Calling the services other plugins in this client offer, and reading their values \
+                 on the status board."
+            }
             Self::FilesImport => "Reading a file the player picks.",
-            Self::RetailUi => "Moving and hiding the retail interface's panels.",
+            Self::RetailUi => "Moving and hiding the retail interface's panels, and opening and closing its pages.",
+            Self::UiImmediate => {
+                "Drawing its own windows over the game, and reading what the player types into them."
+            }
+            Self::UiCamera => {
+                "Turning, raising, lowering and zooming the game's camera, and its default and first-person views."
+            }
+            Self::AudioPlay => "Playing sounds: the game's own, or files of its package.",
         }
     }
 
@@ -219,6 +245,7 @@ impl Permission {
             Self::Auto(_) | Self::SessionControl => Availability::WorldPolicy,
             Self::FilesImport => Availability::PlayerPicks,
             Self::NetHttp => Availability::Declared,
+            Self::UiCamera | Self::AudioPlay => Availability::Named,
             _ => Availability::Always,
         }
     }

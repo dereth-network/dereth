@@ -59,6 +59,9 @@ pub(crate) enum Step<'a> {
         draw: &'a [u8],
         vertices: &'a [u8],
     },
+    /// A clip set (`Some`, the rectangle drawn into) or taken away (`None`). Last, so the steps
+    /// before it hash as they did before there was one.
+    Scissor(Option<[u32; 4]>),
 }
 
 /// The running digest of the frame being recorded, and the last ended frame's.

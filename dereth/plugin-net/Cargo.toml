@@ -1,0 +1,19 @@
+[package]
+name = "dereth-plugin-net"
+description = "Plugins' HTTPS for the desktop client and the retail client's host: off the frame's thread, to public addresses only, straight, with no redirect followed; and the bus between a player's clients on this machine, over loopback datagrams."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The plugin host's requests, answers and the transfers it asks a product for.
+dereth-plugin-host.workspace = true
+# A message between clients, as JSON.
+dereth-plugin-api.workspace = true
+# The HTTPS client, its TLS in Rust (rustls) with its own root certificates.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true

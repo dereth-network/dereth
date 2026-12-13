@@ -25,7 +25,8 @@ pub(crate) fn unpack(color: u32) -> [f32; 4] {
 /// The batches of `items`, in order, appended to `verts`: each batch's whole triangles, and a run
 /// for each stretch of batches that share a texture, its sampling and its material. A preview
 /// space adds nothing (the interface's viewports are its scenes), and a batch hidden behind the
-/// world is drawn over it, since the composed frame keeps no depth of the world's.
+/// world is drawn over it, since the composed frame keeps no depth of the world's. A batch's
+/// clip is not kept: nothing this game draws clips (its plugins have no immediate windows).
 pub(crate) fn lower(items: &[OverlayItem], verts: &mut Vec<QuadVertex>) -> Vec<ItemRun> {
     let mut runs: Vec<ItemRun> = Vec::new();
     for item in items {
@@ -138,6 +139,7 @@ mod tests {
                     uv: [0.25, 0.75],
                 })
                 .collect(),
+            clip: None,
         }
     }
 

@@ -1,0 +1,34 @@
+says = "Where the world allows social actions only from a gesture, a plugin's answer of its own to a question put to the character fails as denied_by_world, and its answer from the player's command is the answer; the question after the plugin's own give stays its own and is never a social.question."
+[case]
+profile = "automation"
+since = "0.16"
+game = "dereth"
+needs = ["host.policy", "input.say", "server.ask", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 4
+[[object]]
+id = 0x80000081
+name = "Nalicana"
+type = "creature"
+place = { ns = 42.2, ew = 33.8001 }
+[[object]]
+id = 0x80000082
+name = "Gauntlet Token"
+type = "misc"
+container = "player"
+[[step]]
+after = 1.0
+ask = { type = 7, question = 0x93, text = "Give the token?" }
+[[step]]
+after = 1.5
+ask = { type = 4, question = 0x95, text = "Bob invites you to join his fellowship." }
+[[step]]
+after = 2.5
+say = "/yes"
+[host]
+policy = { trade = "allow", social = "interactive-only" }
+[expect]
+status = "running"
+console = ["own\t147\ttrue\tnil", "asked\t149\tfellowship", "alone\t149\tfalse\tdenied_by_world", "ended\t149\tplugin\ttrue", "bidden\t149\ttrue\tnil"]
+printed_naming = [["Conformance: answers gated", "Yes", "fellowship"]]

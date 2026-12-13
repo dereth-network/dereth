@@ -1641,6 +1641,13 @@ impl<S: Shell> App<S> {
             .as_mut()
             .map(|link| link.net.drain_events())
             .unwrap_or_default();
+        // The frame hook's message stream takes the run whole: an ordered game event's header is
+        // told as an event of its own just before the event, and the message keeps it only when
+        // both are read together.
+        if self.frame_hook.as_ref().is_some_and(|h| h.wants_messages()) {
+            self.hook_messages
+                .extend(crate::frame_hook::WireMessage::all_received(&events));
+        }
         // The use-position-from-server test, which answers `autonomy_level != 2`.
         // The vector-update path asks it before applying a `0xF74E` **about the player**, and `ObjectStream`
         // has no command interpreter — in the client `WorldObjects` holds a pointer to one.
@@ -1754,16 +1761,9 @@ impl<S: Shell> App<S> {
             {
                 self.travel_portal_refused = Some(code);
             }
-            if let Some(hook) = &self.frame_hook {
+            if self.frame_hook.is_some() {
                 self.hook_outcomes
                     .extend(crate::frame_hook::outcomes_of(events));
-                if hook.wants_messages() {
-                    self.hook_messages.extend(
-                        events
-                            .iter()
-                            .filter_map(crate::frame_hook::WireMessage::received),
-                    );
-                }
             }
             self.answer_plugin_audit(&event);
             self.interaction.last_use_time = now;

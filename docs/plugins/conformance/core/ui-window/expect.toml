@@ -1,4 +1,9 @@
 says = "A declared window is kept as a tree; a click and a change reach the plugin as events, the plugin's property changes show in the tree, and a malformed node, a text over 4,096 characters, a window over 64 KiB of text and a canvas over 1,000 commands are refused."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["input.bar", "input.click", "input.set"]
 [[step]]
 after = 0
 bar = "conformance.ui"

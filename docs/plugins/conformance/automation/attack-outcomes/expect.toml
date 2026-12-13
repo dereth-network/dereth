@@ -1,4 +1,9 @@
 says = "An attack settles on what the server does with it: the end of the attack sequence after a swing is a swing made, a refusal before it fails with the refusal's code, and an attack the client did not make fails at once."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy_document", "world.scripted", "world.scripted.attack_refusals"]
 [scenario]
 world = "scripted"
 seconds = 8

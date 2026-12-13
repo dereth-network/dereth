@@ -543,6 +543,8 @@ struct Texture {
 /// One recorded step of the frame.
 enum Cmd {
     Viewport(Viewport),
+    /// Draw only inside this rectangle of the viewport; `None` takes the clip away.
+    Scissor(Option<Viewport>),
     ClearDepth(Viewport),
     Bind {
         group: u32,
@@ -1041,11 +1043,19 @@ impl Gpu {
                 height: fh,
             };
             let mut current = None;
+            // The clip in force, inside the viewport: a viewport takes it away.
+            let mut scissor: Option<Viewport> = None;
             for cmd in &commands {
                 match cmd {
                     Cmd::Viewport(v) => {
                         viewport = *v;
+                        scissor = None;
                         apply_viewport(&mut pass, *v);
+                    }
+                    Cmd::Scissor(clip) => {
+                        scissor = clip.map(|c| crate::camera::intersect_viewports(c, viewport));
+                        let s = scissor.unwrap_or(viewport);
+                        pass.set_scissor_rect(s.x, s.y, s.width, s.height);
                     }
                     Cmd::ClearDepth(v) => {
                         apply_viewport(&mut pass, *v);
@@ -1053,6 +1063,9 @@ impl Gpu {
                         current = None;
                         pass.draw(0..3, 0..1);
                         apply_viewport(&mut pass, viewport);
+                        if let Some(s) = scissor {
+                            pass.set_scissor_rect(s.x, s.y, s.width, s.height);
+                        }
                     }
                     Cmd::Bind { group, bind } => pass.set_bind_group(*group, bind, &[]),
                     Cmd::Draw {
@@ -1709,6 +1722,19 @@ impl Gpu {
             width: self.size.0,
             height: self.size.1,
         });
+    }
+
+    /// Draw only inside `clip` until the next scissor or viewport; `None` takes the clip away.
+    #[track_caller]
+    pub fn set_scissor(&self, clip: Option<Viewport>) {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a scissor")
+        {
+            return;
+        }
+        let clip = clip.map(|c| crate::camera::clamp_viewport(c, self.size.0, self.size.1));
+        self.commands.borrow_mut().push(Cmd::Scissor(clip));
     }
 
     /// Set depth to the far plane over `v`, leaving colour alone.

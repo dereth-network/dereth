@@ -1,6 +1,12 @@
 says = "A plugin unloaded in the middle of a movement lets go of the character: the movement stops and the run lock it set is let go."
+[case]
+profile = "nav"
+since = "0.4"
+game = "dereth"
+needs = ["input.say", "input.unload", "outcome.moves", "world.any"]
 [scenario]
-world = "scripted"
+world = "any"
+ground = 100
 seconds = 4
 [[step]]
 after = 0.5

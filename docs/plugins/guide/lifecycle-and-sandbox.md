@@ -11,18 +11,18 @@ nothing but its own package and the host.
 
 ## Loading
 
-Plugins are experimental. A host loads plugins when it starts: the desktop and browser clients
-the plugins that are on in the plugin panel (the launcher's start on, the others when the player
-turns them on), and the desktop client each `--plugins` folder; the headless client each
-`--plugins` folder ([install-and-update.md](install-and-update.md)). For each package, in order,
-the host:
+A host loads plugins when it starts: the plugins that are on in the plugin panel, and any it was
+told to load (where each of Dereth's hosts finds them is in
+[the README](../README.md#where-dereth-finds-plugins)). For each package, in order, the
+host:
 
-1. **reads the manifest**, and refuses a package whose manifest does not read (an unknown key, a
+1. **checks the game and the API version** before anything else in the manifest: it runs a
+   plugin for its own game when the majors are equal and its own minor is at least the plugin's
+   (`it needs plugin API 0.6, and this host has 0.5`), whatever else a newer manifest holds;
+2. **reads the manifest**, and refuses a package whose manifest does not read (an unknown key, a
    malformed id or version, an entry file that is not there);
-2. **checks the API version**: it runs a plugin when the majors are equal and its own minor is at
-   least the plugin's (`it needs plugin API 0.6, and this host has 0.5`);
-3. **checks the required capabilities** against what it offers (`this host (dereth-headless) has
-   no nav.moveto`), and the manifest's `hosts.exclude`;
+3. **checks the required capabilities** against what it offers (`this host
+   (dereth-headless) has no nav.moveto`), and the manifest's `hosts.exclude`;
 4. **refuses a second plugin with the same id**;
 5. **picks the engine** by the entry file (`.lua` or `.luau` the Lua engine, `.wasm` the
    WebAssembly one), makes a fresh VM for the plugin alone, and **runs the entry file**. The entry
@@ -46,8 +46,8 @@ it). The stores open as they become available: `store.global` at once, `store.wo
 Plugins run on the client's own thread, once per frame, after the frame's messages from the
 server have been applied and before the interface draws. In each frame the host:
 
-1. carries out the loads, unloads and reloads asked for since the last frame (and, with
-   `--plugin-dev`, reloads a plugin whose files changed, checked once a second);
+1. carries out the loads, unloads and reloads asked for since the last frame (and, where the host
+   watches a plugin's files for an author, reloads a plugin whose files changed);
 2. turns the frame's state into events, in the fixed order of [events.md](../events.md#order);
 3. delivers each event to every running plugin that listens for it, in load order, and within a
    plugin to its handlers in the order they were registered;
@@ -56,8 +56,8 @@ server have been applied and before the interface draws. In each frame the host:
    clicks.
 
 A plugin therefore always reads a game consistent with the events it is handed, and a replayed
-recording gives the same events in the same order, which is what makes the
-[conformance suite](../conformance.md) possible. Timers and `task.sleep` run on the frame clock,
+recording gives the same events in the same order, which is what lets Dereth's
+[plugin test cases](../conformance/) replay a session and check a plugin's every answer. Timers and `task.sleep` run on the frame clock,
 so a replay fires them on the same frames too.
 
 ## Where it runs: contexts
@@ -103,10 +103,10 @@ left) runs low; a compiled plugin stops such work when `task-budget-left` runs l
 on in the entry of a timer. Inside a task the host's own libraries do this for their long work,
 `meta.load_met` of a large meta for one.
 
-To see where a Lua plugin's time goes, start the desktop client with `DERETH_PLUGIN_PROFILE=1`.
-Every half minute each plugin writes to the client's log (`dereth::plugin` at debug) its entries
-by event (count, total, longest), the host calls it made by operation, and the time its own Lua
-spent by function and by line.
+A host may offer a profile of where a Lua plugin's time goes: its entries by event (count, total,
+longest), the host calls it made by operation, and the time its own Lua spent by function and by
+line. The desktop client's is turned on with `DERETH_PLUGIN_PROFILE=1`
+([the README](../README.md#where-dereth-finds-plugins)).
 
 - A handler that raises an error is told in the chat, its first line under the plugin's name, and
   written whole, with its traceback, to the client's log; the other handlers of the same event
@@ -116,7 +116,7 @@ spent by function and by line.
   minute). /plugin reload example.kills starts it again.`). A suspended plugin keeps its VM and
   its windows but hears nothing until it is reloaded. Since it can no longer let go of anything
   itself, the host lets go for it at once, as at unloading: its queued actions are dropped, its
-  movement stops and the run lock it set is let go, the attack it started is cancelled while the
+  movement stops and the run lock it set is let go, the attack it started is canceled while the
   client is still attacking, and its markers, pre-game operation and HTTPS requests go.
 
 A plugin's state is one of `running`, `faulted` (its entry failed; it holds no VM) or `suspended`,
@@ -173,8 +173,7 @@ What a plugin prints, and each error it meets, is told in the chat under its nam
 says when a plugin is loaded, reloaded, unloaded, enabled or disabled
 ([api.md](../api.md#commands)). Logging out closes every plugin window and HUD, and the panel.
 
-The headless client's script has the same verbs as `plugin load <folder or zip>`, `plugin unload`,
-`plugin reload`, `plugin list` and `plugin console`.
+A host with no player (a headless client) offers the same controls to its script.
 
 ## The sandbox
 
@@ -198,7 +197,7 @@ each checked against the world's policy and the host's limits, and nothing else:
   network itself. Actions wait in one queue for all plugins, one outstanding at a time
   ([actions.md](../actions.md#the-queue)).
 - **Rate ceilings** hold for every plugin: one pending interactive request, five appraisals a
-  second, chat sent at most once a second with a burst of three, fifty local lines a frame
+  second, chat sent within its allowance ([api](../api.md#the-chat-allowance)), fifty local lines a frame
   ([permissions.md](../permissions.md#rate-ceilings)).
 - **Bounded output.** A window holds at most 2,000 nodes, 16 deep; a store 16 MiB; a plugin at most
   256 markers and 256 queued actions; the host keeps the last 200 lines it printed.

@@ -188,7 +188,11 @@ impl<S: Shell> App<S> {
         self.request_missing_cell_records();
         // The installed frame hook: after the frame's inbound messages have been applied, and
         // before the UI step shows their lines and turns clicks into requests.
-        self.run_frame_hook();
+        let screen = self
+            .frame_hook
+            .is_some()
+            .then(|| self.hook_screen_facts(shell));
+        self.run_frame_hook(screen.as_ref());
         // Step 7 is **where the phase state machine
         // advances**, after global message 3 and with the queued mode switch running last.
         // The input-manager update is step 6 inside it.
@@ -470,7 +474,17 @@ impl<S: Shell> App<S> {
         // as on any frame, and so does the pacing below. The host's word is the one kept: the
         // device learns that its window can't be seen only by presenting, so it would never learn
         // of the restore. A restore draws on the next frame.
-        let drawing = draw && !self.window_has_no_extent;
+        //
+        // CD-plugins-tick-in-the-background: while the frame hook wants ticks, frames come at
+        // least at the tick's pace, and one is drawn only once the window's own spacing has passed
+        // since the last drawn; the frames between run everything else.
+        let now = self.timer.local_time;
+        let (draw_us, tick_us) = self.frame_spacings();
+        let due = self.tick_pace.draws(now, draw_us, tick_us);
+        if draw && due {
+            self.tick_pace.drew(now);
+        }
+        let drawing = draw && due && !self.window_has_no_extent;
         if drawing {
             spans.step(FrameStep::PrepareDevice);
             self.events.push(FrameEvent::Step(FrameStep::PrepareDevice));
@@ -553,8 +567,11 @@ impl<S: Shell> App<S> {
         spans.step(FrameStep::PaceFrame);
         self.events.push(FrameEvent::Step(FrameStep::PaceFrame));
         if draw {
-            let (active, hidden) = self.pacing();
-            crate::platform::clock::pace_frame(self.pacer.as_mut(), active, hidden);
+            let (draw_us, tick_us) = self.frame_spacings();
+            let spacing = self
+                .tick_pace
+                .spacing_us(self.timer.local_time, draw_us, tick_us);
+            self.pacer.frame_sleep(spacing);
         }
         self.perf_steps = spans.times();
         self.perf_detail = crate::perf_capture::FrameDetail {
@@ -723,13 +740,25 @@ impl<S: Shell> App<S> {
         )
     }
 
-    /// How far apart, at the least, the starts of two frames come as the window is now.
+    /// How far apart, at the least, drawn frames start as the window is now, in microseconds
+    /// ([`dereth_client_contract::options::frame_rate::frame_spacing_us`]); and the tick, while
+    /// the frame hook wants one and the pacer waits between frames.
+    fn frame_spacings(&self) -> (u64, Option<u64>) {
+        let (active, hidden) = self.pacing();
+        let ticking =
+            self.pacer.waits() && self.frame_hook.as_ref().is_some_and(|h| h.wants_ticks());
+        (
+            dereth_client_contract::options::frame_rate::frame_spacing_us(active, hidden),
+            ticking.then_some(dereth_client_contract::options::frame_rate::PLUGIN_TICK_SPACING_US),
+        )
+    }
+
+    /// How far apart, at the least, the starts of two frames come as the window is now: the
+    /// drawn frames' spacing, or the tick where that is sooner.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn frame_spacing(&self) -> std::time::Duration {
-        let (active, hidden) = self.pacing();
-        std::time::Duration::from_micros(
-            dereth_client_contract::options::frame_rate::frame_spacing_us(active, hidden),
-        )
+        let (draw_us, tick_us) = self.frame_spacings();
+        std::time::Duration::from_micros(tick_us.map_or(draw_us, |tick| draw_us.min(tick)))
     }
 }
 

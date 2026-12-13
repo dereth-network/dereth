@@ -11,6 +11,8 @@ autotests = false
 [dependencies]
 # The interface: the manifest, permissions, events, the UI tree, values and the engine boundary.
 dereth-plugin-api.workspace = true
+# A plugin's windows of its own drawing: their frames and textures, checked as they arrive.
+dereth-plugin-immediate.workspace = true
 # The game, as the headless client reaches it: the frame hook the host installs itself as
 # (`dereth-client-runtime`), the object model it reads (`dereth-client-model`) and the view and
 # chat types (`dereth-client-contract`). No crate under `dereth/client/` (`cargo xtask seams`,
@@ -27,6 +29,7 @@ dereth-protocol.workspace = true
 dereth-rules.workspace = true
 # The game's data files' records, decoded for plugins that draw maps (`gamedata`).
 dereth-assets.workspace = true
+dereth-audio.workspace = true
 # The world's policy document.
 toml.workspace = true
 # The loot profiles' patterns: Perl classes and case folding, without the large Unicode property

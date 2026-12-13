@@ -1,0 +1,7 @@
+id = "conformance.bindings"
+name = "Conformance: key bindings"
+version = "0.1.0"
+api = "0.10"
+
+[permissions]
+"act.interactive" = "Gives your keys to the game's actions when you ask."

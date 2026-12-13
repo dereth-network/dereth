@@ -1,9 +1,9 @@
 # A world's plugin policy
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
 A world says which kinds of plugin automation it allows in a small document, which the client
-honours, tells the player (`/plugin policy`), and which
+honors, tells the player (`/plugin policy`), and which
 plugins read (`policy.info()`, and the `session.world_policy` event when it changes). The client cannot enforce anything against a modified client; the server keeps
 real enforcement. The policy is what an unmodified client respects and tells the player.
 
@@ -46,10 +46,11 @@ known key of the wrong kind, or an unknown rule, refuses the document, and the c
 the policy of a world that publishes none and says why. The host enforces `pk_automation` and
 `read_parity` as [automation.md](automation.md) says.
 
-**Where it comes from.** A world publishes it in its world entry (`plugins.policy` or
-`plugin_policy`), inline or as an `https://` URL; the launcher hands it to the Dereth client
-(`--plugin-policy <file or URL>`). The browser client takes the URL from its page
-(`?plugin_policy=https://…`), and the headless client from `--plugin-policy <file>`.
+**Where it comes from.** Whatever starts the client hands the host the policy document, and the
+host applies it. Where a world keeps it is that world's and its launcher's business; a world list in
+Dereth's form publishes it in its world entry (`plugins.policy` or `plugin_policy`), inline or as an
+`https://` URL. How each of Dereth's clients is handed it is in
+[the README](README.md#where-dereth-finds-plugins).
 
 **A world that publishes none** allows everything: every domain and `session` `allow`, with or
 without a gesture, automation while a player killer too, and no cap on peers. A world that wants

@@ -344,6 +344,7 @@ fn the_tanks_litmus_profile_sets_up_travels_to_its_dungeon_and_goes_back_when_fa
         place: Some((42.2, 33.8002)),
         vendor: Some(dereth_testkit::plugins::ScriptedVendor {
             buys: item_type::MELEE_WEAPON,
+            ..Default::default()
         }),
         ..ScriptedObject::default()
     }]);

@@ -135,7 +135,8 @@ impl World {
             slot: loc,
         }));
         self.set_waiting(item, true);
-        self.request_lock.record(item, InventoryRequest::Wield, now);
+        self.request_lock
+            .record_for(self.scroll.cause, item, InventoryRequest::Wield, now);
         Ok(())
     }
 
@@ -165,7 +166,8 @@ impl World {
             amount,
         }));
         self.set_waiting(item, true);
-        self.request_lock.record(item, InventoryRequest::Give, now);
+        self.request_lock
+            .record_for(self.scroll.cause, item, InventoryRequest::Give, now);
         Ok(())
     }
 
@@ -197,7 +199,8 @@ impl World {
             slot: place,
         }));
         self.set_waiting(item, true);
-        self.request_lock.record(
+        self.request_lock.record_for(
+            self.scroll.cause,
             item,
             if in_3d {
                 InventoryRequest::PickUp
@@ -230,7 +233,8 @@ impl World {
         let in_3d = self.is_in_3d_world(item);
         req.send(Request::DropItem(InventoryDropItem { item }));
         self.set_waiting(item, true);
-        self.request_lock.record(
+        self.request_lock.record_for(
+            self.scroll.cause,
             item,
             if in_3d {
                 InventoryRequest::Move
@@ -267,7 +271,8 @@ impl World {
             amount: i32::try_from(amount).unwrap_or(i32::MAX),
         }));
         self.set_waiting(item, true);
-        self.request_lock.record(item, InventoryRequest::Merge, now);
+        self.request_lock
+            .record_for(self.scroll.cause, item, InventoryRequest::Merge, now);
         Ok(())
     }
 
@@ -302,7 +307,8 @@ impl World {
             },
         ));
         self.set_waiting(item, true);
-        self.request_lock.record(item, InventoryRequest::Split, now);
+        self.request_lock
+            .record_for(self.scroll.cause, item, InventoryRequest::Split, now);
         self.record_pending_split(item, amount, now);
         Ok(())
     }
@@ -329,7 +335,8 @@ impl World {
             amount: i32::try_from(amount).unwrap_or(i32::MAX),
         }));
         self.set_waiting(item, true);
-        self.request_lock.record(item, InventoryRequest::Split, now);
+        self.request_lock
+            .record_for(self.scroll.cause, item, InventoryRequest::Split, now);
         self.record_pending_split(item, amount, now);
         Ok(())
     }

@@ -1,4 +1,9 @@
 says = "A script in a package that names it a UtilityBelt script and is active before the world starts at the character list, logs a character in with UtilityBelt's action, hears the client's state change, loads a module of its own with its globals, and hears its own end when unloaded."
+[case]
+profile = "ubscript"
+since = "0.7"
+game = "dereth"
+needs = ["input.unload", "world.pregame"]
 
 [scenario]
 world = "scripted"
@@ -13,12 +18,8 @@ unload = "conformance.ub-lifecycle"
 
 [expect]
 status = "absent"
-printed = [
-    "[Plugins] Lifecycle loaded.",
-    "[Lifecycle] state Character_Select_Screen 2 Bravo true",
-    "[Lifecycle] now Entering_Game",
-    "[Lifecycle] now In_Game",
-    "[Lifecycle] login true In_Game Bravo",
-    "[Lifecycle] end Lifecycle In_Game",
-    "[Plugins] Lifecycle unloaded.",
+printed = ["state Character_Select_Screen 2 Bravo true", "now Entering_Game", "now In_Game", "login true In_Game Bravo", "end Lifecycle In_Game"]
+events = [
+    "loaded conformance.ub-lifecycle",
+    "unloaded conformance.ub-lifecycle",
 ]

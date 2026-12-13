@@ -105,21 +105,23 @@ The on-disk formats, one page per record kind; start with [formats/README.md](fo
 
 ### Plugins
 
-The plugin interface: what a plugin package declares, hears, reads and shows, and the conformance
-suite a host is tested with; start with [plugins/README.md](plugins/README.md).
+The plugin interface: what a plugin package declares, hears, reads and shows, and Dereth's test
+cases for it; start with [plugins/README.md](plugins/README.md).
 
 | Page | Provenance |
 |---|---|
-| [plugins/README.md](plugins/README.md) — what a plugin is, how it runs, host capabilities | design |
-| [plugins/manifest.md](plugins/manifest.md) — `plugin.toml` and the package | design |
+| [plugins/README.md](plugins/README.md) — what a plugin is, how it runs, host capabilities, Dereth's hosts and where they find plugins | design |
+| [plugins/manifest.md](plugins/manifest.md) — `plugin.toml`, the package, and API versions | design |
 | [plugins/permissions.md](plugins/permissions.md) — what a plugin may do, and how it is granted | design |
-| [plugins/events.md](plugins/events.md) — the events and their order | design |
+| [plugins/events.md](plugins/events.md) — the events, their data and their order, the tables generated from the code | design |
 | [plugins/api.md](plugins/api.md) — the Lua functions | design |
-| [plugins/ui.md](plugins/ui.md) — declared windows | design |
+| [plugins/actions.md](plugins/actions.md) — every action, what ends it and its timeout | design |
+| [plugins/ui.md](plugins/ui.md) — declared windows, and how Dereth's interfaces draw them | design |
+| [plugins/packages.md](plugins/packages.md) — packages, installing from plugin sources, the `dereth-plugin` tool | design |
 | [plugins/audit.md](plugins/audit.md) — the server's plugin audit and the client's answers | wire format, design |
-| [plugins/conformance.md](plugins/conformance.md) — test plugins, profiles and the host driver | design |
-| [plugins/guide/README.md](plugins/guide/README.md) — writing a plugin in Lua or WebAssembly, its lifecycle and sandbox, installing and updating, and each bundled sample walked through | design |
-| [plugins/reference/README.md](plugins/reference/README.md) — every operation, permission, capability, UI node, limit and conformance case, generated from the code | design |
+| [plugins/guide/README.md](plugins/guide/README.md) — writing a plugin in Lua or WebAssembly, its lifecycle and sandbox, installing and updating, publishing, and each bundled sample walked through | design |
+| [plugins/reference/README.md](plugins/reference/README.md) — every operation, permission, capability, UI node and limit, generated from the code | design |
+| [plugins/conformance/](plugins/conformance/) — the test cases, each a test plugin and what it must produce | design |
 
 ### Art packs
 

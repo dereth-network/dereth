@@ -1,4 +1,9 @@
 says = "The case core/budget-left as a compiled plugin: each entry, its load, a long loop carried on in timers and a timer, reads how many milliseconds of its time budget are left."
+[case]
+profile = "core"
+since = "0.7"
+game = "dereth"
+needs = ["input.say"]
 [[step]]
 after = 1
 say = "/nothing"

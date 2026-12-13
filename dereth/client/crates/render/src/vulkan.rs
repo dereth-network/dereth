@@ -389,6 +389,9 @@ pub struct Gpu {
     sharp_lod_bias: bool,
     /// The part of the target the frames draw into as a screen of their own, while one is set.
     pub(crate) inset: std::cell::Cell<Option<dereth_primitives::Inset>>,
+    /// The viewport set this frame, which a scissor taken away goes back to; `None` for the
+    /// whole target, as the frame began.
+    viewport_now: Cell<Option<crate::camera::Viewport>>,
     /// Whether the pixel shaders apply the bound sampler's level-of-detail bias, which then goes
     /// to each draw in the frame block, and the samplers carry none. A device whose samplers
     /// cannot carry a bias does this; so does one configured to with
@@ -1038,6 +1041,7 @@ impl Gpu {
             texture_filtering: crate::sampler::STARTUP_FILTERING,
             sharp_lod_bias: false,
             inset: Cell::new(None),
+            viewport_now: Cell::new(None),
             shader_lod_bias,
             bound_sampler: Cell::new(None),
             legacy_sets: Cell::new([vk::DescriptorSet::null(); 3]),
@@ -2607,6 +2611,7 @@ impl Gpu {
     /// abandoned and begun again, so a release held inside it is never stranded.
     /// [`RenderError::DeviceLost`] when the device is gone.
     pub fn begin_frame(&mut self) -> Result<(), RenderError> {
+        self.viewport_now.set(None);
         let begun = self.begin_frame_on_device();
         begun.map_err(|e| self.explain_loss(e))
     }
@@ -4257,6 +4262,7 @@ impl Gpu {
         if v.width == 0 || v.height == 0 {
             return;
         }
+        self.viewport_now.set(Some(v));
         let cmd = self.frames[self.frame_index].cmd;
         #[allow(clippy::cast_precision_loss)] // pixel extents
         let viewport = vk::Viewport {
@@ -4282,6 +4288,49 @@ impl Gpu {
         unsafe {
             self.device.cmd_set_viewport(cmd, 0, &[viewport]);
             self.device.cmd_set_scissor(cmd, 0, &[scissor]);
+        }
+    }
+
+    /// Draw only inside `clip`, within the viewport, until the next scissor or viewport; `None`
+    /// takes the clip away, back to the viewport's edges. A clip outside the viewport is an empty
+    /// rectangle, which draws nothing.
+    #[track_caller]
+    pub fn set_scissor(&self, clip: Option<crate::camera::Viewport>) {
+        if !self
+            .outside_frame
+            .allows(self.frame_open, self.frame_stamp, "a scissor")
+        {
+            return;
+        }
+        let whole = crate::camera::Viewport {
+            x: 0,
+            y: 0,
+            width: self.config.width,
+            height: self.config.height,
+        };
+        let viewport = self.viewport_now.get().unwrap_or(whole);
+        let s = clip.map_or(viewport, |c| {
+            crate::camera::intersect_viewports(c, viewport)
+        });
+        #[cfg(feature = "test-support")]
+        self.digest.borrow_mut().note(&digest::Step::Scissor(
+            clip.map(|_| [s.x, s.y, s.width, s.height]),
+        ));
+        let cmd = self.frames[self.frame_index].cmd;
+        let rect = vk::Rect2D {
+            offset: vk::Offset2D {
+                x: s.x.cast_signed(),
+                y: s.y.cast_signed(),
+            },
+            extent: vk::Extent2D {
+                width: s.width,
+                height: s.height,
+            },
+        };
+        // SAFETY: the buffer is recording and the rectangle lies within the viewport, which lies
+        // within the render target; an empty one is allowed and draws nothing.
+        unsafe {
+            self.device.cmd_set_scissor(cmd, 0, &[rect]);
         }
     }
 

@@ -1,0 +1,19 @@
+says = "A table handed to the host keeps its whole-number keys as their digits, any other number key as the shortest decimal that reads back the same, and a list as a list, and one with a boolean or a table for a key, or nested too deeply, is refused; before a character is logged in, the world and character stores raise an error whose text holds the reason."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = []
+[expect]
+status = "running"
+console = [
+    "number keys\tfive\tminus two\tnil\tn",
+    "other number keys\t1.5 1e-5 1e300 9007199254740994.0 inf",
+    "a list\t2\tb",
+    "empty\ttable\tnil",
+    "a boolean key\ttrue",
+    "a table key\ttrue",
+    "too deep\ttrue",
+    "character before login\ttrue",
+    "world before login\ttrue",
+]

@@ -481,6 +481,11 @@ impl Windows {
         }
     }
 
+    /// Open window `id` at the next frame, as a key would (a plugin's `retail_ui.open`).
+    pub fn open_later(&mut self, id: WindowId) {
+        self.pending.push(id);
+    }
+
     /// Open window `id`. A window of a system the world lacks stays shut, whichever key, button
     /// or notice from the game asks.
     pub fn open(&mut self, id: WindowId, now: f64) {

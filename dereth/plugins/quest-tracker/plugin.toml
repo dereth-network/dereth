@@ -1,0 +1,17 @@
+id = "network.dereth.questtracker"
+name = "Quest Tracker"
+version = "0.1.0"
+api = "0.10"
+entry = "main.lua"
+contexts = ["world"]
+description = "Your contracts and when each can be done again, ready ones first, with a countdown for each, your other characters' timers, the server's quest list, and your society, augmentations and enlightenment."
+authors = ["Dereth"]
+license = "MIT"
+
+[permissions]
+"act.interactive" = "Abandons a contract when you press Abandon twice, and walks you to its contact when you press Go there."
+"chat.send" = "Asks the server for its quest list when you press Refresh on the Server tab."
+
+[capabilities]
+required = ["quests", "ui.window"]
+optional = ["quests.flags", "retail_ui", "nav.journey"]

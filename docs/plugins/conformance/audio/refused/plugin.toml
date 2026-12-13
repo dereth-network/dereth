@@ -1,0 +1,10 @@
+id = "conformance.audio-refused"
+name = "Conformance: sounds refused"
+version = "0.1.0"
+api = "0.11"
+
+[permissions]
+"audio.play" = "Plays a chime when something happens."
+
+[capabilities]
+required = ["audio.play"]

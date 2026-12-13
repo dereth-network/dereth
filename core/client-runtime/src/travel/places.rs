@@ -87,7 +87,147 @@ impl PlaceSeen {
     }
 }
 
+/// The spell kinds that teleport the caster from anywhere: a recall, and a sending to a fixed place.
+pub const RECALL_KINDS: [u32; 2] = [6, 8];
+
+/// What one frame shows of the world, for learning its places ([`Travel::learn_places`]).
+pub struct PlacesFrame<'a> {
+    /// The world as the client knows it.
+    pub model: &'a dereth_client_model::World,
+    /// Where an object stands in the world, when it stands somewhere.
+    pub at_of: &'a dyn Fn(ObjectId) -> Option<Position>,
+    /// The requests the client sent this frame.
+    pub sent: &'a [dereth_client_model::Request],
+    /// Where the character's body stands, and whether it is between places.
+    pub body: Position,
+    pub portal_space: bool,
+    /// The frame's time, in seconds.
+    pub now: f64,
+}
+
+impl std::fmt::Debug for PlacesFrame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlacesFrame")
+            .field("sent", &self.sent.len())
+            .field("body", &self.body)
+            .field("portal_space", &self.portal_space)
+            .field("now", &self.now)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Travel {
+    /// This frame's learning of the world's places, from what `f` shows: the objects in the world
+    /// not yet looked at, the portals the player used, the house profile the server last told of
+    /// (`house_notices`: the count of those already looked at), and where the body stands.
+    pub fn learn_places(&mut self, f: &PlacesFrame<'_>, house_notices: &mut u64) {
+        let model = f.model;
+        let at_of = f.at_of;
+        let seen = |id: ObjectId| {
+            model.weenie(id).map(|w| PlaceSeen {
+                id,
+                bitfield: w.pwd.bitfield,
+                item_type: w.pwd.obj_type,
+                wcid: w.pwd.wcid,
+                name: w.pwd.name.clone(),
+                at: at_of(id),
+                useability: w.pwd.useability,
+                physics_state: model.tables.physics.get(id).map_or(0, |p| p.state),
+            })
+        };
+        for (id, presence) in model.tables.physics.iter() {
+            if presence.cell.is_none() || model.player == Some(id) || !self.place_unseen(id) {
+                continue;
+            }
+            if let Some(o) = seen(id) {
+                self.see_object(&o);
+            }
+        }
+        // The house the server last told the player of, once each time it tells.
+        if model.house_profile_notices != *house_notices {
+            *house_notices = model.house_profile_notices;
+            if let Some((crystal, profile)) = &model.slumlord {
+                if let Some(o) = seen(*crystal) {
+                    let owner = (profile.owner.0 != 0).then_some(profile.name.as_str());
+                    self.see_house(&o, profile.house_type, owner);
+                }
+            }
+        }
+        let now = f.now;
+        // What sets off a recall, or sets where one lands.
+        let recall_spell = |spell: u32| {
+            model
+                .magic
+                .spell_table
+                .as_deref()
+                .and_then(|t| t.spells.get(&spell))
+                .is_some_and(|b| RECALL_KINDS.contains(&b.meta_spell_type))
+        };
+        for r in f.sent {
+            use dereth_client_model::Request as R;
+            if let R::CastTargetedSpell(m) = r {
+                if let Some(o) = seen(m.target) {
+                    self.spell_cast_at(m.spell_id, &o, now);
+                }
+            }
+            // An item used from the pack (not standing in the world) that casts a recall.
+            let item_spell = |id: ObjectId| {
+                model
+                    .weenie(id)
+                    .and_then(|w| w.pwd.spell_id.map(u32::from))
+                    .filter(|_| at_of(id).is_none())
+            };
+            let recall = super::recall_set_off(r, &recall_spell, &item_spell);
+            if let Some(recall) = recall {
+                self.recall_used(recall, now);
+                continue;
+            }
+            let dereth_client_model::Request::UseEvent(u) = r else {
+                continue;
+            };
+            let Some(o) = seen(u.object) else { continue };
+            if o.kind() == Some(dereth_navigation::PlaceKind::Lifestone) {
+                if let Some(at) = o.at {
+                    self.lifestone_used(at, now);
+                }
+                continue;
+            }
+            if o.kind() != Some(dereth_navigation::PlaceKind::Portal) {
+                continue;
+            }
+            if let Some(position) = o.at {
+                self.portal_used(
+                    dereth_navigation::PortalSighting {
+                        wcid: (o.wcid != 0).then_some(o.wcid),
+                        name: o.name,
+                        position,
+                        shape: None,
+                    },
+                    now,
+                );
+            }
+        }
+        let name = model
+            .player
+            .and_then(|p| model.weenie(p))
+            .map(|w| w.pwd.name.clone())
+            .unwrap_or_default();
+        // The positions the server keeps for the character that are recalls' landings.
+        if let Some(q) = model.player_qualities() {
+            let kept: Vec<(u32, dereth_primitives::Position)> = q
+                .positions
+                .iter()
+                .flatten()
+                .map(|(k, p)| (*k, dereth_primitives::Position::from(*p)))
+                .collect();
+            if !kept.is_empty() && !name.is_empty() {
+                self.recall_positions(&name, &kept);
+            }
+        }
+        self.body_at(&f.body, f.portal_space, now, &name);
+        self.save_places();
+    }
+
     /// This world's places.
     #[must_use]
     pub fn places(&self) -> &PlaceStore {

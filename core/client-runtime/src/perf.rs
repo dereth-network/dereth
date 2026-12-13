@@ -304,6 +304,7 @@ pub fn panel_items(lines: &[String], size: (u32, u32)) -> Vec<OverlayItem> {
         sampler: OverlaySampler::POINT_CLAMP,
         depth: OverlayDepth::Over,
         vertices: v,
+        clip: None,
     }]
 }
 

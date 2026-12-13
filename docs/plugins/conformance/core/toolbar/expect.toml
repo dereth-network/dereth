@@ -1,0 +1,21 @@
+says = "A plugin reads what each slot of the shortcut bar holds, is told whenever that changes, and uses what a slot holds as it uses an object, with no gesture needed; an empty slot, or one out of 1 to 18, fails at the call."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 42
+[[object]]
+id = 0x80000021
+name = "Stone"
+type = "misc"
+container = "player"
+[[step]]
+after = 1
+say = "/pin"
+[expect]
+status = "running"
+console = ["bar\t", "changed\t3 item 0x80000021 Stone\ttrue", "pin\ttrue\tnil", "empty slot\tfalse", "out of range\tfalse", "use\ttrue"]
+sent = ["add_shortcut 2 0x80000021", "use 0x80000021"]

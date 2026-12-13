@@ -1,0 +1,20 @@
+says = "Training an untrained skill is refused without a gesture; after the player's command it sends the training at the skill's price in skill credits, and a skill the character doesn't have fails at the call."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.skill"]
+[scenario]
+world = "scripted"
+seconds = 3
+[[skill]]
+id = 6
+name = "Melee Defense"
+credits = 10
+[[step]]
+after = 1
+say = "/train"
+[expect]
+status = "running"
+console = ["automated train\tfalse", "no such skill\tfalse\ttrue"]
+sent = ["train_skill 6 10"]

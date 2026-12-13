@@ -1,4 +1,9 @@
 says = "A window with tabs shorter than its page keeps its row of tabs where it is and scrolls the page alone: the body does not scroll, and the page's nodes are laid out at their least height, as wide as the page less the scrollbar's room."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-tabs-scroll"
@@ -12,7 +17,7 @@ status = "running"
 layout = """
 window conformance.layout-tabs-scroll main
 window #main 280x128
-  label #status 0,0 280x16
+  label #state 0,0 280x16
   tabs #pages 0,19 280x109
     group 0,25 280x84 scrolls=197
       number #n1 0,0 269x22 label=70

@@ -1,0 +1,12 @@
+says = "From API 1.0, a plugin meets only the API it declares: an operation newer than its version answers as unknown and a newer capability is not there, as on an older host, unless its manifest lists that capability."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["host.api", "host.later"]
+[host]
+api = "1.1"
+later = { "time.clock" = "1.1", "ui.window" = "1.1", "ui.hud" = "1.1" }
+[expect]
+status = "running"
+console = ["os.clock\tfalse", "os.time\tnumber", "ui.window\tfalse", "ui.hud\ttrue"]

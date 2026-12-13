@@ -1,4 +1,9 @@
 says = "A plugin whose manifest names no permission is asked nothing and may do what every permission but net.http covers, and in a world that publishes no policy it acts without a gesture in every domain."
+[case]
+profile = "core"
+since = "0.7"
+game = "dereth"
+needs = ["world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 1

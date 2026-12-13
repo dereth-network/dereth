@@ -544,34 +544,14 @@ impl Profile {
     }
 }
 
-/// Whether `k` is read only from an appraisal.
+/// Whether `k` is read only from an appraisal: of the figures outside the property tables, those
+/// the public description answers ([`reads::int`]) are not.
 fn int_needs_appraisal(k: u32) -> bool {
     const X: u32 = reads::INT_EXTRA;
     !matches!(k, 10 | 19 | 91 | 92 | 131)
         && !matches!(
             k.wrapping_sub(X),
-            0 | 1
-                | 2
-                | 4
-                | 5
-                | 6
-                | 7
-                | 9
-                | 12
-                | 13
-                | 14
-                | 15
-                | 16
-                | 17
-                | 18
-                | 20
-                | 24
-                | 25
-                | 26
-                | 27
-                | 38
-                | 41
-                | 42
+            0 | 1 | 2 | 4 | 5 | 6 | 7 | 13 | 14 | 15 | 16 | 17 | 18 | 20 | 26 | 27 | 41 | 42
         )
 }
 

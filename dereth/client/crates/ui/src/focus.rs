@@ -1424,6 +1424,16 @@ impl UiSystem {
         None
     }
 
+    /// End the drag in flight as one let go where nothing catches it, whatever is under the
+    /// pointer: the catcher it was over hears the pointer leave, and the owning element hears the
+    /// drop fail. Something outside this interface took the dragged item.
+    pub fn cancel_drag_and_drop(&mut self) {
+        if let Some(old) = self.drag.last_drag_cursor_over.take() {
+            self.broadcast_element_message(old, msgid::DRAG_CURSOR_OVER, 0, 0);
+        }
+        self.stop_drag_and_drop();
+    }
+
     /// Stop the drag: build the `DragDropInfo`, ask the target to catch the dropped item,
     /// tell the owning element the drag-and-drop is complete (message **0x15** on failure, **0x16** on
     /// success), then delete the proxy and clear the drag state.

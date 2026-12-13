@@ -110,6 +110,6 @@ the player's words are never read as a Lua pattern.
 - `dereth/testkit/tests/cpu/plugins/windows.rs :: the_chat_filter_takes_up_what_the_chat_logger_kept`:
   a stand-in for the logger keeps words and a log; the Chat Filter, loaded after it, shows them as
   rules and its log, and hides by the words.
-- The Core conformance cases `chat-lines`, `chat-filter` and `chat-filter-denied`
-  ([conformance cases](../../reference/conformance-cases.md)) pin what it relies on: every line
-  heard in order with its kind, hiding with `chat.filter`, and the refusal without it.
+- The Core test cases [`chat-lines`](../../conformance/core/chat-lines/) and
+  [`chat-filter`](../../conformance/core/chat-filter/) pin what it relies on: every line heard in
+  order with its kind, and hiding with `chat.filter`.

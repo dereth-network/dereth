@@ -1,4 +1,9 @@
 says = "A move along runs through each of a plugin's places in turn with the forward key, never the run lock: each is told in order as it is reached, gentle bends are run through, the next movement takes the run over, and one that gets no nearer fails stuck with the key let go."
+[case]
+profile = "nav"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.wall"]
 [scenario]
 world = "scripted"
 seconds = 30

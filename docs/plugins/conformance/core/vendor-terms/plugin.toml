@@ -1,0 +1,7 @@
+id = "conformance.vendor-terms"
+name = "Conformance: vendor-terms"
+version = "0.1.0"
+api = "0.9"
+
+[permissions]
+"act.interactive" = "Buys from the vendor when you type /go."

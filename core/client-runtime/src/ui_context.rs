@@ -356,6 +356,17 @@ impl<'a, S: Shell> UiContext<'a, S> {
         self.app.frame_hook_mut()
     }
 
+    /// The objects the player picked for the plugins (the Pick for Plugins key) since the last
+    /// call, in order.
+    pub fn take_plugin_picks(&mut self) -> Vec<dereth_primitives::ObjectId> {
+        self.app.interaction.take_plugin_picks()
+    }
+
+    /// The plugin command keys the player pressed since the last call, by index, in order.
+    pub fn take_plugin_command_keys(&mut self) -> Vec<u32> {
+        self.app.interaction.take_plugin_command_keys()
+    }
+
     /// The presentation.
     #[must_use]
     pub fn present(&self) -> &S::Present {

@@ -1,4 +1,9 @@
 says = "A window shorter than its nodes' least height scrolls through them: they are laid out at their least height (a list at three rows), as wide as the body less the scrollbar's room."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-scroll"

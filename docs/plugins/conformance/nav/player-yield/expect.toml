@@ -1,6 +1,12 @@
 says = "A movement no gesture asked for gives way to the player: the player's own movement ends it, and for five seconds after it such a movement is refused as player_moving."
+[case]
+profile = "nav"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy", "input.player_moves", "world.any"]
 [scenario]
-world = "scripted"
+world = "any"
+ground = 100
 seconds = 10
 [host]
 policy = { nav = "allow" }

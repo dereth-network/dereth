@@ -4,14 +4,16 @@
 //!
 //! The types of the interface (manifests, permissions, policy, the UI tree, values, the engine
 //! boundary) are the same whatever the game. What a plugin reads of the game, hears from it and
-//! asks of it is the game's own. Dereth's is the whole of [`schema::OPS`], [`event::EVENTS`] and
-//! [`HostCapability::ALL`]; Auberean's is so far the part of them that names no game's content
-//! ([`SHARED_NAMESPACES`], [`SHARED_EVENT_DOMAINS`], [`AUBEREAN_CAPABILITIES`]).
+//! asks of it is the game's own. Dereth's is the whole of [`schema::OPS`], [`event::EVENTS`](crate::event::EVENTS) and
+//! [`HostCapability::ALL`]. Auberean's operations and capabilities are so far the part of them
+//! that names no game's content ([`SHARED_NAMESPACES`], [`AUBEREAN_CAPABILITIES`]); its events are
+//! its own ([`schema::events::auberean`]), some of them every game's in shapes of its own. The
+//! schema declares the data of both games' events, and what Dereth's operations answer.
 
 use std::fmt;
 
 use crate::capability::HostCapability;
-use crate::event;
+use crate::schema::events::{self, EventDef, Named};
 use crate::schema::{self, Op};
 
 /// A game, as a manifest's `game` key names it.
@@ -44,20 +46,13 @@ pub const SHARED_NAMESPACES: &[&str] = &[
     "time",
 ];
 
-/// The domains of events that name no game's content: every game's hosts deliver them.
-pub const SHARED_EVENT_DOMAINS: &[&str] = &[
-    "session", "chat", "ui", "action", "service", "peers", "plugin", "context",
-];
-
-/// The host capabilities an Auberean host can offer.
+/// The host capabilities an Auberean host can offer: only those its hosts back. The bus between
+/// clients, HTTPS fetches and the message stream are not built for it yet.
 pub const AUBEREAN_CAPABILITIES: &[HostCapability] = &[
     HostCapability::Core,
     HostCapability::UiWindow,
     HostCapability::UiHud,
     HostCapability::SessionPregame,
-    HostCapability::PeersLocal,
-    HostCapability::NetHttp,
-    HostCapability::Messages,
 ];
 
 /// The namespace of an operation's or an event's name: what comes before its first dot.
@@ -124,12 +119,53 @@ impl Game {
         schema::OPS.iter().filter(move |op| self.offers(op))
     }
 
-    /// Its events, with the fields each one's argument carries, in the order its spec lists them.
-    pub fn events(self) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-        event::EVENTS.iter().filter(move |(name, _)| match self {
-            Self::Dereth => true,
-            Self::Auberean => SHARED_EVENT_DOMAINS.contains(&domain(name)),
-        })
+    /// Its events a plugin subscribes to, each with its data's shape, in the order its spec lists
+    /// them.
+    pub fn events(self) -> impl Iterator<Item = &'static EventDef> {
+        let (dereth, auberean) = match self {
+            Self::Dereth => (Some(events::EVENTS.iter()), None),
+            Self::Auberean => (None, Some(events::auberean::events())),
+        };
+        dereth
+            .into_iter()
+            .flatten()
+            .chain(auberean.into_iter().flatten())
+    }
+
+    /// The shapes its events share, in the order its spec lists them.
+    #[must_use]
+    pub const fn event_shapes(self) -> &'static [&'static Named] {
+        match self {
+            Self::Dereth => events::NAMED,
+            Self::Auberean => events::auberean::NAMED,
+        }
+    }
+
+    /// Its message stream's events ([`events::STREAM`]): Dereth's; Auberean has none.
+    #[must_use]
+    pub const fn stream(self) -> &'static [EventDef] {
+        match self {
+            Self::Dereth => events::STREAM,
+            Self::Auberean => &[],
+        }
+    }
+
+    /// Whether the schema declares the shapes of what its operations answer: Dereth's are
+    /// declared, an Auberean host's are not yet.
+    #[must_use]
+    pub const fn declares_results(self) -> bool {
+        matches!(self, Self::Dereth)
+    }
+
+    /// The declared shape of what `op` answers on this game's host, where the schema declares one
+    /// ([`schema::results`]).
+    #[must_use]
+    pub fn result_shape(self, op: &Op) -> Option<&'static schema::events::Shape> {
+        if self.declares_results() {
+            schema::results::of(op.name)
+        } else {
+            None
+        }
     }
 
     /// Why a host of this game does not run a plugin written for `plugin`; `None` when it is
@@ -157,7 +193,7 @@ mod tests {
     //! Behaviour: none (the interface's per-game tables as data; the conformance suite pins
     //! Dereth's, and the hosts' tests the refusal).
 
-    use super::{Game, SHARED_EVENT_DOMAINS, SHARED_NAMESPACES};
+    use super::{Game, SHARED_NAMESPACES};
     use crate::capability::HostCapability;
     use crate::event::EVENTS;
     use crate::schema::OPS;
@@ -190,16 +226,19 @@ mod tests {
             let ns = op.name.split('.').next().unwrap_or_default();
             assert!(SHARED_NAMESPACES.contains(&ns), "{}", op.name);
         }
-        let events: Vec<&str> = Game::Auberean.events().map(|(n, _)| *n).collect();
+        let events: Vec<&str> = Game::Auberean.events().map(|e| e.name).collect();
         assert!(events.contains(&"plugin.loaded") && events.contains(&"chat.line"));
         assert!(events.contains(&"action.completed") && events.contains(&"ui.clicked"));
-        for dereths_own in ["character.luminance", "items.appraised", "nav.journey_leg"] {
+        assert!(events.contains(&"effects.added") && events.contains(&"notice.store"));
+        for dereths_own in [
+            "character.luminance",
+            "items.appraised",
+            "nav.journey_leg",
+            "session.portal_enter",
+        ] {
             assert!(!events.contains(&dereths_own), "{dereths_own}");
         }
-        for e in &events {
-            let d = e.split('.').next().unwrap_or_default();
-            assert!(SHARED_EVENT_DOMAINS.contains(&d), "{e}");
-        }
+        assert!(Game::Auberean.stream().is_empty());
         assert!(Game::Auberean
             .capabilities()
             .iter()

@@ -1,0 +1,4 @@
+id = "conformance.give-absent"
+name = "Conformance: give-absent"
+version = "0.1.0"
+api = "0.16"

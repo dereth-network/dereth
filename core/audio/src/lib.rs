@@ -553,6 +553,27 @@ impl AudioSystem {
         }
     }
 
+    /// A sound a plugin plays (the plugin interface's `audio.play`): a whole decoded sample, from
+    /// the center, as an interface sound. It is held to what the player set as the game's own
+    /// interface sounds are: nothing plays with interface sounds off, nor while the window is in
+    /// the background when sound plays only while it is active; `volume` (0 to 1) is scaled by the
+    /// sound volume; and it takes a voice of the sixteen like any other sound, dropped when every
+    /// one is busy. Whether it started.
+    pub fn play_plugin_sound(&mut self, sample: &wave::Sample, volume: f32) -> bool {
+        if !self.prefs.category_enabled(Category::Interface)
+            || !self.focus.may_start(self.prefs.only_when_active)
+        {
+            return false;
+        }
+        let Some(db) = attenuation(0.0, volume, Category::Interface, &self.prefs) else {
+            return false;
+        };
+        matches!(
+            self.pool.start(Arc::clone(&sample.frames), db, 0, 0.0),
+            StartOutcome::Started(_)
+        )
+    }
+
     /// Pick a row -- one `ran2` draw, whether or not anything comes back.
     fn pick_row(
         &mut self,
@@ -705,6 +726,49 @@ mod tests {
             (v.gl - mixer::gain_from_db(-6)).abs() < 1e-6,
             "scaled by effect_volume"
         );
+    }
+
+    /// A plugin's sound is an interface sound: its volume is scaled by the effect slider (0.5 of
+    /// 0.5 is -12 dB), it plays nothing with interface sounds off or in the background while sound
+    /// plays only when active, and the seventeenth at once is dropped like any other.
+    #[test]
+    fn a_plugins_sound_is_held_to_the_players_interface_sound_settings() {
+        let sample = wave::decode_wav_file(&testing::wav_file(1, 16, MIX_RATE, &[0, 64, 0, 64]))
+            .expect("decodes");
+        let p = Prefs {
+            effect_volume: 0.5,
+            ..Prefs::default()
+        };
+        let mut s = AudioSystem::new(p, 1, 1);
+        assert!(s.play_plugin_sound(&sample, 0.5));
+        let v = s.pool().voice(0).expect("a voice started");
+        assert!(
+            (v.gl - mixer::gain_from_db(-12)).abs() < 1e-6,
+            "gain {}",
+            v.gl
+        );
+        assert_eq!(v.gl, v.gr, "from the center");
+        assert!(!s.play_plugin_sound(&sample, 0.0), "silence starts nothing");
+
+        let mut off = AudioSystem::new(
+            Prefs {
+                interface_enabled: false,
+                ..Prefs::default()
+            },
+            1,
+            1,
+        );
+        assert!(!off.play_plugin_sound(&sample, 1.0));
+        let mut away = AudioSystem::new(Prefs::default(), 1, 1);
+        away.set_focus(false);
+        assert!(!away.play_plugin_sound(&sample, 1.0));
+        assert_eq!(off.pool().active() + away.pool().active(), 0);
+
+        let mut full = AudioSystem::new(Prefs::default(), 1, 1);
+        for _ in 0..NUM_VOICES {
+            assert!(full.play_plugin_sound(&sample, 1.0));
+        }
+        assert!(!full.play_plugin_sound(&sample, 1.0), "every voice is busy");
     }
 
     /// The listener is the camera and only its yaw matters: pitching the camera up and down must not

@@ -19,6 +19,31 @@ impl<S: Shell> App<S> {
         let mut actions = self.actions.take();
         // The performance panel's key belongs to no interface and no game system: it flips the
         // option, and the panel follows the option.
+        // This client's Pick for Plugins key: an object search at the pointer, told to the
+        // plugins and nothing else, whatever the interface.
+        let screen = viewport;
+        let interaction = &mut self.interaction;
+        actions.retain(|a| {
+            if a.id != dereth_client_contract::actions::dereth::PICK_FOR_PLUGINS {
+                return true;
+            }
+            if a.is_start() {
+                interaction.pick_for_plugins(screen);
+            }
+            false
+        });
+        // A key the player gave a plugin's command: the host runs the command it stands for,
+        // whatever the interface; no interface sees the action.
+        actions.retain(|a| {
+            let Some(index) = dereth_client_contract::actions::dereth::plugin_command_index(a.id)
+            else {
+                return true;
+            };
+            if a.is_start() && a.phase != dereth_client_contract::actions::ActionPhase::Repeat {
+                interaction.press_plugin_command_key(index);
+            }
+            false
+        });
         actions.retain(|a| {
             if a.id != dereth_client_contract::actions::dereth::TOGGLE_PERFORMANCE_PANEL {
                 return true;

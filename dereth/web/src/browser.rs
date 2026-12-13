@@ -541,6 +541,7 @@ impl WebPlay {
                 peers: Some(Box::new(PagePeers)),
                 net: Some(Box::new(PageNet)),
                 policy: (!policy.is_empty()).then_some(policy),
+                ..Default::default()
             },
         );
         let backend = play.app().renderer().adapter_name();

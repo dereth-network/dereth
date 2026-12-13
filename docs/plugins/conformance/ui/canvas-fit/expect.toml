@@ -1,4 +1,9 @@
 says = "A canvas that fits its room takes the room its window has left and draws its pixels scaled the same both ways to the largest that fits it, in its middle."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.canvas-fit"

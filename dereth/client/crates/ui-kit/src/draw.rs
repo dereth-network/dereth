@@ -439,6 +439,10 @@ pub struct Overlay {
     asked: HashMap<MadeFrom, u64>,
     /// How many frames have been composed.
     frame: u64,
+    /// The quad of the list a batch is to start at, and the batch it started at: what is drawn
+    /// before it and after it can then be drawn apart, something else between them.
+    split_at: Option<usize>,
+    split: Option<usize>,
     /// How many pixels of pictures one frame makes at most ([`MADE_PER_FRAME`]).
     pub made_per_frame: u64,
     pub stats: OverlayStats,
@@ -494,6 +498,8 @@ impl Overlay {
             made_count: 0,
             asked: HashMap::new(),
             frame: 0,
+            split_at: None,
+            split: None,
             made_per_frame: MADE_PER_FRAME,
             stats: OverlayStats::default(),
         }
@@ -554,8 +560,12 @@ impl Overlay {
             self.white = sink.upload(key, &white).then_some(key);
         }
         self.frame += 1;
+        self.split = None;
         let mut spent = 0;
         for (i, q) in list.quads.iter().enumerate() {
+            if self.split.is_none() && self.split_at.is_some_and(|at| at <= i) {
+                self.split = Some(self.items.len());
+            }
             while let Some((space, r, _)) = spaces.next_if(|(_, _, at)| *at <= i) {
                 self.items.push(preview(space, r));
             }
@@ -599,13 +609,18 @@ impl Overlay {
                 OverlayDepth::Over
             };
             self.stats.quads_drawn += 1;
-            if let Some(OverlayItem::Triangles {
-                texture: last,
-                sampler: last_sampler,
-                depth: last_depth,
-                vertices: batch,
-                ..
-            }) = self.items.last_mut()
+            // A batch starts at the split: nothing after it joins one before it.
+            let at_split = self.split == Some(self.items.len());
+            if let (
+                false,
+                Some(OverlayItem::Triangles {
+                    texture: last,
+                    sampler: last_sampler,
+                    depth: last_depth,
+                    vertices: batch,
+                    ..
+                }),
+            ) = (at_split, self.items.last_mut())
             {
                 if *last == texture && *last_sampler == sampler && *last_depth == depth {
                     batch.extend_from_slice(&vertices);
@@ -618,12 +633,27 @@ impl Overlay {
                 sampler,
                 depth,
                 vertices: vertices.to_vec(),
+                clip: None,
             });
         }
         for (space, r, _) in spaces {
             self.items.push(preview(space, r));
         }
         self.let_go_unused(sink);
+    }
+
+    /// From the next [`Self::compose`], start a batch at quad `at` of the list (none: draw it
+    /// whole), so [`Self::split`] can say where.
+    pub fn split_at(&mut self, at: Option<usize>) {
+        self.split_at = at;
+    }
+
+    /// The batch the quad [`Self::split_at`] named starts at: the items before it are what the
+    /// list drew before that quad. The number of items when there is no split, or the list ended
+    /// before it.
+    #[must_use]
+    pub fn split(&self) -> usize {
+        self.split.unwrap_or(self.items.len())
     }
 
     /// The picture `q` draws, made at the size `q` draws it, once; `None` until it is made (this

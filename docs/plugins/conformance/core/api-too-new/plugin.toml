@@ -1,0 +1,8 @@
+id = "conformance.api-too-new"
+name = "Conformance: a plugin for a newer contract"
+version = "0.1.0"
+api = "9.0"
+future_key = true
+
+[capabilities]
+required = ["telepathy"]

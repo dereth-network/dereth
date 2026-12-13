@@ -40,6 +40,8 @@
 //! | `ui dump` | every plugin window's declared tree |
 //! | `ui layout` | every open plugin window laid out, each character a cell: each node's place and size |
 //! | `ui click <plugin> <window> <node>` / `ui set … <node> <json>` / `ui close <plugin> <window>` / `ui resize <plugin> <window> <width> <height>` | a player's input on a plugin window |
+//! | `immediate press <x> <y> [button]` / `pointer <x> <y>` / `key <name> [ctrl] [shift] [alt]` / `type <text>` / `paste <text>` | a player's input on the plugins' windows of their own drawing, kept on an 800 by 600 screen |
+//! | `immediate dump` / `immediate copied` | those windows as kept, and what the plugins copied to the clipboard |
 //! | `chat` | the lines queued for the chat windows since the last `chat` |
 //! | `run <secs>` / `run forever` | frames at the wall clock's pace over a connection, for `secs` or until stopped (Ctrl+C) or the connection is lost |
 //!

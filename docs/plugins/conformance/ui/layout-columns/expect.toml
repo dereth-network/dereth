@@ -1,4 +1,9 @@
 says = "A list's columns share its width: a column of a width is that many cells, the growing columns share what is left, and where no column says grow the last one of no width grows; a column's least width holds the list at least that wide, and a window narrower than its nodes' least width has them laid out at it."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-columns"

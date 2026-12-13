@@ -1,6 +1,7 @@
--- UtilityBelt's events over the plugin interface's: objects coming and going, the selection, a
--- container opened, chat (a tell, speech near by, an emote) with the speaker and the words, a line
--- eaten, a handler that waits, `Once` and `Until`, and the world's tick.
+-- UtilityBelt's events over the plugin interface's: objects coming and going, the selection (and
+-- its going with its object), a container opened, chat (a tell, speech near by, an emote) with the
+-- speaker and the words, a line eaten, a handler that waits, `Once` and `Until`, and the world's
+-- tick.
 local CORPSE = 0x80000041
 game.World.OnObjectCreated.Add(function(e)
 	local o = game.World.Get(e.ObjectId)
@@ -9,8 +10,10 @@ end)
 game.World.OnObjectReleased.Add(function(e)
 	print("released", string.format("0x%08X", e.ObjectId))
 end)
+-- The selection goes with its object: once it leaves the world, nothing is selected.
 game.World.OnObjectSelected.Add(function(e)
-	print("selected", string.format("0x%08X", e.ObjectId), game.World.Selected.Name)
+	local selected = game.World.Selected
+	print("selected", string.format("0x%08X", e.ObjectId), selected and selected.Name or "nothing")
 end)
 game.World.OnContainerOpened.Add(function(e)
 	print("opened", e.Container.Name, #e.Container.Items)

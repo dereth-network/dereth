@@ -262,6 +262,10 @@ pub const SCRIPT_ENTRY: &str = "index.lua";
 /// The first label of the ids given to scripts that come with no manifest.
 pub const SCRIPT_NAMESPACE: &str = "ubscript";
 
+/// What no capability's name begins with: a manifest listing such a name, required or optional, is
+/// refused rather than having it left out as a newer host's.
+const NOT_A_CAPABILITY: &str = "x-";
+
 /// Why a manifest was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
@@ -282,6 +286,8 @@ pub enum ManifestError {
     BadVersion(String),
     BadApi(String),
     UnknownPermission(String),
+    /// A capability the host does not know, listed as required; or a name beginning `x-`,
+    /// required or optional, which no capability has.
     UnknownCapability(String),
     /// A `game` that is not `dereth` or `auberean`.
     UnknownGame(String),
@@ -309,6 +315,10 @@ impl fmt::Display for ManifestError {
             Self::BadVersion(s) => write!(f, "{s:?} is not a SemVer version"),
             Self::BadApi(s) => write!(f, "{s:?} is not an API version (MAJOR.MINOR)"),
             Self::UnknownPermission(s) => write!(f, "unknown permission {s:?}"),
+            Self::UnknownCapability(s) if s.starts_with(NOT_A_CAPABILITY) => write!(
+                f,
+                "unknown host capability {s:?}: no capability's name begins with {NOT_A_CAPABILITY}"
+            ),
             Self::UnknownCapability(s) => write!(f, "unknown host capability {s:?}"),
             Self::UnknownGame(s) => write!(
                 f,
@@ -507,16 +517,22 @@ impl Manifest {
         }
         let caps = doc.get("capabilities");
         only_keys(caps, "capabilities", &["required", "optional"])?;
-        let required = strings(caps.get("required"), "capabilities.required")?
-            .into_iter()
-            .map(|s| HostCapability::parse(&s).ok_or(ManifestError::UnknownCapability(s)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut required = Vec::new();
+        for s in strings(caps.get("required"), "capabilities.required")? {
+            required.push(HostCapability::parse(&s).ok_or(ManifestError::UnknownCapability(s))?);
+        }
         // An optional capability is checked at run time, so one this host does not know (a newer
-        // host's) is left out here and is simply not there when the plugin asks for it.
-        let optional = strings(caps.get("optional"), "capabilities.optional")?
-            .iter()
-            .filter_map(|s| HostCapability::parse(s))
-            .collect();
+        // host's) is left out here and is simply not there when the plugin asks for it. A name
+        // beginning `x-` is no host's capability, so it is refused.
+        let mut optional = Vec::new();
+        for s in strings(caps.get("optional"), "capabilities.optional")? {
+            if s.starts_with(NOT_A_CAPABILITY) {
+                return Err(ManifestError::UnknownCapability(s));
+            }
+            if let Some(c) = HostCapability::parse(&s) {
+                optional.push(c);
+            }
+        }
         let hosts = doc.get("hosts");
         only_keys(hosts, "hosts", &["exclude"])?;
         let net = doc.get("net");
@@ -635,6 +651,22 @@ impl Manifest {
             replaces: Vec::new(),
             ubscript: true,
         }
+    }
+
+    /// Whether the manifest lists, required or optional, a capability that `name` (an operation,
+    /// an action or an event) belongs to: the capability of that name, one whose name it begins
+    /// with before a dot (`retail_ui.open` is `retail_ui`'s), or one that brings it as an event.
+    /// Listing one is how a plugin reaches what is newer than the version it declares.
+    #[must_use]
+    pub fn lists_capability_of(&self, name: &str) -> bool {
+        self.required.iter().chain(&self.optional).any(|c| {
+            let c_name = c.name();
+            name == c_name
+                || name
+                    .strip_prefix(c_name)
+                    .is_some_and(|rest| rest.starts_with('.'))
+                || c.events().contains(&name)
+        })
     }
 
     /// Whether an HTTPS request to `host` at `port` is one the manifest's `[net] domains` admits:
@@ -835,6 +867,66 @@ mod tests {
             Value::map().with("optional", vec![Value::from(1_i64)]),
         );
         assert!(Manifest::from_value(&doc).is_err());
+    }
+
+    #[test]
+    fn a_name_beginning_x_is_refused_as_an_unknown_capability_required_or_optional() {
+        for key in ["required", "optional"] {
+            for bad in ["x-example.radar", "x-example.radar@2"] {
+                let doc = minimal().with(
+                    "capabilities",
+                    Value::map().with(key, vec![Value::from(bad)]),
+                );
+                let refused = Manifest::from_value(&doc);
+                assert_eq!(
+                    refused,
+                    Err(ManifestError::UnknownCapability(bad.into())),
+                    "{key} {bad}"
+                );
+                assert_eq!(
+                    refused.unwrap_err().to_string(),
+                    format!("unknown host capability {bad:?}: no capability's name begins with x-")
+                );
+            }
+        }
+        let doc = minimal().with(
+            "capabilities",
+            Value::map()
+                .with("required", vec![Value::from("status")])
+                .with("optional", vec![Value::from("telepathy")]),
+        );
+        let m = Manifest::from_value(&doc).expect("valid");
+        assert_eq!(m.required, [crate::capability::HostCapability::Status]);
+        assert!(
+            m.optional.is_empty(),
+            "a newer host's capability is left out"
+        );
+        let doc = minimal().with(
+            "capabilities",
+            Value::map().with("required", vec![Value::from("ui.window@2")]),
+        );
+        assert_eq!(
+            Manifest::from_value(&doc),
+            Err(ManifestError::UnknownCapability("ui.window@2".into())),
+            "a capability has no version"
+        );
+    }
+
+    #[test]
+    fn what_belongs_to_a_listed_capability_is_named_by_it_or_brought_by_it() {
+        let doc = minimal().with(
+            "capabilities",
+            Value::map()
+                .with("required", vec![Value::from("retail_ui")])
+                .with("optional", vec![Value::from("world.picks")]),
+        );
+        let m = Manifest::from_value(&doc).expect("valid");
+        for listed in ["retail_ui", "retail_ui.open", "world.picks", "world.picked"] {
+            assert!(m.lists_capability_of(listed), "{listed}");
+        }
+        for not in ["retail_uix", "ui.camera", "world.find", "quests.list"] {
+            assert!(!m.lists_capability_of(not), "{not}");
+        }
     }
 
     #[test]

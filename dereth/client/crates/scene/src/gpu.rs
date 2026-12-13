@@ -116,6 +116,9 @@ mod imp {
         /// The marks drawn in the world this frame, after it and against its depth. The front
         /// end replaces them every frame.
         pub world_marks: Vec<crate::marks::WorldMark>,
+        /// The filled triangles drawn in the world this frame, after the marks and as they are.
+        /// The front end replaces them every frame.
+        pub world_fills: Vec<crate::marks::WorldFill>,
         /// One white texel, which the marks are drawn with.
         marks_white: Option<TextureSlot>,
         /// The player's look file the application named ([`Self::offer_look_file`]), read by
@@ -366,6 +369,7 @@ mod imp {
                 #[cfg(feature = "remaster")]
                 art_pack_opening: crate::art_pack::PackOpening::default(),
                 world_marks: Vec::new(),
+                world_fills: Vec::new(),
                 marks_white: None,
                 #[cfg(feature = "remaster")]
                 look_file: None,
@@ -1106,10 +1110,11 @@ mod imp {
                 let gpu = &mut self.gpu;
                 #[cfg(feature = "remaster")]
                 world.set_remaster_background(self.background, gpu);
-                let (marks, white) = (&self.world_marks, self.marks_white);
+                let (marks, fills, white) =
+                    (&self.world_marks, &self.world_fills, self.marks_white);
                 dereth_render::camera::view_distance_override::with(self.view_distance, || {
                     world.draw(ws, gpu)?;
-                    Self::draw_marks(world, ws, gpu, marks, white)
+                    Self::draw_marks(world, ws, gpu, marks, fills, white)
                 })?;
                 // The ground markers, over the finished world and under the overlay, in the order
                 // asked for: a later one lies over an earlier one.
@@ -1183,7 +1188,9 @@ mod imp {
 
         /// Upload the white texel the marks are drawn with, the first time there are marks.
         fn prepare_marks_white(&mut self) {
-            if self.marks_white.is_some() || self.world_marks.is_empty() {
+            if self.marks_white.is_some()
+                || (self.world_marks.is_empty() && self.world_fills.is_empty())
+            {
                 return;
             }
             let data = dereth_primitives::TextureData {
@@ -1206,12 +1213,13 @@ mod imp {
             ws: &dereth_client_runtime::world_state::WorldState,
             gpu: &mut Gpu,
             marks: &[crate::marks::WorldMark],
+            fills: &[crate::marks::WorldFill],
             white: Option<TextureSlot>,
         ) -> Result<(), RenderError> {
             let Some(white) = white else {
                 return Ok(());
             };
-            if marks.is_empty() {
+            if marks.is_empty() && fills.is_empty() {
                 return Ok(());
             }
             let (w, h) = gpu.size();
@@ -1259,6 +1267,29 @@ mod imp {
                 if result.is_err() {
                     break;
                 }
+            }
+            // The filled triangles, after the marks, drawn as they are.
+            for fill in fills {
+                if result.is_err() {
+                    break;
+                }
+                let vertices = crate::marks::fill_vertices(fill);
+                if vertices.is_empty() {
+                    continue;
+                }
+                key.z_func = if fill.on_top {
+                    ZFunc::Always
+                } else {
+                    ZFunc::LessEqual
+                };
+                gpu.bind_texture(white, 1);
+                result = gpu.draw_dynamic(
+                    &key,
+                    &DrawConstants::default(),
+                    &per_frame,
+                    &PerDrawConstants::identity(),
+                    &vertices,
+                );
             }
             gpu.reset_viewport();
             result
@@ -1643,6 +1674,7 @@ mod imp {
                         sampler,
                         depth,
                         vertices,
+                        clip,
                     } => {
                         let Some(slot) = self.overlay_textures.get(texture).copied() else {
                             continue;
@@ -1657,6 +1689,11 @@ mod imp {
                             key.z_write = false;
                         }
                         self.gpu.bind_texture(slot, overlay_sampler_index(*sampler));
+                        // A clipped batch sets its scissor and takes it away after; an unclipped
+                        // one records nothing more than every batch did before batches clipped.
+                        if clip.is_some() {
+                            self.gpu.set_scissor(*clip);
+                        }
                         self.gpu.draw_dynamic(
                             &key,
                             &DrawConstants::default(),
@@ -1664,6 +1701,9 @@ mod imp {
                             &PerDrawConstants::identity(),
                             &overlay_vertex_bytes(vertices),
                         )?;
+                        if clip.is_some() {
+                            self.gpu.set_scissor(None);
+                        }
                     }
                     OverlayItem::Preview { space, rect } => {
                         let Some(preview) = self.previews.get(space) else {

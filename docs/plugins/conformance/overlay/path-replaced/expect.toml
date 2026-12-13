@@ -1,4 +1,9 @@
 says = "A plugin that replaces its path has the two cross-fade over half a second: a quarter of a second in, the old is half gone and the new half in."
+[case]
+profile = "overlay"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "outcome.overlays", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 1.25

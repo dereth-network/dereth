@@ -1,4 +1,9 @@
 says = "In a world whose policy turns automation off for player killers, a player killer's plugin cannot act on its own, and still acts on the player's command."
+[case]
+profile = "automation"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "input.say", "world.scripted", "world.scripted.pk"]
 [scenario]
 world = "scripted"
 seconds = 2

@@ -1,0 +1,7 @@
+id = "conformance.x-capability"
+name = "Conformance: a capability named x-"
+version = "0.1.0"
+api = "0.16"
+
+[capabilities]
+optional = ["x-dereth.status"]

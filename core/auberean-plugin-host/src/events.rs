@@ -1,9 +1,10 @@
 //! What a plugin hears of the game: the client's events ([`GameEvent`]) as plugin events.
 //!
-//! Auberean's events are the interface's shared ones that name no game's content
-//! ([`Game::events`] for [`Game::Auberean`]: the session's, `chat.line`, the windows', the
-//! actions', the services', the plugin's own and its contexts') and the game's own ([`EVENTS`]).
-//! Each is delivered in the order the client told it, after the frame's contexts change.
+//! Auberean's events are declared in the plugin API's schema ([`Game::events`] for
+//! [`Game::Auberean`]): the shared ones its hosts deliver (the session's, `chat.line`, the
+//! windows', the actions', the services', the plugin's own and its contexts'), the game's own and
+//! the notices' ([`crate::notices`]). Each is delivered in the order the client told it, after the
+//! frame's contexts change.
 //!
 //! An object of the game is named by its id as text, `0x` and sixteen hex digits ([`id_text`]):
 //! the game's ids are 64 bits wide, more than a plugin's number holds exactly.
@@ -14,40 +15,23 @@ use auberean_client_contract::event::{
 use auberean_client_contract::session::Phase;
 use dereth_plugin_api::{Event, Game, Value};
 
-/// Auberean's own events, with the fields each one's argument carries, in the order the spec lists
-/// them (`docs/plugins/auberean.md`; a test holds the two together).
-pub const EVENTS: &[(&str, &str)] = &[
-    (
-        "chat.said",
-        "speaker (nil when the server named no one), text",
-    ),
-    ("chat.told", "teller, name, text"),
-    (
-        "social.recruitment_offered",
-        "leader, leader_name, fellowship",
-    ),
-    ("social.oath_offered", "vassal, name"),
-    ("trade.registered", "asker, asked, partner"),
-    ("trade.opened", ""),
-    ("trade.accepted", "by"),
-    ("effects.added", "effect"),
-    ("effects.removed", "effect"),
-    ("craft.done", "recipe, error (0: it went), shown"),
-];
-
-/// Every event an Auberean plugin may hear, with its fields: the shared ones, then the game's own,
-/// then the notices' ([`crate::notices::EVENTS`]).
-pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    Game::Auberean
-        .events()
-        .chain(EVENTS.iter())
-        .chain(crate::notices::EVENTS.iter())
+/// Every event an Auberean plugin may hear, by name, in the order the spec lists them.
+pub fn all() -> impl Iterator<Item = &'static str> {
+    Game::Auberean.events().map(|e| e.name)
 }
 
 /// Whether `name` is an event an Auberean plugin may subscribe to.
 #[must_use]
 pub fn is_known(name: &str) -> bool {
-    all().any(|(n, _)| *n == name)
+    all().any(|n| n == name)
+}
+
+/// A chat line's words as the chat log shows them, a row each: without the line break the
+/// game's texts end in, which in the game's own log starts the next text written on after it. A
+/// line break inside the words is kept.
+fn as_logged(text: &str) -> &str {
+    text.strip_suffix('\n')
+        .map_or(text, |t| t.strip_suffix('\r').unwrap_or(t))
 }
 
 /// A game object's id as a plugin reads it: `0x` and sixteen lower-case hex digits.
@@ -194,7 +178,7 @@ pub fn translate(
             ChatEvent::Line(l) => out.push(Event::new(
                 "chat.line",
                 Value::map()
-                    .with("text", l.text.as_str())
+                    .with("text", as_logged(&l.text))
                     .with("kind", l.kind)
                     .with("about", l.about.map(id_text)),
             )),

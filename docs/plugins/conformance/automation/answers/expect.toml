@@ -1,0 +1,33 @@
+says = "The questions put to the character (a fellowship invitation, an allegiance sworn to it, a Yes/No after the player's own act) come to every plugin as social.question; social.answer answers one once, whoever answers first, and social.question_ended says who ended it: the plugin, the player or the server."
+[case]
+profile = "automation"
+since = "0.16"
+game = "dereth"
+needs = ["host.policy", "input.answer_question", "server.ask", "server.take_back", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 5
+[[step]]
+after = 1.0
+ask = { type = 4, question = 0x95, text = "Bob invites you to join his fellowship." }
+[[step]]
+after = 1.5
+ask = { type = 1, question = 0x96, text = "Alice would like to swear allegiance to you." }
+[[step]]
+after = 2.0
+answer_question = { question = 0x96, yes = false }
+[[step]]
+after = 2.5
+ask = { type = 7, question = 0x97, text = "Do you accept the reward?" }
+[[step]]
+after = 3.0
+ask = { type = 7, question = 0x98, text = "Do you wish to leave?" }
+[[step]]
+after = 3.5
+take_back = { type = 7, question = 0x98 }
+[host]
+policy = { social = "allow" }
+[expect]
+status = "running"
+console = ["asked\t149\tfellowship\tBob invites you to join his fellowship.", "ended\t149\tplugin\ttrue\tconformance.answers", "answered\t149\ttrue\tnil", "again\t149\tfalse\tno_such_question", "asked\t150\tallegiance\tAlice would like to swear allegiance to you.", "ended\t150\tplayer\tfalse\tnil", "late\t150\tfalse\tno_such_question", "asked\t151\tyes_no\tDo you accept the reward?", "ended\t151\tplugin\tfalse\tconformance.answers", "answered\t151\ttrue\tnil", "again\t151\tfalse\tno_such_question", "asked\t152\tyes_no\tDo you wish to leave?", "ended\t152\tserver\tnil\tnil", "late\t152\tfalse\tno_such_question"]
+printed_naming = [["Conformance: answers", "Yes", "fellowship"], ["Conformance: answers", "No", "reward"]]

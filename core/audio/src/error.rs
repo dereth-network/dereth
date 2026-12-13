@@ -28,4 +28,7 @@ pub enum AudioError {
     Mp3(DataId, String),
     #[error("no wave object {0}")]
     NoSuchWave(DataId),
+    /// A file that is not a WAV file this crate reads ([`crate::wave::decode_wav_file`]).
+    #[error("not a WAV file: {0}")]
+    NotWav(String),
 }

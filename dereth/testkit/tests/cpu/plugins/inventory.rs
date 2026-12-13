@@ -275,6 +275,7 @@ fn the_inventory_stacks_packs_puts_gear_on_again_and_trades_by_a_vendors_profile
                 place: Some((START_NS, START_EW + 0.5 / 240.0)),
                 vendor: Some(ScriptedVendor {
                     buys: item_type::MELEE_WEAPON,
+                    ..Default::default()
                 }),
                 ..ScriptedObject::default()
             },

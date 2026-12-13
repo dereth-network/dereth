@@ -1,0 +1,35 @@
+says = "A plugin asks what ground a place is on: places in the open share an area, a place walled in has another, shared with the places beside it, and a place off the loaded ground is outdoors with no area to tell."
+[case]
+profile = "nav"
+since = "0.13"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.loaded", "world.scripted.wall"]
+[scenario]
+world = "scripted"
+seconds = 3
+loaded = [0xA9B4]
+# Four walls round a place twenty metres north.
+[[wall]]
+from = [42.275, 33.791667]
+to = [42.275, 33.808333]
+[[wall]]
+from = [42.275, 33.808333]
+to = [42.291667, 33.808333]
+[[wall]]
+from = [42.291667, 33.808333]
+to = [42.291667, 33.791667]
+[[wall]]
+from = [42.291667, 33.791667]
+to = [42.275, 33.791667]
+[[step]]
+after = 0.5
+say = "/where"
+[expect]
+status = "running"
+console = [
+	"kind\toutdoors\ttrue\ttrue",
+	"open\ttrue",
+	"walled\ttrue\ttrue\ttrue",
+	"off\toutdoors\tnil",
+	"nothing\tfalse",
+]

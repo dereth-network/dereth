@@ -1,0 +1,11 @@
+-- A server that does not share its quest list: the answer is a state, not an error.
+on("quests.flags_changed", function(e)
+	print("changed", e.state)
+end)
+commands.add("refresh", "ask", function()
+	task.spawn(function()
+		local ok, a = pawait(quests.refresh_flags())
+		print("answer", ok, a.state, a.why, a.flags)
+		print("read", quests.flags().state, quests.flags().why)
+	end)
+end)

@@ -1,0 +1,27 @@
+says = "A plugin closes the corpse or chest it opened, as the window's close button closes it, and clears the selection, as the Escape key clears it; closing when none is open, or naming another, fails at the call."
+[case]
+profile = "core"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 5
+[[object]]
+id = 0x80000010
+name = "Corpse of a Drudge"
+type = "container"
+corpse = true
+[[object]]
+id = 0x80000011
+name = "Gold Ring"
+type = "jewelry"
+container = 0x80000010
+value = 900
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = ["opened\t0x80000010", "open\ttrue", "another\tfalse", "closed\t0x80000010", "close\ttrue", "open\tnil", "none\tfalse", "selected\ttrue", "clear\ttrue", "selected\tnil"]
+sent = ["use 0x80000010", "use 0x80000010"]

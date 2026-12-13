@@ -1,0 +1,16 @@
+says = "A move turns the character as it runs, a turn key held while the target is more than 20° off and the rest set at once, and stops to turn in place only past 45°: moves 30° off the way the character faces or runs never stand to turn."
+[case]
+profile = "nav"
+since = "0.9"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 10
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = ["first\ttrue", "second\ttrue"]
+moves = ["autorun on", "hold turn_right", "let go turn_right", "hold turn_right", "let go turn_right", "autorun off"]

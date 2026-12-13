@@ -101,6 +101,10 @@ pub struct Scroll {
     /// `dereth_client_runtime::platform::clock::local_utc_offset_secs`; a literal `0` would stamp
     /// in UTC. See [`timestamp_prefix`].
     pub utc_offset_secs: i32,
+    /// The marked request the client is carrying out, while it carries one out: a line added
+    /// meanwhile is that request's ([`dereth_client_contract::feedback::Feedback::cause`]). The
+    /// host sets it around each such request and clears it after.
+    pub cause: Option<dereth_client_contract::feedback::RequestTag>,
     /// The client's one log-file handle, shared by snapshots of this scroll just as the native handle is
     /// process-owned. Cloning a `World` must neither duplicate an append nor close another clone's
     /// handle when it is dropped.
@@ -336,7 +340,7 @@ impl Scroll {
             .then(|| timestamp_prefix(self.now_unix, self.utc_offset_secs));
         let _ = self.copy_final_to_log(chat_type, prefix.as_deref(), &body);
         self.pending.push(FinalString {
-            feedback,
+            feedback: feedback.caused_by(self.cause),
             chat_type,
             body,
             prefix,

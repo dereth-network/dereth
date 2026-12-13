@@ -132,6 +132,79 @@ pub fn decode(wave: &Wave, record: &[u8]) -> Result<Sample, AudioError> {
     }
 }
 
+/// A WAV file decoded into a [`Sample`]: a sound a plugin ships in its package. The game's own
+/// sounds are dat records ([`decode`]); this reads the same samples out of the file form, a RIFF
+/// `WAVE` with a `fmt ` and a `data` chunk, PCM, 8- or 16-bit, mono or stereo, at any rate.
+///
+/// # Errors
+/// [`AudioError::NotWav`] for a file that is not a RIFF `WAVE` with both chunks, and the errors
+/// [`decode`] has for a format it does not play (anything but PCM, a rate of 0, more than two
+/// channels, a bit depth but 8 or 16).
+pub fn decode_wav_file(bytes: &[u8]) -> Result<Sample, AudioError> {
+    let not = |why: &str| AudioError::NotWav(why.to_owned());
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    let half = |at: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+    };
+    if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+        return Err(not("no RIFF WAVE header"));
+    }
+    let mut at = 12;
+    let mut fmt = None;
+    let mut data = None;
+    while at + 8 <= bytes.len() {
+        let len = word(at + 4).and_then(|l| usize::try_from(l).ok());
+        let body = at + 8;
+        let end = len
+            .and_then(|l| body.checked_add(l))
+            .filter(|e| *e <= bytes.len())
+            .ok_or_else(|| not("a chunk runs past the end of the file"))?;
+        match &bytes[at..at + 4] {
+            b"fmt " => {
+                let read = || {
+                    Some((
+                        half(body)?,
+                        half(body + 2)?,
+                        word(body + 4)?,
+                        half(body + 14)?,
+                    ))
+                };
+                fmt = Some(
+                    read()
+                        .filter(|_| end - body >= 16)
+                        .ok_or_else(|| not("a short fmt chunk"))?,
+                );
+            }
+            b"data" => data = Some(&bytes[body..end]),
+            _ => {}
+        }
+        // A chunk of an odd length is padded to an even one.
+        at = end + (end - body) % 2;
+    }
+    let (tag, channels, rate, bits) = fmt.ok_or_else(|| not("no fmt chunk"))?;
+    let data = data.ok_or_else(|| not("no data chunk"))?;
+    let id = DataId(0);
+    if tag != WAVE_FORMAT_PCM {
+        return Err(AudioError::UnsupportedFormat(id, tag));
+    }
+    if rate == 0 {
+        return Err(AudioError::ZeroRate(id));
+    }
+    if channels != 1 && channels != 2 {
+        return Err(AudioError::BadChannelCount(id, channels));
+    }
+    let pcm = decode_pcm(id, data, channels, bits)?;
+    Ok(Sample {
+        frames: to_stereo_at_mix_rate(&pcm, channels, rate),
+        source_rate: rate,
+        source_channels: channels,
+        source_bits: bits,
+        format_tag: tag,
+    })
+}
+
 /// PCM8 or PCM16 -> `f32`, still interleaved at the source channel count and rate.
 ///
 /// 8-bit RIFF PCM is **unsigned** with centre 128, 16-bit is signed little-endian: `(s - 128) /
@@ -430,6 +503,61 @@ mod tests {
             let k = usize::try_from(j).expect("non-negative");
             assert!((s.frames[2 * k] - want).abs() < 1e-6, "frame {j}");
         }
+    }
+
+    /// A WAV file's samples decode as the same samples in a wave record do: 16-bit mono at the mix
+    /// rate is bit-exact, and 8-bit stereo at twice the rate halves, its channels kept apart, past a
+    /// chunk the reader does not know and an odd-length data chunk's pad byte.
+    #[test]
+    fn a_wav_files_samples_decode_as_a_wave_records_do() {
+        use crate::testing::{wav_file, wave_record};
+        let data: Vec<u8> = (0..64i16).flat_map(|s| (s * 300).to_le_bytes()).collect();
+        let file = decode_wav_file(&wav_file(1, 16, MIX_RATE, &data)).expect("decodes");
+        let rec = wave_record(DataId(0x0A00_0002), 1, 16, MIX_RATE, &data);
+        let w = <Wave as dereth_assets::Decode>::decode_payload(DataId(0x0A00_0002), &rec)
+            .expect("a record");
+        assert_eq!(file.frames, decode(&w, &rec).expect("decodes").frames);
+
+        // An unknown chunk before `fmt `, and 8-bit stereo at 22050 Hz, three frames and a pad byte.
+        let mut wav = wav_file(2, 8, 22050, &[128, 255, 0, 64, 128, 128, 7]);
+        let list = [b"LIST".as_slice(), &3u32.to_le_bytes(), b"abc\0"].concat();
+        wav.splice(12..12, list);
+        let size = u32::try_from(wav.len() - 8).expect("small");
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        let s = decode_wav_file(&wav).expect("decodes");
+        assert_eq!(
+            (s.source_rate, s.source_channels, s.source_bits),
+            (22050, 2, 8)
+        );
+        assert_eq!(s.frames[0], 0.0, "left 128 is silence");
+        assert_eq!(
+            s.frames[1],
+            (255.0 - 128.0) / 128.0,
+            "right keeps its own sample"
+        );
+    }
+
+    /// A file that is not a WAV file this reads is refused, each for its reason: no RIFF header, no
+    /// data chunk, a chunk past the end, a format but PCM, and a bit depth but 8 or 16.
+    #[test]
+    fn a_file_that_is_no_pcm_wav_is_refused() {
+        use crate::testing::wav_file;
+        let not = |b: &[u8]| matches!(decode_wav_file(b), Err(AudioError::NotWav(_)));
+        assert!(not(b"OggS\0\0\0\0\0\0\0\0"));
+        let ok = wav_file(1, 16, MIX_RATE, &[0, 0, 1, 0]);
+        assert!(not(&ok[..ok.len() - 2]), "the data chunk cut short");
+        assert!(not(&ok[..36]), "no data chunk");
+        let mut float = ok.clone();
+        float[20..22].copy_from_slice(&3u16.to_le_bytes());
+        assert!(matches!(
+            decode_wav_file(&float),
+            Err(AudioError::UnsupportedFormat(_, 3))
+        ));
+        let deep = wav_file(1, 24, MIX_RATE, &[0, 0, 0]);
+        assert!(matches!(
+            decode_wav_file(&deep),
+            Err(AudioError::BadBitDepth(_, 24))
+        ));
     }
 
     /// Stereo keeps both channels distinct rather than being folded to mono.

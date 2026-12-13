@@ -1,4 +1,9 @@
 says = "A journey with no gesture behind it needs the world's leave: a world that allows navigation only with a gesture refuses it."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["host.policy_document", "outcome.moves", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 1

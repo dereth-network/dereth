@@ -1,0 +1,27 @@
+says = "An error names the file it was raised in, the entry file by its path in the package and a module by its require name; the host's events name each entry's error, and a task's error is no entry's; the chat tells each error's first line under the plugin's name, a task's as an error in a task."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["input.say"]
+[[step]]
+after = 1
+say = "/boom"
+[[step]]
+after = 2
+say = "/deep"
+[[step]]
+after = 3
+say = "/later"
+[expect]
+status = "running"
+events = [
+    "loaded conformance.chunk-names",
+    "fault conformance.chunk-names src/start.lua:4: in the entry file",
+    "fault conformance.chunk-names lib.boom:3: in a module",
+]
+printed_naming = [
+    ["Conformance: chunk names", "src/start.lua:4: in the entry file"],
+    ["Conformance: chunk names", "lib.boom:3: in a module"],
+    ["Conformance: chunk names", "error in a task", "lib.boom:3: in a module"],
+]

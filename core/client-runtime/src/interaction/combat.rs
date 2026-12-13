@@ -10,6 +10,7 @@ impl Interaction {
         // dispatch has no mutable world borrow, so `run_combat_mode_toggle` performs
         // the call one step later in the same frame.
         self.pending_combat_toggle = true;
+        self.combat_toggle_cause = self.acting_for;
     }
 
     /// **The tail of the two defender-notification handlers, run once per
@@ -163,6 +164,9 @@ impl Interaction {
         if !std::mem::take(&mut self.pending_combat_toggle) {
             return;
         }
+        // The toggle asked for by a marked request is that request's, and so are its lines.
+        let cause = self.combat_toggle_cause.take();
+        game.scroll.cause = cause;
         let (mode, refusal) = game.toggle_combat_mode_target(false);
         if let Some(text) = refusal {
             self.refuse(game, &text);
@@ -170,7 +174,10 @@ impl Interaction {
         let mut req = RecordingRequests::default();
         // `set_combat_mode`'s tail raises `SelectionChanged`, so the sink is a real one rather
         // than a discarded `Notices::default()`.
-        let mut notices = Notices::default();
+        let mut notices = Notices {
+            cause,
+            ..Notices::default()
+        };
         // `set_combat_mode(mode, send to server)`. `teleport_in_progress` is
         // false here; `ready` is the combat-ready predicate, which the caller supplies.
         let before = game.combat.combat_mode;
@@ -188,6 +195,7 @@ impl Interaction {
                 self.stats.auto_targets += 1;
             }
         }
+        game.scroll.cause = None;
         self.absorb(game, notices, req);
     }
 

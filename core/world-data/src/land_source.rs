@@ -176,6 +176,136 @@ pub struct DatLandSource {
     /// The body's land source this one reads beside ([`Self::beside`]): what it holds is taken
     /// from it rather than read again.
     aside: Option<Arc<DatLandSource>>,
+    /// The bound on the collision blocks kept, in counted bytes ([`Self::bound_blocks`]); 0 keeps
+    /// every block until it is released.
+    block_bound: std::sync::atomic::AtomicUsize,
+    /// What the bound counts: each kept block's bytes and last use.
+    block_use: Mutex<BlockUse>,
+    /// Whether blocks past the bound are let go only at [`Self::trim`] (a land read beside
+    /// another, by a reader that reads blocks a plan at a time), rather than as each is read.
+    blocks_at_trim: bool,
+    /// The bound on the interior cells and building shells kept, in counted bytes
+    /// ([`Self::bound_cells`]); 0 keeps them until their block is released.
+    cell_bound: std::sync::atomic::AtomicUsize,
+    /// What it counts: each block's cells' and shells' bytes, and the block's last load.
+    cell_use: Mutex<BlockUse>,
+}
+
+/// What keeping a collision block costs besides its geometry: its entry in the cache, the
+/// bound's own entry for it and its shared handle.
+pub const BLOCK_ENTRY_COST: usize = 64;
+
+/// The bytes a collision block holds, as the bound counts them: its geometry, every polygon's
+/// own corners among it, and [`BLOCK_ENTRY_COST`]. About 12 KB for a block of the retail grid.
+#[must_use]
+pub fn block_bytes(block: &LandblockCollision) -> usize {
+    use std::mem::size_of;
+    BLOCK_ENTRY_COST
+        + size_of::<LandblockCollision>()
+        + block.height.len()
+        + block.terrain.len() * size_of::<u16>()
+        + block.vertices.len() * size_of::<dereth_primitives::Vec3>()
+        + block.split.len() * size_of::<bool>()
+        + block.cell_water.len() * size_of::<dereth_physics::land::WaterType>()
+        + block
+            .polygons
+            .iter()
+            .map(|p| {
+                size_of::<dereth_physics::geom::polygon::Polygon>()
+                    + p.vertices.len() * size_of::<dereth_primitives::Vec3>()
+            })
+            .sum::<usize>()
+}
+
+/// The bytes a tree holds, as the cells' bound counts them, once for each tree however many hold
+/// it (`seen`).
+fn tree_bytes(
+    tree: &Arc<dereth_physics::BspTree>,
+    seen: &mut std::collections::HashSet<usize>,
+) -> usize {
+    use std::mem::size_of;
+    if !seen.insert(Arc::as_ptr(tree) as usize) {
+        return 0;
+    }
+    size_of::<dereth_physics::BspTree>()
+        + tree.nodes.capacity() * size_of::<dereth_physics::geom::BspNode>()
+        + tree
+            .nodes
+            .iter()
+            .map(|n| n.in_polys.capacity() * size_of::<u32>())
+            .sum::<usize>()
+        + polygons_bytes(&tree.polygons, seen)
+}
+
+/// The bytes a list of polygons holds, once however many hold it.
+fn polygons_bytes(
+    polygons: &Arc<[dereth_physics::Polygon]>,
+    seen: &mut std::collections::HashSet<usize>,
+) -> usize {
+    use std::mem::size_of;
+    if !seen.insert(Arc::as_ptr(polygons).cast::<u8>() as usize) {
+        return 0;
+    }
+    polygons
+        .iter()
+        .map(|p| {
+            size_of::<dereth_physics::Polygon>()
+                + p.vertices.capacity() * size_of::<dereth_primitives::Vec3>()
+        })
+        .sum()
+}
+
+/// The bytes an interior cell holds, as the cells' bound counts them: its geometry, its portals'
+/// outlines and its trees, a tree or polygon list it shares counted once (`seen`), and
+/// [`BLOCK_ENTRY_COST`].
+#[must_use]
+pub fn cell_bytes(cell: &EnvCellGeometry, seen: &mut std::collections::HashSet<usize>) -> usize {
+    use std::mem::size_of;
+    BLOCK_ENTRY_COST
+        + size_of::<EnvCellGeometry>()
+        + cell.portals.capacity() * size_of::<dereth_physics::source::CellPortal>()
+        + cell
+            .portals
+            .iter()
+            .map(|p| p.portal.vertices.capacity() * size_of::<dereth_primitives::Vec3>())
+            .sum::<usize>()
+        + polygons_bytes(&cell.physics_polygons, seen)
+        + cell.physics_bsp.as_ref().map_or(0, |t| tree_bytes(t, seen))
+        + cell.cell_bsp.as_ref().map_or(0, |t| tree_bytes(t, seen))
+        + cell.stab_list.capacity() * size_of::<CellId>()
+        + cell.static_objects.capacity()
+            * size_of::<(dereth_primitives::DataId, dereth_primitives::Frame)>()
+}
+
+/// The bytes a building's shell holds, as the cells' bound counts them, as [`cell_bytes`].
+#[must_use]
+pub fn building_bytes(
+    building: &BuildingGeometry,
+    seen: &mut std::collections::HashSet<usize>,
+) -> usize {
+    use std::mem::size_of;
+    BLOCK_ENTRY_COST
+        + size_of::<BuildingGeometry>()
+        + building.parts.capacity() * size_of::<PhysicsPart>()
+        + building
+            .parts
+            .iter()
+            .filter_map(|p| p.physics_bsp.as_ref())
+            .map(|t| tree_bytes(t, seen))
+            .sum::<usize>()
+}
+
+/// The kept blocks' counted bytes and last uses, under a bound.
+#[derive(Debug, Default)]
+struct BlockUse {
+    /// Uses so far: what orders the blocks.
+    uses: u64,
+    /// The bytes counted.
+    bytes: usize,
+    /// Each block counted: its last use and its bytes.
+    kept: std::collections::HashMap<u16, (u64, usize)>,
+    /// The blocks by last use, oldest first.
+    order: BTreeMap<u64, u16>,
 }
 
 /// A block's interior cells and the wiring of its buildings to them, made ready on any thread
@@ -252,13 +382,20 @@ impl DatLandSource {
             patched: Mutex::new(None),
             converted: Mutex::new(None),
             aside: None,
+            block_bound: std::sync::atomic::AtomicUsize::new(0),
+            block_use: Mutex::new(BlockUse::default()),
+            blocks_at_trim: false,
+            cell_bound: std::sync::atomic::AtomicUsize::new(0),
+            cell_use: Mutex::new(BlockUse::default()),
         })
     }
 
     /// A land source of its own for a reader of the land that is not the body (the travel
     /// planner), over the same files as `body`: the blocks it loads go into its own tables, never
     /// into the rooms the body can stand in. What `body` already holds is taken from it, shared
-    /// rather than read again.
+    /// rather than read again. It keeps its cells and its collision blocks within `body`'s bounds
+    /// on them, where `body` has them ([`Self::bound_cells`], [`Self::bound_blocks`]), letting
+    /// both go only at [`Self::trim`], so a reader never loses one part of the way through.
     #[must_use]
     pub fn beside(body: &Arc<DatLandSource>) -> Self {
         Self {
@@ -284,6 +421,15 @@ impl DatLandSource {
             patched: Mutex::new(None),
             converted: Mutex::new(None),
             aside: Some(Arc::clone(body)),
+            block_bound: std::sync::atomic::AtomicUsize::new(
+                body.block_bound.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+            block_use: Mutex::new(BlockUse::default()),
+            blocks_at_trim: true,
+            cell_bound: std::sync::atomic::AtomicUsize::new(
+                body.cell_bound.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+            cell_use: Mutex::new(BlockUse::default()),
         }
     }
 
@@ -428,6 +574,7 @@ impl DatLandSource {
                 #[allow(clippy::cast_possible_truncation)]
                 let block = (id.raw() >> 16) as u16;
                 blocks.remove(&block);
+                self.block_gone(block);
             }
         }
     }
@@ -669,6 +816,15 @@ impl DatLandSource {
     /// through the
     /// doorway (transit-cell discovery).
     pub fn load_block_cells(&self, block: LandblockId) {
+        self.load_block_cells_now(block);
+        let bound = self.cell_bound.load(std::sync::atomic::Ordering::Relaxed);
+        if bound > 0 {
+            self.cells_used(block.0);
+        }
+    }
+
+    /// [`Self::load_block_cells`]'s loading.
+    fn load_block_cells_now(&self, block: LandblockId) {
         if let Ok(mut held) = self.prefetched.lock() {
             held.insert(block.0);
         }
@@ -976,6 +1132,8 @@ impl DatLandSource {
         if let Ok(mut blocks) = self.blocks.lock() {
             blocks.remove(&block.0);
         }
+        self.block_gone(block.0);
+        self.cells_gone(block.0);
         (cells_released, buildings_released)
     }
 
@@ -1087,6 +1245,174 @@ impl DatLandSource {
         self.blocks.lock().map_or(0, |b| b.len())
     }
 
+    /// Keep the collision blocks within `bytes` from now on, as [`block_bytes`] counts them: past
+    /// it, the block longest unused is let go (the one just read is kept whatever its size), and
+    /// read again when next asked for. A source with no bound, as made, keeps every block until
+    /// it is released. For a reader of the land that is not a body, whose blocks no window
+    /// releases.
+    pub fn bound_blocks(&self, bytes: usize) {
+        self.block_bound
+            .store(bytes.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of the collision blocks kept, as the bound counts them; 0 with no bound.
+    #[must_use]
+    pub fn block_bytes_kept(&self) -> usize {
+        self.block_use.lock().map_or(0, |u| u.bytes)
+    }
+
+    /// Block `id` was used, `block` its geometry (none at the world's edge): counted, and the
+    /// longest unused let go while the bound is passed.
+    fn block_used(&self, id: u16, block: Option<&Arc<LandblockCollision>>, bound: usize) {
+        let Ok(mut u) = self.block_use.lock() else {
+            return;
+        };
+        u.uses += 1;
+        let now = u.uses;
+        let bytes = match u.kept.get(&id) {
+            Some(&(used, bytes)) => {
+                u.order.remove(&used);
+                bytes
+            }
+            None => {
+                let bytes = block.map_or(BLOCK_ENTRY_COST, |b| block_bytes(b));
+                u.bytes += bytes;
+                bytes
+            }
+        };
+        u.kept.insert(id, (now, bytes));
+        u.order.insert(now, id);
+        if !self.blocks_at_trim {
+            self.blocks_over(&mut u, bound, id);
+        }
+    }
+
+    /// Let go of the blocks used longest ago, but `keep`, until those counted in `u` are within
+    /// `bound`.
+    fn blocks_over(&self, u: &mut BlockUse, bound: usize, keep: u16) {
+        while u.bytes > bound {
+            let Some((&used, &old)) = u.order.iter().find(|&(_, &b)| b != keep) else {
+                break;
+            };
+            u.order.remove(&used);
+            if let Some((_, gone)) = u.kept.remove(&old) {
+                u.bytes -= gone;
+            }
+            if let Ok(mut c) = self.blocks.lock() {
+                c.remove(&old);
+            }
+        }
+    }
+
+    /// Keep the interior cells and building shells within `bytes` from now on, as [`cell_bytes`]
+    /// and [`building_bytes`] count them, a block's together: at [`Self::trim_cells`], the blocks
+    /// whose cells were loaded longest ago are released ([`Self::release_visible_cells`]) until
+    /// they fit, but the one loaded last, and are read again when next loaded. A source with no
+    /// bound, as made, keeps them until their block is released. For a reader of the land that is
+    /// not a body, whose blocks no window releases.
+    pub fn bound_cells(&self, bytes: usize) {
+        self.cell_bound
+            .store(bytes.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of the interior cells and building shells kept, as the bound counts them; 0
+    /// with no bound.
+    #[must_use]
+    pub fn cell_bytes_kept(&self) -> usize {
+        self.cell_use.lock().map_or(0, |u| u.bytes)
+    }
+
+    /// Release the blocks whose cells were loaded longest ago until the cells kept are within
+    /// their bound, but the one loaded last ([`Self::bound_cells`]); and, for a land that lets its
+    /// collision blocks go only here, let go of those used longest ago until they are within
+    /// theirs, but the one used last ([`Self::bound_blocks`]). Nothing with no bound. Called where
+    /// no reader is part of the way through the land (between plans), as what goes is gone for
+    /// it.
+    pub fn trim(&self) {
+        self.trim_cells();
+        let bound = self.block_bound.load(std::sync::atomic::Ordering::Relaxed);
+        if bound == 0 {
+            return;
+        }
+        if let Ok(mut u) = self.block_use.lock() {
+            let newest = u.order.values().next_back().copied().unwrap_or_default();
+            self.blocks_over(&mut u, bound, newest);
+        }
+    }
+
+    /// Release the blocks whose cells were loaded longest ago until the cells kept are within
+    /// the bound, as [`Self::trim`] does with the collision blocks besides.
+    pub fn trim_cells(&self) {
+        let bound = self.cell_bound.load(std::sync::atomic::Ordering::Relaxed);
+        if bound == 0 {
+            return;
+        }
+        loop {
+            let oldest = {
+                let Ok(u) = self.cell_use.lock() else {
+                    return;
+                };
+                if u.bytes <= bound || u.order.len() <= 1 {
+                    return;
+                }
+                u.order.values().next().copied()
+            };
+            let Some(old) = oldest else {
+                return;
+            };
+            self.release_visible_cells(LandblockId(old));
+        }
+    }
+
+    /// Block `id`'s cells were loaded now: counted anew, as last loaded.
+    fn cells_used(&self, id: u16) {
+        let base = u32::from(id) << 16;
+        let range = base..=(base | 0xFFFF);
+        let mut seen = std::collections::HashSet::new();
+        let cells: usize = self.cells.lock().map_or(0, |c| {
+            c.range(range.clone())
+                .map(|(_, cell)| cell_bytes(cell, &mut seen))
+                .sum()
+        });
+        let shells: usize = self.buildings.lock().map_or(0, |b| {
+            b.range(range)
+                .map(|(_, shell)| building_bytes(shell, &mut seen))
+                .sum()
+        });
+        let Ok(mut u) = self.cell_use.lock() else {
+            return;
+        };
+        u.uses += 1;
+        let now = u.uses;
+        if let Some((used, bytes)) = u.kept.remove(&id) {
+            u.order.remove(&used);
+            u.bytes -= bytes;
+        }
+        u.bytes += cells + shells;
+        u.kept.insert(id, (now, cells + shells));
+        u.order.insert(now, id);
+    }
+
+    /// Block `id`'s cells were released: no longer counted.
+    fn cells_gone(&self, id: u16) {
+        if let Ok(mut u) = self.cell_use.lock() {
+            if let Some((used, bytes)) = u.kept.remove(&id) {
+                u.order.remove(&used);
+                u.bytes -= bytes;
+            }
+        }
+    }
+
+    /// Block `id` left the cache otherwise: no longer counted.
+    fn block_gone(&self, id: u16) {
+        if let Ok(mut u) = self.block_use.lock() {
+            if let Some((used, bytes)) = u.kept.remove(&id) {
+                u.order.remove(&used);
+                u.bytes -= bytes;
+            }
+        }
+    }
+
     /// Land cells that own at least one building's interior cells — `building_cells`, the other
     /// half of what [`Self::release_visible_cells`] hands back. Instrumentation.
     #[must_use]
@@ -1172,10 +1498,13 @@ impl LandSource for DatLandSource {
     }
 
     fn landblock(&self, id: LandblockId) -> Option<Arc<LandblockCollision>> {
-        if let Ok(c) = self.blocks.lock() {
-            if let Some(hit) = c.get(&id.0) {
-                return hit.clone();
+        let bound = self.block_bound.load(std::sync::atomic::Ordering::Relaxed);
+        let hit = self.blocks.lock().ok().and_then(|c| c.get(&id.0).cloned());
+        if let Some(hit) = hit {
+            if bound > 0 {
+                self.block_used(id.0, hit.as_ref(), bound);
             }
+            return hit;
         }
         let shared = self
             .aside
@@ -1187,6 +1516,9 @@ impl LandSource for DatLandSource {
         };
         if let Ok(mut c) = self.blocks.lock() {
             c.insert(id.0, built.clone());
+        }
+        if bound > 0 {
+            self.block_used(id.0, built.as_ref(), bound);
         }
         built
     }
@@ -1398,6 +1730,53 @@ mod tests {
             s.env_cell(CellId(0xA9B4_0100)).is_none(),
             "env_cell loaded from disk; it is GetVisible, not "
         );
+    }
+
+    /// A source given a bound keeps its collision blocks within it, the block longest unused let
+    /// go first and read again when asked for; one used all along stays, and a block released is
+    /// no longer counted.
+    /// Behaviour: none (a reader of the land that is not a body, whose blocks no window releases)
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_bounded_source_keeps_its_blocks_within_the_bound_the_longest_unused_going_first() {
+        let home = LandblockId(0xA9B4);
+        let one = block_bytes(&source().landblock(home).expect("Holtburg"));
+        assert!(one > 10_000 && one < 40_000, "{one}");
+        let s = source();
+        s.bound_blocks(10 * one);
+        let line = |x: u16| LandblockId(((0x80 + x) << 8) | 0x80);
+        for x in 0..40 {
+            assert!(s.landblock(line(x)).is_some(), "{:04X}", line(x).0);
+            assert!(s.landblock(home).is_some());
+            assert!(s.block_bytes_kept() <= 10 * one, "{}", s.block_bytes_kept());
+        }
+        assert_eq!(s.cached_block_count(), 10);
+        assert_eq!(s.block_bytes_kept(), 10 * one);
+        {
+            let cache = s.blocks.lock().expect("block cache");
+            assert!(cache.contains_key(&home.0), "the one used all along stays");
+            assert!(cache.contains_key(&line(39).0), "the newest stays");
+            assert!(!cache.contains_key(&line(0).0), "the longest unused went");
+        }
+        let again = s.landblock(line(0)).expect("read again");
+        assert_eq!(again.id, line(0));
+        assert_eq!(s.cached_block_count(), 10);
+        s.release_visible_cells(home);
+        assert_eq!(
+            s.block_bytes_kept(),
+            9 * one,
+            "a released block is not counted"
+        );
+        // A source with no bound keeps every block.
+        let open = source();
+        for x in 0..40 {
+            open.landblock(line(x));
+        }
+        assert_eq!(open.cached_block_count(), 40);
+        assert_eq!(open.block_bytes_kept(), 0);
     }
 
     /// **A departed block gives up the land source's collision-cache ownership.**

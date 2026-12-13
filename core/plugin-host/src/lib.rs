@@ -2,12 +2,14 @@
 //! frame into events, runs timers, keeps each plugin's store and declared windows, and answers the server's
 //! plugin audit.
 //!
-//! **Depends on** the interface (`dereth-plugin-api`), and on the game as the headless client
+//! **Depends on** the interface (`dereth-plugin-api`) and the frames and textures of a plugin's own
+//! windows (`dereth-plugin-immediate`), and on the game as the headless client
 //! reaches it: the runtime's frame hook (`dereth-client-runtime`), the object model
 //! (`dereth-client-model`), the view (`dereth-client-contract`), the identifiers
 //! (`dereth-primitives`), the game rules
 //! objects are classified by (`dereth-rules`), the appraisal's wire types and the message codecs (`dereth-protocol`) and
-//! the game-data decoders (`dereth-assets`, for the landblocks and cells plugins read), the portal
+//! the game-data decoders (`dereth-assets`, for the landblocks and cells plugins read) and the
+//! sound decoders (`dereth-audio`, for the sounds plugins play), the portal
 //! store's types (`dereth-navigation`, for journeys and what the store knows); on the packages
 //! crate (`dereth-plugin-package`) for packages and their manifests; `toml` reads the
 //! world's policy document, `regex` matches loot profiles' patterns and `web-time` times each
@@ -76,7 +78,13 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
+mod audio;
+pub mod ballistics;
+pub mod batch;
+pub mod bindings;
 pub mod calls;
+/// A plugin's windows of its own drawing: their frames, textures and input.
+pub use dereth_plugin_immediate as immediate;
 pub mod character;
 pub mod chase;
 pub mod clock;
@@ -88,6 +96,7 @@ pub mod metfile;
 pub mod nav;
 pub mod navfile;
 pub mod net;
+pub mod notes;
 pub mod observe;
 pub mod overlay;
 pub mod package;
@@ -96,31 +105,37 @@ pub mod peers;
 pub mod pictures;
 pub mod places;
 pub mod policy_doc;
+pub mod quest_flags;
+pub mod quests;
 pub mod reads;
 mod search;
 pub mod services;
 pub mod session;
 pub mod shown;
+pub mod sights;
 pub mod slot;
 pub use dereth_plugin_package::source;
+pub mod status;
 pub mod storage;
+pub mod toolbar;
 pub mod trail;
 pub mod usdfile;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use dereth_client_contract::chat::interface::ChatMessage;
 use dereth_client_contract::panels::map::MapClick;
 use dereth_client_runtime::frame_hook::{FrameHook, HookFrame, PluginQueryAnswer};
 use dereth_plugin_api::audit::{self, AuditEntry};
 use dereth_plugin_api::{
-    ApiVersion, AutoDomain, Context, Event, Game, HostCapability, Limits, ScriptEngine,
-    ScriptError, ScriptErrorKind, ScriptInstance, Value, WorldPolicy,
+    ApiVersion, AutoDomain, Backing, Context, Event, Game, HostCapability, Limits, Manifest,
+    ScriptEngine, ScriptError, ScriptErrorKind, ScriptInstance, Value, WorldPolicy,
 };
 
 use crate::calls::{Call, Shared};
 pub use crate::clock::{MachineClock, VmClock};
 pub use crate::net::{HttpRequest, HttpResponse, NoNet, PluginNet, TableNet};
+pub use crate::notes::{Note, Suspension};
 pub use crate::overlay::{OverlayView, Overlays};
 pub use crate::package::{Package, PackageError, PluginSource, StaticSource};
 pub use crate::peers::{BusEndpoint, LocalBus, NoPeers, PeerMessage, PluginPeers};
@@ -197,7 +212,17 @@ pub struct HostConfig {
     pub name: String,
     /// `host.version`.
     pub version: String,
+    /// The contract version it implements (`host.info().api`): [`ApiVersion::CURRENT`], unless it
+    /// is built to claim another.
+    pub api: ApiVersion,
     pub capabilities: Vec<HostCapability>,
+    /// Whether it can tell who changed the selection: where it cannot, `world.selection_changed`
+    /// says `unknown`.
+    pub selection_source: bool,
+    /// Operations, events, actions and capabilities this host takes as added in a later contract
+    /// version than the schema says, each by name with that version: a host built ahead of a
+    /// minor not yet released, and the tests of how a plugin meets a newer contract.
+    pub later: BTreeMap<String, ApiVersion>,
     pub limits: Limits,
     /// The world's policy for automation.
     pub policy: WorldPolicy,
@@ -217,16 +242,36 @@ pub struct HostConfig {
     /// The host's own switches on the plugin panel, below the plugin list: each an id and its
     /// label. Each is off until the host or the player turns it on ([`PluginHost::switch`]).
     pub panel_switches: Vec<(&'static str, String)>,
+    /// How far it backs the capabilities it offers, where that is less than fully: one it keeps
+    /// and does not draw, or whose parts it keeps and does not draw. Any other it offers it backs
+    /// fully.
+    pub backing: BTreeMap<HostCapability, Backing>,
+    /// The frame facts it fills (`frame.facts`): [`observe::GAME_FACTS`], and
+    /// [`observe::SCREEN_FACTS`] where it draws a window.
+    pub facts: Vec<&'static str>,
 }
 
 impl HostConfig {
+    /// Whether a plugin of manifest `m` may use `name` (an operation, an event, an action or a
+    /// capability), added in contract version `since`: from 1.0, only what is no newer than the
+    /// version it declares, or what belongs to a capability its manifest lists; anything else is
+    /// not there for it, as on an older host. Before 1.0 nothing is held back.
+    #[must_use]
+    pub fn admits(&self, m: &Manifest, name: &str, since: ApiVersion) -> bool {
+        let since = self.later.get(name).copied().unwrap_or(since);
+        self.api.admits(m.api, since) || m.lists_capability_of(name)
+    }
+
     /// A host named `name` offering `capabilities`, with the default limits.
     #[must_use]
     pub fn new(name: &str, capabilities: Vec<HostCapability>) -> Self {
         Self {
             name: name.to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            api: ApiVersion::CURRENT,
             capabilities,
+            selection_source: true,
+            later: BTreeMap::new(),
             limits: Limits::default(),
             policy: WorldPolicy::unpublished(),
             store_quota: calls::SCOPE_QUOTA,
@@ -234,7 +279,23 @@ impl HostConfig {
             unavailable: Vec::new(),
             unavailable_now: Vec::new(),
             panel_switches: Vec::new(),
+            backing: BTreeMap::new(),
+            facts: observe::GAME_FACTS.to_vec(),
         }
+    }
+
+    /// Each capability it offers, by name, with how far it backs it (`host.info().capabilities`).
+    #[must_use]
+    pub fn backings(&self) -> Value {
+        Value::Map(
+            self.capabilities
+                .iter()
+                .map(|c| {
+                    let b = self.backing.get(c).cloned().unwrap_or_default();
+                    (c.name().to_owned(), b.to_value())
+                })
+                .collect(),
+        )
     }
 }
 
@@ -388,6 +449,15 @@ fn told_name(m: &dereth_plugin_api::Manifest) -> String {
     }
 }
 
+/// A question put to the character's kind, as the plugins hear it.
+fn put_question_type(confirmation_type: i32) -> &'static str {
+    match confirmation_type {
+        1 => "allegiance",
+        4 => "fellowship",
+        _ => "yes_no",
+    }
+}
+
 /// A line of the host's own in the chat window.
 pub(crate) fn host_line(text: &str) -> ChatMessage {
     let text = dereth_plugin_api::engine::console_line(text);
@@ -403,17 +473,13 @@ pub(crate) fn host_line(text: &str) -> ChatMessage {
 /// The chat's line for an error plugin `m` met (`text`, its traceback after its first line): the
 /// first line alone, under the plugin's name, and for an entry stopped by its time budget
 /// (`budget`) without where it was running. The whole text goes to the client's log.
-pub(crate) fn error_line(m: &dereth_plugin_api::Manifest, text: &str, budget: bool) -> ChatMessage {
+pub(crate) fn error_line(m: &dereth_plugin_api::Manifest, text: &str, budget: bool) -> String {
     tracing::warn!(target: "dereth::plugin", "{}: {text}", m.id);
     let mut first = text.lines().next().unwrap_or_default();
     if budget {
         first = first.split(" (at ").next().unwrap_or_default();
     }
-    host_line(&format!(
-        "{}: {}",
-        told_name(m),
-        shown::bounded(first, shown::LINE)
-    ))
+    format!("{}: {}", told_name(m), shown::bounded(first, shown::LINE))
 }
 
 /// The chat's line for a line plugin `m` printed: on one line, cut to its length, under the
@@ -487,6 +553,14 @@ pub struct PluginHost {
     /// window or bar button for that plugin, and each press on the game's map (no plugin's) for
     /// every plugin listening.
     ui_inbox: VecDeque<(Option<String>, Event)>,
+    /// The area plugins' windows of their own drawing are drawn in, as the presentation last
+    /// said: its width and height in their logical pixels, and the screen's pixels to one.
+    immediate_screen: Option<(f64, f64, f64)>,
+    /// Textures of plugins since unloaded, which the presentation is yet to let go.
+    immediate_gone: Vec<(String, u32)>,
+    /// Events told one plugin at the next frame that are no gesture of the player's (the screen
+    /// its own windows are drawn on, as it starts).
+    told: VecDeque<(String, Event)>,
     shared: Shared,
     /// The host's own lines (loads, refusals, suspensions), kept for a test or a tool to read; each
     /// is in the client's log too.
@@ -513,6 +587,8 @@ pub struct PluginHost {
     files: Box<dyn PluginFiles>,
     /// Every marker, resolved at the last frame.
     overlays: Overlays,
+    /// Each running plugin's batch of world drawing at the last frame, by the plugin's id.
+    batches: Vec<(String, std::sync::Arc<batch::Batch>)>,
     /// The journey trail as last drawn: its trip, the way it was drawn along, its line and since
     /// when (frame time) it has been coming in.
     trail_drawn: Option<trail::Drawn>,
@@ -581,6 +657,43 @@ fn answers_the_player(e: &Event) -> bool {
     e.name == "command" || e.name.starts_with("ui.")
 }
 
+/// Whether input on a plugin's own window is the player's gesture: a click or a change on it.
+/// The pointer moving over a window of its own drawing or leaving it, and its focus coming or
+/// going, are not; nor is the end of a drag it started, which is a gesture only as a drop on its
+/// own window (`ui.dropped`).
+fn is_gesture(e: &Event) -> bool {
+    match e.name.as_str() {
+        "ui.drag_ended" => false,
+        dereth_plugin_immediate::route::INPUT_EVENT => !matches!(
+            e.data.get("kind").as_str(),
+            Some("move" | "left" | "focus" | "blur")
+        ),
+        _ => true,
+    }
+}
+
+/// The active plugins' windows of their own drawing, each frame with the textures it is drawn
+/// with, in the order `router` draws them: back to front. An inactive plugin's are left out.
+fn immediate_stack<'a>(
+    plugins: &'a [Slot],
+    router: &dereth_plugin_immediate::Router,
+) -> Vec<(String, dereth_plugin_immediate::route::Drawn<'a>)> {
+    let mut stack: Vec<_> = plugins
+        .iter()
+        .filter(|s| s.state.active)
+        .filter_map(|s| {
+            s.state.immediate.as_ref().map(|f| {
+                (
+                    s.state.manifest.id.to_string(),
+                    (f, &s.state.immediate_textures),
+                )
+            })
+        })
+        .collect();
+    router.order(&mut stack);
+    stack
+}
+
 impl PluginHost {
     #[must_use]
     pub fn new(
@@ -590,6 +703,8 @@ impl PluginHost {
         mut storage: Box<dyn PluginStorage>,
     ) -> Self {
         let player_keys = read_player_keys(storage.as_mut());
+        let command_keys =
+            bindings::Bindings::read(storage.load(HOST_ID, bindings::SCOPE).as_deref());
         Self {
             config,
             engines: vec![engine],
@@ -604,7 +719,13 @@ impl PluginHost {
             pending: VecDeque::new(),
             observer: observe::Observer::default(),
             ui_inbox: VecDeque::new(),
-            shared: Shared::default(),
+            immediate_screen: None,
+            immediate_gone: Vec::new(),
+            told: VecDeque::new(),
+            shared: Shared {
+                bindings: bindings::Bindings::with_commands(command_keys),
+                ..Shared::default()
+            },
             console: VecDeque::new(),
             last_flush: None,
             now: 0.0,
@@ -618,6 +739,7 @@ impl PluginHost {
             net: Box::new(NoNet::default()),
             files: Box::new(NoFiles),
             overlays: Overlays::default(),
+            batches: Vec::new(),
             trail_drawn: None,
             trail_going: None,
             paths_drawn: Vec::new(),
@@ -657,12 +779,105 @@ impl PluginHost {
         self
     }
 
+    /// Talk to the other clients on this machine through `peers` from now on, in place of the
+    /// transport the host had.
+    pub fn set_peers(&mut self, peers: Box<dyn PluginPeers>) {
+        self.peers = peers;
+    }
+
+    /// Offer `capability` from now on, as the host learns it can back it (a server's offer, say):
+    /// `host.has` answers it at once; a plugin that required it and was refused for it stays
+    /// refused until it is loaded again.
+    pub fn offer(&mut self, capability: HostCapability) {
+        if !self.config.capabilities.contains(&capability) {
+            self.config.capabilities.push(capability);
+        }
+    }
+
     /// The same host, reading the game's data files through `data` for the plugins that ask
     /// (`game.data`).
     #[must_use]
     pub fn with_game_data(mut self, data: Box<dyn gamedata::PluginGameData>) -> Self {
         self.game_data = data;
         self
+    }
+
+    /// The game object the player carries on the pointer (in the host's windows or from a plugin's
+    /// `ui.drag`), or none: the frame fact `drag`, on a host with `ui.drag`. Told each frame.
+    pub fn set_dragging(&mut self, object: Option<u32>) {
+        self.shared.dragging = object;
+    }
+
+    /// The objects plugins put on the pointer (`ui.drag`) since the last call, each with the plugin
+    /// that started it: the host carries each as the player's own drag, and ends it with
+    /// [`Self::drop_object`] or [`Self::drag_ended`].
+    pub fn take_drag_requests(&mut self) -> Vec<(String, u32)> {
+        std::mem::take(&mut self.shared.drag_requests)
+    }
+
+    /// The player let go of `object` at `(x, y)` in the screen's pixels. Where a plugin's window of
+    /// its own drawing takes the pointer (drawn there, and not wholly transparent), that plugin
+    /// hears `ui.dropped` at the next frame and the drop is its: true (and a plugin's drag ends
+    /// `plugin`). Elsewhere: false, the host's to carry out, and to end with
+    /// [`Self::drag_ended`].
+    pub fn drop_object(&mut self, object: u32, x: f32, y: f32) -> bool {
+        if !self.config.capabilities.contains(&HostCapability::UiDrag) {
+            return false;
+        }
+        let s = self.immediate_scale();
+        let (x, y) = (x / s, y / s);
+        let stack = self.drawn_stack();
+        let Some(t) = dereth_plugin_immediate::Router::window_at(&stack, x, y) else {
+            return false;
+        };
+        let round = |n: f32| (f64::from(n) * 1000.0).round() / 1000.0;
+        self.ui_inbox.push_back((
+            Some(t.plugin.clone()),
+            Event::new(
+                "ui.dropped",
+                Value::map()
+                    .with("window", i64::from(t.window))
+                    .with("object", object)
+                    .with("x", round(x))
+                    .with("y", round(y)),
+            ),
+        ));
+        self.drag_ended_as(object, "plugin");
+        true
+    }
+
+    /// A drag ended where no plugin's window took it: `host`, the host's own window or the world
+    /// took it, or none (it was given up). The plugin that started it hears `ui.drag_ended`.
+    pub fn drag_ended(&mut self, object: u32, host: bool) {
+        self.drag_ended_as(object, if host { "host" } else { "cancelled" });
+    }
+
+    fn drag_ended_as(&mut self, object: u32, outcome: &str) {
+        if let Some(plugin) = self.shared.dragged_by.remove(&object) {
+            self.ui_inbox.push_back((
+                Some(plugin),
+                Event::new(
+                    "ui.drag_ended",
+                    Value::map().with("object", object).with("outcome", outcome),
+                ),
+            ));
+        }
+    }
+
+    /// The game's pages this interface has ([`calls::RETAIL_PAGES`], as it maps them), and whether
+    /// each is open: told each frame, before the plugins run, by a host that draws the game's
+    /// interface. A page not told is one it doesn't have.
+    pub fn set_retail_pages(&mut self, pages: impl IntoIterator<Item = (String, bool)>) {
+        self.shared.retail_pages = pages
+            .into_iter()
+            .filter(|(p, _)| calls::RETAIL_PAGES.contains(&p.as_str()))
+            .collect();
+    }
+
+    /// The pages plugins asked to open (true) or close since the last call, in order: the host
+    /// carries them out, as the player's own toggles would.
+    pub fn take_page_requests(&mut self) -> Vec<(String, bool)> {
+        std::mem::take(&mut self.shared.page_requests)
     }
 
     /// What plugins have asked of the game's own panels: each panel's state as the last plugin
@@ -726,6 +941,13 @@ impl PluginHost {
         &self.overlays
     }
 
+    /// Each plugin's batch of world drawing as it stood at the last frame, by the plugin's id, for
+    /// whatever draws the world.
+    #[must_use]
+    pub fn batches(&self) -> &[(String, std::sync::Arc<batch::Batch>)] {
+        &self.batches
+    }
+
     /// The bytes of image `src` of plugin `plugin`: a file of its package (`maps/town.png`) or an
     /// image it fetched (`net:<n>`). Only PNG files are answered.
     #[must_use]
@@ -744,6 +966,21 @@ impl PluginHost {
     #[must_use]
     pub fn config(&self) -> &HostConfig {
         &self.config
+    }
+
+    /// Keep a record of what the host does with its plugins from now on ([`Note`]), as a
+    /// conformance fixture asks: none is kept otherwise.
+    pub fn keep_notes(&mut self) {
+        self.shared.notes.get_or_insert_with(Vec::new);
+    }
+
+    /// The notes kept since the last call, in order ([`PluginHost::keep_notes`]).
+    pub fn take_notes(&mut self) -> Vec<Note> {
+        self.shared
+            .notes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// The same host, offering the plugins it finds in `source` (a plugins folder, the plugins
@@ -928,7 +1165,7 @@ impl PluginHost {
                 .push_back(Pending::Unload(id.to_owned(), Why::Disable)),
             (false, None) => {
                 let name = self.name_of(id);
-                self.tell_life(&name, "disabled");
+                self.tell_life(id, &name, "disabled");
             }
         }
         Ok(())
@@ -961,8 +1198,14 @@ impl PluginHost {
             .unwrap_or_else(|| id.to_owned())
     }
 
-    /// Tell the chat that the plugin named `name` was `done`: `[Plugins] XP Meter loaded.`
-    fn tell_life(&mut self, name: &str, done: &str) {
+    /// Tell the chat that the plugin `id`, named `name`, was `done`: `[Plugins] XP Meter loaded.`
+    fn tell_life(&mut self, id: &str, name: &str, done: &str) {
+        let id = id.to_owned();
+        self.shared.note(match done {
+            "unloaded" | "disabled" => Note::Unloaded(id),
+            "reloaded" => Note::Reloaded(id),
+            _ => Note::Loaded(id),
+        });
         self.tell(&format!("{name} {done}."));
     }
 
@@ -1585,6 +1828,248 @@ impl PluginHost {
         Ok(())
     }
 
+    /// Every active plugin's windows of its own drawing, as its last frame drew them: `(plugin id,
+    /// frame)`. An inactive plugin's are left out (hidden) and come back as they were.
+    #[must_use]
+    pub fn immediate_frames(&self) -> Vec<(String, &dereth_plugin_immediate::Frame)> {
+        let mut frames: Vec<_> = self
+            .plugins
+            .iter()
+            .filter(|s| s.state.active)
+            .filter_map(|s| {
+                s.state
+                    .immediate
+                    .as_ref()
+                    .map(|f| (s.state.manifest.id.to_string(), f))
+            })
+            .collect();
+        self.shared.immediate.order(&mut frames);
+        frames
+    }
+
+    /// The active plugins' windows of their own drawing as they are drawn, back to front, for the
+    /// router.
+    fn drawn_stack(&self) -> Vec<(String, dereth_plugin_immediate::route::Drawn<'_>)> {
+        immediate_stack(&self.plugins, &self.shared.immediate)
+    }
+
+    /// Route one input among the plugins' windows of their own drawing: each plugin's input is
+    /// heard at the next frame, a gesture of the player's. Answers whether the game is kept from it.
+    fn route_immediate(
+        &mut self,
+        f: impl FnOnce(
+            &mut dereth_plugin_immediate::Router,
+            &dereth_plugin_immediate::route::Stack<'_>,
+        ) -> dereth_plugin_immediate::route::Routed,
+    ) -> bool {
+        if !self
+            .config
+            .capabilities
+            .contains(&HostCapability::UiImmediate)
+        {
+            return false;
+        }
+        let stack = immediate_stack(&self.plugins, &self.shared.immediate);
+        let (told, taken) = f(&mut self.shared.immediate, &stack);
+        for (plugin, e) in told {
+            self.ui_inbox.push_back((Some(plugin), e));
+        }
+        taken
+    }
+
+    /// A logical pixel's size in the screen's pixels.
+    fn immediate_scale(&self) -> f32 {
+        #[allow(clippy::cast_possible_truncation)] // a scale
+        self.immediate_screen
+            .map_or(1.0, |(_, _, s)| s as f32)
+            .max(f32::EPSILON)
+    }
+
+    /// The pointer moved to `(x, y)` in the screen's pixels: whether the plugins' windows keep it
+    /// from the game.
+    pub fn immediate_pointer_moved(&mut self, x: f32, y: f32) -> bool {
+        let s = self.immediate_scale();
+        self.route_immediate(|r, st| r.moved(st, x / s, y / s))
+    }
+
+    /// The pointer left the game's window.
+    pub fn immediate_pointer_left(&mut self) {
+        self.route_immediate(|r, _| r.left());
+    }
+
+    /// A mouse button went down or came up where the pointer is: whether the plugins' windows
+    /// keep it from the game.
+    pub fn immediate_button(
+        &mut self,
+        button: dereth_plugin_immediate::Button,
+        down: bool,
+    ) -> bool {
+        self.route_immediate(|r, st| r.button(st, button, down))
+    }
+
+    /// The wheel turned `notches` (up positive) where the pointer is: whether the plugins' windows
+    /// keep it from the game.
+    pub fn immediate_wheel(&mut self, notches: f32) -> bool {
+        self.route_immediate(|r, st| r.wheel(st, notches))
+    }
+
+    /// Key `key`, by the name the plugins know it by, went down or came up: whether a plugin's
+    /// window keeps it from the game.
+    pub fn immediate_key(
+        &mut self,
+        key: &str,
+        down: bool,
+        mods: dereth_plugin_immediate::Mods,
+    ) -> bool {
+        self.route_immediate(|r, st| r.key(st, key, down, mods))
+    }
+
+    /// Whether the host offers typed text to the plugins' windows.
+    fn immediate_text_offered(&self) -> bool {
+        self.config
+            .capabilities
+            .contains(&HostCapability::UiImmediateText)
+    }
+
+    /// The player typed `text`: whether a plugin's window keeps it from the game.
+    pub fn immediate_text(&mut self, text: &str) -> bool {
+        self.immediate_text_offered() && self.route_immediate(|r, st| r.text(st, text))
+    }
+
+    /// Whether a plugin's window takes text now, so the player's paste keystroke is its: then the
+    /// host reads the clipboard and calls [`Self::immediate_paste`].
+    #[must_use]
+    pub fn immediate_wants_paste(&self) -> bool {
+        self.immediate_text_offered() && self.immediate_text_wanted().is_some()
+    }
+
+    /// The player pasted `text` on their own keystroke.
+    pub fn immediate_paste(&mut self, text: &str) -> bool {
+        self.immediate_text_offered() && self.route_immediate(|r, st| r.paste(st, text))
+    }
+
+    /// While a plugin's window takes text: where an input method's box goes, if it says, in the
+    /// plugin's logical pixels.
+    #[must_use]
+    pub fn immediate_text_wanted(&self) -> Option<Option<dereth_plugin_immediate::Rect>> {
+        self.shared.immediate.text_wanted(&self.drawn_stack())
+    }
+
+    /// The pointer's shape a plugin's window asks for where the pointer is.
+    #[must_use]
+    pub fn immediate_cursor(&self) -> Option<dereth_plugin_immediate::Cursor> {
+        self.shared.immediate.cursor(&self.drawn_stack())
+    }
+
+    /// The plugins' windows of their own drawing as a host with no screen keeps them, as text:
+    /// `screen <w>x<h> scale=<s>` once it is told, then for each plugin with a frame or textures,
+    /// `plugin <id>`, its textures (`texture <id> <w>x<h>`), its last frame (the frame's own text
+    /// form) and, while one of its windows has the focus, `focus <window>`.
+    #[must_use]
+    pub fn immediate_dump(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        if let Some((w, h, s)) = self.immediate_screen {
+            let _ = writeln!(out, "screen {w}x{h} scale={s}");
+        }
+        for slot in &self.plugins {
+            let st = &slot.state;
+            let ids: Vec<u32> = st.immediate_textures.ids().collect();
+            if st.immediate.is_none() && ids.is_empty() {
+                continue;
+            }
+            let id = st.manifest.id.as_str();
+            let _ = writeln!(out, "plugin {id}");
+            for t in ids {
+                if let Some(tex) = st.immediate_textures.get(t) {
+                    let _ = writeln!(out, "texture {t} {}x{}", tex.width, tex.height);
+                }
+            }
+            if let Some(f) = &st.immediate {
+                out.push_str(&f.dump());
+            }
+            if let Some(f) = self.shared.immediate.focus().filter(|f| f.plugin == id) {
+                let _ = writeln!(out, "focus {}", f.window);
+            }
+        }
+        out
+    }
+
+    /// The text plugins copied since the last call, for the clipboard, the last last.
+    pub fn take_immediate_copies(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.shared.copied)
+    }
+
+    /// The game's window lost the focus: no press is held any more.
+    pub fn immediate_unfocused(&mut self) {
+        self.shared.immediate.unfocused();
+    }
+
+    /// What changed of the plugins' textures since the last call, for the presentation: each
+    /// texture made or changed, as it is now, and each one let go (`None`), a plugin's all of
+    /// them once it is unloaded. `seen` is called once for each, with the plugin's id and the
+    /// texture's.
+    pub fn take_immediate_textures(
+        &mut self,
+        seen: &mut dyn FnMut(&str, u32, Option<&dereth_plugin_immediate::Texture>),
+    ) {
+        for (plugin, id) in std::mem::take(&mut self.immediate_gone) {
+            seen(&plugin, id, None);
+        }
+        for s in &mut self.plugins {
+            let plugin = s.state.manifest.id.to_string();
+            let (made, released) = s.state.immediate_textures.take_changes();
+            for (id, t) in made {
+                seen(&plugin, id, Some(t));
+            }
+            for id in released {
+                seen(&plugin, id, None);
+            }
+        }
+    }
+
+    /// The area plugins' windows of their own drawing are drawn in: `width` by `height` of their
+    /// logical pixels, `scale` of the screen's pixels to one. When it changes, every plugin
+    /// listening hears `ui.immediate.screen` at the next frame; a plugin that becomes active later
+    /// (loaded later, or its context begun) hears it then. A host without
+    /// [`HostCapability::UiImmediate`] tells nobody.
+    pub fn set_immediate_screen(&mut self, width: f64, height: f64, scale: f64) {
+        if !self
+            .config
+            .capabilities
+            .contains(&HostCapability::UiImmediate)
+        {
+            return;
+        }
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        let now = (round(width), round(height), round(scale));
+        if self.immediate_screen == Some(now) {
+            return;
+        }
+        self.immediate_screen = Some(now);
+        // Each active plugin here now hears it; one that becomes active later hears it then.
+        let active: Vec<String> = self
+            .plugins
+            .iter()
+            .filter(|s| s.state.active)
+            .map(|s| s.state.manifest.id.to_string())
+            .collect();
+        for id in active {
+            self.tell_screen(id);
+        }
+    }
+
+    /// Tell `id` the area its own windows are drawn in at the next frame, once: in place of a
+    /// telling already waiting for it.
+    fn tell_screen(&mut self, id: String) {
+        let Some(screen) = self.immediate_screen else {
+            return;
+        };
+        self.told
+            .retain(|(p, e)| !(*p == id && e.name == "ui.immediate.screen"));
+        self.told.push_back((id, immediate_screen_event(screen)));
+    }
+
     /// The player pressed the game's world map: at the next frame every plugin active here that
     /// listens hears `map.clicked`, with the place under the pointer, the button and the
     /// modifiers held. It is no gesture, the map being the game's and no plugin's own. A host
@@ -1615,6 +2100,78 @@ impl PluginHost {
                 ),
         );
         self.ui_inbox.push_back((None, event));
+    }
+
+    /// The player picked `object` in the world for the plugins (the host's key for it): at the
+    /// next frame every plugin active here that listens hears `world.picked`. It is no gesture,
+    /// the key being the host's. A host without [`HostCapability::WorldPicks`] tells no plugin.
+    pub fn world_pick(&mut self, object: dereth_primitives::ObjectId) {
+        if object.0 == 0
+            || !self
+                .config
+                .capabilities
+                .contains(&HostCapability::WorldPicks)
+        {
+            return;
+        }
+        let event = Event::new("world.picked", Value::map().with("object", object.0));
+        self.ui_inbox.push_back((None, event));
+    }
+
+    /// The key a plugin asked the player for whose prompt is up: the action's id. While there is
+    /// one, the client takes the player's next key for it ([`Self::bindings_captured`]) and lets it
+    /// reach nothing else.
+    #[must_use]
+    pub fn bindings_capturing(&self) -> Option<i64> {
+        self.shared.bindings.capturing().map(|c| c.id)
+    }
+
+    /// The player pressed a key for the capture `id`: its name, and the token the client keeps it
+    /// by. `None`: the player cancelled.
+    pub fn bindings_captured(&mut self, id: i64, key: Option<(String, u64)>) {
+        self.shared.bindings.captured(id, key);
+    }
+
+    /// What the plugins asked the client to do with the player's keys, in the order asked: each
+    /// to carry out and answer ([`Self::bindings_answer`]).
+    pub fn take_bindings_requests(&mut self) -> Vec<bindings::Request> {
+        self.shared.bindings.take_requests()
+    }
+
+    /// The client carried out request `id`: what it answers.
+    pub fn bindings_answer(&mut self, id: i64, result: Result<Value, String>) {
+        self.shared.bindings.answer(id, result);
+    }
+
+    /// The client's keys now, as the plugins may read them.
+    pub fn set_bindings_view(&mut self, view: bindings::View) {
+        self.shared.bindings.set_view(view);
+    }
+
+    /// The tokens the plugins hold for keys the player gave them.
+    #[must_use]
+    pub fn bindings_tokens(&self) -> Vec<u64> {
+        self.shared.bindings.tokens()
+    }
+
+    /// What a key was taken from, as a plugin reads it.
+    #[must_use]
+    pub fn bindings_holders(&self, holders: &[bindings::Holder]) -> Value {
+        self.shared.bindings.holders_value(holders)
+    }
+
+    /// The plugin command keys given out: by index, the plugin and command line each stands for.
+    #[must_use]
+    pub fn command_keys(&self) -> &std::collections::BTreeMap<u32, (String, String)> {
+        &self.shared.bindings.commands
+    }
+
+    /// The player pressed the key given to plugin command `index`: at the next frame its command
+    /// runs as the player typing it would, a gesture.
+    pub fn press_command_key(&mut self, index: u32) {
+        if self.config.capabilities.contains(&HostCapability::Bindings) {
+            self.shared.bindings.press(index);
+        }
     }
 
     /// The player's answer to the file a plugin asks for: the file picked given, or the request
@@ -1684,6 +2241,9 @@ impl PluginHost {
     /// from the list. Only the host raises it, and only [`Self::reply`] answers it.
     #[must_use]
     pub fn question(&self) -> Option<dereth_client_runtime::dialogs::HostQuestion> {
+        if let Some(q) = self.shared.bindings.question() {
+            return Some(q);
+        }
         let r = self.import.queue.front()?;
         let asker = match self.slot(&r.plugin) {
             Some(s) => format!(
@@ -1706,6 +2266,9 @@ impl PluginHost {
         &mut self,
         reply: &dereth_client_runtime::dialogs::HostReply,
     ) -> Result<(), String> {
+        if reply.id >= bindings::QUESTION_IDS {
+            return self.shared.bindings.reply(reply.id);
+        }
         if self.question().map(|q| q.id) != Some(reply.id) {
             return Err("that question is no longer asked".to_owned());
         }
@@ -2016,7 +2579,7 @@ impl PluginHost {
 
     /// A line in the chat window from the host itself.
     fn tell(&mut self, text: &str) {
-        self.shared.printed.push(host_line(text));
+        self.shared.tell(text);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -2026,6 +2589,8 @@ impl PluginHost {
     /// One frame (see the crate documentation).
     pub fn step(&mut self, frame: &mut HookFrame<'_>) {
         self.now = frame.local_time;
+        // The status board's changes before this frame are heard in it; this frame's, in the next.
+        self.shared.status.begin_frame();
         self.frame_gap = self
             .last_frame
             .replace(frame.local_time)
@@ -2078,25 +2643,26 @@ impl PluginHost {
         while let Some(op) = self.pending.pop_front() {
             match op {
                 Pending::Load(p, why) => {
+                    let id = p.manifest().map(|m| m.id.to_string()).unwrap_or_default();
                     if let Some(name) = self.load(p, Some(frame), None) {
                         let done = if why == Why::Enable {
                             "enabled"
                         } else {
                             "loaded"
                         };
-                        self.tell_life(&name, done);
+                        self.tell_life(&id, &name, done);
                     }
                 }
                 Pending::Unload(id, why) => {
+                    let done = if why == Why::Disable {
+                        "disabled"
+                    } else {
+                        "unloaded"
+                    };
                     if let Some(i) = self.index(&id) {
                         let name = self.name_of(&id);
                         self.unload(i, Some(frame));
-                        let done = if why == Why::Disable {
-                            "disabled"
-                        } else {
-                            "unloaded"
-                        };
-                        self.tell_life(&name, done);
+                        self.tell_life(&id, &name, done);
                     } else if why != Why::Disable {
                         self.tell(&format!("no plugin {id} is loaded"));
                     }
@@ -2106,6 +2672,9 @@ impl PluginHost {
         }
         self.reconcile_contexts(frame);
         self.note_appraisals(frame);
+
+        // The contracts' records anchored to the game's clock before anything reads them.
+        self.shared.quests.refresh(frame);
 
         // The frame's messages first: the state changes below are what they did.
         let mut events: Vec<(Target, Event)> = self.message_events(frame);
@@ -2122,11 +2691,25 @@ impl PluginHost {
             .filter(|s| s.state.status == Status::Running && s.state.active)
             .flat_map(|s| s.state.subscriptions.iter().cloned())
             .collect();
+        // Who changed the selection, where the host can tell.
+        let source = if self.config.selection_source {
+            frame.world.selection_source
+        } else {
+            dereth_client_model::selection::SelectionSource::Unknown
+        };
+        let actions = &self.shared.actions;
         events.extend(
             self.observer
                 .observe(frame, &|name| subscribed.contains(name))
                 .into_iter()
-                .map(|e| (Target::All, e)),
+                .map(|mut e| {
+                    if e.name == "world.selection_changed" {
+                        e.data = observe::with_selection_source(e.data, source, |mark| {
+                            actions.sent_by(mark).map(str::to_owned)
+                        });
+                    }
+                    (Target::All, e)
+                }),
         );
         // The actions this frame settled, after the state changes that settled them.
         let mut settled = self.shared.actions.settle(frame);
@@ -2176,6 +2759,42 @@ impl PluginHost {
             };
             events.push((Target::One(i), event));
         }
+        // The questions put to the character, to every plugin, and their endings with who ended
+        // each; the player hears which plugin answered for them.
+        let (asked, ended) = self.shared.actions.put_news(frame);
+        for q in asked {
+            events.push((
+                Target::All,
+                Event::new(
+                    "social.question",
+                    Value::map()
+                        .with("question", q.context)
+                        .with("type", put_question_type(q.confirmation_type))
+                        .with("text", q.text.as_str()),
+                ),
+            ));
+        }
+        for (e, plugin) in ended {
+            use dereth_client_model::questions::Ender;
+            let by = match e.by {
+                Ender::Player => "player",
+                Ender::Plugin => "plugin",
+                Ender::Server => "server",
+            };
+            let mut data = Value::map().with("question", e.context).with("by", by);
+            if let Some(yes) = e.yes {
+                data = data.with("yes", yes);
+            }
+            if let Some(p) = &plugin {
+                data = data.with("plugin", p.as_str());
+                if let (Some(i), Some(yes)) = (self.index(p), e.yes) {
+                    let name = told_name(&self.plugins[i].state.manifest);
+                    let answer = if yes { "Yes" } else { "No" };
+                    self.tell(&format!("{name} answered {answer}: {}", e.text));
+                }
+            }
+            events.push((Target::All, Event::new("social.question_ended", data)));
+        }
         for s in settled {
             let Some(i) = self.index(&s.plugin) else {
                 continue;
@@ -2217,8 +2836,60 @@ impl PluginHost {
                 _ => {}
             }
         }
+        // The server's quest flags: the answer to the host's own request kept out of the chat
+        // window, read once for every plugin that asked; then the frame's lines.
+        if events.iter().any(|(_, e)| e.name == "session.logout") {
+            for (plugin, id) in self.shared.quest_flags.clear() {
+                self.shared.actions.settle_later(actions::Settled {
+                    plugin,
+                    id,
+                    action: "quests.refresh_flags",
+                    result: Err("logged out".into()),
+                });
+            }
+        }
+        if self
+            .config
+            .capabilities
+            .contains(&HostCapability::QuestsFlags)
+        {
+            let heard = self.shared.quest_flags.hear(
+                frame.local_time,
+                frame.world.scroll.now_unix,
+                frame.chat.iter().map(|l| {
+                    (
+                        l.ty,
+                        dereth_client_contract::chat::interface::add_text_to_scroll_trim(&l.body),
+                    )
+                }),
+            );
+            for i in heard.hide {
+                if !self.shared.hidden.contains(&i) {
+                    self.shared.hidden.push(i);
+                }
+            }
+            for ((plugin, id), value) in heard.settled {
+                self.shared.actions.settle_later(actions::Settled {
+                    plugin,
+                    id,
+                    action: "quests.refresh_flags",
+                    result: Ok(value),
+                });
+            }
+            if heard.changed {
+                let state = self.shared.quest_flags.value().get("state").clone();
+                events.push((
+                    Target::All,
+                    Event::new("quests.flags_changed", Value::map().with("state", state)),
+                ));
+            }
+        }
+        // A line the client printed as it carried out an action's request (a spell's "Casting"
+        // line), or as it answered one the client ties to it, carries the request's mark: it is
+        // that action's.
         for (i, line) in frame.chat.iter().enumerate() {
-            events.push((Target::All, observe::chat_event(i, line)));
+            let action = line.feedback.cause.and_then(actions::marked_action);
+            events.push((Target::All, observe::chat_event(i, line, action)));
         }
         let typed: Vec<_> = frame.typed.to_vec();
         for c in typed {
@@ -2270,12 +2941,21 @@ impl PluginHost {
             })
             .collect();
         events.extend(self.service_events());
+        events.extend(self.status_events());
+        // The command lines the player ran with a key: a plugin's hotkey, or a key the player gave
+        // one of its commands.
         let keys = self.hotkeys();
+        let mut lines: Vec<(String, String, &str)> = Vec::new();
         for (plugin, node) in std::mem::take(&mut self.hotkeys_pressed) {
-            let Some(h) = keys.iter().find(|h| h.plugin == plugin && h.node == node) else {
-                continue;
-            };
-            let line = h.command.trim().trim_start_matches(['/', '@']);
+            if let Some(h) = keys.iter().find(|h| h.plugin == plugin && h.node == node) {
+                lines.push((plugin, h.command.clone(), "hotkey"));
+            }
+        }
+        for (plugin, line) in self.shared.bindings.take_pressed() {
+            lines.push((plugin, line, "key"));
+        }
+        for (plugin, line, what) in lines {
+            let line = line.trim().trim_start_matches(['/', '@']);
             let (verb, args) = match line.find([' ', '\t']) {
                 Some(i) => (&line[..i], line[i..].trim()),
                 None => (line, ""),
@@ -2285,8 +2965,13 @@ impl PluginHost {
                 continue;
             };
             if !self.plugins[i].state.commands.contains_key(&verb) {
+                self.shared.note(Note::Unclaimed {
+                    plugin: plugin.clone(),
+                    by: what,
+                    verb: verb.clone(),
+                });
                 self.tell(&format!(
-                    "{plugin}'s hotkey runs /{verb}, which it has not claimed"
+                    "{plugin}'s {what} runs /{verb}, which it has not claimed"
                 ));
                 continue;
             }
@@ -2333,9 +3018,12 @@ impl PluginHost {
             match id {
                 Some(id) => {
                     if let Some(i) = self.index(&id) {
-                        // Input on the plugin's own window is a gesture.
-                        self.plugins[i].state.activation_until =
-                            self.now + actions::ACTIVATION_SECS;
+                        // A click or a change on the plugin's own window is a gesture; the
+                        // pointer passing over it, or the focus coming and going, is not.
+                        if is_gesture(&e) {
+                            self.plugins[i].state.activation_until =
+                                self.now + actions::ACTIVATION_SECS;
+                        }
                         events.push((Target::One(i), e));
                     }
                 }
@@ -2343,7 +3031,28 @@ impl PluginHost {
                 None => events.push((Target::All, e)),
             }
         }
+        while let Some((id, e)) = self.told.pop_front() {
+            if let Some(i) = self.index(&id) {
+                events.push((Target::One(i), e));
+            }
+        }
         events.extend(self.due_timers(frame.local_time));
+        // Last, what the frame's messages do not say, for a plugin that keeps its own copy of the
+        // game.
+        if self
+            .plugins
+            .iter()
+            .any(|s| s.state.subscriptions.contains(observe::FRAME_FACTS))
+        {
+            let mut facts = observe::frame_facts(frame, &self.config.facts);
+            if self.config.facts.contains(&observe::DRAG_FACT) {
+                facts = facts.with(
+                    observe::DRAG_FACT,
+                    self.shared.dragging.map(|o| Value::map().with("object", o)),
+                );
+            }
+            events.push((Target::All, Event::new(observe::FRAME_FACTS, facts)));
+        }
 
         // What waited from earlier frames first, then this frame's.
         self.drain_backlogs(frame);
@@ -2373,6 +3082,9 @@ impl PluginHost {
         if let Some(s) = self.shared.nav.step(frame) {
             self.shared.actions.settle_later(s);
         }
+        for s in self.shared.nav.take_ended() {
+            self.shared.actions.settle_later(s);
+        }
         self.shared.nav.flush_travel(frame);
         let said = if standing_first {
             // A typed command (a recall, say) waits with the actions.
@@ -2389,6 +3101,13 @@ impl PluginHost {
         }
         for m in std::mem::take(&mut self.shared.peers_out) {
             self.peers.send(&m);
+        }
+        for (key, down) in std::mem::take(&mut self.shared.camera_out) {
+            frame.camera(key, down);
+        }
+        frame.light_floor(self.shared.light_floor.as_ref().map_or(0, |(_, f)| *f));
+        for sound in std::mem::take(&mut self.shared.sounds_out) {
+            frame.play_sound(sound);
         }
         for (id, r) in std::mem::take(&mut self.shared.net_out) {
             self.net.start(id, r);
@@ -2427,6 +3146,18 @@ impl PluginHost {
         if self.import.release_held(self.now) || self.import.queue.len() != before {
             self.put_import();
         }
+        for (plugin, id, action, result) in self.shared.bindings.take_answers() {
+            self.shared.actions.settle_later(actions::Settled {
+                plugin,
+                id,
+                action,
+                result,
+            });
+        }
+        if std::mem::take(&mut self.shared.bindings.dirty) {
+            let kept = self.shared.bindings.write();
+            self.storage.save(HOST_ID, bindings::SCOPE, &kept);
+        }
         if self.shared.verbs_changed || !self.claimed_once {
             self.shared.verbs_changed = false;
             self.claimed_once = true;
@@ -2451,6 +3182,15 @@ impl PluginHost {
         }
     }
 
+    /// Whether a plugin is running and active: the client then keeps ticking at the tick's pace
+    /// where its window's limit draws fewer frames.
+    #[must_use]
+    pub fn wants_ticks(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|s| s.state.status == Status::Running && s.state.active)
+    }
+
     /// Whether a running, active plugin listens to the message stream.
     #[must_use]
     pub fn wants_messages(&self) -> bool {
@@ -2465,13 +3205,33 @@ impl PluginHost {
             })
     }
 
-    /// This frame's messages as events, each under its own name and again as `messages.any`.
+    /// This frame's messages as events: each as its bytes (`messages.raw.received` or
+    /// `messages.raw.sent`), where a plugin listens to them, then under its own name and again as
+    /// `messages.any`, where a plugin listens to those.
     fn message_events(&self, frame: &HookFrame<'_>) -> Vec<(Target, Event)> {
         if frame.messages.is_empty() || !self.wants_messages() {
             return Vec::new();
         }
+        let listens = |raw: bool| {
+            self.plugins.iter().any(|s| {
+                s.state.subscriptions.iter().any(|e| {
+                    e.starts_with(messages::PREFIX) && e.starts_with(messages::RAW_PREFIX) == raw
+                })
+            })
+        };
+        let (raw, decoded) = (listens(true), listens(false));
         let mut out = Vec::new();
         for m in frame.messages {
+            if raw {
+                let name = match m.dir {
+                    dereth_protocol::codecs::Dir::S2c => messages::RAW_RECEIVED,
+                    dereth_protocol::codecs::Dir::C2s => messages::RAW_SENT,
+                };
+                out.push((Target::All, Event::new(name, Value::Bytes(m.blob.clone()))));
+            }
+            if !decoded {
+                continue;
+            }
             if let Some(e) = messages::event_of(m) {
                 let any = Event::new(messages::ANY, e.data.clone());
                 out.push((Target::All, e));
@@ -2548,6 +3308,29 @@ impl PluginHost {
                         .with("gesture", c.gesture),
                 ),
             ));
+        }
+        out
+    }
+
+    /// The status board's changes due this frame, each to the running plugins that subscribe to
+    /// its publisher.
+    fn status_events(&mut self) -> Vec<(Target, Event)> {
+        let mut out = Vec::new();
+        for (plugin, key, value) in self.shared.status.take_due() {
+            let data = Value::map()
+                .with("plugin", plugin.as_str())
+                .with("key", key.as_str())
+                .with("value", value);
+            for (i, s) in self.plugins.iter().enumerate() {
+                let st = &s.state;
+                let id = st.manifest.id.as_str();
+                if st.status == Status::Running && self.shared.status.subscribes(id, &plugin) {
+                    out.push((
+                        Target::One(i),
+                        Event::new(status::STATUS_CHANGED, data.clone()),
+                    ));
+                }
+            }
         }
         out
     }
@@ -2720,6 +3503,17 @@ impl PluginHost {
                 .filter(|s| s.state.status == Status::Running && s.state.active)
                 .map(|s| (s.state.manifest.id.as_str(), &s.state.markers)),
         );
+        self.batches = self
+            .plugins
+            .iter()
+            .filter(|s| s.state.status == Status::Running && s.state.active)
+            .filter_map(|s| {
+                Some((
+                    s.state.manifest.id.as_str().to_owned(),
+                    s.state.batch.clone()?,
+                ))
+            })
+            .collect();
         // The nametags layers, one tag per object of the kinds each names within its range, the
         // nearest first and no more than its limit.
         let me = frame.places.player();
@@ -3213,10 +4007,25 @@ impl PluginHost {
                 Target::One(j) => i == j,
                 Target::All => true,
             };
-            if !wanted || !(internal || self.plugins[i].state.subscriptions.contains(&e.name)) {
+            // The events of a plugin's own windows (told it alone) reach it without subscribing.
+            let own_window = matches!(target, Target::One(_)) && e.name.starts_with("ui.");
+            if !wanted
+                || !(internal
+                    || own_window
+                    || self.plugins[i].state.subscriptions.contains(&e.name))
+            {
                 continue;
             }
             if !self.plugins[i].state.active && !heard_inactive {
+                continue;
+            }
+            // An event newer than the contract the plugin declares is not there for it.
+            let since = dereth_plugin_api::schema::events::def(Game::Dereth, &e.name)
+                .map_or(ApiVersion::FIRST_RELEASED, |d| d.since);
+            if !self
+                .config
+                .admits(&self.plugins[i].state.manifest, &e.name, since)
+            {
                 continue;
             }
             if self.plugins[i].state.status != Status::Running {
@@ -3386,7 +4195,17 @@ impl PluginHost {
                     // chunk is told as the plugin's failure to load.
                     if !*entry_chunk {
                         let budget = err.kind == ScriptErrorKind::Budget;
-                        shared.printed.push(error_line(&st.manifest, &text, budget));
+                        let plugin = st.manifest.id.to_string();
+                        shared.note(if budget {
+                            Note::StoppedOverBudget(plugin)
+                        } else {
+                            let message = err.message.lines().next().unwrap_or_default();
+                            Note::Fault {
+                                plugin,
+                                message: message.to_owned(),
+                            }
+                        });
+                        shared.tell(&error_line(&st.manifest, &text, budget));
                     }
                     st.log(text);
                     if err.kind == ScriptErrorKind::Budget {
@@ -3411,19 +4230,28 @@ impl PluginHost {
                 st.frame_overruns.pop_front();
             }
             let reason = if st.errors.len() >= MAX_ERRORS {
-                Some(format!("{MAX_ERRORS} errors within a minute"))
+                Some((
+                    Suspension::Faults,
+                    format!("{MAX_ERRORS} errors within a minute"),
+                ))
             } else if st.overruns.len() >= MAX_OVERRUNS {
-                Some(format!(
-                    "over its time budget {MAX_OVERRUNS} times within a minute"
+                Some((
+                    Suspension::Budget,
+                    format!("over its time budget {MAX_OVERRUNS} times within a minute"),
                 ))
             } else if st.frame_overruns.len() >= MAX_FRAME_OVERRUNS {
-                Some(format!(
-                    "over its share of a frame {MAX_FRAME_OVERRUNS} times within a minute"
+                Some((
+                    Suspension::Frame,
+                    format!("over its share of a frame {MAX_FRAME_OVERRUNS} times within a minute"),
                 ))
             } else {
                 None
             };
-            let suspended = reason.map(|reason| {
+            let suspended = reason.map(|(why, reason)| {
+                shared.note(Note::Suspended {
+                    plugin: st.manifest.id.to_string(),
+                    why,
+                });
                 st.status = Status::Suspended(reason.clone());
                 st.backlog.clear();
                 st.log(format!("suspended: {reason}"));
@@ -3461,24 +4289,23 @@ impl PluginHost {
         state: Option<Value>,
     ) -> Option<String> {
         let origin = package.origin.clone();
+        // The game and the contract version first: a plugin for another game or a newer contract
+        // is refused for that, whatever else its manifest holds.
+        let declared = package.declared();
+        let early = declared
+            .id
+            .map_or_else(|| origin.clone(), |id| id.to_string());
+        if let Some(why) = declared.game.and_then(|g| Game::Dereth.refuses(g)) {
+            return self.refuse(&early, &why);
+        }
+        if let Some(why) = declared.api.and_then(|api| self.config.api.refusal(api)) {
+            return self.refuse(&early, &why);
+        }
         let m = match package.manifest() {
             Ok(m) => m,
             Err(e) => return self.refuse(&origin, &e.to_string()),
         };
         let what = m.id.to_string();
-        if let Some(why) = Game::Dereth.refuses(m.game) {
-            return self.refuse(&what, &why);
-        }
-        if !ApiVersion::CURRENT.runs(m.api) {
-            return self.refuse(
-                &what,
-                &format!(
-                    "it needs plugin API {}, and this host has {}",
-                    m.api,
-                    ApiVersion::CURRENT
-                ),
-            );
-        }
         let missing: Vec<String> = m
             .required
             .iter()
@@ -3634,6 +4461,11 @@ impl PluginHost {
             }
             let id = st.manifest.id.to_string();
             self.plugins[i].state.active = wants;
+            // The area its own windows are drawn in, told as it becomes active: only an active
+            // plugin hears it.
+            if wants {
+                self.tell_screen(id.clone());
+            }
             let e = if wants {
                 let before = previous.filter(|p| *p != now).map(|p| p.name().to_owned());
                 self.host_log(format!("{id} is active ({})", now.name()));
@@ -3710,8 +4542,24 @@ impl PluginHost {
             }
         }
         self.shared.service_pending.retain(|_, p| p.caller != id);
+        // Its status is withdrawn, and its subscriptions end.
+        self.shared.status.forget(id);
+        self.shared.bindings.forget(id);
         self.shared.service_calls.retain(|c| c.caller != id);
         self.shared.retail_ui.retain(|_, (p, ..)| p != id);
+        // The camera controls it holds are let go of.
+        for key in self.shared.camera_held.remove(id).unwrap_or_default() {
+            self.shared.camera_out.push((key, false));
+        }
+        // The floor it set under the world's light goes; one another plugin set since stays.
+        if self
+            .shared
+            .light_floor
+            .as_ref()
+            .is_some_and(|(p, _)| p == id)
+        {
+            self.shared.light_floor = None;
+        }
         self.shared.import_requests.retain(|r| r.plugin != id);
         self.import.forget(id);
         let front = self.import.queue.front().map(|r| r.plugin.clone());
@@ -3733,6 +4581,11 @@ impl PluginHost {
         let mut slot = self.plugins.remove(i);
         let id = slot.state.manifest.id.to_string();
         self.release(&id);
+        // Its textures go with it: the presentation lets each one go.
+        let gone: Vec<u32> = slot.state.immediate_textures.ids().collect();
+        self.immediate_gone
+            .extend(gone.into_iter().map(|t| (id.clone(), t)));
+        self.shared.immediate.forget(&id);
         flush_slot(&mut slot.state, self.storage.as_mut());
         for verb in slot.state.commands.keys() {
             self.shared.verbs.remove(verb);
@@ -3756,7 +4609,7 @@ impl PluginHost {
             match dereth_plugin_api::PluginId::parse(id).and_then(|pid| self.source.fetch(&pid)) {
                 Some(p) => {
                     if let Some(name) = self.load(p, frame, None) {
-                        self.tell_life(&name, done);
+                        self.tell_life(id, &name, done);
                     }
                 }
                 None => self.tell(&format!("no plugin {id} is loaded or available")),
@@ -3778,7 +4631,7 @@ impl PluginHost {
         let loaded = self.load(package, frame, state);
         self.carried_open.remove(id);
         if let Some(name) = loaded {
-            self.tell_life(&name, done);
+            self.tell_life(id, &name, done);
         }
     }
 
@@ -3959,6 +4812,10 @@ impl FrameHook for PluginHook {
         self.host.wants_messages()
     }
 
+    fn wants_ticks(&self) -> bool {
+        self.host.wants_ticks()
+    }
+
     fn plugin_query(&self, asked: &str) -> Option<PluginQueryAnswer> {
         let (success, name, author, email, webpage) =
             audit::query_answer(&self.host.audit_entries(), asked);
@@ -3982,3 +4839,14 @@ impl FrameHook for PluginHook {
 
 #[cfg(test)]
 mod tests;
+
+/// `ui.immediate.screen`: the area plugins' windows of their own drawing are drawn in.
+fn immediate_screen_event((width, height, scale): (f64, f64, f64)) -> Event {
+    Event::new(
+        "ui.immediate.screen",
+        Value::map()
+            .with("width", width)
+            .with("height", height)
+            .with("scale", scale),
+    )
+}

@@ -1,6 +1,6 @@
 //! A plugin source's list, `plugins.json`: one JSON file at a stable HTTPS address listing many
 //! plugins, each at its latest release only, with where its package's zip is and the zip's
-//! SHA-256. `docs/plugins/sources.md` is the format's specification.
+//! SHA-256. `docs/plugins/sources.md` gives the format.
 //!
 //! The list is read leniently and checked strictly. A key this reader does not know is ignored
 //! (fields are added without a new format), an entry that does not read is set aside with the

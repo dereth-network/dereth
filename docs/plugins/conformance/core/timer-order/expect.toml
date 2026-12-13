@@ -1,0 +1,12 @@
+says = "Timers fire earliest due first, and timers due at the same time in the order they were started."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = ["input.say"]
+[[step]]
+after = 1
+say = "/nothing"
+[expect]
+status = "running"
+console = ["earliest due", "first started", "second started"]

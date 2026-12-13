@@ -2235,6 +2235,12 @@ impl Region {
         out
     }
 
+    /// The number its planner kept it under: a region built again has another.
+    #[must_use]
+    pub const fn serial(&self) -> u64 {
+        self.serial
+    }
+
     /// The bytes the region holds, roughly: places, columns and terrain bits.
     #[must_use]
     pub fn memory_bytes(&self) -> usize {

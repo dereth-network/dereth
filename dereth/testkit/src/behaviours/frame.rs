@@ -89,6 +89,22 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit",
+        says: "While a plugin is running and active, frames start at least thirty times a second \
+               whatever the window's frame rate limit, and one is drawn only once the limit's \
+               spacing has passed since the last drawn: in the background, at first, thirty \
+               frames a second, about ten of them drawn, and the frames between run the network, \
+               the world, the interface and the plugins. With no plugin running, every frame is \
+               drawn at the limit's pace, about ten a second in the background; the active \
+               window, with no limit, draws every frame either way. In a browser, which paces a \
+               page itself, every frame is drawn.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins-tick-in-the-background",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TICK-IN-BACKGROUND"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::in_the_background_a_running_plugin_ticks_thirty_times_a_second_and_the_window_draws_ten",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "frame.physics-tick.a-display-at-a-multiple-of-thirty-hertz-steps-the-world-on-a-steady-cadence",
         says: "On a display refreshing at 30, 60, 120 or 240 Hz the world is stepped every first, \
                second, fourth or eighth frame, every time, 30 times a second, whether the clock \

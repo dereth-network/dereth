@@ -51,6 +51,9 @@ struct Modal {
 pub struct Desktop {
     pub sounds: Vec<u32>,
     pub drag_payload: Option<DragPayload>,
+    /// Something outside the interface took what the pointer carries as the button was let go:
+    /// the release ends the drag and drops it nowhere.
+    pub taken_elsewhere: bool,
     /// Whether the windows were last told of a drag in progress ([`Self::drag_over`]).
     drag_told: bool,
     factory: Factory,
@@ -631,6 +634,7 @@ impl Desktop {
         Self {
             sounds: vec![],
             drag_payload: None,
+            taken_elsewhere: false,
             drag_told: false,
             factory,
             windows: vec![],
@@ -1475,9 +1479,10 @@ impl Desktop {
             }
         }
         if let Input::PointerUp { x, y } = input {
+            let taken = std::mem::take(&mut self.taken_elsewhere);
             if let Some(payload) = self.drag_payload.take() {
                 let drop = self.windows.iter().rev().find_map(|w| {
-                    if !visible.contains(&w.token) {
+                    if taken || !visible.contains(&w.token) {
                         return None;
                     }
                     w.controls
@@ -1523,7 +1528,7 @@ impl Desktop {
                 self.capture = None;
                 if let Some((token, event)) = drop {
                     self.dispatch(token, event, context);
-                } else if let DragPayload::Object(item) = payload {
+                } else if let (false, DragPayload::Object(item)) = (taken, payload) {
                     self.requests.push(UiRequest::DragDrop {
                         item,
                         target: dereth_client_contract::view::DropTarget::World,

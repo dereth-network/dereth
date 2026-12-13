@@ -1,0 +1,17 @@
+says = "The fellowship page is one of the game's pages: a plugin opens it after the player's command, closes it, and reads whether it is open."
+[case]
+profile = "ui"
+since = "0.15"
+game = "dereth"
+needs = ["host.retail_ui", "input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 2
+[host]
+retail_ui = true
+[[step]]
+after = 1
+say = "/go"
+[expect]
+status = "running"
+console = ["listed\tfalse", "open\ttrue", "after open\ttrue", "close\ttrue", "after close\tfalse"]

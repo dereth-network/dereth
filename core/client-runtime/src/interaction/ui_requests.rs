@@ -34,7 +34,15 @@ impl Interaction {
         // The clock a craft question is timed against when it arrives.
         self.craft_clock = now.0;
         let mut pending = std::collections::VecDeque::from(std::mem::take(&mut self.ui_requests));
-        while let Some(r) = pending.pop_front() {
+        while let Some((r, from)) = pending.pop_front() {
+            // A line printed as a marked request is carried out, directly or through a notice, is
+            // that request's; so is what the request leads to on the way.
+            let tag = from.mark();
+            self.acting_for = tag;
+            game.scroll.cause = tag;
+            out.cause = tag;
+            // So is a selection it makes.
+            game.selecting_for = from;
             if let UiRequest::Journal(action) = r {
                 game.journal.apply(action, now.0, self.journal_coords);
                 self.stats.ui_requests_handled += 1;
@@ -43,7 +51,7 @@ impl Interaction {
             if let UiRequest::Book(action) = r {
                 game.book_action(action);
                 for effect in game.take_book_requests().into_iter().rev() {
-                    pending.push_front(effect);
+                    pending.push_front((effect, from));
                 }
                 self.stats.ui_requests_handled += 1;
                 continue;
@@ -101,7 +109,7 @@ feedback,channel: 0x1A, text},
             };
             if let Some(effects) = effects {
                 for effect in effects.into_iter().rev() {
-                    pending.push_front(effect);
+                    pending.push_front((effect, from));
                 }
                 self.stats.ui_requests_handled += 1;
                 continue;
@@ -254,6 +262,11 @@ feedback,channel: 0x1A, text},
                     if let Some(q) = game.plugin_questions.take_question(context) {
                         self.confirm_server_confirmation(q.confirmation_type, context, yes);
                     }
+                    self.stats.ui_requests_handled += 1;
+                    continue;
+                }
+                UiRequest::AnswerPutQuestion { context, yes } => {
+                    self.plugin_answers(game, context, yes);
                     self.stats.ui_requests_handled += 1;
                     continue;
                 }
@@ -1633,6 +1646,10 @@ feedback,channel: 0x1A, text},
             }
             self.stats.ui_requests_handled += 1;
         }
+        self.acting_for = None;
+        game.scroll.cause = None;
+        out.cause = None;
+        game.selecting_for = SelectionSource::Client;
         self.absorb(game, out, req);
         unowned
     }

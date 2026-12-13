@@ -1,6 +1,8 @@
-//! Plugins: the spec's Core and UI conformance cases, each run by this client's driver over a
-//! replayed recording, a scripted world or frames alone, with no data file, and the plugin audit's
-//! answer with plugins loaded.
+//! Plugins: this client's driver over a replayed recording, a scripted world or frames alone, with
+//! no data file: the spec's conformance cases; the samples (the Tank, the Navigator, the looter,
+//! auto-login, follow) against their documented behavior; what the server's refusals settle; the
+//! plugin audit's answer with plugins loaded; what a plugin reads, calls and hides; and the spec's
+//! generated files held to the code that generates them.
 //!
 //! A case is a folder under `docs/plugins/conformance/<profile>/`: a test plugin and the
 //! `expect.toml` it is checked against (see `dereth_testkit::conformance`). A scenario runs its
@@ -11,7 +13,7 @@ use dereth_client_runtime::frame_hook::{audit_reply, AuditReply, FrameHook};
 use dereth_plugin_host::{Package, PluginHook};
 use dereth_protocol::admin::{AdminQueryPlugin, AdminQueryPluginList};
 use dereth_testkit::behaviours::note_asserted;
-use dereth_testkit::conformance::{assert_case, CASES_DIR};
+use dereth_testkit::conformance::assert_case;
 use dereth_testkit::plugins::{read_package, PluginRun};
 
 /// The Trackers sample: Mag-Tools' trackers.
@@ -48,6 +50,16 @@ pub(crate) mod crafting;
 /// The server's Yes/No questions after a plugin's own give or use.
 pub(crate) mod questions;
 
+/// Who changed the selection, as `world.selection_changed` says it.
+pub(crate) mod selection_source;
+
+/// When a plugin's actions go out: the quick ones at once, the ones the server is busy with one at
+/// a time.
+pub(crate) mod pace;
+
+/// The status board between plugins.
+pub(crate) mod status;
+
 /// The Tank sample's crafting of missile ammunition and healing kits against VTank's documented
 /// behavior.
 pub(crate) mod tank_crafting;
@@ -71,34 +83,78 @@ pub(crate) mod ubscript;
 /// The author's tool's plugin template: its plugin runs.
 pub(crate) mod template;
 
+/// The character's contracts: the spec's `quests` and `quests-flags` conformance cases, and the
+/// Quest Tracker sample.
+pub(crate) mod quests;
+
+/// The events a plugin hears, held to the shapes the schema declares.
+pub(crate) mod shapes;
+
+/// A plugin's own windows: the spec's `immediate` conformance cases.
+pub(crate) mod immediate;
+
+/// A plugin's sounds: the spec's `audio` conformance cases.
+pub(crate) mod audio;
+
+/// What a plugin asks of the world without moving: many lines of sight, and route options.
+pub(crate) mod queries;
+
+/// A Lua engine whose layers are read from their files, over the Core and UI cases.
+pub(crate) mod lua_layers;
+
+/// The lines an automation plugin reads, as the final retail client prints them.
+pub(crate) mod chat_lines;
+
 dereth_testkit::scenarios! {
+    scenario_a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it => a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it ["plugins.game.a-record-still-being-read-answers-nil-and-pending-until-the-host-has-it"],
+    scenario_a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments => a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments ["plugins.commands.a-typed-line-is-read-as-its-verb-and-its-trimmed-arguments"],
+    scenario_a_plugin_listens_only_for_the_events_and_messages_the_api_names => a_plugin_listens_only_for_the_events_and_messages_the_api_names ["plugins.events.a-plugin-listens-only-for-the-events-and-messages-the-api-names"],
+    scenario_an_error_names_the_entry_file_by_its_path_and_a_module_by_its_name => an_error_names_the_entry_file_by_its_path_and_a_module_by_its_name ["plugins.faults.an-error-names-the-entry-file-by-its-path-and-a-module-by-its-name"],
+    scenario_a_plugins_vm_has_luaus_libraries_and_its_console_cuts_a_long_line => a_plugins_vm_has_luaus_libraries_and_its_console_cuts_a_long_line ["plugins.sandbox.a-plugins-vm-has-luaus-libraries-and-its-console-cuts-a-long-line"],
+    scenario_a_tables_keys_cross_as_text_and_the_character_store_waits_for_login => a_tables_keys_cross_as_text_and_the_character_store_waits_for_login ["plugins.store.a-tables-keys-cross-as-text-and-the-character-store-waits-for-login"],
+    scenario_timers_due_together_fire_in_the_order_they_were_started => timers_due_together_fire_in_the_order_they_were_started ["plugins.tasks.timers-due-together-fire-in-the-order-they-were-started"],
+    scenario_a_window_as_text_escapes_its_json_and_a_missing_node_is_named => a_window_as_text_escapes_its_json_and_a_missing_node_is_named ["plugins.ui.a-window-as-text-escapes-its-json-and-a-missing-node-is-named"],
+    scenario_a_turn_while_running_keeps_the_plugins_run_lock => a_turn_while_running_keeps_the_plugins_run_lock ["plugins.nav.a-turn-while-running-keeps-the-plugins-run-lock"],
+    scenario_a_turn_at_once_sets_the_heading_on_the_spot => a_turn_at_once_sets_the_heading_on_the_spot ["plugins.nav.a-turn-at-once-sets-the-heading-on-the-spot"],
+    scenario_a_turn_beside_a_held_control_keeps_it_held => a_turn_beside_a_held_control_keeps_it_held ["plugins.nav.a-turn-beside-a-held-control-keeps-it-held"],
+    scenario_a_move_turns_as_it_runs_and_stops_to_turn_only_when_sharp => a_move_turns_as_it_runs_and_stops_to_turn_only_when_sharp ["plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp"],
+    scenario_a_motion_with_no_time_is_held_until_the_plugin_lets_it_go => a_motion_with_no_time_is_held_until_the_plugin_lets_it_go ["plugins.nav.a-motion-with-no-time-is-held-until-the-plugin-lets-it-go"],
     scenario_a_click_loots_a_corpse_one_awaited_request_at_a_time => a_click_loots_a_corpse_one_awaited_request_at_a_time ["plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time"],
+    scenario_a_plugin_closes_the_container_it_opened_and_clears_the_selection => a_plugin_closes_the_container_it_opened_and_clears_the_selection ["plugins.actions.a-plugin-closes-the-container-it-opened-and-clears-the-selection"],
     scenario_a_trade_and_a_salvage_end_at_the_servers_word => a_trade_and_a_salvage_end_at_the_servers_word ["plugins.actions.a-trade-and-a-salvage-end-at-the-servers-word"],
-    scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
-    scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
+    scenario_every_capability_a_host_names_is_backed => every_capability_a_host_names_is_backed ["plugins.host.every-capability-a-host-names-is-backed"],
+    scenario_a_plugin_reads_a_vendors_terms_and_hears_its_list_change => a_plugin_reads_a_vendors_terms_and_hears_its_list_change ["plugins.actions.a-plugin-reads-a-vendors-terms-and-hears-its-list-change"],
     scenario_an_item_used_on_a_target_sends_one_use_with_target_and_a_wielded_caster_stays_in_hand => an_item_used_on_a_target_sends_one_use_with_target_and_a_wielded_caster_stays_in_hand ["plugins.actions.an-item-used-on-a-target-sends-one-use-with-target-and-a-wielded-caster-stays-in-hand"],
     scenario_an_appraisal_settles_its_promise_with_what_it_told => an_appraisal_settles_its_promise_with_what_it_told ["plugins.actions.an-appraisal-settles-its-promise-with-what-it-told"],
     scenario_without_a_gesture_an_action_needs_its_domain_and_the_worlds_leave => without_a_gesture_an_action_needs_its_domain_and_the_worlds_leave ["plugins.actions.without-a-gesture-an-action-needs-its-domain-and-the-worlds-leave"],
+    scenario_a_plugin_works_the_camera_only_when_its_manifest_names_ui_camera => a_plugin_works_the_camera_only_when_its_manifest_names_ui_camera ["plugins.ui.a-plugin-works-the-camera-only-when-its-manifest-names-ui-camera"],
+    scenario_the_players_pick_in_the_world_tells_the_object_and_leaves_the_selection => the_players_pick_in_the_world_tells_the_object_and_leaves_the_selection ["plugins.events.the-players-pick-in-the-world-tells-the-object-and-leaves-the-selection"],
+    scenario_an_item_moved_into_a_container_goes_to_the_place_its_slot_names_counting_from_one => an_item_moved_into_a_container_goes_to_the_place_its_slot_names_counting_from_one ["plugins.actions.an-item-moved-into-a-container-goes-to-the-place-its-slot-names-counting-from-one"],
+    scenario_a_give_to_an_object_the_world_does_not_hold_is_refused_and_the_item_stays => a_give_to_an_object_the_world_does_not_hold_is_refused_and_the_item_stays ["plugins.actions.a-give-to-an-object-the-world-does-not-hold-is-refused-and-the-item-stays"],
+    scenario_a_plugin_changes_the_shortcut_bar_only_after_the_players_gesture => a_plugin_changes_the_shortcut_bar_only_after_the_players_gesture ["plugins.actions.a-plugin-changes-the-shortcut-bar-only-after-the-players-gesture"],
+    scenario_a_plugin_reads_the_shortcut_bar_hears_it_change_and_uses_a_slot_without_a_gesture => a_plugin_reads_the_shortcut_bar_hears_it_change_and_uses_a_slot_without_a_gesture ["plugins.actions.a-plugin-reads-the-shortcut-bar-hears-it-change-and-uses-a-slot-without-a-gesture"],
+    scenario_a_plugin_gives_a_key_the_player_pressed_to_an_action_taking_it_from_whatever_had_it => a_plugin_gives_a_key_the_player_pressed_to_an_action_taking_it_from_whatever_had_it ["plugins.bindings.a-plugin-gives-a-key-the-player-pressed-to-an-action-taking-it-from-whatever-had-it"],
+    scenario_a_key_given_to_a_plugins_command_runs_it_as_a_gesture_and_comes_off_what_had_it => a_key_given_to_a_plugins_command_runs_it_as_a_gesture_and_comes_off_what_had_it ["plugins.bindings.a-key-given-to-a-plugins-command-runs-it-as-a-gesture-and-comes-off-what-had-it"],
+    scenario_a_skill_is_trained_only_after_the_players_gesture_at_its_price_in_credits => a_skill_is_trained_only_after_the_players_gesture_at_its_price_in_credits ["plugins.actions.a-skill-is-trained-only-after-the-players-gesture-at-its-price-in-credits"],
     scenario_the_audit_names_each_loaded_plugin_and_the_permissions_its_manifest_names => the_audit_names_each_loaded_plugin_and_the_permissions_its_manifest_names ["plugins.audit.the-audit-names-each-loaded-plugin-and-the-permissions-its-manifest-names"],
     scenario_a_plugin_hears_each_line_and_prints_its_own_locally => a_plugin_hears_each_line_and_prints_its_own_locally ["plugins.chat.a-plugin-hears-each-line-and-prints-its-own-locally"],
     scenario_a_plugins_own_line_is_never_taken_for_a_command => a_plugins_own_line_is_never_taken_for_a_command ["plugins.chat.a-plugins-own-line-is-never-taken-for-a-command"],
     scenario_a_plugin_hides_incoming_lines => a_plugin_hides_incoming_lines ["plugins.chat.a-plugin-hides-incoming-lines"],
-    scenario_a_line_reaches_a_plugin_as_the_player_reads_it => a_line_reaches_a_plugin_as_the_player_reads_it ["plugins.chat.a-line-reaches-a-plugin-as-the-player-reads-it"],
     scenario_a_claimed_command_reaches_its_plugin_and_the_clients_own_win => a_claimed_command_reaches_its_plugin_and_the_clients_own_win ["plugins.commands.a-claimed-command-reaches-its-plugin-and-the-clients-own-win"],
     scenario_state_changes_arrive_in_the_order_the_client_applied_them => state_changes_arrive_in_the_order_the_client_applied_them ["plugins.events.state-changes-arrive-in-the-order-the-client-applied-them"],
+    scenario_a_plugin_reads_the_character_animating_through_a_stance_change => a_plugin_reads_the_character_animating_through_a_stance_change ["plugins.player.the-character-reads-animating-while-a-motion-it-was-given-plays"],
     scenario_a_failing_or_runaway_plugin_is_suspended => a_failing_or_runaway_plugin_is_suspended ["plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on"],
-    scenario_a_found_plugin_is_listed_off_until_the_player_ticks_it => a_found_plugin_is_listed_off_until_the_player_ticks_it ["plugins.load.a-found-plugin-is-listed-off-until-the-player-ticks-it"],
     scenario_a_plugin_that_needs_what_the_host_lacks_is_refused => a_plugin_that_needs_what_the_host_lacks_is_refused ["plugins.load.a-plugin-that-needs-what-the-host-lacks-is-refused-with-the-reason"],
+    scenario_a_one_x_host_runs_a_zero_x_plugin_as_one_for_one_zero => a_one_x_host_runs_a_zero_x_plugin_as_one_for_one_zero ["plugins.load.a-one-x-host-runs-a-plugin-for-any-zero-x-as-one-for-one-zero"],
+    scenario_a_manifest_naming_an_x_capability_is_refused => a_manifest_naming_an_x_capability_is_refused ["plugins.load.a-manifest-naming-an-x-capability-is-refused"],
+    scenario_a_plugin_for_a_newer_contract_is_refused_for_its_version_first => a_plugin_for_a_newer_contract_is_refused_for_its_version_first ["plugins.load.a-plugin-for-a-newer-contract-is-refused-for-its-version-first"],
+    scenario_from_one_zero_a_plugin_meets_only_the_contract_it_declares => from_one_zero_a_plugin_meets_only_the_contract_it_declares ["plugins.host.from-one-zero-a-plugin-meets-only-the-contract-it-declares"],
     scenario_a_plugin_reaches_nothing_but_its_package_and_the_host => a_plugin_reaches_nothing_but_its_package_and_the_host ["plugins.sandbox.a-plugin-reaches-nothing-but-its-package-and-the-host"],
     scenario_the_character_store_opens_at_login_and_keeps_plain_values => the_character_store_opens_at_login_and_keeps_plain_values ["plugins.store.the-character-store-opens-at-login-and-keeps-plain-values"],
     scenario_the_global_world_and_character_stores_keep_values_within_their_quota => the_global_world_and_character_stores_keep_values_within_their_quota ["plugins.store.the-global-world-and-character-stores-keep-values-within-their-quota"],
     scenario_timers_and_sleeping_tasks_run_on_the_frame_clock => timers_and_sleeping_tasks_run_on_the_frame_clock ["plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock"],
-    scenario_the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it => the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it ["plugins.samples.the-looter-keeps-what-its-profile-keeps-and-id-notices-reports-it"],
     scenario_a_declared_window_takes_clicks_and_changes => a_declared_window_takes_clicks_and_changes ["plugins.ui.a-declared-window-takes-clicks-and-changes"],
     scenario_tabs_a_number_and_a_choice_take_the_players_changes => tabs_a_number_and_a_choice_take_the_players_changes ["plugins.ui.tabs-a-number-and-a-choice-take-the-players-changes"],
-    scenario_the_tank_confirms_an_item_buff_by_the_items_appraisal => the_tank_confirms_an_item_buff_by_the_items_appraisal ["plugins.samples.the-tank-confirms-an-item-buff-by-the-items-appraisal"],
-    scenario_the_tank_casts_a_buff_again_until_its_effect_shows => the_tank_casts_a_buff_again_until_its_effect_shows ["plugins.samples.the-tank-casts-a-buff-again-until-its-effect-shows"],
-    scenario_the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises => the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises ["plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises"],
     scenario_the_plugin_bar_shows_each_plugin_and_toggles_its_main_window => the_plugin_bar_shows_each_plugin_and_toggles_its_main_window ["plugins.ui.the-plugin-bar-shows-each-plugin-and-toggles-its-main-window"],
     scenario_a_resizable_window_takes_the_players_size_within_its_bounds => a_resizable_window_takes_the_players_size_within_its_bounds ["plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds"],
     scenario_a_window_with_a_minimize_button_rolls_up_and_back => a_window_with_a_minimize_button_rolls_up_and_back ["plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back"],
@@ -121,33 +177,25 @@ dereth_testkit::scenarios! {
     scenario_requests_reach_only_the_listed_domains_over_https => requests_reach_only_the_listed_domains_over_https ["plugins.net.requests-reach-only-the-listed-domains-over-https"],
     scenario_a_published_policy_sets_each_domains_rule_and_denies_the_rest => a_published_policy_sets_each_domains_rule_and_denies_the_rest ["plugins.policy.a-published-policy-sets-each-domains-rule-and-denies-the-rest"],
     scenario_a_plugin_that_names_no_permission_may_do_what_each_covers => a_plugin_that_names_no_permission_may_do_what_each_covers ["plugins.permissions.a-plugin-that-names-no-permission-may-do-what-each-covers"],
-    scenario_a_world_with_no_policy_allows_every_kind_of_automation => a_world_with_no_policy_allows_every_kind_of_automation ["plugins.policy.a-world-with-no-policy-allows-every-kind-of-automation"],
     scenario_a_move_turns_toward_the_place_runs_and_stops_within_range => a_move_turns_toward_the_place_runs_and_stops_within_range ["plugins.nav.a-move-turns-toward-the-place-runs-and-stops-within-range"],
     scenario_movement_without_a_gesture_needs_its_domain_and_the_worlds_leave => movement_without_a_gesture_needs_its_domain_and_the_worlds_leave ["plugins.nav.movement-without-a-gesture-needs-its-domain-and-the-worlds-leave"],
     scenario_a_follow_holds_within_range_until_stopped => a_follow_holds_within_range_until_stopped ["plugins.nav.a-follow-holds-within-range-until-stopped"],
     scenario_a_held_motion_presses_a_movement_control_for_the_time_asked => a_held_motion_presses_a_movement_control_for_the_time_asked ["plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked"],
+    scenario_two_controls_held_together_move_the_character_on_a_diagonal => two_controls_held_together_move_the_character_on_a_diagonal ["plugins.nav.two-controls-held-together-move-the-character-on-a-diagonal"],
     scenario_a_jump_faces_its_heading_charges_for_the_time_asked_and_leaps_the_way_held => a_jump_faces_its_heading_charges_for_the_time_asked_and_leaps_the_way_held ["plugins.nav.a-jump-faces-its-heading-charges-for-the-time-asked-and-leaps-the-way-held"],
     scenario_a_path_move_runs_through_its_points_with_the_forward_key => a_path_move_runs_through_its_points_with_the_forward_key ["plugins.nav.a-path-move-runs-through-its-points-with-the-forward-key"],
+    scenario_a_move_along_through_packed_places_runs_them_as_the_places_listed => a_move_along_through_packed_places_runs_them_as_the_places_listed ["plugins.nav.a-move-along-through-packed-places-runs-them-as-the-places-listed"],
     scenario_a_move_chained_on_arrival_keeps_the_run_lock => a_move_chained_on_arrival_keeps_the_run_lock ["plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock"],
     scenario_a_vtank_route_is_walked_point_by_point => a_vtank_route_is_walked_point_by_point ["plugins.nav.a-vtank-route-is-walked-point-by-point"],
     scenario_a_journey_reaches_a_dungeon_through_the_portal_that_leads_there => a_journey_reaches_a_dungeon_through_the_portal_that_leads_there ["plugins.nav.a-journey-reaches-a-dungeon-through-the-portal-that-leads-there"],
     scenario_a_refused_portal_is_learned_and_the_journey_planned_again => a_refused_portal_is_learned_and_the_journey_planned_again ["plugins.nav.a-refused-portal-is-learned-and-the-journey-planned-again"],
     scenario_a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened => a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened ["plugins.nav.a-journey-a-door-stops-says-which-door-and-goes-through-once-it-is-opened"],
     scenario_a_plan_answers_the_journey_without_moving => a_plan_answers_the_journey_without_moving ["plugins.nav.a-plan-answers-the-journey-without-moving"],
+    scenario_a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last => a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last ["plugins.nav.a-search-finds-the-nearest-names-each-word-begins-and-goes-on-from-the-last"],
+    scenario_a_list_of_known_places_that_narrows_nothing_answers_a_page_nearest_first => a_list_of_known_places_that_narrows_nothing_answers_a_page_nearest_first ["plugins.nav.a-list-of-known-places-that-narrows-nothing-answers-a-page-nearest-first"],
     scenario_a_walking_route_goes_round_walls_and_through_doors_and_a_line_of_sight_stops_at_them => a_walking_route_goes_round_walls_and_through_doors_and_a_line_of_sight_stops_at_them ["plugins.nav.a-walking-route-goes-round-walls-and-through-doors-and-a-line-of-sight-stops-at-them"],
     scenario_a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted => a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted ["plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted"],
     scenario_a_journey_is_drawn_until_the_plugin_hides_it => a_journey_is_drawn_until_the_plugin_hides_it ["plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it"],
-    scenario_the_tank_fights_by_its_monster_list_with_debuffs_and_spells => the_tank_fights_by_its_monster_list_with_debuffs_and_spells ["plugins.samples.the-tank-fights-by-its-monster-list-with-debuffs-and-spells"],
-    scenario_the_tank_travels_to_its_hunting_place_and_hunts_there => the_tank_travels_to_its_hunting_place_and_hunts_there ["plugins.samples.the-tank-travels-to-its-hunting-place-and-hunts-there"],
-    scenario_the_tank_is_driven_by_a_vtank_meta => the_tank_is_driven_by_a_vtank_meta ["plugins.samples.the-tank-is-driven-by-a-vtank-meta"],
-    scenario_the_tank_reads_and_writes_vtank_settings_profiles => the_tank_reads_and_writes_vtank_settings_profiles ["plugins.samples.the-tank-reads-and-writes-vtank-settings-profiles"],
-    scenario_the_tank_keeps_its_buffs_up => the_tank_keeps_its_buffs_up ["plugins.samples.the-tank-keeps-its-buffs-up"],
-    scenario_the_tank_takes_the_selected_item_for_a_slot => the_tank_takes_the_selected_item_for_a_slot ["plugins.samples.the-tank-takes-the-selected-item-for-a-slot"],
-    scenario_the_tank_pauses_a_domain_it_may_not_automate_and_says_why_once => the_tank_pauses_a_domain_it_may_not_automate_and_says_why_once ["plugins.samples.the-tank-pauses-a-domain-it-may-not-automate-and-says-why-once"],
-    scenario_the_tank_recharges_by_vtanks_lists_and_refills_worn_mana => the_tank_recharges_by_vtanks_lists_and_refills_worn_mana ["plugins.samples.the-tank-recharges-by-vtanks-lists-and-refills-worn-mana"],
-    scenario_the_tank_fights_loots_its_kill_and_walks_its_route => the_tank_fights_loots_its_kill_and_walks_its_route ["plugins.samples.the-tank-fights-loots-its-kill-and-walks-its-route"],
-    scenario_the_tank_makes_a_route_in_the_game_and_walks_it_jumping_and_through_its_portal => the_tank_makes_a_route_in_the_game_and_walks_it_jumping_and_through_its_portal ["plugins.samples.the-tank-makes-a-route-in-the-game-and-walks-it-jumping-and-through-its-portal"],
-    scenario_the_tank_answers_vtanks_route_and_jump_commands => the_tank_answers_vtanks_route_and_jump_commands ["plugins.samples.the-tank-answers-vtanks-route-and-jump-commands"],
     scenario_a_plugin_is_active_only_in_the_parts_of_the_session_it_names => a_plugin_is_active_only_in_the_parts_of_the_session_it_names ["plugins.pregame.a-plugin-is-active-only-in-the-parts-of-the-session-it-names"],
     scenario_a_plugin_picks_a_character_and_retries_a_refused_entry => a_plugin_picks_a_character_and_retries_a_refused_entry ["plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry"],
     scenario_a_world_that_denies_session_control_refuses_a_plugins_entry => a_world_that_denies_session_control_refuses_a_plugins_entry ["plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry"],
@@ -166,37 +214,63 @@ dereth_testkit::scenarios! {
     scenario_a_heal_is_its_own_domain_and_a_debuff_is_cast_once_per_target => a_heal_is_its_own_domain_and_a_debuff_is_cast_once_per_target ["plugins.automation.a-heal-is-its-own-domain-and-a-debuff-is-cast-once-per-target"],
     scenario_a_plugin_crafts_by_the_worlds_recipe_answer_and_answers_its_own_craft_question => a_plugin_crafts_by_the_worlds_recipe_answer_and_answers_its_own_craft_question ["plugins.automation.a-plugin-crafts-by-the-worlds-recipe-answer-and-answers-its-own-craft-question"],
     scenario_a_plugin_answers_the_question_after_its_own_give_or_use => a_plugin_answers_the_question_after_its_own_give_or_use ["plugins.automation.a-plugin-answers-the-question-after-its-own-give-or-use"],
+    scenario_a_plugin_may_answer_a_question_put_to_the_character => a_plugin_may_answer_a_question_put_to_the_character ["plugins.automation.a-plugin-may-answer-a-question-put-to-the-character"],
+    scenario_answering_a_question_put_to_the_character_is_a_social_action => answering_a_question_put_to_the_character_is_a_social_action ["plugins.automation.answering-a-question-put-to-the-character-is-a-social-action"],
     scenario_beneficial_spells_on_another_character_are_their_own_domain => beneficial_spells_on_another_character_are_their_own_domain ["plugins.automation.beneficial-spells-on-another-character-are-their-own-domain"],
-    scenario_a_compiled_plugin_counts_what_the_same_lua_plugin_counts => a_compiled_plugin_counts_what_the_same_lua_plugin_counts ["plugins.packages.a-compiled-plugin-counts-what-the-same-lua-plugin-counts"],
     scenario_the_players_own_movement_ends_a_plugins_movement_and_comes_first => the_players_own_movement_ends_a_plugins_movement_and_comes_first ["plugins.nav.the-players-own-movement-ends-a-plugins-movement-and-comes-first"],
     scenario_a_plugins_movement_gives_way_when_the_server_takes_control => a_plugins_movement_gives_way_when_the_server_takes_control ["plugins.nav.a-plugins-movement-gives-way-when-the-server-takes-control"],
     scenario_an_unloaded_or_suspended_plugin_lets_go_of_the_character => an_unloaded_or_suspended_plugin_lets_go_of_the_character ["plugins.nav.an-unloaded-or-suspended-plugin-lets-go-of-the-character"],
     scenario_an_attack_settles_on_what_the_server_does_with_it => an_attack_settles_on_what_the_server_does_with_it ["plugins.automation.an-attack-settles-on-what-the-server-does-with-it"],
     scenario_an_attacks_swing_goes_only_at_its_target => an_attacks_swing_goes_only_at_its_target ["plugins.automation.an-attacks-swing-goes-only-at-its-target"],
+    scenario_a_plugin_reads_each_message_decoded_and_can_send_none => a_plugin_reads_each_message_decoded_and_can_send_none ["plugins.messages.a-plugin-reads-each-message-decoded-and-can-send-none"],
+    scenario_a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties => a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties ["plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties"],
+    scenario_utilitybelts_additions_to_the_expression_language_evaluate_as_documented => utilitybelts_additions_to_the_expression_language_evaluate_as_documented ["plugins.automation.utilitybelts-additions-to-the-expression-language-evaluate-as-documented"],
+    scenario_a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world => a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world ["plugins.overlay.a-plugin-draws-lines-rings-squares-text-and-nametags-in-the-world"],
+    scenario_a_plugin_draws_a_kept_path_in_the_world => a_plugin_draws_a_kept_path_in_the_world ["plugins.overlay.a-plugin-draws-a-kept-path-in-the-world"],
+    scenario_places_given_packed_draw_the_same_marks_as_the_places_listed => places_given_packed_draw_the_same_marks_as_the_places_listed ["plugins.overlay.places-given-packed-draw-the-same-marks-as-the-places-listed"],
+    scenario_a_plugins_batch_of_world_drawing_replaces_the_one_before => a_plugins_batch_of_world_drawing_replaces_the_one_before ["plugins.overlay.a-plugins-batch-of-world-drawing-replaces-the-one-before"],
+    scenario_a_canvas_and_a_chart_draw_what_a_plugin_gives_them => a_canvas_and_a_chart_draw_what_a_plugin_gives_them ["plugins.ui.a-canvas-and-a-chart-draw-what-a-plugin-gives-them"],
+    scenario_text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared => text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared ["plugins.ui.text-inputs-sliders-rich-list-cells-tooltips-and-toasts-work-as-declared"],
+    scenario_a_hotkey_runs_its_plugins_command_as_a_gesture => a_hotkey_runs_its_plugins_command_as_a_gesture ["plugins.ui.a-hotkey-runs-its-plugins-command-as-a-gesture"],
+    scenario_a_plugin_opens_and_closes_the_games_pages_after_the_players_gesture => a_plugin_opens_and_closes_the_games_pages_after_the_players_gesture ["plugins.ui.a-plugin-opens-and-closes-the-games-pages-after-the-players-gesture"],
+    scenario_a_plugin_opens_and_closes_the_fellowship_page => a_plugin_opens_and_closes_the_fellowship_page ["plugins.ui.a-plugin-opens-and-closes-the-fellowship-page"],
+    scenario_a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest => a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest ["plugins.overlay.a-mark-may-stay-on-top-of-what-stands-in-front-and-nametags-keep-to-the-nearest"],
+    scenario_a_press_on_the_map_is_heard_where_it_falls => a_press_on_the_map_is_heard_where_it_falls ["plugins.overlay.a-press-on-the-map-is-heard-where-it-falls"],
+    scenario_a_plugin_sets_a_floor_under_the_worlds_light_and_reads_the_light_drawn => a_plugin_sets_a_floor_under_the_worlds_light_and_reads_the_light_drawn ["plugins.overlay.a-plugin-sets-a-floor-under-the-worlds-light-and-reads-the-light-drawn"],
+    scenario_the_last_floor_set_under_the_worlds_light_stands_for_every_plugin => the_last_floor_set_under_the_worlds_light_stands_for_every_plugin ["plugins.overlay.the-last-floor-set-under-the-worlds-light-stands-for-every-plugin"],
+    scenario_a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops => a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops ["plugins.overlay.a-floor-under-the-worlds-light-goes-when-the-plugin-that-set-it-stops"],
+    scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
+    scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
+    scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
+    scenario_a_line_reaches_a_plugin_as_the_player_reads_it => a_line_reaches_a_plugin_as_the_player_reads_it ["plugins.chat.a-line-reaches-a-plugin-as-the-player-reads-it"],
+    scenario_a_found_plugin_is_listed_off_until_the_player_ticks_it => a_found_plugin_is_listed_off_until_the_player_ticks_it ["plugins.load.a-found-plugin-is-listed-off-until-the-player-ticks-it"],
+    scenario_the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it => the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it ["plugins.samples.the-looter-keeps-what-its-profile-keeps-and-id-notices-reports-it"],
+    scenario_the_tank_confirms_an_item_buff_by_the_items_appraisal => the_tank_confirms_an_item_buff_by_the_items_appraisal ["plugins.samples.the-tank-confirms-an-item-buff-by-the-items-appraisal"],
+    scenario_the_tank_casts_a_buff_again_until_its_effect_shows => the_tank_casts_a_buff_again_until_its_effect_shows ["plugins.samples.the-tank-casts-a-buff-again-until-its-effect-shows"],
+    scenario_the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises => the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises ["plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises"],
+    scenario_a_world_with_no_policy_allows_every_kind_of_automation => a_world_with_no_policy_allows_every_kind_of_automation ["plugins.policy.a-world-with-no-policy-allows-every-kind-of-automation"],
+    scenario_the_tank_fights_by_its_monster_list_with_debuffs_and_spells => the_tank_fights_by_its_monster_list_with_debuffs_and_spells ["plugins.samples.the-tank-fights-by-its-monster-list-with-debuffs-and-spells"],
+    scenario_the_tank_travels_to_its_hunting_place_and_hunts_there => the_tank_travels_to_its_hunting_place_and_hunts_there ["plugins.samples.the-tank-travels-to-its-hunting-place-and-hunts-there"],
+    scenario_the_tank_is_driven_by_a_vtank_meta => the_tank_is_driven_by_a_vtank_meta ["plugins.samples.the-tank-is-driven-by-a-vtank-meta"],
+    scenario_the_tank_reads_and_writes_vtank_settings_profiles => the_tank_reads_and_writes_vtank_settings_profiles ["plugins.samples.the-tank-reads-and-writes-vtank-settings-profiles"],
+    scenario_the_tank_keeps_its_buffs_up => the_tank_keeps_its_buffs_up ["plugins.samples.the-tank-keeps-its-buffs-up"],
+    scenario_the_tank_takes_the_selected_item_for_a_slot => the_tank_takes_the_selected_item_for_a_slot ["plugins.samples.the-tank-takes-the-selected-item-for-a-slot"],
+    scenario_the_tank_pauses_a_domain_it_may_not_automate_and_says_why_once => the_tank_pauses_a_domain_it_may_not_automate_and_says_why_once ["plugins.samples.the-tank-pauses-a-domain-it-may-not-automate-and-says-why-once"],
+    scenario_the_tank_recharges_by_vtanks_lists_and_refills_worn_mana => the_tank_recharges_by_vtanks_lists_and_refills_worn_mana ["plugins.samples.the-tank-recharges-by-vtanks-lists-and-refills-worn-mana"],
+    scenario_the_tank_fights_loots_its_kill_and_walks_its_route => the_tank_fights_loots_its_kill_and_walks_its_route ["plugins.samples.the-tank-fights-loots-its-kill-and-walks-its-route"],
+    scenario_the_tank_makes_a_route_in_the_game_and_walks_it_jumping_and_through_its_portal => the_tank_makes_a_route_in_the_game_and_walks_it_jumping_and_through_its_portal ["plugins.samples.the-tank-makes-a-route-in-the-game-and-walks-it-jumping-and-through-its-portal"],
+    scenario_the_tank_answers_vtanks_route_and_jump_commands => the_tank_answers_vtanks_route_and_jump_commands ["plugins.samples.the-tank-answers-vtanks-route-and-jump-commands"],
+    scenario_a_compiled_plugin_counts_what_the_same_lua_plugin_counts => a_compiled_plugin_counts_what_the_same_lua_plugin_counts ["plugins.packages.a-compiled-plugin-counts-what-the-same-lua-plugin-counts"],
     scenario_a_package_loads_whatever_signature_file_it_carries => a_package_loads_whatever_signature_file_it_carries ["plugins.packages.a-package-loads-whatever-signature-file-it-carries"],
     scenario_the_navigator_points_at_a_place_and_walks_there => the_navigator_points_at_a_place_and_walks_there ["plugins.samples.the-navigator-points-at-a-place-and-walks-there"],
     scenario_auto_login_enters_the_chosen_character_and_retries_while_it_is_still_in_the_world => auto_login_enters_the_chosen_character_and_retries_while_it_is_still_in_the_world ["plugins.samples.auto-login-enters-the-chosen-character-and-retries"],
     scenario_follow_brings_another_client_to_the_leader => follow_brings_another_client_to_the_leader ["plugins.samples.follow-brings-another-client-to-the-leader"],
-    scenario_a_plugin_reads_each_message_decoded_and_can_send_none => a_plugin_reads_each_message_decoded_and_can_send_none ["plugins.messages.a-plugin-reads-each-message-decoded-and-can-send-none"],
-    scenario_a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties => a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties ["plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties"],
     scenario_an_object_sent_again_while_held_is_still_loose_in_the_world => an_object_sent_again_while_held_is_still_loose_in_the_world ["plugins.objects.an-object-sent-again-while-held-is-still-loose-in-the-world"],
     scenario_a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options => a_plugin_reads_the_characters_fellowship_titles_augmentations_bars_and_options ["plugins.character.a-plugin-reads-the-characters-fellowship-titles-augmentations-bars-and-options"],
-    scenario_utilitybelts_additions_to_the_expression_language_evaluate_as_documented => utilitybelts_additions_to_the_expression_language_evaluate_as_documented ["plugins.automation.utilitybelts-additions-to-the-expression-language-evaluate-as-documented"],
-    scenario_a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world => a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world ["plugins.overlay.a-plugin-draws-lines-rings-squares-text-and-nametags-in-the-world"],
-    scenario_a_plugin_draws_a_kept_path_in_the_world => a_plugin_draws_a_kept_path_in_the_world ["plugins.overlay.a-plugin-draws-a-kept-path-in-the-world"],
-    scenario_a_canvas_and_a_chart_draw_what_a_plugin_gives_them => a_canvas_and_a_chart_draw_what_a_plugin_gives_them ["plugins.ui.a-canvas-and-a-chart-draw-what-a-plugin-gives-them"],
-    scenario_text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared => text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared ["plugins.ui.text-inputs-sliders-rich-list-cells-tooltips-and-toasts-work-as-declared"],
-    scenario_a_hotkey_runs_its_plugins_command_as_a_gesture => a_hotkey_runs_its_plugins_command_as_a_gesture ["plugins.ui.a-hotkey-runs-its-plugins-command-as-a-gesture"],
     scenario_a_plugin_calls_a_service_another_plugin_offers => a_plugin_calls_a_service_another_plugin_offers ["plugins.services.a-plugin-calls-a-service-another-plugin-offers"],
     scenario_a_file_the_player_picks_reaches_the_plugin_and_nothing_else_does => a_file_the_player_picks_reaches_the_plugin_and_nothing_else_does ["plugins.files.a-file-the-player-picks-reaches-the-plugin-and-nothing-else-does"],
     scenario_a_plugin_hides_and_moves_the_games_panels_and_lets_go_when_it_unloads => a_plugin_hides_and_moves_the_games_panels_and_lets_go_when_it_unloads ["plugins.ui.a-plugin-hides-and-moves-the-games-panels-and-lets-go-when-it-unloads"],
-    scenario_a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest => a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest ["plugins.overlay.a-mark-may-stay-on-top-of-what-stands-in-front-and-nametags-keep-to-the-nearest"],
-    scenario_a_press_on_the_map_is_heard_where_it_falls => a_press_on_the_map_is_heard_where_it_falls ["plugins.overlay.a-press-on-the-map-is-heard-where-it-falls"],
-}
-
-fn core(case: &str, id: &'static str) {
-    assert_case("core", case);
-    note_asserted(id);
+    scenario_a_plugin_reads_how_far_the_host_backs_each_capability => a_plugin_reads_how_far_the_host_backs_each_capability ["plugins.host.a-plugin-reads-how-far-the-host-backs-each-capability"],
 }
 
 /// A plugin audit message as the session hands it over: its type dword, then its payload.
@@ -208,55 +282,6 @@ fn ui_event<M: dereth_protocol::Message>(m: &M) -> SessionEvent {
         opcode: M::OPCODE,
         blob: w.into_inner(),
     }
-}
-
-fn the_audit_names_each_loaded_plugin_and_the_permissions_its_manifest_names() {
-    let dir = dereth_testkit::conformance::workspace_root()
-        .join(CASES_DIR)
-        .join("core/chat-filter");
-    let mut run = PluginRun::new();
-    run.load(read_package(&dir));
-    let hook = PluginHook {
-        host: run.into_host(),
-    };
-    let list = audit_reply(
-        &ui_event(&AdminQueryPluginList { context: 7 }),
-        Some(&hook as &dyn FrameHook),
-    );
-    let one = audit_reply(
-        &ui_event(&AdminQueryPlugin {
-            context: 8,
-            plugin_name: "conformance.chatfilter".into(),
-        }),
-        Some(&hook as &dyn FrameHook),
-    );
-    let listed = matches!(&list, Some(AuditReply::List(r)) if r.context == 7 && r.plugin_list == "conformance.chatfilter 0.1.0");
-    let described = matches!(&one, Some(AuditReply::One(r))
-        if r.context == 8 && r.success == 1
-            && r.name == "Conformance: chat-filter 0.1.0 (conformance.chatfilter)"
-            && r.email == "permissions: chat.filter");
-    assert!(listed && described, "list {list:?}, one {one:?}");
-    note_asserted(
-        "plugins.audit.the-audit-names-each-loaded-plugin-and-the-permissions-its-manifest-names",
-    );
-}
-
-fn a_plugin_hears_each_line_and_prints_its_own_locally() {
-    core(
-        "chat-lines",
-        "plugins.chat.a-plugin-hears-each-line-and-prints-its-own-locally",
-    );
-}
-
-fn a_plugin_hides_incoming_lines() {
-    core("chat-filter", "plugins.chat.a-plugin-hides-incoming-lines");
-}
-
-fn a_plugins_own_line_is_never_taken_for_a_command() {
-    core(
-        "chat-send",
-        "plugins.chat.a-plugins-own-line-is-never-taken-for-a-command",
-    );
 }
 
 /// A system line and a fellowship line holding web addresses, a Dereth Network channel's line,
@@ -335,80 +360,6 @@ fn a_line_reaches_a_plugin_as_the_player_reads_it() {
     note_asserted("plugins.chat.a-line-reaches-a-plugin-as-the-player-reads-it");
 }
 
-fn a_claimed_command_reaches_its_plugin_and_the_clients_own_win() {
-    core(
-        "commands",
-        "plugins.commands.a-claimed-command-reaches-its-plugin-and-the-clients-own-win",
-    );
-}
-
-fn state_changes_arrive_in_the_order_the_client_applied_them() {
-    core(
-        "events-order",
-        "plugins.events.state-changes-arrive-in-the-order-the-client-applied-them",
-    );
-}
-
-fn a_failing_or_runaway_plugin_is_suspended() {
-    assert_case("core", "faults");
-    core(
-        "budget",
-        "plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on",
-    );
-}
-
-fn a_plugin_that_needs_what_the_host_lacks_is_refused() {
-    assert_case("core", "optional-unknown");
-    core(
-        "refused",
-        "plugins.load.a-plugin-that-needs-what-the-host-lacks-is-refused-with-the-reason",
-    );
-}
-
-fn a_plugin_reaches_nothing_but_its_package_and_the_host() {
-    core(
-        "sandbox",
-        "plugins.sandbox.a-plugin-reaches-nothing-but-its-package-and-the-host",
-    );
-}
-
-fn the_character_store_opens_at_login_and_keeps_plain_values() {
-    core(
-        "store",
-        "plugins.store.the-character-store-opens-at-login-and-keeps-plain-values",
-    );
-}
-
-fn timers_and_sleeping_tasks_run_on_the_frame_clock() {
-    assert_case("core", "budget-left");
-    assert_case("core", "budget-left-compiled");
-    core(
-        "timers",
-        "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",
-    );
-}
-
-fn a_declared_window_takes_clicks_and_changes() {
-    core(
-        "ui-window",
-        "plugins.ui.a-declared-window-takes-clicks-and-changes",
-    );
-}
-
-fn a_click_loots_a_corpse_one_awaited_request_at_a_time() {
-    core(
-        "loot-by-hand",
-        "plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time",
-    );
-}
-
-fn a_trade_and_a_salvage_end_at_the_servers_word() {
-    core(
-        "trade-and-salvage",
-        "plugins.actions.a-trade-and-a-salvage-end-at-the-servers-word",
-    );
-}
-
 /// An action's promise settles on the answer to that action. After a vendor's window closes, the
 /// server refuses a tell the character sent (the one told is not there: a vendor answered by
 /// tell) while a use, a buy and a give are each waiting for their own answer: the refusal is the
@@ -460,7 +411,10 @@ commands.add("give", "", function() act_on("give", items.give({GIFT}, {FRIEND}))
                 name: "Tester the Shopkeeper".into(),
                 obj_type: item_type::CREATURE,
                 place: Some((42.2, 33.80001)),
-                vendor: Some(ScriptedVendor { buys: 0 }),
+                vendor: Some(ScriptedVendor {
+                    buys: 0,
+                    ..Default::default()
+                }),
                 ..ScriptedObject::default()
             },
             ScriptedObject {
@@ -590,6 +544,7 @@ commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
                 place: Some((42.2, 33.80001)),
                 vendor: Some(ScriptedVendor {
                     buys: item_type::MELEE_WEAPON,
+                    ..Default::default()
                 }),
                 ..ScriptedObject::default()
             },
@@ -686,174 +641,6 @@ commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
     note_asserted("plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason");
 }
 
-fn an_item_used_on_a_target_sends_one_use_with_target_and_a_wielded_caster_stays_in_hand() {
-    core(
-        "use-on",
-        "plugins.actions.an-item-used-on-a-target-sends-one-use-with-target-and-a-wielded-caster-stays-in-hand",
-    );
-}
-
-fn an_appraisal_settles_its_promise_with_what_it_told() {
-    core(
-        "appraise",
-        "plugins.actions.an-appraisal-settles-its-promise-with-what-it-told",
-    );
-}
-
-fn without_a_gesture_an_action_needs_its_domain_and_the_worlds_leave() {
-    core(
-        "gestures",
-        "plugins.actions.without-a-gesture-an-action-needs-its-domain-and-the-worlds-leave",
-    );
-}
-
-fn the_global_world_and_character_stores_keep_values_within_their_quota() {
-    core(
-        "store-scopes",
-        "plugins.store.the-global-world-and-character-stores-keep-values-within-their-quota",
-    );
-}
-
-fn tabs_a_number_and_a_choice_take_the_players_changes() {
-    assert_case("ui", "controls");
-    note_asserted("plugins.ui.tabs-a-number-and-a-choice-take-the-players-changes");
-}
-
-fn the_plugin_bar_shows_each_plugin_and_toggles_its_main_window() {
-    assert_case("ui", "bar");
-    note_asserted("plugins.ui.the-plugin-bar-shows-each-plugin-and-toggles-its-main-window");
-}
-
-fn a_resizable_window_takes_the_players_size_within_its_bounds() {
-    assert_case("ui", "resize");
-    note_asserted("plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds");
-}
-
-fn a_window_with_a_minimize_button_rolls_up_and_back() {
-    assert_case("ui", "minimize");
-    note_asserted("plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back");
-}
-
-fn a_node_stretches_across_its_container_unless_it_keeps_its_own_size() {
-    assert_case("ui", "layout-stretch");
-    note_asserted("plugins.ui.a-node-stretches-across-its-container-unless-it-keeps-its-own-size");
-}
-
-fn growing_nodes_share_the_room_left_in_proportion_within_their_bounds() {
-    assert_case("ui", "layout-grow");
-    assert_case("ui", "layout-bounds");
-    note_asserted("plugins.ui.growing-nodes-share-the-room-left-in-proportion-within-their-bounds");
-}
-
-fn a_nodes_own_width_bounds_win_over_its_least_width() {
-    assert_case("ui", "layout-width-floor");
-    note_asserted("plugins.ui.a-nodes-own-width-bounds-win-over-its-least-width");
-}
-
-fn a_button_or_toggle_shows_a_game_icon_and_a_toggle_its_state() {
-    assert_case("ui", "icon-controls");
-    note_asserted("plugins.ui.a-button-or-toggle-shows-a-game-icon-and-a-toggle-its-state");
-}
-
-fn a_canvas_that_fits_takes_the_room_left_and_draws_as_large_as_fits() {
-    assert_case("ui", "canvas-fit");
-    note_asserted("plugins.ui.a-canvas-that-fits-takes-the-room-left-and-draws-as-large-as-fits");
-}
-
-fn a_canvas_that_takes_the_pointer_hears_the_wheel_and_a_drag() {
-    assert_case("ui", "canvas-pointer");
-    note_asserted("plugins.ui.a-canvas-that-takes-the-pointer-hears-the-wheel-and-a-drag");
-}
-
-fn where_nothing_says_the_last_list_or_text_box_grows() {
-    assert_case("ui", "layout-auto");
-    note_asserted("plugins.ui.where-nothing-says-the-last-list-or-text-box-grows");
-}
-
-fn a_lists_columns_are_fixed_or_share_its_width() {
-    assert_case("ui", "layout-columns");
-    note_asserted("plugins.ui.a-lists-columns-are-fixed-or-share-its-width");
-}
-
-fn a_window_shorter_than_its_nodes_scrolls_through_them() {
-    assert_case("ui", "layout-scroll");
-    note_asserted("plugins.ui.a-window-shorter-than-its-nodes-scrolls-through-them");
-}
-
-fn with_tabs_only_the_pages_content_scrolls() {
-    assert_case("ui", "layout-tabs-scroll");
-    note_asserted("plugins.ui.with-tabs-only-the-pages-content-scrolls");
-}
-
-fn while_the_huds_are_unlocked_a_huds_controls_take_no_input() {
-    assert_case("ui", "hud-unlock");
-    note_asserted("plugins.ui.while-the-huds-are-unlocked-a-huds-controls-take-no-input");
-}
-
-fn the_spell_book_is_read_whole_or_a_page_at_a_time() {
-    core(
-        "spell-book",
-        "plugins.game.the-spell-book-is-read-whole-or-a-page-at-a-time",
-    );
-}
-
-fn a_spell_is_found_by_its_name_known_ones_first() {
-    core(
-        "spell-find",
-        "plugins.game.a-spell-is-found-by-its-name-known-ones-first",
-    );
-}
-
-/// The spec's mini-control example runs: its strip shows each switch with the icon of the spell it
-/// names, found by name (a known spell's, where one name is several spells), and a command turns a
-/// switch.
-#[test]
-fn the_mini_control_example_shows_each_switch_with_its_spells_icon() {
-    let dir =
-        dereth_testkit::conformance::workspace_root().join("docs/plugins/examples/mini-control");
-    let mut run = PluginRun::new().with_spells(
-        &[
-            (4930, "Flame Bolt I", 1),
-            (982, "Sprint Self I", 4),
-            (581, "Item Enchantment Mastery Self I", 3),
-        ],
-        false,
-    );
-    run.load(read_package(&dir));
-    run.scripted_world("Tester", Vec::new());
-    run.type_line("/mini 3");
-    run.advance(0.5);
-    assert_eq!(
-        run.status("example.mini-control"),
-        "running",
-        "{:?}",
-        run.console("example.mini-control")
-    );
-    let ui = run.ui_dump();
-    for (node, spell, on) in [
-        ("fight", 27, true),
-        ("buff", 1, true),
-        ("heal", 15, true),
-        ("move", 982, true),
-        ("loot", 581, false),
-    ] {
-        let line = ui
-            .lines()
-            .find(|l| l.contains(&format!("toggle #{node} ")))
-            .unwrap_or_else(|| panic!("no {node} in {ui}"));
-        assert!(
-            line.contains(&format!("icon={}", 0x0600_0000_u32 | spell)),
-            "{line}"
-        );
-        assert!(line.contains(&format!("value={on}")), "{line}");
-    }
-}
-
-fn a_hud_is_kept_with_its_anchor_and_changes_like_a_window() {
-    assert_case("ui", "hud");
-    note_asserted("plugins.ui.a-hud-is-kept-with-its-anchor-and-changes-like-a-window");
-}
-
 /// The sample plugins that ship with the client, together in a scripted world: each loads, and the
 /// looter, clicked with a corpse selected, opens it and keeps the pyreals and the gem its profile
 /// keeps and leaves the dagger, while ID Notices appraises what the corpse held and reports the
@@ -924,136 +711,6 @@ fn the_looter_keeps_what_its_profile_keeps_and_id_notices_reports_it() {
     );
 }
 
-fn markers_are_kept_with_what_they_mark_and_go_when_removed_or_due() {
-    assert_case("overlay", "markers");
-    note_asserted(
-        "plugins.overlay.markers-are-kept-with-what-they-mark-and-go-when-removed-or-due",
-    );
-}
-
-fn an_image_shows_a_png_from_the_package_or_one_fetched() {
-    assert_case("ui", "image");
-    note_asserted("plugins.ui.an-image-shows-a-png-from-the-package-or-one-fetched");
-}
-
-fn requests_reach_only_the_listed_domains_over_https() {
-    assert_case("core", "net");
-    assert_case("core", "net-unnamed");
-    note_asserted("plugins.net.requests-reach-only-the-listed-domains-over-https");
-}
-
-fn a_published_policy_sets_each_domains_rule_and_denies_the_rest() {
-    assert_case("core", "policy");
-    note_asserted("plugins.policy.a-published-policy-sets-each-domains-rule-and-denies-the-rest");
-}
-
-fn a_move_turns_toward_the_place_runs_and_stops_within_range() {
-    assert_case("nav", "move-to");
-    note_asserted("plugins.nav.a-move-turns-toward-the-place-runs-and-stops-within-range");
-}
-
-fn movement_without_a_gesture_needs_its_domain_and_the_worlds_leave() {
-    assert_case("nav", "automated");
-    note_asserted("plugins.nav.movement-without-a-gesture-needs-its-domain-and-the-worlds-leave");
-}
-
-fn a_follow_holds_within_range_until_stopped() {
-    assert_case("nav", "follow");
-    note_asserted("plugins.nav.a-follow-holds-within-range-until-stopped");
-}
-
-fn a_held_motion_presses_a_movement_control_for_the_time_asked() {
-    assert_case("nav", "motion");
-    note_asserted("plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked");
-}
-
-fn a_jump_faces_its_heading_charges_for_the_time_asked_and_leaps_the_way_held() {
-    assert_case("nav", "jump");
-    note_asserted(
-        "plugins.nav.a-jump-faces-its-heading-charges-for-the-time-asked-and-leaps-the-way-held",
-    );
-}
-
-fn a_path_move_runs_through_its_points_with_the_forward_key() {
-    assert_case("nav", "move-along");
-    note_asserted("plugins.nav.a-path-move-runs-through-its-points-with-the-forward-key");
-}
-
-fn a_move_chained_on_arrival_keeps_the_run_lock() {
-    assert_case("nav", "move-chain");
-    note_asserted("plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock");
-}
-
-fn a_vtank_route_is_walked_point_by_point() {
-    assert_case("nav", "route");
-    note_asserted("plugins.nav.a-vtank-route-is-walked-point-by-point");
-}
-
-fn a_journey_reaches_a_dungeon_through_the_portal_that_leads_there() {
-    assert_case("nav", "journey");
-    note_asserted("plugins.nav.a-journey-reaches-a-dungeon-through-the-portal-that-leads-there");
-}
-
-fn a_refused_portal_is_learned_and_the_journey_planned_again() {
-    assert_case("nav", "journey-refused");
-    note_asserted("plugins.nav.a-refused-portal-is-learned-and-the-journey-planned-again");
-}
-
-fn a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened() {
-    assert_case("nav", "journey-door");
-    note_asserted(
-        "plugins.nav.a-journey-a-door-stops-says-which-door-and-goes-through-once-it-is-opened",
-    );
-}
-
-fn a_plan_answers_the_journey_without_moving() {
-    assert_case("nav", "journey-plan");
-    note_asserted("plugins.nav.a-plan-answers-the-journey-without-moving");
-}
-
-fn a_walking_route_goes_round_walls_and_through_doors_and_a_line_of_sight_stops_at_them() {
-    assert_case("nav", "path");
-    note_asserted(
-        "plugins.nav.a-walking-route-goes-round-walls-and-through-doors-and-a-line-of-sight-stops-at-them",
-    );
-}
-
-fn a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted() {
-    assert_case("nav", "journey-automated");
-    assert_case("nav", "journey-stop");
-    note_asserted("plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted");
-}
-
-fn a_journey_is_drawn_until_the_plugin_hides_it() {
-    assert_case("overlay", "journey");
-    assert_case("overlay", "journey-hidden");
-    note_asserted("plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it");
-}
-
-fn a_plugin_is_active_only_in_the_parts_of_the_session_it_names() {
-    assert_case("pregame", "contexts");
-    note_asserted("plugins.pregame.a-plugin-is-active-only-in-the-parts-of-the-session-it-names");
-}
-
-fn a_plugin_picks_a_character_and_retries_a_refused_entry() {
-    assert_case("pregame", "auto-login");
-    note_asserted("plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry");
-}
-
-fn a_world_that_denies_session_control_refuses_a_plugins_entry() {
-    assert_case("pregame", "denied");
-    note_asserted("plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry");
-}
-
-/// A world that publishes no policy allows every kind of automation, with a gesture or without,
-/// and session control too: a plugin hears so, and a published policy that names none denies them.
-fn a_plugin_that_names_no_permission_may_do_what_each_covers() {
-    core(
-        "unasked",
-        "plugins.permissions.a-plugin-that-names-no-permission-may-do-what-each-covers",
-    );
-}
-
 fn a_world_with_no_policy_allows_every_kind_of_automation() {
     let mut run = PluginRun::new();
     let open = run.host().policy().clone();
@@ -1067,50 +724,6 @@ fn a_world_with_no_policy_allows_every_kind_of_automation() {
         assert!(!closed.allows(d, true), "{d:?} denied when not named");
     }
     note_asserted("plugins.policy.a-world-with-no-policy-allows-every-kind-of-automation");
-}
-
-/// Two clients on one bus, each with the peers case loaded: a message the leader sends reaches
-/// the follower's copy with the leader's character, and not the leader's own; a third client
-/// beyond a world's cap of one is not heard.
-fn a_plugin_hears_its_copies_in_the_other_clients() {
-    use dereth_plugin_host::LocalBus;
-    let dir = dereth_testkit::conformance::workspace_root()
-        .join(CASES_DIR)
-        .join("peers")
-        .join("echo");
-    let bus = LocalBus::new();
-    let client = |name: &str, cap: Option<u32>| {
-        let mut run = PluginRun::new().with_peers(Box::new(bus.endpoint()));
-        if let Some(c) = cap {
-            let mut p = dereth_plugin_api::WorldPolicy::unpublished();
-            p.peers_local = Some(c);
-            run.host().set_world_policy(p);
-        }
-        run.load(read_package(&dir));
-        run.scripted_world(name, Vec::new());
-        run
-    };
-    let mut leader = client("Leader", None);
-    let mut follower = client("Follower", Some(1));
-    let mut third = client("Third", None);
-    leader.type_line("/hello");
-    third.type_line("/hello");
-    for run in [&mut leader, &mut follower, &mut third] {
-        run.advance(0.2);
-    }
-    let heard = follower.console("conformance.peers");
-    assert_eq!(
-        heard,
-        ["heard\tLeader\tgreet\t1\tLeader"],
-        "the follower hears the leader, and not the third client beyond its world's cap of one"
-    );
-    assert_eq!(
-        leader.console("conformance.peers"),
-        ["heard\tThird\tgreet\t1\tThird"],
-        "the leader hears the third client, never itself"
-    );
-    // The case's name, for the census of cases: "echo".
-    note_asserted("plugins.peers.a-plugin-hears-its-copies-in-the-other-clients");
 }
 
 fn samples() -> std::path::PathBuf {
@@ -1340,64 +953,6 @@ fn follow_brings_another_client_to_the_leader() {
     note_asserted("plugins.samples.follow-brings-another-client-to-the-leader");
 }
 
-fn a_plugin_fights_through_the_combat_controls() {
-    assert_case("automation", "combat");
-    note_asserted("plugins.automation.a-plugin-fights-through-the-combat-controls");
-}
-
-fn a_player_killers_automation_stops_where_the_world_says() {
-    assert_case("automation", "pk");
-    note_asserted("plugins.automation.a-player-killers-automation-stops-where-the-world-says");
-}
-
-fn read_parity_limits_a_search_to_the_radar_and_the_pack() {
-    assert_case("automation", "parity");
-    note_asserted("plugins.automation.read-parity-limits-a-search-to-the-radar-and-the-pack");
-}
-
-fn a_meta_runs_its_states_rules_on_a_timer() {
-    assert_case("automation", "meta");
-    note_asserted("plugins.automation.a-meta-runs-its-states-rules-on-a-timer");
-}
-
-fn portal_space_and_death_are_heard_in_order() {
-    assert_case("automation", "portal-death");
-    note_asserted("plugins.automation.portal-space-and-death-are-heard-in-order");
-}
-
-fn a_watchdog_moves_a_still_meta_on() {
-    assert_case("automation", "watchdog");
-    note_asserted("plugins.automation.a-watchdog-moves-a-still-meta-on");
-}
-
-fn expressions_evaluate_in_vtanks_language() {
-    assert_case("automation", "expressions");
-    note_asserted("plugins.automation.expressions-evaluate-in-vtanks-language");
-}
-
-fn a_vtank_meta_file_imports_and_runs_in_vtanks_order() {
-    assert_case("automation", "met-import");
-    assert_case("automation", "meta-once");
-    note_asserted("plugins.automation.a-vtank-meta-file-imports-and-runs-in-vtanks-order");
-}
-
-fn a_vtank_meta_file_read_as_data_writes_back_as_vtank_writes_it() {
-    assert_case("automation", "met-write");
-    note_asserted(
-        "plugins.automation.a-vtank-meta-file-read-as-data-writes-back-as-vtank-writes-it",
-    );
-}
-
-fn stopping_and_letting_go_are_always_allowed() {
-    assert_case("automation", "let-go");
-    note_asserted("plugins.automation.stopping-and-letting-go-are-always-allowed");
-}
-
-fn stopping_an_attack_cancels_it_and_fails_its_promise() {
-    assert_case("automation", "combat-stop");
-    note_asserted("plugins.automation.stopping-an-attack-cancels-it-and-fails-its-promise");
-}
-
 /// The test suite's compiled plugin (the XP Meter compiled from Rust to WebAssembly) and the Lua
 /// XP Meter, loaded together over a recorded session, answer their commands (`/xpc` and `/xp`)
 /// with the same line and show the same total in their windows.
@@ -1436,56 +991,6 @@ fn a_compiled_plugin_counts_what_the_same_lua_plugin_counts() {
 fn compiled_fixture() -> std::path::PathBuf {
     dereth_testkit::conformance::workspace_root()
         .join("dereth/testkit/tests/fixtures/compiled-plugin")
-}
-
-fn the_players_own_movement_ends_a_plugins_movement_and_comes_first() {
-    assert_case("nav", "player-first");
-    assert_case("nav", "player-yield");
-    note_asserted("plugins.nav.the-players-own-movement-ends-a-plugins-movement-and-comes-first");
-}
-
-fn a_plugins_movement_gives_way_when_the_server_takes_control() {
-    assert_case("nav", "server-control");
-    note_asserted("plugins.nav.a-plugins-movement-gives-way-when-the-server-takes-control");
-}
-
-fn an_unloaded_or_suspended_plugin_lets_go_of_the_character() {
-    assert_case("nav", "released");
-    assert_case("nav", "suspended");
-    assert_case("automation", "attack-released");
-    note_asserted("plugins.nav.an-unloaded-or-suspended-plugin-lets-go-of-the-character");
-}
-
-fn an_attack_settles_on_what_the_server_does_with_it() {
-    assert_case("automation", "attack-outcomes");
-    note_asserted("plugins.automation.an-attack-settles-on-what-the-server-does-with-it");
-}
-
-fn an_attacks_swing_goes_only_at_its_target() {
-    assert_case("automation", "attack-target");
-    note_asserted("plugins.automation.an-attacks-swing-goes-only-at-its-target");
-}
-
-fn a_plugin_crafts_by_the_worlds_recipe_answer_and_answers_its_own_craft_question() {
-    assert_case("automation", "craft");
-    note_asserted("plugins.automation.a-plugin-crafts-by-the-worlds-recipe-answer-and-answers-its-own-craft-question");
-}
-
-fn a_plugin_answers_the_question_after_its_own_give_or_use() {
-    assert_case("automation", "confirm");
-    note_asserted("plugins.automation.a-plugin-answers-the-question-after-its-own-give-or-use");
-}
-
-fn a_heal_is_its_own_domain_and_a_debuff_is_cast_once_per_target() {
-    assert_case("automation", "heal-debuff");
-    note_asserted(
-        "plugins.automation.a-heal-is-its-own-domain-and-a-debuff-is-cast-once-per-target",
-    );
-}
-
-fn beneficial_spells_on_another_character_are_their_own_domain() {
-    assert_case("automation", "support");
-    note_asserted("plugins.automation.beneficial-spells-on-another-character-are-their-own-domain");
 }
 
 /// A package carrying a `plugin.sig` file loads as any other: the file is just a file in it, read
@@ -2714,20 +2219,6 @@ fn the_tank_is_driven_by_a_vtank_meta() {
 
 // The `#[test]` beside each, which runs it and checks its declaration.
 
-fn a_plugin_reads_each_message_decoded_and_can_send_none() {
-    core(
-        "messages",
-        "plugins.messages.a-plugin-reads-each-message-decoded-and-can-send-none",
-    );
-}
-
-fn a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties() {
-    core(
-        "objects",
-        "plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties",
-    );
-}
-
 /// A life stone on the ground, created once and then sent again with the same instance while the
 /// client holds it, as a server does when the player comes back after it forgot the stone: a
 /// plugin reads it as loose in the world each time, with no container, wielder or slot, finds it
@@ -2827,7 +2318,8 @@ commands.add("show", "the character", function()
 	local t = game.player.titles
 	print("titles", t.current, #t.list)
 	local a = game.player.augmentations
-	print("augmentations", a.increased_carrying_capacity, a.bonus_xp, a.stat)
+	print("augmentations", a.increased_carrying_capacity, a.bonus_xp, a.innate_strength, a.resistance_slash,
+		a.stat, a.innate_family, a.resistance_family, a.luminance_all_skills, a.luminance_surge_effect_rating)
 	local bars = game.player.spell_bars
 	print("bars", #bars, #bars[1], bars[1][1], bars[2][1])
 	local o = game.player.options
@@ -2894,6 +2386,20 @@ end)
         if let Some(q) = w.player_qualities_mut() {
             q.set(StatKey::new(StatType::Int, 230), StatValue::Int(1));
             q.set(StatKey::new(StatType::Int, 234), StatValue::Int(3));
+            // The gem's own property and the server's family counts are no augmentation the
+            // character holds, and the game's panel lists none of them.
+            // As the panel's luminance list: 365 is on it, 337 isn't.
+            for (property, value) in [
+                (215, 6),
+                (217, 2),
+                (239, 1),
+                (218, 2),
+                (240, 1),
+                (365, 2),
+                (337, 1),
+            ] {
+                q.set(StatKey::new(StatType::Int, property), StatValue::Int(value));
+            }
         }
         w.player_system.spell_tabs = vec![vec![1, 2], vec![1133], Vec::new()];
     }
@@ -2907,7 +2413,7 @@ end)
             "fellow\tFriend\t12\t40\t100\t80",
             "fellow health\ttrue",
             "titles\t7\t3",
-            "augmentations\t1\t3\tnil",
+            "augmentations\t1\t3\t2\t1\tnil\tnil\tnil\t2\tnil",
             "bars\t8\t2\t1\t1133",
             "options\tboolean\ttrue",
             "attributes\t6\tstrength",
@@ -2917,44 +2423,6 @@ end)
     note_asserted(
         "plugins.character.a-plugin-reads-the-characters-fellowship-titles-augmentations-bars-and-options",
     );
-}
-
-fn utilitybelts_additions_to_the_expression_language_evaluate_as_documented() {
-    assert_case("automation", "expressions-ub");
-    note_asserted(
-        "plugins.automation.utilitybelts-additions-to-the-expression-language-evaluate-as-documented",
-    );
-}
-
-fn a_plugin_draws_a_kept_path_in_the_world() {
-    assert_case("overlay", "path");
-    assert_case("overlay", "journey-own-path");
-    assert_case("overlay", "path-replaced");
-    note_asserted("plugins.overlay.a-plugin-draws-a-kept-path-in-the-world");
-}
-
-fn a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world() {
-    assert_case("overlay", "shapes");
-    note_asserted(
-        "plugins.overlay.a-plugin-draws-lines-rings-squares-text-and-nametags-in-the-world",
-    );
-}
-
-fn a_canvas_and_a_chart_draw_what_a_plugin_gives_them() {
-    assert_case("ui", "canvas");
-    note_asserted("plugins.ui.a-canvas-and-a-chart-draw-what-a-plugin-gives-them");
-}
-
-fn text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared() {
-    assert_case("ui", "inputs");
-    note_asserted(
-        "plugins.ui.text-inputs-sliders-rich-list-cells-tooltips-and-toasts-work-as-declared",
-    );
-}
-
-fn a_hotkey_runs_its_plugins_command_as_a_gesture() {
-    assert_case("ui", "hotkeys");
-    note_asserted("plugins.ui.a-hotkey-runs-its-plugins-command-as-a-gesture");
 }
 
 fn a_plugin_calls_a_service_another_plugin_offers() {
@@ -3138,6 +2606,1004 @@ end)
     );
 }
 
+/// Every other run gives an entry far longer than the host's own budget: a handler that works for
+/// many of the host's budgets runs to its end, and the plugin is not faulted for it.
+#[test]
+fn a_run_lets_an_entry_run_far_past_the_hosts_own_budget() {
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "long".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.long\"\nname = \"Long\"\nversion = \"1.0.0\"\napi = \"0.4\"\ncontexts = [\"pregame\", \"world\"]\n"
+                    .to_vec(),
+            ),
+            (
+                "main.lua".to_owned(),
+                b"task.after(100, function()\n\tlocal n = 0\n\tfor j = 1, 2000000 do n = n + j end\n\tprint(\"done\", n)\nend)\n"
+                    .to_vec(),
+            ),
+        ]
+        .into(),
+    });
+    run.advance(0.5);
+    assert_eq!(run.console("test.long"), ["done\t2000001000000"]);
+    assert_eq!(run.status("test.long"), "running");
+}
+
+/// The generated WIT is WIT: a WIT parser reads each game's package, with the records of its
+/// events' data, and Dereth's with those of the operations' results.
+#[test]
+fn the_generated_wit_reads_as_wit_with_a_record_for_each_events_data() {
+    use dereth_plugin_api::{schema, Game};
+    for game in Game::ALL {
+        let mut resolve = wit_parser::Resolve::default();
+        let package = resolve
+            .push_str(format!("{}.wit", game.name()), &schema::wit(game))
+            .unwrap_or_else(|e| panic!("{}'s WIT does not read: {e:?}", game.title()));
+        let events = resolve.packages[package]
+            .interfaces
+            .get("events")
+            .copied()
+            .unwrap_or_else(|| panic!("{}'s events", game.title()));
+        let types = &resolve.interfaces[events].types;
+        let names: &[&str] = match game {
+            Game::Dereth => &[
+                "chat-line",
+                "ui-immediate-input",
+                "nav-journey-leg",
+                "place",
+                "message",
+            ],
+            Game::Auberean => &[
+                "chat-line",
+                "notice-store",
+                "store",
+                "examination-line",
+                "text-ref",
+            ],
+        };
+        for name in names {
+            assert!(types.contains_key(*name), "{}: {name}", game.title());
+        }
+        let results = resolve.packages[package].interfaces.get("results").copied();
+        assert_eq!(
+            results.is_some(),
+            game.declares_results(),
+            "{}",
+            game.title()
+        );
+        if let Some(results) = results {
+            let types = &resolve.interfaces[results].types;
+            for name in ["vendor-info", "vendor-row", "spell", "inventory-items"] {
+                assert!(types.contains_key(name), "{name}");
+            }
+        }
+    }
+}
+
+fn core(case: &str, id: &'static str) {
+    assert_case("core", case);
+    note_asserted(id);
+}
+
+fn the_audit_names_each_loaded_plugin_and_the_permissions_its_manifest_names() {
+    let dir = dereth_testkit::conformance::case("core", "chat-filter").dir;
+    let mut run = PluginRun::new();
+    run.load(read_package(&dir));
+    let hook = PluginHook {
+        host: run.into_host(),
+    };
+    let list = audit_reply(
+        &ui_event(&AdminQueryPluginList { context: 7 }),
+        Some(&hook as &dyn FrameHook),
+    );
+    let one = audit_reply(
+        &ui_event(&AdminQueryPlugin {
+            context: 8,
+            plugin_name: "conformance.chatfilter".into(),
+        }),
+        Some(&hook as &dyn FrameHook),
+    );
+    let listed = matches!(&list, Some(AuditReply::List(r)) if r.context == 7 && r.plugin_list == "conformance.chatfilter 0.1.0");
+    let described = matches!(&one, Some(AuditReply::One(r))
+        if r.context == 8 && r.success == 1
+            && r.name == "Conformance: chat-filter 0.1.0 (conformance.chatfilter)"
+            && r.email == "permissions: chat.filter");
+    assert!(listed && described, "list {list:?}, one {one:?}");
+    note_asserted(
+        "plugins.audit.the-audit-names-each-loaded-plugin-and-the-permissions-its-manifest-names",
+    );
+}
+
+fn a_plugin_hears_each_line_and_prints_its_own_locally() {
+    core(
+        "chat-lines",
+        "plugins.chat.a-plugin-hears-each-line-and-prints-its-own-locally",
+    );
+}
+
+fn a_plugin_hides_incoming_lines() {
+    core("chat-filter", "plugins.chat.a-plugin-hides-incoming-lines");
+}
+
+fn a_plugins_own_line_is_never_taken_for_a_command() {
+    core(
+        "chat-send",
+        "plugins.chat.a-plugins-own-line-is-never-taken-for-a-command",
+    );
+}
+
+fn a_claimed_command_reaches_its_plugin_and_the_clients_own_win() {
+    core(
+        "commands",
+        "plugins.commands.a-claimed-command-reaches-its-plugin-and-the-clients-own-win",
+    );
+}
+
+fn state_changes_arrive_in_the_order_the_client_applied_them() {
+    core(
+        "events-order",
+        "plugins.events.state-changes-arrive-in-the-order-the-client-applied-them",
+    );
+}
+
+fn a_plugin_reads_the_character_animating_through_a_stance_change() {
+    core(
+        "animating",
+        "plugins.player.the-character-reads-animating-while-a-motion-it-was-given-plays",
+    );
+}
+
+fn a_failing_or_runaway_plugin_is_suspended() {
+    assert_case("core", "faults");
+    core(
+        "budget",
+        "plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on",
+    );
+}
+
+fn a_plugin_that_needs_what_the_host_lacks_is_refused() {
+    assert_case("core", "optional-unknown");
+    core(
+        "refused",
+        "plugins.load.a-plugin-that-needs-what-the-host-lacks-is-refused-with-the-reason",
+    );
+}
+
+fn a_one_x_host_runs_a_zero_x_plugin_as_one_for_one_zero() {
+    core(
+        "api-zero-as-one",
+        "plugins.load.a-one-x-host-runs-a-plugin-for-any-zero-x-as-one-for-one-zero",
+    );
+}
+
+fn a_manifest_naming_an_x_capability_is_refused() {
+    core(
+        "x-capability",
+        "plugins.load.a-manifest-naming-an-x-capability-is-refused",
+    );
+}
+
+fn a_plugin_for_a_newer_contract_is_refused_for_its_version_first() {
+    core(
+        "api-too-new",
+        "plugins.load.a-plugin-for-a-newer-contract-is-refused-for-its-version-first",
+    );
+}
+
+fn from_one_zero_a_plugin_meets_only_the_contract_it_declares() {
+    assert_case("core", "api-gate-draft");
+    core(
+        "api-gate",
+        "plugins.host.from-one-zero-a-plugin-meets-only-the-contract-it-declares",
+    );
+}
+
+fn a_plugin_reaches_nothing_but_its_package_and_the_host() {
+    core(
+        "sandbox",
+        "plugins.sandbox.a-plugin-reaches-nothing-but-its-package-and-the-host",
+    );
+}
+
+fn the_character_store_opens_at_login_and_keeps_plain_values() {
+    core(
+        "store",
+        "plugins.store.the-character-store-opens-at-login-and-keeps-plain-values",
+    );
+}
+
+fn timers_and_sleeping_tasks_run_on_the_frame_clock() {
+    assert_case("core", "budget-left");
+    assert_case("core", "budget-left-compiled");
+    core(
+        "timers",
+        "plugins.tasks.timers-and-sleeping-tasks-run-on-the-frame-clock",
+    );
+}
+
+fn a_declared_window_takes_clicks_and_changes() {
+    core(
+        "ui-window",
+        "plugins.ui.a-declared-window-takes-clicks-and-changes",
+    );
+}
+
+fn a_click_loots_a_corpse_one_awaited_request_at_a_time() {
+    core(
+        "loot-by-hand",
+        "plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time",
+    );
+}
+
+fn a_plugin_closes_the_container_it_opened_and_clears_the_selection() {
+    core(
+        "close-and-clear",
+        "plugins.actions.a-plugin-closes-the-container-it-opened-and-clears-the-selection",
+    );
+}
+
+fn a_trade_and_a_salvage_end_at_the_servers_word() {
+    core(
+        "trade-and-salvage",
+        "plugins.actions.a-trade-and-a-salvage-end-at-the-servers-word",
+    );
+}
+
+/// Each capability the host says it has lets a plugin hear every event it brings; the case's table
+/// of them is the plugin API's ([`HostCapability::events`]).
+fn every_capability_a_host_names_is_backed() {
+    use dereth_plugin_api::HostCapability;
+    let main = std::fs::read_to_string(
+        dereth_testkit::conformance::case("core", "capabilities-backed")
+            .dir
+            .join("main.lua"),
+    )
+    .expect("the case's plugin");
+    let mut rows = 0;
+    for c in HostCapability::ALL
+        .iter()
+        .filter(|c| !c.events().is_empty())
+    {
+        let quoted: Vec<String> = c.events().iter().map(|e| format!("\"{e}\"")).collect();
+        let row = format!("[\"{}\"] = {{ {} }},", c.name(), quoted.join(", "));
+        assert!(main.contains(&row), "the case's table lacks {row}");
+        rows += 1;
+    }
+    assert_eq!(
+        main.matches("] = {").count(),
+        rows,
+        "the case's table has a row of its own"
+    );
+    core(
+        "capabilities-backed",
+        "plugins.host.every-capability-a-host-names-is-backed",
+    );
+}
+
+fn a_plugin_reads_a_vendors_terms_and_hears_its_list_change() {
+    core(
+        "vendor-terms",
+        "plugins.actions.a-plugin-reads-a-vendors-terms-and-hears-its-list-change",
+    );
+}
+
+fn an_item_used_on_a_target_sends_one_use_with_target_and_a_wielded_caster_stays_in_hand() {
+    core(
+        "use-on",
+        "plugins.actions.an-item-used-on-a-target-sends-one-use-with-target-and-a-wielded-caster-stays-in-hand",
+    );
+}
+
+fn an_appraisal_settles_its_promise_with_what_it_told() {
+    core(
+        "appraise",
+        "plugins.actions.an-appraisal-settles-its-promise-with-what-it-told",
+    );
+}
+
+fn without_a_gesture_an_action_needs_its_domain_and_the_worlds_leave() {
+    core(
+        "gestures",
+        "plugins.actions.without-a-gesture-an-action-needs-its-domain-and-the-worlds-leave",
+    );
+}
+
+fn a_plugin_works_the_camera_only_when_its_manifest_names_ui_camera() {
+    assert_case("overlay", "camera-unnamed");
+    assert_case("overlay", "camera");
+    note_asserted("plugins.ui.a-plugin-works-the-camera-only-when-its-manifest-names-ui-camera");
+}
+
+fn the_players_pick_in_the_world_tells_the_object_and_leaves_the_selection() {
+    assert_case("overlay", "world-pick");
+    note_asserted(
+        "plugins.events.the-players-pick-in-the-world-tells-the-object-and-leaves-the-selection",
+    );
+}
+
+fn an_item_moved_into_a_container_goes_to_the_place_its_slot_names_counting_from_one() {
+    core(
+        "move-slot",
+        "plugins.actions.an-item-moved-into-a-container-goes-to-the-place-its-slot-names-counting-from-one",
+    );
+}
+
+fn a_give_to_an_object_the_world_does_not_hold_is_refused_and_the_item_stays() {
+    core(
+        "give-absent",
+        "plugins.actions.a-give-to-an-object-the-world-does-not-hold-is-refused-and-the-item-stays",
+    );
+}
+
+fn a_plugin_changes_the_shortcut_bar_only_after_the_players_gesture() {
+    core(
+        "shortcuts",
+        "plugins.actions.a-plugin-changes-the-shortcut-bar-only-after-the-players-gesture",
+    );
+}
+
+fn a_plugin_reads_the_shortcut_bar_hears_it_change_and_uses_a_slot_without_a_gesture() {
+    core(
+        "toolbar",
+        "plugins.actions.a-plugin-reads-the-shortcut-bar-hears-it-change-and-uses-a-slot-without-a-gesture",
+    );
+}
+
+fn a_plugin_gives_a_key_the_player_pressed_to_an_action_taking_it_from_whatever_had_it() {
+    core(
+        "bindings",
+        "plugins.bindings.a-plugin-gives-a-key-the-player-pressed-to-an-action-taking-it-from-whatever-had-it",
+    );
+}
+
+fn a_key_given_to_a_plugins_command_runs_it_as_a_gesture_and_comes_off_what_had_it() {
+    core(
+        "command-keys",
+        "plugins.bindings.a-key-given-to-a-plugins-command-runs-it-as-a-gesture-and-comes-off-what-had-it",
+    );
+}
+
+fn a_skill_is_trained_only_after_the_players_gesture_at_its_price_in_credits() {
+    core(
+        "train-skill",
+        "plugins.actions.a-skill-is-trained-only-after-the-players-gesture-at-its-price-in-credits",
+    );
+}
+
+fn the_global_world_and_character_stores_keep_values_within_their_quota() {
+    core(
+        "store-scopes",
+        "plugins.store.the-global-world-and-character-stores-keep-values-within-their-quota",
+    );
+}
+
+fn tabs_a_number_and_a_choice_take_the_players_changes() {
+    assert_case("ui", "controls");
+    note_asserted("plugins.ui.tabs-a-number-and-a-choice-take-the-players-changes");
+}
+
+fn the_plugin_bar_shows_each_plugin_and_toggles_its_main_window() {
+    assert_case("ui", "bar");
+    note_asserted("plugins.ui.the-plugin-bar-shows-each-plugin-and-toggles-its-main-window");
+}
+
+fn a_plugin_opens_and_closes_the_games_pages_after_the_players_gesture() {
+    assert_case("ui", "retail-pages");
+    note_asserted("plugins.ui.a-plugin-opens-and-closes-the-games-pages-after-the-players-gesture");
+}
+
+fn a_plugin_opens_and_closes_the_fellowship_page() {
+    assert_case("ui", "fellowship-page");
+    note_asserted("plugins.ui.a-plugin-opens-and-closes-the-fellowship-page");
+}
+
+fn a_resizable_window_takes_the_players_size_within_its_bounds() {
+    assert_case("ui", "resize");
+    note_asserted("plugins.ui.a-resizable-window-takes-the-players-size-within-its-bounds");
+}
+
+fn a_window_with_a_minimize_button_rolls_up_and_back() {
+    assert_case("ui", "minimize");
+    note_asserted("plugins.ui.a-window-with-a-minimize-button-rolls-up-and-back");
+}
+
+fn a_node_stretches_across_its_container_unless_it_keeps_its_own_size() {
+    assert_case("ui", "layout-stretch");
+    note_asserted("plugins.ui.a-node-stretches-across-its-container-unless-it-keeps-its-own-size");
+}
+
+fn growing_nodes_share_the_room_left_in_proportion_within_their_bounds() {
+    assert_case("ui", "layout-grow");
+    assert_case("ui", "layout-bounds");
+    note_asserted("plugins.ui.growing-nodes-share-the-room-left-in-proportion-within-their-bounds");
+}
+
+fn a_nodes_own_width_bounds_win_over_its_least_width() {
+    assert_case("ui", "layout-width-floor");
+    note_asserted("plugins.ui.a-nodes-own-width-bounds-win-over-its-least-width");
+}
+
+fn a_button_or_toggle_shows_a_game_icon_and_a_toggle_its_state() {
+    assert_case("ui", "icon-controls");
+    note_asserted("plugins.ui.a-button-or-toggle-shows-a-game-icon-and-a-toggle-its-state");
+}
+
+fn a_canvas_that_fits_takes_the_room_left_and_draws_as_large_as_fits() {
+    assert_case("ui", "canvas-fit");
+    note_asserted("plugins.ui.a-canvas-that-fits-takes-the-room-left-and-draws-as-large-as-fits");
+}
+
+fn a_canvas_that_takes_the_pointer_hears_the_wheel_and_a_drag() {
+    assert_case("ui", "canvas-pointer");
+    note_asserted("plugins.ui.a-canvas-that-takes-the-pointer-hears-the-wheel-and-a-drag");
+}
+
+fn where_nothing_says_the_last_list_or_text_box_grows() {
+    assert_case("ui", "layout-auto");
+    note_asserted("plugins.ui.where-nothing-says-the-last-list-or-text-box-grows");
+}
+
+fn a_lists_columns_are_fixed_or_share_its_width() {
+    assert_case("ui", "layout-columns");
+    note_asserted("plugins.ui.a-lists-columns-are-fixed-or-share-its-width");
+}
+
+fn a_window_shorter_than_its_nodes_scrolls_through_them() {
+    assert_case("ui", "layout-scroll");
+    note_asserted("plugins.ui.a-window-shorter-than-its-nodes-scrolls-through-them");
+}
+
+fn with_tabs_only_the_pages_content_scrolls() {
+    assert_case("ui", "layout-tabs-scroll");
+    note_asserted("plugins.ui.with-tabs-only-the-pages-content-scrolls");
+}
+
+fn while_the_huds_are_unlocked_a_huds_controls_take_no_input() {
+    assert_case("ui", "hud-unlock");
+    note_asserted("plugins.ui.while-the-huds-are-unlocked-a-huds-controls-take-no-input");
+}
+
+fn the_spell_book_is_read_whole_or_a_page_at_a_time() {
+    core(
+        "spell-book",
+        "plugins.game.the-spell-book-is-read-whole-or-a-page-at-a-time",
+    );
+}
+
+fn a_spell_is_found_by_its_name_known_ones_first() {
+    core(
+        "spell-find",
+        "plugins.game.a-spell-is-found-by-its-name-known-ones-first",
+    );
+}
+
+/// The spec's mini-control example runs: its strip shows each switch with the icon of the spell it
+/// names, found by name (a known spell's, where one name is several spells), and a command turns a
+/// switch.
+#[test]
+fn the_mini_control_example_shows_each_switch_with_its_spells_icon() {
+    let dir =
+        dereth_testkit::conformance::workspace_root().join("docs/plugins/examples/mini-control");
+    let mut run = PluginRun::new().with_spells(
+        &[
+            (4930, "Flame Bolt I", 1),
+            (982, "Sprint Self I", 4),
+            (581, "Item Enchantment Mastery Self I", 3),
+        ],
+        false,
+    );
+    run.load(read_package(&dir));
+    run.scripted_world("Tester", Vec::new());
+    run.type_line("/mini 3");
+    run.advance(0.5);
+    assert_eq!(
+        run.status("example.mini-control"),
+        "running",
+        "{:?}",
+        run.console("example.mini-control")
+    );
+    let ui = run.ui_dump();
+    for (node, spell, on) in [
+        ("fight", 27, true),
+        ("buff", 1, true),
+        ("heal", 15, true),
+        ("move", 982, true),
+        ("loot", 581, false),
+    ] {
+        let line = ui
+            .lines()
+            .find(|l| l.contains(&format!("toggle #{node} ")))
+            .unwrap_or_else(|| panic!("no {node} in {ui}"));
+        assert!(
+            line.contains(&format!("icon={}", 0x0600_0000_u32 | spell)),
+            "{line}"
+        );
+        assert!(line.contains(&format!("value={on}")), "{line}");
+    }
+}
+
+fn a_hud_is_kept_with_its_anchor_and_changes_like_a_window() {
+    assert_case("ui", "hud");
+    note_asserted("plugins.ui.a-hud-is-kept-with-its-anchor-and-changes-like-a-window");
+}
+
+fn markers_are_kept_with_what_they_mark_and_go_when_removed_or_due() {
+    assert_case("overlay", "markers");
+    note_asserted(
+        "plugins.overlay.markers-are-kept-with-what-they-mark-and-go-when-removed-or-due",
+    );
+}
+
+fn an_image_shows_a_png_from_the_package_or_one_fetched() {
+    assert_case("ui", "image");
+    note_asserted("plugins.ui.an-image-shows-a-png-from-the-package-or-one-fetched");
+}
+
+fn requests_reach_only_the_listed_domains_over_https() {
+    assert_case("core", "net");
+    assert_case("core", "net-unnamed");
+    note_asserted("plugins.net.requests-reach-only-the-listed-domains-over-https");
+}
+
+fn a_published_policy_sets_each_domains_rule_and_denies_the_rest() {
+    assert_case("core", "policy");
+    note_asserted("plugins.policy.a-published-policy-sets-each-domains-rule-and-denies-the-rest");
+}
+
+fn a_move_turns_toward_the_place_runs_and_stops_within_range() {
+    assert_case("nav", "move-to");
+    note_asserted("plugins.nav.a-move-turns-toward-the-place-runs-and-stops-within-range");
+}
+
+fn movement_without_a_gesture_needs_its_domain_and_the_worlds_leave() {
+    assert_case("nav", "automated");
+    note_asserted("plugins.nav.movement-without-a-gesture-needs-its-domain-and-the-worlds-leave");
+}
+
+fn a_follow_holds_within_range_until_stopped() {
+    assert_case("nav", "follow");
+    note_asserted("plugins.nav.a-follow-holds-within-range-until-stopped");
+}
+
+fn a_held_motion_presses_a_movement_control_for_the_time_asked() {
+    assert_case("nav", "motion");
+    note_asserted("plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked");
+}
+
+fn two_controls_held_together_move_the_character_on_a_diagonal() {
+    assert_case("nav", "diagonal");
+    note_asserted("plugins.nav.two-controls-held-together-move-the-character-on-a-diagonal");
+}
+
+fn a_jump_faces_its_heading_charges_for_the_time_asked_and_leaps_the_way_held() {
+    assert_case("nav", "jump");
+    note_asserted(
+        "plugins.nav.a-jump-faces-its-heading-charges-for-the-time-asked-and-leaps-the-way-held",
+    );
+}
+
+fn a_path_move_runs_through_its_points_with_the_forward_key() {
+    assert_case("nav", "move-along");
+    note_asserted("plugins.nav.a-path-move-runs-through-its-points-with-the-forward-key");
+}
+
+fn a_move_along_through_packed_places_runs_them_as_the_places_listed() {
+    assert_case("nav", "move-along-packed");
+    note_asserted("plugins.nav.a-move-along-through-packed-places-runs-them-as-the-places-listed");
+}
+
+fn a_move_chained_on_arrival_keeps_the_run_lock() {
+    assert_case("nav", "move-chain");
+    note_asserted("plugins.nav.a-move-chained-on-arrival-keeps-the-run-lock");
+}
+
+fn a_vtank_route_is_walked_point_by_point() {
+    assert_case("nav", "route");
+    note_asserted("plugins.nav.a-vtank-route-is-walked-point-by-point");
+}
+
+fn a_journey_reaches_a_dungeon_through_the_portal_that_leads_there() {
+    assert_case("nav", "journey");
+    note_asserted("plugins.nav.a-journey-reaches-a-dungeon-through-the-portal-that-leads-there");
+}
+
+fn a_refused_portal_is_learned_and_the_journey_planned_again() {
+    assert_case("nav", "journey-refused");
+    note_asserted("plugins.nav.a-refused-portal-is-learned-and-the-journey-planned-again");
+}
+
+fn a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened() {
+    assert_case("nav", "journey-door");
+    note_asserted(
+        "plugins.nav.a-journey-a-door-stops-says-which-door-and-goes-through-once-it-is-opened",
+    );
+}
+
+fn a_plan_answers_the_journey_without_moving() {
+    assert_case("nav", "journey-plan");
+    note_asserted("plugins.nav.a-plan-answers-the-journey-without-moving");
+}
+
+fn a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last() {
+    assert_case("nav", "search");
+    note_asserted(
+        "plugins.nav.a-search-finds-the-nearest-names-each-word-begins-and-goes-on-from-the-last",
+    );
+}
+
+fn a_list_of_known_places_that_narrows_nothing_answers_a_page_nearest_first() {
+    assert_case("nav", "known-places-paged");
+    note_asserted(
+        "plugins.nav.a-list-of-known-places-that-narrows-nothing-answers-a-page-nearest-first",
+    );
+}
+
+fn a_walking_route_goes_round_walls_and_through_doors_and_a_line_of_sight_stops_at_them() {
+    assert_case("nav", "path");
+    note_asserted(
+        "plugins.nav.a-walking-route-goes-round-walls-and-through-doors-and-a-line-of-sight-stops-at-them",
+    );
+}
+
+fn a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted() {
+    assert_case("nav", "journey-automated");
+    assert_case("nav", "journey-stop");
+    note_asserted("plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted");
+}
+
+fn a_journey_is_drawn_until_the_plugin_hides_it() {
+    assert_case("overlay", "journey");
+    assert_case("overlay", "journey-hidden");
+    note_asserted("plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it");
+}
+
+fn a_plugin_is_active_only_in_the_parts_of_the_session_it_names() {
+    assert_case("pregame", "contexts");
+    note_asserted("plugins.pregame.a-plugin-is-active-only-in-the-parts-of-the-session-it-names");
+}
+
+fn a_plugin_picks_a_character_and_retries_a_refused_entry() {
+    assert_case("pregame", "auto-login");
+    note_asserted("plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry");
+}
+
+fn a_world_that_denies_session_control_refuses_a_plugins_entry() {
+    assert_case("pregame", "denied");
+    note_asserted("plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry");
+}
+
+/// A world that publishes no policy allows every kind of automation, with a gesture or without,
+/// and session control too: a plugin hears so, and a published policy that names none denies them.
+fn a_plugin_that_names_no_permission_may_do_what_each_covers() {
+    core(
+        "unasked",
+        "plugins.permissions.a-plugin-that-names-no-permission-may-do-what-each-covers",
+    );
+}
+
+/// Two clients on one bus, each with the peers case loaded: a message the leader sends reaches
+/// the follower's copy with the leader's character, and not the leader's own; a third client
+/// beyond a world's cap of one is not heard.
+fn a_plugin_hears_its_copies_in_the_other_clients() {
+    use dereth_plugin_host::LocalBus;
+    let dir = dereth_testkit::conformance::case("peers", "echo").dir;
+    let bus = LocalBus::new();
+    let client = |name: &str, cap: Option<u32>| {
+        let mut run = PluginRun::new().with_peers(Box::new(bus.endpoint()));
+        if let Some(c) = cap {
+            let mut p = dereth_plugin_api::WorldPolicy::unpublished();
+            p.peers_local = Some(c);
+            run.host().set_world_policy(p);
+        }
+        run.load(read_package(&dir));
+        run.scripted_world(name, Vec::new());
+        run
+    };
+    let mut leader = client("Leader", None);
+    let mut follower = client("Follower", Some(1));
+    let mut third = client("Third", None);
+    leader.type_line("/hello");
+    third.type_line("/hello");
+    for run in [&mut leader, &mut follower, &mut third] {
+        run.advance(0.2);
+    }
+    let heard = follower.console("conformance.peers");
+    assert_eq!(
+        heard,
+        ["heard\tLeader\tgreet\t1\tLeader"],
+        "the follower hears the leader, and not the third client beyond its world's cap of one"
+    );
+    assert_eq!(
+        leader.console("conformance.peers"),
+        ["heard\tThird\tgreet\t1\tThird"],
+        "the leader hears the third client, never itself"
+    );
+    // The case's name, for the census of cases: "echo".
+    note_asserted("plugins.peers.a-plugin-hears-its-copies-in-the-other-clients");
+}
+
+fn a_plugin_fights_through_the_combat_controls() {
+    assert_case("automation", "combat");
+    note_asserted("plugins.automation.a-plugin-fights-through-the-combat-controls");
+}
+
+fn a_player_killers_automation_stops_where_the_world_says() {
+    assert_case("automation", "pk");
+    note_asserted("plugins.automation.a-player-killers-automation-stops-where-the-world-says");
+}
+
+fn read_parity_limits_a_search_to_the_radar_and_the_pack() {
+    assert_case("automation", "parity");
+    note_asserted("plugins.automation.read-parity-limits-a-search-to-the-radar-and-the-pack");
+}
+
+fn a_meta_runs_its_states_rules_on_a_timer() {
+    assert_case("automation", "meta");
+    note_asserted("plugins.automation.a-meta-runs-its-states-rules-on-a-timer");
+}
+
+fn portal_space_and_death_are_heard_in_order() {
+    assert_case("automation", "portal-death");
+    note_asserted("plugins.automation.portal-space-and-death-are-heard-in-order");
+}
+
+fn a_watchdog_moves_a_still_meta_on() {
+    assert_case("automation", "watchdog");
+    note_asserted("plugins.automation.a-watchdog-moves-a-still-meta-on");
+}
+
+fn expressions_evaluate_in_vtanks_language() {
+    assert_case("automation", "expressions");
+    note_asserted("plugins.automation.expressions-evaluate-in-vtanks-language");
+}
+
+fn a_vtank_meta_file_imports_and_runs_in_vtanks_order() {
+    assert_case("automation", "met-import");
+    assert_case("automation", "meta-once");
+    note_asserted("plugins.automation.a-vtank-meta-file-imports-and-runs-in-vtanks-order");
+}
+
+fn a_vtank_meta_file_read_as_data_writes_back_as_vtank_writes_it() {
+    assert_case("automation", "met-write");
+    note_asserted(
+        "plugins.automation.a-vtank-meta-file-read-as-data-writes-back-as-vtank-writes-it",
+    );
+}
+
+fn stopping_and_letting_go_are_always_allowed() {
+    assert_case("automation", "let-go");
+    note_asserted("plugins.automation.stopping-and-letting-go-are-always-allowed");
+}
+
+fn stopping_an_attack_cancels_it_and_fails_its_promise() {
+    assert_case("automation", "combat-stop");
+    note_asserted("plugins.automation.stopping-an-attack-cancels-it-and-fails-its-promise");
+}
+
+fn the_players_own_movement_ends_a_plugins_movement_and_comes_first() {
+    assert_case("nav", "player-first");
+    assert_case("nav", "player-yield");
+    note_asserted("plugins.nav.the-players-own-movement-ends-a-plugins-movement-and-comes-first");
+}
+
+fn a_plugins_movement_gives_way_when_the_server_takes_control() {
+    assert_case("nav", "server-control");
+    note_asserted("plugins.nav.a-plugins-movement-gives-way-when-the-server-takes-control");
+}
+
+fn an_unloaded_or_suspended_plugin_lets_go_of_the_character() {
+    assert_case("nav", "released");
+    assert_case("nav", "suspended");
+    assert_case("automation", "attack-released");
+    note_asserted("plugins.nav.an-unloaded-or-suspended-plugin-lets-go-of-the-character");
+}
+
+fn an_attack_settles_on_what_the_server_does_with_it() {
+    assert_case("automation", "attack-outcomes");
+    note_asserted("plugins.automation.an-attack-settles-on-what-the-server-does-with-it");
+}
+
+fn an_attacks_swing_goes_only_at_its_target() {
+    assert_case("automation", "attack-target");
+    note_asserted("plugins.automation.an-attacks-swing-goes-only-at-its-target");
+}
+
+fn a_plugin_crafts_by_the_worlds_recipe_answer_and_answers_its_own_craft_question() {
+    assert_case("automation", "craft");
+    note_asserted("plugins.automation.a-plugin-crafts-by-the-worlds-recipe-answer-and-answers-its-own-craft-question");
+}
+
+fn a_plugin_answers_the_question_after_its_own_give_or_use() {
+    assert_case("automation", "confirm");
+    note_asserted("plugins.automation.a-plugin-answers-the-question-after-its-own-give-or-use");
+}
+
+fn a_plugin_may_answer_a_question_put_to_the_character() {
+    assert_case("automation", "answers");
+    note_asserted("plugins.automation.a-plugin-may-answer-a-question-put-to-the-character");
+}
+
+fn answering_a_question_put_to_the_character_is_a_social_action() {
+    assert_case("automation", "answers-gated");
+    note_asserted(
+        "plugins.automation.answering-a-question-put-to-the-character-is-a-social-action",
+    );
+}
+
+fn a_heal_is_its_own_domain_and_a_debuff_is_cast_once_per_target() {
+    assert_case("automation", "heal-debuff");
+    note_asserted(
+        "plugins.automation.a-heal-is-its-own-domain-and-a-debuff-is-cast-once-per-target",
+    );
+}
+
+fn beneficial_spells_on_another_character_are_their_own_domain() {
+    assert_case("automation", "support");
+    note_asserted("plugins.automation.beneficial-spells-on-another-character-are-their-own-domain");
+}
+
+// The `#[test]` beside each, which runs it and checks its declaration.
+
+fn a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it() {
+    assert_case("core", "data-pending");
+    note_asserted(
+        "plugins.game.a-record-still-being-read-answers-nil-and-pending-until-the-host-has-it",
+    );
+}
+
+fn a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments() {
+    assert_case("core", "command-line");
+    note_asserted("plugins.commands.a-typed-line-is-read-as-its-verb-and-its-trimmed-arguments");
+}
+
+fn a_plugin_listens_only_for_the_events_and_messages_the_api_names() {
+    assert_case("core", "event-names");
+    note_asserted("plugins.events.a-plugin-listens-only-for-the-events-and-messages-the-api-names");
+}
+
+fn an_error_names_the_entry_file_by_its_path_and_a_module_by_its_name() {
+    assert_case("core", "chunk-names");
+    note_asserted(
+        "plugins.faults.an-error-names-the-entry-file-by-its-path-and-a-module-by-its-name",
+    );
+}
+
+fn a_plugins_vm_has_luaus_libraries_and_its_console_cuts_a_long_line() {
+    assert_case("core", "console-and-libraries");
+    note_asserted(
+        "plugins.sandbox.a-plugins-vm-has-luaus-libraries-and-its-console-cuts-a-long-line",
+    );
+}
+
+fn a_tables_keys_cross_as_text_and_the_character_store_waits_for_login() {
+    assert_case("core", "store-keys");
+    note_asserted(
+        "plugins.store.a-tables-keys-cross-as-text-and-the-character-store-waits-for-login",
+    );
+}
+
+fn timers_due_together_fire_in_the_order_they_were_started() {
+    assert_case("core", "timer-order");
+    note_asserted("plugins.tasks.timers-due-together-fire-in-the-order-they-were-started");
+}
+
+fn a_window_as_text_escapes_its_json_and_a_missing_node_is_named() {
+    assert_case("ui", "tree-text");
+    note_asserted("plugins.ui.a-window-as-text-escapes-its-json-and-a-missing-node-is-named");
+}
+
+fn a_plugin_reads_each_message_decoded_and_can_send_none() {
+    core(
+        "messages",
+        "plugins.messages.a-plugin-reads-each-message-decoded-and-can-send-none",
+    );
+}
+
+fn a_plugin_hears_objects_change_and_move_and_finds_them_by_their_properties() {
+    core(
+        "objects",
+        "plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties",
+    );
+}
+
+fn utilitybelts_additions_to_the_expression_language_evaluate_as_documented() {
+    assert_case("automation", "expressions-ub");
+    note_asserted(
+        "plugins.automation.utilitybelts-additions-to-the-expression-language-evaluate-as-documented",
+    );
+}
+
+fn a_plugin_sets_a_floor_under_the_worlds_light_and_reads_the_light_drawn() {
+    assert_case("overlay", "light");
+    note_asserted(
+        "plugins.overlay.a-plugin-sets-a-floor-under-the-worlds-light-and-reads-the-light-drawn",
+    );
+}
+
+fn the_last_floor_set_under_the_worlds_light_stands_for_every_plugin() {
+    assert_case("overlay", "light-last-caller");
+    note_asserted(
+        "plugins.overlay.the-last-floor-set-under-the-worlds-light-stands-for-every-plugin",
+    );
+}
+
+fn a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops() {
+    assert_case("overlay", "light-reset");
+    note_asserted(
+        "plugins.overlay.a-floor-under-the-worlds-light-goes-when-the-plugin-that-set-it-stops",
+    );
+}
+
+/// Every Core case, run on the driver's host without what needs the game drawn, as a headless
+/// or a terminal client offers it: each holds, and a plugin that requires the world's light is
+/// refused.
+fn a_host_that_draws_nothing_passes_every_core_case() {
+    use dereth_testkit::conformance::{case, cases, run_drawing_nothing};
+    let mut failed = Vec::new();
+    let all = cases("core");
+    for c in &all {
+        let run = run_drawing_nothing(c);
+        if !run.passed() {
+            failed.push(format!("{}: {:?}", run.case, run.verdict));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(all.len() > 40, "only {} core cases", all.len());
+    let lit = run_drawing_nothing(&case("overlay", "light"))
+        .outcome
+        .expect("run to its end");
+    assert!(
+        lit.status == "absent" && lit.console.is_empty(),
+        "a plugin requiring world.light ran on a host that draws nothing: {lit:?}"
+    );
+    note_asserted("plugins.host.a-host-that-draws-nothing-passes-every-core-case");
+}
+
+fn a_plugin_draws_a_kept_path_in_the_world() {
+    assert_case("overlay", "path");
+    assert_case("overlay", "journey-own-path");
+    assert_case("overlay", "path-replaced");
+    note_asserted("plugins.overlay.a-plugin-draws-a-kept-path-in-the-world");
+}
+
+fn places_given_packed_draw_the_same_marks_as_the_places_listed() {
+    assert_case("overlay", "points-packed");
+    assert_case("overlay", "path-packed");
+    note_asserted("plugins.overlay.places-given-packed-draw-the-same-marks-as-the-places-listed");
+}
+
+fn a_plugin_draws_lines_rings_squares_text_and_nametags_in_the_world() {
+    assert_case("overlay", "shapes");
+    note_asserted(
+        "plugins.overlay.a-plugin-draws-lines-rings-squares-text-and-nametags-in-the-world",
+    );
+}
+
+fn a_plugins_batch_of_world_drawing_replaces_the_one_before() {
+    assert_case("overlay", "batch");
+    note_asserted("plugins.overlay.a-plugins-batch-of-world-drawing-replaces-the-one-before");
+}
+
+fn a_canvas_and_a_chart_draw_what_a_plugin_gives_them() {
+    assert_case("ui", "canvas");
+    note_asserted("plugins.ui.a-canvas-and-a-chart-draw-what-a-plugin-gives-them");
+}
+
+fn text_inputs_sliders_rich_list_cells_tooltips_and_toasts_work_as_declared() {
+    assert_case("ui", "inputs");
+    note_asserted(
+        "plugins.ui.text-inputs-sliders-rich-list-cells-tooltips-and-toasts-work-as-declared",
+    );
+}
+
+fn a_hotkey_runs_its_plugins_command_as_a_gesture() {
+    assert_case("ui", "hotkeys");
+    note_asserted("plugins.ui.a-hotkey-runs-its-plugins-command-as-a-gesture");
+}
+
 fn a_mark_may_stay_on_top_of_what_stands_in_front_and_nametags_keep_to_the_nearest() {
     assert_case("overlay", "depth");
     note_asserted(
@@ -3191,9 +3657,19 @@ fn a_press_on_the_map_is_heard_where_it_falls() {
 /// unhurried entry may take (an unhurried run of the case takes three of those).
 #[test]
 fn a_budget_case_stops_its_runaway_plugin_at_the_hosts_own_budget() {
-    use dereth_testkit::conformance::BUDGET_CASES;
+    use dereth_testkit::conformance::{cases, profiles, Budget, BUDGET_CASES};
     use dereth_testkit::plugins::UNHURRIED_BUDGET_MS;
     assert!(!BUDGET_CASES.is_empty());
+    let marked: Vec<String> = profiles()
+        .iter()
+        .flat_map(|p| cases(p))
+        .filter(|c| c.header.budget == Budget::Host)
+        .map(|c| c.id())
+        .collect();
+    assert_eq!(
+        marked, BUDGET_CASES,
+        "the cases whose header says budget = \"host\""
+    );
     for c in BUDGET_CASES {
         let (profile, name) = c.split_once('/').expect("a budget case is profile/case");
         let started = std::time::Instant::now();
@@ -3207,125 +3683,28 @@ fn a_budget_case_stops_its_runaway_plugin_at_the_hosts_own_budget() {
     }
 }
 
-/// Every other run gives an entry far longer than the host's own budget: a handler that works for
-/// many of the host's budgets runs to its end, and the plugin is not faulted for it.
+/// A host that draws nothing cannot offer the game's own panels a case asks its host for, nor can
+/// the driver set up a host key it does not know: the case is skipped, naming the key as a case's
+/// needs name it; the host that draws runs it.
 #[test]
-fn a_run_lets_an_entry_run_far_past_the_hosts_own_budget() {
-    let mut run = PluginRun::new();
-    run.load(Package {
-        origin: "long".into(),
-        files: [
-            (
-                "plugin.toml".to_owned(),
-                b"id = \"test.long\"\nname = \"Long\"\nversion = \"1.0.0\"\napi = \"0.4\"\ncontexts = [\"pregame\", \"world\"]\n"
-                    .to_vec(),
-            ),
-            (
-                "main.lua".to_owned(),
-                b"task.after(100, function()\n\tlocal n = 0\n\tfor j = 1, 2000000 do n = n + j end\n\tprint(\"done\", n)\nend)\n"
-                    .to_vec(),
-            ),
-        ]
-        .into(),
-    });
-    run.advance(0.5);
-    assert_eq!(run.console("test.long"), ["done\t2000001000000"]);
-    assert_eq!(run.status("test.long"), "running");
-}
-
-/// The spec's event table and the events the host delivers are the same list, in the same order.
-#[test]
-fn the_specs_event_table_is_the_list_the_host_delivers() {
-    let path = dereth_testkit::conformance::workspace_root().join("docs/plugins/events.md");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let documented: Vec<&str> = text
-        .lines()
-        .filter_map(|l| l.strip_prefix("| `"))
-        .filter_map(|l| l.split_once('`').map(|(name, _)| name))
-        .collect();
-    let implemented: Vec<&str> = dereth_plugin_api::event::EVENTS
-        .iter()
-        .map(|(n, _)| *n)
-        .collect();
+fn a_host_key_the_driver_cannot_set_up_leaves_the_case_out_for_it() {
+    use dereth_testkit::conformance::{case, run, run_drawing_nothing, skipped, Verdict};
+    for name in ["retail-pages", "fellowship-page"] {
+        let c = case("ui", name);
+        assert_eq!(
+            run_drawing_nothing(&c).verdict,
+            Verdict::Skip("the driver lacks host.retail_ui".to_owned()),
+            "{name}"
+        );
+        assert!(run(&c).passed(), "{name}");
+    }
+    let mut weather = case("core", "timers");
+    weather.host = dereth_plugin_api::Value::map().with("weather", true);
+    weather.header.needs.push("host.weather".to_owned());
     assert_eq!(
-        documented, implemented,
-        "docs/plugins/events.md's table against the host's events"
+        skipped(&weather, true).as_deref(),
+        Some("the driver lacks host.weather")
     );
-}
-
-/// The compiled-plugin interface (WIT) and the Luau definitions in the spec are what the API's
-/// schema generates, and each Lua function the schema names is a function of the Lua API.
-/// `DERETH_TEST_GOLDEN=1` rewrites the two files.
-#[test]
-fn the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates() {
-    use dereth_plugin_api::{schema, Game};
-    let root = dereth_testkit::conformance::workspace_root();
-    for (file, text) in [
-        (
-            "docs/plugins/wit/dereth-plugin.wit",
-            schema::wit(Game::Dereth),
-        ),
-        (
-            "docs/plugins/dereth.d.luau",
-            schema::luau_definitions(Game::Dereth),
-        ),
-    ] {
-        let path = root.join(file);
-        if dereth_testkit::golden::rewriting() {
-            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
-            std::fs::write(&path, &text).expect("written");
-            continue;
-        }
-        let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            on_disk == text,
-            "{file} is not what the schema generates; DERETH_TEST_GOLDEN=1 rewrites it"
-        );
-    }
-    let mut main: String = schema::OPS
-        .iter()
-        .filter_map(|o| o.lua)
-        .map(|l| format!("assert(type({l}) == \"function\", \"{l}\")\n"))
-        .collect();
-    main.push_str("print(\"all there\")\n");
-    let package = Package {
-        origin: "schema".into(),
-        files: [
-            (
-                "plugin.toml".to_owned(),
-                b"id = \"test.schema\"\nname = \"Schema\"\nversion = \"1.0.0\"\napi = \"0.4\"\n"
-                    .to_vec(),
-            ),
-            ("main.lua".to_owned(), main.into_bytes()),
-        ]
-        .into(),
-    };
-    let mut run = PluginRun::new();
-    run.load(package);
-    run.frame();
-    assert_eq!(run.console("test.schema"), ["all there"]);
-}
-
-/// The spec's plugin reference (`docs/plugins/reference/`) is what the plugin interface's code
-/// generates: the host operations, the permissions, the host capabilities, the UI node kinds, the
-/// host's limits and the conformance cases. `DERETH_TEST_GOLDEN=1` rewrites the pages.
-#[test]
-fn the_plugin_reference_is_what_the_code_generates() {
-    use dereth_testkit::plugin_reference::{pages, REFERENCE_DIR};
-    let dir = dereth_testkit::conformance::workspace_root().join(REFERENCE_DIR);
-    for (file, text) in pages() {
-        let path = dir.join(file);
-        if dereth_testkit::golden::rewriting() {
-            std::fs::create_dir_all(&dir).expect("the folder");
-            std::fs::write(&path, &text).expect("written");
-            continue;
-        }
-        let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            on_disk == text,
-            "{REFERENCE_DIR}/{file} is not what the code generates; DERETH_TEST_GOLDEN=1 rewrites it"
-        );
-    }
 }
 
 /// The compiled test plugins' `plugin.wasm`s were built from their sources: the source hash the
@@ -3343,7 +3722,9 @@ fn the_compiled_test_plugins_module_is_built_from_its_sources() {
     );
     assert_built_from(
         &root.join("dereth/testkit/tests/fixtures/budget-left-compiled/source"),
-        &root.join("docs/plugins/conformance/core/budget-left-compiled/plugin.wasm"),
+        &dereth_testkit::conformance::case("core", "budget-left-compiled")
+            .dir
+            .join("plugin.wasm"),
     );
 }
 
@@ -3415,18 +3796,17 @@ fn assert_built_from(krate: &std::path::Path, module: &std::path::Path) {
 /// The conformance folders hold exactly the cases these scenarios run: a case nobody runs is a
 /// claim nobody checks.
 #[test]
-fn every_core_case_is_run_by_a_scenario() {
-    let source = include_str!("plugins.rs");
-    for profile in [
-        "core",
-        "ui",
-        "overlay",
-        "nav",
-        "pregame",
-        "peers",
-        "automation",
-    ] {
-        for c in dereth_testkit::conformance::cases(profile) {
+fn every_case_is_run_by_a_scenario() {
+    let source = concat!(
+        include_str!("plugins.rs"),
+        include_str!("plugins/audio.rs"),
+        include_str!("plugins/immediate.rs"),
+        include_str!("plugins/queries.rs"),
+        include_str!("plugins/quests.rs"),
+        include_str!("plugins/ubscript.rs"),
+    );
+    for profile in dereth_testkit::conformance::profiles() {
+        for c in dereth_testkit::conformance::cases(&profile) {
             assert!(
                 source.contains(&format!("\"{}\"", c.name)),
                 "no scenario runs the {profile} case {}",
@@ -3434,4 +3814,333 @@ fn every_core_case_is_run_by_a_scenario() {
             );
         }
     }
+}
+
+/// Each Lua function of the host's Lua layer, by the name a plugin calls it (`draw.batch`), with
+/// the operations and actions it reaches: the names quoted where it calls the host.
+fn lua_layer_calls() -> Vec<(String, Vec<String>)> {
+    let root = dereth_testkit::conformance::workspace_root().join("core/plugin-lua/src");
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for file in ["base.lua", "dereth.lua"] {
+        let text = std::fs::read_to_string(root.join(file)).expect("the Lua layer");
+        // The table being read (`game`), and the table in it (`game.world`): a function of the
+        // inner one is named by both, and its `__index` is the inner table itself, as a plugin
+        // reads it (`game.player.name`).
+        let (mut table, mut inner, mut function) = (None::<String>, None::<String>, None::<String>);
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("api.") {
+                let (path, value) = rest.split_once(" = ").unwrap_or((rest, ""));
+                inner = None;
+                if value.starts_with("function") {
+                    function = Some(path.to_owned());
+                } else {
+                    table = Some(path.to_owned());
+                    function = None;
+                }
+            } else if line == "}" || line == "})" {
+                table = None;
+                inner = None;
+                function = None;
+            } else if let (Some(t), Some((key, value))) = (
+                &table,
+                line.strip_prefix('\t').and_then(|l| l.split_once(" = ")),
+            ) {
+                if let Some(key) = key.strip_prefix('\t') {
+                    if let (Some(i), false) = (&inner, key.starts_with('\t')) {
+                        if value.starts_with("function") && !key.contains(' ') {
+                            function = Some(if key == "__index" {
+                                format!("{t}.{i}")
+                            } else {
+                                format!("{t}.{i}.{key}")
+                            });
+                        }
+                    }
+                } else if value.starts_with("function") && !key.contains(' ') {
+                    function = Some(format!("{t}.{key}"));
+                    inner = None;
+                } else if value.ends_with('{') && !key.contains(' ') {
+                    inner = Some(key.to_owned());
+                    function = None;
+                } else {
+                    inner = None;
+                }
+            }
+            let Some(f) = &function else { continue };
+            if !(line.contains("hostcall(") || line.contains("request(")) {
+                continue;
+            }
+            let names = line
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .filter(|n| n.contains('.'))
+                .map(str::to_owned);
+            match out.iter_mut().find(|(n, _)| n == f) {
+                Some((_, calls)) => calls.extend(names),
+                None => out.push((f.clone(), names.collect())),
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text` names `name` as a whole: neither side touches another letter, digit, `_` or `.`.
+fn names(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    text.match_indices(name).any(|(i, _)| {
+        !text[..i].chars().next_back().is_some_and(word)
+            && !text[i + name.len()..].chars().next().is_some_and(word)
+    })
+}
+
+/// Every item a plugin reaches by name, of what kind, and the API version that added it:
+/// each operation and the Lua function that is it one to one, each event, capability and dated
+/// action, and each Lua function of the host's Lua layer, dated by the newest item it calls.
+pub(crate) fn dated_items() -> Vec<(String, &'static str, dereth_plugin_api::ApiVersion)> {
+    use dereth_plugin_api::{schema, ApiVersion, Game, HostCapability};
+    let mut dated: Vec<(String, &'static str, ApiVersion)> = Vec::new();
+    for op in schema::OPS {
+        dated.push((op.name.to_owned(), "operation", op.since));
+        if let Some(lua) = op.lua {
+            dated.push((lua.to_owned(), "lua", op.since));
+        }
+    }
+    for e in Game::Dereth.events() {
+        dated.push((e.name.to_owned(), "event", e.since));
+    }
+    for c in HostCapability::ALL {
+        dated.push((c.name().to_owned(), "capability", c.since()));
+    }
+    for (a, v) in schema::ACTIONS_ADDED {
+        dated.push(((*a).to_owned(), "action", *v));
+    }
+    for (function, calls) in lua_layer_calls() {
+        let since = calls
+            .iter()
+            .filter_map(|c| dated.iter().find(|(n, ..)| n == c).map(|(.., v)| *v))
+            .max();
+        if let Some(v) = since {
+            dated.push((function, "lua", v));
+        }
+    }
+    dated
+}
+
+/// No case declares an older API version than the newest operation, action, event or
+/// capability it uses (by its own name, or through the Lua function that reaches it), in its
+/// plugin's manifest or as the version its header says it pins since: authors copy the cases, and
+/// a version that understates what a plugin uses lets an older host load it, only for it to fail
+/// mid-run.
+#[test]
+fn no_case_declares_an_older_api_than_the_newest_item_it_uses() {
+    use dereth_plugin_api::ApiVersion;
+    let mut dated: Vec<(String, ApiVersion)> = dated_items()
+        .into_iter()
+        .map(|(name, _, v)| (name, v))
+        .collect();
+    dated.retain(|(_, v)| *v > ApiVersion::FIRST_RELEASED);
+    let mut wrong = Vec::new();
+    for profile in dereth_testkit::conformance::profiles() {
+        for c in dereth_testkit::conformance::cases(&profile) {
+            let Ok(manifest) = std::fs::read_to_string(c.dir.join("plugin.toml")) else {
+                continue;
+            };
+            let Some(api) = manifest
+                .lines()
+                .find_map(|l| l.strip_prefix("api = "))
+                .and_then(|v| ApiVersion::parse(v.trim_matches('"')))
+            else {
+                continue;
+            };
+            let mut text = manifest.clone();
+            for f in std::fs::read_dir(&c.dir).expect("the case").flatten() {
+                if f.path().extension().is_some_and(|e| e == "lua") {
+                    text.push_str(&std::fs::read_to_string(f.path()).expect("its Lua"));
+                }
+            }
+            let newest = dated
+                .iter()
+                .filter(|(n, _)| names(&text, n))
+                .max_by_key(|(_, v)| *v);
+            if let Some((name, v)) = newest.filter(|(_, v)| *v > api) {
+                wrong.push(format!(
+                    "{profile}/{}: api {api}, but uses {name} ({v})",
+                    c.name
+                ));
+            }
+            let since = c.header.since;
+            if let Some((name, v)) = newest.filter(|(_, v)| *v > since) {
+                wrong.push(format!(
+                    "{profile}/{}: since {since}, but uses {name} ({v})",
+                    c.name
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn a_motion_with_no_time_is_held_until_the_plugin_lets_it_go() {
+    assert_case("nav", "motion-held");
+    note_asserted("plugins.nav.a-motion-with-no-time-is-held-until-the-plugin-lets-it-go");
+}
+
+fn a_turn_while_running_keeps_the_plugins_run_lock() {
+    assert_case("nav", "face-running");
+    note_asserted("plugins.nav.a-turn-while-running-keeps-the-plugins-run-lock");
+}
+
+fn a_turn_at_once_sets_the_heading_on_the_spot() {
+    assert_case("nav", "face-at-once");
+    note_asserted("plugins.nav.a-turn-at-once-sets-the-heading-on-the-spot");
+}
+
+fn a_turn_beside_a_held_control_keeps_it_held() {
+    assert_case("nav", "face-held");
+    note_asserted("plugins.nav.a-turn-beside-a-held-control-keeps-it-held");
+}
+
+fn a_move_turns_as_it_runs_and_stops_to_turn_only_when_sharp() {
+    assert_case("nav", "move-steer");
+    note_asserted("plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp");
+}
+
+/// The spec's event tables (`docs/plugins/events.md`, between its markers) are what the API's
+/// schema generates: every event the host delivers, each with its data. `DERETH_TEST_GOLDEN=1`
+/// rewrites them.
+#[test]
+fn the_specs_event_tables_are_what_the_schema_generates() {
+    const START: &str = "<!-- generated from the plugin API's schema: do not edit -->\n";
+    const END: &str = "<!-- end of the generated tables -->";
+    let path = dereth_testkit::conformance::workspace_root().join("docs/plugins/events.md");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (head, rest) = text
+        .split_once(START)
+        .expect("the start of the generated tables");
+    let (_, tail) = rest
+        .split_once(END)
+        .expect("the end of the generated tables");
+    let want = format!(
+        "{head}{START}\n{}\n{END}{tail}",
+        dereth_plugin_api::schema::events::spec_tables(dereth_plugin_api::Game::Dereth)
+    );
+    if dereth_testkit::golden::rewriting() {
+        std::fs::write(&path, &want).expect("written");
+        return;
+    }
+    assert!(
+        text == want,
+        "docs/plugins/events.md's tables are not what the schema generates; DERETH_TEST_GOLDEN=1 rewrites them"
+    );
+}
+
+/// The compiled-plugin interface (WIT) and the Luau definitions in the spec are what the API's
+/// schema generates, and each Lua function the schema names is a function of the Lua API.
+/// `DERETH_TEST_GOLDEN=1` rewrites the two files.
+#[test]
+fn the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates() {
+    use dereth_plugin_api::{schema, Game};
+    let root = dereth_testkit::conformance::workspace_root();
+    for (file, text) in [
+        (
+            "docs/plugins/wit/dereth-plugin.wit",
+            schema::wit(Game::Dereth),
+        ),
+        (
+            "docs/plugins/dereth.d.luau",
+            schema::luau_definitions(Game::Dereth),
+        ),
+    ] {
+        let path = root.join(file);
+        if dereth_testkit::golden::rewriting() {
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+            std::fs::write(&path, &text).expect("written");
+            continue;
+        }
+        let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            on_disk == text,
+            "{file} is not what the schema generates; DERETH_TEST_GOLDEN=1 rewrites it"
+        );
+    }
+    let mut main: String = schema::OPS
+        .iter()
+        .filter_map(|o| o.lua)
+        .map(|l| format!("assert(type({l}) == \"function\", \"{l}\")\n"))
+        .collect();
+    main.push_str("print(\"all there\")\n");
+    let package = Package {
+        origin: "schema".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.schema\"\nname = \"Schema\"\nversion = \"1.0.0\"\napi = \"0.4\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), main.into_bytes()),
+        ]
+        .into(),
+    };
+    let mut run = PluginRun::new();
+    run.load(package);
+    run.frame();
+    assert_eq!(run.console("test.schema"), ["all there"]);
+}
+
+/// The spec's plugin reference (`docs/plugins/reference/`) is what the plugin interface's code
+/// generates: the host operations, the permissions, the host capabilities, the UI node kinds and
+/// the host's limits. `DERETH_TEST_GOLDEN=1` rewrites the pages.
+#[test]
+fn the_plugin_reference_is_what_the_code_generates() {
+    use dereth_testkit::plugin_reference::{pages, REFERENCE_DIR};
+    let dir = dereth_testkit::conformance::workspace_root().join(REFERENCE_DIR);
+    for (file, text) in pages() {
+        let path = dir.join(file);
+        if dereth_testkit::golden::rewriting() {
+            std::fs::create_dir_all(&dir).expect("the folder");
+            std::fs::write(&path, &text).expect("written");
+            continue;
+        }
+        let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            on_disk == text,
+            "{REFERENCE_DIR}/{file} is not what the code generates; DERETH_TEST_GOLDEN=1 rewrites it"
+        );
+    }
+}
+
+fn a_plugin_reads_how_far_the_host_backs_each_capability() {
+    use dereth_plugin_api::{Backing, HostCapability};
+    let mut run = PluginRun::with_config(|c| {
+        c.backing.insert(HostCapability::UiWindow, Backing::Kept);
+        c.backing.insert(
+            HostCapability::OverlayWorld,
+            Backing::KeptParts(vec!["shape".into()]),
+        );
+    });
+    run.load(Package {
+        origin: "test".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.backing\"\nname = \"Backing\"\nversion = \"1.0.0\"\napi = \"0.8\"\n"
+                    .to_vec(),
+            ),
+            (
+                "main.lua".to_owned(),
+                br#"
+local c = host.capabilities
+print(c["core"], c["ui.window"], c["overlay.world"].kept[1], c["net.http"], c["retail_ui"])
+"#
+                .to_vec(),
+            ),
+        ]
+        .into(),
+    });
+    run.frame();
+    assert_eq!(
+        run.console("test.backing"),
+        ["full\tkept\tshape\tfull\tnil"]
+    );
+    note_asserted("plugins.host.a-plugin-reads-how-far-the-host-backs-each-capability");
 }

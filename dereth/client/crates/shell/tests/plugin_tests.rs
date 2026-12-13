@@ -1,15 +1,17 @@
 //! The plugins under each interface. A plugin's hotkey, its marks in the world, its windows and
 //! HUDs work under the modern, the classic and the Horizon interface alike; a file a plugin asks
-//! for is asked in a dialog of the interface's own, answered by its buttons; switching interfaces
-//! with plugins loaded leaves nothing of the last interface behind; and a plugin that enters the
-//! world takes the screen there as the player's own entry does.
+//! for is asked in a dialog of the interface's own, answered by its buttons; switching interfaces with plugins loaded leaves nothing of the last
+//! interface behind; a plugin that enters the world takes the screen there as the player's own
+//! entry does; a creature a plugin selects is asked for its health as the player's own
+//! selection asks, and an item it selects is not; and the Casting line of a plugin's cast names
+//! the cast, where the player's own names none.
 //!
 //! Fixture: the client at the gameplay screen on the retail dats, on a device-free presentation
 //! that builds the world, with a body loaded, the classic and Horizon interfaces brought up beside
 //! the modern one (Horizon with no art), and a plugin host with the Luau engine installed as the
 //! frame hook. Input is the window's: events queued as the window queues them. The tests that
 //! enter the world start instead from a connection to a stand-in server, whose messages reach the
-//! client through its own transport and session.
+//! client through its own transport and session; the cast's, with the modern interface alone.
 
 use super::*;
 use crate::{app::CoreApp, platform::host::NullHost};
@@ -29,6 +31,65 @@ const UNHURRIED_BUDGET_MS: f64 = 10_000.0;
 const CTRL: Key = Key::new(0x11, 0x1D);
 const F5: Key = Key::new(0x74, 0x3F);
 const ESCAPE: Key = Key::new(0x1B, 0x01);
+const F6: Key = Key::new(0x75, 0x40);
+const F9: Key = Key::new(0x78, 0x43);
+const SPACE: Key = Key::new(0x20, 0x39);
+const ONE: Key = Key::new(0x31, 0x02);
+const ENTER: Key = Key::new(0x0D, 0x1C);
+
+/// A plugin that prints an error line (`/err`).
+const ERRS: &str = r#"
+commands.add("err", "print an error line", function() chat.print("not here", "error") end)
+"#;
+
+/// A plugin that asks the player for a key for the third shortcut (`/third`), and says what the
+/// check reads, what the bind took it from, and the first shortcut's keys after.
+const MOVES: &str = r#"
+local function from(list)
+	local out = {}
+	for _, h in ipairs(list or {}) do
+		table.insert(out, type(h) == "table" and h.command or h)
+	end
+	return table.concat(out, ",")
+end
+commands.add("third", "give a key to the third shortcut", function()
+	task.spawn(function()
+		local k = await(bindings.capture())
+		local c = bindings.check("UseQuickSlot_3", k.token)
+		print("check " .. c.state .. " " .. from(c.from))
+		local ok, taken = pawait(bindings.bind("UseQuickSlot_3", k.token))
+		print("bind " .. tostring(ok) .. " " .. from(taken))
+		print("first " .. table.concat(bindings.of("UseQuickSlot_1"), ","))
+	end)
+end)
+"#;
+
+/// A plugin that asks the player for a key and gives it to the fifth shortcut (`/keys`), or to its
+/// own `/go 1` (`/cmdkey`), saying what it was told at each step.
+const BINDS: &str = r#"
+commands.add("keys", "give a key to the fifth shortcut", function()
+	task.spawn(function()
+		local k = await(bindings.capture())
+		if not k then print("cancelled") return end
+		print("pressed " .. k.key)
+		local c = bindings.check("UseQuickSlot_5", k.token)
+		local from = {}
+		for _, h in ipairs(c.from or {}) do
+			table.insert(from, type(h) == "table" and h.command or h)
+		end
+		print("check " .. c.state .. " " .. table.concat(from, ","))
+		print("bound " .. tostring((pawait(bindings.bind("UseQuickSlot_5", k.token)))))
+		print("of " .. table.concat(bindings.of("UseQuickSlot_5"), ","))
+	end)
+end)
+commands.add("cmdkey", "give a key to /go 1", function()
+	task.spawn(function()
+		local k = await(bindings.capture())
+		print("go bound " .. tostring((pawait(bindings.bind({ command = "go 1" }, k.token)))))
+	end)
+end)
+commands.add("go", "go", function(args) print("go " .. args) end)
+"#;
 
 /// A plugin with a hotkey (Ctrl+F5 runs its `/hk`, which says so) and a marker in the world.
 const KEYS: &str = r#"
@@ -51,6 +112,16 @@ const PICKER: &str = r#"
 task.spawn(function() print("file", pawait(files.import({ prompt = "a meta to run" }))) end)
 "#;
 const READS: &str = "[permissions]\n\"files.import\" = \"Reads a meta.\"\n";
+
+/// A package of API 0.10, which has `bindings`.
+fn package_at_0_10(id: &str, main: &str) -> Package {
+    let mut p = package(id, main, "");
+    let manifest = p.files.get_mut("plugin.toml").expect("a manifest");
+    *manifest = String::from_utf8_lossy(manifest)
+        .replace("api = \"0.6\"", "api = \"0.10\"")
+        .into_bytes();
+    p
+}
 
 fn package(id: &str, main: &str, extra: &str) -> Package {
     let manifest = format!(
@@ -79,6 +150,7 @@ fn plugin_host(packages: Vec<Package>) -> PluginHost {
             C::OverlayWorld,
             C::MapClicks,
             C::RetailUi,
+            C::Bindings,
         ],
     );
     config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
@@ -161,6 +233,23 @@ impl Client {
     /// The client connected to a stand-in server that has said nothing yet, the three interfaces
     /// up (Horizon at its character list) and the modern one shown.
     fn connecting(tag: &str) -> (Self, Server) {
+        let (mut c, server) = Self::connected(tag);
+        c.install_horizon(dereth_horizon::options::StartScreen::Lobby);
+        c.install_classic();
+        c.frames(2);
+        (c, server)
+    }
+
+    /// The client connected to a stand-in server that has said nothing yet, with the modern
+    /// interface alone.
+    fn connecting_modern(tag: &str) -> (Self, Server) {
+        let (mut c, server) = Self::connected(tag);
+        c.frames(2);
+        (c, server)
+    }
+
+    /// The client connected to a stand-in server, its shell started, before its first frame.
+    fn connected(tag: &str) -> (Self, Server) {
         let state =
             std::env::temp_dir().join(format!("dereth-plugins-{tag}-{}", std::process::id()));
         let cfg = dereth_client_runtime::config::Config {
@@ -189,11 +278,7 @@ impl Client {
         let mut shell =
             ClientShell::with_window_events(app.window.raw_handle(), Default::default());
         app.start_shell(&mut shell).expect("real input and UI");
-        let mut c = Self { app, shell, state };
-        c.install_horizon(dereth_horizon::options::StartScreen::Lobby);
-        c.install_classic();
-        c.frames(2);
-        (c, server)
+        (Self { app, shell, state }, server)
     }
 
     fn install_horizon(&mut self, screen: dereth_horizon::options::StartScreen) {
@@ -308,6 +393,32 @@ impl Client {
         self.frames(2);
     }
 
+    /// `key` pressed and let go, one frame for each.
+    fn press(&mut self, key: Key) {
+        self.key(key, true);
+        self.frame();
+        self.key(key, false);
+        self.frames(2);
+    }
+
+    /// The player runs plugin `plugin`'s command `verb` from a control of the interface, a
+    /// gesture.
+    fn run(&mut self, plugin: &str, verb: &str) {
+        self.host().run_command(plugin, verb).expect("claimed");
+        self.frames(3);
+    }
+
+    /// The keys on `action` in the key map in use.
+    fn keys_on(&self, action: &str) -> Vec<dereth_input::ControlChord> {
+        let action = dereth_client_contract::actions::names::action_for_enum_name(action)
+            .expect("an action");
+        let input = self.shell.shared.input.as_ref().expect("the input");
+        dereth_input::presentation::rows_of(action)
+            .flat_map(|r| input.keys_for_action(action, r.map))
+            .chain(input.keys_for_action(action, dereth_input::dereth::INPUT_MAP))
+            .collect()
+    }
+
     /// A press and a release of the left button at `(x, y)`.
     fn click(&mut self, (x, y): (f64, f64)) {
         self.event(HostEvent::CursorMoved { x, y });
@@ -331,6 +442,18 @@ impl Client {
             .device()
             .counts()
             .world_marks
+    }
+
+    /// How many filled triangles the world was last given to draw.
+    fn fill_triangles(&self) -> u64 {
+        self.app
+            .present
+            .as_any()
+            .downcast_ref::<dereth_client_runtime::sim_present::SimPresentation>()
+            .expect("the device-free presentation")
+            .device()
+            .counts()
+            .world_fill_triangles
     }
 
     /// Where the plugin host's question is drawn under the shown interface: Horizon's own top
@@ -442,6 +565,46 @@ impl Client {
         app.shutdown(&mut shell);
         let _ = std::fs::remove_dir_all(&state);
     }
+}
+
+/// A plugin's batch of world drawing reaches the world as filled triangles under every interface: a
+/// line's band, a ring's band and wall in 32 segments, and a triangle as given; nil draws none.
+///
+/// Behaviour: plugins.overlay.a-plugins-batch-is-drawn-in-the-world-under-every-interface
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_plugins_batch_is_drawn_in_the_world_as_filled_triangles_under_every_interface() {
+    const BATCH: &str = r##"
+draw.batch({
+	lines = { { from = { ns = 42.25, ew = 33.8 }, to = { ns = 42.26, ew = 33.8 }, color = 0x80FFD700 } },
+	rings = { { at = { ns = 42.25, ew = 33.81 }, radius = 2, height = 1, color = "#FF0000" } },
+	triangles = { { points = { { ns = 42.25, ew = 33.8 }, { ns = 42.25, ew = 33.802 }, { ns = 42.252, ew = 33.8 } }, color = "#4000FF00" } },
+})
+commands.add("none", "draw none", function() draw.batch(nil) end)
+ui.window({ id = "main", title = "Batch", ui.hotkey({ id = "go", command = "none", key = "Ctrl+F5" }) })
+"##;
+    let mut c = Client::new("batch");
+    c.install(plugin_host(vec![package(
+        "test.batch",
+        BATCH,
+        "[capabilities]\nrequired = [\"overlay.world\"]\n",
+    )]));
+    c.frames(3);
+    for interface in [Interface::Horizon, Interface::Classic, Interface::Modern] {
+        c.choose(interface);
+        assert_eq!(
+            c.fill_triangles(),
+            2 + 32 * 4 + 1,
+            "{interface:?}: the line's band, the ring's band and wall, and the triangle"
+        );
+    }
+    c.ctrl_f5();
+    c.frames(2);
+    assert_eq!(c.fill_triangles(), 0, "nil draws none");
+    c.finish();
 }
 
 /// Behaviour: plugins.interfaces.a-plugins-hotkey-and-marks-work-under-every-interface
@@ -668,6 +831,131 @@ fn a_plugins_hidden_and_moved_panels_reach_the_classic_interface_and_horizon() {
     );
     assert_eq!(ui.hud.layout.pinned.get("minimap"), Some(&(100.0, 200.0)));
     c.finish();
+}
+
+/// A plugin opens and closes one of the game's pages, after the player's command, under every
+/// interface, each with its own window for it (the modern interface's, the panel its toggle key opens),
+/// and reads whether it is open.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_plugins_page_opens_and_closes_under_every_interface() {
+    const PAGES: &str = r#"
+commands.add("open", "open the spellbook", function() print("open", retail_ui.open("spellbook")) end)
+commands.add("close", "close the spellbook", function() print("close", retail_ui.close("spellbook")) end)
+commands.add("ask", "is it open", function() print("open?", retail_ui.pages().spellbook) end)
+"#;
+    for interface in [Interface::Classic, Interface::Horizon, Interface::Modern] {
+        let mut c = Client::new("pages");
+        c.choose(interface);
+        c.install(plugin_host(vec![package(
+            "test.pages",
+            PAGES,
+            "[permissions]
+\"retail_ui\" = \"Opens your spellbook.\"
+",
+        )]));
+        c.frames(3);
+        let shown = |c: &Client| -> Option<bool> {
+            let pages = match interface {
+                Interface::Classic => c.shell.classic.ui.as_ref().expect("Classic").retail_pages(),
+                Interface::Horizon => c.shell.horizon.ui.as_ref().expect("Horizon").retail_pages(),
+                _ => super::plugins::modern_pages(&c.shell.modern.ui.as_ref().expect("modern").ui),
+            };
+            pages
+                .into_iter()
+                .find(|(p, _)| p == "spellbook")
+                .map(|(_, open)| open)
+        };
+        for verb in ["ask", "open"] {
+            c.host()
+                .run_command("test.pages", verb)
+                .expect("its command");
+            c.frames(3);
+        }
+        c.host()
+            .run_command("test.pages", "ask")
+            .expect("its command");
+        c.frames(3);
+        assert_eq!(
+            shown(&c),
+            Some(true),
+            "{interface:?}: the spellbook is open"
+        );
+        c.host()
+            .run_command("test.pages", "close")
+            .expect("its command");
+        c.frames(3);
+        c.host()
+            .run_command("test.pages", "ask")
+            .expect("its command");
+        c.frames(3);
+        assert_eq!(shown(&c), Some(false), "{interface:?}: and closed");
+        assert_eq!(
+            c.console("test.pages"),
+            [
+                "open?\tfalse",
+                "open\ttrue",
+                "open?\ttrue",
+                "close\ttrue",
+                "open?\tfalse"
+            ],
+            "{interface:?}"
+        );
+        c.finish();
+    }
+}
+
+/// The fellowship page opens and closes after the player's command under the classic and the modern
+/// interface, each with its own panel for it; Horizon has none, so it lists no fellowship page and
+/// answers false.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn the_fellowship_page_opens_and_closes_under_the_interfaces_that_have_one() {
+    const PAGES: &str = r#"
+commands.add("open", "open the fellowship page", function() print("open", retail_ui.open("fellowship")) end)
+commands.add("close", "close it", function() print("close", retail_ui.close("fellowship")) end)
+commands.add("ask", "is it open", function() print("open?", retail_ui.pages().fellowship) end)
+"#;
+    for interface in [Interface::Classic, Interface::Modern, Interface::Horizon] {
+        let mut c = Client::new("fellowship");
+        c.choose(interface);
+        c.install(plugin_host(vec![package(
+            "test.fellowship",
+            PAGES,
+            "[permissions]\n\"retail_ui\" = \"Opens your fellowship.\"\n",
+        )]));
+        c.frames(3);
+        for verb in ["ask", "open", "ask", "close", "ask"] {
+            c.host()
+                .run_command("test.fellowship", verb)
+                .expect("its command");
+            c.frames(3);
+        }
+        let want: &[&str] = match interface {
+            Interface::Horizon => &[
+                "open?\tnil",
+                "open\tfalse",
+                "open?\tnil",
+                "close\tfalse",
+                "open?\tnil",
+            ],
+            _ => &[
+                "open?\tfalse",
+                "open\ttrue",
+                "open?\ttrue",
+                "close\ttrue",
+                "open?\tfalse",
+            ],
+        };
+        assert_eq!(c.console("test.fellowship"), want, "{interface:?}");
+        c.finish();
+    }
 }
 
 /// Under Horizon the plugins' commands are handed to the interface for its cross hotbars, and one
@@ -1469,6 +1757,7 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
     }
     c.finish();
 }
+
 /// Frames until `done` holds; a guard against a hang only.
 fn frames_until(c: &mut Client, mut done: impl FnMut(&mut Client) -> bool) {
     let guard = std::time::Instant::now();
@@ -1645,6 +1934,15 @@ impl Server {
 
     /// The character arrives and is described: the session is in the world.
     fn arrive(&mut self, app: &mut CoreApp<NullHost>) {
+        self.arrive_carrying(app, &[]);
+    }
+
+    /// The character arrives carrying `items` in the main pack, and is described.
+    fn arrive_carrying(
+        &mut self,
+        app: &mut CoreApp<NullHost>,
+        items: &[dereth_primitives::ObjectId],
+    ) {
         use dereth_protocol::objects::{ItemCreateObject, LoginCreatePlayer, ObjectCreatePayload};
         self.message(app, Self::OBJECTS, &LoginCreatePlayer { player_id: KUPO });
         let mut create = ObjectCreatePayload {
@@ -1654,12 +1952,26 @@ impl Server {
         create.physicsdesc.bitfield |= dereth_protocol::types::physicsdesc::flags::SETUP;
         create.physicsdesc.setup_id = Some(0x0200_0001);
         create.physicsdesc.timestamps.instance = 1;
+        create.wdesc.name = "Kupo".to_owned();
+        create.wdesc.header |= dereth_protocol::types::weeniedesc::header::ITEMS_CAPACITY
+            | dereth_protocol::types::weeniedesc::header::CONTAINERS_CAPACITY;
+        create.wdesc.items_capacity = Some(102);
+        create.wdesc.containers_capacity = Some(7);
         self.message(app, Self::OBJECTS, &ItemCreateObject(create));
         self.stamp += 1;
         let bytes = dereth_protocol::events::pack_event(
             KUPO,
             self.stamp,
-            &dereth_protocol::login::LoginPlayerDescription::default(),
+            &dereth_protocol::login::LoginPlayerDescription {
+                content_profiles: items
+                    .iter()
+                    .map(|iid| dereth_protocol::types::weeniedesc::ContentProfile {
+                        iid: *iid,
+                        container_properties: 0,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
         )
         .expect("the description frames");
         self.send(app, Self::UI, bytes);
@@ -1681,7 +1993,7 @@ const ENTERS_MANIFEST: &str = "[permissions]\n\"session.control\" = \"Logs Kupo 
 /// A desktop's plugin host over `packages` that may enter the world.
 fn session_host(packages: Vec<Package>) -> PluginHost {
     use dereth_plugin_api::HostCapability as C;
-    let config = HostConfig::new(
+    let mut config = HostConfig::new(
         "dereth-desktop",
         vec![
             C::Core,
@@ -1691,6 +2003,7 @@ fn session_host(packages: Vec<Package>) -> PluginHost {
             C::RetailUi,
         ],
     );
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
     let mut host = PluginHost::new(
         config,
         Box::new(dereth_plugin_lua::LuauEngine::dereth()),
@@ -1873,4 +2186,1524 @@ fn under_every_interface_the_players_own_entry_still_takes_the_screen_into_the_w
         );
         c.finish();
     }
+}
+
+/// The bread the character carries in the drag tests, behind an apple in the main pack.
+const BREAD: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x8000_0060);
+/// The apple in front of it.
+const APPLE: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x8000_0062);
+
+impl Server {
+    /// Food of the character's, in the main pack.
+    fn give(&mut self, app: &mut CoreApp<NullHost>, id: dereth_primitives::ObjectId, name: &str) {
+        use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+        use dereth_protocol::types::weeniedesc::header;
+        let mut create = ObjectCreatePayload {
+            id,
+            ..Default::default()
+        };
+        create.physicsdesc.timestamps.instance = 1;
+        create.wdesc.name = name.to_owned();
+        create.wdesc.wcid = 258;
+        create.wdesc.icon_id = 0x0600_13A5;
+        create.wdesc.obj_type = 0x20;
+        create.wdesc.header |= header::CONTAINER_ID;
+        create.wdesc.container_id = Some(KUPO);
+        self.message(app, Self::OBJECTS, &ItemCreateObject(create));
+    }
+}
+
+/// A plugin with a window of its own drawing, 40 pixels square and opaque white, at `(300, 400)`
+/// until its commands move it, two pixels each; that opens the inventory; starts a drag of the
+/// bread from a press on its window once armed; and says what was dropped on it, how its drag
+/// ended, what the pointer carries and what the client sent of the inventory.
+const DRAGS: &str = r#"
+local function quad(x, y, w, h)
+	local data = buffer.create(4 * 20 + 6 * 4)
+	for i, c in ipairs({ { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } }) do
+		local at = (i - 1) * 20
+		buffer.writef32(data, at, c[1])
+		buffer.writef32(data, at + 4, c[2])
+		buffer.writef32(data, at + 8, 0)
+		buffer.writef32(data, at + 12, 0)
+		buffer.writeu32(data, at + 16, 0xFFFFFFFF)
+	end
+	for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+		buffer.writeu32(data, 80 + (i - 1) * 4, v)
+	end
+	return data
+end
+local white = buffer.create(4)
+buffer.writeu32(white, 0, 0xFFFFFFFF)
+ui.immediate.texture(7, 1, 1, white)
+local x, y = 300, 400
+local function draw()
+	ui.immediate.frame({ windows = { {
+		id = 1, rect = { x, y, 40, 40 }, captures = { pointer = true },
+		lists = { {
+			vertices = { at = 0, len = 80 }, indices = { at = 80, len = 24 },
+			commands = { { clip = { x, y, x + 40, y + 40 }, texture = 7, first = 0, count = 6 } },
+		} },
+	} } }, quad(x, y, 40, 40))
+end
+draw()
+commands.add("left", "move the window left", function() x = x - 2; draw() end)
+commands.add("right", "move the window right", function() x = x + 2; draw() end)
+commands.add("up", "move the window up", function() y = y - 2; draw() end)
+commands.add("down", "move the window down", function() y = y + 2; draw() end)
+commands.add("home", "move the window back", function() x, y = 300, 400; draw() end)
+local armed = false
+commands.add("open", "open the inventory", function() retail_ui.open("inventory") end)
+commands.add("arm", "drag the bread at the next press", function() armed = true end)
+local carried
+on("frame.facts", function(e)
+	local now = e.drag and e.drag.object
+	if now ~= carried then
+		carried = now
+		print("carrying", now)
+	end
+end)
+on("ui.dropped", function(e)
+	print("dropped", e.object)
+end)
+on("ui.immediate.input", function(e)
+	if e.kind == "down" and armed then
+		armed = false
+		ui.drag(0x80000060)
+		print("drag")
+	end
+end)
+on("ui.drag_ended", function(e)
+	print("ended", e.object, e.outcome)
+end)
+messages.on("any", function(m)
+	if m.dir == "sent" and string.find(m.name, "Inventory_") then
+		print("sent", m.name)
+	end
+end)
+"#;
+const DRAGS_MANIFEST: &str = r#"id = "test.drags"
+name = "Drags"
+version = "1.0.0"
+api = "0.9"
+
+[permissions]
+"retail_ui" = "Opens your inventory."
+"messages" = "Watches what you send."
+
+[capabilities]
+required = ["ui.immediate", "ui.drag", "retail_ui"]
+"#;
+
+/// The drag plugin's package.
+fn drag_package() -> Package {
+    Package {
+        origin: "test.drags".to_owned(),
+        files: [
+            ("plugin.toml".to_owned(), DRAGS_MANIFEST.as_bytes().to_vec()),
+            ("main.lua".to_owned(), DRAGS.as_bytes().to_vec()),
+        ]
+        .into_iter()
+        .collect(),
+    }
+}
+
+/// A desktop's plugin host with drags, the plugins' own windows, the game's pages and the message
+/// stream.
+fn drag_host(packages: Vec<Package>) -> PluginHost {
+    use dereth_plugin_api::HostCapability as C;
+    let mut config = HostConfig::new(
+        "dereth-desktop",
+        vec![
+            C::Core,
+            C::UiWindow,
+            C::RetailUi,
+            C::Messages,
+            C::UiImmediate,
+            C::UiDrag,
+        ],
+    );
+    config.facts = vec![dereth_plugin_host::observe::DRAG_FACT];
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+    let mut host = PluginHost::new(
+        config,
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(dereth_plugin_host::StaticSource { packages }),
+        Box::new(MemoryStorage::default()),
+    );
+    host.load_all();
+    host
+}
+
+/// The client in the world as Kupo under `interface`, with the apple and the bread in the main
+/// pack, the drag plugin loaded and the inventory open.
+fn carrying_bread(interface: Interface) -> (Client, Server) {
+    use dereth_client_contract::pregame::GamePhase;
+    let (mut c, mut server) = Client::connecting(&format!("drags-{interface:?}"));
+    c.choose(interface);
+    c.install(drag_host(vec![drag_package()]));
+    server.character_list(&mut c.app);
+    frames_until(&mut c, |c| {
+        phase(c) == GamePhase::CharacterSelect
+            && match interface {
+                Interface::Modern => {
+                    c.shell.modern.ui.as_ref().unwrap().flow.current_mode()
+                        == Some(dereth_ui::framework::mode::CHARACTER_MANAGEMENT)
+                }
+                Interface::Classic => true,
+                Interface::Horizon => !c
+                    .shell
+                    .horizon
+                    .ui
+                    .as_ref()
+                    .unwrap()
+                    .frame_input
+                    .nav
+                    .last
+                    .homes
+                    .is_empty(),
+            }
+    });
+    c.frames(2);
+    players_entry(&mut c);
+    frames_until(&mut c, |c| phase(c) == GamePhase::EnteringWorld);
+    server.ready(&mut c.app);
+    c.frames(2);
+    server.arrive_carrying(&mut c.app, &[APPLE, BREAD]);
+    server.give(&mut c.app, APPLE, "Apple");
+    server.give(&mut c.app, BREAD, "Bread");
+    frames_until(&mut c, |c| c.host().plugins().iter().all(|p| p.active));
+    c.host()
+        .run_command("test.drags", "open")
+        .expect("its command");
+    c.frames(4);
+    (c, server)
+}
+
+impl Client {
+    /// Where `item`'s tile in the inventory is under the interface shown, in the screen's pixels.
+    fn tile(&mut self, item: dereth_primitives::ObjectId) -> Option<(f64, f64)> {
+        match self.shell.shown_interface() {
+            Interface::Modern => {
+                let shell = self.shell.modern.ui.as_mut().expect("the modern interface");
+                let screen = crate::hud_drive::game_screen(&mut shell.flow)?;
+                let any: &mut dyn std::any::Any = screen;
+                let screen =
+                    any.downcast_mut::<dereth_ui_screens::screens::gameplay::GamePlayScreen>()?;
+                let slot = screen
+                    .inventory
+                    .lists_mut()
+                    .flat_map(|l| l.slots.iter())
+                    .find(|s| s.item == Some(item))?
+                    .handle;
+                let b = shell.ui.screen_box(slot);
+                Some((f64::from((b.x0 + b.x1) / 2), f64::from((b.y0 + b.y1) / 2)))
+            }
+            Interface::Classic => {
+                let ui = self
+                    .shell
+                    .classic
+                    .ui
+                    .as_ref()
+                    .expect("the classic interface");
+                (0..600).step_by(2).find_map(|y| {
+                    (0..800)
+                        .step_by(2)
+                        .find(|x| ui.desktop.item_at(*x, y) == Some(item))
+                        .map(|x| (f64::from(x + 6), f64::from(y + 6)))
+                })
+            }
+            Interface::Horizon => {
+                let ui = self
+                    .shell
+                    .horizon
+                    .ui
+                    .as_ref()
+                    .expect("the Horizon interface");
+                use dereth_client_contract::view::DropTarget;
+                use dereth_horizon::ui::kit::Drop;
+                ui.ui.drops.iter().find_map(|(r, t)| {
+                    matches!(
+                        t,
+                        Some(Drop::Target(
+                            DropTarget::ItemListSlot { under: Some(u), .. } | DropTarget::Container(u)
+                        )) if *u == item
+                    )
+                    .then(|| middle(*r))
+                })
+            }
+        }
+    }
+}
+
+impl Client {
+    fn pointer(&mut self, (x, y): (f64, f64)) {
+        self.event(HostEvent::CursorMoved { x, y });
+        self.frame();
+    }
+
+    fn left(&mut self, pressed: bool) {
+        self.event(HostEvent::MouseInput {
+            button: MouseButton::Left,
+            pressed,
+        });
+        self.frame();
+    }
+}
+
+/// The middle of the drag plugin's window where it starts.
+const DRAG_WINDOW: (f64, f64) = (320.0, 420.0);
+
+impl Client {
+    /// The drag plugin moves its window to stand centred on `at`, to two pixels.
+    fn drag_window_to(&mut self, at: (f64, f64)) {
+        #[allow(clippy::cast_possible_truncation)] // a few hundred pixels
+        let steps = |d: f64| (d / 2.0).round() as i64;
+        let (dx, dy) = (steps(at.0 - DRAG_WINDOW.0), steps(at.1 - DRAG_WINDOW.1));
+        let host = self.host();
+        for (n, more, less) in [(dx, "right", "left"), (dy, "down", "up")] {
+            for _ in 0..n.abs() {
+                host.run_command("test.drags", if n > 0 { more } else { less })
+                    .expect("its command");
+            }
+        }
+        self.frames(2);
+    }
+}
+
+/// The bread dragged under `interface`, as the player drags it with the left button: from its tile
+/// onto the plugin's window, standing over the apple, which takes it and nothing moves; then picked
+/// up by the plugin from a press on its window, carried as the interface's own drag and let go on
+/// the apple's tile, where the interface's own drop puts it in the apple's place in the pack.
+fn bread_dragged_between_the_pack_and_a_plugins_window(interface: Interface) {
+    const B: &str = "2147483744";
+    let (mut c, _server) = carrying_bread(interface);
+    let bread = c.tile(BREAD).expect("the bread's tile");
+    let apple = c.tile(APPLE).expect("the apple's tile");
+    c.drag_window_to(apple);
+    c.pointer(bread);
+    c.left(true);
+    c.pointer((bread.0 - 10.0, bread.1 - 10.0));
+    c.pointer((apple.0 + 4.0, apple.1 + 4.0));
+    c.pointer(apple);
+    assert_eq!(
+        c.shell.carried(),
+        Some(BREAD),
+        "{interface:?}: the player carries the bread"
+    );
+    c.left(false);
+    c.frames(3);
+    assert_eq!(c.shell.carried(), None, "{interface:?}: let go");
+    assert_eq!(
+        c.console("test.drags"),
+        [
+            format!("carrying\t{B}"),
+            format!("dropped\t{B}"),
+            "carrying\tnil".to_owned()
+        ],
+        "{interface:?}: the plugin's window over the apple took the bread, and the client sent nothing"
+    );
+
+    c.host()
+        .run_command("test.drags", "home")
+        .expect("its command");
+    c.host()
+        .run_command("test.drags", "arm")
+        .expect("its command");
+    c.frames(2);
+    c.pointer(DRAG_WINDOW);
+    c.left(true);
+    c.frames(3);
+    assert_eq!(
+        c.shell.carried(),
+        Some(BREAD),
+        "{interface:?}: the plugin's drag is on the pointer"
+    );
+    c.pointer((DRAG_WINDOW.0 - 10.0, DRAG_WINDOW.1 - 10.0));
+    c.pointer(apple);
+    c.left(false);
+    c.frames(3);
+    assert_eq!(c.shell.carried(), None, "{interface:?}: put down");
+    assert_eq!(
+        c.console("test.drags")[3..],
+        [
+            "drag".to_owned(),
+            format!("carrying\t{B}"),
+            format!("ended\t{B}\thost"),
+            "sent\tInventory_PutItemInContainer".to_owned(),
+            "carrying\tnil".to_owned()
+        ],
+        "{interface:?}: the interface's own drop put the bread in its new place"
+    );
+    c.finish();
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_modern_an_item_is_dragged_between_the_pack_and_a_plugins_own_window() {
+    bread_dragged_between_the_pack_and_a_plugins_window(Interface::Modern);
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_classic_an_item_is_dragged_between_the_pack_and_a_plugins_own_window() {
+    bread_dragged_between_the_pack_and_a_plugins_window(Interface::Classic);
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_horizon_an_item_is_dragged_between_the_pack_and_a_plugins_own_window() {
+    bread_dragged_between_the_pack_and_a_plugins_window(Interface::Horizon);
+}
+
+/// Behaviour: plugins.immediate.a-plugins-own-windows-take-no-input-while-the-host-covers-them
+/// While the host's loading screen covers the interface, the plugins' windows of their own drawing
+/// are not drawn and take no input: a press where the drag plugin's window stands reaches no
+/// plugin window and focuses none; with the interface shown again, the same press does.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_plugins_own_window_takes_no_input_while_the_host_covers_the_interface() {
+    let (mut c, _server) = carrying_bread(Interface::Modern);
+    let focused = |c: &mut Client| {
+        c.host()
+            .immediate_dump()
+            .lines()
+            .any(|l| l.starts_with("focus "))
+    };
+    c.shell.host_hides_ui = true;
+    c.click(DRAG_WINDOW);
+    assert!(
+        !focused(&mut c),
+        "covered: the press reaches no plugin window"
+    );
+    c.shell.host_hides_ui = false;
+    c.click(DRAG_WINDOW);
+    assert!(
+        focused(&mut c),
+        "shown: the press focuses the plugin's window"
+    );
+    c.finish();
+}
+
+/// The player picks the bread up from its tile under `interface`, one frame at a time: the frame
+/// after the one the interface picks it up on, the plugin's frame facts already say the pointer
+/// carries it, as they do for an item a plugin puts on the pointer.
+fn the_drag_fact_names_the_item_the_frame_after_the_pick_up(interface: Interface) {
+    const B: &str = "2147483744";
+    let (mut c, _server) = carrying_bread(interface);
+    let bread = c.tile(BREAD).expect("the bread's tile");
+    let before = c.console("test.drags").len();
+    c.pointer(bread);
+    c.left(true);
+    let mut away = 0.0;
+    while c.shell.carried().is_none() {
+        away += 2.0;
+        assert!(
+            away <= 40.0,
+            "{interface:?}: the player never picked the bread up"
+        );
+        c.pointer((bread.0 - away, bread.1 - away));
+    }
+    c.frame();
+    assert_eq!(
+        c.console("test.drags")[before..],
+        [format!("carrying\t{B}")],
+        "{interface:?}: the next frame's facts say the pointer carries the bread"
+    );
+    c.finish();
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_modern_the_drag_fact_names_a_picked_up_item_the_next_frame() {
+    the_drag_fact_names_the_item_the_frame_after_the_pick_up(Interface::Modern);
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_classic_the_drag_fact_names_a_picked_up_item_the_next_frame() {
+    the_drag_fact_names_the_item_the_frame_after_the_pick_up(Interface::Classic);
+}
+
+/// Behaviour: plugins.immediate.every-interface-drags-items-between-its-windows-and-a-plugins-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_horizon_the_drag_fact_names_a_picked_up_item_the_next_frame() {
+    the_drag_fact_names_the_item_the_frame_after_the_pick_up(Interface::Horizon);
+}
+
+/// A drudge in front of the character: a creature the player may attack.
+const DRUDGE: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x8000_0070);
+/// A second one.
+const SECOND_DRUDGE: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x8000_0071);
+/// A lantern on the ground beside them: an item of no one's.
+const LANTERN: dereth_primitives::ObjectId = dereth_primitives::ObjectId(0x8000_0072);
+
+impl Server {
+    /// A drudge, a creature the character may attack.
+    fn drudge(&mut self, app: &mut CoreApp<NullHost>, id: dereth_primitives::ObjectId) {
+        use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+        let mut create = ObjectCreatePayload {
+            id,
+            ..Default::default()
+        };
+        create.physicsdesc.timestamps.instance = 1;
+        create.wdesc.name = "Drudge".to_owned();
+        create.wdesc.wcid = 3;
+        create.wdesc.obj_type = dereth_rules::weenie::item_type::CREATURE;
+        create.wdesc.bitfield |= dereth_rules::weenie::bitfield::ATTACKABLE;
+        self.message(app, Self::OBJECTS, &ItemCreateObject(create));
+    }
+
+    /// A lantern of no one's: a thing, not a creature, that cannot be attacked.
+    fn lantern(&mut self, app: &mut CoreApp<NullHost>) {
+        use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+        let mut create = ObjectCreatePayload {
+            id: LANTERN,
+            ..Default::default()
+        };
+        create.physicsdesc.timestamps.instance = 1;
+        create.wdesc.name = "Lantern".to_owned();
+        create.wdesc.wcid = 2541;
+        create.wdesc.obj_type = dereth_rules::weenie::item_type::MISC;
+        self.message(app, Self::OBJECTS, &ItemCreateObject(create));
+    }
+
+    /// The answer to a health query: `object` is at full health.
+    fn full_health(&mut self, app: &mut CoreApp<NullHost>, object: dereth_primitives::ObjectId) {
+        self.stamp += 1;
+        let bytes = dereth_protocol::events::pack_event(
+            KUPO,
+            self.stamp,
+            &dereth_protocol::combat::CombatQueryHealthResponse {
+                object,
+                health: 1.0,
+            },
+        )
+        .expect("the answer frames");
+        self.send(app, Self::UI, bytes);
+    }
+}
+
+/// A plugin that takes Kupo into the world as the account's characters arrive, as a program that
+/// plays for the player does; selects the first or the second drudge, the lantern, or nothing, on
+/// its commands; and says what the client asks the server about the selection's health.
+const SELECTS: &str = r#"
+on("session.pregame", function()
+	task.spawn(function()
+		print("entry", pawait(session.select_character("Kupo")))
+	end)
+end)
+local drudges = {}
+local lantern
+on("world.object_created", function(e)
+	if e.name == "Drudge" then
+		table.insert(drudges, e.id)
+	elseif e.name == "Lantern" then
+		lantern = e.id
+	end
+end)
+commands.add("first", "select the first drudge", function() act.select(drudges[1]) end)
+commands.add("second", "select the second drudge", function() act.select(drudges[2]) end)
+commands.add("lantern", "select the lantern", function() act.select(lantern) end)
+commands.add("none", "select nothing", function() act.clear_selection() end)
+messages.on("Combat_QueryHealth", function(m)
+	if m.dir == "sent" then
+		print("asked", m.fields.target)
+	end
+end)
+"#;
+const SELECTS_MANIFEST: &str = r#"id = "test.selects"
+name = "Selects"
+version = "1.0.0"
+api = "0.9"
+contexts = ["pregame", "world"]
+
+[permissions]
+"session.control" = "Logs Kupo in."
+"act.interactive" = "Selects when asked."
+"messages" = "Watches what you send."
+
+[capabilities]
+required = ["session.pregame"]
+"#;
+
+/// A desktop's plugin host that may enter the world, act and hear the message stream.
+fn select_host() -> PluginHost {
+    use dereth_plugin_api::HostCapability as C;
+    let mut config = HostConfig::new(
+        "dereth-desktop",
+        vec![C::Core, C::SessionPregame, C::Messages],
+    );
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+    let mut host = PluginHost::new(
+        config,
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(dereth_plugin_host::StaticSource {
+            packages: vec![Package {
+                origin: "test.selects".to_owned(),
+                files: [
+                    (
+                        "plugin.toml".to_owned(),
+                        SELECTS_MANIFEST.as_bytes().to_vec(),
+                    ),
+                    ("main.lua".to_owned(), SELECTS.as_bytes().to_vec()),
+                ]
+                .into_iter()
+                .collect(),
+            }],
+        }),
+        Box::new(MemoryStorage::default()),
+    );
+    host.load_all();
+    host
+}
+
+/// Under `interface`, the selecting plugin takes the character into the world from the character
+/// list as it arrives, and two drudges and a lantern come into view.
+fn in_world_with_drudges_and_a_lantern(interface: Interface, tag: &str) -> (Client, Server) {
+    use dereth_client_contract::pregame::GamePhase;
+    let (mut c, mut server) = Client::connecting(&format!("{tag}-{interface:?}"));
+    c.install(select_host());
+    c.choose(interface);
+    server.character_list(&mut c.app);
+    frames_until(&mut c, |c| phase(c) == GamePhase::EnteringWorld);
+    server.ready(&mut c.app);
+    c.frames(2);
+    server.arrive(&mut c.app);
+    frames_until(&mut c, |c| phase(c) == GamePhase::InWorld);
+    server.drudge(&mut c.app, DRUDGE);
+    server.drudge(&mut c.app, SECOND_DRUDGE);
+    server.lantern(&mut c.app);
+    c.frames(3);
+    (c, server)
+}
+
+/// The targets of the health queries the client has sent, as the selecting plugin heard them.
+fn asked(c: &mut Client) -> Vec<String> {
+    c.console("test.selects")
+        .into_iter()
+        .filter_map(|l| l.strip_prefix("asked\t").map(str::to_owned))
+        .collect()
+}
+
+/// Under `interface`, the plugin takes the character into the world from the character list as
+/// it arrives, then selects a drudge, another, and nothing, each answered by the server: the
+/// client asks for each drudge's health once, as it is selected, and for none (id 0) once nothing
+/// is, as it asks for the player's own selection under that interface. The modern interface, as
+/// the final client's toolbar does, also tells the server to stop on the first drudge before it
+/// asks about the second.
+fn a_plugins_selection_asks_for_health(interface: Interface) {
+    let (mut c, mut server) = in_world_with_drudges_and_a_lantern(interface, "selects");
+    assert_eq!(
+        asked(&mut c),
+        Vec::<String>::new(),
+        "{interface:?}: nothing selected yet"
+    );
+    for (command, answer) in [
+        ("first", Some(DRUDGE)),
+        ("second", Some(SECOND_DRUDGE)),
+        ("none", None),
+    ] {
+        c.host()
+            .run_command("test.selects", command)
+            .expect("its command");
+        c.frames(3);
+        if let Some(drudge) = answer {
+            server.full_health(&mut c.app, drudge);
+            c.frames(3);
+        }
+    }
+    let (first, second) = (DRUDGE.0.to_string(), SECOND_DRUDGE.0.to_string());
+    let expected = if interface == Interface::Modern {
+        vec![first, "0".to_owned(), second, "0".to_owned()]
+    } else {
+        vec![first, second, "0".to_owned()]
+    };
+    assert_eq!(
+        asked(&mut c),
+        expected,
+        "{interface:?}: each drudge asked once as it was selected, and none once nothing was"
+    );
+    c.finish();
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_modern_a_creature_a_plugin_selects_is_asked_for_its_health() {
+    a_plugins_selection_asks_for_health(Interface::Modern);
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_classic_a_creature_a_plugin_selects_is_asked_for_its_health() {
+    a_plugins_selection_asks_for_health(Interface::Classic);
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_horizon_a_creature_a_plugin_selects_is_asked_for_its_health() {
+    a_plugins_selection_asks_for_health(Interface::Horizon);
+}
+
+/// Under `interface`, the plugin selects the lantern, then a drudge: the client asks nothing about
+/// the lantern, a thing that is no creature, player or pet, and asks for the drudge's health once.
+fn a_plugins_selection_of_an_item_asks_nothing(interface: Interface) {
+    let (mut c, mut server) = in_world_with_drudges_and_a_lantern(interface, "selects-item");
+    c.host()
+        .run_command("test.selects", "lantern")
+        .expect("its command");
+    c.frames(3);
+    assert_eq!(
+        asked(&mut c),
+        Vec::<String>::new(),
+        "{interface:?}: the lantern is not asked about"
+    );
+    c.host()
+        .run_command("test.selects", "first")
+        .expect("its command");
+    c.frames(3);
+    server.full_health(&mut c.app, DRUDGE);
+    c.frames(3);
+    assert_eq!(
+        asked(&mut c),
+        vec![DRUDGE.0.to_string()],
+        "{interface:?}: the drudge is asked about once"
+    );
+    c.finish();
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_modern_an_item_a_plugin_selects_is_not_asked_for_its_health() {
+    a_plugins_selection_of_an_item_asks_nothing(Interface::Modern);
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_classic_an_item_a_plugin_selects_is_not_asked_for_its_health() {
+    a_plugins_selection_of_an_item_asks_nothing(Interface::Classic);
+}
+
+/// Behaviour: selection.query.what-the-client-asks-about-a-selected-thing-has-four-outcomes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_horizon_an_item_a_plugin_selects_is_not_asked_for_its_health() {
+    a_plugins_selection_of_an_item_asks_nothing(Interface::Horizon);
+}
+
+/// Strength Other I, a creature spell cast at another.
+const STRENGTH_OTHER: u32 = 1;
+
+impl Server {
+    /// The character's stance is magic, as the server says when it takes the character into it.
+    fn magic_stance(&mut self, app: &mut CoreApp<NullHost>) {
+        use dereth_protocol::qualities::{PrivateUpdate, QualitiesPrivateUpdateInt};
+        const COMBAT_MODE: u32 = 0x28;
+        const MAGIC: i32 = 8;
+        self.message(
+            app,
+            Self::UI,
+            &QualitiesPrivateUpdateInt(PrivateUpdate {
+                sequence: 1,
+                property_id: COMBAT_MODE,
+                value: MAGIC,
+            }),
+        );
+    }
+}
+
+/// A plugin that takes Kupo into the world as the account's characters arrive, casts Strength
+/// Other I at the first drudge on its command, and says each chat line it hears with whose action
+/// the line names: `own` its cast, `none` no action, `other` another.
+const CASTS: &str = r#"
+on("session.pregame", function()
+	task.spawn(function()
+		print("entry", pawait(session.select_character("Kupo")))
+	end)
+end)
+local drudges = {}
+on("world.object_created", function(e)
+	if e.name == "Drudge" then
+		table.insert(drudges, e.id)
+	end
+end)
+local cast
+commands.add("cast", "cast at the first drudge", function()
+	cast = magic.cast(1, drudges[1]).id
+end)
+on("chat.line", function(e)
+	local whose = e.action == nil and "none" or (e.action == cast and "own" or "other")
+	print("line", e.type, e.text, whose)
+end)
+"#;
+const CASTS_MANIFEST: &str = r#"id = "test.casts"
+name = "Casts"
+version = "1.0.0"
+api = "0.9"
+contexts = ["pregame", "world"]
+
+[permissions]
+"session.control" = "Logs Kupo in."
+"act.interactive" = "Casts when asked."
+
+[capabilities]
+required = ["session.pregame"]
+"#;
+
+/// The client in the world as Kupo, under the modern interface alone, in magic stance beside a
+/// drudge, with [`CASTS`] loaded.
+fn casting_beside_a_drudge() -> (Client, Server) {
+    use dereth_client_contract::pregame::GamePhase;
+    use dereth_plugin_api::HostCapability as C;
+    let (mut c, mut server) = Client::connecting_modern("casts");
+    let mut config = HostConfig::new("dereth-desktop", vec![C::Core, C::SessionPregame]);
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+    let mut host = PluginHost::new(
+        config,
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(dereth_plugin_host::StaticSource {
+            packages: vec![Package {
+                origin: "test.casts".to_owned(),
+                files: [
+                    ("plugin.toml".to_owned(), CASTS_MANIFEST.as_bytes().to_vec()),
+                    ("main.lua".to_owned(), CASTS.as_bytes().to_vec()),
+                ]
+                .into_iter()
+                .collect(),
+            }],
+        }),
+        Box::new(MemoryStorage::default()),
+    );
+    host.load_all();
+    c.install(host);
+    server.character_list(&mut c.app);
+    frames_until(&mut c, |c| phase(c) == GamePhase::EnteringWorld);
+    server.ready(&mut c.app);
+    c.frames(2);
+    server.arrive(&mut c.app);
+    frames_until(&mut c, |c| phase(c) == GamePhase::InWorld);
+    server.drudge(&mut c.app, DRUDGE);
+    server.magic_stance(&mut c.app);
+    // The log-in's portal space holds the client busy until the world fades in, which a client
+    // with no world drawn never sees: it is let go here, as the fade would.
+    c.app.objects.world.magic.busy_count = 0;
+    c.frames(3);
+    (c, server)
+}
+
+/// The chat lines the plugin heard since `from`, each `<type>|<text>|<whose>`, but for the line
+/// the log-in's portal space keeps printing in a client with no world drawn.
+fn lines_heard(c: &mut Client, from: usize) -> Vec<String> {
+    c.console("test.casts")[from..]
+        .iter()
+        .filter_map(|l| l.strip_prefix("line\t"))
+        .filter(|l| !l.contains(dereth_client_runtime::teleport::PORTAL_SPACE_MESSAGE))
+        .map(|l| l.replace('\t', "|"))
+        .collect()
+}
+
+/// On the desktop client, a plugin's cast at a creature prints the spell bar's Casting line, and
+/// the line reaches the plugin naming that cast; the player's own cast from the spell bar prints
+/// the same line, naming no action.
+///
+/// Behaviour: plugins.chat.a-line-the-client-prints-for-a-plugins-action-names-the-action
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn on_the_desktop_a_plugins_casting_line_names_its_cast_and_the_players_names_none() {
+    let (mut c, _server) = casting_beside_a_drudge();
+    let before = c.console("test.casts").len();
+    c.host()
+        .run_command("test.casts", "cast")
+        .expect("its command");
+    c.frames(3);
+    assert_eq!(
+        lines_heard(&mut c, before),
+        ["26|Casting Strength Other I|own"],
+        "the plugin's cast: {:?}",
+        c.console("test.casts")
+    );
+    let before = c.console("test.casts").len();
+    let now = dereth_primitives::LocalTime(c.app.clock().local_time);
+    let left = c.app.run_request(
+        dereth_client_contract::UiRequest::CastSpell {
+            spell_id: STRENGTH_OTHER,
+        },
+        now,
+        &mut |_| {},
+    );
+    assert!(left.is_empty(), "the client carried the cast out: {left:?}");
+    c.frames(3);
+    assert_eq!(
+        lines_heard(&mut c, before),
+        ["26|Casting Strength Other I|none"],
+        "the player's cast: {:?}",
+        c.console("test.casts")
+    );
+    c.finish();
+}
+
+/// On the desktop client, the player's own cast from the spell bar with nothing selected, carried
+/// out in the frame a plugin's cast goes out, prints its refusal naming no action, while the
+/// plugin's Casting line names its cast.
+///
+/// Behaviour: plugins.chat.a-line-the-client-prints-for-a-plugins-action-names-the-action
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn on_the_desktop_the_players_line_in_the_frame_a_plugins_cast_goes_out_names_none() {
+    let (mut c, _server) = casting_beside_a_drudge();
+    let before = c.console("test.casts").len();
+    c.app
+        .submit_requests(vec![dereth_client_contract::UiRequest::CastSpell {
+            spell_id: STRENGTH_OTHER,
+        }]);
+    c.host()
+        .run_command("test.casts", "cast")
+        .expect("its command");
+    c.frames(3);
+    assert_eq!(
+        lines_heard(&mut c, before),
+        [
+            "26|You must select a suitable target before casting this spell|none",
+            "26|Casting Strength Other I|own",
+        ],
+        "{:?}",
+        c.console("test.casts")
+    );
+    c.finish();
+}
+
+/// The client's clock in the frame pace tests, in microseconds: the frame reads it, and the pacer
+/// moves it on.
+#[derive(Clone, Default)]
+struct PaceClock(std::rc::Rc<std::cell::Cell<u64>>);
+
+impl dereth_client_runtime::platform::clock::Clock for PaceClock {
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: a test's microseconds, exact in f64.
+    fn monotonic_secs(&self) -> f64 {
+        self.0.get() as f64 / 1e6
+    }
+    #[allow(clippy::cast_possible_truncation)] // LINT-OK: the millisecond counter wraps.
+    fn tick_ms(&self) -> u32 {
+        (self.0.get() / 1000) as u32
+    }
+    fn unix_time(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(1_800_000_000))
+    }
+    fn utc_offset_secs(&self, _: i64) -> i32 {
+        0
+    }
+}
+
+/// The frame pace on [`PaceClock`]: each frame's own work takes two milliseconds of it, then the
+/// frame limiter waits out the spacing it is asked for on it.
+struct PacedOnTheClock {
+    clock: PaceClock,
+    limiter: dereth_client_runtime::platform::clock::FrameLimiter,
+}
+
+impl dereth_client_runtime::platform::clock::Pacer for PacedOnTheClock {
+    fn frame_sleep(&mut self, spacing_us: u64) -> u64 {
+        const FRAME_WORK_US: u64 = 2_000;
+        let now = &self.clock.0;
+        now.set(now.get() + FRAME_WORK_US);
+        self.limiter
+            .pace(spacing_us, &mut || now.get(), &mut |wait| {
+                now.set(now.get() + wait);
+            })
+    }
+}
+
+/// The desktop's plugin host, counting the frames it runs.
+#[derive(Debug)]
+struct CountedHook {
+    hook: PluginHook,
+    steps: std::rc::Rc<std::cell::Cell<u64>>,
+}
+
+impl dereth_client_runtime::frame_hook::FrameHook for CountedHook {
+    fn step(&mut self, frame: &mut dereth_client_runtime::frame_hook::HookFrame<'_>) {
+        self.steps.set(self.steps.get() + 1);
+        self.hook.step(frame);
+    }
+    fn wants_ticks(&self) -> bool {
+        self.hook.wants_ticks()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// The client at its first screen on [`PaceClock`], paced as the desktop paces it, with the
+/// plugin host over `packages` installed; its window is told what the window system tells it.
+struct PacedClient {
+    app: CoreApp<NullHost>,
+    shell: ClientShell<NullHost>,
+    clock: PaceClock,
+    steps: std::rc::Rc<std::cell::Cell<u64>>,
+}
+
+/// How many frames ran, and how many of them were drawn, each a second of the client's clock.
+#[derive(Debug, Clone, Copy)]
+struct Rates {
+    frames: f64,
+    drawn: f64,
+}
+
+impl PacedClient {
+    fn new(tag: &str, packages: Vec<Package>) -> Self {
+        let state =
+            std::env::temp_dir().join(format!("dereth-plugins-{tag}-{}", std::process::id()));
+        let cfg = dereth_client_runtime::config::Config {
+            headless: true,
+            connect: false,
+            sound: false,
+            world: false,
+            width: 800,
+            height: 600,
+            dat_dir: dereth_dat::testing::dat_dir(),
+            preferences_file: state.join("prefs.ini"),
+            ..Default::default()
+        };
+        let clock = PaceClock::default();
+        let (read, paced) = (clock.clone(), clock.clone());
+        let mut app = CoreApp::<NullHost>::bring_up_with_store(
+            cfg,
+            None,
+            move |_| {
+                Ok(dereth_client_runtime::app::Platform {
+                    clock: Box::new(read),
+                    pacer: Box::new(PacedOnTheClock {
+                        clock: paced,
+                        limiter: Default::default(),
+                    }),
+                    ..dereth_client_runtime::app::Platform::headless(800, 600)
+                })
+            },
+            |_, _, _, _| {
+                Ok(Box::new(
+                    dereth_client_runtime::sim_present::SimPresentation::new(800, 600),
+                ))
+            },
+        )
+        .expect("real tables and a device-free presentation");
+        let mut shell =
+            ClientShell::with_window_events(app.window.raw_handle(), Default::default());
+        app.start_shell(&mut shell).expect("real input and UI");
+        let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+        app.install_frame_hook(Box::new(CountedHook {
+            hook: PluginHook {
+                host: plugin_host(packages),
+            },
+            steps: std::rc::Rc::clone(&steps),
+        }));
+        let mut c = Self {
+            app,
+            shell,
+            clock,
+            steps,
+        };
+        c.run(&[], 1.0);
+        c
+    }
+
+    /// Whether a plugin is running and active.
+    fn plugin_running(&self) -> bool {
+        self.app
+            .frame_hook()
+            .and_then(|h| h.as_any().downcast_ref::<CountedHook>())
+            .is_some_and(|h| h.hook.host.plugins().iter().any(|p| p.active))
+    }
+
+    /// The window system says `events`; then `secs` of the client's clock run, after the frame
+    /// that takes them in. How many frames ran and were drawn a second over those.
+    fn run(&mut self, events: &[HostEvent], secs: f64) -> Rates {
+        for e in events {
+            self.shell.queue_window_event(e.clone());
+        }
+        assert!(self.app.frame(&mut self.shell));
+        let (start, steps, drawn) = (
+            self.clock.0.get(),
+            self.steps.get(),
+            self.app.frames_drawn(),
+        );
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        // LINT-OK: a test's few seconds, in microseconds.
+        let end = start + (secs * 1e6) as u64;
+        while self.clock.0.get() < end {
+            assert!(self.app.frame(&mut self.shell));
+        }
+        #[allow(clippy::cast_precision_loss)] // LINT-OK: a test's counts and microseconds.
+        let (ran, frames, drawn) = (
+            (self.clock.0.get() - start) as f64 / 1e6,
+            (self.steps.get() - steps) as f64,
+            (self.app.frames_drawn() - drawn) as f64,
+        );
+        Rates {
+            frames: frames / ran,
+            drawn: drawn / ran,
+        }
+    }
+}
+
+/// Behaviour: frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit
+/// With a plugin running, the window in the background runs at least thirty frames a second and
+/// draws about ten of them, the background limit's pace; minimized, it still runs thirty and
+/// draws none.
+///
+/// Falsified by frames paced by the window's limit alone, ten a second in the background, which
+/// is all a plugin got before; or by every tick drawn.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn in_the_background_a_running_plugin_ticks_thirty_times_a_second_and_the_window_draws_ten() {
+    let mut c = PacedClient::new("ticks", vec![package("test.ticks", "", "")]);
+    assert!(c.plugin_running(), "the plugin runs");
+    let back = c.run(&[HostEvent::Focused(false)], 10.0);
+    assert!(back.frames >= 29.5, "{back:?}: thirty frames a second");
+    assert!(
+        (9.5..=10.2).contains(&back.drawn),
+        "{back:?}: about ten of them drawn"
+    );
+    let minimized = c.run(
+        &[HostEvent::Resized {
+            width: 0,
+            height: 0,
+        }],
+        10.0,
+    );
+    assert!(
+        minimized.frames >= 29.5,
+        "{minimized:?}: thirty frames a second"
+    );
+    assert!(minimized.drawn == 0.0, "{minimized:?}: none drawn");
+}
+
+/// Behaviour: frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit
+/// With no plugin running, the window in the background runs and draws the same frames, about
+/// ten a second, as the original client did.
+///
+/// Falsified by a client that ticks thirty times a second with no plugin to tick for.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn in_the_background_with_no_plugin_running_every_frame_is_drawn_about_ten_a_second() {
+    let mut c = PacedClient::new("no-ticks", Vec::new());
+    assert!(!c.plugin_running(), "no plugin runs");
+    let back = c.run(&[HostEvent::Focused(false)], 10.0);
+    assert!(
+        (9.5..=10.2).contains(&back.frames),
+        "{back:?}: about ten frames a second"
+    );
+    assert!(
+        (back.frames - back.drawn).abs() < f64::EPSILON,
+        "{back:?}: every one drawn"
+    );
+}
+
+/// Behaviour: frame.pace.while-a-plugin-runs-the-client-ticks-thirty-times-a-second-and-draws-at-its-limit
+/// With a plugin running, the active window draws every frame it runs: as fast as its frames go
+/// with no limit, and sixty a second under a limit of sixty.
+///
+/// Falsified by a running plugin that leaves frames of the active window undrawn, or holds it to
+/// the tick.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn in_the_active_window_a_running_plugin_leaves_every_frame_drawn() {
+    use dereth_client_contract::options::frame_rate;
+    let mut c = PacedClient::new("active", vec![package("test.ticks", "", "")]);
+    assert!(c.plugin_running(), "the plugin runs");
+    let active = c.run(&[HostEvent::Focused(true)], 5.0);
+    assert!(
+        active.frames > 100.0,
+        "{active:?}: as fast as the frames go"
+    );
+    assert!(
+        (active.frames - active.drawn).abs() < f64::EPSILON,
+        "{active:?}: every one drawn"
+    );
+    frame_rate::register();
+    assert!(store::set_value(
+        frame_rate::MAX_FRAME_RATE,
+        PrefValue::Int(60)
+    ));
+    let sixty = c.run(&[], 5.0);
+    assert!(
+        (59.0..=60.5).contains(&sixty.frames),
+        "{sixty:?}: sixty frames a second"
+    );
+    assert!(
+        (sixty.frames - sixty.drawn).abs() < f64::EPSILON,
+        "{sixty:?}: every one drawn"
+    );
+}
+
+/// Under every interface a plugin asks the player for a key in the host's own prompt and gives it
+/// to an action, which then has it in the key map in use; a key given to one of its commands runs
+/// the command; and Esc cancels the prompt.
+/// Behaviour: plugins.bindings.under-every-interface-a-key-the-player-presses-in-the-hosts-prompt-goes-where-the-plugin-gives-it
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_every_interface_a_key_the_player_presses_in_the_hosts_prompt_goes_where_the_plugin_gives_it(
+) {
+    let mut c = Client::new("binds");
+    c.install(plugin_host(vec![package_at_0_10("test.binds", BINDS)]));
+    c.frames(3);
+    for interface in [Interface::Horizon, Interface::Classic, Interface::Modern] {
+        c.choose(interface);
+        let before = c.console("test.binds").len();
+        c.run("test.binds", "keys");
+        let Some(q) = c.host().question() else {
+            panic!("{interface:?}: no prompt: {:?}", c.console("test.binds"));
+        };
+        assert_eq!(q.title, "Press a key", "{interface:?}");
+        c.press(F6);
+        assert!(
+            c.host().question().is_none(),
+            "{interface:?}: the prompt is down"
+        );
+        c.frames(3);
+        let said = c.console("test.binds")[before..].to_vec();
+        assert_eq!(said.len(), 4, "{interface:?}: {said:?}");
+        assert!(said[0].starts_with("pressed ") && said[0].len() > "pressed ".len());
+        let name = said[0]["pressed ".len()..].to_owned();
+        assert_eq!(said[2], "bound true", "{interface:?}");
+        assert!(
+            said[3]
+                .split(' ')
+                .nth(1)
+                .is_some_and(|k| k.split(',').any(|k| k == name)),
+            "{interface:?}: {said:?}"
+        );
+        assert!(
+            c.keys_on("UseQuickSlot_5")
+                .iter()
+                .any(|k| k.control.offset() == 0x40),
+            "{interface:?}: F6 is on the fifth shortcut"
+        );
+
+        let before = c.console("test.binds").len();
+        c.run("test.binds", "cmdkey");
+        c.press(F9);
+        c.frames(3);
+        assert_eq!(
+            c.console("test.binds")[before..],
+            ["go bound true"],
+            "{interface:?}"
+        );
+        c.press(F9);
+        c.frames(2);
+        assert_eq!(
+            c.console("test.binds")[before + 1..],
+            ["go 1"],
+            "{interface:?}: F9 ran /go 1"
+        );
+
+        let before = c.console("test.binds").len();
+        c.run("test.binds", "keys");
+        c.press(ESCAPE);
+        c.frames(3);
+        assert_eq!(
+            c.console("test.binds")[before..],
+            ["cancelled"],
+            "{interface:?}: Esc cancelled the prompt"
+        );
+    }
+    c.finish();
+}
+
+/// While the host's prompt for a key is up, the key pressed reaches nothing else: a plugin's
+/// hotkey on it does not run. The plugin reads that the key would be taken from that hotkey, and
+/// once given to an action the hotkey has it no longer.
+/// Behaviour: plugins.bindings.a-key-pressed-in-the-hosts-prompt-reaches-nothing-else-and-comes-off-a-hotkey-that-had-it
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_key_pressed_in_the_hosts_prompt_reaches_nothing_else_and_comes_off_a_hotkey_that_had_it() {
+    let mut c = Client::new("binds-hotkey");
+    c.install(plugin_host(vec![
+        package("test.keys", KEYS, ""),
+        package_at_0_10("test.binds", BINDS),
+    ]));
+    c.frames(3);
+    c.run("test.binds", "keys");
+    c.ctrl_f5();
+    c.frames(3);
+    assert!(
+        c.console("test.keys").is_empty(),
+        "the hotkey did not run: {:?}",
+        c.console("test.keys")
+    );
+    let said = c.console("test.binds");
+    assert_eq!(
+        said.get(1).map(String::as_str),
+        Some("check taken hk"),
+        "{said:?}"
+    );
+    assert_eq!(
+        said.get(2).map(String::as_str),
+        Some("bound true"),
+        "{said:?}"
+    );
+    c.ctrl_f5();
+    assert!(
+        c.console("test.keys").is_empty(),
+        "the hotkey has the key no longer"
+    );
+    c.finish();
+}
+
+/// Under the modern and the Horizon interface, the Enter that sends a command typed in the chat
+/// line, which brings up the host's prompt for a key, is not the key the prompt takes: let go
+/// after the prompt is up, it was pressed before it, and the prompt takes the next key the player
+/// presses and lets go of.
+/// Behaviour: plugins.bindings.the-hosts-prompt-takes-only-a-key-pressed-while-it-is-up
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn the_enter_that_sends_a_typed_command_is_not_the_key_its_prompt_takes() {
+    let mut c = Client::new("binds-enter");
+    c.install(plugin_host(vec![package_at_0_10("test.binds", BINDS)]));
+    c.frames(3);
+    for interface in [Interface::Horizon, Interface::Modern] {
+        c.choose(interface);
+        let before = c.console("test.binds").len();
+        // Enter opens the chat line and `/keys` is typed in it; Enter goes down again and sends
+        // it, which brings the prompt up while the key is still down.
+        c.press(ENTER);
+        for (key, text) in [
+            (Key::new(0xBF, 0x35), "/"),
+            (Key::new(0x4B, 0x25), "k"),
+            (Key::new(0x45, 0x12), "e"),
+            (Key::new(0x59, 0x15), "y"),
+            (Key::new(0x53, 0x1F), "s"),
+        ] {
+            c.event(HostEvent::KeyboardInput {
+                key,
+                pressed: true,
+                text: Some(text.into()),
+            });
+            c.frame();
+            c.key(key, false);
+            c.frame();
+        }
+        c.key(ENTER, true);
+        c.frames(3);
+        assert!(
+            c.host().question().is_some(),
+            "{interface:?}: the prompt is up: {:?}",
+            c.console("test.binds")
+        );
+        c.key(ENTER, false);
+        c.frames(2);
+        assert!(
+            c.host().question().is_some(),
+            "{interface:?}: letting go of Enter answered nothing: {:?}",
+            c.console("test.binds")[before..].to_vec()
+        );
+        c.press(F6);
+        c.frames(3);
+        let said = c.console("test.binds")[before..].to_vec();
+        assert_eq!(said.len(), 4, "{interface:?}: {said:?}");
+        assert!(
+            c.keys_on("UseQuickSlot_5")
+                .iter()
+                .any(|k| k.control.offset() == 0x40),
+            "{interface:?}: F6 is on the fifth shortcut: {said:?}"
+        );
+        assert!(
+            !c.keys_on("UseQuickSlot_5")
+                .iter()
+                .any(|k| k.control.offset() == 0x1C),
+            "{interface:?}: Enter is not: {said:?}"
+        );
+    }
+    c.finish();
+}
+
+/// A plugin reads a key by the name the shown interface's key page gives it: under the classic
+/// interface, that page's own name, where the modern one names the same key the game's way.
+/// Behaviour: plugins.bindings.a-key-is-named-as-the-shown-interfaces-key-page-names-it
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_key_is_named_as_the_shown_interfaces_key_page_names_it() {
+    let mut c = Client::new("binds-names");
+    c.install(plugin_host(vec![package_at_0_10("test.binds", BINDS)]));
+    c.frames(3);
+    let mut named = Vec::new();
+    for interface in [Interface::Classic, Interface::Modern] {
+        c.choose(interface);
+        let before = c.console("test.binds").len();
+        c.run("test.binds", "keys");
+        c.press(SPACE);
+        c.frames(3);
+        let said = c.console("test.binds")[before..].to_vec();
+        let name = said
+            .first()
+            .and_then(|l| l.strip_prefix("pressed "))
+            .unwrap_or_else(|| panic!("{interface:?}: {said:?}"))
+            .to_owned();
+        assert!(
+            said.last().is_some_and(|l| l
+                .split(' ')
+                .nth(1)
+                .is_some_and(|k| k.split(',').any(|k| k == name))),
+            "{interface:?}: bindings.of names it as the capture did: {said:?}"
+        );
+        named.push(name);
+    }
+    assert_eq!(
+        named[0],
+        dereth_classic_ui::keybindings::key_name(0x20),
+        "the classic key page's name"
+    );
+    assert_ne!(
+        named[0], named[1],
+        "the modern interface names it otherwise"
+    );
+    c.finish();
+}
+
+/// Under every interface, a key on one action, captured for another, reads as taken from the first
+/// by the check, and the bind says it took it from there: the two agree, and the first action has
+/// the key no longer. (A key on the first shortcut, given to the third.)
+/// Behaviour: plugins.bindings.under-every-interface-the-check-and-the-bind-agree-on-what-a-key-is-taken-from
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn under_every_interface_the_check_and_the_bind_agree_on_what_a_key_is_taken_from() {
+    let mut c = Client::new("binds-move");
+    c.install(plugin_host(vec![package_at_0_10("test.moves", MOVES)]));
+    c.frames(3);
+    let one = |k: &dereth_input::ControlChord| k.control.offset() == 0x02 && k.meta_mode == 0;
+    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        c.choose(interface);
+        assert!(
+            c.keys_on("UseQuickSlot_1").iter().any(one),
+            "{interface:?}: 1 is on the first shortcut"
+        );
+        let before = c.console("test.moves").len();
+        c.run("test.moves", "third");
+        c.press(ONE);
+        c.frames(3);
+        let said = c.console("test.moves")[before..].to_vec();
+        assert_eq!(
+            said.get(..2),
+            Some(
+                &[
+                    "check taken UseQuickSlot_1".to_owned(),
+                    "bind true UseQuickSlot_1".to_owned()
+                ][..]
+            ),
+            "{interface:?}: {said:?}"
+        );
+        assert!(
+            !c.keys_on("UseQuickSlot_1").iter().any(one),
+            "{interface:?}: the first shortcut has 1 no longer"
+        );
+        assert!(
+            c.keys_on("UseQuickSlot_3").iter().any(one),
+            "{interface:?}: the third has it"
+        );
+    }
+    c.finish();
+}
+
+/// A plugin's error line (chat type `0x1A`) shows in the game's status line in the middle of the
+/// view, as the game's own errors do, under the modern and the classic interface; the main chat
+/// window leaves it out, as it leaves out the game's. (Horizon shows that type at the top of the
+/// screen from the chat lines it reads, a plugin's among them: its own test.)
+/// Behaviour: plugins.chat.a-plugins-error-line-shows-in-the-status-line-under-the-modern-and-classic-interface
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_plugins_error_line_shows_in_the_status_line_under_the_modern_and_classic_interface() {
+    let mut c = Client::new("errs");
+    c.install(plugin_host(vec![package("test.errs", ERRS, "")]));
+    c.frames(3);
+    for interface in [Interface::Modern, Interface::Classic] {
+        c.choose(interface);
+        let before = c.app.ui_context().hud().stats.spew_lines;
+        c.run("test.errs", "err");
+        c.frames(2);
+        assert_eq!(
+            c.app.ui_context().hud().stats.spew_lines - before,
+            1,
+            "{interface:?}: the status line took it"
+        );
+    }
+    c.finish();
 }

@@ -1,25 +1,47 @@
-//! Auberean's part of the plugin API against its spec page and its bindings: every event and
-//! operation of the game's own is on the page, and each operation is a Lua function the host
-//! answers.
+//! Auberean's part of the plugin API against its spec page and its bindings: the page's event
+//! tables are what the schema generates, every operation of the game's own is on the page, and
+//! each operation is a Lua function the host answers.
 //!
 //! Behaviour: none (the API's tables against its spec page and bindings; host tests hold the rest)
 
 use auberean_client_contract::session::Phase;
-use auberean_plugin_host::{events, notices, ops};
+use auberean_plugin_host::{events, ops};
 use dereth_plugin_api::Game;
 
 use crate::common::{frame, host, package, printed};
 
 const SPEC: &str = include_str!("../../../../docs/plugins/auberean.md");
 
+/// The page's event tables are what the API's schema generates for Auberean: every event its hosts
+/// deliver, each with its data. `DERETH_TEST_GOLDEN=1` rewrites them.
 #[test]
-fn the_spec_page_lists_every_event_and_operation_of_the_games_own() {
-    for (name, _) in events::EVENTS.iter().chain(notices::EVENTS) {
-        assert!(
-            SPEC.contains(&format!("| `{name}` |")),
-            "{name} is not on the page"
-        );
+fn the_spec_pages_event_tables_are_what_the_schema_generates() {
+    const START: &str = "<!-- generated from the plugin API's schema: do not edit -->\n";
+    const END: &str = "<!-- end of the generated tables -->";
+    let (head, rest) = SPEC
+        .split_once(START)
+        .expect("the start of the generated tables");
+    let (_, tail) = rest
+        .split_once(END)
+        .expect("the end of the generated tables");
+    let want = format!(
+        "{head}{START}\n{}\n{END}{tail}",
+        dereth_plugin_api::schema::events::spec_tables(Game::Auberean)
+    );
+    if std::env::var_os("DERETH_TEST_GOLDEN").is_some_and(|v| v != "0" && !v.is_empty()) {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins/auberean.md");
+        std::fs::write(&path, &want).expect("written");
+        return;
     }
+    assert!(
+        SPEC == want,
+        "docs/plugins/auberean.md's tables are not what the schema generates; DERETH_TEST_GOLDEN=1 rewrites them"
+    );
+}
+
+#[test]
+fn the_spec_page_lists_every_operation_of_the_games_own() {
     for op in ops::OPS {
         let lua = op.lua.expect("each has its Lua function");
         assert!(

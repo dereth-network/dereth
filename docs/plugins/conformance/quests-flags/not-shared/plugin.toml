@@ -1,0 +1,7 @@
+id = "conformance.quests-flags-not-shared"
+name = "Conformance: quest flags not-shared"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["quests.flags"]

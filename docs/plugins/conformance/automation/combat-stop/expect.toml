@@ -1,4 +1,9 @@
 says = "combat.stop cancels a swing already sent with the server, drops one still charging before it goes, and fails the plugin's attacks in flight or queued as stopped."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["host.policy_document", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 5

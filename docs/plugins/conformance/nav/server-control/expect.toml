@@ -1,4 +1,9 @@
 says = "When the server takes control of the character's movement, a plugin's movement ends at once and the run lock the host set is let go, so nothing of the plugin's fights the server's approach."
+[case]
+profile = "nav"
+since = "0.4"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "server.server_takes_control", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

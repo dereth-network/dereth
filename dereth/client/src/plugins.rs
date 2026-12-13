@@ -22,17 +22,18 @@
 //! data folder ([`DirFiles`]) is `plugin-data/<id>` in the settings
 //! folder: the player puts files there for it (a profile, a route) and it saves files there.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use dereth_client_runtime::travel::Fetched;
-use dereth_plugin_api::{HostCapability, PluginId};
-use dereth_plugin_host::package::{is_package_root, MANIFEST_FILE};
-use dereth_plugin_host::{
-    HostConfig, Package, PluginHook, PluginHost, PluginSource, PluginStorage,
-};
-use dereth_plugin_host::{HttpRequest, HttpResponse, PeerMessage, PluginNet, PluginPeers};
+use dereth_plugin_api::HostCapability;
+use dereth_plugin_host::{HostConfig, PluginHook, PluginHost, PluginStorage};
+use dereth_plugin_host::{HttpRequest, HttpResponse, PeerMessage, PluginPeers};
+#[cfg(test)]
+use dereth_plugin_net::PublicOnly;
+use dereth_plugin_net::ThreadNet;
+
+pub use dereth_plugin_disk::{DirFiles, DirSource, DirStorage};
 
 /// The plugins folder's name in the settings folder, and of the folder of plugins that come with
 /// the client, beside its program.
@@ -59,246 +60,8 @@ pub fn bundled_dir_for(exe: &Path) -> Option<PathBuf> {
 
 /// The plugin stores' folder's name in the settings folder.
 pub const STORE_DIR_NAME: &str = "plugin-store";
-/// The most files one package may hold before it is refused unread.
-const MAX_FILES: usize = 2_000;
-
-/// Every file of a package folder by `/`-separated relative path, with the newest modification
-/// time among them. Hidden files and folders (a leading `.`) are skipped.
-fn read_dir_package(dir: &Path) -> Result<(Package, Option<SystemTime>), String> {
-    if !is_package_root(|f| dir.join(f).is_file()) {
-        return Err(format!("{} has no {MANIFEST_FILE}", dir.display()));
-    }
-    let mut files = BTreeMap::new();
-    let mut newest = None;
-    let mut stack = vec![PathBuf::new()];
-    while let Some(rel) = stack.pop() {
-        let entries = std::fs::read_dir(dir.join(&rel)).map_err(|e| e.to_string())?;
-        for entry in entries {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = rel.join(&name);
-            let meta = entry.metadata().map_err(|e| e.to_string())?;
-            if meta.is_dir() {
-                stack.push(path);
-            } else if meta.is_file() {
-                if files.len() >= MAX_FILES {
-                    return Err(format!(
-                        "{} holds more than {MAX_FILES} files",
-                        dir.display()
-                    ));
-                }
-                newest = newest.max(meta.modified().ok());
-                let bytes = std::fs::read(dir.join(&path)).map_err(|e| e.to_string())?;
-                let key = path
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                files.insert(key, bytes);
-            }
-        }
-    }
-    Ok((
-        Package {
-            origin: dir.display().to_string(),
-            files,
-        },
-        newest,
-    ))
-}
-
-fn is_zip(p: &Path) -> bool {
-    p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-}
-
-/// A zip package file, with its modification time.
-fn read_zip_package(file: &Path) -> Result<(Package, Option<SystemTime>), String> {
-    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let when = std::fs::metadata(file).and_then(|m| m.modified()).ok();
-    let p = Package::from_zip(&file.display().to_string(), &bytes).map_err(|e| e.to_string())?;
-    Ok((p, when))
-}
-
-/// Packages under folders: each root is a package itself (a folder or a zip), or holds packages
-/// (folders and zips) one level down.
-#[derive(Debug, Default)]
-pub struct DirSource {
-    pub roots: Vec<PathBuf>,
-    /// Each package's newest file time when last read, by id.
-    seen: BTreeMap<String, SystemTime>,
-}
-
-impl DirSource {
-    #[must_use]
-    pub fn new(mut roots: Vec<PathBuf>) -> Self {
-        // A folder named twice is read once: its packages would otherwise be offered twice, and
-        // the second of each refused as already loaded.
-        let mut seen = std::collections::BTreeSet::new();
-        roots.retain(|r| seen.insert(r.clone()));
-        Self {
-            roots,
-            seen: BTreeMap::new(),
-        }
-    }
-
-    /// The package folders and zip files: each root, or what it holds one level down.
-    fn package_dirs(&self) -> Vec<PathBuf> {
-        let mut out = Vec::new();
-        for root in &self.roots {
-            if is_package_root(|f| root.join(f).is_file()) || is_zip(root) {
-                out.push(root.clone());
-                continue;
-            }
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            let mut found: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| is_package_root(|f| p.join(f).is_file()) || is_zip(p))
-                .collect();
-            found.sort();
-            out.extend(found);
-        }
-        out
-    }
-
-    fn read_all(&mut self) -> Vec<(Package, Option<SystemTime>)> {
-        let mut out = Vec::new();
-        for d in self.package_dirs() {
-            let read = if is_zip(&d) {
-                read_zip_package(&d)
-            } else {
-                read_dir_package(&d)
-            };
-            match read {
-                Ok(p) => out.push(p),
-                Err(e) => tracing::warn!("plugin package {e}"),
-            }
-        }
-        out
-    }
-}
-
-impl PluginSource for DirSource {
-    fn list(&mut self) -> Vec<Package> {
-        let all = self.read_all();
-        for (p, t) in &all {
-            if let (Ok(m), Some(t)) = (p.manifest(), t) {
-                self.seen.insert(m.id.to_string(), *t);
-            }
-        }
-        all.into_iter().map(|(p, _)| p).collect()
-    }
-
-    fn changed(&mut self) -> Vec<PluginId> {
-        let mut out = Vec::new();
-        for (p, t) in self.read_all() {
-            let (Ok(m), Some(t)) = (p.manifest(), t) else {
-                continue;
-            };
-            let before = self.seen.insert(m.id.to_string(), t);
-            if before.is_some_and(|b| b != t) {
-                out.push(m.id);
-            }
-        }
-        out
-    }
-}
-
-/// Stores as JSON files: `<root>/<plugin id>/<scope>.json`, a scope's `:` written as `_`.
-#[derive(Debug, Clone)]
-pub struct DirStorage {
-    pub root: PathBuf,
-}
-
-impl DirStorage {
-    fn path(&self, plugin: &str, scope: &str) -> PathBuf {
-        let safe: String = scope
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '.' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        self.root.join(plugin).join(format!("{safe}.json"))
-    }
-}
-
-impl PluginStorage for DirStorage {
-    fn load(&mut self, plugin: &str, scope: &str) -> Option<String> {
-        std::fs::read_to_string(self.path(plugin, scope)).ok()
-    }
-
-    fn save(&mut self, plugin: &str, scope: &str, text: &str) {
-        let p = self.path(plugin, scope);
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&p, text) {
-            tracing::warn!("plugin store {}: {e}", p.display());
-        }
-    }
-}
-
 /// The plugins' data folders' folder's name in the settings folder.
 pub const DATA_DIR_NAME: &str = "plugin-data";
-
-/// Each plugin's data folder, `<root>/<plugin id>/`: the files the player puts there for it and
-/// the files it saves. Paths stay inside the folder (the host checks them before they get here).
-#[derive(Debug, Clone)]
-pub struct DirFiles {
-    pub root: PathBuf,
-}
-
-impl dereth_plugin_host::PluginFiles for DirFiles {
-    fn list(&mut self, plugin: &str) -> Vec<String> {
-        let base = self.root.join(plugin);
-        let mut out = Vec::new();
-        let mut stack = vec![PathBuf::new()];
-        while let Some(rel) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(base.join(&rel)) else {
-                continue;
-            };
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let path = rel.join(&name);
-                if e.file_type().is_ok_and(|t| t.is_dir()) {
-                    stack.push(path);
-                } else {
-                    out.push(
-                        path.components()
-                            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                            .collect::<Vec<_>>()
-                            .join("/"),
-                    );
-                }
-            }
-        }
-        out
-    }
-
-    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.root.join(plugin).join(path)).ok()
-    }
-
-    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let p = self.root.join(plugin).join(path);
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
-    }
-}
 
 /// The folder, in the settings folder, where each client lists its bus port.
 pub const PEERS_DIR_NAME: &str = "plugin-peers";
@@ -452,136 +215,18 @@ impl PluginPeers for LoopbackPeers {
     }
 }
 
-/// HTTPS off the frame's thread: each request on a thread of its own, its answer collected at a
-/// later frame.
-#[derive(Debug)]
-pub struct ThreadNet {
-    tx: std::sync::mpsc::Sender<(i64, Result<HttpResponse, String>)>,
-    rx: std::sync::mpsc::Receiver<(i64, Result<HttpResponse, String>)>,
+/// The user agent a plugin's request (and the client's own) carries.
+const USER_AGENT: &str = concat!("dereth-plugins/", env!("CARGO_PKG_VERSION"));
+
+/// The client that makes a request ([`dereth_plugin_net::agent`]), with the client's user agent.
+#[cfg(test)]
+fn agent(public_only: bool) -> ureq::Agent {
+    dereth_plugin_net::agent(USER_AGENT, public_only)
 }
 
-impl Default for ThreadNet {
-    fn default() -> Self {
-        let (tx, rx) = std::sync::mpsc::channel();
-        Self { tx, rx }
-    }
-}
-
-/// The system's resolver, keeping only the addresses on the public internet: a plugin's request
-/// never reaches this machine or a private network, whatever its host name resolves to, and the
-/// connection is made to the address checked.
-#[derive(Debug, Default)]
-struct PublicOnly(ureq::unversioned::resolver::DefaultResolver);
-
-impl ureq::unversioned::resolver::Resolver for PublicOnly {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: ureq::unversioned::transport::NextTimeout,
-    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-        let all = self.0.resolve(uri, config, timeout)?;
-        let mut out = self.empty();
-        for a in all
-            .iter()
-            .filter(|a| dereth_plugin_host::net::is_public_address(a.ip()))
-        {
-            out.push(*a);
-        }
-        if out.is_empty() {
-            return Err(ureq::Error::Io(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "the host resolves only to addresses of this machine or a private network",
-            )));
-        }
-        Ok(out)
-    }
-}
-
-/// One request, made now; a plugin's (`public_only`) reaches only addresses on the public
-/// internet.
+/// One request, made now ([`dereth_plugin_net::fetch`]), with the client's user agent.
 fn fetch(r: &HttpRequest, public_only: bool) -> Result<HttpResponse, String> {
-    let mut config = ureq::Agent::config_builder()
-        .user_agent(concat!("dereth-plugins/", env!("CARGO_PKG_VERSION")))
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .http_status_as_error(false)
-        .max_redirects(0);
-    if public_only {
-        // Straight to the address checked: a proxy would resolve the host itself.
-        config = config.proxy(None);
-    }
-    let config = config.build();
-    let agent: ureq::Agent = if public_only {
-        ureq::Agent::with_parts(
-            config,
-            ureq::unversioned::transport::DefaultConnector::default(),
-            PublicOnly::default(),
-        )
-    } else {
-        config.into()
-    };
-    let result = match (r.method.as_str(), &r.body) {
-        ("GET", _) => {
-            let mut q = agent.get(&r.url);
-            for (k, v) in &r.headers {
-                q = q.header(k, v);
-            }
-            q.call()
-        }
-        ("DELETE", _) => {
-            let mut q = agent.delete(&r.url);
-            for (k, v) in &r.headers {
-                q = q.header(k, v);
-            }
-            q.call()
-        }
-        (m, body) => {
-            let mut q = if m == "PUT" {
-                agent.put(&r.url)
-            } else {
-                agent.post(&r.url)
-            };
-            for (k, v) in &r.headers {
-                q = q.header(k, v);
-            }
-            q.send(body.clone().unwrap_or_default())
-        }
-    };
-    let mut resp = result.map_err(|e| e.to_string())?;
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let body = resp
-        .body_mut()
-        .with_config()
-        .limit(dereth_plugin_host::net::MAX_BODY as u64)
-        .read_to_vec()
-        .map_err(|e| e.to_string())?;
-    Ok(HttpResponse {
-        status: resp.status().as_u16(),
-        content_type,
-        body,
-    })
-}
-
-impl PluginNet for ThreadNet {
-    fn start(&mut self, id: i64, request: HttpRequest) {
-        let tx = self.tx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("plugin-https".into())
-            .spawn(move || {
-                let _ = tx.send((id, fetch(&request, true)));
-            });
-        if let Err(e) = spawned {
-            let _ = self.tx.send((id, Err(e.to_string())));
-        }
-    }
-
-    fn poll(&mut self) -> Vec<(i64, Result<HttpResponse, String>)> {
-        self.rx.try_iter().collect()
-    }
+    dereth_plugin_net::fetch(r, USER_AGENT, public_only)
 }
 
 /// The world's policy document from `--plugin-policy`: a file's text, or an `https://` URL's.
@@ -660,6 +305,9 @@ pub struct DesktopPlugins {
     pub watch: bool,
     /// `--plugin-policy`: the world's policy document, a file or an `https://` URL.
     pub policy: Option<String>,
+    /// How long a plugin's entry may run before it is stopped, in milliseconds; the host's own
+    /// when `None`. A busy machine may raise it.
+    pub call_budget_ms: Option<f64>,
 }
 
 impl DesktopPlugins {
@@ -669,6 +317,13 @@ impl DesktopPlugins {
     /// until the player ticks it.
     #[must_use]
     pub fn host(&self) -> PluginHost {
+        self.host_with_sound(true)
+    }
+
+    /// [`Self::host`], offering `audio.play` only when the client has sound (`sound`): with no
+    /// sound device (`--no-sound`, or none that would open), a plugin finds it not there.
+    #[must_use]
+    pub fn host_with_sound(&self, sound: bool) -> PluginHost {
         let mut own = Vec::new();
         if let Some(dir) = &self.settings_dir {
             let plugins = dir.join(PLUGINS_DIR_NAME);
@@ -692,6 +347,10 @@ impl DesktopPlugins {
                 HostCapability::OverlayRadar,
                 HostCapability::OverlayMap,
                 HostCapability::MapClicks,
+                HostCapability::WorldPicks,
+                HostCapability::UiCamera,
+                HostCapability::WorldLight,
+                HostCapability::AudioPlay,
                 HostCapability::NavMoveto,
                 HostCapability::NavJourney,
                 HostCapability::NavPath,
@@ -703,9 +362,31 @@ impl DesktopPlugins {
                 HostCapability::RetailUi,
                 HostCapability::GameData,
                 HostCapability::CraftRecipes,
+                HostCapability::Quests,
+                HostCapability::QuestsFlags,
+                HostCapability::Toolbar,
+                HostCapability::Bindings,
+                HostCapability::UiImmediate,
+                HostCapability::UiImmediateText,
+                HostCapability::UiDrag,
+                HostCapability::Status,
             ],
         );
+        if !sound {
+            config
+                .capabilities
+                .retain(|c| *c != HostCapability::AudioPlay);
+        }
         config.watch = self.watch;
+        if let Some(ms) = self.call_budget_ms {
+            config.limits.call_budget_ms = ms;
+        }
+        config.facts = [
+            dereth_plugin_host::observe::GAME_FACTS,
+            dereth_plugin_host::observe::SCREEN_FACTS,
+            &[dereth_plugin_host::observe::DRAG_FACT],
+        ]
+        .concat();
         // `DERETH_PLUGIN_PROFILE=1`: each Lua plugin writes where its time goes to its console
         // (and so to the log, `dereth::plugin` at debug) every half minute.
         config.limits.profile =
@@ -717,7 +398,7 @@ impl DesktopPlugins {
             storage,
         )
         .with_engine(Box::new(dereth_plugin_wasm::WasmEngine::interpreted()))
-        .with_net(Box::new(ThreadNet::default()))
+        .with_net(Box::new(ThreadNet::new(USER_AGENT)))
         .with_found(Box::new(DirSource::new(own)))
         .with_offered(Box::new(DirSource::new(self.offered_dirs.clone())))
         .with_found(Box::new(DirSource::new(
@@ -748,7 +429,7 @@ impl DesktopPlugins {
     /// application's data files.
     pub fn install(&self, app: &mut crate::app::CoreApp) {
         let host = self
-            .host()
+            .host_with_sound(app.audio.as_ref().is_some_and(|a| a.has_device()))
             .with_game_data(Box::new(StoreData(app.store.clone())));
         app.install_frame_hook(Box::new(PluginHook { host }));
     }
@@ -812,6 +493,76 @@ mod tests {
             r.as_ref().is_err_and(|e| e.contains("private network")),
             "{r:?}"
         );
+    }
+
+    /// A server on loopback that answers each connection once with `answer` (its whole HTTP
+    /// response) and then closes it; its address.
+    fn answering(answer: Vec<u8>) -> std::net::SocketAddr {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let at = listener.local_addr().expect("its address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut head = [0u8; 4096];
+                let _ = stream.read(&mut head);
+                let _ = stream.write_all(&answer);
+            }
+        });
+        at
+    }
+
+    fn get(url: String) -> Result<dereth_plugin_host::HttpResponse, String> {
+        super::fetch(
+            &dereth_plugin_host::HttpRequest {
+                method: "GET".into(),
+                url,
+                headers: Vec::new(),
+                body: None,
+            },
+            false,
+        )
+    }
+
+    /// Behaviour: none (the desktop's own transport: the limits on a plugin's requests).
+    #[test]
+    fn a_plugins_request_gives_up_after_thirty_seconds_follows_no_redirect_and_goes_straight() {
+        let agent = super::agent(true);
+        let config = agent.config();
+        assert_eq!(
+            config.timeouts().global,
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(config.max_redirects(), 0);
+        assert!(config.proxy().is_none());
+    }
+
+    /// Behaviour: none (the desktop's own transport: a redirect is the answer, not followed).
+    #[test]
+    fn a_redirect_is_answered_as_it_is_and_not_followed() {
+        let at = answering(
+            b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\n\r\n"
+                .to_vec(),
+        );
+        let r = get(format!("http://{at}/moved")).expect("an answer");
+        assert_eq!(r.status, 302);
+    }
+
+    /// Behaviour: none (the desktop's own transport: an answer's body is at most 8 MiB).
+    #[test]
+    fn an_answer_over_eight_mib_fails_and_one_of_eight_mib_arrives() {
+        let answer = |len: usize| {
+            let mut a = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n").into_bytes();
+            a.resize(a.len() + len, b'x');
+            a
+        };
+        let cap = dereth_plugin_host::net::MAX_BODY;
+        assert_eq!(cap, 8 << 20);
+        let at = answering(answer(cap));
+        let r = get(format!("http://{at}/at")).expect("an answer of the cap itself");
+        assert_eq!(r.body.len(), cap);
+        let at = answering(answer(cap + 1));
+        assert!(get(format!("http://{at}/over")).is_err());
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {
@@ -1007,6 +758,30 @@ mod tests {
             Some("{\"n\":1}")
         );
         assert!(root.join("t.xp").join("character_Aldric.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Behaviour: none (the desktop's own data folders: each plugin's files kept by path under its
+    /// own folder, listed but for hidden ones, read back as written).
+    #[test]
+    fn a_plugins_data_folder_keeps_its_files_by_path_and_lists_all_but_hidden_ones() {
+        use dereth_plugin_host::PluginFiles as _;
+        let root = scratch("data");
+        let mut f = super::DirFiles { root: root.clone() };
+        f.write("t.xp", "routes/home.nav", b"route")
+            .expect("written");
+        f.write("t.xp", "profile.txt", b"profile").expect("written");
+        std::fs::write(root.join("t.xp").join(".hidden"), b"x").expect("written");
+        assert!(root.join("t.xp").join("routes").join("home.nav").is_file());
+        let mut listed = f.list("t.xp");
+        listed.sort();
+        assert_eq!(listed, ["profile.txt", "routes/home.nav"]);
+        assert_eq!(
+            f.read("t.xp", "routes/home.nav").as_deref(),
+            Some(&b"route"[..])
+        );
+        assert_eq!(f.read("t.xp", "missing.txt"), None);
+        assert!(f.list("t.other").is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

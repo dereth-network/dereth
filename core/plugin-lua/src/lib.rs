@@ -13,7 +13,9 @@
 //! [`LuauEngine::instantiate`] makes a VM with Luau's safe libraries, runs the bindings every game
 //! shares (`base.lua`) with three private functions (the host call, a compiler for the plugin's own
 //! modules and the traceback), runs the game's own layer of them over those (the engine's
-//! [`Bindings`]: Dereth's are [`DERETH`]), installs the table the bindings return as globals, and
+//! [`Bindings`]: Dereth's are [`DERETH`]; [`LuauEngine::from_layers`] takes both layers from
+//! elsewhere, such as the files read as a test runs), installs the table the bindings
+//! return as globals, and
 //! seals the sandbox: from then on the globals are read-only and the plugin's own globals live in a table of
 //! its own. The host call is the only way out of the VM. It is a function that exists only while
 //! the host is inside the VM ([`LuauInstance::load`], [`LuauInstance::deliver`]): outside, calling
@@ -111,6 +113,8 @@ const MAX_DEPTH: usize = 64;
 /// The Luau engine, running one game's bindings.
 #[derive(Debug, Clone, Copy)]
 pub struct LuauEngine {
+    /// The bindings every game shares: this crate's `base.lua`, unless given others.
+    base: &'static str,
     bindings: Bindings,
 }
 
@@ -118,7 +122,15 @@ impl LuauEngine {
     /// An engine whose VMs run `bindings` over the shared ones.
     #[must_use]
     pub const fn new(bindings: Bindings) -> Self {
-        Self { bindings }
+        Self::from_layers(BASE, bindings)
+    }
+
+    /// An engine whose VMs run `base` as the bindings every game shares and `bindings` over it:
+    /// the layers as a copy of them gives them (`base.lua`, a game's layer and its libraries, read
+    /// from their files) in place of the ones built into this crate.
+    #[must_use]
+    pub const fn from_layers(base: &'static str, bindings: Bindings) -> Self {
+        Self { base, bindings }
     }
 
     /// An engine running Dereth's bindings ([`DERETH`]).
@@ -140,7 +152,7 @@ impl ScriptEngine for LuauEngine {
     }
 
     fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError> {
-        LuauInstance::new(self.bindings, limits)
+        LuauInstance::new(self.base, self.bindings, limits)
             .map(|i| Box::new(i) as Box<dyn ScriptInstance>)
             .map_err(|e| {
                 ScriptError::new(
@@ -181,15 +193,25 @@ pub const STALL: Duration = Duration::from_millis(20);
 /// up once. Compiling the plugin's own source, there or by `require`, is not counted at all.
 pub const LOAD_BUDGETS: f64 = dereth_plugin_api::engine::LOAD_BUDGETS;
 
+/// The names of the host's own chunks in a VM (its bindings, its layer and its libraries), whose
+/// lines are none of the plugin's.
+struct HostChunks(Vec<String>);
+
 /// Where the script was when its budget ran out, innermost first: " (at engine:12 in tick <
-/// engine:40)", or nothing when no script frame is on the stack. The plugin's own lines, so its
-/// author can tell which work is too long for one entry.
+/// engine:40)", or nothing when no frame of the plugin's is on the stack. The plugin's own lines
+/// only, up to four, so its author can tell which work is too long for one entry: a frame of the
+/// host's own chunks (a library the plugin called into, say) is passed over.
 fn where_running(lua: &Lua) -> String {
+    let host = lua.app_data_ref::<HostChunks>();
+    let hosts = |src: &str| host.as_ref().is_some_and(|h| h.0.iter().any(|c| c == src));
     let mut frames = Vec::new();
-    for level in 0..16 {
+    for level in 0..64 {
         let Some(frame) = lua.inspect_stack(level, |d| {
             let line = d.current_line()?;
             let src = d.source().short_src.map(|s| s.into_owned())?;
+            if hosts(&src) {
+                return None;
+            }
             let name = d.names().name.map(|n| n.into_owned());
             Some(match name {
                 Some(n) => format!("{src}:{line} in {n}"),
@@ -295,8 +317,9 @@ impl std::fmt::Debug for LuauInstance {
 }
 
 impl LuauInstance {
-    fn new(bindings: Bindings, limits: Limits) -> mlua::Result<Self> {
-        Self::with_clock(
+    fn new(base: &str, bindings: Bindings, limits: Limits) -> mlua::Result<Self> {
+        Self::built(
+            base,
             bindings,
             limits,
             Rc::new(MachineClock {
@@ -311,6 +334,17 @@ impl LuauInstance {
     /// # Errors
     /// The VM could not be made.
     pub fn with_clock(
+        bindings: Bindings,
+        limits: Limits,
+        clock: Rc<dyn VmClock>,
+    ) -> mlua::Result<Self> {
+        Self::built(BASE, bindings, limits, clock)
+    }
+
+    /// A VM running `base` as the shared bindings and `bindings` over it, its budget read from
+    /// `clock`.
+    fn built(
+        base: &str,
         bindings: Bindings,
         limits: Limits,
         clock: Rc<dyn VmClock>,
@@ -392,7 +426,7 @@ impl LuauInstance {
         let c = clock.clone();
         let left = lua.create_function(move |_, ()| Ok(leaving.left_ms(c.now())))?;
         let (api, dispatch, new_entry, kit): (Table, Function, Function, Table) = lua
-            .load(BASE)
+            .load(base)
             .set_name("=bindings")
             .set_mode(ChunkMode::Text)
             .call((hostcall, compile, traceback, libraries, spent, left))?;
@@ -400,6 +434,17 @@ impl LuauInstance {
             .set_name(format!("=bindings.{}", bindings.name))
             .set_mode(ChunkMode::Text)
             .call::<()>((api.clone(), kit))?;
+        lua.set_app_data(HostChunks(
+            ["bindings".to_owned(), format!("bindings.{}", bindings.name)]
+                .into_iter()
+                .chain(
+                    bindings
+                        .libraries
+                        .iter()
+                        .map(|(name, _)| (*name).to_owned()),
+                )
+                .collect(),
+        ));
         let globals = lua.globals();
         let mut api_names = Vec::new();
         for pair in api.pairs::<String, mlua::Value>() {
@@ -569,11 +614,19 @@ fn host_call(
             // One budget for the call's arguments together.
             let mut budget = Copy::default();
             let vals = args
-                .map(|v| budget.value(&v, 0))
+                .map(|v| budget.copy(&v, 0))
                 .collect::<mlua::Result<Vec<_>>>()?;
-            let out = host
-                .call(&op, &vals)
-                .map_err(|e| mlua::Error::runtime(e.to_string()))?;
+            let out = match host.call(&op, &vals) {
+                Ok(out) => out,
+                // Still being read: no error, but nil and the word, for the plugin to ask again.
+                Err(dereth_plugin_api::CallError::Pending) => {
+                    return Ok(MultiValue::from_vec(vec![
+                        mlua::Value::Nil,
+                        mlua::Value::String(lua.create_string(dereth_plugin_api::engine::PENDING)?),
+                    ]));
+                }
+                Err(e) => return Err(mlua::Error::runtime(e.to_string())),
+            };
             Ok(MultiValue::from_vec(vec![from_value(lua, &out, 0)?]))
         }
     }
@@ -586,20 +639,53 @@ fn host_call(
 /// A function, a coroutine or userdata, nesting past [`MAX_DEPTH`], a table that holds itself, or
 /// a value larger than one copy into the host may be ([`dereth_plugin_api::engine::CopyBudget`]).
 pub fn to_value(v: &mlua::Value, depth: usize) -> mlua::Result<Value> {
-    Copy::default().value(v, depth)
+    Copy::default().copy(v, depth)
 }
 
 /// One copy of a plugin's values into the host: what it has used of the copy's bounds, and the
 /// tables it is inside, so that a table holding itself is refused rather than followed.
+///
+/// A table is read in one pass, each entry copied as it is read ([`Copy::table`]). Where that could
+/// come out other than reading it in two (its entries counted and gathered, then copied: the copy
+/// this one stands for), the value is copied again from where it began in two passes
+/// ([`Copy::table_in_two`]): on any error, so that the error and the bounds it is held to are the
+/// same, and for a table whose entries are as many as its length but not all at `1..=n`, which two
+/// passes copy as the list `t[1..=n]`.
 #[derive(Default)]
 struct Copy {
     budget: dereth_plugin_api::engine::CopyBudget,
     inside: Vec<*const std::ffi::c_void>,
+    /// Copying in two passes.
+    in_two: bool,
+}
+
+/// What a one-pass copy says when it must be done again in two; never seen outside [`Copy::copy`].
+const IN_TWO: &str = "copied again in two passes";
+
+/// An entry's key as a one-pass copy reads it: a place `1..=n` of the table's list, or a map key.
+enum Key {
+    At(usize),
+    Text(String),
 }
 
 impl Copy {
     fn take(&mut self, bytes: usize) -> mlua::Result<()> {
         self.budget.take(bytes).map_err(mlua::Error::runtime)
+    }
+
+    /// `v` copied, as [`struct@Copy`] says: in one pass, or again in two from where it began.
+    fn copy(&mut self, v: &mlua::Value, depth: usize) -> mlua::Result<Value> {
+        if self.in_two {
+            return self.value(v, depth);
+        }
+        let budget = self.budget.clone();
+        self.value(v, depth).or_else(|_| {
+            self.budget = budget;
+            self.in_two = true;
+            let out = self.value(v, depth);
+            self.in_two = false;
+            out
+        })
     }
 
     fn value(&mut self, v: &mlua::Value, depth: usize) -> mlua::Result<Value> {
@@ -617,11 +703,11 @@ impl Copy {
                 self.take(8)?;
                 Value::Bool(*b)
             }
-            // A Luau integer is 32 bits in a browser, 64 elsewhere.
-            #[allow(clippy::useless_conversion)]
+            // A whole number the VM hands over as an integer (32 bits in a browser, 64 elsewhere) is
+            // a number like any other: whole within ±2^53, so a browser and a desktop agree.
             mlua::Value::Integer(i) => {
                 self.take(8)?;
-                Value::Int(i64::from(*i))
+                number(integer(*i))
             }
             mlua::Value::Number(n) => {
                 self.take(8)?;
@@ -666,13 +752,87 @@ impl Copy {
         })
     }
 
+    /// A table in one pass: each entry counted and copied as it is read, the list's by its index
+    /// wherever it lies in the table, then a list when its keys are exactly `1..=n`, else a map
+    /// with the entries in the order read.
     fn table(&mut self, t: &mlua::Table, depth: usize) -> mlua::Result<Value> {
+        if self.in_two {
+            return self.table_in_two(t, depth);
+        }
+        let n = t.raw_len();
+        if n == 0 {
+            // No list: every key is a map key, each entry put in the map as it is read.
+            let mut map = BTreeMap::new();
+            t.for_each(|k: mlua::Value, v: mlua::Value| {
+                let Key::Text(key) = self.key(&k, 0)? else {
+                    unreachable!("no place in a table of length 0")
+                };
+                map.insert(key, self.value(&v, depth + 1)?);
+                Ok(())
+            })?;
+            return Ok(if map.is_empty() {
+                Value::List(Vec::new())
+            } else {
+                Value::Map(map)
+            });
+        }
+        let mut entries: Vec<(Key, Value)> = Vec::with_capacity(n);
+        let mut at = 0;
+        t.for_each(|k: mlua::Value, v: mlua::Value| {
+            let key = self.key(&k, n)?;
+            if matches!(key, Key::At(_)) {
+                at += 1;
+            }
+            entries.push((key, self.value(&v, depth + 1)?));
+            Ok(())
+        })?;
+        if entries.len() == n && at < n {
+            return Err(mlua::Error::runtime(IN_TWO));
+        }
+        Ok(assembled(n, entries))
+    }
+
+    /// An entry's key in a table of length `n`, a text key counted as it is read.
+    fn key(&mut self, k: &mlua::Value, n: usize) -> mlua::Result<Key> {
+        let index = |i: i64| {
+            usize::try_from(i)
+                .ok()
+                .filter(|i| (1..=n).contains(i))
+                .map(Key::At)
+        };
+        // A Luau integer is 32 bits in a browser, 64 elsewhere.
+        #[allow(clippy::useless_conversion)]
+        Ok(match k {
+            mlua::Value::String(s) => {
+                self.budget
+                    .take_key(s.as_bytes().len())
+                    .map_err(mlua::Error::runtime)?;
+                Key::Text(s.to_string_lossy())
+            }
+            mlua::Value::Integer(i) => match number(integer(*i)) {
+                Value::Int(i) => index(i).unwrap_or_else(|| Key::Text(i.to_string())),
+                _ => Key::Text(number_key(integer(*i))),
+            },
+            mlua::Value::Number(x) => match number(*x) {
+                Value::Int(i) => index(i).unwrap_or_else(|| Key::Text(i.to_string())),
+                _ => Key::Text(number_key(*x)),
+            },
+            _ => return Err(mlua::Error::runtime(IN_TWO)),
+        })
+    }
+
+    /// A table in two passes: each entry counted as it is gathered, so a table too large to copy
+    /// is refused before any of it is copied; then `t[1..=n]` when it has as many entries as its
+    /// length `n`, else a map of every entry.
+    fn table_in_two(&mut self, t: &mlua::Table, depth: usize) -> mlua::Result<Value> {
         let n = t.raw_len();
         let mut entries: Vec<(mlua::Value, mlua::Value)> = Vec::new();
         for pair in t.pairs::<mlua::Value, mlua::Value>() {
-            // Each entry is counted as it is read, so a table too large to copy is refused
-            // before it is gathered.
-            self.take(0)?;
+            // Each entry is its value, counted as it is copied; the room for it is checked as it
+            // is read, so a table too large to copy is refused before it is gathered.
+            self.budget
+                .room(entries.len() + 1)
+                .map_err(mlua::Error::runtime)?;
             entries.push(pair?);
         }
         if entries.is_empty() {
@@ -689,13 +849,18 @@ impl Copy {
         for (k, val) in &entries {
             let key = match k {
                 mlua::Value::String(s) => {
-                    self.take(s.as_bytes().len())?;
+                    self.budget
+                        .take_key(s.as_bytes().len())
+                        .map_err(mlua::Error::runtime)?;
                     s.to_string_lossy()
                 }
-                mlua::Value::Integer(i) => i.to_string(),
+                mlua::Value::Integer(i) => match number(integer(*i)) {
+                    Value::Int(i) => i.to_string(),
+                    _ => number_key(integer(*i)),
+                },
                 mlua::Value::Number(n) => match number(*n) {
                     Value::Int(i) => i.to_string(),
-                    _ => n.to_string(),
+                    _ => number_key(*n),
                 },
                 _ => {
                     return Err(mlua::Error::runtime(
@@ -707,6 +872,48 @@ impl Copy {
         }
         Ok(Value::Map(map))
     }
+}
+
+/// An integer the VM hands over, as the number it is.
+#[allow(clippy::cast_precision_loss, clippy::useless_conversion)]
+fn integer(i: mlua::Integer) -> f64 {
+    // LINT-OK: a Luau number is a double: the integer mlua makes of one is exactly a double.
+    i64::from(i) as f64
+}
+
+/// A number key that is not a whole number within ±2^53 as text: the shortest decimal that reads
+/// back as the same number, plain from 1e-4 up to 1e16 and in exponent form outside that (`1.5`,
+/// `1e-5`, `1e300`), a whole one with `.0` (`9007199254740994.0`), `inf` and `-inf` as themselves.
+/// It is how a number that is not whole is written wherever the host writes one as text.
+fn number_key(n: f64) -> String {
+    format!("{n:?}")
+}
+
+/// A table of length `n` from its entries in the order they were read, each value already copied:
+/// a list when every key is a place `1..=n` (each value at its own place, in whatever order the
+/// table gave them), else a map, a later entry of the same text replacing an earlier one.
+fn assembled(n: usize, entries: Vec<(Key, Value)>) -> Value {
+    if entries.is_empty() {
+        return Value::List(Vec::new());
+    }
+    if entries.len() == n && entries.iter().all(|(k, _)| matches!(k, Key::At(_))) {
+        let mut list = vec![Value::Nil; n];
+        for (k, v) in entries {
+            if let Key::At(i) = k {
+                list[i - 1] = v;
+            }
+        }
+        return Value::List(list);
+    }
+    let mut map = BTreeMap::new();
+    for (k, v) in entries {
+        let key = match k {
+            Key::At(i) => i.to_string(),
+            Key::Text(s) => s,
+        };
+        map.insert(key, v);
+    }
+    Value::Map(map)
 }
 
 /// A Luau number (every number is a double) as an integer when it is one.

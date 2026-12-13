@@ -1,4 +1,9 @@
 says = "A line a plugin sends is never taken for a command, however its verb is spelled and whenever the verb is claimed: it reaches neither a plugin nor the host and opens no activation, while the player's own typed command still does."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

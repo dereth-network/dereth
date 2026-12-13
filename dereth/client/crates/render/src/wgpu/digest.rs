@@ -131,6 +131,10 @@ impl Gpu {
                     1u8.hash(&mut h);
                     (v.x, v.y, v.width, v.height).hash(&mut h);
                 }
+                Cmd::Scissor(clip) => {
+                    5u8.hash(&mut h);
+                    clip.map(|v| (v.x, v.y, v.width, v.height)).hash(&mut h);
+                }
                 Cmd::Bind { group, bind } => {
                     2u8.hash(&mut h);
                     group.hash(&mut h);

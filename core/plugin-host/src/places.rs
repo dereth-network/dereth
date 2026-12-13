@@ -7,6 +7,8 @@
 //! - by **cell and offset**, `{ cell = 0x01D90108, x = 10, y = 20, z = 0 }`, which names any place,
 //!   indoors or out.
 //!
+//! A list of places may be given packed, as parallel lists of numbers ([`Points`]).
+//!
 //! Positions the host reports carry both (map coordinates only outdoors), and a heading in degrees
 //! clockwise from north.
 //!
@@ -159,13 +161,21 @@ pub fn to_value(p: &Position) -> Value {
 /// # Errors
 /// Neither form, or numbers out of the world.
 pub fn from_value(v: &Value) -> Result<Position, CallError> {
-    let num = |k: &str| v.get(k).as_f64();
+    from_fields(&|k| v.get(k))
+}
+
+/// A place read field by field from `get`: a place's own table, or one point of a packed list
+/// ([`Points`]).
+///
+/// # Errors
+/// Neither form, or numbers out of the world.
+pub fn from_fields<'a>(get: &dyn Fn(&str) -> &'a Value) -> Result<Position, CallError> {
+    let num = |k: &str| get(k).as_f64();
     if let (Some(ns), Some(ew)) = (num("ns"), num("ew")) {
         return from_coords(ns, ew, num("z").unwrap_or(0.0))
             .ok_or_else(|| CallError::BadArgs(format!("{ns}, {ew} is not on the map")));
     }
-    let cell = v
-        .get("cell")
+    let cell = get("cell")
         .as_i64()
         .and_then(|c| u32::try_from(c).ok())
         .ok_or_else(|| {
@@ -179,6 +189,230 @@ pub fn from_value(v: &Value) -> Result<Position, CallError> {
         CellId(cell),
         Frame::new(Vec3::new(at("x"), at("y"), at("z")), Quat::IDENTITY),
     ))
+}
+
+/// The lists a packed list of points may hold, one for each field of a point.
+const PACKED_FIELDS: [&str; 6] = ["ns", "ew", "cell", "x", "y", "z"];
+
+/// A list of points as a plugin gives it: a list of places, each a table of its own, or the same
+/// points **packed**, one table of parallel lists of numbers, a list for each field of a point:
+/// `{ ns = {…}, ew = {…} }` (map coordinates), `{ cell = {…}, x = {…}, y = {…} }` (cells and
+/// offsets) and, where a point may be in the frame of the player's landblock, `{ x = {…},
+/// y = {…} }`; each with a `z` list of heights or without one. Point `i` of a packed list is the
+/// place whose fields are the lists' entries `i`. A plain list is a list and a packed one a map,
+/// so neither is taken for the other.
+#[derive(Debug, Clone)]
+pub enum Points<'a> {
+    /// A list of places.
+    Plain(&'a [Value]),
+    /// Parallel lists, each a field's numbers, all as long.
+    Packed {
+        fields: Vec<(&'a str, &'a [Value])>,
+        len: usize,
+    },
+}
+
+impl<'a> Points<'a> {
+    /// The points `v` gives, or `None` where it is neither a list nor a table of lists (the
+    /// caller says what it takes). `landblock`: whether a point may be in the player's
+    /// landblock's frame, `{ x, y, z }`.
+    ///
+    /// # Errors
+    /// A packed list with a field that is not a point's, a field that is not a list of numbers
+    /// (a cell's a list of cell ids), a form that is not one of the three, or lists of different
+    /// lengths.
+    pub fn of(v: &'a Value, landblock: bool) -> Option<Result<Self, CallError>> {
+        if let Some(list) = v.as_list() {
+            return Some(Ok(Self::Plain(list)));
+        }
+        let map = v.as_map()?;
+        Some(Self::packed(map, landblock))
+    }
+
+    fn packed(
+        map: &'a std::collections::BTreeMap<String, Value>,
+        landblock: bool,
+    ) -> Result<Self, CallError> {
+        let bad = |why: String| CallError::BadArgs(why);
+        let mut fields = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            if !PACKED_FIELDS.contains(&k.as_str()) {
+                return Err(bad(format!("packed points have no field {k:?}")));
+            }
+            let list = v
+                .as_list()
+                .ok_or_else(|| bad(format!("packed points' {k} is a list of numbers")))?;
+            let cell = k == "cell";
+            let fits = |n: &Value| {
+                if cell {
+                    n.as_i64().is_some_and(|c| u32::try_from(c).is_ok())
+                } else {
+                    n.as_f64().is_some_and(f64::is_finite)
+                }
+            };
+            if let Some(i) = list.iter().position(|n| !fits(n)) {
+                return Err(bad(format!(
+                    "packed points' {k}[{}] is not {}",
+                    i + 1,
+                    if cell { "a cell id" } else { "a number" }
+                )));
+            }
+            fields.push((k.as_str(), list));
+        }
+        let has = |k: &str| fields.iter().any(|(f, _)| *f == k);
+        let form = if has("ns") || has("ew") {
+            has("ns") && has("ew") && !has("cell") && !has("x") && !has("y")
+        } else if has("cell") {
+            has("x") && has("y")
+        } else {
+            landblock && has("x") && has("y")
+        };
+        if !form {
+            return Err(bad(if landblock {
+                "packed points are lists of ns and ew, of cell, x and y, or of x and y, each with \
+                 z or without"
+                    .to_owned()
+            } else {
+                "packed points are lists of ns and ew, or of cell, x and y, each with z or without"
+                    .to_owned()
+            }));
+        }
+        let (first, len) = (fields[0].0, fields[0].1.len());
+        if let Some((k, l)) = fields.iter().find(|(_, l)| l.len() != len) {
+            return Err(bad(format!(
+                "packed points' lists are not all as long: {first} has {len}, {k} {}",
+                l.len()
+            )));
+        }
+        Ok(Self::Packed { fields, len })
+    }
+
+    /// How many points there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Plain(list) => list.len(),
+            Self::Packed { len, .. } => *len,
+        }
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Field `key` of point `i` (from 0): its table's, or its list's entry `i`; nil where it has
+    /// none.
+    #[must_use]
+    pub fn field(&self, i: usize, key: &str) -> &'a Value {
+        static NIL: Value = Value::Nil;
+        match self {
+            Self::Plain(list) => list.get(i).map_or(&NIL, |p| p.get(key)),
+            Self::Packed { fields, .. } => fields
+                .iter()
+                .find(|(f, _)| *f == key)
+                .and_then(|(_, l)| l.get(i))
+                .unwrap_or(&NIL),
+        }
+    }
+
+    /// Each point, as a place.
+    ///
+    /// # Errors
+    /// A point that is neither form of a place, or one out of the world.
+    pub fn places(&self) -> Result<Vec<Position>, CallError> {
+        (0..self.len())
+            .map(|i| from_fields(&|k| self.field(i, k)))
+            .collect()
+    }
+}
+
+/// How far apart the game's map may mark a town and the world's record may stand it, metres: a map
+/// note marks a town to a tenth of a map unit, often at its middle, and the world's record stands
+/// it where its people or its way in are, at most about 700 metres from the note.
+const SAME_TOWN: f64 = 1000.0;
+
+/// The words of a name, lower case, letters and digits alone: `Qalaba'r` and `Qalabar` are one,
+/// and `Al-Arqas` is two words.
+fn name_words(name: &str) -> Vec<String> {
+    name.split(|c: char| c.is_whitespace() || c == '-')
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Whether one name's words run, in order, within the other's: `Fiun` and `Fiun Outpost`,
+/// `Freehold` and `MacNiall's Freehold`.
+fn names_agree(a: &[String], b: &[String]) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    !short.is_empty() && long.windows(short.len()).any(|w| w == short)
+}
+
+/// The game's map's towns and landmarks in `map` that the world's record in `store` also keeps, as
+/// pairs of their indexes in each: a town or landmark of the store, outdoors, whose name agrees
+/// with the map's (the same words, or one's words within the other's, without case or
+/// punctuation) and that stands within [`SAME_TOWN`] metres of the map's mark. Each is paired
+/// once, the nearest first.
+#[must_use]
+pub fn same_towns(
+    map: &[dereth_client_contract::panels::map::MapPlace],
+    store: Option<&dereth_navigation::PlaceStore>,
+) -> Vec<(usize, usize)> {
+    use dereth_client_contract::panels::map::MapPlaceKind;
+    use dereth_navigation::PlaceKind;
+    let Some(store) = store else {
+        return Vec::new();
+    };
+    let kept: Vec<(usize, (f64, f64), Vec<String>)> = store
+        .places()
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| matches!(p.kind, PlaceKind::Town | PlaceKind::Landmark))
+        .filter(|(_, p)| coords(&p.at).is_some())
+        .map(|(i, p)| {
+            let (x, y, _) = global(&p.at);
+            (i, (x, y), name_words(&p.name))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let mut near: Vec<(f64, usize, usize)> = Vec::new();
+    for (m, p) in map.iter().enumerate() {
+        if !matches!(p.kind, MapPlaceKind::Town | MapPlaceKind::Landmark) {
+            continue;
+        }
+        let Some(at) = from_map(p.ns, p.ew, 0.0) else {
+            continue;
+        };
+        let (x, y, _) = global(&at);
+        let words = name_words(&p.name);
+        for (s, (sx, sy), sw) in &kept {
+            // Compared squared, nearest first all the same.
+            let d = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+            if d <= SAME_TOWN * SAME_TOWN && names_agree(&words, sw) {
+                near.push((d, m, *s));
+            }
+        }
+    }
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut map_taken, mut store_taken) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
+    for (_, m, s) in near {
+        if !map_taken.contains(&m) && !store_taken.contains(&s) {
+            map_taken.push(m);
+            store_taken.push(s);
+            out.push((m, s));
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 #[cfg(test)]

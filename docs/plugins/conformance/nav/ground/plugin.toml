@@ -1,0 +1,7 @@
+id = "conformance.ground"
+name = "Conformance: rays, walks and places to stand"
+version = "0.1.0"
+api = "0.13"
+
+[capabilities]
+required = ["nav.path"]

@@ -1,0 +1,36 @@
+says = "A key the player pressed in the host's prompt, given to one of the plugin's own command lines, runs that line as the player typing it would, a gesture; a key given that way comes off the action that had it, and taken off again it runs nothing."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["host.bindings", "input.key_for", "input.press_key", "input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 9
+[bindings.keys]
+UseQuickSlot_5 = ["5"]
+[[step]]
+after = 1
+say = "/give"
+[[step]]
+after = 2
+key_for = "F5"
+[[step]]
+after = 3
+press_key = "F5"
+[[step]]
+after = 4
+key_for = "Esc"
+[[step]]
+after = 5
+say = "/give2"
+[[step]]
+after = 6
+key_for = "5"
+[[step]]
+after = 8
+press_key = "F5"
+[expect]
+status = "running"
+console = ["of before\t", "bind\ttrue", "of\tF5", "check\ttaken\tgo 2\tconformance.command-keys", "go\t2\ttrue", "bind\ttrue\tUseQuickSlot_5", "of\t5\t", "unbind\ttrue", "of\t"]
+keys = ["captured F5", "bind conformance.command-keys /go 2 F5", "cancelled", "captured 5", "bind conformance.command-keys /go 3 5", "unbind conformance.command-keys /go 2 F5"]

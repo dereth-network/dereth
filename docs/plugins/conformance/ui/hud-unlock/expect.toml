@@ -1,4 +1,9 @@
-says = "While the player has the HUDs unlocked (the plugin panel's toggle, or /plugin huds unlock), a HUD's controls take no input: a press on one moves the HUD, and its plugin hears nothing; locked again, they answer."
+says = "While the player has the HUDs unlocked (/plugin huds unlock), a HUD's controls take no input: a press on one moves the HUD, and its plugin hears nothing; locked again, they answer."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.click", "input.say"]
 [[step]]
 after = 0.5
 say = "/plugin huds unlock"

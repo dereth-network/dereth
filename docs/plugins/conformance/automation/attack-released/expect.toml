@@ -1,4 +1,9 @@
 says = "A plugin unloaded while the attack it started is still repeating has the attack cancelled, so it does not go on with no plugin to stop it."
+[case]
+profile = "automation"
+since = "0.4"
+game = "dereth"
+needs = ["input.say", "input.unload", "world.scripted", "world.scripted.repeat_attacks"]
 [scenario]
 world = "scripted"
 seconds = 6

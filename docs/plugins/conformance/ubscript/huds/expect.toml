@@ -1,5 +1,9 @@
 says = "A HUD drawn the immediate way with UtilityBelt's views and ImGui is a declared window: each render builds its nodes, only what changed is set again, and a click, a toggle, text typed, a number stepped, a choice picked and a tab chosen reach the next render as ImGui reports them."
-
+[case]
+profile = "ubscript"
+since = "0.7"
+game = "dereth"
+needs = ["input.choose", "input.click", "input.set", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 5

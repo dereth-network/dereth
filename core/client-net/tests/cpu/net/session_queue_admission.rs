@@ -67,14 +67,14 @@ fn a_ui_callback_can_delete_its_owner_before_the_next_ready_stamp_is_advanced() 
     assert!(session.process_next_ui(LocalTime(0.2))); // gap2 is parked
     assert!(session.drain_events().next().is_none());
     assert!(session.process_next_ui(LocalTime(0.2))); // stamp1, not the predecoded2 tail
-    let events: Vec<_> = session.drain_events().collect();
+    let events = game_events(&mut session);
     assert!(matches!(events.as_slice(),[SessionEvent::UiEvent {blob,..}]
         if blob==&write_blob(&ItemServerSaysRemove {object:ObjectId(101)}).unwrap()));
     // Actual object-deletion API must cancel the continuation along with the SequenceGate owner.
     session.object_deleted(id);
     session.begin_object_arrival(id, 2);
     assert!(session.process_next_ui(LocalTime(0.2)));
-    let events: Vec<_> = session.drain_events().collect();
+    let events = game_events(&mut session);
     assert!(matches!(events.as_slice(),[SessionEvent::UiEvent {blob,..}]
         if blob==&write_blob(&ItemServerSaysRemove {object:ObjectId(101)}).unwrap()));
     assert!(!session.process_next_ui(LocalTime(0.2)));
@@ -188,7 +188,7 @@ fn a_surviving_weenie_accepts_ui_without_publishing_or_releasing_physics() {
     );
     session.receive(LocalTime(11.0));
     assert!(session.process_next_ui(LocalTime(1.1)));
-    let events: Vec<_> = session.drain_events().collect();
+    let events = game_events(&mut session);
     assert!(matches!(events.as_slice(),[SessionEvent::UiEvent {blob,..}]
         if blob==&write_blob(&ItemServerSaysRemove {object:ObjectId(480)}).unwrap()));
     assert!(!session.instances_mut().knows(id));
@@ -280,4 +280,13 @@ fn the_waiting_world_object_messages_read_in_order_and_reading_admits_none() {
         matches!(events.as_slice(),[SessionEvent::WorldObject {body,..}] if body==&blobs[0][4..])
     );
     assert_eq!(session.queued_world_objects().count(), 1);
+}
+
+/// The session's events for the game layer: without the envelopes ordered events arrived in,
+/// which are there for the raw message stream.
+fn game_events(session: &mut Session<MockTransport>) -> Vec<SessionEvent> {
+    session
+        .drain_events()
+        .filter(|e| !matches!(e, SessionEvent::OrderedEnvelope { .. }))
+        .collect()
 }

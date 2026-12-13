@@ -1,0 +1,18 @@
+[package]
+name = "dereth-plugin-immediate"
+description = "A plugin's windows of its own drawing: its frames of triangles and clips, checked against the interface's limits, its textures, and the overlay batches a presentation draws them with."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The plain values a frame arrives as.
+dereth-plugin-api.workspace = true
+# The batches it becomes, and the back buffer's rectangles.
+dereth-ui-overlay.workspace = true
+dereth-primitives.workspace = true
+
+[lints]
+workspace = true

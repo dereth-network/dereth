@@ -1,0 +1,24 @@
+says = "A window as text writes each property as JSON, text with its quotes, backslashes, line breaks, tabs and control characters escaped and every other character as itself, a number that is not whole as the shortest decimal that reads back the same and an infinity as null; a node reads its own id and kind, and reading or setting a node or a window that is not there raises no node or no window with its id."
+[case]
+profile = "ui"
+since = "0.16"
+game = "dereth"
+needs = ["input.bar"]
+[[step]]
+after = 0.5
+bar = "conformance.tree-text"
+[expect]
+status = "running"
+console = [
+    "id\tesc\tkind\tlabel",
+    "no node read\ttrue",
+    "no node set\ttrue",
+    "no window\ttrue",
+]
+ui = '''
+window conformance.tree-text main open=true
+window #main title="Text \"quoted\""
+  label #esc text="a\\b\n\tc\u0001é"
+  list #l columns=["A","B","C","D","E"] rows=[[0.1,1e-5,1.5e16,9007199254740994.0,null]]
+  meter #m max=4 value=3
+'''

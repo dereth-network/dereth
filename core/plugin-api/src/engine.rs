@@ -36,13 +36,13 @@ impl Default for Limits {
     }
 }
 
-/// The most values (each table, entry, string, number and boolean) one value a plugin hands the
-/// host may hold, counted as it is copied: a table that shares its parts is counted once for every
+/// The most values (each argument, table, string, number, boolean and nil; an entry is its value,
+/// its key none) one value a plugin hands the host may hold, counted as it is copied: a table that shares its parts is counted once for every
 /// place it appears, so a value small in the VM cannot become a large one in the host.
 pub const COPY_NODES: usize = 1 << 18;
 
-/// The most bytes one value a plugin hands the host may hold, counted as it is copied: its strings
-/// and keys, and a few bytes for each other value.
+/// The most bytes one value a plugin hands the host may hold, counted as it is copied: a string's
+/// or a key's bytes, 16 for a table and 8 for any other value.
 pub const COPY_BYTES: usize = 16 << 20;
 
 /// Loading a plugin (its entry file's top level, a compiled plugin's `init`) has this many entries'
@@ -63,13 +63,21 @@ pub fn entry_budgets(name: &str) -> f64 {
 /// The most bytes of one line a plugin writes to its console; a longer line is cut there.
 pub const CONSOLE_LINE_BYTES: usize = 4096;
 
-/// The most bytes one [`crate::Value::Bytes`] may hold, counted apart from [`COPY_BYTES`]: a
-/// plugin process's binary attachment is held to the same, so a host whose address space is small
-/// (a 32-bit one) never needs one larger block.
+/// The most bytes one [`crate::Value::Bytes`] may hold, counted apart from [`COPY_BYTES`], so a
+/// host whose address space is small (a 32-bit one) never needs one larger block.
 pub const BYTES_MAX: usize = 16 << 20;
 
+/// Why a copy into the host is refused for its size.
+fn too_large() -> String {
+    format!(
+        "a value too large to hand to the host (more than {COPY_NODES} values or {} MiB)",
+        COPY_BYTES >> 20
+    )
+}
+
 /// What one copy of a plugin's value into the host has used of [`COPY_NODES`] and
-/// [`COPY_BYTES`].
+/// [`COPY_BYTES`]: each value once (each argument, each table and each entry's value; a key is
+/// no value), and toward the bytes a string's or a key's bytes, 16 a table and 8 any other value.
 #[derive(Debug, Clone, Default)]
 pub struct CopyBudget {
     nodes: usize,
@@ -84,11 +92,33 @@ impl CopyBudget {
     pub fn take(&mut self, bytes: usize) -> Result<(), String> {
         self.nodes += 1;
         self.bytes = self.bytes.saturating_add(bytes);
+        self.check()
+    }
+
+    /// Count a table's key of `bytes` bytes: its bytes alone, for a key is no value of its own.
+    ///
+    /// # Errors
+    /// The copy is over its bytes' bound.
+    pub fn take_key(&mut self, bytes: usize) -> Result<(), String> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.check()
+    }
+
+    /// Whether `more` values can still be counted: a table's entries gathered before they are
+    /// copied, so that one too large to copy is refused before it is gathered.
+    ///
+    /// # Errors
+    /// They would take the copy past its values' bound.
+    pub fn room(&self, more: usize) -> Result<(), String> {
+        if self.nodes.saturating_add(more) > COPY_NODES {
+            return Err(too_large());
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), String> {
         if self.nodes > COPY_NODES || self.bytes > COPY_BYTES {
-            return Err(format!(
-                "a value too large to hand to the host (more than {COPY_NODES} values or {} MiB)",
-                COPY_BYTES >> 20
-            ));
+            return Err(too_large());
         }
         Ok(())
     }
@@ -132,13 +162,21 @@ pub enum CallError {
     BadArgs(String),
     /// The operation failed for a reason of its own.
     Failed(String),
+    /// What the operation answers is still being read: asked again later (from the next frame
+    /// on), it answers. No error: a Lua plugin's call answers `nil, "pending"`, a compiled
+    /// plugin's the error `pending`.
+    Pending,
 }
+
+/// The word an operation's answer still being read is told by.
+pub const PENDING: &str = "pending";
 
 impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown(op) => write!(f, "no host operation {op:?}"),
             Self::BadArgs(s) | Self::Failed(s) => f.write_str(s),
+            Self::Pending => f.write_str(PENDING),
         }
     }
 }

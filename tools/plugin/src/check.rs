@@ -40,14 +40,17 @@ pub fn check(folder: &Path) -> Result<String, String> {
 fn check_one(folder: &Path) -> Result<String, String> {
     let at = folder.display();
     let p = crate::read_folder(folder)?;
-    let m = p.manifest().map_err(|e| format!("{at}: {e}"))?;
-    if !ApiVersion::CURRENT.runs(m.api) {
-        return Err(format!(
-            "{at}: it needs plugin API {}, and the Dereth this tool comes with has {}",
-            m.api,
-            ApiVersion::CURRENT
-        ));
+    // The contract version first, as a host reads it: a newer manifest may hold what this version
+    // does not know.
+    if let Some(api) = p.declared().api {
+        if !ApiVersion::CURRENT.runs(api) {
+            return Err(format!(
+                "{at}: it needs plugin API {api}, and the Dereth this tool comes with has {}",
+                ApiVersion::CURRENT
+            ));
+        }
     }
+    let m = p.manifest().map_err(|e| format!("{at}: {e}"))?;
     let problems = problems(&p, &m.entry);
     if !problems.is_empty() {
         return Err(format!("{at}:\n  {}", problems.join("\n  ")));

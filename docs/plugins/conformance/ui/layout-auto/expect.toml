@@ -1,4 +1,9 @@
 says = "Where no node says grow, the last list or text box of the window, and of each tab's page, grows; what holds a growing node grows with it."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-auto"

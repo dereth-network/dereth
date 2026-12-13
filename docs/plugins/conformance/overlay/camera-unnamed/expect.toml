@@ -1,0 +1,13 @@
+says = "A plugin whose manifest does not name ui.camera may not work the camera: the call is an error and nothing is pressed."
+[case]
+profile = "overlay"
+since = "0.10"
+game = "dereth"
+needs = ["outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 2
+[expect]
+status = "running"
+console = ["unnamed\tfalse\ttrue"]
+moves = []

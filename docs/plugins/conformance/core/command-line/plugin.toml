@@ -1,0 +1,5 @@
+id = "conformance.command-line"
+name = "Conformance: command line"
+version = "0.1.0"
+contexts = ["pregame", "world"]
+api = "0.16"

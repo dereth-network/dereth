@@ -28,6 +28,9 @@ use support::{a_melee_bench, cancels, key, melee_attacks, settled, store, world_
 
 dereth_testkit::scenarios! {
     scenario_ready_is_the_bodys_own_motion_queue => ready_is_the_bodys_own_motion_queue ["combat.readiness.is-the-bodys-own-motion-queue-and-not-whether-it-is-on-the-ground"],
+    scenario_a_change_asked_as_a_run_stops_waits_for_the_stop => a_change_asked_as_a_run_stops_waits_for_the_stop ["combat.mode.a-change-asked-as-a-run-stops-waits-for-the-stop-to-play-out"],
+    scenario_a_change_asked_while_running_goes_at_once => a_change_asked_while_running_goes_at_once ["combat.mode.a-change-asked-as-a-run-stops-waits-for-the-stop-to-play-out"],
+    scenario_a_change_asked_as_a_turn_stops_goes_at_once => a_change_asked_as_a_turn_stops_goes_at_once ["combat.mode.a-change-asked-as-a-run-stops-waits-for-the-stop-to-play-out"],
     scenario_a_stance_change_the_body_refuses_is_queued => a_stance_change_the_body_refuses_is_queued ["combat.mode.a-change-the-body-is-not-ready-for-is-queued-and-nothing-is-sent"],
     scenario_the_two_flavours_disagree_on_one_body => the_two_flavours_disagree_on_one_body ["combat.readiness.a-swing-and-a-stance-change-ask-different-questions-of-one-body"],
     scenario_a_melee_swing_needs_the_weapons_combat_table => a_melee_swing_needs_the_weapons_combat_table ["combat.readiness.a-melee-swing-needs-the-weapons-own-combat-table"],
@@ -195,6 +198,12 @@ use readiness::{
     a_missile_swing_needs_the_stance_and_the_ready_command,
     a_stance_change_the_body_refuses_is_queued, all_three_attack_arms_consume_the_produced_flavour,
     ready_is_the_bodys_own_motion_queue, the_two_flavours_disagree_on_one_body,
+};
+
+mod stop_hold;
+use stop_hold::{
+    a_change_asked_as_a_run_stops_waits_for_the_stop, a_change_asked_as_a_turn_stops_goes_at_once,
+    a_change_asked_while_running_goes_at_once,
 };
 
 mod window_controls;

@@ -4,7 +4,10 @@
 ran with the retail client: Mag-Tools, VTank, GoArrow and UtilityBelt. Each feature is **done**
 (Dereth does what the original does for a player), **partial** (some of it; the note says what is
 not there) or **missing**. Every feature marked done or partial names the sample that has it; the
-samples are walked through in [the guide](guide/samples/README.md).
+samples are walked through in [the guide](guide/samples/README.md). The samples run in every Dereth
+client, the retail client included, each using what its host backs
+([Dereth's hosts](README.md#dereths-hosts)): a feature that needs something a host lacks is not
+there in that client.
 
 | program | done | partial | missing |
 |---|---|---|---|
@@ -120,5 +123,5 @@ scripting is described, with what is answered and what is refused, in [ubscript.
 ## Not carried
 
 What served the retail client's own window or Decal rather than the player: changes to the retail
-client's window, and Decal's plugin management. Dereth's client has windows of its own, and its
-plugin panel loads, unloads and reloads plugins ([README.md](README.md)).
+client's window, and Decal's plugin management. Dereth's clients have a plugin panel of their own,
+the retail client's included, which loads, unloads and reloads plugins ([README.md](README.md)).

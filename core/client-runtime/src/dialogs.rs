@@ -148,6 +148,17 @@ pub struct DialogService {
     open: Vec<(QuestionId, Rule)>,
 }
 
+/// Whether a question put to the character was answered by a plugin before its box was opened:
+/// it is no longer open, and has ended.
+fn answered_already(
+    world: &dereth_client_model::World,
+    confirmation_type: i32,
+    context_id: u32,
+) -> bool {
+    let q = &world.character_questions;
+    q.get(context_id).is_none() && q.has_ended(confirmation_type, context_id)
+}
+
 impl DialogService {
     /// Drop every open question without answering it: the front end has nowhere to show them.
     /// The mini-game's resign question is withdrawn from the game, so a new one can be asked.
@@ -206,6 +217,7 @@ impl DialogService {
         let house_payments = interaction.take_house_payment_confirmations();
         let requests = interaction.take_server_confirmations();
         let aborts = interaction.take_confirmation_aborts();
+        let dismissals = interaction.take_question_dismissals();
         let fellowship = interaction.take_fellowship_requests();
         let travel = interaction.take_travel_questions();
         let Some(ui) = ui else {
@@ -307,6 +319,26 @@ impl DialogService {
             ui.close(id);
             self.open.retain(|(q, _)| *q != id);
         }
+        // **A plugin's answer** to a question put to the character: its box closes, and nothing
+        // more goes to the server, which has its answer.
+        for (confirmation_type, context_id) in dismissals {
+            let found = self.open.iter().position(|(_, r)| match *r {
+                Rule::FellowshipRequest { context_id: c } => {
+                    confirmation_type == 4 && c == context_id
+                }
+                Rule::ServerConfirmation {
+                    confirmation_type: t,
+                    context_id: c,
+                } => t == confirmation_type && c == context_id,
+                Rule::AcceptSwear { context_id: c } => confirmation_type == 1 && c == context_id,
+                _ => false,
+            });
+            if let Some(at) = found {
+                let (id, _) = self.open[at].clone();
+                ui.close(id);
+                self.open.retain(|(q, _)| *q != id);
+            }
+        }
         // **The mini-game's resign question**: all at once, its own slot on the game.
         if world.minigame.resign_prompt_pending {
             world.minigame.resign_prompt_pending = false;
@@ -355,6 +387,9 @@ impl DialogService {
         // guard, so a second question while one is up takes over the open box's pair: nothing
         // new is shown, and answering the box answers the second question. Retail's own, kept.
         for (confirmation_type, context_id, text) in requests {
+            if answered_already(world, confirmation_type, context_id) {
+                continue;
+            }
             if let Some((_, slot)) = self
                 .open
                 .iter_mut()
@@ -379,6 +414,9 @@ impl DialogService {
         }
         // **The fellowship invitation**: its own slot, not modal, so it can sit beside the rest.
         for (context_id, name) in fellowship {
+            if answered_already(world, 4, context_id) {
+                continue;
+            }
             if self.has(|r| matches!(r, Rule::FellowshipRequest { .. })) {
                 continue;
             }
@@ -428,6 +466,9 @@ impl DialogService {
         }
         // **A swear request** asks the patron to accept: its own slot.
         for (context_id, name) in interaction.take_swear_requests() {
+            if answered_already(world, 1, context_id) {
+                continue;
+            }
             if self.has(|r| matches!(r, Rule::AcceptSwear { .. })) {
                 continue;
             }
@@ -564,11 +605,7 @@ impl DialogService {
                 context_id,
             } => {
                 if let Some(accepted) = answered {
-                    interaction.confirm_server_confirmation(
-                        confirmation_type,
-                        context_id,
-                        accepted,
-                    );
+                    interaction.player_answers(world, confirmation_type, context_id, accepted);
                 }
             }
             Rule::Allegiance { action, target } if yes => {
@@ -589,12 +626,12 @@ impl DialogService {
             Rule::OpenLink(url) if yes => interaction.open_link(world, &url),
             Rule::AcceptSwear { context_id } => {
                 if let Some(accepted) = answered {
-                    interaction.confirm_server_confirmation(1, context_id, accepted);
+                    interaction.player_answers(world, 1, context_id, accepted);
                 }
             }
             Rule::FellowshipRequest { context_id } => {
                 if let Some(accepted) = answered {
-                    interaction.confirm_server_confirmation(4, context_id, accepted);
+                    interaction.player_answers(world, 4, context_id, accepted);
                 }
             }
             // A box gone without an answer is a no: the journey ends rather than waits.
@@ -663,6 +700,81 @@ mod tests {
             self.answers.remove(&id);
         }
         fn deliver(&mut self, _request: UiRequest) {}
+    }
+
+    /// A fellowship invitation from Bob, put to the character, and the dialog service and boxes
+    /// after one pass of it; `plugin_first` has a plugin answer it Yes before the pass.
+    fn invited(
+        plugin_first: bool,
+    ) -> (
+        Interaction,
+        dereth_client_model::World,
+        DialogService,
+        Boxes,
+    ) {
+        let mut inter = Interaction::new();
+        let mut world = dereth_client_model::World::new();
+        world.character_questions.ask(4, 0x95, "Bob");
+        inter
+            .pending_fellowship_requests
+            .push((0x95, "Bob".to_owned()));
+        if plugin_first {
+            assert!(inter.plugin_answers(&mut world, 0x95, true));
+        }
+        let mut service = DialogService::default();
+        let mut boxes = Boxes::default();
+        service.service(Some(&mut boxes), &mut inter, &mut world, LocalTime(1.0));
+        (inter, world, service, boxes)
+    }
+
+    /// Behaviour: plugins.automation.a-plugins-answer-closes-the-players-box
+    #[test]
+    fn a_plugins_answer_closes_the_players_box_and_the_question_is_answered_once() {
+        let (mut inter, mut world, mut service, mut boxes) = invited(false);
+        assert_eq!(boxes.shown.len(), 1, "the player is asked");
+        assert!(inter.plugin_answers(&mut world, 0x95, true));
+        service.service(Some(&mut boxes), &mut inter, &mut world, LocalTime(2.0));
+        assert!(boxes.shown.is_empty(), "the box closed");
+        assert_eq!(
+            inter.stats.confirmations_answered, 1,
+            "the plugin's answer alone"
+        );
+        assert!(
+            !inter.plugin_answers(&mut world, 0x95, false),
+            "answered once"
+        );
+        // A late click on a box for it (from a front end that had not closed it yet) sends nothing.
+        inter.player_answers(&mut world, 4, 0x95, false);
+        assert_eq!(inter.stats.confirmations_answered, 1);
+        let e = world.character_questions.ended.back().expect("ended");
+        assert_eq!(
+            (e.by, e.yes),
+            (dereth_client_model::questions::Ender::Plugin, Some(true))
+        );
+    }
+
+    /// Behaviour: plugins.automation.a-plugins-answer-closes-the-players-box
+    #[test]
+    fn a_question_a_plugin_answered_before_its_box_opened_is_never_shown() {
+        let (inter, _, _, boxes) = invited(true);
+        assert!(boxes.shown.is_empty());
+        assert_eq!(inter.stats.confirmations_answered, 1);
+    }
+
+    /// Behaviour: plugins.automation.a-plugins-answer-closes-the-players-box
+    #[test]
+    fn the_players_answer_in_the_box_ends_the_question_for_the_plugins() {
+        let mut game = invited(false);
+        answer(&mut game, Some(false));
+        let (inter, world, _, boxes) = &game;
+        assert!(boxes.shown.is_empty());
+        assert_eq!(inter.stats.confirmations_answered, 1);
+        assert!(world.character_questions.open.is_empty());
+        let e = world.character_questions.ended.back().expect("ended");
+        assert_eq!(
+            (e.by, e.yes),
+            (dereth_client_model::questions::Ender::Player, Some(false))
+        );
     }
 
     /// A game where the player has clicked each of `urls` in chat, its dialog service, and the

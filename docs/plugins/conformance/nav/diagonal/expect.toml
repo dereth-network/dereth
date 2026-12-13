@@ -1,0 +1,41 @@
+says = "A motion and a jump's direction may name two controls, forward or backward and a strafe, held together: the character goes between the two, a diagonal; letting go of either ends the motion and lets go of both; two controls that make no diagonal are refused."
+[case]
+profile = "nav"
+since = "0.15"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.any"]
+[scenario]
+world = "any"
+seconds = 8
+[[step]]
+after = 0.5
+say = "/run"
+[[step]]
+after = 2
+say = "/back"
+[[step]]
+after = 4
+say = "/leap"
+[[step]]
+after = 7
+say = "/wrong"
+[expect]
+status = "running"
+console = ["run\ttrue\ttrue", "back\ttrue\ttrue\ttrue", "leap\ttrue\ttrue", "wrong\tfalse\tfalse\tfalse\tfalse"]
+moves = [
+	"hold forward",
+	"hold strafe_right",
+	"let go forward",
+	"let go strafe_right",
+	"hold backward",
+	"hold strafe_left",
+	"let go backward",
+	"let go strafe_left",
+	"hold jump",
+	"hold forward",
+	"hold strafe_left",
+	"let go jump",
+	"leap 0.5 s forward strafe_left",
+	"let go forward",
+	"let go strafe_left",
+]

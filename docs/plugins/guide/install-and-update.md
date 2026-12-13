@@ -26,7 +26,7 @@ the plugin bar.
 | the launcher, for the desktop client | installed one by one from plugin sources: Dereth's own, and the ones you add; and the plugins in the folders on this computer you add, as they are on disk | from each plugin's own source: when you press **Update**, or on their own as the update setting says; a folder on this computer is never updated: edit it, and `/plugin reload <id>` |
 | the desktop client | its settings folder's `plugins` folder, what the launcher offers (its installs and the folders on this computer), and the plugins beside the program; each `--plugins` folder loads at once | replace the folder or zip; `/plugin reload <id>`, or `--plugin-dev` |
 | the browser client | the folders and zips the player added on the start page, and the plugins installed there from plugin sources: Dereth's own, and the ones you add | as the launcher does, on the start page; a folder or zip you added: add it again |
-| the retail client, through Decal | the desktop client's `plugins` folder, what the launcher offers (its installs and the folders on this computer), and the plugins beside Dereth Plugins; the launcher's are enabled the first time it finds them, and the others disabled until enabled in its plugin panel | as the desktop client |
+| the retail client | started from the launcher, what the desktop client finds: the Dereth client's settings folder's `plugins` folder, and what the launcher offers (its installs and the folders on this computer), the enables shared with the desktop client; a folder named to it as it starts loads at once | as the desktop client's |
 | the headless client | each `--plugins` folder or zip, and `plugin load` in a script, loaded as named | the next run reads the files afresh |
 
 ## Dereth's plugins
@@ -106,7 +106,7 @@ Whatever the setting, a release that asks for a permission or a web domain the i
 not waits for you, and one that needs a newer Dereth is never installed.
 
 The launcher offers the Dereth client each plugin on this computer's folder, then each installed
-plugin's zip, with `--offer-plugins`; the retail client gets none. A source that cannot be read
+plugin's zip, with `--offer-plugins`, and the retail client the same, as it starts it. A source that cannot be read
 when the launcher starts says so on its row under **Sources**, not in the notice. On disk the
 plugins are under the launcher's data folder (on Windows `%LOCALAPPDATA%\Dereth\launcher`), in
 `plugins`: `sources.json` (the sources, the last list each gave, the settings and the folders on
@@ -132,7 +132,7 @@ To update it, replace the files and `/plugin reload <id>`. With no plugin at all
 |---|---|
 | `--plugins <folder>` | loads the package in the folder (or zip), or every package in it, at once; repeatable |
 | `--offer-plugins <folder>` | lists the package in the folder (or zip), or every package in it, beside the plugins folder's, each on the first time the client finds it; repeatable (the launcher passes its installs and the folders on this computer) |
-| `--no-plugins` | starts with no plugins at all, as the retail client runs |
+| `--no-plugins` | starts with no plugins at all |
 | `--plugin-dev` | reloads a plugin whenever one of its files changes (checked once a second) |
 | `--plugin-policy <file or https URL>` | the world's plugin policy document ([policy.md](../policy.md)); the launcher passes the world's own |
 

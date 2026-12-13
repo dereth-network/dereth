@@ -1,0 +1,16 @@
+says = "A path given packed, as parallel lists of numbers, is drawn as the same path as the one given as a list of places, by map coordinates and by cell and offset, with heights and without."
+[case]
+profile = "overlay"
+since = "0.16"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 2
+[expect]
+status = "running"
+overlays = """shape conformance.path-packed #1 color=#FFFFFF at=42.20N 33.80E shape=path path=62 span=0.4 look=glow width=0.48 height=body reach=30 along=12.0
+shape conformance.path-packed #2 color=#FFFFFF at=42.20N 33.80E shape=path path=62 span=0.4 look=glow width=0.48 height=body reach=30 along=12.0
+shape conformance.path-packed #3 color=#FFD700 at=42.52N 33.38E shape=path path=31 span=0.4 look=dashes width=0.30 height=0.05 reach=12
+shape conformance.path-packed #4 color=#FFD700 at=42.52N 33.38E shape=path path=31 span=0.4 look=dashes width=0.30 height=0.05 reach=12
+"""

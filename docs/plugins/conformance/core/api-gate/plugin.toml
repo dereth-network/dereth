@@ -1,0 +1,7 @@
+id = "conformance.api-gate"
+name = "Conformance: the contract a plugin declares"
+version = "0.1.0"
+api = "1.0"
+
+[capabilities]
+optional = ["ui.hud"]

@@ -11,7 +11,7 @@ public documentation says VTank does; each such statement names its page by a ke
 | files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `buffbot.lua` (buffs asked of a buffbot), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (the server's word on where the character stands, for checkpoints), `peers.local` (its own fellow on the machine) |
-| capabilities | `nav.moveto` and `ui.window` required; `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control) and `craft.recipes` (the world's recipe answers) optional |
+| capabilities | `nav.moveto` and `ui.window` required; `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
 
 ## Start here
 
@@ -848,8 +848,11 @@ DefaultMeleeAttackHeight 1`, `/tank lootcontainer`, `/tank vt setmetastate <stat
 hotkey cannot take is said and not bound. VTank bound its keys through other plugins' hotkey
 systems; which keys it offered beyond these is not published.
 
+Where the host keeps the status board (the capability `status`), the Tank publishes
+`running` there, true while the macro runs: the Looter hears it change and waits while it is.
+
 Other plugins in the client reach the Tank by its **services** ([services.md](../../services.md)):
-`running` (whether the macro is running: the Looter waits while it is), `tally` (whether it runs,
+`running` (whether the macro is running, for a plugin that asks, or a host without the board), `tally` (whether it runs,
 its state and the run's tally in words, for a plugin that logs the run), `get_meta_state`,
 `set_meta_state`, `get_setting` and `set_setting`.
 

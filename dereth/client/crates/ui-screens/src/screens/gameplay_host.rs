@@ -116,6 +116,12 @@ pub enum GameCall {
     CaptureBookDraft,
     /// An item offered to the trade window from outside it.
     OfferTradeItem(ObjectId),
+    /// Put `item` on the pointer from the inventory's lists, as the player's own pick-up does;
+    /// `taken` comes back `true` when a list showed it and the drag began.
+    PickUp {
+        item: ObjectId,
+        taken: bool,
+    },
     /// The split-stack notice for the selected object; reads `cx.view`.
     SplitStack(ObjectId),
     /// The screen's root element.
@@ -435,6 +441,10 @@ pub(crate) fn on_game(s: &mut GamePlayScreen, cx: &mut ScreenCx<'_>, g: &mut Gam
         }
         GameCall::OfferTradeItem(item) => {
             s.offer_trade_item(*item);
+            true
+        }
+        GameCall::PickUp { item, taken } => {
+            *taken = s.pick_up_item(cx.ui, *item).is_some();
             true
         }
         GameCall::SplitStack(selected) => {

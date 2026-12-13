@@ -477,6 +477,12 @@ impl Hud {
         self.spell_tab
     }
 
+    /// The game's feedback floating at the top of the screen now, oldest first.
+    #[must_use]
+    pub fn notices(&self) -> Vec<&str> {
+        self.notices.iter().map(|(t, _)| t.as_str()).collect()
+    }
+
     /// The log window holds `lines` and nothing else: the history another interface hands over.
     /// The game's floating feedback is left out, as it never reaches a chat window.
     pub fn replace_log(&mut self, lines: Vec<ChatLine>) {

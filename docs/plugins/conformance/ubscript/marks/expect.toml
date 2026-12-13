@@ -1,0 +1,23 @@
+says = "A script's marks in the world, UtilityBelt's D3D objects and 3-D text, are the plugin interface's world markers and text shapes, on a host that draws the world."
+[case]
+profile = "ubscript"
+since = "0.7"
+game = "dereth"
+needs = ["outcome.overlays", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 2
+
+[[object]]
+id = 0x80000021
+name = "Drudge Skulker"
+type = "creature"
+place = { ns = 42.25, ew = 33.8 }
+
+[expect]
+status = "running"
+console = ["marked"]
+overlays = """
+world conformance.ub-marks #1 color=#FF0000 object=0x80000021 at=42.25N 33.80E
+shape conformance.ub-marks #2 label="Here" color=#00FF00 object=0x80000021 at=42.25N 33.80E shape=text path=0
+"""

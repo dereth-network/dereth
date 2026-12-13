@@ -1,0 +1,8 @@
+id = "conformance.animating"
+name = "Conformance: the character animating"
+version = "0.1.0"
+api = "0.10"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Changes the stance when you ask."

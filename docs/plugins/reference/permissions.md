@@ -26,9 +26,12 @@ Every permission a manifest may name, what it covers and what a plugin needs to 
 | `session.control` | Selecting a character and logging in or out without the player. | every plugin, as the world's policy allows |
 | `peers.local` | Talking to the other clients on the same machine. | every plugin |
 | `net.http` | HTTPS to the domains the manifest lists. | a plugin whose manifest names it and lists the domains |
-| `plugins.call` | Calling the services other plugins in this client offer. | every plugin |
+| `plugins.call` | Calling the services other plugins in this client offer, and reading their values on the status board. | every plugin |
 | `files.import` | Reading a file the player picks. | every plugin, a file the player picks each time |
-| `retail_ui` | Moving and hiding the retail interface's panels. | every plugin |
+| `retail_ui` | Moving and hiding the retail interface's panels, and opening and closing its pages. | every plugin |
+| `ui.immediate` | Drawing its own windows over the game, and reading what the player types into them. | every plugin |
+| `ui.camera` | Turning, raising, lowering and zooming the game's camera, and its default and first-person views. | a plugin whose manifest names it |
+| `audio.play` | Playing sounds: the game's own, or files of its package. | a plugin whose manifest names it |
 
 ## Automation domains and a world's rules
 

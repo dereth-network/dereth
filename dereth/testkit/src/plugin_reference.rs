@@ -1,32 +1,17 @@
 //! The plugin interface's reference pages, generated from the code that defines the interface:
 //! the host operations (the API's schema), the permissions, the host capabilities, the UI node
-//! kinds, the host's limits and the conformance cases. The pages live in the spec
-//! (`docs/plugins/reference/`) and a test holds them to what this module generates, so the
-//! reference cannot drift from the code.
+//! kinds and the host's limits. The pages live in the spec (`docs/plugins/reference/`) and a test
+//! holds them to what this module generates, so the reference cannot drift from the code.
 
 use std::fmt::Write as _;
 
 use dereth_plugin_api::permission::{AutoDomain, Permission};
 use dereth_plugin_api::schema::{self, Op, Ty};
 use dereth_plugin_api::ui::{self, NodeKind};
-use dereth_plugin_api::{DomainRule, HostCapability, Limits, WorldPolicy};
-
-use crate::conformance::{self, Case, CASES_DIR};
+use dereth_plugin_api::{ApiVersion, DomainRule, Game, HostCapability, Limits, WorldPolicy};
 
 /// Where the pages are, relative to the workspace root.
 pub const REFERENCE_DIR: &str = "docs/plugins/reference";
-
-/// The conformance profiles, in the spec's order.
-pub const PROFILES: &[(&str, &str)] = &[
-    ("core", "Core"),
-    ("ui", "UI"),
-    ("overlay", "Overlay"),
-    ("nav", "Nav"),
-    ("pregame", "Pregame"),
-    ("peers", "Peers"),
-    ("automation", "Automation"),
-    ("ubscript", "UtilityBelt scripts"),
-];
 
 /// Every page: its file name in [`REFERENCE_DIR`] and its text.
 #[must_use]
@@ -37,7 +22,6 @@ pub fn pages() -> Vec<(&'static str, String)> {
         ("capabilities.md", capabilities()),
         ("ui-nodes.md", ui_nodes()),
         ("limits.md", limits()),
-        ("conformance-cases.md", conformance_cases()),
     ]
 }
 
@@ -96,8 +80,11 @@ fn lua_signature(op: &Op, lua: &str) -> String {
         .iter()
         .map(|p| format!("{}: {}", p.name.replace('-', "_"), p.ty.luau()))
         .collect();
-    let result = op.result.map_or_else(|| "()".to_owned(), Ty::luau);
-    format!("{lua}({}) -> {result}", params.join(", "))
+    format!(
+        "{lua}({}) -> {}",
+        params.join(", "),
+        schema::luau_answer(Game::Dereth, op)
+    )
 }
 
 fn namespace(op: &Op) -> &'static str {
@@ -116,7 +103,10 @@ fn operations() -> String {
              declares it. The rest of the Lua API (`on`, promises, window and object handles, the \
              libraries) is built on these operations in Lua and is described in [api.md](../api.md).\n\n\
              An operation that fails answers an error saying why (a wrong argument says which). A \
-             Lua plugin sees it raised; a compiled one receives it as `err`.",
+             Lua plugin sees it raised; a compiled one receives it as `err`.\n\n\
+             Where the schema declares what an operation's `value` holds, it says so (*Answers*), \
+             as the WIT interface `results` and the Luau types do; a table may carry fields a later \
+             API version adds.",
             schema::WIT_VERSION
         ),
     );
@@ -141,6 +131,18 @@ fn operations() -> String {
             s,
             "| {name} | `{wit}` | `{luau}` | {} |",
             cell(ty_meaning(t))
+        );
+    }
+    s.push_str("\n## Shapes the answers share\n\n| shape | its fields |\n|---|---|\n");
+    for n in schema::results::NAMED {
+        let _ = writeln!(
+            s,
+            "| `{}` | {}: {} |",
+            n.name,
+            cell(&schema::events::fields_phrase(schema::results::fields(
+                &n.shape
+            ))),
+            cell(n.doc)
         );
     }
     let mut namespaces: Vec<&str> = Vec::new();
@@ -175,6 +177,10 @@ fn operations() -> String {
                 }
                 None => s.push_str("- Lua: through the Lua API ([api.md](../api.md))\n"),
             }
+            if let Some(shape) = Game::Dereth.result_shape(op) {
+                let _ = writeln!(s, "- Answers: {}", schema::events::phrase(shape));
+            }
+            let _ = writeln!(s, "- Added in: {}", added_in(op.since));
         }
     }
     s
@@ -270,13 +276,41 @@ fn capabilities() -> String {
          they are there in `capabilities.optional`, checking them at run time with \
          `host.has(name)` (an optional one the host does not know is left out, and `host.has` \
          answers false for it). \
-         Which host offers which is in the [README](../README.md#host-capabilities).",
+         Which host offers which is in the [README](../README.md#host-capabilities). A host that \
+         draws nothing (a headless or a terminal client) offers none of those that need the game \
+         drawn, and every other one may be offered without drawing. `core` needs nothing drawn: a \
+         host that draws nothing may still offer the declared windows (`ui.window`, `ui.hud`) as \
+         `kept`, holding what a plugin sets and answering its reads, and that counts. The events a \
+         capability brings are those a host that offers it lets a plugin hear; a host withholds \
+         no event from a plugin for not listing the capability, and `session.login` reaches every \
+         plugin, whatever its host offers.",
     );
-    s.push_str("\n| capability | what it is |\n|---|---|\n");
+    s.push_str(
+        "\n| capability | what it is | the events it brings | needs the game drawn | added in |\n|---|---|---|---|---|\n",
+    );
     for c in HostCapability::ALL {
-        let _ = writeln!(s, "| `{}` | {} |", c.name(), c.description());
+        let events: Vec<String> = c.events().iter().map(|e| format!("`{e}`")).collect();
+        let _ = writeln!(
+            s,
+            "| `{}` | {} | {} | {} | {} |",
+            c.name(),
+            c.description(),
+            events.join(", "),
+            if c.needs_drawing() { "yes" } else { "" },
+            added_in(c.since())
+        );
     }
     s
+}
+
+/// The API version that added an item, as the reference says it: one the first released
+/// host had may be older.
+fn added_in(v: ApiVersion) -> String {
+    if v == ApiVersion::FIRST_RELEASED {
+        format!("API {v} or earlier")
+    } else {
+        format!("API {v}")
+    }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -512,6 +546,87 @@ fn limits() -> String {
     );
     group(
         &mut s,
+        "Sight and routes",
+        &[
+            (
+                "lines of sight",
+                format!("{} a frame", dereth_plugin_host::sights::SIGHTS_PER_FRAME),
+                "the most lines of sight one plugin may test, `nav.sight` and `nav.sights` together; past them a target answers busy",
+            ),
+            (
+                "targets",
+                dereth_plugin_host::sights::TARGETS_PER_CALL.to_string(),
+                "the most targets one `nav.sights` call may look at",
+            ),
+            (
+                "near",
+                format!("{} m", dereth_plugin_host::calls::MAX_NEAR),
+                "the farthest from its target `nav.path`'s `near` may ask a route to end",
+            ),
+            (
+                "straight walk",
+                format!(
+                    "{} m, {} lines of sight",
+                    dereth_plugin_host::sights::MAX_WALK,
+                    dereth_plugin_host::sights::WALK_COST
+                ),
+                "the longest straight walk `nav.walkable` looks along, and what one costs of the frame's lines of sight",
+            ),
+            (
+                "place to stand",
+                format!(
+                    "{} m, at most {} m",
+                    dereth_plugin_host::sights::DEFAULT_WITHIN,
+                    dereth_plugin_host::sights::MAX_WITHIN
+                ),
+                "how far from a place `nav.stand` looks for one to stand, unless asked otherwise, and at most",
+            ),
+            (
+                "ray",
+                format!(
+                    "{} m to {} m",
+                    dereth_plugin_host::sights::MIN_RAY_RADIUS,
+                    dereth_plugin_host::sights::MAX_RAY_RADIUS
+                ),
+                "the radius of the sphere `nav.ray` sweeps",
+            ),
+            (
+                "shot",
+                format!(
+                    "{} m, {} m/s",
+                    dereth_plugin_host::sights::MAX_SHOT,
+                    dereth_plugin_host::sights::MAX_SHOT_SPEED
+                ),
+                "the farthest a shot `nav.shot` looks along the ground, and its fastest launch",
+            ),
+            (
+                "shot's parts",
+                format!(
+                    "about {} m, {} to {}",
+                    dereth_plugin_host::sights::SHOT_SEGMENT,
+                    dereth_plugin_host::sights::MIN_SHOT_SEGMENTS,
+                    dereth_plugin_host::sights::MAX_SHOT_SEGMENTS
+                ),
+                "the parts a shot's flight is swept in, each a line of sight of the frame's budget",
+            ),
+            (
+                "rooms",
+                "1".to_owned(),
+                "the `nav.rooms` a plugin may wait on at once",
+            ),
+            (
+                "known places",
+                format!(
+                    "{} a page, at most {}",
+                    dereth_plugin_host::calls::LIST_PAGE,
+                    dereth_plugin_host::calls::LIST_MOST
+                ),
+                "the entries `nav.known_places` and `nav.known_portals` answer an ask that narrows nothing, unless its `limit` says, and the most any ask of them answers",
+            ),
+        ],
+    );
+    group(
+        &mut s,
         "UI and markers",
         &[
             (
@@ -569,7 +684,7 @@ fn limits() -> String {
             (
                 "map points",
                 overlay::MAX_POINTS.to_string(),
-                "the most points one map marker may hold",
+                "the most points one map marker or path may hold, listed or packed",
             ),
         ],
     );
@@ -580,12 +695,12 @@ fn limits() -> String {
             (
                 "turn",
                 format!("{}°", nav::TURN_TOLERANCE),
-                "how far off the target's bearing the character may be and still run; beyond it, it stops and turns in place",
+                "how far off the target's bearing a move to may be and still turn as it runs; beyond it, it stops and turns in place",
             ),
             (
                 "turn again",
                 secs(nav::TURN_RETRY_SECS),
-                "how long a turn is given to finish before it is asked for again",
+                "how long a turn is given to finish before it is asked for again (at once, when it stands still short of its heading)",
             ),
             (
                 "player first",
@@ -646,73 +761,5 @@ fn limits() -> String {
             ),
         ],
     );
-    s
-}
-
-// -------------------------------------------------------------------------------------------------
-// Conformance cases
-// -------------------------------------------------------------------------------------------------
-
-fn runs_in(c: &Case) -> String {
-    if c.pregame.is_some() {
-        "a scripted pre-game".to_owned()
-    } else if c.scripted.is_some() {
-        "a scripted world".to_owned()
-    } else if let Some((session, _, _)) = &c.scenario {
-        format!("the recorded session `{session}`")
-    } else {
-        "the host's frames alone".to_owned()
-    }
-}
-
-/// # Panics
-/// Panics when a folder under the cases is not a profile of [`PROFILES`]: a profile the reference
-/// does not list is a set of claims nobody reads.
-fn conformance_cases() -> String {
-    let dir = conformance::workspace_root().join(CASES_DIR);
-    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    on_disk.sort();
-    let mut listed: Vec<String> = PROFILES.iter().map(|(p, _)| (*p).to_owned()).collect();
-    listed.sort();
-    assert_eq!(
-        on_disk, listed,
-        "the conformance profiles on disk and the reference's list"
-    );
-    let mut s = header(
-        "Conformance cases",
-        "Every case of the conformance suite, by profile: what it proves (its `expect.toml`'s \
-         `says`) and what it runs in. \
-         [conformance.md](../conformance.md) is what a case is, what each profile covers and how a \
-         host runs them; each case's folder holds its plugin and its expectations.",
-    );
-    s.push_str("\n| profile | cases |\n|---|---|\n");
-    let all: Vec<(&str, &str, Vec<Case>)> = PROFILES
-        .iter()
-        .map(|(p, title)| (*p, *title, conformance::cases(p)))
-        .collect();
-    for (p, title, cases) in &all {
-        let _ = writeln!(s, "| [{title}](#{p}) | {} |", cases.len());
-    }
-    for (p, title, cases) in &all {
-        let _ = write!(
-            s,
-            "\n## {title}\n\n| case | proves | runs in |\n|---|---|---|\n"
-        );
-        for c in cases {
-            let _ = writeln!(
-                s,
-                "| [`{}`](../conformance/{p}/{}/) | {} | {} |",
-                c.name,
-                c.name,
-                cell(&c.says),
-                runs_in(c),
-            );
-        }
-    }
     s
 }

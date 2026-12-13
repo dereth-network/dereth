@@ -56,7 +56,7 @@ impl SceneDraw {
             // `D3DRS_AMBIENT`, as the light update quantises the world
             // ambient color on every viewpoint update.
             lights: dereth_render::LightBlock {
-                ambient: ambient_render_state(self.world_ambient_color(ws)),
+                ambient: self.world_ambient_state(ws),
                 ..dereth_render::LightBlock::default()
             },
             // `D3DRS_FOGENABLE` / `FOGCOLOR` / `FOGSTART` / `FOGEND`, as

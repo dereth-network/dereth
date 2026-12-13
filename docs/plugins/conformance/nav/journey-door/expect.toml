@@ -1,4 +1,9 @@
 says = "A journey a locked door stops fails saying which door and why, with what the client knows of its lock once appraised; a plugin that picks the lock and opens the door goes again, and the journey goes through it."
+[case]
+profile = "nav"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.wall"]
 [scenario]
 world = "scripted"
 seconds = 30

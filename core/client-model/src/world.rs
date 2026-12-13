@@ -41,6 +41,14 @@ pub struct World {
     pub prev_selected: Option<ObjectId>,
     /// The previous valid selection — the last *non-zero* selection.
     pub prev_selected_valid: Option<ObjectId>,
+    /// Who made the last change of the selection; [`SelectionSource::Unknown`] before any.
+    ///
+    /// [`SelectionSource::Unknown`]: crate::selection::SelectionSource::Unknown
+    pub selection_source: crate::selection::SelectionSource,
+    /// Who the selection changes made now are for: [`Self::set_selected_object`] stamps it on
+    /// [`Self::selection_source`]. The client's own until the interaction step, carrying out the
+    /// player's input or a request, says otherwise for as long as it does.
+    pub selecting_for: crate::selection::SelectionSource,
     /// The single, global, un-timed inventory request lock.
     pub request_lock: RequestLock,
     /// blocks every inventory request.
@@ -114,6 +122,8 @@ pub struct World {
     pub crafting: crate::crafting::Crafting,
     /// The Yes/No questions that follow a plugin's own give or use, which the plugin answers.
     pub plugin_questions: crate::questions::PluginQuestions,
+    /// The questions put to the character, which the player is asked and a plugin may answer.
+    pub character_questions: crate::questions::CharacterQuestions,
     /// The component tracker and the busy count — see [`crate::magic`].
     pub magic: crate::magic::MagicState,
     /// The current allegiance hierarchy — see [`crate::allegiance`].
@@ -292,6 +302,8 @@ impl World {
             selected: None,
             prev_selected: None,
             prev_selected_valid: None,
+            selection_source: crate::selection::SelectionSource::Unknown,
+            selecting_for: crate::selection::SelectionSource::Client,
             request_lock: RequestLock::default(),
             attack_in_progress: false,
             open_container: None,
@@ -315,6 +327,7 @@ impl World {
             appraisal: crate::appraisal::AppraisalCache::default(),
             crafting: crate::crafting::Crafting::default(),
             plugin_questions: crate::questions::PluginQuestions::default(),
+            character_questions: crate::questions::CharacterQuestions::default(),
             magic: crate::magic::MagicState::default(),
             allegiance: crate::allegiance::AllegianceHierarchy::default(),
             allegiance_aborts: 0,
@@ -1562,6 +1575,8 @@ impl World {
     /// it records the broadcast and the next range-calculation pass consumes it. That pending edge
     /// is the observable effect of forcing an unchanged selection.
     ///
+    /// A change records who made it, [`Self::selecting_for`], as [`Self::selection_source`].
+    ///
     /// The client also performs a plugin callback outside the guard. This build has no plugin API
     /// and does not model that callback.
     pub fn set_selected_object(
@@ -1596,6 +1611,7 @@ impl World {
             if old.is_some() {
                 self.prev_selected_valid = old;
             }
+            self.selection_source = self.selecting_for;
             out.emit(Notice::SelectionChanged {
                 previous: old,
                 current: id,
@@ -2023,11 +2039,13 @@ impl World {
         // parent container or the item id of any row in it. The
         // provisional row is a row, so a refused move deletes it and the source un-ghosts above.
         self.flush_pending_row_for(id, [id, id]);
+        // The refusal answers the request that took the lock.
+        let cause = self.request_lock.cause;
         self.request_lock.clear();
         out.emit(Notice::DisplayString {
             channel: crate::inventory::requests::FEEDBACK_CHANNEL,
             text,
-            feedback: dereth_client_contract::feedback::Feedback::LOCAL,
+            feedback: dereth_client_contract::feedback::Feedback::LOCAL.caused_by(cause),
         });
         out.emit(Notice::AttemptFailed { object: id, reason });
     }

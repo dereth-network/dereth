@@ -1,0 +1,4 @@
+id = "conformance.store-keys"
+name = "Conformance: store keys"
+version = "0.1.0"
+api = "0.16"

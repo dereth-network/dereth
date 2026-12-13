@@ -159,11 +159,13 @@ fn parse_consumes_every_payload_exactly() {
 }
 
 /// **The key pages' one set of rows against the shipped action map.** Every user-bindable entry
-/// is a row, apart from the quickslots 10 to 18 and the quest detail panel's toggle; the one other
-/// row is Disable Most Weather Effects, which the action map has in the character options map but
-/// gives no tab.
+/// is a row, apart from the quickslots 10 to 18, the quest detail panel's toggle and the keys the
+/// player gives plugins' commands (bindable in this client's own map, so a key given to one comes
+/// off whatever had it, and on no page); the one other row is Disable Most Weather Effects, which
+/// the action map has in the character options map but gives no tab.
 #[test]
 fn the_key_pages_rows_are_the_bindable_entries_and_the_clients_own() {
+    use dereth_client_contract::actions::dereth::{plugin_command_index, PLUGIN_COMMANDS};
     use dereth_input::presentation::{find, ROWS};
     let f = shipped();
     let mut am = ActionMap::read(&f.actionmap).expect("the ActionMap must decode");
@@ -173,18 +175,27 @@ fn the_key_pages_rows_are_the_bindable_entries_and_the_clients_own() {
         .chain(["ToggleQuestManagementPanel".to_owned()])
         .collect();
     let mut listed = 0;
+    let mut plugin_command_keys = 0;
     for (map, action, _) in am.entries() {
         if !am.is_user_bindable(map, action) {
             continue;
         }
         let name = dereth_input::names::enum_name_for_action(action);
-        if left_out.contains(&name) {
+        if plugin_command_index(action).is_some() {
+            assert_eq!(map, dereth_input::dereth::INPUT_MAP, "{name}");
+            assert!(find(map, action).is_none(), "{name} is not a row");
+            plugin_command_keys += 1;
+        } else if left_out.contains(&name) {
             assert!(find(map, action).is_none(), "{name} is not a row");
         } else {
             assert!(find(map, action).is_some(), "{name} in {map:?} is a row");
             listed += 1;
         }
     }
+    assert_eq!(
+        plugin_command_keys, PLUGIN_COMMANDS,
+        "every plugin command key"
+    );
     let unbindable: Vec<&str> = ROWS
         .iter()
         .filter(|r| !am.is_user_bindable(r.input_map(), r.action()))

@@ -1,4 +1,9 @@
 says = "A window declared with a minimize button rolls up to its title bar at the player's press and is shown whole again at the next, stays rolled up when the plugin declares it again, and the plugin hears ui.minimized and ui.restored."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.minimize"]
 [[step]]
 after = 1
 minimize = "main"

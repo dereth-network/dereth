@@ -74,6 +74,7 @@ pub(super) fn vendor() -> Vec<ScriptedObject> {
             place: Some((START_NS, START_EW + VENDOR_EAST / 240.0)),
             vendor: Some(ScriptedVendor {
                 buys: item_type::MELEE_WEAPON | item_type::GEM,
+                ..Default::default()
             }),
             ..ScriptedObject::default()
         },
@@ -242,14 +243,15 @@ fn the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip() {
         )),
         "forty tapers to fifty, three loaves, two notes: {sent:?}"
     );
-    assert_eq!(run.coins(), 1000 + 100 - 40 * 5 - 2 * 50 - 3 * 10);
+    // A vendor sells trade notes at 1.15 times their value, whatever its rate: two of 50 are 115.
+    assert_eq!(run.coins(), 1000 + 100 - 40 * 5 - 115 - 3 * 10);
     assert_eq!(held_count(&run, "Prismatic Taper"), 50);
     assert_eq!(run.container_of(SWORD), Some(SCRIPTED_PLAYER));
     assert_eq!(run.container_of(OPAL), Some(SCRIPTED_PLAYER));
     assert!(
         logged(
             &run,
-            "vendor: at Tester the Shopkeeper: sold 2 (Rusty Dagger, Rusty Dagger); bought 40 Prismatic Taper, 3 Bread, 2 Trade Note (250,000); pyreals 1000 -> 770"
+            "vendor: at Tester the Shopkeeper: sold 2 (Rusty Dagger, Rusty Dagger); bought 40 Prismatic Taper, 3 Bread, 2 Trade Note (250,000); pyreals 1000 -> 755"
         ),
         "{:#?}",
         run.console(TANK)

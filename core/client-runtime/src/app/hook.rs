@@ -29,6 +29,10 @@ impl<S: Shell> App<S> {
         if let Some(link) = self.link.as_mut() {
             link.net.session.keep_sent(false);
         }
+        // With no hook there is no floor under the world's light.
+        if let Some(mut scene) = self.present.scene_mut(self.world.as_mut()) {
+            scene.set_ambient_floor(0);
+        }
         self.frame_hook.take()
     }
 
@@ -54,7 +58,65 @@ impl<S: Shell> App<S> {
     }
 
     /// Run the installed frame hook, and apply what it asked for.
-    pub(super) fn run_frame_hook(&mut self) {
+    /// What the window and its drawing show this frame, for the frame hook: the object under the
+    /// pointer, the window, whether the player is typing or pointing at the interface, the radar's
+    /// place, and the camera the world is drawn with (the same viewer, field of view and viewport a click picks
+    /// with, so a place the camera projects lands where [`Self::screen_point`] says).
+    pub(super) fn hook_screen_facts(&self, shell: &mut S) -> crate::frame_hook::ScreenFacts {
+        let (width, height) = self.present.size();
+        let over_interface = self.last_cursor.is_some_and(|(x, y)| {
+            #[allow(clippy::cast_possible_truncation)] // window pixels
+            let at = (x as i32, y as i32);
+            !shell.pointer_over_game_view(at)
+        });
+        let pick = Some(self.interaction.pick.click_object().0).filter(|id| id.0 != 0);
+        crate::frame_hook::ScreenFacts {
+            pick,
+            foreground: self.pump.state.is_active_app,
+            minimized: self.pump.state.is_minimized,
+            width,
+            height,
+            typing: shell.typing(),
+            over_interface,
+            camera: self.hook_camera(),
+            radar: shell.radar_rect(),
+        }
+    }
+
+    /// The camera the world is drawn with, in the frame of the player's landblock; none with no
+    /// world drawn.
+    fn hook_camera(&self) -> Option<crate::frame_hook::CameraFacts> {
+        let world = self.world.as_ref()?;
+        let character = world.character.as_ref()?;
+        let scene = self.present.scene(Some(world))?;
+        let pick = scene.as_pick_scene();
+        let viewer = pick.viewer();
+        let screen = self.present.size();
+        let fov = pick.fov_y_rad(screen);
+        let vp = self.interaction.device_viewport(screen);
+        let view = scene.view_params(screen.0, screen.1);
+        // The drawing's space is the viewer's block's; the player's block's is moved from it by
+        // whole blocks.
+        let player = character.position();
+        let drawn = character.render_frame_of(player).origin;
+        let o = dereth_primitives::frame::V3::sub(viewer.origin, drawn);
+        let origin = [
+            o.x + player.frame.origin.x,
+            o.y + player.frame.origin.y,
+            o.z + player.frame.origin.z,
+        ];
+        let (xa, ya, za) = crate::pick_geometry::viewer_axes(&viewer);
+        let a = |v: dereth_primitives::Vec3| [v.x, v.y, v.z];
+        Some(crate::frame_hook::CameraFacts::new(
+            origin,
+            (a(xa), a(ya), a(za)),
+            fov,
+            (view.znear, view.zfar),
+            [vp.x, vp.y, vp.width, vp.height],
+        ))
+    }
+
+    pub(super) fn run_frame_hook(&mut self, screen: Option<&crate::frame_hook::ScreenFacts>) {
         let Some(mut hook) = self.frame_hook.take() else {
             return;
         };
@@ -78,13 +140,23 @@ impl<S: Shell> App<S> {
             .map(|link| link.net.characters().account.clone())
             .filter(|a| !a.is_empty());
         let session = self.hook_session_facts();
-        let output = {
+        // The light the world is drawn with, as the last frame left it.
+        let light = self
+            .present
+            .scene(self.world.as_ref())
+            .and_then(|s| s.world_light());
+        let mut output = {
             let view = self.hud.view(&self.objects);
             let player = self
                 .world
                 .as_ref()
                 .and_then(|w| w.character.as_ref())
                 .map(crate::character::Character::position);
+            let body = self
+                .world
+                .as_ref()
+                .and_then(|w| w.character.as_ref())
+                .map(crate::frame_hook::BodyMotion::of);
             // Lines of sight are swept through the body's own world.
             let sight = self
                 .world
@@ -120,6 +192,9 @@ impl<S: Shell> App<S> {
                 (!self.travel.places().world.is_empty()).then(|| self.travel.places()),
             )
             .with_map_places(self.map_places.as_deref().map(Vec::as_slice))
+            .with_screen(screen)
+            .with_body(body)
+            .with_light(light)
             .with_control(
                 // The player's own movement since the hook last ran, carried out or still to be
                 // offered, under any interface.
@@ -132,6 +207,7 @@ impl<S: Shell> App<S> {
             hook.step(&mut frame);
             frame.into_output()
         };
+        let requests = output.take_marked_requests();
         self.hook_control_losses = self.movement.lists.control_losses;
         self.hook_player_moves = self.player_moves;
         // The client keeps the frame's messages only while the hook reads them.
@@ -139,6 +215,25 @@ impl<S: Shell> App<S> {
             link.net.session.keep_sent(hook.wants_messages());
         }
         self.apply_hook_nav(&output.nav);
+        // The floor under the world's light, drawn from this frame on.
+        if let Some(mut scene) = self.present.scene_mut(self.world.as_mut()) {
+            scene.set_ambient_floor(output.light_floor);
+        }
+        // A plugin's sounds, through the client's own mixer; with no sound, nothing.
+        if let Some(audio) = self.audio.as_mut() {
+            for sound in &output.sounds {
+                audio.play_plugin_sound(&sound.sample, sound.volume);
+            }
+        }
+        // A plugin's camera controls, offered next frame as the keys' own presses.
+        for &(key, down) in &output.camera {
+            let id = key.action();
+            self.actions.inject(if down {
+                crate::actions::Action::begin(id)
+            } else {
+                crate::actions::Action::end(id)
+            });
+        }
         for r in output.travel {
             self.travel.request(r);
         }
@@ -151,11 +246,12 @@ impl<S: Shell> App<S> {
                 self.hud.pending_chat.remove(pos);
             }
         }
+        self.hud.pending_spew.extend(output.printed.iter().cloned());
         self.hud
             .pending_chat
             .extend(output.printed.into_iter().map(|m| (None, m)));
-        if !output.requests.is_empty() {
-            self.interaction.queue(Vec::new(), output.requests);
+        if !requests.is_empty() {
+            self.interaction.queue_marked(requests);
         }
         if let Some(verbs) = output.verbs {
             self.interaction.set_extension_verbs(verbs);
@@ -249,33 +345,25 @@ impl<S: Shell> App<S> {
     }
 
     /// The frame hook's movements, applied to the player's character as a player's turning and
-    /// run lock are: a turn goes through the turn-to-heading movement and is reported to the
-    /// server as the camera's turn is; the run lock is turned over by its own action when, at the
+    /// run lock are: a turn goes through the turn-to-heading movement, and a heading set at once
+    /// is set on the body, each reported to the server by the position report alone, as neither
+    /// changes what the body holds; the run lock is turned over by its own action when, at the
     /// movement stage, it is not already in the state asked.
     fn apply_hook_nav(&mut self, requests: &[crate::frame_hook::NavRequest]) {
         use crate::frame_hook::NavRequest;
         for r in requests {
             match *r {
                 NavRequest::Face(heading) => {
-                    let turned = self
+                    // The turn-to-heading turns the body without changing what it holds, so it
+                    // tells the server nothing of its own: the heading reaches it with the next
+                    // position report.
+                    if let Some(mut world) = self
                         .present
                         .scene_mut(self.world.as_mut())
                         .filter(|_| self.pending_scene.is_none())
-                        .and_then(|mut world| {
-                            let c = world.world_mut().character.as_mut()?;
+                    {
+                        if let Some(c) = world.world_mut().character.as_mut() {
                             c.turn_to_heading(heading.rem_euclid(360.0));
-                            Some(())
-                        })
-                        .is_some();
-                    if turned {
-                        if let Some(motion) = self.player_motion() {
-                            if let Some(link) = self.link.as_mut() {
-                                self.position.send_movement_event(
-                                    self.timer.cur_time,
-                                    &motion,
-                                    &mut link.net.session,
-                                );
-                            }
                         }
                     }
                 }
@@ -309,29 +397,17 @@ impl<S: Shell> App<S> {
         }
     }
 
-    /// A heading the client's own steering sets at once, a journey's or a plugin's. The server
-    /// is told of it as it is told of the mouse's turning: with a movement event, at most every
-    /// half second.
+    /// A heading the client's own steering sets at once, a journey's or a plugin's. Nothing the
+    /// body holds changes, so no movement event is sent: the server learns the heading from the
+    /// next position report (within a second, or at once on a cell change).
     pub(super) fn steer_heading(&mut self, heading: f32) {
-        let Some(c) = self
+        if let Some(c) = self
             .world
             .as_mut()
             .and_then(|w| w.character.as_mut())
             .filter(|_| self.pending_scene.is_none())
-        else {
-            return;
-        };
-        c.face_heading(heading);
-        let now = self.timer.cur_time;
-        if (now - self.steered_heading_sent).abs() < crate::camera::ROTATE_SERVER_MESSAGE_INTERVAL {
-            return;
-        }
-        if let Some(motion) = self.player_motion() {
-            if let Some(link) = self.link.as_mut() {
-                self.position
-                    .send_movement_event(now, &motion, &mut link.net.session);
-                self.steered_heading_sent = now;
-            }
+        {
+            c.face_heading(heading);
         }
     }
 

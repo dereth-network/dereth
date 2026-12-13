@@ -1,5 +1,8 @@
 //! The game's Yes/No questions that follow a give or a use the interface for plugins sent: the
-//! plugin's to answer, so the player is not asked.
+//! plugin's to answer, so the player is not asked. And the questions put to the character, which
+//! the player is asked and a plugin may answer too.
+
+use std::collections::VecDeque;
 
 use dereth_primitives::ObjectId;
 
@@ -78,9 +81,182 @@ impl PluginQuestions {
     }
 }
 
+/// The kinds of question put to the character that a plugin may answer as well as the player: an
+/// allegiance sworn to the character (1), a fellowship invitation (4), and a plain Yes/No (7) that
+/// no plugin's own give or use raised.
+pub const PUT_TO_THE_CHARACTER: [i32; 3] = [1, 4, 7];
+
+/// How many ended questions are remembered, for the plugins to hear of them.
+const ENDED_KEPT: usize = 32;
+
+/// A question put to the character, still open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PutQuestion {
+    /// The server's context for it, which the answer carries back.
+    pub context: u32,
+    /// Its kind: 1, 4 or 7 ([`PUT_TO_THE_CHARACTER`]).
+    pub confirmation_type: i32,
+    /// The question as the server put it.
+    pub text: String,
+}
+
+/// Who ended a question put to the character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ender {
+    /// The player, in the game's box.
+    Player,
+    /// A plugin's answer.
+    Plugin,
+    /// The server took it back unanswered.
+    Server,
+}
+
+/// A question put to the character that has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedQuestion {
+    pub context: u32,
+    pub confirmation_type: i32,
+    /// The question as the server put it.
+    pub text: String,
+    pub by: Ender,
+    /// The answer; `None` when the server took it back.
+    pub yes: Option<bool>,
+    /// Its place among the endings, counted from 1.
+    pub seq: u64,
+}
+
+/// The questions put to the character: those open, and the last few that ended.
+#[derive(Debug, Clone, Default)]
+pub struct CharacterQuestions {
+    pub open: Vec<PutQuestion>,
+    pub ended: VecDeque<EndedQuestion>,
+    endings: u64,
+}
+
+impl CharacterQuestions {
+    /// The server asks question `context` of `confirmation_type`; a kind no plugin may answer is
+    /// not kept.
+    pub fn ask(&mut self, confirmation_type: i32, context: u32, text: &str) {
+        if !PUT_TO_THE_CHARACTER.contains(&confirmation_type) {
+            return;
+        }
+        self.open
+            .retain(|q| !(q.context == context && q.confirmation_type == confirmation_type));
+        self.open.push(PutQuestion {
+            context,
+            confirmation_type,
+            text: text.to_owned(),
+        });
+    }
+
+    /// The open question `context`.
+    #[must_use]
+    pub fn get(&self, context: u32) -> Option<&PutQuestion> {
+        self.open.iter().find(|q| q.context == context)
+    }
+
+    /// Question `context` ended, `by` whom and with what answer: it is taken off the open list and
+    /// remembered as ended. `None` when it was not open.
+    pub fn end(&mut self, context: u32, by: Ender, yes: Option<bool>) -> Option<PutQuestion> {
+        let i = self.open.iter().position(|q| q.context == context)?;
+        let q = self.open.remove(i);
+        self.endings += 1;
+        self.ended.push_back(EndedQuestion {
+            context,
+            confirmation_type: q.confirmation_type,
+            text: q.text.clone(),
+            by,
+            yes,
+            seq: self.endings,
+        });
+        while self.ended.len() > ENDED_KEPT {
+            self.ended.pop_front();
+        }
+        Some(q)
+    }
+
+    /// The server took back question `context` of `confirmation_type`. A fellowship invitation
+    /// is taken back by its kind alone, whatever its context, as the client's box is.
+    pub fn withdrawn(&mut self, confirmation_type: i32, context: u32) {
+        let gone: Vec<u32> = self
+            .open
+            .iter()
+            .filter(|q| {
+                q.confirmation_type == confirmation_type
+                    && (confirmation_type == 4 || q.context == context)
+            })
+            .map(|q| q.context)
+            .collect();
+        for c in gone {
+            self.end(c, Ender::Server, None);
+        }
+    }
+
+    /// Whether question `context` of `confirmation_type` has ended, as far as is remembered.
+    #[must_use]
+    pub fn has_ended(&self, confirmation_type: i32, context: u32) -> bool {
+        self.ended
+            .iter()
+            .any(|e| e.context == context && e.confirmation_type == confirmation_type)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_put_to_the_character_ends_once_and_is_remembered_by_who_ended_it() {
+        let mut k = CharacterQuestions::default();
+        k.ask(4, 0x95, "Join?");
+        k.ask(1, 0x96, "Swear?");
+        k.ask(5, 0x97, "Craft?");
+        k.ask(6, 0x98, "Augment?");
+        assert_eq!(
+            k.open.iter().map(|q| q.context).collect::<Vec<_>>(),
+            vec![0x95, 0x96],
+            "only the kinds a plugin may answer"
+        );
+        assert_eq!(
+            k.end(0x95, Ender::Plugin, Some(true))
+                .map(|q| q.confirmation_type),
+            Some(4)
+        );
+        assert_eq!(
+            k.end(0x95, Ender::Player, Some(false)),
+            None,
+            "answered once"
+        );
+        assert!(k.has_ended(4, 0x95));
+        k.withdrawn(1, 0x99);
+        assert!(k.get(0x96).is_some(), "another question's withdrawal");
+        k.withdrawn(1, 0x96);
+        assert!(k.open.is_empty());
+        let ended: Vec<_> = k
+            .ended
+            .iter()
+            .map(|e| (e.context, e.by, e.yes, e.seq))
+            .collect();
+        assert_eq!(
+            ended,
+            vec![
+                (0x95, Ender::Plugin, Some(true), 1),
+                (0x96, Ender::Server, None, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fellowship_invitation_is_taken_back_by_its_kind_alone() {
+        let mut k = CharacterQuestions::default();
+        k.ask(4, 0x95, "Join?");
+        k.ask(7, 0x97, "Accept?");
+        k.withdrawn(4, 0x1234);
+        assert_eq!(
+            k.open.iter().map(|q| q.context).collect::<Vec<_>>(),
+            vec![0x97]
+        );
+    }
 
     #[test]
     fn a_question_is_the_plugins_only_while_its_give_or_use_was_the_last_sent() {

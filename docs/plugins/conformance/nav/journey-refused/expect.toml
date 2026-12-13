@@ -1,4 +1,9 @@
 says = "A portal that refuses the character is learned as refused, and the journey is planned again by another way, which is told with the reason."
+[case]
+profile = "nav"
+since = "0.13"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 20
@@ -19,9 +24,9 @@ say = "/go"
 [expect]
 status = "running"
 console = [
-	"planned\tUnderground Passage\tfirst",
+	"planned\tUnderground Passage\tfirst\tfalse",
 	"learned\trefusal\tUnderground Passage",
-	"planned\tDrudge Hideout\tportal Underground Passage refused",
+	"planned\tDrudge Hideout\tagain\ttrue",
 	"learned\tportal\tDrudge Hideout",
 	"arrived\ttrue",
 	"retired\tUnderground Passage\tlearned",

@@ -1,4 +1,9 @@
 says = "A repeating timer fires on its period until cancelled, a one-shot fires once, and a task that sleeps wakes after its delay, all on the frame clock."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = ["input.say"]
 [[step]]
 after = 2
 say = "/nothing"

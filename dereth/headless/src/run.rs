@@ -36,7 +36,9 @@ pub const BUILD_ID: &str = concat!("dereth-headless ", env!("CARGO_PKG_VERSION")
 // `peer(pair)` is the address scheme every capture-replaying harness uses; it lives with the reader.
 use crate::capture::{self, peer, CaptureError, Datagram};
 use crate::dialogs::HeadlessShell;
-use crate::script::{action_name, Command, Direction, Dump, PluginCommand, UiCommand};
+use crate::script::{
+    action_name, Command, Direction, Dump, ImmediateCommand, PluginCommand, UiCommand,
+};
 use dereth_client_sdk::plugins::{MemoryStorage, PluginHook, PluginHost, PluginStorage, UiInput};
 
 /// Where the run reads from and how big its imaginary back buffer is.
@@ -548,6 +550,7 @@ impl<'a> Run<'a> {
                 Command::Settle(cap) => self.settle(*cap),
                 Command::Plugin(c) => self.plugin(c),
                 Command::Ui(c) => self.ui(c),
+                Command::Immediate(c) => self.immediate(c),
                 Command::Chat => self.chat(),
                 Command::Replay(secs) => {
                     self.recording_drives = true;
@@ -1521,10 +1524,63 @@ impl Run<'_> {
                     self.app.store.clone(),
                 )));
             }
+            let (w, h) = crate::plugins::IMMEDIATE_SCREEN;
+            host.set_immediate_screen(w, h, 1.0);
             host.load_all();
             self.app.install_frame_hook(Box::new(PluginHook { host }));
         }
         self.existing_host().expect("installed above")
+    }
+
+    /// `immediate ...`: the plugins' windows of their own drawing as kept, or the player's input
+    /// on them, heard at the next frame.
+    fn immediate(&mut self, c: &ImmediateCommand) -> Result<(), RunError> {
+        use dereth_client_sdk::plugins::immediate::{Button, Mods};
+        let host = self.plugin_host();
+        match c {
+            ImmediateCommand::Dump => {
+                let text = host.immediate_dump();
+                for l in text.lines() {
+                    self.line(l)?;
+                }
+            }
+            ImmediateCommand::Copied => {
+                for text in host.take_immediate_copies() {
+                    self.line(format!("copied {text}"))?;
+                }
+            }
+            ImmediateCommand::Pointer(x, y) => {
+                host.immediate_pointer_moved(*x, *y);
+            }
+            ImmediateCommand::Press(x, y, button) => {
+                let button = match button.as_str() {
+                    "right" => Button::Right,
+                    "middle" => Button::Middle,
+                    _ => Button::Left,
+                };
+                host.immediate_pointer_moved(*x, *y);
+                host.immediate_button(button, true);
+                host.immediate_button(button, false);
+            }
+            ImmediateCommand::Key(key, ctrl, shift, alt) => {
+                let mods = Mods {
+                    ctrl: *ctrl,
+                    shift: *shift,
+                    alt: *alt,
+                };
+                host.immediate_key(key, true, mods);
+                host.immediate_key(key, false, mods);
+            }
+            ImmediateCommand::Type(text) => {
+                host.immediate_text(text);
+            }
+            ImmediateCommand::Paste(text) => {
+                if host.immediate_wants_paste() {
+                    host.immediate_paste(text);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn plugin_list(&mut self) -> Result<(), RunError> {

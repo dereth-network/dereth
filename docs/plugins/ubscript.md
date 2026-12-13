@@ -1,10 +1,10 @@
 # UtilityBelt scripts
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's; every statement here is what a host must do, and the conformance suite pins it.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
-Scripts written for UtilityBelt's Lua scripting (its `ubscript` API) run in Dereth as they are. A
-script's folder (its `index.lua` and whatever else it holds) goes in the plugins folder, and the
-host runs it with UtilityBelt's globals: `game`, `await`, `sleep`, `print`, `require`, the
+Scripts written for UtilityBelt's Lua scripting (its `ubscript` API) run in a host as they are. A
+script's folder (its `index.lua` and whatever else it holds) goes where the host finds plugins, and
+the host runs it with UtilityBelt's globals: `game`, `await`, `sleep`, `print`, `require`, the
 enumerations (`IntId`, `ObjectClass`, `CombatMode`, …), the action classes
 (`ObjectUseAction`, …), `ActionOptions`, `json`, `DateTime`, `TimeSpan`, `Regex`, `Vector2` …
 `Vector4`, and UtilityBelt's modules through `require` (`utilitybelt.views`, `imgui`,
@@ -14,7 +14,7 @@ permissions as any plugin's are, and what the plugin interface cannot do is refu
 error that says so.
 
 The library that does this is the host's (`dereth.ubscript`, written in Lua over the plugin
-interface), so a script runs in every host that runs Lua plugins, the browser's included.
+interface), so a script runs in every host that runs Lua plugins.
 
 ## Installing a script
 
@@ -126,7 +126,8 @@ out or found the character too busy is tried again, up to its `MaxRetryCount` (5
 none); any other failure ends it. Its time is the plugin interface's for that action, unless its
 options name `TimeoutMilliseconds`. `game.Actions.RunAllOrdered{ … }` runs actions in their own
 order as one. `game.ActionQueue.Queue` lists what waits, and `Remove` takes an action out before
-it runs.
+it runs. A move's `Slot` counts a container's places from 0, as UtilityBelt's does, so slot 0 is
+the first place, `items.move`'s slot 1.
 
 | plugin interface failure | `Error` |
 |---|---|
@@ -139,8 +140,8 @@ it runs.
 | `not_in_magic_mode` | `InvalidCombatMode` |
 | an error raised by the call itself | `Exception` |
 
-`InvokeChat(line)` types a line (or says it), waiting while the plugin interface's pace for
-chat (a line a second, three at once) holds it back. A line naming VTank's commands goes to the
+`InvokeChat(line)` types a line (or says it), waiting (up to 15 seconds) while the plugin
+interface's [chat allowance](api.md#the-chat-allowance) holds it back. A line naming VTank's commands goes to the
 bundled Tank where it has them (`/vt opt set <setting> <value>`, `/vto`, `/vt start`, `/vt stop`,
 `/vt pause`, `/vt nav load <route>`, `/vt meta set <state>`, `/vtns`), and a line naming
 UtilityBelt's own commands is answered here: `/ub mexec <expression>` (in the
@@ -160,7 +161,9 @@ the speaker's name and id and the words, from the client's message stream where 
 it), a confirmation asked for, portal space entered and left, enchantments, vitals, experience,
 luminance, level and vitae changing, a cast sent, the character's death, the fellowship's,
 trade's and vendor's changes, the client's state changing, the script's end, and an object's
-moves and its going. Setting `Eat = true` on a chat line's argument hides the line.
+moves and its going. The messages and fields the library reads for chat, a confirmation and a
+cast are in [ubscript-messages.md](ubscript-messages.md). Setting `Eat = true` on a chat line's
+argument hides the line.
 `game.OnRender2D` and `OnRender3D` are heard twenty times a second.
 
 ### HUDs and ImGui
@@ -209,7 +212,7 @@ windows, docking, drag and drop, the contexts and the settings files are refused
 
 | module | here |
 |---|---|
-| `acclient` | `Movement` turns (`SetHeading`), runs and walks to a place (`RunStraightTo`, `WalkStraightTo`) and holds a movement (`SetMotion`) through the plugin interface's movements; `Combat` attacks and stops; `Client` measures distances, prints to the chat and quits; `DecalD3D`'s objects are world markers, rings and text in the world ([overlays](overlays.md)), shown while `Visible`; `Coordinates` are map coordinates or a landcell and an offset |
+| `acclient` | `Movement` turns (`SetHeading`), runs and walks to a place (`RunStraightTo`, `WalkStraightTo`) and holds a movement (`SetMotion`) through the plugin interface's movements; `Combat` attacks and stops; `Client` measures distances, prints to the chat and quits; `DecalD3D`'s objects are world markers, rings and text in the world ([overlays](overlays.md)), shown while `Visible` on a host with `overlay.world` (elsewhere they show nothing; a package that needs them requires it); `Coordinates` are map coordinates or a landcell and an offset |
 | `filesystem` | `GetScript()` reads the script's own folder; `GetData()` reads and writes the plugin's data folder ([api](api.md#the-stores)); `GetCustom` is refused |
 | `http` | `Request(url, body, headers)` is an HTTPS request through `net.fetch`, to the domains a manifest names ([peers](peers.md)) |
 | `ubnet` | `PublishToChannel` and `SubscribeToChannel` reach the same script in the player's other clients on the machine ([peers](peers.md)); `RemoteExec` is refused |
@@ -217,7 +220,8 @@ windows, docking, drag and drop, the contexts and the settings files are refused
 
 `game.Messages.Incoming.<name>` and `game.Messages.Outgoing.<name>` are events for each message
 of the client's [message stream](messages.md), by its name: the argument's `Name`, `Opcode` and
-`Data`, its decoded fields under the stream's own names for them.
+`Data`, its decoded fields under the stream's own names for them. The messages and fields the
+library itself reads, for its events, are in [ubscript-messages.md](ubscript-messages.md).
 
 ## What is answered
 
@@ -262,6 +266,6 @@ methods a client implements for UtilityBelt's scripts):
 | `TradeAccept`, `TradeAdd`, `TradeDecline`, `TradeEnd`, `TradeReset` | the `trade.*` actions |
 | `VendorAddToBuyList`, `VendorAddToSellList`, `VendorBuyAll`, `VendorSellAll`, `VendorClearBuyList`, `VendorClearSellList` | `vendor.buy` and `vendor.sell` of the lists |
 | `SendTellByObjectId` | partly: a tell by name, so to a player only |
-| `AcceptNextConfirmationRequest` | refused: a plugin answers only the questions that follow its own give, use or combine (`game.confirm`, `craft.confirm`), never whatever the game asks next |
+| `AcceptNextConfirmationRequest` | refused: a plugin answers a question it has heard by its number (`game.confirm`, `craft.confirm`, `social.question`), never whatever the game asks next |
 
 So 41 are answered, 4 partly and 4 refused.

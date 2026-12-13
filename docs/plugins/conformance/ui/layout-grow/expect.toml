@@ -1,4 +1,9 @@
 says = "A window's nodes share the room left down it: each growing node takes a part in proportion to its grow, a node that does not grow keeps its natural height (a row whose field grows across it too), and across a column every node is as wide as the column."
+[case]
+profile = "ui"
+since = "0.7"
+game = "dereth"
+needs = ["input.bar", "input.resize"]
 [[step]]
 after = 0
 bar = "conformance.layout-grow"

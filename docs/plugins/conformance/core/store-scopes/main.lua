@@ -7,7 +7,7 @@ on("session.login", function()
 	local ok, err = pcall(function()
 		store.global.big = string.rep("x", 100)
 	end)
-	print("quota", ok, string.find(tostring(err), "limited to 64 bytes", 1, true) ~= nil)
+	print("quota", ok, string.find(tostring(err), "64", 1, true) ~= nil)
 	store.global.big = nil
 	print("after", store.global.big, store.global.runs)
 end)

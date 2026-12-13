@@ -1,0 +1,4 @@
+id = "conformance.api-zero-as-one"
+name = "Conformance: a draft plugin on a 1.x host"
+version = "0.1.0"
+api = "0.10"

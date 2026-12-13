@@ -1,0 +1,44 @@
+says = "The quest-flag expressions read the server's flags as the host keeps them: before the list is asked for no flag is known (a flag not known is ready, with no solves and none required); expr.refresh_quests() asks, and isrefreshingquests is true until the answer is in; then each flag is known by its name, case aside, ready once its delay since its last solve is past, with its solves and the most it may have (0 where the server gives none). Asked again, isrefreshingquests stays true while the list's lines are still coming, until its end is in, and a flag the new list no longer names is no longer known."
+[case]
+profile = "quests-flags"
+since = "0.10"
+game = "dereth"
+needs = ["input.say", "server.myquests", "world.scripted", "world.scripted.myquests", "world.scripted.myquests_gap"]
+[scenario]
+world = "scripted"
+seconds = 8
+myquests_gap = 1
+myquests = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 7 solves (4000000000)\"Kill mites\" 10 3600",
+    "bare - 3 solves (500)",
+]
+[[step]]
+after = 1
+say = "/before"
+[[step]]
+after = 4
+say = "/after"
+[[step]]
+after = 4.5
+myquests = [
+    "pathwardentoken - 1 solves (1764200000)\"Pathwarden Token\" 1 0",
+    "killtaskmites - 7 solves (4000000000)\"Kill mites\" 10 3600",
+]
+[[step]]
+after = 5
+say = "/again"
+[[step]]
+after = 5.6
+say = "/during"
+[[step]]
+after = 7
+say = "/later"
+[expect]
+console = [
+    "before\tFalse False False False False 1 1 1 0 0 0 0",
+    "asking\tTrue False False False False 1 1 1 0 0 0 0",
+    "after\tFalse True True False True 1 0 1 7 10 0 0",
+    "during\tTrue True True False True 1 0 1 7 10 0 0",
+    "later\tFalse True True False False 1 0 1 7 10 0 0",
+]

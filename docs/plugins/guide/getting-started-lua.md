@@ -10,9 +10,9 @@ says which subset stays portable to plain Lua 5.1.
 
 ## 1. The package
 
-A plugin is a folder with `plugin.toml` at its root. (`dereth-plugin new` makes a repository with
-one in it, ready to publish: [publishing.md](publishing.md). This guide builds one by hand.) Make a
-folder `kills` holding two files:
+A plugin is a folder with `plugin.toml` at its root. (An author's tool, Dereth's `dereth-plugin
+new` say, can make a repository with one in it, ready to publish. This guide builds one by hand.)
+Make a folder `kills` holding two files:
 
 ```toml
 # kills/plugin.toml
@@ -35,15 +35,9 @@ host runs it when the majors match and its own minor is at least this one. `entr
 the entry file is `main.lua`. Every other key and the full rules are in [manifest.md](../manifest.md);
 an unknown or misspelt key refuses the whole manifest, so a typo cannot silently drop a permission.
 
-**Load it.** In the desktop client, pass the folder and ask for reloads on every save:
-
-```text
-cargo run -p dereth-client -- --plugins path/to/kills --plugin-dev
-```
-
-A `--plugins` folder loads at once. (Or copy the folder into the `plugins` folder of the
-client's settings folder; the client finds it there, and loads it once you enable it in the
-plugin panel; [install-and-update.md](install-and-update.md) says where that is.) The chat says
+**Load it.** Put the folder where your client finds plugins, and enable it in the plugin panel
+(`/plugin`); [Load it in Dereth](#load-it-in-dereth) says where that is, and how to have the client
+reload a plugin whenever one of its files changes, which the steps below assume. The chat says
 `[Plugins] Kill Counter loaded.`, and what `print` writes is in the chat too, under the plugin's
 name: `[Kill Counter] Kill Counter loaded`. Type `/plugin` to open the plugin panel: it lists the
 plugin as running.
@@ -71,7 +65,7 @@ is there too.
 ## 3. A window and a command
 
 A window is declared, not drawn: the plugin says what it holds and the host draws it its own way
-(the headless client keeps the tree without drawing it). `ui.window` answers a handle; `win:get(id)`
+(a host with no display keeps the tree without drawing it). `ui.window` answers a handle; `win:get(id)`
 is a node, and setting one of its properties changes the window.
 
 ```lua
@@ -111,8 +105,8 @@ node kinds and their properties are in [ui.md](../ui.md) and the generated
 `words` (it split on spaces). A verb the client already has, `/plugin`, or one another plugin
 claimed cannot be claimed. `chat.print` writes a local line, seen only by the player.
 
-Call `show()` from the event handler too, and save: with `--plugin-dev` the client reloads the
-plugin. The plugin bar now has a button for the plugin: a click opens the window, which starts
+Call `show()` from the event handler too, and save: the client reloads the plugin (or reload it
+yourself with `/plugin reload example.kills`). The plugin bar now has a button for the plugin: a click opens the window, which starts
 closed as every window does until the player asks for it, and a second click closes it. A window
 open when the plugin reloads stays open. The player can drag the window's edges to size it; add
 `resizable = true` to have its nodes laid out again at that size and hear it, or
@@ -176,11 +170,25 @@ count as interactive. The same use with no click behind it would be *automated*:
 policy would have to allow that domain (`loot`, or `nav`) without a gesture. [permissions.md](../permissions.md) has the rule
 and [actions.md](../actions.md) every action, what ends it and its timeout.
 
-## Trying it without a window: the headless client
+## Load it in Dereth
+
+Pass the folder to the desktop client and ask for reloads on every save:
+
+```text
+cargo run -p dereth-client -- --plugins path/to/kills --plugin-dev
+```
+
+A `--plugins` folder loads at once. (Or copy the folder into the `plugins` folder of the client's
+settings folder; the client finds it there, and loads it once you enable it in the plugin panel;
+[install-and-update.md](install-and-update.md) says where that is.) With `--plugin-dev` the client
+reloads the plugin whenever one of its files changes.
+
+## Try it without a window: the headless client
 
 The headless client runs a script against the game with no window and no graphics device. It keeps
-each plugin's windows as trees, which a script can print and click. It reads the game's data files from `--dat-dir` (or the working folder)
-and replays the recorded sessions in `fixtures/packet-captures/`.
+each plugin's windows as trees, which a script can print and click. It reads the game's data files
+from `--dat-dir` (or the working folder) and replays the recorded sessions in
+`fixtures/packet-captures/`.
 
 ```text
 # kills.script
@@ -199,16 +207,18 @@ cargo run -p dereth-headless -- --script kills.script --plugins path/to/kills --
 ```
 
 Two minutes into that recording the character has killed a sparring golem, so `ui dump` shows
-`label #count text="1"`; after the click on **Reset**, `/kills` answers `Corpses seen: 0`. `ui
-dump` prints each window in the text form of [ui.md](../ui.md#the-tree-as-text), which is also
-what the conformance suite compares; `tick 1` runs one more frame, so the command's answer is
-there for `chat`. The script verbs are listed by `dereth-headless --help`.
+`label #count text="1"`; after the click on **Reset**, `/kills` answers `Corpses seen: 0`.
+`ui dump` prints each window in [the text form](../ui.md#the-tree-as-text), which is also what
+Dereth's plugin test cases compare; `tick 1` runs one more frame, so the command's answer is there
+for `chat`. The script verbs are listed by `dereth-headless --help`.
 
 ## Next
 
-- Check it as the clients will, with `dereth-plugin check kills`, and publish it in a plugin
-  source of your own, which players add in the launcher: [publishing.md](publishing.md).
-- How players install and update plugins: [install-and-update.md](install-and-update.md).
 - What stops a plugin, and what it cannot reach: [lifecycle-and-sandbox.md](lifecycle-and-sandbox.md).
-- Working plugins, walked through: [samples/](samples/README.md). The [XP Meter](samples/xp-meter.md)
-  is the smallest; the [Looter](samples/looter.md) shows actions and promises in full.
+- Check it as the clients will, with `dereth-plugin check kills`, and publish it in a plugin
+  source of your own ([sources.md](../sources.md)), which players add in the launcher:
+  [publishing.md](publishing.md).
+- How players install and update plugins: [install-and-update.md](install-and-update.md).
+- Working plugins, walked through: [samples/](samples/README.md). The
+  [XP Meter](samples/xp-meter.md) is the smallest; the [Looter](samples/looter.md) shows actions
+  and promises in full.

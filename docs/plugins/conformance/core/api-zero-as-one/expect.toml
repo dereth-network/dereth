@@ -1,0 +1,11 @@
+says = "A host of API 1.x runs a plugin written for a 0.x API as one written for 1.0."
+[case]
+profile = "core"
+since = "0.10"
+game = "dereth"
+needs = ["host.api"]
+[host]
+api = "1.2"
+[expect]
+status = "running"
+console = ["host api\t1.2"]

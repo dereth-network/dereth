@@ -11,12 +11,12 @@ use dereth_client_contract::GameView;
 use dereth_client_model::cmd::CommandInterp;
 use dereth_client_model::World;
 use dereth_client_runtime::frame_hook::{ExtensionCommand, FrameHook, HookFrame};
-use dereth_plugin_api::{HostCapability, Limits, Value};
+use dereth_plugin_api::{ApiVersion, HostCapability, Limits, Value};
 use dereth_plugin_lua::LuauEngine;
 use dereth_primitives::ObjectId;
 
 use super::{
-    HostConfig, MemoryStorage, Package, PluginHook, PluginHost, PluginStorage, StaticSource,
+    HostConfig, MemoryStorage, Note, Package, PluginHook, PluginHost, PluginStorage, StaticSource,
     UiInput, VmClock,
 };
 
@@ -76,6 +76,20 @@ struct Harness {
     storage: Shared,
     /// The world's places the client has learned, as the frame offers them.
     places: Option<dereth_navigation::PlaceStore>,
+    /// The places the game's data names, as the frame offers them.
+    map: Option<Vec<dereth_client_contract::panels::map::MapPlace>>,
+    /// The camera controls pressed and let go of, every frame's in order.
+    camera: Vec<(dereth_client_runtime::frame_hook::CameraKey, bool)>,
+    /// The ambient light the world is drawn with, `0xRRGGBB`, when a test draws one: each frame
+    /// offers it with the floor the last frame asked for under it.
+    light: Option<u32>,
+    /// The floor under the world's light the last frame asked for.
+    light_floor: u32,
+    /// The last frame's requests, each with its mark.
+    requests: Vec<(
+        dereth_client_contract::UiRequest,
+        Option<dereth_client_contract::feedback::RequestTag>,
+    )>,
 }
 
 /// A package; active everywhere unless `extra_manifest` names its contexts (most tests here run
@@ -132,6 +146,18 @@ impl Harness {
         storage: Shared,
         more: &[HostCapability],
     ) -> Self {
+        Self::configured(packages, found, offered, storage, more, |_| {})
+    }
+
+    /// A harness as [`Self::built`], its host's settings changed by `configure` before it loads.
+    fn configured(
+        packages: Vec<Package>,
+        found: Option<Vec<Package>>,
+        offered: Option<Vec<Package>>,
+        storage: Shared,
+        more: &[HostCapability],
+        configure: impl FnOnce(&mut HostConfig),
+    ) -> Self {
         let mut config = HostConfig::new(
             "dereth-test",
             [HostCapability::Core, HostCapability::UiWindow]
@@ -144,6 +170,7 @@ impl Harness {
             call_budget_ms: 50.0,
             profile: false,
         };
+        configure(&mut config);
         let mut host = PluginHost::new(
             config,
             Box::new(LuauEngine::dereth()),
@@ -168,6 +195,11 @@ impl Harness {
             verbs: Vec::new(),
             storage,
             places: None,
+            map: None,
+            camera: Vec::new(),
+            light: None,
+            light_floor: 0,
+            requests: Vec::new(),
         }
     }
 
@@ -183,10 +215,17 @@ impl Harness {
             chat,
             typed,
         )
-        .with_world_places(self.places.as_ref());
+        .with_world_places(self.places.as_ref())
+        .with_map_places(self.map.as_deref())
+        .with_light(self.light.map(|own| {
+            dereth_client_runtime::frame_hook::WorldLight::floored(own, self.light_floor)
+        }));
         self.host.step(&mut frame);
-        let out = frame.into_output();
+        let mut out = frame.into_output();
+        self.light_floor = out.light_floor;
+        self.requests = out.take_marked_requests();
         self.printed.extend(out.printed);
+        self.camera.extend(out.camera);
         self.hidden = out.hidden;
         if let Some(v) = out.verbs {
             self.verbs = v;
@@ -355,7 +394,7 @@ fn a_manifest_that_needs_more_than_the_host_offers_is_refused_with_the_reason() 
                 b"id = \"test.newer\"
 name = \"N\"
 version = \"1.0.0\"
-api = \"0.9\"
+api = \"0.17\"
 "
                 .to_vec(),
             ),
@@ -387,8 +426,250 @@ required = [\"overlay.world\"]
         "{text}"
     );
     assert!(
-        text.contains("test.newer was not loaded: it needs plugin API 0.9, and this host has 0.7"),
+        text.contains(
+            "test.newer was not loaded: it needs plugin API 0.17, and this host has 0.16"
+        ),
         "{text}"
+    );
+}
+
+/// A package of id `id` declaring `api`, with nothing else in it.
+fn declaring(id: &str, api: &str) -> Package {
+    let manifest =
+        format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = \"{api}\"\n");
+    Package {
+        origin: id.to_owned(),
+        files: [
+            ("plugin.toml".to_owned(), manifest.into_bytes()),
+            ("main.lua".to_owned(), Vec::new()),
+        ]
+        .into_iter()
+        .collect(),
+    }
+}
+
+/// Behaviour: plugins.load.a-one-x-host-runs-a-plugin-for-any-zero-x-as-one-for-one-zero
+#[test]
+fn a_one_x_host_runs_zero_x_plugins_and_its_own_minors_and_refuses_newer_ones() {
+    let mut h = Harness::configured(
+        vec![
+            declaring("test.seven", "0.7"),
+            declaring("test.ten", "0.10"),
+            declaring("test.one", "1.0"),
+            declaring("test.three", "1.3"),
+            declaring("test.four", "1.4"),
+            declaring("test.two", "2.0"),
+        ],
+        None,
+        None,
+        Shared::default(),
+        &[],
+        |c| c.api = ApiVersion::new(1, 3),
+    );
+    h.frame();
+    let ids: Vec<_> = h.host.plugins().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["test.seven", "test.ten", "test.one", "test.three"]);
+    let text = h.printed_text().join("\n");
+    for refused in [
+        "test.four was not loaded: it needs plugin API 1.4, and this host has 1.3",
+        "test.two was not loaded: it needs plugin API 2.0, and this host has 1.3",
+    ] {
+        assert!(text.contains(refused), "{refused}\n{text}");
+    }
+}
+
+/// Behaviour: plugins.load.a-plugin-for-a-newer-contract-is-refused-for-its-version-first
+#[test]
+fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_manifest_holds() {
+    // A newer minor's manifest: a key, a capability and a file this host does not know.
+    let newer = Package {
+        origin: "newer".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.17\"\n\
+                  future = true\n[capabilities]\nrequired = [\"telepathy\"]\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), Vec::new()),
+            ("model.glb".to_owned(), Vec::new()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    // The same manifest for this version: refused for what it holds.
+    let mut same = newer.clone();
+    same.origin = "same".into();
+    let text = String::from_utf8(same.files["plugin.toml"].clone())
+        .expect("text")
+        .replace("test.newer", "test.same")
+        .replace("0.17", "0.16");
+    same.files.insert("plugin.toml".into(), text.into_bytes());
+    let mut h = Harness::new(vec![newer, same]);
+    h.frame();
+    assert!(h.host.plugins().is_empty());
+    let text = h.printed_text().join("\n");
+    assert!(
+        text.contains(
+            "test.newer was not loaded: it needs plugin API 0.17, and this host has 0.16"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("same was not loaded: the package may not hold \"model.glb\""),
+        "{text}"
+    );
+}
+
+/// A host claiming API 1.1 that takes `later` (each a name) as added in 1.1, with `packages`.
+fn gated(packages: Vec<Package>, later: &[&str]) -> Harness {
+    Harness::configured(
+        packages,
+        None,
+        None,
+        Shared::default(),
+        &[HostCapability::UiHud],
+        |c| {
+            c.api = ApiVersion::new(1, 1);
+            for name in later {
+                c.later.insert((*name).to_owned(), ApiVersion::new(1, 1));
+            }
+        },
+    )
+}
+
+/// Behaviour: plugins.host.from-one-zero-a-plugin-meets-only-the-contract-it-declares
+#[test]
+fn from_one_zero_a_plugin_older_than_the_status_board_meets_it_as_an_older_host_would() {
+    let main = r#"
+local ok, err = pcall(status.publish, "state", "idle")
+print("status", ok and "published" or tostring(err):find("no host operation", 1, true) ~= nil)
+"#;
+    let pkg = |id: &str, api: &str| {
+        let mut p = package(id, main, "");
+        let text = String::from_utf8(p.files["plugin.toml"].clone())
+            .expect("text")
+            .replace("api = \"0.1\"", &format!("api = \"{api}\""));
+        p.files.insert("plugin.toml".into(), text.into_bytes());
+        p
+    };
+    let mut h = Harness::configured(
+        vec![pkg("test.old", "1.0"), pkg("test.new", "1.1")],
+        None,
+        None,
+        Shared::default(),
+        &[HostCapability::Status],
+        |c| {
+            c.api = ApiVersion::new(1, 1);
+            c.later
+                .insert("status.publish".to_owned(), ApiVersion::new(1, 1));
+        },
+    );
+    h.frame();
+    // Declaring a contract older than the operation, it is told there is no such operation.
+    assert_eq!(h.console("test.old"), ["status\ttrue"]);
+    assert_eq!(h.console("test.new"), ["status\tpublished"]);
+}
+
+/// Behaviour: plugins.host.from-one-zero-a-plugin-meets-only-the-contract-it-declares
+#[test]
+fn from_one_zero_what_is_newer_than_a_plugins_version_answers_as_on_an_older_host() {
+    let main = r#"
+print("clock", (pcall(os.clock)))
+print("time", type(os.time()))
+print("subscribe", (pcall(on, "chat.line", function() end)))
+print("hud", host.has("ui.hud"), "window", host.has("ui.window"))
+local ok, err = pcall(act.select, 1)
+print("select", ok or not tostring(err):find("no host operation", 1, true))
+commands.add("VERB", "", function() print("pinged") end)
+"#;
+    let pkg = |id: &str, api: &str, extra: &str| {
+        let verb = id.replace("test.", "ping");
+        let mut p = package(id, &main.replace("VERB", &verb), extra);
+        let text = String::from_utf8(p.files["plugin.toml"].clone())
+            .expect("text")
+            .replace("api = \"0.1\"", &format!("api = \"{api}\""));
+        p.files.insert("plugin.toml".into(), text.into_bytes());
+        p
+    };
+    let later = [
+        "time.clock",
+        "chat.line",
+        "ui.hud",
+        "ui.window",
+        "act.select",
+        "command",
+    ];
+    let mut h = gated(
+        vec![
+            pkg("test.old", "1.0", ""),
+            pkg("test.draft", "0.9", ""),
+            pkg("test.new", "1.1", ""),
+            pkg(
+                "test.listed",
+                "1.0",
+                "[capabilities]\noptional = [\"ui.hud\"]\n",
+            ),
+        ],
+        &later,
+    );
+    h.frame();
+    for verb in ["pingold", "pingdraft", "pingnew", "pinglisted"] {
+        h.frame_with(0.05, &[], &[typed(verb, "")]);
+    }
+    h.frame();
+    let held = [
+        "clock\tfalse",
+        "time\tnumber",
+        "subscribe\tfalse",
+        "hud\tfalse\twindow\tfalse",
+        "select\tfalse",
+    ];
+    assert_eq!(h.console("test.old"), held, "1.0 meets 1.0's contract");
+    assert_eq!(h.console("test.draft"), held, "0.9 is read as 1.0");
+    let console = h.console("test.listed");
+    assert_eq!(
+        console[3], "hud\ttrue\twindow\tfalse",
+        "a listed capability is there"
+    );
+    assert_eq!(
+        h.console("test.new"),
+        [
+            "clock\ttrue",
+            "time\tnumber",
+            "subscribe\ttrue",
+            "hud\ttrue\twindow\ttrue",
+            "select\ttrue",
+            "pinged"
+        ],
+        "1.1 meets everything"
+    );
+    // Before 1.0 nothing is held back.
+    let mut h = Harness::configured(
+        vec![pkg("test.old", "0.2", "")],
+        None,
+        None,
+        Shared::default(),
+        &[HostCapability::UiHud],
+        |c| {
+            for name in later {
+                c.later.insert(name.to_owned(), ApiVersion::new(1, 1));
+            }
+        },
+    );
+    h.frame();
+    h.frame_with(0.05, &[], &[typed("pingold", "")]);
+    h.frame();
+    assert_eq!(
+        h.console("test.old"),
+        [
+            "clock\ttrue",
+            "time\tnumber",
+            "subscribe\ttrue",
+            "hud\ttrue\twindow\ttrue",
+            "select\ttrue",
+            "pinged"
+        ]
     );
 }
 
@@ -406,6 +687,44 @@ fn a_plugin_for_another_game_is_refused_and_one_naming_this_game_loads() {
         text.contains("test.other was not loaded: it is a plugin for Auberean, not Dereth"),
         "{text}"
     );
+}
+
+#[test]
+fn the_host_keeps_a_record_of_what_it_did_only_when_asked() {
+    let make = || {
+        package(
+            "test.notes",
+            "chat.print(\"ready\")\non(\"chat.line\", function() error(\"always\") end)\n",
+            "",
+        )
+    };
+    let mut quiet = Harness::new(vec![make()]);
+    quiet.frame();
+    quiet.frame_with(0.05, &[line(2, "hello")], &[]);
+    assert_eq!(quiet.host.take_notes(), []);
+    let mut h = Harness::new(vec![make()]);
+    h.host.keep_notes();
+    h.frame();
+    h.frame_with(0.05, &[line(2, "hello")], &[]);
+    let id = || "test.notes".to_owned();
+    assert_eq!(
+        h.host.take_notes(),
+        [
+            Note::Printed {
+                plugin: id(),
+                text: "ready".to_owned(),
+            },
+            Note::Loaded(id()),
+            Note::Told("Test test.notes loaded.".to_owned()),
+            Note::Fault {
+                plugin: id(),
+                message: "main.lua:2: always".to_owned(),
+            },
+            // The chat's line for the error, in the host's own words.
+            Note::Told("Test test.notes: error: main.lua:2: always".to_owned()),
+        ]
+    );
+    assert_eq!(h.host.take_notes(), [], "each note is taken once");
 }
 
 #[test]
@@ -524,6 +843,119 @@ fn a_plugin_reads_the_places_the_client_learned_of_this_world() {
             "lifestone Life Stone learned 0xA9B4002A true nil",
             "house Villa learned 0xA9B40011 true Someone",
             "places 2",
+        ]
+    );
+}
+
+/// A town the game's map marks and the world's record keeps too is listed once, with the map's
+/// name and kind, standing where the record stands it, with the record's class: told apart only
+/// by a name that does not agree or a mark too far off. A filtered list and a search count it
+/// once too. (Map coordinates are printed as the host reports them, measured from the radar's
+/// origin, a twentieth of a unit off the map's.)
+#[test]
+fn a_town_the_map_marks_and_the_world_keeps_too_is_listed_once() {
+    use dereth_client_contract::panels::map::{MapPlace, MapPlaceKind};
+    use dereth_navigation::{EdgeSource, KnownPlace, PlaceKind, PlaceStore};
+    let mut h = Harness::new(vec![package(
+        "test.towns",
+        "commands.add('towns', 'lists places', function()            for _, p in ipairs(nav.known_places()) do              chat.print(p.kind .. ' ' .. p.name .. ' ' .. p.source .. ' ' .. string.format('%.1f %.1f', p.at.ns, p.at.ew)                .. ' ' .. tostring(p.class))            end            local near = { ns = 42.4, ew = 33.8 }            chat.print('towns ' .. #nav.known_places{ kind = 'town' } .. ' near ' .. #nav.known_places{ near = near, within = 300 }              .. ' found ' .. nav.search('holtburg').total)          end)",
+        "",
+    )]);
+    h.frame();
+    let mark = |kind, name: &str, ns, ew| MapPlace {
+        kind,
+        name: name.to_owned(),
+        ns,
+        ew,
+    };
+    h.map = Some(vec![
+        mark(MapPlaceKind::Town, "Holtburg", 42.4, 33.8),
+        mark(MapPlaceKind::Landmark, "Qalaba'r", -74.3, 19.2),
+        mark(MapPlaceKind::Town, "Arwic", 33.5, 56.7),
+        mark(MapPlaceKind::Cottage, "Cottage", 42.0, 34.0),
+        mark(MapPlaceKind::Landmark, "Plateau Village", 44.2, -43.4),
+    ]);
+    let place = |kind, source, name: &str, ns, ew, wcid| KnownPlace {
+        kind,
+        source,
+        wcid: Some(wcid),
+        name: name.to_owned(),
+        at: crate::places::from_map(ns, ew, 60.0).expect("outdoors"),
+        first_seen: 0,
+        last_seen: 0,
+        owner: None,
+        to: None,
+    };
+    let mut s = PlaceStore::new("Here@127.0.0.1:9000");
+    // 48 metres from the map's mark: the same town.
+    s.see(place(
+        PlaceKind::Town,
+        EdgeSource::Published,
+        "Holtburg",
+        42.6,
+        33.8,
+        1,
+    ));
+    // The same words, written without the map's mark: the same place, the map's kind kept.
+    s.see(place(
+        PlaceKind::Town,
+        EdgeSource::Hint,
+        "Qalabar",
+        -74.6,
+        19.6,
+        2,
+    ));
+    // A town of the same name a mile and more from the map's mark: another place.
+    s.see(place(
+        PlaceKind::Town,
+        EdgeSource::Published,
+        "Arwic",
+        40.0,
+        56.7,
+        3,
+    ));
+    s.see(place(
+        PlaceKind::Town,
+        EdgeSource::Hint,
+        "Westwatch",
+        72.8,
+        -73.4,
+        4,
+    ));
+    // One name's words within the other's: the same place.
+    s.see(place(
+        PlaceKind::Town,
+        EdgeSource::Hint,
+        "Plateau",
+        44.5,
+        -43.1,
+        5,
+    ));
+    s.see(place(
+        PlaceKind::Lifestone,
+        EdgeSource::Learned,
+        "Life Stone",
+        42.5,
+        33.9,
+        509,
+    ));
+    h.places = Some(s);
+    h.frame_with(0.05, &[], &[typed("towns", "")]);
+    assert_eq!(
+        h.printed_text(),
+        [
+            "[Plugins] Test test.towns loaded.",
+            // In name order: there is no character to measure from.
+            "town Arwic data 33.5 56.8 nil",
+            "town Arwic published 40.0 56.8 3",
+            "cottage Cottage data 42.0 34.0 nil",
+            "town Holtburg data 42.6 33.9 1",
+            "lifestone Life Stone learned 42.5 34.0 509",
+            "landmark Plateau Village data 44.5 -43.0 5",
+            "landmark Qalaba'r data -74.5 19.6 2",
+            "town Westwatch hint 72.8 -73.3 4",
+            // Holtburg, the cottage and the lifestone, each once.
+            "towns 4 near 3 found 1",
         ]
     );
 }
@@ -1851,6 +2283,114 @@ fn every_operation_of_the_schema_is_one_the_host_answers_and_an_entry_picks_its_
     assert_eq!(h.console("test.lua"), ["lua"]);
 }
 
+/// An engine that, loading a package, calls every operation of the status board and subscribes
+/// to its event, noting in the console how many the host refuses for want of the board, and
+/// whether it says it has it.
+#[derive(Debug)]
+struct StatusProbe;
+
+#[derive(Debug)]
+struct StatusProbeVm;
+
+impl dereth_plugin_api::engine::ScriptEngine for StatusProbe {
+    fn name(&self) -> &'static str {
+        "status probe"
+    }
+
+    fn handles(&self, entry: &str) -> bool {
+        entry.ends_with(".wasm")
+    }
+
+    fn instantiate(
+        &self,
+        _: Limits,
+    ) -> Result<
+        Box<dyn dereth_plugin_api::engine::ScriptInstance>,
+        dereth_plugin_api::engine::ScriptError,
+    > {
+        Ok(Box::new(StatusProbeVm))
+    }
+}
+
+/// The status board's operations.
+fn status_ops() -> impl Iterator<Item = &'static str> {
+    dereth_plugin_api::schema::OPS
+        .iter()
+        .map(|op| op.name)
+        .filter(|name| name.starts_with("status."))
+}
+
+impl dereth_plugin_api::engine::ScriptInstance for StatusProbeVm {
+    fn load(
+        &mut self,
+        host: &mut dyn dereth_plugin_api::engine::HostCalls,
+        _: &str,
+        _: &str,
+    ) -> Result<(), dereth_plugin_api::engine::ScriptError> {
+        use dereth_plugin_api::engine::CallError;
+        let refused = |r: Result<Value, CallError>| match r {
+            Err(CallError::Failed(why)) => why.starts_with("this host has no status"),
+            _ => false,
+        };
+        let mut lacking = 0;
+        for op in status_ops() {
+            let args = [Value::from("test.other"), Value::from("key")];
+            if refused(host.call(op, &args)) {
+                lacking += 1;
+            }
+        }
+        let changed = Value::from(crate::status::STATUS_CHANGED);
+        if refused(host.call("events.subscribe", &[changed])) {
+            lacking += 1;
+        }
+        let has = host.call("host.has", &[Value::from("status")]);
+        host.console(&format!("refused {lacking}, has {has:?}"));
+        Ok(())
+    }
+
+    fn deliver(
+        &mut self,
+        _: &mut dyn dereth_plugin_api::engine::HostCalls,
+        _: &dereth_plugin_api::event::Event,
+    ) -> Result<Value, dereth_plugin_api::engine::ScriptError> {
+        Ok(Value::Nil)
+    }
+
+    fn memory_used(&self) -> usize {
+        0
+    }
+}
+
+/// Behaviour: plugins.status.a-host-without-the-status-board-refuses-its-operations-and-event
+#[test]
+fn a_host_without_the_status_board_refuses_its_operations_and_event() {
+    let mut probe = package("test.probe", "", "entry = \"plugin.wasm\"\n");
+    probe.files.insert("plugin.wasm".into(), b"\0asm".to_vec());
+    let run = |offered: bool| {
+        let mut caps = vec![HostCapability::Core];
+        if offered {
+            caps.push(HostCapability::Status);
+        }
+        let mut h = Harness::new(Vec::new());
+        h.host = PluginHost::new(
+            HostConfig::new("dereth-test", caps),
+            Box::new(LuauEngine::dereth()),
+            Box::new(StaticSource {
+                packages: vec![probe.clone()],
+            }),
+            Box::new(MemoryStorage::default()),
+        )
+        .with_engine(Box::new(StatusProbe));
+        h.host.load_all();
+        h.login();
+        h.console("test.probe")
+    };
+    let all = status_ops().count() + 1;
+    assert_eq!(all, 6, "five operations and the event");
+    assert_eq!(run(true), ["refused 0, has Ok(Bool(true))"]);
+    assert_eq!(run(false), [format!("refused {all}, has Ok(Bool(false))")]);
+}
+
 /// Every VTank meta under the folder `DERETH_PLUGIN_MET_DIR` names, imported as `meta.load_met`
 /// imports it: how many import with nothing left out, and what was left out, most often first. A
 /// survey for whoever extends the expression language, not a claim; it prints its tally.
@@ -2245,6 +2785,111 @@ fn a_large_meta_loads_and_reads_over_a_tasks_entries_within_the_budget() {
             format!("done\t{LARGE_META_RULES}"),
         ]
     );
+}
+
+/// The character standing at one place: where a frame's lists are measured from.
+struct StandingAt(dereth_primitives::Position);
+
+impl dereth_client_runtime::frame_hook::Places for StandingAt {
+    fn player(&self) -> Option<dereth_primitives::Position> {
+        Some(self.0)
+    }
+
+    fn object(&self, _id: ObjectId) -> Option<dereth_primitives::Position> {
+        None
+    }
+
+    fn autorun(&self) -> bool {
+        false
+    }
+}
+
+/// What a plugin printed for each of `commands` typed a frame apart, run with its VMs on a
+/// [`WorkClock`] at a budget of `budget_ms` over a world of 12,600 places and 4,700 portals, the
+/// character standing among them; with the values of the lists' entries the host made, and the
+/// time each command took on the clock.
+fn world_sized_lists(
+    main: &str,
+    commands: &[&str],
+    budget_ms: f64,
+) -> (Vec<String>, usize, Vec<std::time::Duration>) {
+    let (portals, places) = crate::calls::list_tests::world_stores(4700, 12_600);
+    let clock = Rc::new(WorkClock::default());
+    clock.still.set(true);
+    let mut config = HostConfig::new("dereth-test", vec![HostCapability::Core]);
+    config.limits = Limits {
+        memory_bytes: 64 << 20,
+        call_budget_ms: budget_ms,
+        profile: false,
+    };
+    let mut host = PluginHost::new(
+        config,
+        Box::new(WorkEngine(clock.clone())),
+        Box::new(StaticSource {
+            packages: vec![package("test.lists", main, "")],
+        }),
+        Box::new(MemoryStorage::default()),
+    )
+    .with_vm_clock(Box::new(StillClock));
+    host.load_all();
+    let (view, world, table) = (View::default(), World::new(), CommandInterp::new());
+    let travel = dereth_client_runtime::travel::TravelStatus::default();
+    let here = StandingAt(crate::calls::list_tests::at(3, 31));
+    let before = crate::calls::list_tests::made();
+    let (mut time, mut took) = (0.0, Vec::new());
+    for c in std::iter::once(None).chain(commands.iter().map(|c| Some(typed(c, "")))) {
+        time += 0.05;
+        // Loaded: from now the plugin's work is its time.
+        clock.still.set(c.is_none());
+        let typed: Vec<ExtensionCommand> = c.into_iter().collect();
+        let mut frame = HookFrame::new(&view, &world, &table, time, time, &[], &typed)
+            .with_world_places(Some(&places))
+            .with_travel(&travel, Some(&portals))
+            .with_places(&here);
+        let start = clock.now.get();
+        host.step(&mut frame);
+        if !typed.is_empty() {
+            took.push(clock.now.get() - start);
+        }
+    }
+    (
+        host.console("test.lists").unwrap_or_default(),
+        crate::calls::list_tests::made() - before,
+        took,
+    )
+}
+
+/// The plugin of [`world_sized_lists`]: each list asked with no filter, a command each.
+const LISTS_UNFILTERED: &str = "
+commands.add('places', 'the places', function()
+	local p = nav.known_places()
+	print('places', #p, p[1].name, p[#p].name)
+end)
+commands.add('portals', 'the portals', function()
+	local p = nav.known_portals()
+	print('portals', #p, p[1].name)
+end)
+";
+
+/// A world as large as the end of retail's, asked for its places and its portals with no
+/// filter: each call answers the nearest hundred, makes the values of those hundred only, and
+/// fits half the default budget, where the whole list would run many times past it.
+///
+/// Behaviour: plugins.nav.a-page-of-a-world-sized-list-of-known-places-fits-the-time-budget
+#[test]
+fn an_unfiltered_list_of_a_world_sized_store_makes_one_page_and_fits_half_the_budget() {
+    let half = std::time::Duration::from_millis(2);
+    let (lines, made, took) = world_sized_lists(LISTS_UNFILTERED, &["places", "portals"], 2.0);
+    assert!(!over_budget(&lines), "{lines:?}");
+    assert!(took.iter().all(|t| *t < half), "{took:?}");
+    assert_eq!(
+        lines,
+        [
+            "places\t100\tPerson 506\tPerson 1017",
+            "portals\t100\tPortal to Place 4503",
+        ]
+    );
+    assert_eq!(made, 200, "a page of each list, not the 17,300 there are");
 }
 
 /// Long work goes on in the frame it slept in while the plugin has time there: in a client held
@@ -3388,5 +4033,716 @@ fn a_plugin_that_replaces_another_is_on_where_it_was_and_keeps_its_stores() {
             .get(&(super::HOST_ID.to_owned(), super::TICKED_SCOPE.to_owned()))
             .is_some_and(|t| t.contains("test.newname")),
         "on, remembered under its own id"
+    );
+}
+
+/// The plugin's windows of its own drawing: a frame whose triangles a Luau buffer holds is kept
+/// as the plugin's last, its texture is told the presentation once, the area the windows are
+/// drawn in reaches the plugin as `ui.immediate.screen`, and a reload lets its textures go. A
+/// frame its bytes do not hold is refused and the last one stays; a host without the capability
+/// refuses the frame.
+#[test]
+fn a_plugins_own_windows_are_kept_from_its_frames_and_its_textures_told_once() {
+    const MAIN: &str = r#"
+    local function frame(n)
+        local data = buffer.create(4 * 20 + 6 * 4)
+        local corners = { { 10, 20 }, { 110, 20 }, { 110, 70 }, { 10, 70 } }
+        for i, c in ipairs(corners) do
+            local at = (i - 1) * 20
+            buffer.writef32(data, at, c[1])
+            buffer.writef32(data, at + 4, c[2])
+            buffer.writef32(data, at + 8, 0)
+            buffer.writef32(data, at + 12, 0)
+            buffer.writeu32(data, at + 16, 0xFFFFFFFF)
+        end
+        for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+            buffer.writeu32(data, 80 + (i - 1) * 4, v)
+        end
+        ui.immediate.frame({ windows = { {
+            id = 1, rect = { 10, 20, 100, 50 }, captures = { pointer = true },
+            lists = { {
+                vertices = { at = 0, len = 80 }, indices = { at = 80, len = n * 4 },
+                commands = { { clip = { 10, 20, 110, 70 }, texture = 7, first = 0, count = 6 } },
+            } },
+        } } }, data)
+    end
+    ui.immediate.texture(7, 2, 2, buffer.create(16))
+    frame(6)
+    on("ui.immediate.screen", function(e) print(e.width, e.height, e.scale) end)
+    commands.add("short", "a frame its bytes do not hold", function()
+        local ok, why = pcall(frame, 9)
+        print(ok, why)
+    end)
+    "#;
+    let mut h = Harness::offering(
+        vec![package("test.imm", MAIN, "")],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate],
+    );
+    h.frame();
+    assert_eq!(h.console("test.imm"), Vec::<String>::new());
+    let frames = h.host.immediate_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].0, "test.imm");
+    assert_eq!(frames[0].1.windows[0].lists[0].indices, [0, 1, 2, 0, 2, 3]);
+    let mut seen = Vec::new();
+    h.host
+        .take_immediate_textures(&mut |p, id, t| seen.push((p.to_owned(), id, t.map(|t| t.width))));
+    assert_eq!(seen, [("test.imm".to_owned(), 7, Some(2))]);
+    seen.clear();
+    h.host
+        .take_immediate_textures(&mut |p, id, t| seen.push((p.to_owned(), id, t.map(|t| t.width))));
+    assert!(seen.is_empty(), "told once");
+
+    h.host.set_immediate_screen(800.0, 600.0, 1.5);
+    h.host.set_immediate_screen(800.0, 600.0, 1.5);
+    h.frame();
+    assert_eq!(
+        h.console("test.imm"),
+        ["800\t600\t1.5"],
+        "once, for one change"
+    );
+
+    h.frame_with(0.1, &[], &[typed("short", "")]);
+    let said = h.console("test.imm");
+    assert!(
+        said.last()
+            .is_some_and(|l| l.starts_with("false") && l.contains("past the frame's bytes")),
+        "{said:?}"
+    );
+    assert_eq!(h.host.immediate_frames().len(), 1, "the last frame stays");
+
+    h.host.reload_all();
+    h.frame();
+    h.host
+        .take_immediate_textures(&mut |p, id, t| seen.push((p.to_owned(), id, t.map(|t| t.width))));
+    // The old instance's texture let go, the new one's made.
+    assert!(seen.contains(&("test.imm".to_owned(), 7, None)), "{seen:?}");
+    assert!(
+        seen.contains(&("test.imm".to_owned(), 7, Some(2))),
+        "{seen:?}"
+    );
+
+    let mut plain = Harness::new(vec![package("test.imm", MAIN, "")]);
+    plain.frame();
+    assert!(plain.host.immediate_frames().is_empty());
+    assert!(
+        plain
+            .console("test.imm")
+            .iter()
+            .any(|l| l.contains("no ui.immediate")),
+        "{:?}",
+        plain.console("test.imm")
+    );
+}
+
+/// A game object let go over a plugin's window of its own drawing reaches the plugin only where
+/// the window is drawn: over a window that takes the pointer but shows nothing there (a texture
+/// wholly transparent), the drop is the host's, and the plugin hears nothing and gets no
+/// activation, from the drop or from the pointer brought there; over a part it draws, it hears the
+/// drop, a gesture.
+#[test]
+fn a_drop_reaches_a_plugins_own_window_only_where_it_is_drawn() {
+    const MAIN: &str = r#"
+    local function quad(data, at, x, y, w, h)
+        for i, c in ipairs({ { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } }) do
+            buffer.writef32(data, at + (i - 1) * 20, c[1])
+            buffer.writef32(data, at + (i - 1) * 20 + 4, c[2])
+            buffer.writeu32(data, at + (i - 1) * 20 + 16, 0xFFFFFFFF)
+        end
+    end
+    local white = buffer.create(4)
+    buffer.writeu32(white, 0, 0xFFFFFFFF)
+    ui.immediate.texture(7, 1, 1, white)
+    ui.immediate.texture(8, 1, 1)
+    local data = buffer.create(2 * 80 + 24)
+    quad(data, 0, 100, 100, 50, 50)
+    quad(data, 80, 0, 0, 800, 600)
+    for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+        buffer.writeu32(data, 160 + (i - 1) * 4, v)
+    end
+    local function window(id, rect, at, texture)
+        return {
+            id = id, rect = rect, captures = { pointer = true },
+            lists = { {
+                vertices = { at = at, len = 80 }, indices = { at = 160, len = 24 },
+                commands = { { clip = { 0, 0, 800, 600 }, texture = texture, first = 0, count = 6 } },
+            } },
+        }
+    end
+    ui.immediate.frame({ windows = {
+        window(1, { 100, 100, 50, 50 }, 0, 7),
+        window(2, { 0, 0, 800, 600 }, 80, 8),
+    } }, data)
+    on("ui.dropped", function(e)
+        print("dropped", e.window, e.object, permissions.activation() > 0)
+    end)
+    "#;
+    let mut h = Harness::offering(
+        vec![package("test.imm", MAIN, "")],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate, HostCapability::UiDrag],
+    );
+    h.frame();
+    h.host.set_immediate_screen(800.0, 600.0, 1.0);
+    h.frame();
+    let active = |h: &Harness| h.host.plugins[0].state.activation_until >= h.host.now;
+    assert!(!active(&h));
+    assert!(!h.host.immediate_pointer_moved(400.0, 300.0));
+    assert!(
+        !h.host.drop_object(0x8000_0060, 400.0, 300.0),
+        "over the transparent window: the host's"
+    );
+    h.frame();
+    assert!(h.console("test.imm").is_empty());
+    assert!(!active(&h), "no activation");
+    assert!(h.host.immediate_pointer_moved(120.0, 120.0));
+    assert!(h.host.drop_object(0x8000_0060, 120.0, 120.0));
+    h.frame();
+    assert_eq!(h.console("test.imm"), ["dropped\t1\t2147483744\ttrue"]);
+}
+
+/// Only a click or a change on a plugin's window of its own drawing is a gesture: the pointer
+/// moving over the window, drawn and seen, and leaving it reach the plugin but give it no
+/// activation; a press on it does.
+#[test]
+fn the_pointer_over_a_plugins_own_window_is_no_gesture_and_a_press_on_it_is() {
+    const MAIN: &str = r#"
+    local white = buffer.create(4)
+    buffer.writeu32(white, 0, 0xFFFFFFFF)
+    ui.immediate.texture(7, 1, 1, white)
+    local data = buffer.create(4 * 20 + 6 * 4)
+    for i, c in ipairs({ { 10, 20 }, { 110, 20 }, { 110, 70 }, { 10, 70 } }) do
+        buffer.writef32(data, (i - 1) * 20, c[1])
+        buffer.writef32(data, (i - 1) * 20 + 4, c[2])
+        buffer.writeu32(data, (i - 1) * 20 + 16, 0xFFFFFFFF)
+    end
+    for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+        buffer.writeu32(data, 80 + (i - 1) * 4, v)
+    end
+    ui.immediate.frame({ windows = { {
+        id = 4, rect = { 10, 20, 100, 50 }, captures = { pointer = true, keyboard = true },
+        lists = { {
+            vertices = { at = 0, len = 80 }, indices = { at = 80, len = 24 },
+            commands = { { clip = { 10, 20, 110, 70 }, texture = 7, first = 0, count = 6 } },
+        } },
+    } } }, data)
+    on("ui.immediate.input", function(e)
+        print(e.kind, permissions.activation() > 0)
+    end)
+    "#;
+    use dereth_plugin_immediate::Button;
+    let mut h = Harness::offering(
+        vec![package("test.imm", MAIN, "")],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate],
+    );
+    h.frame();
+    h.host.set_immediate_screen(800.0, 600.0, 1.0);
+    h.frame();
+    assert!(h.host.immediate_pointer_moved(40.0, 40.0));
+    assert!(h.host.immediate_pointer_moved(50.0, 40.0));
+    h.frame();
+    assert!(!h.host.immediate_pointer_moved(400.0, 300.0));
+    h.frame();
+    assert_eq!(
+        h.console("test.imm"),
+        ["move\tfalse", "move\tfalse", "left\tfalse"],
+        "moves over the window and leaving it: no gesture"
+    );
+    h.host.immediate_pointer_moved(40.0, 40.0);
+    assert!(h.host.immediate_button(Button::Left, true));
+    assert!(h.host.immediate_button(Button::Left, false));
+    h.frame();
+    assert_eq!(
+        h.console("test.imm")[3..],
+        ["move\ttrue", "focus\ttrue", "down\ttrue", "up\ttrue"],
+        "a press is a gesture"
+    );
+}
+
+/// The end of a drag a plugin started is no gesture of its own: ended on the host's windows,
+/// given up, or let go over another plugin's window, it gives the plugin no activation (the
+/// other plugin hears the drop, a gesture of its); let go over the plugin's own window, it is a
+/// drop there, and that is a gesture.
+#[test]
+fn a_drag_a_plugin_started_ending_elsewhere_is_no_gesture_of_its() {
+    const MAIN: &str = r#"
+    local X = __X__
+    local white = buffer.create(4)
+    buffer.writeu32(white, 0, 0xFFFFFFFF)
+    ui.immediate.texture(7, 1, 1, white)
+    local data = buffer.create(4 * 20 + 6 * 4)
+    for i, c in ipairs({ { X, 20 }, { X + 100, 20 }, { X + 100, 70 }, { X, 70 } }) do
+        buffer.writef32(data, (i - 1) * 20, c[1])
+        buffer.writef32(data, (i - 1) * 20 + 4, c[2])
+        buffer.writeu32(data, (i - 1) * 20 + 16, 0xFFFFFFFF)
+    end
+    for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+        buffer.writeu32(data, 80 + (i - 1) * 4, v)
+    end
+    ui.immediate.frame({ windows = { {
+        id = 1, rect = { X, 20, 100, 50 }, captures = { pointer = true },
+        lists = { {
+            vertices = { at = 0, len = 80 }, indices = { at = 80, len = 24 },
+            commands = { { clip = { X, 20, X + 100, 70 }, texture = 7, first = 0, count = 6 } },
+        } },
+    } } }, data)
+    local next = 0x80000060
+    on("ui.immediate.input", function(e)
+        if e.kind == "down" then
+            next = next + 1
+            ui.drag(next)
+        end
+    end)
+    on("ui.drag_ended", function(e)
+        print("ended", e.outcome, permissions.activation() > 0)
+    end)
+    on("ui.dropped", function(e)
+        print("dropped", permissions.activation() > 0)
+    end)
+    "#;
+    use dereth_plugin_immediate::Button;
+    let mut h = Harness::offering(
+        vec![
+            package("test.a", &MAIN.replace("__X__", "10"), ""),
+            package("test.b", &MAIN.replace("__X__", "300"), ""),
+        ],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate, HostCapability::UiDrag],
+    );
+    h.frame();
+    h.host.set_immediate_screen(800.0, 600.0, 1.0);
+    h.frame();
+    // A drag begun from a press on plugin a's window, which a's own activation from the press
+    // has outlasted.
+    let drag = |h: &mut Harness| {
+        h.host.immediate_pointer_moved(40.0, 40.0);
+        h.host.immediate_button(Button::Left, true);
+        h.frame();
+        let asked = h.host.take_drag_requests();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        h.host.immediate_button(Button::Left, false);
+        h.frame();
+        h.frame_with(31.0, &[], &[]);
+        asked[0].1
+    };
+    let object = drag(&mut h);
+    h.host.drag_ended(object, true);
+    h.frame();
+    let object = drag(&mut h);
+    h.host.drag_ended(object, false);
+    h.frame();
+    let object = drag(&mut h);
+    assert!(h.host.drop_object(object, 340.0, 40.0), "over b's window");
+    h.frame();
+    assert_eq!(h.console("test.b"), ["dropped\ttrue"]);
+    let object = drag(&mut h);
+    assert!(
+        h.host.drop_object(object, 40.0, 40.0),
+        "over a's own window"
+    );
+    h.frame();
+    assert_eq!(
+        h.console("test.a"),
+        [
+            "ended\thost\tfalse",
+            "ended\tcancelled\tfalse",
+            "ended\tplugin\tfalse",
+            "dropped\ttrue",
+            "ended\tplugin\ttrue",
+        ]
+    );
+}
+
+/// The player's input on a plugin's window of its own drawing: the pointer over it and a press on
+/// it reach the plugin at the next frame in its logical pixels and are kept from the game, a press
+/// off it is the game's and takes the focus away; keys and text reach it only while it has the
+/// focus and takes them; it copies to the clipboard only with the focus; a host without the text
+/// capability tells no text.
+#[test]
+fn input_on_a_plugins_own_window_reaches_it_only_as_its_captures_say() {
+    const MAIN: &str = r#"
+    local white = buffer.create(4)
+    buffer.writeu32(white, 0, 0xFFFFFFFF)
+    ui.immediate.texture(7, 1, 1, white)
+    local data = buffer.create(4 * 20 + 6 * 4)
+    for i, c in ipairs({ { 10, 20 }, { 110, 20 }, { 110, 70 }, { 10, 70 } }) do
+        buffer.writef32(data, (i - 1) * 20, c[1])
+        buffer.writef32(data, (i - 1) * 20 + 4, c[2])
+        buffer.writeu32(data, (i - 1) * 20 + 16, 0xFFFFFFFF)
+    end
+    for i, v in ipairs({ 0, 1, 2, 0, 2, 3 }) do
+        buffer.writeu32(data, 80 + (i - 1) * 4, v)
+    end
+    ui.immediate.frame({ windows = { {
+        id = 4, rect = { 10, 20, 100, 50 },
+        captures = { pointer = true, keyboard = true, text = true },
+        cursor = "text", lists = { {
+            vertices = { at = 0, len = 80 }, indices = { at = 80, len = 24 },
+            commands = { { clip = { 10, 20, 110, 70 }, texture = 7, first = 0, count = 6 } },
+        } },
+    } } }, data)
+    on("ui.immediate.input", function(e)
+        print(e.window, e.kind, e.x, e.y, e.button, e.key, e.text)
+        if e.kind == "text" then
+            local ok, why = pcall(ui.immediate.copy, "copied " .. e.text)
+            print("copy", ok, why)
+        end
+    end)
+    commands.add("copy", "copy without the focus", function()
+        local ok, why = pcall(ui.immediate.copy, "x")
+        print("copy", ok, why)
+    end)
+    "#;
+    use dereth_plugin_immediate::{Button, Mods};
+    let mut h = Harness::offering(
+        vec![package("test.imm", MAIN, "")],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate, HostCapability::UiImmediateText],
+    );
+    h.frame();
+    h.host.set_immediate_screen(800.0, 600.0, 2.0);
+    h.frame();
+    // (40, 60) on the screen is (20, 30) of the plugin's: on its window.
+    assert!(h.host.immediate_pointer_moved(40.0, 60.0));
+    assert_eq!(
+        h.host.immediate_cursor(),
+        Some(dereth_plugin_immediate::Cursor::Text)
+    );
+    assert!(h.host.immediate_button(Button::Left, true));
+    assert!(h.host.immediate_button(Button::Left, false));
+    assert!(h.host.immediate_key("a", true, Mods::default()));
+    assert!(h.host.immediate_text("a"));
+    assert!(h.host.immediate_wants_paste());
+    assert!(h.host.immediate_paste("pasted"));
+    h.frame();
+    assert_eq!(
+        h.console("test.imm"),
+        [
+            "4\tmove\t20\t30\tnil\tnil\tnil",
+            "4\tfocus\tnil\tnil\tnil\tnil\tnil",
+            "4\tdown\t20\t30\tleft\tnil\tnil",
+            "4\tup\t20\t30\tleft\tnil\tnil",
+            "4\tkey\tnil\tnil\tnil\ta\tnil",
+            "4\ttext\tnil\tnil\tnil\tnil\ta",
+            "copy\ttrue\tnil",
+            "4\tpaste\tnil\tnil\tnil\tnil\tpasted",
+        ]
+    );
+    assert_eq!(h.host.take_immediate_copies(), ["copied a"]);
+    // A press off the window is the game's, and takes the focus away: keys go to the game.
+    assert!(!h.host.immediate_pointer_moved(600.0, 500.0));
+    assert!(!h.host.immediate_button(Button::Left, true));
+    assert!(!h.host.immediate_key("a", true, Mods::default()));
+    assert!(!h.host.immediate_text("a"));
+    h.frame_with(0.1, &[], &[typed("copy", "")]);
+    let said = h.console("test.imm");
+    assert!(
+        said.iter().any(|l| l == "4\tleft\tnil\tnil\tnil\tnil\tnil"),
+        "{said:?}"
+    );
+    assert!(
+        said.iter().any(|l| l == "4\tblur\tnil\tnil\tnil\tnil\tnil"),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("copy\tfalse") && l.contains("the focus")),
+        "{said:?}"
+    );
+    assert!(h.host.take_immediate_copies().is_empty());
+
+    // Without the text capability, the window takes the keys but no text.
+    let mut plain = Harness::offering(
+        vec![package("test.imm", MAIN, "")],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate],
+    );
+    plain.frame();
+    plain.host.set_immediate_screen(800.0, 600.0, 1.0);
+    plain.host.immediate_pointer_moved(20.0, 30.0);
+    plain.host.immediate_button(Button::Left, true);
+    assert!(plain.host.immediate_key("a", true, Mods::default()));
+    assert!(!plain.host.immediate_text("a"));
+    assert!(!plain.host.immediate_wants_paste());
+}
+
+/// A plugin hears the area its own windows are drawn in once it is active: one loaded while its
+/// context does not hold hears it when the context begins, once, and a change of the area while
+/// it is inactive reaches it then and not before.
+#[test]
+fn a_plugin_hears_the_screen_once_it_is_active_and_not_before() {
+    const MAIN: &str = r#"
+    on("ui.immediate.screen", function(e) print("screen", e.width, e.height) end)
+    "#;
+    let mut h = Harness::offering(
+        vec![
+            package("test.world", MAIN, "contexts = [\"world\"]\n"),
+            package("test.pre", MAIN, "contexts = [\"pregame\"]\n"),
+        ],
+        None,
+        Shared::default(),
+        &[HostCapability::UiImmediate],
+    );
+    h.host.set_immediate_screen(800.0, 600.0, 1.0);
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert_eq!(h.console("test.pre"), ["screen\t800\t600"]);
+    assert!(h.console("test.world").is_empty(), "not while inactive");
+    h.host.set_immediate_screen(1024.0, 768.0, 1.0);
+    h.frame();
+    assert_eq!(
+        h.console("test.pre"),
+        ["screen\t800\t600", "screen\t1024\t768"]
+    );
+    assert!(h.console("test.world").is_empty(), "not while inactive");
+    h.view.player = Some(0x5000_0001);
+    h.login();
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert_eq!(
+        h.console("test.world"),
+        ["screen\t1024\t768"],
+        "once, as it became active"
+    );
+}
+
+/// The mark the last frame put on `request`, which it asked for once.
+fn mark_of(
+    h: &Harness,
+    request: &dereth_client_contract::UiRequest,
+) -> Option<dereth_client_contract::feedback::RequestTag> {
+    let marks: Vec<_> = h.requests.iter().filter(|(r, _)| r == request).collect();
+    assert_eq!(marks.len(), 1, "asked once: {:?}", h.requests);
+    marks[0].1
+}
+
+/// A local line the client printed as `request` was carried out: it carries the request's mark.
+fn printed_for(
+    h: &Harness,
+    request: &dereth_client_contract::UiRequest,
+    text: &str,
+) -> ChatMessage {
+    let mut l = line(0x1A, text);
+    l.feedback = dereth_client_contract::feedback::Feedback::WARNING.caused_by(mark_of(h, request));
+    l
+}
+
+/// A line the client printed as it carried out a plugin's action names that action; the
+/// client's own line in the same frame, a server's line, and a line printed for no request name
+/// none, whenever they arrive.
+/// Behaviour: plugins.chat.a-line-the-client-prints-for-a-plugins-action-names-the-action
+#[test]
+fn a_line_the_client_prints_for_a_plugins_action_names_the_action() {
+    use dereth_client_contract::UiRequest;
+    let mut h = Harness::new(vec![package(
+        "test.own",
+        r#"
+local asked
+on("chat.line", function(e) print("line", e.text, e.action ~= nil and e.action == asked) end)
+commands.add("go", "asks", function() asked = act.select(7).id end)
+"#,
+        "",
+    )]);
+    h.login();
+    h.world.player = Some(ObjectId(0x5000_0001));
+    h.frame_with(0.05, &[], &[typed("go", "")]);
+    let own = printed_for(&h, &UiRequest::Select(ObjectId(7)), "Casting a spell");
+    let mut players = line(0x1A, "The player's own line");
+    players.feedback = dereth_client_contract::feedback::Feedback::WARNING;
+    h.frame_with(0.05, &[own.clone(), players, line(0, "A server line")], &[]);
+    h.frame_with(0.05, &[own], &[]);
+    assert_eq!(
+        h.console("test.own"),
+        [
+            "line\tCasting a spell\ttrue",
+            "line\tThe player's own line\tfalse",
+            "line\tA server line\tfalse",
+            "line\tCasting a spell\ttrue",
+        ]
+    );
+}
+
+/// When an action that goes at once and one that waits its turn go out in the same frame, the
+/// line the client prints for each names that one.
+/// Behaviour: plugins.chat.a-line-the-client-prints-for-a-plugins-action-names-the-action
+#[test]
+fn each_line_names_its_own_action_when_two_go_out_in_one_frame() {
+    use dereth_client_contract::UiRequest;
+    let mut h = Harness::new(vec![package(
+        "test.two",
+        r#"
+local quick, queued
+on("chat.line", function(e)
+  print("line", e.text, e.action == quick and "quick" or (e.action == queued and "queued" or "none"))
+end)
+commands.add("go", "asks", function()
+  quick = act.select(7).id
+  queued = act.use(9).id
+end)
+"#,
+        "",
+    )]);
+    h.login();
+    h.world.player = Some(ObjectId(0x5000_0001));
+    h.frame_with(0.05, &[], &[typed("go", "")]);
+    let quick = printed_for(&h, &UiRequest::Select(ObjectId(7)), "The quick one's line");
+    let queued = printed_for(&h, &UiRequest::Use(ObjectId(9)), "The queued one's line");
+    h.frame_with(0.05, &[quick, queued], &[]);
+    assert_eq!(
+        h.console("test.two"),
+        [
+            "line\tThe quick one's line\tquick",
+            "line\tThe queued one's line\tqueued",
+        ]
+    );
+}
+
+/// One floor under the world's light for every plugin: the last one set stands, whichever plugin
+/// set it; it goes when the plugin that set it stops (unloaded here), and stays when a plugin whose
+/// floor was replaced stops.
+#[test]
+fn the_last_floor_set_under_the_worlds_light_stands_until_its_plugin_stops() {
+    let mut h = Harness::offering(
+        vec![
+            package("test.a", "game.light_floor(0x101010)", ""),
+            package(
+                "test.b",
+                "task.after(100, function() game.light_floor(0x202020) end)",
+                "",
+            ),
+        ],
+        None,
+        Shared::default(),
+        &[HostCapability::WorldLight],
+    );
+    h.frame();
+    assert_eq!(h.light_floor, 0x10_1010, "a's, set first");
+    h.frame_with(0.15, &[], &[]);
+    assert_eq!(h.light_floor, 0x20_2020, "b's, set last");
+    h.host.request_unload("test.a");
+    h.frame();
+    assert!(h.host.console("test.a").is_none(), "a is gone");
+    assert_eq!(h.light_floor, 0x20_2020, "a stopping leaves b's floor");
+    h.host.request_unload("test.b");
+    h.frame();
+    assert_eq!(h.light_floor, 0, "b's floor goes with it");
+}
+
+/// A plugin reads the light the world is drawn with, the light without the floor and the floor,
+/// the floor drawn from the frame after it was set; nothing while no world is drawn.
+#[test]
+fn a_plugin_reads_the_worlds_light_with_and_without_its_floor() {
+    let mut h = Harness::offering(
+        vec![package(
+            "test.lit",
+            r#"
+local function show(what)
+    local l = game.light()
+    if l then
+        print(what, string.format("%06X %06X %06X", l.ambient, l.without_floor, l.floor))
+    else
+        print(what, "none")
+    end
+end
+show("loaded")
+task.after(100, function()
+    show("before")
+    game.light_floor(0x383820)
+    show("at once")
+end)
+task.after(200, function() show("next") end)
+"#,
+            "",
+        )],
+        None,
+        Shared::default(),
+        &[HostCapability::WorldLight],
+    );
+    h.frame();
+    h.light = Some(0x33_3333);
+    h.frame_with(0.15, &[], &[]);
+    h.frame_with(0.1, &[], &[]);
+    assert_eq!(
+        h.console("test.lit"),
+        [
+            "loaded\tnone",
+            "before\t333333 333333 000000",
+            "at once\t333333 333333 383820",
+            "next\t383833 333333 383820",
+        ]
+    );
+}
+
+/// A host that does not offer `world.light` (one that draws nothing) refuses a floor and a read
+/// of the world's light, naming the capability, and asks for no floor.
+#[test]
+fn a_host_without_the_world_light_refuses_its_floor_and_its_read() {
+    let mut h = Harness::offering(
+        vec![package(
+            "test.dark",
+            r#"
+print("has", host.has("world.light"))
+for _, f in ipairs({ function() game.light_floor(0x383838) end, function() return game.light() end }) do
+    local ok, err = pcall(f)
+    print(ok, string.find(tostring(err), "world.light", 1, true) ~= nil)
+end
+"#,
+            "",
+        )],
+        None,
+        Shared::default(),
+        &[],
+    );
+    h.light = Some(0x33_3333);
+    h.frame();
+    assert_eq!(
+        h.console("test.dark"),
+        ["has\tfalse", "false\ttrue", "false\ttrue"]
+    );
+    assert_eq!(h.light_floor, 0);
+}
+
+/// The camera controls a plugin holds are let go of when it stops (a reload here): the camera is
+/// never left turning for a plugin that is gone.
+#[test]
+fn a_plugins_held_camera_controls_are_let_go_of_when_it_stops() {
+    use dereth_client_runtime::frame_hook::CameraKey;
+    let mut h = Harness::offering(
+        vec![package(
+            "test.cam",
+            r#"ui.camera("turn_left", true) ui.camera("raise", true) ui.camera("closer", true) ui.camera("closer", false)"#,
+            "[permissions]\n\"ui.camera\" = \"Turns the camera.\"\n",
+        )],
+        None,
+        Shared::default(),
+        &[HostCapability::UiCamera],
+    );
+    h.frame();
+    assert_eq!(
+        h.camera,
+        [
+            (CameraKey::TurnLeft, true),
+            (CameraKey::Raise, true),
+            (CameraKey::Closer, true),
+            (CameraKey::Closer, false),
+        ]
+    );
+    h.camera.clear();
+    h.frame_with(0.05, &[], &[typed("plugin", "reload test.cam")]);
+    h.frame();
+    assert_eq!(
+        &h.camera[..2],
+        [(CameraKey::TurnLeft, false), (CameraKey::Raise, false)],
+        "let go of as it stops, before its new instance presses again"
     );
 }

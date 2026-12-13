@@ -383,6 +383,30 @@ impl GamePlayScreen {
             .chain(self.shortcuts.slots.iter_mut())
             .collect();
         let started = crate::items::widget::begin_drag_from_rejected(ui, &mut lists, source, x, y);
+        self.item_drag_started(ui, started)
+    }
+
+    /// Pick `item` up from the inventory's own lists (the packs and the paper doll) as a press
+    /// and a drag on its slot does, carried at the pointer: what the drag started, or `None` when
+    /// no list shows it.
+    pub fn pick_up_item(
+        &mut self,
+        ui: &mut UiSystem,
+        item: ObjectId,
+    ) -> Option<crate::items::widget::DragStart> {
+        let started = self.inventory.lists_mut().find_map(|list| {
+            let i = list.slots.iter().position(|s| s.item == Some(item))?;
+            Some(list.begin_drag_of(ui, i))
+        })?;
+        self.item_drag_started(ui, started)
+    }
+
+    /// What follows an item list's drag start, however it began.
+    fn item_drag_started(
+        &mut self,
+        ui: &mut UiSystem,
+        started: Option<crate::items::widget::DragStart>,
+    ) -> Option<crate::items::widget::DragStart> {
         // Retail parity, observed in play: T, type a quantity, then click-drag the already-selected
         // stack commits that quantity without Enter. The exact native focus edge is unresolved: the
         // item element itself takes a plain mouse-down, while its bubbled `0x1C` reaches the item

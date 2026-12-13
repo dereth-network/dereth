@@ -11,7 +11,7 @@ use dereth_plugin_api::{
     CallError, Event, HostCalls, Limits, ScriptErrorKind, ScriptInstance, Value, VmClock,
 };
 
-use super::{Bindings, LuauEngine, LuauInstance, DERETH};
+use super::{Bindings, LuauEngine, LuauInstance, BASE, DERETH};
 
 /// A ticking clock's step: each interrupt of a VM is ten microseconds of its work.
 const TICK: Duration = Duration::from_micros(10);
@@ -64,6 +64,8 @@ struct Recorder {
     clock: Rc<TestClock>,
     /// The player's items, by id: each one's name and stack size.
     items: BTreeMap<i64, (&'static str, Option<i64>)>,
+    /// The capabilities it says it offers.
+    offers: Vec<&'static str>,
 }
 
 impl HostCalls for Recorder {
@@ -90,6 +92,17 @@ impl HostCalls for Recorder {
                 .cloned()
                 .unwrap_or_default()),
             "time.clock" => Ok(Value::Num(12.5)),
+            // A landblock still being read.
+            "data.landblock" => Err(CallError::Pending),
+            "host.has" => Ok(Value::Bool(
+                args.first()
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| self.offers.contains(&c)),
+            )),
+            "act.request" if !self.offers.is_empty() => {
+                self.next_timer += 1;
+                Ok(Value::Int(self.next_timer))
+            }
             // Object 0xDEAD: the thread set aside for a while, as the system may do in the middle
             // of an entry.
             "object.exists" if args.first().and_then(Value::as_i64) == Some(0xDEAD) => {
@@ -240,6 +253,34 @@ fn an_endless_loop_is_stopped_by_the_budget_and_the_vm_keeps_working() {
     vm.load(&mut host, "after.lua", "print('still here')")
         .expect("usable");
     assert_eq!(host.console, ["still here"]);
+}
+
+/// Behaviour: none (a unit check of the budget's message; lua.md's budgets say what an overrun
+/// names).
+#[test]
+fn an_overrun_names_only_the_plugins_own_lines_and_none_of_the_hosts() {
+    let mut host = Recorder::ticking();
+    let mut vm = vm_of(&host, 50.0);
+    // The handler is called by the host's own bindings: their frames stand under the plugin's two.
+    vm.load(
+        &mut host,
+        "main.lua",
+        "local function spin()\n\twhile true do end\nend\non('spin', function() spin() end)",
+    )
+    .expect("load");
+    let err = vm
+        .deliver(&mut host, &Event::new("spin", Value::map()))
+        .expect_err("stopped");
+    assert_eq!(err.kind, ScriptErrorKind::Budget);
+    let at = err
+        .message
+        .split_once(" (at ")
+        .map(|(_, at)| at.trim_end_matches(')'))
+        .unwrap_or_else(|| panic!("no place: {}", err.message));
+    let frames: Vec<&str> = at.split(" < ").collect();
+    assert_eq!(frames.len(), 2, "{at}");
+    assert!(frames[0].starts_with("main.lua:2"), "{at}");
+    assert!(frames[1].starts_with("main.lua:4"), "{at}");
 }
 
 /// Behaviour: none (a unit check of the budget's measure; `core/budget` pins the budget's
@@ -459,6 +500,70 @@ fn values_cross_to_the_host_as_lists_and_maps_and_come_back() {
     assert!(vm
         .load(&mut host, "bad.lua", "store.character.f = print")
         .is_err());
+}
+
+/// The tables a value holds, itself included: each one a table of the plugin's copied into the
+/// host, the copy's work that grows with a table a point.
+fn tables_in(v: &Value) -> usize {
+    match v {
+        Value::List(l) => 1 + l.iter().map(tables_in).sum::<usize>(),
+        Value::Map(m) => 1 + m.values().map(tables_in).sum::<usize>(),
+        _ => 0,
+    }
+}
+
+/// The tables and the numbers the arguments of each `overlay.add` the plugin made held.
+fn overlay_adds(host: &Recorder) -> Vec<(usize, usize)> {
+    fn numbers_in(v: &Value) -> usize {
+        match v {
+            Value::List(l) => l.iter().map(numbers_in).sum(),
+            Value::Map(m) => m.values().map(numbers_in).sum(),
+            Value::Int(_) | Value::Num(_) => 1,
+            _ => 0,
+        }
+    }
+    host.calls
+        .iter()
+        .filter(|(op, _)| op == "overlay.add")
+        .map(|(_, args)| {
+            (
+                args.iter().map(tables_in).sum(),
+                args.iter().map(numbers_in).sum(),
+            )
+        })
+        .collect()
+}
+
+/// Behaviour: plugins.overlay.a-packed-point-list-reaches-the-host-as-its-lists-not-a-table-a-point
+#[test]
+fn a_packed_path_of_4096_points_reaches_the_host_as_a_few_lists_not_a_table_a_point() {
+    let mut host = Recorder::default();
+    let mut vm = vm();
+    vm.load(
+        &mut host,
+        "main.lua",
+        r#"
+        local ns, ew, plain = {}, {}, {}
+        for i = 1, 4096 do
+            ns[i], ew[i] = 42 + i * 1e-5, 33.8
+            plain[i] = { ns = ns[i], ew = ew[i] }
+        end
+        draw.path({ points = { ns = ns, ew = ew }, look = "ribbon" })
+        markers.map:add({ points = { ns = ns, ew = ew }, line = true })
+        draw.path({ points = plain, look = "ribbon" })
+        "#,
+    )
+    .expect("load");
+    let adds = overlay_adds(&host);
+    assert_eq!(adds.len(), 3, "{:?}", host.ops());
+    // The marker, its points and their two lists: four tables whatever the points, and the 8,192
+    // numbers as they are.
+    for (tables, numbers) in &adds[..2] {
+        assert!(*tables <= 4, "{tables} tables for a packed path");
+        assert!(*numbers >= 2 * 4096, "{numbers} numbers");
+    }
+    // The same path point by point is a table a point.
+    assert!(adds[2].0 > 4096, "{} tables for a plain path", adds[2].0);
 }
 
 #[test]
@@ -818,6 +923,39 @@ fn a_vm_runs_its_games_layer_over_the_shared_bindings_and_not_another_games() {
     assert_eq!(host.console[5], "table\tnil");
 }
 
+/// Behaviour: none (the engine's structure: an engine given its layers runs those, not the ones
+/// built in, which the default engine runs).
+#[test]
+fn an_engine_given_its_layers_runs_them_in_place_of_the_built_in_ones() {
+    use dereth_plugin_api::ScriptEngine;
+    let marked: &'static str = Box::leak(
+        BASE.replacen("local api = {}", "local api = { given_base = true }", 1)
+            .into_boxed_str(),
+    );
+    let other_layer = Bindings {
+        layer: "local api, kit = ...\napi.given_layer = true\n",
+        ..OTHER_GAME
+    };
+    // A budget of a minute an entry only guards against a hang: the clock decides nothing here.
+    let limits = Limits {
+        call_budget_ms: 60_000.0,
+        ..Limits::default()
+    };
+    let mut host = Recorder::default();
+    let line = "print(given_base, given_layer, type(task.after), require('other.lua').word)";
+    for engine in [
+        LuauEngine::from_layers(marked, other_layer),
+        LuauEngine::new(other_layer),
+    ] {
+        let mut vm = engine.instantiate(limits).expect("vm");
+        vm.load(&mut host, "main.lua", line).expect("load");
+    }
+    assert_eq!(
+        host.console,
+        ["true\ttrue\tfunction\tlua", "nil\ttrue\tfunction\tlua"]
+    );
+}
+
 /// Behaviour: none (the shared bindings against the interface's shared part: each operation every
 /// game offers that is a Lua function one to one is one, with no game's layer over them).
 #[test]
@@ -866,4 +1004,419 @@ fn a_buffer_crosses_as_bytes_only_as_an_argument_of_its_own() {
         panic!("not a buffer: {back:?}");
     };
     assert_eq!(back.to_vec(), [7, 0, 9]);
+}
+
+/// Behaviour: none (the generated Luau definitions are Luau a language server reads: each
+/// declaration's type and each type alias parses as Luau, so a typed handler is offered as
+/// written).
+#[test]
+fn the_luau_definitions_parse_as_luau_types() {
+    use dereth_plugin_api::{schema, Game};
+    for game in Game::ALL {
+        let defs = schema::luau_definitions(game);
+        // A definitions file's `declare name: T` is `type T` in plain Luau.
+        let chunk: String = defs
+            .lines()
+            .map(|l| match l.strip_prefix("declare ") {
+                Some(rest) => {
+                    let (name, ty) = rest.split_once(':').expect("declare name: type");
+                    format!("type Declared_{name} ={ty}\n")
+                }
+                None => format!("{l}\n"),
+            })
+            .collect();
+        let lua = mlua::Lua::new();
+        if let Err(e) = lua.load(&chunk).set_name(game.name()).into_function() {
+            panic!("{}'s Luau definitions do not parse: {e}", game.title());
+        }
+    }
+    let dereth = schema::luau_definitions(Game::Dereth);
+    assert!(dereth.contains("type ChatLineEvent = { line: number,"));
+    assert!(dereth.contains("((name: \"chat.line\", fn: (event: ChatLineEvent) -> ...any)"));
+    // Auberean's events are its own: its `chat.line` is the text, its kind and the object it is
+    // about, by its id as text.
+    let auberean = schema::luau_definitions(Game::Auberean);
+    assert!(
+        auberean.contains("type ChatLineEvent = { text: string, kind: number, about: string? }")
+    );
+    assert!(auberean.contains("((name: \"notice.store\", fn: (event: NoticeStoreEvent) -> ...any)"));
+    assert!(!auberean.contains("declare messages:"));
+    // What a function answers, where the schema declares it.
+    assert!(
+        dereth.contains("type VendorInfoResult = { id: number, name: string?, buy_rate: number,")
+    );
+    assert!(dereth.contains("\tinfo: () -> VendorInfoResult,"));
+    assert!(dereth.contains("\tfind: (name: string) -> { Spell },"));
+    assert!(!schema::luau_definitions(Game::Auberean).contains("VendorRow"));
+}
+
+/// What copying `v` comes to, an error by its words, for comparing two copies.
+fn copied(out: mlua::Result<Value>) -> Result<Value, String> {
+    out.map_err(|e| e.to_string())
+}
+
+/// Behaviour: none (a unit check of the copy into the host: one pass over each table gives the
+/// value, the bounds and the errors the copy in two passes gives).
+#[test]
+fn a_table_copied_in_one_pass_is_what_two_passes_make_of_it() {
+    let lua = mlua::Lua::new();
+    let cases: mlua::Table = lua
+        .load(
+            r#"
+            local cases = {}
+            local function case(name, v) cases[#cases + 1] = { name = name, v = v } end
+            case("empty", {})
+            case("a list", { 1, 2.5, "three", true })
+            case("a map", { a = 1, b = "x", c = false })
+            case("a list and a key", { 1, 2, x = 3 })
+            case("nested", { a = { 1, { b = { 2, 3 } } }, { c = 4 }, { {}, { {} } } })
+            local back = {}
+            for i = 64, 1, -1 do back[i] = i * 2 end
+            case("a list set from its end", back)
+            local removed = { 1, 2, 3, 4, 5, 6, 7, 8 }
+            table.remove(removed, 1)
+            table.remove(removed, 3)
+            case("a list after table.remove", removed)
+            local holed = { 1, 2, 3 }
+            holed[2] = nil
+            holed.x = 5
+            case("a list with a hole and a key", holed)
+            -- As many entries as its length, not all at 1..n: two passes copy t[1..n] alone.
+            case("a hole and a key, as long as its entries", { 1, nil, 3, x = 5 })
+            case("two holes and two keys", { 1, nil, nil, 4, x = 1, y = 2 })
+            local gap = { 1, 2, 3, 4 }
+            gap[4] = nil
+            gap[6] = 6
+            case("a list and a key past its end", gap)
+            case("sparse", { [1] = "a", [3] = "c" })
+            case("from two", { [2] = "b", [3] = "c" })
+            case("zero and below", { [0] = "z", [-1] = "m", [1] = "a" })
+            case("fractional keys", { [1.5] = "x", [2] = "y" })
+            case("large number keys", { [2 ^ 53] = 1, [2 ^ 60] = 2, [1e300] = 3 })
+            case("a number key and its text", { [1] = "n", ["1"] = "s", [2] = "m" })
+            case("a boolean key", { [true] = 1 })
+            case("a table key", { [{}] = 1 })
+            case("a boolean key in a list", { 1, 2, [false] = 3 })
+            local cycle = { 1 }
+            cycle[2] = { cycle }
+            case("a table that holds itself", cycle)
+            local shared = { 1, 2 }
+            case("shared parts", { a = shared, b = shared, shared })
+            local deep, d = {}, nil
+            d = deep
+            for _ = 1, 70 do d.next = {} d = d.next end
+            case("too deep", deep)
+            local fits = {}
+            d = fits
+            for _ = 1, 60 do d.next = { 1 } d = d.next end
+            case("deep", fits)
+            case("a function", { f = print })
+            case("a function past a list's end", { 1, 2, [4] = print })
+            -- The table is one value, and each entry one more.
+            local over, under = {}, {}
+            for i = 1, 262144 do over[i] = true end
+            for i = 1, 262143 do under[i] = true end
+            case("one value too many", over)
+            case("as many values as fit", under)
+            -- A keyed entry is one value too: its key counts its bytes alone.
+            local keyed, fits_keyed = {}, {}
+            for i = 1, 262144 do keyed["k" .. i] = i end
+            for i = 1, 262143 do fits_keyed["k" .. i] = i end
+            case("too many keyed values", keyed)
+            case("as many keyed values as fit", fits_keyed)
+            -- The table's 16 bytes, the text and "y".
+            case("one byte too many", { string.rep("x", 16 * 1024 * 1024 - 16), "y" })
+            case("as many bytes as fit", { string.rep("x", 16 * 1024 * 1024 - 17), "y" })
+            return { cases = cases, from_its_end = #back }
+            "#,
+        )
+        .eval()
+        .expect("the cases");
+    assert_eq!(cases.get::<usize>("from_its_end").unwrap(), 64);
+    let (mut one_pass, mut outcomes) = (Vec::new(), Vec::new());
+    for case in cases
+        .get::<mlua::Table>("cases")
+        .unwrap()
+        .sequence_values::<mlua::Table>()
+    {
+        let case = case.unwrap();
+        let name: String = case.get("name").unwrap();
+        let v: mlua::Value = case.get("v").unwrap();
+        let two = copied(
+            super::Copy {
+                in_two: true,
+                ..super::Copy::default()
+            }
+            .value(&v, 0),
+        );
+        assert_eq!(copied(super::to_value(&v, 0)), two, "{name}");
+        outcomes.push((name.clone(), two.clone()));
+        // What one pass alone makes of it, where it makes anything.
+        if let Ok(one) = super::Copy::default().value(&v, 0) {
+            assert_eq!(Ok(one), two, "{name} in one pass");
+            one_pass.push(name);
+        }
+    }
+    assert_eq!(
+        one_pass,
+        [
+            "empty",
+            "a list",
+            "a map",
+            "a list and a key",
+            "nested",
+            "a list set from its end",
+            "a list after table.remove",
+            "a list with a hole and a key",
+            "a list and a key past its end",
+            "sparse",
+            "from two",
+            "zero and below",
+            "fractional keys",
+            "large number keys",
+            "a number key and its text",
+            "shared parts",
+            "deep",
+            "as many values as fit",
+            "as many keyed values as fit",
+            "as many bytes as fit",
+        ],
+        "the cases one pass copies alone"
+    );
+    // What two passes make of the tables one pass hands back, and the errors.
+    let outcome = |name: &str| {
+        outcomes
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, o)| o.clone())
+            .expect(name)
+    };
+    assert_eq!(
+        outcome("a hole and a key, as long as its entries"),
+        Ok(Value::List(vec![Value::Int(1), Value::Nil, Value::Int(3)]))
+    );
+    assert_eq!(
+        outcome("a list set from its end"),
+        Ok(Value::List((1..=64).map(|i| Value::Int(i * 2)).collect()))
+    );
+    let error = |name: &str| outcome(name).expect_err(name);
+    for (name, words) in [
+        ("a boolean key", "only string and number keys"),
+        ("a table that holds itself", "holds itself"),
+        ("too deep", "nested too deeply"),
+        ("a function", "cannot be passed to the host"),
+        ("one value too many", "too large"),
+        ("too many keyed values", "too large"),
+        ("one byte too many", "too large"),
+    ] {
+        assert!(error(name).contains(words), "{name}: {}", error(name));
+    }
+}
+
+/// Behaviour: none (a unit check of the copy's bound: a table is one value and each of its entries
+/// one more, a key none).
+#[test]
+fn a_map_of_as_many_entries_as_fit_is_handed_over_and_one_more_is_refused() {
+    use dereth_plugin_api::engine::COPY_NODES;
+    let lua = mlua::Lua::new();
+    let map = |n: usize| -> mlua::Value {
+        lua.load(format!(
+            "local t = {{}} for i = 1, {n} do t['k' .. i] = true end return t"
+        ))
+        .eval()
+        .expect("a map")
+    };
+    let most = COPY_NODES - 1;
+    let fits = super::to_value(&map(most), 0).expect("as many entries as fit");
+    assert_eq!(
+        fits.as_map().map(std::collections::BTreeMap::len),
+        Some(most)
+    );
+    let refused = super::to_value(&map(most + 1), 0)
+        .expect_err("one entry more")
+        .to_string();
+    assert!(
+        refused
+            .contains("a value too large to hand to the host (more than 262144 values or 16 MiB)"),
+        "{refused}"
+    );
+    // The same holds in two passes.
+    let mut two = super::Copy {
+        in_two: true,
+        ..super::Copy::default()
+    };
+    assert!(two.value(&map(most + 1), 0).is_err());
+}
+
+/// Behaviour: none (a unit check of the copy into the host: a number key that is not a whole number
+/// is written as the shortest decimal that reads back the same, in exponent form outside 1e-4 to
+/// 1e16, with `.0` past 2^53).
+#[test]
+fn a_number_key_is_written_as_the_shortest_decimal_that_reads_back_the_same() {
+    let lua = mlua::Lua::new();
+    let v: mlua::Value = lua
+        .load("return { [1.5] = 1, [1e-5] = 2, [1e300] = 3, [2^53 + 2] = 4, [math.huge] = 5, [-math.huge] = 6, [0.1] = 7 }")
+        .eval()
+        .expect("a table");
+    for copy in [
+        super::Copy::default(),
+        super::Copy {
+            in_two: true,
+            ..super::Copy::default()
+        },
+    ] {
+        let mut copy = copy;
+        let out = copy.value(&v, 0).expect("copied");
+        let keys: Vec<&str> = out
+            .as_map()
+            .expect("a map")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "-inf",
+                "0.1",
+                "1.5",
+                "1e-5",
+                "1e300",
+                "9007199254740994.0",
+                "inf"
+            ]
+        );
+    }
+}
+
+/// Behaviour: none (a unit check of the host call: an operation whose answer is still being read
+/// answers nil and `pending`, and the plugin meets no error).
+#[test]
+fn an_answer_still_being_read_is_nil_and_pending_and_no_error() {
+    let mut host = Recorder::default();
+    let mut vm = vm();
+    vm.load(
+        &mut host,
+        "main.lua",
+        "print(select('#', game.data.landblock(0xA9B4)), game.data.landblock(0xA9B4))",
+    )
+    .expect("loads, the pending answer no error");
+    assert_eq!(host.console, ["2\tnil\tpending"]);
+}
+
+/// Behaviour: none (a unit check of the copy into the host: a list's entries read in any order are
+/// each put at their own place).
+#[test]
+fn a_lists_entries_read_out_of_order_are_each_put_at_their_own_place() {
+    use super::{assembled, Key};
+    let at = |i: usize| (Key::At(i), Value::Int(i64::try_from(i).unwrap() * 10));
+    // Luau reads a list's places in order however it was built; a table read otherwise is still
+    // the same list.
+    assert_eq!(
+        assembled(4, vec![at(3), at(1), at(4), at(2)]),
+        Value::List(vec![
+            Value::Int(10),
+            Value::Int(20),
+            Value::Int(30),
+            Value::Int(40)
+        ])
+    );
+    assert_eq!(
+        assembled(2, vec![at(2), (Key::Text("x".into()), Value::Bool(true))]),
+        Value::map().with("2", 20_i64).with("x", true)
+    );
+    assert_eq!(
+        assembled(1, vec![at(1), (Key::Text("1".into()), Value::Bool(true))]),
+        Value::map().with("1", true),
+        "a later entry of the same text replaces an earlier one"
+    );
+    assert_eq!(assembled(0, Vec::new()), Value::List(Vec::new()));
+}
+
+/// Behaviour: plugins.nav.a-routes-stretch-reaches-the-host-packed-not-a-table-a-place
+#[test]
+fn a_routes_stretch_of_places_reaches_the_host_as_a_few_lists_not_a_table_a_place() {
+    let mut host = Recorder {
+        offers: vec!["nav.journey", "nav.moveto"],
+        ..Recorder::default()
+    };
+    let mut vm = vm();
+    vm.load(
+        &mut host,
+        "main.lua",
+        r#"
+        local nav = require("dereth.nav")
+        local places = {}
+        for i = 1, 600 do
+            places[i] = { ns = 42 + i * 1e-4, ew = 33.8, z = i % 3 }
+        end
+        task.spawn(function()
+            nav.route(places, "once"):walk({ straight = true })
+        end)
+        "#,
+    )
+    .expect("load");
+    let moves: Vec<&Value> = host
+        .calls
+        .iter()
+        .filter(|(op, args)| {
+            op == "act.request" && args.first().and_then(Value::as_str) == Some("nav.move_along")
+        })
+        .map(|(_, args)| &args[1])
+        .collect();
+    assert_eq!(moves.len(), 1, "{:?}", host.ops());
+    // The request, its places and their three lists, whatever the stretch's length.
+    assert!(tables_in(moves[0]) <= 5, "{} tables", tables_in(moves[0]));
+    let points = moves[0].get("points");
+    let list = |f: &str| points.get(f).as_list().map(<[Value]>::to_vec).expect(f);
+    let (ns, ew, z) = (list("ns"), list("ew"), list("z"));
+    assert_eq!((ns.len(), ew.len(), z.len()), (256, 256, 256));
+    for i in 0..256 {
+        let n = f64::from(u32::try_from(i + 1).unwrap());
+        assert!((ns[i].as_f64().unwrap() - (42.0 + n * 1e-4)).abs() < 1e-12);
+        assert_eq!(ew[i].as_f64(), Some(33.8));
+        assert_eq!(
+            z[i].as_f64(),
+            Some(f64::from(u32::try_from((i + 1) % 3).unwrap()))
+        );
+    }
+}
+
+/// Behaviour: none (a unit check of the routes' cost: places of two forms go to the host as they
+/// are, as one form would read some of them otherwise).
+#[test]
+fn a_routes_stretch_of_places_of_two_forms_reaches_the_host_as_a_list() {
+    let mut host = Recorder {
+        offers: vec!["nav.journey", "nav.moveto"],
+        ..Recorder::default()
+    };
+    let mut vm = vm();
+    vm.load(
+        &mut host,
+        "main.lua",
+        r#"
+        local nav = require("dereth.nav")
+        local places = { { ns = 42.1, ew = 33.8 }, { cell = 0xA9B40021, x = 10, y = 20, z = 0 } }
+        task.spawn(function()
+            nav.route(places, "once"):walk({ straight = true })
+        end)
+        "#,
+    )
+    .expect("load");
+    let points = host
+        .calls
+        .iter()
+        .find(|(op, _)| op == "act.request")
+        .map(|(_, args)| args[1].get("points").clone())
+        .expect("a move along");
+    assert_eq!(
+        points,
+        Value::List(vec![
+            Value::map().with("ns", 42.1).with("ew", 33.8),
+            Value::map()
+                .with("cell", 0xA9B4_0021_i64)
+                .with("x", 10_i64)
+                .with("y", 20_i64)
+                .with("z", 0_i64),
+        ])
+    );
 }

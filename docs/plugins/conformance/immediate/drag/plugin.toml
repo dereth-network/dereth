@@ -1,0 +1,7 @@
+id = "conformance.immediate-drag"
+name = "Own windows (drag)"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["ui.immediate", "ui.drag"]

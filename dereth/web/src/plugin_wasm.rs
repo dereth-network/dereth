@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dereth_client_sdk::plugin_api::schema::OPS;
+use dereth_client_sdk::plugin_api::schema::import_op;
 use dereth_client_sdk::plugin_wasm::abi::{import_signature, FlatTy};
 use dereth_client_sdk::plugin_wasm::module::FUEL_EXPORT;
 use dereth_client_sdk::plugin_wasm::{host_import, Backend, Flat, Guest, Instance};
@@ -144,7 +144,7 @@ impl Backend for BrowserWasm {
             let op = *imports.get(i).ok_or("an import the host did not check")?;
             let module_name = Reflect::get(&desc, &"module".into()).map_err(|e| text(&e))?;
             let name = Reflect::get(&desc, &"name".into()).map_err(|e| text(&e))?;
-            let params = import_signature(&OPS[op]).0;
+            let params = import_signature(import_op(op).ok_or("no such operation")?).0;
             let cell = cell.clone();
             let f = Closure::<dyn FnMut(Array) -> JsValue>::new(move |args: Array| -> JsValue {
                 let run = || -> Result<(), String> {

@@ -2,7 +2,7 @@
 //!
 //! The host compares what the frame shows with what it saw the frame before and names the
 //! differences, in a fixed order: session, objects created, objects removed, the selection,
-//! vitals, experience, luminance, enchantments, the open container, the player's items,
+//! vitals, experience, luminance, enchantments, the contracts, the open container, the player's items,
 //! appraisals, the vendor, the trade, then the frame's chat lines in the order they arrived. What
 //! no plugin listens for is not compared. The comparison reads the same state the retail UI reads, so an event is exactly a change the player
 //! could have seen, and a replayed recording yields the same events in the same order.
@@ -13,7 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dereth_client_contract::chat::interface::ChatMessage;
+use dereth_client_contract::feedback::RequestTag;
 use dereth_client_contract::view::Vital;
+use dereth_client_model::selection::SelectionSource;
 use dereth_client_runtime::frame_hook::HookFrame;
 use dereth_plugin_api::{Event, Value};
 
@@ -63,19 +65,25 @@ pub fn chat_type(kind: &str) -> Option<u8> {
     CHAT_KINDS.iter().find(|(_, n)| *n == kind).map(|(t, _)| *t)
 }
 
-/// The chat line event for line `index` of the frame.
+/// The chat line event for line `index` of the frame; `action`, a plugin's action the client
+/// printed it for as it carried it out. Its text is the line as the chat window prints it: the
+/// line breaks at either end, which many lines still carry here, are not part of it.
 #[must_use]
-pub fn chat_event(index: usize, line: &ChatMessage) -> Event {
-    Event::new(
-        "chat.line",
-        Value::map()
-            .with("line", i64::try_from(index).unwrap_or(i64::MAX))
-            .with("text", line.body.as_str())
-            .with("kind", chat_kind(line.ty))
-            .with("type", u32::from(line.ty))
-            .with("window", line.window)
-            .with("prefix", line.prefix.clone()),
-    )
+pub fn chat_event(index: usize, line: &ChatMessage, action: Option<i64>) -> Event {
+    let mut data = Value::map()
+        .with("line", i64::try_from(index).unwrap_or(i64::MAX))
+        .with(
+            "text",
+            dereth_client_contract::chat::interface::add_text_to_scroll_trim(&line.body),
+        )
+        .with("kind", chat_kind(line.ty))
+        .with("type", u32::from(line.ty))
+        .with("window", line.window)
+        .with("prefix", line.prefix.clone());
+    if let Some(id) = action {
+        data = data.with("action", id);
+    }
+    Event::new("chat.line", data)
 }
 
 /// What the host saw last frame.
@@ -104,10 +112,17 @@ pub struct Observer {
     /// The appraisal cache's delivery count, and each appraised object's delivery.
     appraisals: Option<(u64, BTreeMap<u32, u64>)>,
     vendor: Option<u32>,
+    /// A digest of the open vendor's list, rates and currency.
+    vendor_digest: u64,
     /// The fellowship: its name, leader and members, or none.
     fellowship: Option<Option<(String, u32, Vec<u32>)>>,
     /// The trade: whether it is open, its partner, and a digest of both sides and acceptance.
     trade: Option<(bool, u32, u64)>,
+    /// The contracts held, as the last frame showed them. Kept whether or not a plugin listens,
+    /// and empty at login: the contracts the server sends then are announced as added.
+    quests: crate::quests::Seen,
+    /// The shortcut bar's slots that hold something, from the first frame it was looked at.
+    toolbar: Option<Option<Vec<crate::toolbar::Held>>>,
 }
 
 /// Every item the player holds (the main pack, the side packs and what is wielded), with the
@@ -160,6 +175,135 @@ const NUM_DEATHS: u32 = 43;
 
 /// How far, in metres, an object moves before `world.object_moved` says so again.
 pub const MOVE_STEP: f64 = 1.0;
+
+/// The event that tells, last each frame, what the frame's messages do not say.
+pub const FRAME_FACTS: &str = "frame.facts";
+
+/// The frame facts a host fills that its window and drawing know nothing of: the clocks, the
+/// selection, the player's place and whether the player moved.
+pub const GAME_FACTS: &[&str] = &["time", "selection", "player_place", "player_input"];
+
+/// `world.selection_changed`'s data with who made the change: `source` from the world's record of
+/// it, and for a frame hook's marked request the plugin whose action it was (`sent_by`).
+#[must_use]
+pub fn with_selection_source(
+    data: Value,
+    source: SelectionSource,
+    sent_by: impl Fn(RequestTag) -> Option<String>,
+) -> Value {
+    let word = match source {
+        SelectionSource::Client => "client",
+        SelectionSource::Keyboard => "keyboard",
+        SelectionSource::Mouse => "mouse",
+        SelectionSource::Hook(_) => "plugin",
+        SelectionSource::Unknown => "unknown",
+    };
+    let data = data.with("source", word);
+    match source.mark().and_then(sent_by) {
+        Some(plugin) => data.with("plugin", plugin),
+        None => data,
+    }
+}
+
+/// The frame fact a host with `ui.drag` fills: the game object the player carries on the pointer.
+pub const DRAG_FACT: &str = "drag";
+
+/// The frame facts a host that draws a window can fill besides [`GAME_FACTS`]: the object under the
+/// pointer, the window, where the player's input goes, the camera, and the radar's place.
+pub const SCREEN_FACTS: &[&str] = &["pick", "window", "input", "camera", "radar"];
+
+/// This frame's facts, those of `facts` the host fills: the clocks, the selection, the player's
+/// place as the client's own physics has it, and whether the player moved the character
+/// themselves; and, from the window and its drawing, the object under the pointer, the window,
+/// whether the player is typing or pointing at the interface, the camera, and where the radar is.
+#[must_use]
+pub fn frame_facts(frame: &HookFrame<'_>, facts: &[&str]) -> Value {
+    let round = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+    let place = frame.places.player().map_or(Value::Nil, |p| {
+        Value::map()
+            .with("cell", p.cell.0)
+            .with("x", round(p.frame.origin.x))
+            .with("y", round(p.frame.origin.y))
+            .with("z", round(p.frame.origin.z))
+            .with(
+                "heading",
+                (crate::places::heading(&p) * 1000.0).round() / 1000.0,
+            )
+    });
+    let mut out = Value::map().with(
+        "time",
+        Value::map()
+            .with("local", frame.local_time)
+            .with("server", frame.server_time),
+    );
+    let wants = |f: &str| facts.contains(&f);
+    if wants("selection") {
+        out = out.with("selection", frame.world.selected.map(|s| s.0));
+    }
+    if wants("player_place") {
+        out = out.with("player_place", place);
+    }
+    if wants("player_input") {
+        out = out.with("player_input", frame.player_input);
+    }
+    let Some(screen) = frame.screen else {
+        return out;
+    };
+    if wants("pick") {
+        out = out.with("pick", screen.pick.map(|s| s.0));
+    }
+    if wants("window") {
+        out = out.with(
+            "window",
+            Value::map()
+                .with("foreground", screen.foreground)
+                .with("minimized", screen.minimized)
+                .with("width", i64::from(screen.width))
+                .with("height", i64::from(screen.height)),
+        );
+    }
+    if wants("input") {
+        out = out.with(
+            "input",
+            Value::map()
+                .with("text", screen.typing)
+                .with("pointer", screen.over_interface),
+        );
+    }
+    if wants("camera") {
+        let numbers = |m: &[f64; 16]| Value::List(m.iter().map(|v| Value::Num(*v)).collect());
+        out = out.with(
+            "camera",
+            screen.camera.as_ref().map_or(Value::Nil, |c| {
+                let [x, y, w, h] = c.viewport.map(i64::from);
+                Value::map()
+                    .with("view", numbers(&c.view))
+                    .with("projection", numbers(&c.projection))
+                    .with(
+                        "viewport",
+                        Value::map()
+                            .with("x", x)
+                            .with("y", y)
+                            .with("width", w)
+                            .with("height", h),
+                    )
+            }),
+        );
+    }
+    if wants("radar") {
+        out = out.with(
+            "radar",
+            screen.radar.map(|[x, y, w, h]| {
+                Value::map()
+                    .with("x", x)
+                    .with("y", y)
+                    .with("width", w)
+                    .with("height", h)
+            }),
+        );
+    }
+    out
+}
 
 /// What `world.object_changed` compares of an object, each under the key it reports.
 #[derive(Debug, Clone, PartialEq)]
@@ -431,6 +575,29 @@ impl Observer {
             self.fellowship = None;
         }
         self.enchantments(frame, wants, &mut out);
+        let quests = crate::quests::seen(frame);
+        if quests != self.quests {
+            if wants("quests.changed") {
+                if let Some(data) = crate::quests::changes(&self.quests, &quests) {
+                    out.push(Event::new("quests.changed", data));
+                }
+            }
+            self.quests = quests;
+        }
+        if wants("toolbar.changed") {
+            let now = crate::toolbar::seen(frame);
+            if let Some(before) = self.toolbar.replace(now.clone()) {
+                if before != now {
+                    let held = now.unwrap_or_default();
+                    out.push(Event::new(
+                        "toolbar.changed",
+                        Value::map().with("slots", crate::toolbar::slots(frame, &held)),
+                    ));
+                }
+            }
+        } else {
+            self.toolbar = None;
+        }
         self.inventory(frame, wants, &mut out);
         self.commerce(frame, &mut out);
         out
@@ -643,6 +810,17 @@ impl Observer {
                 ));
             }
             self.vendor = vendor;
+            self.vendor_digest = vendor_digest(&frame.world.shop);
+        } else if let Some(v) = vendor {
+            // The server sends the vendor's list again while it is open (after a buy or a sale).
+            let digest = vendor_digest(&frame.world.shop);
+            if digest != self.vendor_digest {
+                self.vendor_digest = digest;
+                out.push(Event::new(
+                    "commerce.vendor_changed",
+                    Value::map().with("id", v),
+                ));
+            }
         }
 
         let t = frame.view.trade();
@@ -666,4 +844,29 @@ impl Observer {
             out.push(Event::new("commerce.trade_changed", partner_value));
         }
     }
+}
+
+/// A digest of what `vendor.info` tells of the open vendor beyond its baskets: the profile (rates,
+/// currency, what it buys) and the stock with each row's amount.
+fn vendor_digest(shop: &dereth_client_model::vendor::Shop) -> u64 {
+    let p = &shop.profile;
+    let mut d =
+        u64::from(p.buy_price.to_bits()) ^ u64::from(p.sell_price.to_bits()).rotate_left(32);
+    for x in [
+        p.item_types,
+        p.min_value as u32,
+        p.max_value as u32,
+        p.magic,
+        p.trade_id.0,
+        p.trade_num,
+    ] {
+        d = d.rotate_left(11) ^ u64::from(x);
+    }
+    for b in p.trade_name.bytes() {
+        d = d.rotate_left(5) ^ u64::from(b);
+    }
+    for row in &shop.stock {
+        d = d.rotate_left(7) ^ u64::from(row.iid.0) ^ (u64::from(row.amount as u32) << 32);
+    }
+    d
 }

@@ -59,6 +59,7 @@ impl Interface for Batches {
                 sampler: OverlaySampler::POINT_CLAMP,
                 depth: OverlayDepth::Over,
                 vertices: vec![corner(-1.0, 1.0), corner(1.0, 1.0), corner(-1.0, -1.0)],
+                clip: None,
             });
         }
     }

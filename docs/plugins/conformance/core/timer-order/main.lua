@@ -1,0 +1,10 @@
+-- Timers due in one frame fire earliest due first, and of those due together, the first started first.
+task.after(100, function()
+	print("first started")
+end)
+task.after(100, function()
+	print("second started")
+end)
+task.after(50, function()
+	print("earliest due")
+end)

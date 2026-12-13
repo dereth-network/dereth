@@ -21,7 +21,7 @@ end
 -- A rule added at the head of Default: it runs before the file's own.
 table.insert(again.rules, 1, {
 	state = "Default",
-	condition = { kind = "monster_count_within", data = { n = "Drudge", c = 0, r = 20.5 } },
+	condition = { kind = "monster_count_within", data = { n = "Drudge", c = 0, r = 20.5 } }, -- not a place
 	action = { kind = "set_state", data = "Added" },
 })
 local m = meta.load_met(meta.write_met(again))

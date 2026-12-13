@@ -141,6 +141,9 @@ pub struct ClassicUi {
     callbacks: Vec<(u64, ControlEvent)>,
     panel_actions: Vec<PanelAction>,
     close_panels: Vec<String>,
+    /// The game's pages plugins asked to open (true) or close, by panel, carried out as the
+    /// player's own open and close are.
+    page_requests: Vec<(String, bool)>,
     pending_size: Option<(u32, u32)>,
     /// The requests no step of the classic interface took, for the runtime's own owners.
     pub outbox: Outbox,
@@ -279,6 +282,7 @@ impl ClassicUi {
             callbacks: vec![],
             panel_actions: vec![],
             close_panels: vec![],
+            page_requests: vec![],
             pending_size: None,
             outbox: Outbox::default(),
             last_pointer: None,
@@ -2036,6 +2040,13 @@ impl ClassicUi {
             for id in std::mem::take(&mut self.close_panels) {
                 self.desktop.remove_visual(&id, &context);
             }
+            for (id, open) in std::mem::take(&mut self.page_requests) {
+                if open {
+                    self.desktop.open(&id, &context);
+                } else if self.desktop.is_open(&id) {
+                    self.desktop.close(&id, &context);
+                }
+            }
             // A notice over the side column brings the side panel back (on the inventory) when
             // it was closed; the inventory stays when the notice goes.
             if self.last_in_world
@@ -2920,19 +2931,29 @@ impl ClassicUi {
     /// it.
     #[must_use]
     pub fn radar_area(&self) -> Option<((f32, f32), f32)> {
+        let r = self.radar_box()?;
+        let radius = if r.w == 80 { 32.0 } else { 50.0 };
+        #[allow(clippy::cast_precision_loss)]
+        Some((((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32), radius))
+    }
+
+    /// The radar on the screen, in pixels (x, y, width, height), while the game screen shows it.
+    #[must_use]
+    pub fn radar_rect(&self) -> Option<[i32; 4]> {
+        self.radar_box().map(|r| [r.x, r.y, r.w, r.h])
+    }
+
+    fn radar_box(&self) -> Option<crate::widgets::Rect> {
         if !self.last_in_world {
             return None;
         }
         let (w, h) = self.desktop.layout().size;
-        let r = crate::panels::hud::radar_rect(
+        Some(crate::panels::hud::radar_rect(
             i32::try_from(w).unwrap_or(800),
             i32::try_from(h).unwrap_or(600),
             self.classic.stretched(),
             !self.classic.active_right.is_empty(),
-        );
-        let radius = if r.w == 80 { 32.0 } else { 50.0 };
-        #[allow(clippy::cast_precision_loss)]
-        Some((((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32), radius))
+        ))
     }
 
     /// The game's panels the plugins hide this frame, by the names plugins give them: each with a
@@ -2950,6 +2971,24 @@ impl ClassicUi {
         }
     }
 
+    /// The game's pages plugins may open (`retail_ui.open`), each with whether it is open: those
+    /// this interface has, as its panels.
+    #[must_use]
+    pub fn retail_pages(&self) -> Vec<(String, bool)> {
+        RETAIL_PAGES
+            .iter()
+            .map(|(page, id)| ((*page).to_owned(), self.desktop.is_open(id)))
+            .collect()
+    }
+
+    /// A plugin opens or closes one of the game's pages, at the next pass, as the player's own
+    /// key or button would. A page this interface doesn't have is left alone.
+    pub fn set_retail_page(&mut self, page: &str, open: bool) {
+        if let Some((_, id)) = RETAIL_PAGES.iter().find(|(p, _)| *p == page) {
+            self.page_requests.push(((*id).to_owned(), open));
+        }
+    }
+
     /// Where coordinates north and east fall on screen on the map page's map, while it shows.
     #[must_use]
     pub fn map_point(&self, north: f64, east: f64) -> Option<(i32, i32)> {
@@ -2961,7 +3000,42 @@ impl ClassicUi {
     pub fn take_map_clicks(&mut self) -> Vec<dereth_client_contract::panels::map::MapClick> {
         std::mem::take(&mut self.map_clicks)
     }
+
+    /// The game object the pointer carries, picked up from a window or the world, or none.
+    #[must_use]
+    pub fn carried(&self) -> Option<dereth_primitives::ObjectId> {
+        match self.desktop.drag_payload {
+            Some(crate::panels::DragPayload::Object(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Put `object` on the pointer, as a drag of it from a window does: the next release drops it
+    /// where it lands.
+    pub fn carry(&mut self, object: dereth_primitives::ObjectId) {
+        self.desktop.drag_payload = Some(crate::panels::DragPayload::Object(object));
+    }
+
+    /// Something outside the interface takes what the pointer carries as the button is let go:
+    /// the release drops it nowhere.
+    pub fn carried_taken(&mut self) {
+        self.desktop.taken_elsewhere = self.desktop.drag_payload.is_some();
+    }
 }
+
+/// The game's pages, by the names plugins give them, and the panel each is here.
+const RETAIL_PAGES: &[(&str, &str)] = &[
+    ("inventory", "inventory"),
+    ("character", "character-stats"),
+    ("spellbook", "spellbook"),
+    ("effects", "beneficial-effects"),
+    ("map", "map"),
+    ("social", "social"),
+    ("fellowship", "fellowship"),
+    ("quests", "contracts"),
+    ("character_info", "character-info"),
+    ("options", "options"),
+];
 
 fn names_of_own(name: &str) -> bool {
     dereth_client_contract::actions::names::DERETH_ACTION_NAMES

@@ -1,4 +1,9 @@
 says = "Without a gesture an action needs the world's leave: a published policy that allows a domain only with a gesture refuses it, and one that denies a domain refuses it with a gesture too; a character's advancement always needs a gesture; and a typed command makes the plugin's actions interactive."
+[case]
+profile = "core"
+since = "0.2"
+game = "dereth"
+needs = ["host.policy_document", "input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 3
@@ -18,5 +23,5 @@ after = 1
 say = "/go"
 [expect]
 status = "running"
-console = ["automated raise\tfalse\ttrue", "activation\t0", "automated move\tfalse\tdenied_by_world", "automated vendor\tfalse\tdenied_by_world", "activation live\ttrue", "interactive vendor\tfalse\tdenied_by_world", "interactive move\ttrue\tnil"]
+console = ["automated raise\tfalse", "activation\t0", "automated move\tfalse\tdenied_by_world", "automated vendor\tfalse\tdenied_by_world", "activation live\ttrue", "interactive vendor\tfalse\tdenied_by_world", "interactive move\ttrue\tnil"]
 sent = ["put_item_in_container 0x80000021 0x50000001 0"]

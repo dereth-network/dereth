@@ -14,6 +14,10 @@
 //! keep the background limit. A browser paces a page itself, so there neither limit changes
 //! anything.
 //!
+//! While a plugin runs, frames still start at least thirty times a second
+//! ([`PLUGIN_TICK_SPACING_US`]) under a lower limit: the limit then says how often a frame is
+//! drawn, and the frames between draw nothing.
+//!
 //! They replace an earlier option, `[Display] SlowDownInBackground`: a profile that has it and
 //! not the background limit is read once into the background limit, on as 10 and off as
 //! Unlimited ([`migrate`]), and the next save writes the limits.
@@ -70,6 +74,12 @@ pub const ORIGINAL_SPACING_US: u64 = 99_000;
 /// How far apart frames come, at the least, in a window nobody can see, in microseconds: about
 /// sixty a second.
 pub const HIDDEN_SPACING_US: u64 = 17_000;
+
+/// How far apart, at the most, frames start while a plugin runs, in microseconds: thirty a
+/// second, the step a client with no window keeps. The window's limit still decides how often a
+/// frame is drawn; the frames between run everything but the drawing, so a plugin, and the
+/// network it acts through, keep this pace in the background too.
+pub const PLUGIN_TICK_SPACING_US: u64 = 33_333;
 
 /// Register both limits in the option value store, at their defaults.
 pub fn register() -> usize {

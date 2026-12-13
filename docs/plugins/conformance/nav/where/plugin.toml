@@ -1,0 +1,7 @@
+id = "conformance.where"
+name = "Conformance: what ground a place is on"
+version = "0.1.0"
+api = "0.13"
+
+[capabilities]
+required = ["nav.path"]

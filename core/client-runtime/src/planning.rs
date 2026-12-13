@@ -38,13 +38,15 @@ pub enum Job {
     /// Build the region round `at`, ahead of any need for it.
     Prepare(Position),
     /// A walking route from `from` as far toward `to` as one window holds: within `reach` of it
-    /// when given, and with `snap`, to the nearest place to stand within that far of it first.
+    /// when given, and with `snap`, to the nearest place to stand within that far of it first;
+    /// with `from_snap`, from the nearest place to stand within that far of `from`.
     Route {
         id: u64,
         from: Position,
         to: Goal,
         reach: Option<f32>,
         snap: Option<f32>,
+        from_snap: Option<f32>,
     },
     /// A journey from `from` to `to` over walking and these portals, teleports and hand-backs:
     /// `to` taken to the nearest place to stand first, and the first walk's route planned too,
@@ -72,6 +74,13 @@ pub enum Job {
     Obstacles(Vec<Obstacle>),
     /// The cells a house's barrier keeps the character out of now, replacing the last.
     Fences(Vec<CellId>),
+    /// Keep the dungeon regions within this many bytes from now on
+    /// ([`dereth_navigation::NavWorld::bound_regions`]).
+    BoundRegions(usize),
+    /// Where a body standing at `at` can walk: its realm, as a journey reads it.
+    Where { id: u64, at: Position },
+    /// The rooms of the dungeon or building `at` is in, and the ways between them.
+    Rooms { id: u64, at: Position },
     /// Take out the places just ahead of where a walk stopped.
     Block { at: Position, toward: Position },
     /// Put back every place a stopped walk took out.
@@ -102,6 +111,16 @@ pub enum Answer {
     },
     /// A [`Job::Unblock`]: how many places were put back.
     Unblocked(usize),
+    /// A [`Job::Where`]'s realm; `None` where the cells cannot be read.
+    Where {
+        id: u64,
+        realm: Option<dereth_navigation::Realm>,
+    },
+    /// A [`Job::Rooms`]'s rooms; `None` where the cells cannot be read.
+    Rooms {
+        id: u64,
+        rooms: Option<dereth_navigation::rooms::Rooms>,
+    },
 }
 
 /// What a planning failure answers a journey or a route with, and the trip that waited says.
@@ -115,6 +134,10 @@ pub const PLANNING_FAILED: &str = "planning_failed";
 struct Pending {
     id: u64,
     journey: bool,
+    /// A place asked about ([`Job::Where`]) rather than a route.
+    place: bool,
+    /// Rooms asked for ([`Job::Rooms`]).
+    rooms: bool,
     from: Position,
     to: Goal,
 }
@@ -127,21 +150,53 @@ impl Pending {
             Job::Journey { id, from, to, .. } => Some(Self {
                 id: *id,
                 journey: true,
+                place: false,
+                rooms: false,
                 from: *from,
                 to: *to,
             }),
             Job::Route { id, from, to, .. } => Some(Self {
                 id: *id,
                 journey: false,
+                place: false,
+                rooms: false,
                 from: *from,
                 to: *to,
+            }),
+            Job::Where { id, at } => Some(Self {
+                id: *id,
+                journey: false,
+                place: true,
+                rooms: false,
+                from: *at,
+                to: Goal::Place(*at),
+            }),
+            Job::Rooms { id, at } => Some(Self {
+                id: *id,
+                journey: false,
+                place: false,
+                rooms: true,
+                from: *at,
+                to: Goal::Place(*at),
             }),
             _ => None,
         }
     }
 
-    /// The job's answer when planning it failed: no journey, saying so; no route.
+    /// The job's answer when planning it failed: no journey, saying so; no route; no realm.
     fn failed(&self) -> Answer {
+        if self.rooms {
+            return Answer::Rooms {
+                id: self.id,
+                rooms: None,
+            };
+        }
+        if self.place {
+            return Answer::Where {
+                id: self.id,
+                realm: None,
+            };
+        }
         if self.journey {
             let to = match &self.to {
                 Goal::Place(p) => *p,
@@ -216,6 +271,15 @@ enum Running {
         task: Box<Task>,
         clock: web_time::Instant,
     },
+    /// A route's start taken to a place to stand, before the route is planned from there.
+    Start {
+        id: u64,
+        task: Box<Task>,
+        to: Position,
+        reach: Option<f32>,
+        snap: Option<f32>,
+        clock: web_time::Instant,
+    },
     /// A journey's goal taken to a place to stand.
     Goal { id: u64, task: Box<Task>, ask: Ask },
     /// A journey's first walk planned.
@@ -225,6 +289,15 @@ enum Running {
         to: Position,
         journey: (Journey, f64),
     },
+}
+
+/// The task a route from `from` to `to` is planned by: ending within `reach` of it when given,
+/// `to` first taken to the nearest place to stand within `snap` of it.
+const fn route_task(from: Position, to: Position, reach: Option<f32>, snap: Option<f32>) -> Task {
+    match reach {
+        Some(r) => Task::approach(from, to, r, snap),
+        None => Task::route(from, to, snap),
+    }
 }
 
 /// What a journey was asked over.
@@ -407,14 +480,20 @@ impl Worker {
             Goal::Cell(c) => *c,
         };
         match job {
-            Job::Prepare(at) => blocks_round(at.cell, at.cell),
+            Job::Prepare(at) | Job::Where { at, .. } | Job::Rooms { at, .. } => {
+                blocks_round(at.cell, at.cell)
+            }
             Job::Route { from, to, .. } => blocks_round(from.cell, cell(to)),
             Job::Journey { from, to, .. } => {
                 let mut v = blocks_round(from.cell, from.cell);
                 v.extend(blocks_round(cell(to), cell(to)));
                 v
             }
-            Job::Obstacles(_) | Job::Fences(_) | Job::Block { .. } | Job::Unblock => Vec::new(),
+            Job::Obstacles(_)
+            | Job::Fences(_)
+            | Job::BoundRegions(_)
+            | Job::Block { .. }
+            | Job::Unblock => Vec::new(),
         }
     }
 
@@ -431,10 +510,19 @@ impl Worker {
                 }
             }
             Job::Fences(cells) => self.nav.set_fenced_cells(cells),
+            Job::BoundRegions(bytes) => self.nav.bound_regions(bytes),
             Job::Block { at, toward } => {
                 self.nav.block_ahead(&at, &toward);
             }
             Job::Unblock => out.push(Answer::Unblocked(self.nav.unblock())),
+            Job::Where { id, at } => out.push(Answer::Where {
+                id,
+                realm: self.realm_of(&at),
+            }),
+            Job::Rooms { id, at } => out.push(Answer::Rooms {
+                id,
+                rooms: self.nav.rooms(&at),
+            }),
             Job::Prepare(at) => {
                 self.running = Some(Running::Prepare(Box::new(Task::place(at, 0.0))));
             }
@@ -444,6 +532,7 @@ impl Worker {
                 to,
                 reach,
                 snap,
+                from_snap,
             } => {
                 let clock = web_time::Instant::now();
                 let Some(to) = self.place_of(to) else {
@@ -455,14 +544,20 @@ impl Worker {
                     });
                     return;
                 };
-                let task = match reach {
-                    Some(r) => Task::approach(from, to, r, snap),
-                    None => Task::route(from, to, snap),
-                };
-                self.running = Some(Running::Route {
-                    id,
-                    task: Box::new(task),
-                    clock,
+                self.running = Some(match from_snap {
+                    Some(r) => Running::Start {
+                        id,
+                        task: Box::new(Task::place(from, r)),
+                        to,
+                        reach,
+                        snap,
+                        clock,
+                    },
+                    None => Running::Route {
+                        id,
+                        task: Box::new(route_task(from, to, reach, snap)),
+                        clock,
+                    },
                 });
             }
             Job::Journey {
@@ -636,6 +731,34 @@ impl Worker {
                 Some(Done::Place(_)) => None,
                 None => Some(Running::Route { id, task, clock }),
             },
+            Running::Start {
+                id,
+                mut task,
+                to,
+                reach,
+                snap,
+                clock,
+            } => match self.nav.advance(&mut task, &mut budget) {
+                Some(done) => {
+                    let from = match done {
+                        Done::Place(Ok(p)) => p,
+                        _ => task.destination(),
+                    };
+                    Some(Running::Route {
+                        id,
+                        task: Box::new(route_task(from, to, reach, snap)),
+                        clock,
+                    })
+                }
+                None => Some(Running::Start {
+                    id,
+                    task,
+                    to,
+                    reach,
+                    snap,
+                    clock,
+                }),
+            },
             Running::Goal { id, mut task, ask } => match self.nav.advance(&mut task, &mut budget) {
                 Some(done) => {
                     let to = match done {
@@ -730,9 +853,12 @@ impl Worker {
                 self.start(job, &mut out);
                 continue;
             } else if self.running.is_none() {
-                // A journey plans between the land's regions: they are made first.
-                if matches!(self.queue.front(), Some(Job::Journey { .. }))
-                    && !self.make_lands(deadline.is_some())
+                // A journey plans between the land's regions, and a place is told by the one it is
+                // in: they are made first.
+                if matches!(
+                    self.queue.front(),
+                    Some(Job::Journey { .. } | Job::Where { .. })
+                ) && !self.make_lands(deadline.is_some())
                 {
                     if deadline.is_some_and(|d| web_time::Instant::now() >= d) {
                         break;
@@ -742,6 +868,9 @@ impl Worker {
                 let Some(job) = self.queue.pop_front() else {
                     break;
                 };
+                // Between jobs, where no job reads the land: what is past its bounds goes, before
+                // the next job reads what it needs.
+                self.land.trim();
                 // A job that plans first has the cells it reads decoded, a landblock a slice.
                 self.loading = Self::blocks_of(&job).into();
                 self.loaded_for = Some(job);
@@ -797,10 +926,12 @@ impl std::fmt::Debug for Planning {
 
 impl Planning {
     /// The planning over `land`, its setups and outdoor placements read from `store`: on a
-    /// thread of its own where the platform has threads.
+    /// thread of its own where the platform has threads. There, nothing is read on the caller's
+    /// thread and it never waits: the planner is made on the planning thread, and where it cannot
+    /// be (the region's data does not read), each job asked is answered as failed.
     ///
     /// # Errors
-    /// The region's data does not read.
+    /// There is no thread to plan on; in the frame's own thread, the region's data does not read.
     /// `tiles` is where the planner keeps what it builds between sessions; `None` keeps nothing.
     pub fn new(
         land: &Arc<DatLandSource>,
@@ -824,20 +955,34 @@ impl Planning {
         store: &Arc<RetailDatStore>,
         tiles: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
+        let (land, store) = (Arc::clone(land), Arc::clone(store));
+        Self::threaded_with(move || Worker::new(Arc::clone(&land), &store, tiles.as_deref()))
+    }
+
+    /// The planning on a thread of its own, its planner made there by `build` (again after a
+    /// panic), never on the caller's: the caller does not wait for it. A planner that cannot be
+    /// made answers each job asked as failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn threaded_with(
+        build: impl Fn() -> Result<Worker, String> + Send + 'static,
+    ) -> Result<Self, String> {
         let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let (outbox, answers) = std::sync::mpsc::channel::<Answer>();
-        let (ready, built) = std::sync::mpsc::channel::<Result<(), String>>();
-        let (land, store) = (Arc::clone(land), Arc::clone(store));
         std::thread::Builder::new()
             .name(String::from("travel planning"))
             .spawn(move || {
-                let mut worker = match Worker::new(Arc::clone(&land), &store, tiles.as_deref()) {
-                    Ok(w) => {
-                        let _ = ready.send(Ok(()));
-                        w
-                    }
+                let mut worker = match build() {
+                    Ok(w) => w,
                     Err(e) => {
-                        let _ = ready.send(Err(e));
+                        tracing::warn!(target: "travel", "no planner: {e}");
+                        // No trip waits on an answer that will never come.
+                        while let Ok(job) = inbox.recv() {
+                            if let Some(p) = Pending::of(&job) {
+                                if outbox.send(p.failed()).is_err() {
+                                    return;
+                                }
+                            }
+                        }
                         return;
                     }
                 };
@@ -845,6 +990,7 @@ impl Planning {
                 // again.
                 let mut obstacles: Option<Vec<Obstacle>> = None;
                 let mut fences: Option<Vec<CellId>> = None;
+                let mut bound: Option<usize> = None;
                 // Each job as it comes; what has queued meanwhile is taken in order before the
                 // next, so the objects set are the latest when a plan starts.
                 while let Ok(job) = inbox.recv() {
@@ -854,6 +1000,7 @@ impl Planning {
                         match j {
                             Job::Obstacles(o) => obstacles = Some(o.clone()),
                             Job::Fences(f) => fences = Some(f.clone()),
+                            Job::BoundRegions(b) => bound = Some(*b),
                             _ => {}
                         }
                     }
@@ -861,7 +1008,7 @@ impl Planning {
                     let (answers, panicked) = guarded(&pending, || worker.work(None));
                     if panicked {
                         // What the worker held may be half done: it is made anew.
-                        match Worker::new(Arc::clone(&land), &store, tiles.as_deref()) {
+                        match build() {
                             Ok(w) => worker = w,
                             Err(e) => {
                                 tracing::error!(target: "travel", "no planner after a panic: {e}");
@@ -877,6 +1024,9 @@ impl Planning {
                         if let Some(f) = &fences {
                             worker.queue.push_back(Job::Fences(f.clone()));
                         }
+                        if let Some(b) = bound {
+                            worker.queue.push_back(Job::BoundRegions(b));
+                        }
                     }
                     for a in answers {
                         if outbox.send(a).is_err() {
@@ -886,9 +1036,6 @@ impl Planning {
                 }
             })
             .map_err(|e| e.to_string())?;
-        built
-            .recv()
-            .map_err(|_| String::from("the planning thread stopped"))??;
         Ok(Self {
             backend: Backend::Thread { jobs, answers },
             asked: 0,
@@ -956,7 +1103,14 @@ impl Planning {
 
     /// Ask for `job`; its answer comes from a later [`Self::answers`].
     pub fn ask(&mut self, job: Job) {
-        let answered = matches!(job, Job::Route { .. } | Job::Journey { .. } | Job::Unblock);
+        let answered = matches!(
+            job,
+            Job::Route { .. }
+                | Job::Journey { .. }
+                | Job::Unblock
+                | Job::Where { .. }
+                | Job::Rooms { .. }
+        );
         match &mut self.backend {
             #[cfg(not(target_arch = "wasm32"))]
             Backend::Thread { jobs, .. } => {
@@ -1071,6 +1225,7 @@ mod guard_tests {
                 to: Goal::Place(at(0x019E_0114, 20.0)),
                 reach: None,
                 snap: None,
+                from_snap: None,
             },
             Job::Unblock,
         ];
@@ -1104,6 +1259,59 @@ mod guard_tests {
         let (answers, panicked) = guarded(&pending, || vec![Answer::Unblocked(3)]);
         assert!(!panicked);
         assert_eq!(answers, [Answer::Unblocked(3)]);
+    }
+
+    /// The planning is made without its caller waiting: its planner is made on the planning
+    /// thread (held here, as a slow read of the region would hold it), and a job asked meanwhile
+    /// waits there; a planner that cannot be made answers each job as failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_caller_does_not_wait_for_the_planner_and_one_not_made_fails_each_job() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let made = Arc::new(AtomicBool::new(false));
+        let tried = Arc::clone(&made);
+        let caller = std::thread::current().id();
+        let mut planning = Planning::threaded_with(move || {
+            assert_ne!(
+                std::thread::current().id(),
+                caller,
+                "made on the caller's thread"
+            );
+            // Held until the test lets it go; the bound guards against a hang only.
+            let _ = gate
+                .lock()
+                .expect("the gate")
+                .recv_timeout(std::time::Duration::from_secs(120));
+            tried.store(true, Ordering::SeqCst);
+            Err(String::from("the region does not read"))
+        })
+        .expect("a planning thread");
+        assert!(
+            !made.load(Ordering::SeqCst),
+            "the caller waited for the planner"
+        );
+        planning.ask(Job::Route {
+            id: 8,
+            from: at(0x019E_0114, 10.0),
+            to: Goal::Place(at(0x019E_0114, 20.0)),
+            reach: None,
+            snap: None,
+            from_snap: None,
+        });
+        assert!(planning.waiting());
+        assert!(planning.answers().is_empty(), "nothing answered yet");
+        open.send(()).expect("the planning thread");
+        match planning.answers_waited().as_slice() {
+            [Answer::Route {
+                id: 8,
+                route: Err(_),
+                ..
+            }] => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(!planning.waiting());
     }
 }
 
@@ -1239,6 +1447,7 @@ mod refusal_tests {
             to: Goal::Place(at(0xA9B3_0024, 84.0, 170.0, 94.0)),
             reach: None,
             snap: Some(12.0),
+            from_snap: None,
         });
         let answers = planning.answers_waited();
         assert!(
@@ -1426,5 +1635,462 @@ mod land_region_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod region_bound_tests {
+    //! Behaviour: none (the planner's own memory: a bound on its dungeons that changes no answer)
+    use super::*;
+
+    fn land_and_store() -> (Arc<DatLandSource>, Arc<RetailDatStore>) {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        (land, store)
+    }
+
+    /// The first `n` dungeons from 0x0100 on with a cell 0x0100 and a cell 0x0108 to walk
+    /// between, their cells resident.
+    fn dungeons(land: &DatLandSource, n: usize) -> Vec<(Position, Position)> {
+        let mut out = Vec::new();
+        for lb in 0x0100u16..0x0300 {
+            if out.len() == n {
+                break;
+            }
+            land.load_block_cells(dereth_primitives::LandblockId(lb));
+            let base = u32::from(lb) << 16;
+            if let (Some(a), Some(b)) = (
+                crate::travel::middle(land, CellId(base | 0x0100)),
+                crate::travel::middle(land, CellId(base | 0x0108)),
+            ) {
+                out.push((a, b));
+            }
+        }
+        assert_eq!(out.len(), n, "dungeons");
+        out
+    }
+
+    /// A route planned in a dungeon whose region was let go under the bound, and built again, is
+    /// the same route as the one planned with every region kept: the same places, legs, lengths
+    /// and order.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_route_in_a_dungeon_let_go_and_built_again_is_the_same_route() {
+        let (land, store) = land_and_store();
+        let walks = dungeons(&land, 4);
+        let mut kept = crate::travel::planner(&land, &store, None).expect("a planner");
+        let mut bounded = crate::travel::planner(&land, &store, None).expect("a planner");
+        // Room for one dungeon only: each new one lets the last go.
+        bounded.bound_regions(1);
+        let mut routes = Vec::new();
+        for nav in [&mut kept, &mut bounded] {
+            let mut planned: Vec<_> = walks.iter().map(|(a, b)| nav.plan(a, b)).collect();
+            planned.push(nav.plan(&walks[0].0, &walks[0].1));
+            routes.push(planned);
+        }
+        assert_eq!(kept.dungeon_regions().0, 4);
+        assert_eq!(bounded.dungeon_regions().0, 1, "the others let go");
+        assert!(routes[0].iter().all(Result::is_ok), "{:?}", routes[0]);
+        assert_eq!(routes[0], routes[1]);
+        // The first dungeon's route again, its region built anew in the bounded planner.
+        assert_eq!(routes[1][4], routes[1][0]);
+    }
+
+    /// The dungeon regions are kept within the bound, as counted, the one used longest ago let go
+    /// first: a dungeon planned in after each other one stays, the newest stays, and the rest go.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_dungeon_regions_stay_within_the_bound_the_longest_unused_going_first() {
+        let (land, store) = land_and_store();
+        let walks = dungeons(&land, 10);
+        let mut nav = crate::travel::planner(&land, &store, None).expect("a planner");
+        let _ = nav.plan(&walks[0].0, &walks[0].1);
+        let one = nav.dungeon_regions().1;
+        let bound = 3 * one;
+        nav.bound_regions(bound);
+        let first = nav.region(walks[0].0.cell).expect("the first").serial();
+        for (a, b) in &walks[1..] {
+            let _ = nav.plan(a, b);
+            // The first dungeon used again after each other one.
+            assert_eq!(
+                nav.region(walks[0].0.cell).expect("the first").serial(),
+                first
+            );
+            let (n, bytes) = nav.dungeon_regions();
+            assert!(n == 1 || bytes <= bound, "{n} {bytes} over {bound}");
+        }
+        let (n, _) = nav.dungeon_regions();
+        assert!(n < walks.len(), "{n}");
+        // With no bound, every one is kept.
+        let mut open = crate::travel::planner(&land, &store, None).expect("a planner");
+        for (a, b) in &walks {
+            let _ = open.plan(a, b);
+        }
+        assert_eq!(open.dungeon_regions().0, walks.len());
+    }
+
+    /// The bound asked of the planning reaches its planner: routes in four dungeons, asked after
+    /// it, leave one dungeon's region.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_bound_asked_of_the_planning_reaches_its_planner() {
+        let (land, store) = land_and_store();
+        let walks = dungeons(&land, 4);
+        let mut worker = Worker::new(Arc::clone(&land), &store, None).expect("a worker");
+        worker.queue.push_back(Job::BoundRegions(1));
+        for (n, (a, b)) in walks.iter().enumerate() {
+            worker.queue.push_back(Job::Route {
+                id: n as u64,
+                from: *a,
+                to: Goal::Place(*b),
+                reach: None,
+                snap: None,
+                from_snap: None,
+            });
+        }
+        let answers = worker.work(None);
+        assert_eq!(answers.len(), walks.len());
+        assert_eq!(worker.nav.dungeon_regions().0, 1);
+    }
+}
+
+#[cfg(test)]
+mod cell_bound_tests {
+    //! Behaviour: none (the travel's land's own memory: a bound on its cells that changes no answer)
+    use super::*;
+    use dereth_physics::LandSource as _;
+
+    fn store() -> Arc<RetailDatStore> {
+        Arc::new(dereth_dat::testing::open_store_or_fail())
+    }
+
+    fn land(store: &Arc<RetailDatStore>) -> Arc<DatLandSource> {
+        let region = dereth_world_data::landblock::load_region(store).expect("the region");
+        Arc::new(DatLandSource::new(Arc::clone(store), &region).expect("the land"))
+    }
+
+    /// The first `n` dungeons from 0x0100 on with a cell 0x0100 and a cell 0x0108 to walk
+    /// between, read from a land of their own, three landblocks apart at least, so the
+    /// landblocks a route in one reads (a margin round it) are none of another's.
+    fn dungeons(store: &Arc<RetailDatStore>, n: usize) -> Vec<(Position, Position)> {
+        let land = land(store);
+        let mut out: Vec<(Position, Position)> = Vec::new();
+        for lb in 0x0100u16..0x0200 {
+            if out.len() == n {
+                break;
+            }
+            if out
+                .last()
+                .is_some_and(|(a, _)| u32::from(lb) < (a.cell.0 >> 16) + 3)
+            {
+                continue;
+            }
+            land.load_block_cells(dereth_primitives::LandblockId(lb));
+            let base = u32::from(lb) << 16;
+            if let (Some(a), Some(b)) = (
+                crate::travel::middle(&land, CellId(base | 0x0100)),
+                crate::travel::middle(&land, CellId(base | 0x0108)),
+            ) {
+                out.push((a, b));
+            }
+        }
+        assert_eq!(out.len(), n, "dungeons");
+        out
+    }
+
+    fn route(id: u64, (a, b): &(Position, Position)) -> Job {
+        Job::Route {
+            id,
+            from: *a,
+            to: Goal::Place(*b),
+            reach: None,
+            snap: None,
+            from_snap: None,
+        }
+    }
+
+    /// A route planned in a dungeon whose cells were released under the land's bound, and read
+    /// again, is the same route as with every cell kept; and the ground on a landblock released
+    /// with them is the same read again.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_route_over_cells_released_and_read_again_is_the_same_route() {
+        let store = store();
+        let walks = dungeons(&store, 4);
+        let mut answers = Vec::new();
+        let mut held = Vec::new();
+        for bounded in [false, true] {
+            let land = land(&store);
+            if bounded {
+                // Room for one dungeon's cells only, in the planner's land beside this one.
+                land.bound_cells(1);
+            }
+            let mut worker = Worker::new(Arc::clone(&land), &store, None).expect("a worker");
+            let mut got = Vec::new();
+            for (n, w) in walks.iter().enumerate() {
+                worker.queue.push_back(route(n as u64, w));
+                got.extend(worker.work(None));
+            }
+            // The first dungeon's region let go, so its route is planned over its cells again.
+            worker
+                .nav
+                .forget_landblock(u16::try_from(walks[0].0.cell.0 >> 16).unwrap());
+            held.push(worker.land.env_cell(walks[0].0.cell).is_some());
+            worker.queue.push_back(route(9, &walks[0]));
+            got.extend(worker.work(None));
+            answers.push(got);
+        }
+        assert_eq!(
+            held,
+            [true, false],
+            "the bounded land released the first dungeon's cells"
+        );
+        assert!(matches!(answers[0][0], Answer::Route { route: Ok(_), .. }));
+        // What each answer says, but the time it took.
+        let said = |got: &[Answer]| -> Vec<_> {
+            got.iter()
+                .map(|a| match a {
+                    Answer::Route { id, to, route, .. } => (*id, *to, route.clone()),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(said(&answers[0]), said(&answers[1]));
+        let route_of = |a: &Answer| match a {
+            Answer::Route { route, .. } => route.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(route_of(&answers[1][4]), route_of(&answers[1][0]));
+
+        // The ground: a landblock released with its cells reads the same again.
+        let land = land(&store);
+        land.bound_cells(1);
+        let holtburg = dereth_primitives::LandblockId(0xA9B4);
+        let ground = |l: &DatLandSource| {
+            let b = l.landblock(holtburg).expect("Holtburg");
+            (1..=64u16)
+                .map(|i| {
+                    let o = dereth_primitives::Vec3::new(
+                        f32::from((i - 1) / 8) * 24.0 + 7.0,
+                        f32::from((i - 1) % 8) * 24.0 + 11.0,
+                        0.0,
+                    );
+                    b.find_terrain_poly(i, o).map(|p| p.plane.d)
+                })
+                .collect::<Vec<_>>()
+        };
+        land.load_block_cells(holtburg);
+        let before = ground(&land);
+        land.load_block_cells(dereth_primitives::LandblockId(0x01A4));
+        land.trim_cells();
+        assert_eq!(land.cached_block_count(), 0, "released with its cells");
+        assert_eq!(ground(&land), before);
+    }
+
+    /// The cells kept are within the bound, as counted, between plans, the dungeon loaded longest
+    /// ago let go first: one planned in after each other one stays.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_cells_stay_within_the_bound_the_longest_unused_going_first() {
+        let store = store();
+        let walks = dungeons(&store, 10);
+        let outer = land(&store);
+        // Counted from the start, in the planner's land beside this one.
+        outer.bound_cells(usize::MAX);
+        let mut worker = Worker::new(Arc::clone(&outer), &store, None).expect("a worker");
+        let land = Arc::clone(&worker.land);
+        worker.queue.push_back(route(0, &walks[0]));
+        let _ = worker.work(None);
+        let one = land.cell_bytes_kept();
+        assert!(one > 0);
+        let bound = 3 * one;
+        land.bound_cells(bound);
+        for (n, w) in walks.iter().enumerate().skip(1) {
+            worker.queue.push_back(route(n as u64, w));
+            // The first dungeon planned in again after each other one.
+            worker.queue.push_back(route(100 + n as u64, &walks[0]));
+            let _ = worker.work(None);
+            land.trim_cells();
+            assert!(
+                land.cell_bytes_kept() <= bound,
+                "{} over {bound}",
+                land.cell_bytes_kept()
+            );
+            assert!(land.env_cell(walks[0].0.cell).is_some(), "the first stays");
+        }
+        assert!(
+            land.env_cell(walks[1].0.cell).is_none(),
+            "the longest unused went"
+        );
+        // A block loaded again counts as loaded last: of three, the first loaded again stays
+        // and the second goes when a fourth comes.
+        let plain = self::land(&store);
+        let block = |w: &(Position, Position)| {
+            dereth_primitives::LandblockId(u16::try_from(w.0.cell.0 >> 16).unwrap())
+        };
+        plain.bound_cells(usize::MAX);
+        for w in &walks[..3] {
+            plain.load_block_cells(block(w));
+        }
+        plain.bound_cells(plain.cell_bytes_kept());
+        plain.load_block_cells(block(&walks[0]));
+        plain.load_block_cells(block(&walks[3]));
+        plain.trim_cells();
+        assert!(
+            plain.env_cell(walks[0].0.cell).is_some(),
+            "loaded again, it stays"
+        );
+        assert!(
+            plain.env_cell(walks[1].0.cell).is_none(),
+            "the longest unused went"
+        );
+        // With no bound, every one is kept.
+        let open = land_open(&store, &walks);
+        assert!(walks.iter().all(|w| open.env_cell(w.0.cell).is_some()));
+        assert_eq!(open.cell_bytes_kept(), 0);
+    }
+
+    fn land_open(
+        store: &Arc<RetailDatStore>,
+        walks: &[(Position, Position)],
+    ) -> Arc<DatLandSource> {
+        let mut worker = Worker::new(land(store), store, None).expect("a worker");
+        for (n, w) in walks.iter().enumerate() {
+            worker.queue.push_back(route(n as u64, w));
+        }
+        let _ = worker.work(None);
+        Arc::clone(&worker.land)
+    }
+}
+
+#[cfg(test)]
+mod block_bound_tests {
+    //! Behaviour: none (the planner's land's own memory: its collision blocks within the bound of
+    //! the land it reads beside, let go only between plans, changing no answer)
+    use super::*;
+
+    fn store() -> Arc<RetailDatStore> {
+        Arc::new(dereth_dat::testing::open_store_or_fail())
+    }
+
+    fn land(store: &Arc<RetailDatStore>) -> Arc<DatLandSource> {
+        let region = dereth_world_data::landblock::load_region(store).expect("the region");
+        Arc::new(DatLandSource::new(Arc::clone(store), &region).expect("the land"))
+    }
+
+    /// The middle of land cell `cell`, on the ground.
+    fn at(store: &Arc<RetailDatStore>, cell: u32) -> Position {
+        crate::travel::middle(&land(store), CellId(cell)).expect("a land cell")
+    }
+
+    fn route(id: u64, from: Position, to: Position) -> Job {
+        Job::Route {
+            id,
+            from,
+            to: Goal::Place(to),
+            reach: None,
+            snap: None,
+            from_snap: None,
+        }
+    }
+
+    /// A route's answer: its id, where it was to, and the route or why there is none.
+    type Said = (u64, Option<Position>, Result<(NavPath, bool), NoPath>);
+
+    /// What each answer says, but the time it took.
+    fn said(got: &[Answer]) -> Vec<Said> {
+        got.iter()
+            .map(|a| match a {
+                Answer::Route { id, to, route, .. } => (*id, *to, route.clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// A route planned over landblocks let go under the bound and read again is the same route
+    /// as with every one kept; the land the planner reads beside the bounded one is held to its
+    /// bound between plans.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_route_over_landblocks_let_go_and_read_again_is_the_same_route() {
+        let store = store();
+        let holtburg = (at(&store, 0xA9B4_0019), at(&store, 0xA9B4_001A));
+        let east = (at(&store, 0xB0B4_0019), at(&store, 0xB0B4_001A));
+        let mut answers = Vec::new();
+        let mut held = Vec::new();
+        for bounded in [false, true] {
+            let land = land(&store);
+            if bounded {
+                // Room for one landblock only, in the planner's land beside this one.
+                land.bound_blocks(1);
+            }
+            let mut worker = Worker::new(Arc::clone(&land), &store, None).expect("a worker");
+            let mut got = Vec::new();
+            worker.queue.push_back(route(1, holtburg.0, holtburg.1));
+            worker.queue.push_back(route(2, east.0, east.1));
+            got.extend(worker.work(None));
+            // Holtburg's tiles let go, so its route is planned over its landblocks again.
+            for b in crate::travel::blocks_round(holtburg.0.cell, holtburg.0.cell) {
+                worker.nav.forget_landblock(b.0);
+            }
+            worker.land.trim();
+            held.push(worker.land.cached_block_count());
+            worker.queue.push_back(route(3, holtburg.0, holtburg.1));
+            got.extend(worker.work(None));
+            answers.push(said(&got));
+        }
+        assert!(held[0] > 1 && held[1] == 1, "{held:?}");
+        assert!(answers[0][0].2.is_ok(), "{:?}", answers[0][0]);
+        assert_eq!(answers[0], answers[1]);
+        assert_eq!(answers[1][2].2, answers[1][0].2);
+    }
+
+    /// No landblock is let go part of the way through a plan: one plan reads all it needs and
+    /// keeps them, however small the bound, and the bound is kept at the trim between plans.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn no_landblock_is_let_go_part_of_the_way_through_a_plan() {
+        let store = store();
+        let land = land(&store);
+        land.bound_blocks(1);
+        let mut worker = Worker::new(Arc::clone(&land), &store, None).expect("a worker");
+        worker
+            .queue
+            .push_back(route(1, at(&store, 0xA9B4_0019), at(&store, 0xA9B4_001A)));
+        let got = worker.work(None);
+        assert!(said(&got)[0].2.is_ok(), "{got:?}");
+        let read = worker.land.cached_block_count();
+        assert!(read > 9, "{read} landblocks read and kept through the plan");
+        worker.land.trim();
+        assert_eq!(worker.land.cached_block_count(), 1);
+        assert_eq!(
+            worker.land.block_bytes_kept(),
+            worker
+                .land
+                .block_bytes_kept()
+                .min(dereth_world_data::land_source::BLOCK_ENTRY_COST + 64 * 1024)
+        );
     }
 }

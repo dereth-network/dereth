@@ -382,9 +382,37 @@ api.ui.window = function(t)
 	return setmetatable({ id = node.id }, window_meta)
 end
 -- A line shown briefly at the top of the screen, with the plugin's name.
+api.ui.drag = function(object)
+	hostcall("ui.drag", object)
+end
+
+api.ui.camera = function(control, pressed)
+	return hostcall("ui.camera", control, pressed)
+end
 api.ui.toast = function(text, seconds)
 	return hostcall("ui.toast", text, seconds)
 end
+-- Windows of the plugin's own drawing (`ui.immediate`): each frame's windows and triangles, the
+-- vertices and indices in one buffer (`frame` names their ranges in it); textures by the plugin's
+-- own ids, RGBA in a buffer.
+api.ui.immediate = {
+	frame = function(frame, data)
+		hostcall("ui.immediate.frame", frame, data)
+	end,
+	texture = function(id, width, height, pixels)
+		hostcall("ui.immediate.texture", id, width, height, nil, pixels)
+	end,
+	region = function(id, x, y, width, height, pixels)
+		hostcall("ui.immediate.texture", id, 0, 0, { x, y, width, height }, pixels)
+	end,
+	release = function(id)
+		hostcall("ui.immediate.release", id)
+	end,
+	-- Put text on the clipboard, while one of the plugin's own windows has the focus.
+	copy = function(text)
+		hostcall("ui.immediate.copy", text)
+	end,
+}
 -- What the plugin bar shows the plugin doing: "running", "paused" or "idle".
 api.ui.status = function(s)
 	hostcall("ui.status", s)

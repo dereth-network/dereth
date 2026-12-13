@@ -568,3 +568,23 @@ fn choosing_tell_to_the_selection_keeps_a_tell_that_names_someone() {
     let (typed, _) = tell_chosen_after_typing("/tell Bob, hi");
     assert_eq!(typed.as_deref(), Some("/tell Bob, hi"));
 }
+
+/// The game's status line (chat type `0x1A`: the errors and refusals the game shows a moment in
+/// centered over the view, and a plugin's error line) is shown at the top of the screen, where
+/// this interface shows the game's feedback, whoever printed it; a line of any other type is not.
+#[test]
+fn a_status_line_is_shown_at_the_top_of_the_screen_and_another_line_is_not() {
+    use dereth_horizon::ui::game::ChatLine;
+    let mut h = Harness::new(Default::default());
+    let line = |chat_type, text: &str| ChatLine {
+        chat_type,
+        text: text.into(),
+        window: 0,
+    };
+    let state = GameState {
+        new_chat: vec![line(0x1A, "not here"), line(0, "hello")],
+        ..in_world()
+    };
+    h.frame(&state);
+    assert_eq!(h.ui.hud.notices(), ["not here"]);
+}

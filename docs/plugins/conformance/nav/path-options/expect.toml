@@ -1,0 +1,36 @@
+says = "A walking route planned from elsewhere starts there; one asked to end within a distance of a place no walk reaches ends at the nearest place a walk does, within it; one to a place off the ground the world has loaded ends on that ground on the way there and is not complete; a distance that is not more than 0 and at most 50 metres is refused."
+[case]
+profile = "nav"
+since = "0.12"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted", "world.scripted.loaded", "world.scripted.wall"]
+[scenario]
+world = "scripted"
+seconds = 3
+loaded = [0xA9B4]
+# Four walls round a place twenty metres north.
+[[wall]]
+from = [42.275, 33.791667]
+to = [42.275, 33.808333]
+[[wall]]
+from = [42.275, 33.808333]
+to = [42.291667, 33.808333]
+[[wall]]
+from = [42.291667, 33.808333]
+to = [42.291667, 33.791667]
+[[wall]]
+from = [42.291667, 33.791667]
+to = [42.275, 33.791667]
+[[step]]
+after = 0.5
+say = "/route"
+[expect]
+status = "running"
+console = [
+	"from\ttrue\ttrue\ttrue\ttrue",
+	"near\ttrue\ttrue\ttrue",
+	"walled in\tfalse\tno_route",
+	"unloaded\ttrue\ttrue\ttrue\tfalse",
+	"near 0\tfalse\tnear 60\tfalse",
+]
+moves = []

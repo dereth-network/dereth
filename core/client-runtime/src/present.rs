@@ -103,6 +103,11 @@ pub trait Scene: std::fmt::Debug {
     }
     /// `WorldScene::env_cell_counts().1` — interior draw batches in the viewer's own cell.
     fn interior_batches(&self) -> usize;
+    /// The ambient light the world is drawn with, with and without the floor under it
+    /// ([`SceneMut::set_ambient_floor`]); `None` from a scene that draws no light.
+    fn world_light(&self) -> Option<crate::frame_hook::WorldLight> {
+        None
+    }
 
     // ---------------------------------------------------------------------------------------
     // reads the UI and the HUD make
@@ -167,6 +172,11 @@ pub trait SceneMut: Scene {
     /// nothing in its place.
     fn set_tunnel_shown(&mut self, shown: bool) {
         let _ = shown;
+    }
+    /// A floor under the ambient light the world is drawn with, `0xRRGGBB` (0 for none): each
+    /// channel is drawn at least that bright. Pushed in once a frame, from the frame hook's step.
+    fn set_ambient_floor(&mut self, floor: u32) {
+        let _ = floor;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -649,6 +659,8 @@ pub struct NullPresentationCounts {
     pub draw_overlay: u64,
     /// How many marks the world was last given to draw (a front end's own, such as plugins').
     pub world_marks: u64,
+    /// How many filled triangles the world was last given to draw.
+    pub world_fill_triangles: u64,
 }
 
 /// The presentation a headless `App` gets: it draws nothing and holds no scene, and records what

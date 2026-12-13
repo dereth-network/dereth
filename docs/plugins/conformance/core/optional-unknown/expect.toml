@@ -1,4 +1,9 @@
 says = "A plugin whose manifest lists as optional a capability the host does not know is loaded, and the host answers that it does not have it."
+[case]
+profile = "core"
+since = "0.1"
+game = "dereth"
+needs = []
 [expect]
 status = "running"
 console = ["loaded\tfuture.capability\tfalse"]

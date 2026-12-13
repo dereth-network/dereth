@@ -1,0 +1,11 @@
+id = "conformance.nav-motion-held"
+name = "Conformance: motions held until let go"
+version = "0.1.0"
+api = "0.9"
+entry = "main.lua"
+
+[permissions]
+"act.interactive" = "Steps when you ask."
+
+[capabilities]
+required = ["nav.moveto"]

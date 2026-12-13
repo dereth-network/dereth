@@ -1,0 +1,8 @@
+id = "conformance.answers-gated"
+name = "Conformance: answers gated"
+version = "0.1.0"
+api = "0.16"
+
+[permissions]
+"auto.trade" = "Gives on its own."
+"auto.social" = "Answers the questions put to the character."

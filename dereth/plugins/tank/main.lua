@@ -183,9 +183,22 @@ end
 
 window.build(E)
 
+-- Whether the macro is running, published as `running` on the status board where the host keeps
+-- one, so that a looter hears it change and waits while the macro loots by its own profile.
+local board = host.has("status") and status or nil
+local published = nil
+function E.publish_running()
+	local running = E.running == true
+	if board ~= nil and running ~= published then
+		published = running
+		board.publish("running", running)
+	end
+end
+E.publish_running()
+
 -- Services for the other plugins in this client, as VTank answered UtilityBelt: the meta's state
--- and the settings, read and set; and whether the macro is running, which a looter asks so that it
--- waits while the macro loots by its own profile.
+-- and the settings, read and set; and whether the macro is running, for a plugin that asks
+-- instead, or on a host without the status board.
 services.offer("running", function()
 	return E.running == true
 end)

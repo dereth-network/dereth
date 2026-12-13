@@ -57,6 +57,9 @@ members = [
     "core/plugin-package",
     "core/plugin-wasm",
     "core/plugin-host",
+    # Plugins' folders on disk (packages found, stores, data folders), for the products that keep them.
+    "core/plugin-disk",
+    "core/plugin-immediate",
     "core/plugin-lua",
     # The template of a plugin repository, which the author's tool and the launcher write.
     "core/plugin-template",
@@ -144,6 +147,8 @@ members = [
     # C interface, which a Decal plugin (dereth/decal/plugin, C#) loads. Shipped built for
     # i686-pc-windows-msvc, tested on the host too; nothing else depends on it.
     "dereth/decal/host",
+    # Plugins' HTTPS, which the desktop client and the retail client's host make the same way.
+    "dereth/plugin-net",
     # The web client: the SDK in a browser's Web Worker. Its browser half compiles only for
     # wasm32-unknown-unknown; the host build checks and tests the rest.
     "dereth/web",
@@ -303,7 +308,10 @@ dereth-physics = { path = "core/physics" }
 dereth-plugin = { path = "tools/plugin" }
 dereth-plugin-api = { path = "core/plugin-api" }
 dereth-plugin-host = { path = "core/plugin-host" }
+dereth-plugin-immediate = { path = "core/plugin-immediate" }
 dereth-plugin-lua = { path = "core/plugin-lua" }
+dereth-plugin-disk = { path = "core/plugin-disk" }
+dereth-plugin-net = { path = "dereth/plugin-net" }
 dereth-plugin-package = { path = "core/plugin-package" }
 dereth-plugin-template = { path = "core/plugin-template" }
 dereth-plugin-ui = { path = "dereth/client/crates/plugin-ui" }

@@ -250,6 +250,39 @@ pub mod dereth {
     pub const REPEAT_LAST_MESSAGE: super::ActionId = super::ActionId(0x2000_000B);
     /// Hold to turn the camera round to the character's front (the Horizon interface's camera).
     pub const LOOK_AT_FRONT: super::ActionId = super::ActionId(0x2000_000C);
+    /// Tell the plugins the object under the pointer in the world, changing nothing else: no
+    /// selection, no use. It has no default key.
+    pub const PICK_FOR_PLUGINS: super::ActionId = super::ActionId(0x2000_000D);
+
+    /// The first of the keys the player gives plugins' commands: each of these actions stands for
+    /// one command line of one plugin, which the plugin host keeps by the action's index. They have
+    /// no default key and no row on the key pages; a key is given one through a plugin, after the
+    /// player's gesture.
+    pub const PLUGIN_COMMAND_FIRST: super::ActionId = super::ActionId(0x2000_0100);
+
+    /// How many plugin command keys there are.
+    pub const PLUGIN_COMMANDS: u32 = 64;
+
+    /// The plugin command action at `index`, from 0.
+    #[must_use]
+    pub const fn plugin_command(index: u32) -> Option<super::ActionId> {
+        if index < PLUGIN_COMMANDS {
+            Some(super::ActionId(PLUGIN_COMMAND_FIRST.0 + index))
+        } else {
+            None
+        }
+    }
+
+    /// The index of a plugin command action, or `None` for any other action.
+    #[must_use]
+    pub const fn plugin_command_index(action: super::ActionId) -> Option<u32> {
+        let i = action.0.wrapping_sub(PLUGIN_COMMAND_FIRST.0);
+        if action.0 >= PLUGIN_COMMAND_FIRST.0 && i < PLUGIN_COMMANDS {
+            Some(i)
+        } else {
+            None
+        }
+    }
 }
 
 /// The action names: the enum table the client writes an action out with (field `0x19` of a
@@ -722,6 +755,7 @@ pub mod names {
         (super::dereth::CANCEL.0, "Cancel"),
         (super::dereth::REPEAT_LAST_MESSAGE.0, "RepeatLastMessage"),
         (super::dereth::LOOK_AT_FRONT.0, "LookAtFront"),
+        (super::dereth::PICK_FOR_PLUGINS.0, "PickForPlugins"),
     ];
 
     /// Every named action: the retail table, then this client's own.
@@ -760,6 +794,23 @@ mod tests {
         assert!(!Action::end(a).is_start());
         assert!(Action::end(a).extent == 0.0);
         assert_eq!(Action::repeat(a, 2).repeats, 2);
+    }
+
+    #[test]
+    fn a_plugin_command_action_and_its_index_round_trip_within_the_range() {
+        use super::dereth::{plugin_command, plugin_command_index, PLUGIN_COMMANDS};
+        for i in [0, 1, PLUGIN_COMMANDS - 1] {
+            let a = plugin_command(i).expect("in range");
+            assert_eq!(plugin_command_index(a), Some(i));
+        }
+        assert_eq!(plugin_command(PLUGIN_COMMANDS), None);
+        assert_eq!(plugin_command_index(super::dereth::PICK_FOR_PLUGINS), None);
+        assert_eq!(
+            plugin_command_index(ActionId(
+                super::dereth::PLUGIN_COMMAND_FIRST.0 + PLUGIN_COMMANDS
+            )),
+            None
+        );
     }
 
     #[test]

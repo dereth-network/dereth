@@ -1,4 +1,9 @@
 says = "A trade and a salvage end at the server's word: the vendor's wares open, an item is sold, five of a stackable are bought (the stack the vendor's list gives it, not one), and an item salvaged leaves the pack for a bag of its material; a loot profile's salvage combining reads as its ranges."
+[case]
+profile = "core"
+since = "0.7"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 8

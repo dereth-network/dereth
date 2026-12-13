@@ -14,13 +14,37 @@ dereth_testkit::scenarios! {
     scenario_a_path_move_a_locked_door_stops_says_which_door_and_why => a_path_move_a_locked_door_stops_says_which_door_and_why ["plugins.nav.a-path-move-opens-a-shut-door-on-its-way"],
     scenario_the_tank_runs_a_bendy_stretch_of_its_route_in_one_move => the_tank_runs_a_bendy_stretch_of_its_route_in_one_move ["plugins.samples.the-tank-runs-through-its-routes-plain-waypoints"],
     scenario_the_tank_runs_through_its_routes_plain_waypoints => the_tank_runs_through_its_routes_plain_waypoints ["plugins.samples.the-tank-runs-through-its-routes-plain-waypoints"],
+    scenario_a_jump_with_no_charge_leaps_in_its_own_frame_behind => a_jump_with_no_charge_leaps_in_its_own_frame_behind ["plugins.nav.a-jump-faces-its-heading-charges-for-the-time-asked-and-leaps-the-way-held"],
+    scenario_a_move_turning_as_it_runs_never_turns_back_behind => a_move_turning_as_it_runs_never_turns_back_behind ["plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp"],
+}
+
+/// Frames a second of a client behind, which paces itself to about ten.
+const BEHIND: f64 = 10.0;
+
+/// [`frames_until`] at a client behind's frames.
+fn behind_until(run: &mut PluginRun, secs: u32, done: impl Fn(&PluginRun) -> bool) {
+    for _ in 0..secs * 10 {
+        if done(run) {
+            return;
+        }
+        run.advance(1.0 / BEHIND);
+    }
+    panic!(
+        "not within {secs} s: {:?}; {:?}",
+        run.console(ID),
+        run.moves()
+    );
 }
 
 const ID: &str = "test.routes";
 
 /// A scripted world with a plugin of `main` in it, the player about to type.
 fn plugin(main: &str) -> PluginRun {
-    let mut run = PluginRun::new();
+    plugin_on(PluginRun::new(), main)
+}
+
+/// [`plugin`] on `run`.
+fn plugin_on(mut run: PluginRun, main: &str) -> PluginRun {
     run.load(dereth_plugin_host::Package {
         origin: "routes".into(),
         files: [
@@ -489,4 +513,51 @@ fn the_tank_runs_through_its_routes_plain_waypoints() {
     assert_eq!(count(&run, "let go forward"), 1, "{:?}", run.moves());
     assert!(!run.moves().iter().any(|m| m.starts_with("autorun")));
     note_asserted("plugins.samples.the-tank-runs-through-its-routes-plain-waypoints");
+}
+
+/// At a client behind's ten frames a second, a jump with no charge is pressed and let go in the
+/// same frame: it leaps charged for no time, as it does at any rate.
+fn a_jump_with_no_charge_leaps_in_its_own_frame_behind() {
+    let mut run = plugin_on(
+        PluginRun::new().with_frame_rate(BEHIND),
+        r#"
+commands.add("up", "a jump straight up", function()
+	task.spawn(function()
+		local ok = pawait(nav.jump({}))
+		print("up", ok)
+	end)
+end)
+"#,
+    );
+    run.type_line("/up");
+    behind_until(&mut run, 5, |r| said(r, "up\ttrue"));
+    assert_eq!(run.moves(), ["hold jump", "let go jump", "leap 0.0 s up"]);
+    note_asserted(
+        "plugins.nav.a-jump-faces-its-heading-charges-for-the-time-asked-and-leaps-the-way-held",
+    );
+}
+
+/// At a client behind's ten frames a second, a move to a place 30° off the way the character faces
+/// turns as it runs with its turn key held, and lets go of it once a frame has turned it past its
+/// way, setting the rest at once rather than turning back with the other key.
+fn a_move_turning_as_it_runs_never_turns_back_behind() {
+    let mut run = plugin_on(
+        PluginRun::new().with_frame_rate(BEHIND),
+        r#"
+commands.add("go", "ten metres, 30 degrees right", function()
+	task.spawn(function()
+		local me = game.player.position
+		local r = await(nav.move_to({ ns = me.ns + 10 * math.cos(math.rad(30)) / 240, ew = me.ew + 10 * math.sin(math.rad(30)) / 240 }, 1))
+		print("there", r.distance <= 1)
+	end)
+end)
+"#,
+    );
+    run.type_line("/go");
+    behind_until(&mut run, 20, |r| said(r, "there\ttrue"));
+    assert_eq!(
+        run.moves(),
+        ["autorun on", "hold turn_right", "let go turn_right"]
+    );
+    note_asserted("plugins.nav.a-move-turns-as-it-runs-and-stops-to-turn-only-when-sharp");
 }

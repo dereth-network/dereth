@@ -58,7 +58,7 @@ use dereth_client_net::client_session::testing::capture::{peer, Datagram};
 use dereth_client_net::client_session::{SessionEvent, SessionState};
 use dereth_client_runtime::frame_hook::{
     claim_line, outcomes_of, ExtensionCommand, HookFrame, NavKey, NavRequest, Outcome, Places,
-    SessionFacts, SessionPhase, SessionRequest, StreamPlaces, WireMessage,
+    SessionFacts, SessionPhase, SessionRequest, StreamPlaces, WireMessage, WorldLight,
 };
 use dereth_client_runtime::hud::Hud;
 use dereth_client_runtime::interaction::Interaction;
@@ -141,14 +141,39 @@ impl dereth_plugin_api::engine::ScriptEngine for WorkLuau {
     }
 }
 
+/// Fail the test when an event a run delivered, or a result an operation answered, since the last
+/// check is not the shape the schema declares ([`dereth_plugin_api::checked`]).
+pub use dereth_plugin_api::checked::assert_shapes;
+/// An engine whose plugins' events and answers are held to the schema; every engine a run builds is
+/// one of these.
+pub use dereth_plugin_api::checked::Checked;
+
 /// How long the scripted server takes to answer, in seconds.
 pub const SCRIPTED_LATENCY: f64 = 0.1;
 
 /// How long the scripted server takes to answer an attack: the swing, in seconds.
 pub const SCRIPTED_SWING: f64 = 1.0;
 
+/// How long the scripted character takes to stoop for an item in the world at peace, and as long
+/// again to rise, in seconds, where the run plays pickups ([`PluginRun::with_pickup_motion`]):
+/// about the character's own pickup. The server holds the character this long after the item
+/// arrives, whatever the stance.
+pub const SCRIPTED_PICKUP: f64 = 0.75;
+
+/// How long the scripted character takes to stoop for an item, and to rise, in any stance but
+/// peace, in seconds: longer than at peace, as the character's own pickup in the magic stance is.
+pub const SCRIPTED_PICKUP_IN_STANCE: f64 = 1.3;
+
+/// How long the scripted character's body plays a change of stance, in seconds, where the run
+/// plays it ([`PluginRun::with_stance_motion`]): about the character's own change from peace to
+/// the magic stance.
+pub const SCRIPTED_STANCE: f64 = 0.8;
+
 /// The scripted world's character's object id.
 pub const SCRIPTED_PLAYER: u32 = 0x5000_0001;
+
+/// `YoureTooBusy`: the server's refusal of what it cannot do while it holds the character busy.
+const TOO_BUSY: u32 = 0x001D;
 
 /// The name of the world a run reports to the host.
 pub const WORLD_NAME: &str = "Conformance";
@@ -201,9 +226,27 @@ pub struct ScriptedPlaces {
     /// steps off one, moving across it, but no walking route takes it, and a journey that only a
     /// drop off it would carry on fails, naming the drop.
     pub ledges: Vec<(Position, Position, f64)>,
+    /// The ceilings, each a level rectangle between two corners on the ground, at a height: a
+    /// ray or a shot meets one, and nothing else does.
+    pub ceilings: Vec<(Position, Position, f64)>,
+    /// The rooms: what `nav.rooms` answers.
+    pub rooms: Vec<ScriptedRoom>,
     /// The objects out of the world: held by id, but standing in no cell, so not drawn.
     pub out_of_world: std::collections::BTreeSet<u32>,
+    /// The objects that are creatures: a line of sight asked to stop at creatures stops at each,
+    /// within [`CREATURE_RADIUS`] of it.
+    pub creatures: std::collections::BTreeSet<u32>,
+    /// The landblocks the world has loaded, where it says (`None`: all of them). A line of sight
+    /// with an end off them cannot be told, and a walking route to a place off them ends on them.
+    pub loaded: Option<std::collections::BTreeSet<u16>>,
 }
+
+/// How near a creature's middle a line of sight asked to stop at creatures comes before it is
+/// blocked, metres.
+pub const CREATURE_RADIUS: f64 = 0.5;
+
+/// The item-type bit of a creature.
+const CREATURE_TYPE: u32 = dereth_rules::weenie::item_type::CREATURE;
 
 /// How near a closed door's middle the character comes before it stops the character, metres.
 pub const DOOR_RADIUS: f64 = 1.0;
@@ -215,6 +258,29 @@ pub const WALL_REACH: f64 = 0.4;
 fn flat(p: &Position) -> (f64, f64) {
     let (x, y, _) = dereth_plugin_host::places::global(p);
     (x, y)
+}
+
+/// How high a wall of the scripted world stands, from either end: `None` for one as high as
+/// anything (its ends on the ground).
+fn wall_top(end: &Position) -> Option<f64> {
+    let top = f64::from(end.frame.origin.z);
+    (top > 0.0).then_some(top)
+}
+
+/// Whether a line at height `z` where it crosses the wall ending at `end` meets it, a sphere of
+/// radius `r` about it: under its top, or any height for a wall with none.
+fn under_top(end: &Position, z: f64, r: f64) -> bool {
+    wall_top(end).is_none_or(|top| z < top + r)
+}
+
+/// A room of the scripted world: a rectangle on the ground between two corners, its floor's
+/// height, and the cell it is, where the case names one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedRoom {
+    pub from: Position,
+    pub to: Position,
+    pub floor: f64,
+    pub cell: Option<u32>,
 }
 
 /// The distance from the point `p` to the segment `a`–`b`, on the ground.
@@ -273,21 +339,336 @@ impl Places for ScriptedPlaces {
     }
 
     fn sight(&self, from: &Position, to: &Position) -> Option<bool> {
+        if !self.is_loaded(from) || !self.is_loaded(to) {
+            return None;
+        }
         let (a, b) = (flat(from), flat(to));
+        let (za, zb) = (f64::from(from.frame.origin.z), f64::from(to.frame.origin.z));
         let walled = self
             .walls
             .iter()
             .chain(&self.screens)
-            .any(|(c, d)| segments_cross(a, b, flat(c), flat(d)));
+            .any(|(c, d)| match wall_top(c) {
+                None => segments_cross(a, b, flat(c), flat(d)),
+                Some(_) => crossing_along(a, b, flat(c), flat(d))
+                    .is_some_and(|t| under_top(c, za + (zb - za) * t, 0.0)),
+            });
         let door = self
             .closed_doors
             .values()
             .any(|d| point_segment_distance(flat(d), a, b) < DOOR_RADIUS);
         Some(!walled && !door)
     }
+
+    fn sight_detail(
+        &self,
+        from: &Position,
+        to: &Position,
+        ask: &dereth_client_runtime::frame_hook::SightAsk,
+    ) -> Option<dereth_client_runtime::frame_hook::SightSeen> {
+        if !self.is_loaded(from) || !self.is_loaded(to) {
+            return None;
+        }
+        let (a, b) = (flat(from), flat(to));
+        let margin = f64::from(ask.margin);
+        // How far along the line (0 to 1) it comes nearest `p`.
+        let along = |p: (f64, f64)| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = (dx * dx + dy * dy).max(f64::EPSILON);
+            (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+        };
+        let (za, zb) = (f64::from(from.frame.origin.z), f64::from(to.frame.origin.z));
+        let mut first: Option<(f64, Option<u32>)> = None;
+        let mut take = |t: f64, object: Option<u32>| {
+            if first.is_none_or(|(f, _)| t < f) {
+                first = Some((t, object));
+            }
+        };
+        for (wc, wd) in self.walls.iter().chain(&self.screens) {
+            let (c, d) = (flat(wc), flat(wd));
+            if let Some(t) = crossing_along(a, b, c, d) {
+                if under_top(wc, za + (zb - za) * t, margin) {
+                    take(t, None);
+                }
+            } else if wall_top(wc).is_some() {
+                // A low wall's ends a line passes beside are under it or over it: nothing kept.
+            } else if margin > 0.0 && segment_distance(a, b, c, d) < margin {
+                // Past the wall's end, within the margin: blocked at its nearer end.
+                let end = if point_segment_distance(c, a, b) <= point_segment_distance(d, a, b) {
+                    c
+                } else {
+                    d
+                };
+                take(along(end), None);
+            }
+        }
+        let except = |id: &u32| ask.except.contains(&ObjectId(*id));
+        for (id, d) in &self.closed_doors {
+            let d = flat(d);
+            if !except(id) && point_segment_distance(d, a, b) < DOOR_RADIUS + margin {
+                take(along(d), Some(*id));
+            }
+        }
+        if ask.creatures {
+            for id in self.creatures.iter().filter(|id| !except(id)) {
+                let Some(p) = self.objects.get(id).map(flat) else {
+                    continue;
+                };
+                if point_segment_distance(p, a, b) < CREATURE_RADIUS + margin {
+                    take(along(p), Some(*id));
+                }
+            }
+        }
+        let Some((t, object)) = first else {
+            return Some(dereth_client_runtime::frame_hook::SightSeen {
+                clear: true,
+                at: None,
+                object: None,
+            });
+        };
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let at = {
+            use dereth_plugin_host::places::{from_coords, ORIGIN, UNIT};
+            from_coords(
+                y / UNIT - ORIGIN,
+                x / UNIT - ORIGIN,
+                f64::from(from.frame.origin.z),
+            )
+        };
+        Some(dereth_client_runtime::frame_hook::SightSeen {
+            clear: false,
+            at,
+            object: object.map(ObjectId),
+        })
+    }
+
+    fn ray(
+        &self,
+        from: &Position,
+        to: &Position,
+        radius: f32,
+    ) -> Option<Option<dereth_client_runtime::frame_hook::RayHit>> {
+        use dereth_client_runtime::frame_hook::{RayHit, RayWhat};
+        use dereth_primitives::Vec3;
+        if !self.is_loaded(from) || !self.is_loaded(to) {
+            return None;
+        }
+        let (a, b) = (flat(from), flat(to));
+        let (za, zb) = (f64::from(from.frame.origin.z), f64::from(to.frame.origin.z));
+        let r = f64::from(radius);
+        let back = |p: (f64, f64)| {
+            let (dx, dy) = (a.0 - p.0, a.1 - p.1);
+            let len = dereth_primitives::num::math::hypot(dx, dy).max(f64::EPSILON);
+            #[allow(clippy::cast_possible_truncation)] // LINT-OK: a unit vector
+            Vec3::new((dx / len) as f32, (dy / len) as f32, 0.0)
+        };
+        let along = |p: (f64, f64)| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = (dx * dx + dy * dy).max(f64::EPSILON);
+            (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+        };
+        let mut first: Option<(f64, RayWhat, Vec3)> = None;
+        let mut take = |t: f64, what: RayWhat, normal: Vec3| {
+            if first.is_none_or(|(f, ..)| t < f) {
+                first = Some((t, what, normal));
+            }
+        };
+        for (wc, wd) in self.walls.iter().chain(&self.screens) {
+            let (c, d) = (flat(wc), flat(wd));
+            if let Some(t) =
+                crossing_along(a, b, c, d).filter(|t| under_top(wc, za + (zb - za) * t, r))
+            {
+                // The wall's face toward the ray's start.
+                let (wx, wy) = (d.0 - c.0, d.1 - c.1);
+                let len = dereth_primitives::num::math::hypot(wx, wy).max(f64::EPSILON);
+                let (mut nx, mut ny) = (-wy / len, wx / len);
+                if nx * (a.0 - c.0) + ny * (a.1 - c.1) < 0.0 {
+                    (nx, ny) = (-nx, -ny);
+                }
+                #[allow(clippy::cast_possible_truncation)] // LINT-OK: a unit vector
+                take(t, RayWhat::Wall, Vec3::new(nx as f32, ny as f32, 0.0));
+            }
+        }
+        for (id, d) in &self.closed_doors {
+            let d = flat(d);
+            if point_segment_distance(d, a, b) < DOOR_RADIUS + r {
+                take(along(d), RayWhat::Object(ObjectId(*id)), back(d));
+            }
+        }
+        if za >= 0.0 && zb < 0.0 {
+            take(za / (za - zb), RayWhat::Ground, Vec3::new(0.0, 0.0, 1.0));
+        }
+        // A ceiling: the sphere's top meets it rising, or its bottom coming down onto it.
+        for (c, d, height) in &self.ceilings {
+            let (c, d) = (flat(c), flat(d));
+            let inside = |t: f64| {
+                let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                (c.0.min(d.0)..=c.0.max(d.0)).contains(&x)
+                    && (c.1.min(d.1)..=c.1.max(d.1)).contains(&y)
+            };
+            let under = height - r;
+            let over = height + r;
+            if za < under && zb >= under {
+                let t = (under - za) / (zb - za);
+                if inside(t) {
+                    take(t, RayWhat::Wall, Vec3::new(0.0, 0.0, -1.0));
+                }
+            } else if za > over && zb <= over {
+                let t = (za - over) / (za - zb);
+                if inside(t) {
+                    take(t, RayWhat::Wall, Vec3::new(0.0, 0.0, 1.0));
+                }
+            }
+        }
+        let Some((t, what, normal)) = first else {
+            return Some(None);
+        };
+        let at = Self::place_at(
+            a.0 + (b.0 - a.0) * t,
+            a.1 + (b.1 - a.1) * t,
+            za + (zb - za) * t,
+        )?;
+        Some(Some(RayHit {
+            at,
+            what,
+            normal: Some(normal),
+        }))
+    }
+
+    fn walk_straight(
+        &self,
+        from: &Position,
+        to: &Position,
+    ) -> Option<dereth_client_runtime::frame_hook::WalkSeen> {
+        use dereth_client_runtime::frame_hook::{WalkSeen, WalkWhy};
+        if !self.is_loaded(from) || !self.is_loaded(to) {
+            return None;
+        }
+        let (a, b) = (flat(from), flat(to));
+        let len = dereth_primitives::num::math::hypot(b.0 - a.0, b.1 - a.1).max(f64::EPSILON);
+        let along = |p: (f64, f64)| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (len * len)).clamp(0.0, 1.0)
+        };
+        // How far along the walk it stops: `reach` metres short of where it meets something.
+        let mut first: Option<(f64, WalkWhy)> = None;
+        let mut take = |t: f64, reach: f64, why: WalkWhy| {
+            let t = (t - reach / len).max(0.0);
+            if first.is_none_or(|(f, _)| t < f) {
+                first = Some((t, why));
+            }
+        };
+        for (c, d) in &self.walls {
+            let (c, d) = (flat(c), flat(d));
+            if let Some(t) = crossing_along(a, b, c, d) {
+                take(t, WALL_REACH, WalkWhy::Wall);
+            } else if point_segment_distance(b, c, d) < WALL_REACH {
+                take(
+                    1.0,
+                    WALL_REACH - point_segment_distance(b, c, d),
+                    WalkWhy::Wall,
+                );
+            }
+        }
+        for (id, d) in &self.closed_doors {
+            let d = flat(d);
+            let gap = point_segment_distance(d, a, b);
+            if gap < DOOR_RADIUS {
+                let back = (DOOR_RADIUS * DOOR_RADIUS - gap * gap).sqrt();
+                take(along(d), back, WalkWhy::Object(ObjectId(*id)));
+            }
+        }
+        for (c, d, _) in &self.ledges {
+            if let Some(t) = crossing_along(a, b, flat(c), flat(d)) {
+                take(t, 0.0, WalkWhy::Drop);
+            }
+        }
+        Some(match first {
+            None => WalkSeen {
+                clear: true,
+                stop: None,
+                why: None,
+            },
+            Some((t, why)) => WalkSeen {
+                clear: false,
+                stop: Self::place_at(
+                    a.0 + (b.0 - a.0) * t,
+                    a.1 + (b.1 - a.1) * t,
+                    f64::from(from.frame.origin.z),
+                ),
+                why: Some(why),
+            },
+        })
+    }
+
+    fn stand(&self, at: &Position, within: f32) -> Option<Option<Position>> {
+        if !self.is_loaded(at) {
+            return None;
+        }
+        let p = flat(at);
+        if self.clear_to_stand(p) {
+            return Some(Self::place_at(p.0, p.1, 0.0));
+        }
+        let within = f64::from(within);
+        let mut r = 0.1;
+        while r <= within + 1e-9 {
+            for k in 0..32_u8 {
+                let (sin, cos) = dereth_primitives::num::math::sin_cos(
+                    f64::from(k) * std::f64::consts::TAU / 32.0,
+                );
+                let q = (p.0 + r * sin, p.1 + r * cos);
+                if self.clear_to_stand(q) {
+                    return Some(Self::place_at(q.0, q.1, 0.0));
+                }
+            }
+            r += 0.1;
+        }
+        Some(None)
+    }
 }
 
 impl ScriptedPlaces {
+    /// The outdoor place at the point `(x, y)` (metres from the world's corner), at height `z`.
+    fn place_at(x: f64, y: f64, z: f64) -> Option<Position> {
+        use dereth_plugin_host::places::{from_coords, ORIGIN, UNIT};
+        from_coords(y / UNIT - ORIGIN, x / UNIT - ORIGIN, z)
+    }
+
+    /// Whether a body can stand at the ground point `p`: clear of every wall's reach and every
+    /// closed door's.
+    fn clear_to_stand(&self, p: (f64, f64)) -> bool {
+        self.walls
+            .iter()
+            .all(|(c, d)| point_segment_distance(p, flat(c), flat(d)) >= WALL_REACH)
+            && self.closed_doors.values().all(|d| {
+                ((flat(d).0 - p.0).powi(2) + (flat(d).1 - p.1).powi(2)).sqrt() >= DOOR_RADIUS
+            })
+    }
+}
+
+/// How far along `a`–`b` (0 to 1) it crosses `c`–`d`, on the ground; `None` where it does not.
+#[must_use]
+pub fn crossing_along(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> Option<f64> {
+    let (r, s) = ((b.0 - a.0, b.1 - a.1), (d.0 - c.0, d.1 - c.1));
+    let den = r.0 * s.1 - r.1 * s.0;
+    if den.abs() <= f64::EPSILON {
+        return None;
+    }
+    let (qx, qy) = (c.0 - a.0, c.1 - a.1);
+    let t = (qx * s.1 - qy * s.0) / den;
+    let u = (qx * r.1 - qy * r.0) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
+}
+
+impl ScriptedPlaces {
+    /// Whether `p` stands on a landblock the world has loaded.
+    #[must_use]
+    pub fn is_loaded(&self, p: &Position) -> bool {
+        #[allow(clippy::cast_possible_truncation)] // LINT-OK: a cell id's top half is its landblock
+        let block = (p.cell.0 >> 16) as u16;
+        self.loaded.as_ref().is_none_or(|l| l.contains(&block))
+    }
+
     /// Whether a wall stops a move on the ground from `a` to `b` (metres from the world's corner):
     /// the move crosses it, or ends within [`WALL_REACH`] of it.
     fn walled(&self, a: (f64, f64), b: (f64, f64)) -> bool {
@@ -334,19 +715,33 @@ impl ScriptedPlaces {
     }
 
     /// The way the held controls move the character, as a bearing off its heading, and the pace
-    /// they move it at; `None` when they move it nowhere.
+    /// they move it at; `None` when they move it nowhere. Forward or backward with a strafe held
+    /// beside it goes between the two, a diagonal, at the forward or backward pace.
     fn held_way(&self) -> Option<(f64, f64)> {
         let walk = self.held.contains(&NavKey::Walk);
-        if self.held.contains(&NavKey::Forward) {
-            Some((0.0, if walk { WALK_SPEED } else { RUN_SPEED }))
-        } else if self.held.contains(&NavKey::Backward) {
-            Some((180.0, WALK_SPEED))
-        } else if self.held.contains(&NavKey::StrafeRight) {
-            Some((90.0, WALK_SPEED))
+        let side: Option<f64> = if self.held.contains(&NavKey::StrafeRight) {
+            Some(90.0)
         } else if self.held.contains(&NavKey::StrafeLeft) {
-            Some((270.0, WALK_SPEED))
+            Some(-90.0)
         } else {
             None
+        };
+        // Forward (and how fast), or backward.
+        let along: Option<(bool, f64)> = if self.held.contains(&NavKey::Forward) {
+            Some((true, if walk { WALK_SPEED } else { RUN_SPEED }))
+        } else if self.held.contains(&NavKey::Backward) {
+            Some((false, WALK_SPEED))
+        } else {
+            None
+        };
+        match (along, side) {
+            // Halfway between: forward and right is 45°, backward and right 135°.
+            (Some((true, pace)), Some(s)) => Some(((s / 2.0).rem_euclid(360.0), pace)),
+            (Some((false, pace)), Some(s)) => Some((180.0 - s / 2.0, pace)),
+            (Some((true, pace)), None) => Some((0.0, pace)),
+            (Some((false, pace)), None) => Some((180.0, pace)),
+            (None, Some(s)) => Some((s.rem_euclid(360.0), WALK_SPEED)),
+            (None, None) => None,
         }
     }
 
@@ -365,9 +760,20 @@ impl ScriptedPlaces {
             return Some(match self.held_way() {
                 Some((off, _)) => {
                     self.shift(heading + off, leap_distance(charge));
-                    let way = match self.held.iter().find(|k| **k != NavKey::Walk) {
-                        Some(k) => nav_key_name(*k),
-                        None => "up",
+                    let ways: Vec<&str> = [
+                        NavKey::Forward,
+                        NavKey::Backward,
+                        NavKey::StrafeLeft,
+                        NavKey::StrafeRight,
+                    ]
+                    .into_iter()
+                    .filter(|k| self.held.contains(k))
+                    .map(nav_key_name)
+                    .collect();
+                    let way = if ways.is_empty() {
+                        "up".to_owned()
+                    } else {
+                        ways.join(" ")
                     };
                     format!("leap {charge:.1} s {way}")
                 }
@@ -499,6 +905,8 @@ pub struct ScriptedObject {
     pub stack: Option<u16>,
     /// The icon effects (1: magical).
     pub effects: Option<u32>,
+    /// Its icon, as its public description gives it; none: 0.
+    pub icon: Option<u32>,
     /// What an appraisal tells: integer properties and spells.
     pub ints: Vec<(u32, i32)>,
     pub spells: Vec<u32>,
@@ -534,17 +942,157 @@ pub struct ScriptedObject {
     pub target_type: Option<u32>,
     /// A vendor: used, it shows its wares, the objects in it.
     pub vendor: Option<ScriptedVendor>,
+    /// How many a vendor has of it, for an object a vendor sells; none: without end.
+    pub stock: Option<i32>,
     /// Used on with an item, it is remade as the server remakes a training weapon an oil is poured
     /// on: it and the item used are gone, and a new item of this name comes into the pack.
     pub remade_as: Option<String>,
 }
 
 /// A vendor of the scripted world: used, it shows its wares (the objects in it, each sold at its
-/// value without end), and it buys what its item types cover, paying the item's value.
+/// A contract of the scripted world's contract table, as the game's data holds one: its text, who
+/// starts and ends it and where they stand, where the quest takes place, and whether it can be done
+/// again and has a timer of its own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScriptedContract {
+    pub id: u32,
+    pub name: String,
+    pub description: String,
+    /// A step's words, `%d` the step.
+    pub progress: String,
+    pub start: String,
+    pub finish: String,
+    pub start_at: Option<dereth_primitives::Position>,
+    pub finish_at: Option<dereth_primitives::Position>,
+    pub area_at: Option<dereth_primitives::Position>,
+    pub repeats: bool,
+    pub timed: bool,
+}
+
+/// What the scripted server sends of a contract the character holds: its stage and the seconds
+/// left on its own timer and before it can be done again (none running when absent), or that it
+/// is taken away.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ScriptedTracker {
+    pub id: u32,
+    pub stage: u32,
+    pub done_in: Option<f64>,
+    pub repeats_in: Option<f64>,
+    pub remove: bool,
+}
+
+/// What a server sends for a timer that is not running: the least time span, in seconds.
+pub const NO_CONTRACT_TIMER: f64 = -922_337_203_685.477_6;
+
+impl ScriptedTracker {
+    fn wire(self) -> dereth_protocol::social::ContractTracker {
+        dereth_protocol::social::ContractTracker {
+            version: 0,
+            contract_id: self.id,
+            contract_stage: self.stage,
+            time_when_done: self.done_in.unwrap_or(NO_CONTRACT_TIMER),
+            time_when_repeats: self.repeats_in.unwrap_or(NO_CONTRACT_TIMER),
+        }
+    }
+
+    /// The server's message carrying this one contract.
+    fn event(self) -> SessionEvent {
+        ui_event(&dereth_protocol::social::SocialSendClientContractTracker {
+            tracker: self.wire(),
+            delete_contract: i32::from(self.remove),
+            set_as_display_contract: 0,
+        })
+    }
+}
+
+/// The scripted world's contracts as the game's contract table holds them.
+fn contract_table(contracts: &[ScriptedContract]) -> dereth_assets::tables::ContractTable {
+    // No place is a zero cell, as the game's data writes one.
+    let place = |p: Option<dereth_primitives::Position>| {
+        p.unwrap_or_else(|| {
+            dereth_primitives::Position::new(
+                dereth_primitives::CellId(0),
+                dereth_primitives::Frame::new(
+                    dereth_primitives::Vec3::new(0.0, 0.0, 0.0),
+                    dereth_primitives::Quat::IDENTITY,
+                ),
+            )
+        })
+    };
+    dereth_assets::tables::ContractTable {
+        id: dereth_primitives::DataId(0x0E00_001D),
+        buckets: 64,
+        contracts: contracts
+            .iter()
+            .map(|c| {
+                let flag = |on: bool, what: &str| {
+                    if on {
+                        format!("{}_{what}", c.id)
+                    } else {
+                        String::new()
+                    }
+                };
+                (
+                    c.id,
+                    dereth_assets::tables::Contract {
+                        version: 0,
+                        contract_id: c.id,
+                        strings: [
+                            c.name.clone(),
+                            c.description.clone(),
+                            c.progress.clone(),
+                            c.start.clone(),
+                            c.finish.clone(),
+                            String::new(),
+                            format!("{}_started", c.id),
+                            format!("{}_finished", c.id),
+                            String::new(),
+                            flag(c.timed, "timer"),
+                            flag(c.repeats, "repeat"),
+                        ],
+                        location_npc_start: place(c.start_at),
+                        location_npc_end: place(c.finish_at),
+                        location_quest_area: place(c.area_at),
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+/// How the scripted server answers a command it does not have.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnknownCommands {
+    /// With a line naming it (`Unknown command: <name>`), as the reference servers do.
+    Named,
+    /// With a line that does not name it (`Unknown command!`).
+    Bare,
+    /// Not at all: the scripted server's way unless a run says otherwise.
+    #[default]
+    Silent,
+}
+
+/// How the scripted server answers `@myquests`: each line, and the seconds between two lines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuestListAnswer {
+    pub lines: Vec<String>,
+    pub gap: f64,
+}
+
+/// A vendor: used, it shows its stock (the objects whose container it is, each priced at its
+/// value times its rate, without end unless the object gives its stock), and it buys what its item
+/// types cover, paying the item's value.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScriptedVendor {
     /// The item types it buys.
     pub buys: u32,
+    /// What it charges, as a multiple of an item's value (1 unless given).
+    pub sell_rate: Option<f32>,
+    /// What it pays, as a multiple of an item's value, as its profile tells (1 unless given).
+    pub buy_rate: Option<f32>,
+    /// The item it takes as payment instead of pyreals: its name and its kind number. What the
+    /// player holds of it is the stacks of that name in the pack.
+    pub currency: Option<(String, u32)>,
 }
 
 /// A salvage bag holds at most this many units.
@@ -581,14 +1129,33 @@ impl Scripted {
         self.objects.iter().find(|o| o.id == id.0)
     }
 
+    /// How many of the item named `name` the character holds: its stacks in the pack.
+    fn held(&self, name: &str) -> i32 {
+        self.objects
+            .iter()
+            .filter(|o| o.container == Some(self.player) && o.name == name)
+            .map(|o| i32::from(o.stack.unwrap_or(1)))
+            .sum()
+    }
+
     /// A vendor's wares (`Vendor_VendorInfo`, `0x0062`): the objects in it, each sold without
     /// end, and what it buys. Sent when the vendor is used, and again after each sale or purchase.
+    ///
+    /// With a currency, it tells what the character holds of it plus `spent`, what the purchase it
+    /// answers just cost, as ACE does (the client takes that purchase off itself).
     fn vendor_info(
         &self,
         vendor: ObjectId,
-        v: ScriptedVendor,
+        v: &ScriptedVendor,
+        spent: i32,
     ) -> dereth_protocol::trade::VendorInfo {
         use dereth_protocol::trade::{ItemProfile, VendorInfo, VendorProfile};
+        let (trade_id, trade_num, trade_name) = v
+            .currency
+            .as_ref()
+            .map_or((0, 0, String::new()), |(name, wcid)| {
+                (*wcid, self.held(name) + spent, name.clone())
+            });
         VendorInfo {
             merchant_id: vendor,
             profile: VendorProfile {
@@ -596,16 +1163,18 @@ impl Scripted {
                 min_value: 0,
                 max_value: -1,
                 magic: 1,
-                buy_price: 1.0,
-                sell_price: 1.0,
-                ..VendorProfile::default()
+                buy_price: v.buy_rate.unwrap_or(1.0),
+                sell_price: v.sell_rate.unwrap_or(1.0),
+                trade_id,
+                trade_num,
+                trade_name,
             },
             items: self
                 .objects
                 .iter()
                 .filter(|o| o.container == Some(vendor.0))
                 .map(|o| ItemProfile {
-                    amount: -1,
+                    amount: o.stock.unwrap_or(-1),
                     iid: ObjectId(o.id),
                     pwd: Some(stock_pwd(o)),
                 })
@@ -680,6 +1249,23 @@ impl Scripted {
                 slot: m.slot,
                 container_properties: 0,
             })],
+            // A gift to someone the world does not hold is refused, as a server refuses it: it says
+            // the target is not found and that the item's move failed, and the item stays.
+            Request::GiveObjectRequest(m)
+                if m.target.0 != self.player && self.object(m.target).is_none() =>
+            {
+                vec![
+                    ui_event(&dereth_protocol::comms::CommunicationTransientString {
+                        text: "Target not found!".into(),
+                    }),
+                    ui_event(
+                        &dereth_protocol::objects::CharacterServerSaysAttemptFailed {
+                            object: m.item,
+                            reason: 0,
+                        },
+                    ),
+                ]
+            }
             // A gift is taken: it goes into whoever it was given to.
             Request::GiveObjectRequest(m) => vec![ui_event(&ItemServerSaysContainId {
                 item: m.item,
@@ -689,8 +1275,8 @@ impl Scripted {
             })],
             Request::UseEvent(m) => {
                 let mut out = Vec::new();
-                if let Some(v) = self.object(m.object).and_then(|o| o.vendor) {
-                    out.push(ui_event(&self.vendor_info(m.object, v)));
+                if let Some(v) = self.object(m.object).and_then(|o| o.vendor.as_ref()) {
+                    out.push(ui_event(&self.vendor_info(m.object, v, 0)));
                 } else if self
                     .object(m.object)
                     .is_some_and(|o| o.obj_type & dereth_rules::weenie::item_type::CONTAINER != 0)
@@ -835,6 +1421,53 @@ pub fn ui_event<M: Message>(m: &M) -> SessionEvent {
     }
 }
 
+/// The game's skill and experience tables for a scripted character's trainable skills: each priced
+/// in credits, and one rank of everything costing ten experience.
+fn trainable_skill_tables(hud: &mut Hud, skills: &[(u32, String, i32)]) {
+    use dereth_assets::tables::{SkillBase, SkillFormula, SkillTable, XpTable};
+    let table = hud.skill_table.get_or_insert_with(|| SkillTable {
+        id: dereth_primitives::DataId(0x0E00_0004),
+        buckets: 0,
+        skills: std::collections::BTreeMap::new(),
+        order: Vec::new(),
+    });
+    for (id, name, credits) in skills {
+        table.skills.insert(
+            *id,
+            SkillBase {
+                description: String::new(),
+                name: name.clone(),
+                icon: 0,
+                trained_cost: *credits,
+                specialized_cost: *credits,
+                category: 1,
+                chargen_use: 0,
+                min_level: 1,
+                formula: SkillFormula {
+                    w: 0,
+                    x: 0,
+                    y: 0,
+                    z: 1,
+                    attr1: 0,
+                    attr2: 0,
+                },
+                upper_bound: 0.0,
+                lower_bound: 0.0,
+                learn_mod: 1.0,
+            },
+        );
+    }
+    hud.xp_table.get_or_insert_with(|| XpTable {
+        id: dereth_primitives::DataId(0x0E00_0018),
+        attribute_xp: vec![0, 10],
+        vital_xp: vec![0, 10],
+        trained_xp: vec![0, 10],
+        specialized_xp: vec![0, 10],
+        level_xp: vec![0, 10],
+        level_credits: vec![0, 0],
+    });
+}
+
 /// A request the client sent, as a line: the message's name and its fields.
 #[must_use]
 pub fn intent_text(r: &Request) -> String {
@@ -888,21 +1521,187 @@ pub fn intent_text(r: &Request) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
+        Request::AddShortCut(m) => format!(
+            "add_shortcut {} {:#x}",
+            m.shortcut.index, m.shortcut.object_id.0
+        ),
+        Request::RemoveShortCut(m) => format!("remove_shortcut {}", m.index),
+        Request::SocialAbandonContract(m) => format!("abandon_contract {}", m.contract_id),
+        Request::TrainSkillAdvancementClass(m) => {
+            format!("train_skill {} {}", m.skill_id, m.credits_spent)
+        }
         Request::ConfirmationResponse(m) => format!(
             "confirm {} {:#x} {}",
             m.confirmation_type,
             m.context_id,
             if m.accepted != 0 { "yes" } else { "no" }
         ),
-        other => {
-            let d = format!("{other:?}");
-            d.split(['(', ' ', '{'])
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-        }
+        other => message_name(other),
     }
 }
+
+/// Any other request, as its message's name without its group (`Inventory_DropItem` is
+/// `DropItem`); one whose message has no name in the catalogue, by the request's own name.
+fn message_name(r: &Request) -> String {
+    fn opcode<M: dereth_protocol::Message>(_: &M) -> dereth_protocol::Opcode {
+        M::OPCODE
+    }
+    macro_rules! opcode_of {
+        ($($v:ident),* $(,)?) => {
+            match r {
+                $(Request::$v(m) => Some(opcode(m)),)*
+                _ => None,
+            }
+        };
+    }
+    let op = opcode_of!(
+        StackableSplitToWield,
+        DropItem,
+        StackableMerge,
+        StackableSplitToContainer,
+        StackableSplitTo3d,
+        QueryItemMana,
+        SetInscription,
+        AbuseLog,
+        BookAddPage,
+        BookModifyPage,
+        BookDeletePage,
+        BookPageData,
+        BookData,
+        FinishBarber,
+        CreateTinkeringTool,
+        ForceObjdesc,
+        AdminGetServerVersion,
+        TurbineChat,
+        TalkDirect,
+        SoulEmote,
+        ChannelBroadcast,
+        ChangeCombatMode,
+        TargetedMissileAttack,
+        CancelAttack,
+        QueryHealth,
+        RequestPing,
+        PlayerOptionChanged,
+        AllegianceUpdateRequest,
+        SwearAllegiance,
+        BreakAllegiance,
+        AllegianceQueryName,
+        AllegianceClearName,
+        AllegianceSetName,
+        AllegianceSetOfficer,
+        AllegianceSetOfficerTitle,
+        AllegianceListOfficerTitles,
+        AllegianceClearOfficerTitles,
+        AllegianceDoLockAction,
+        AllegianceSetApprovedVassal,
+        AllegianceChatGag,
+        AllegianceDoHouseAction,
+        AllegianceSetMotd,
+        AllegianceQueryMotd,
+        AllegianceClearMotd,
+        AllegianceBreakAllegianceBoot,
+        AllegianceInfoRequest,
+        AllegianceChatBoot,
+        AllegianceAddBan,
+        AllegianceRemoveBan,
+        AllegianceListBans,
+        AllegianceRemoveOfficer,
+        AllegianceListOfficers,
+        AllegianceClearOfficers,
+        AllegianceRecallHometown,
+        FellowshipUpdateRequest,
+        FellowshipCreate,
+        FellowshipQuit,
+        FellowshipDismiss,
+        FellowshipAssignNewLeader,
+        FellowshipChangeFellowOpenness,
+        SocialAddFriend,
+        SocialRemoveFriend,
+        SocialClearFriends,
+        SocialSendFriendsCommand,
+        TestSpellFormula,
+        SetDisplayCharacterTitle,
+        TrainSkill,
+        TrainAttribute,
+        TrainAttribute2nd,
+        SpellbookFilterEvent,
+        AddSpellFavorite,
+        RemoveSpellFavorite,
+        RemoveSpell,
+        OpenTradeNegotiations,
+        NoLongerViewingContents,
+        TradeDeclineTrade,
+        TradeResetTrade,
+        TradeCloseTradeNegotiations,
+        SetDesiredComponentLevel,
+        ModifyCharacterSquelch,
+        ModifyAccountSquelch,
+        CharacterOptionsEvent,
+        TeleToLifestone,
+        TeleToMarketplace,
+        TeleToPkArena,
+        TeleToPklArena,
+        EnterPkLite,
+        Suicide,
+        QueryHouse,
+        AdvocateTeleport,
+        BuyHouse,
+        RentHouse,
+        QueryLord,
+        TeleToHouse,
+        TeleToMansion,
+        SetOpenHouseStatus,
+        SetHooksVisibility,
+        BootEveryone,
+        BootSpecificHouseGuest,
+        AddPermanentGuest,
+        RemovePermanentGuest,
+        RemoveAllPermanentGuests,
+        RequestFullGuestList,
+        ModifyAllegianceGuestPermission,
+        ModifyAllegianceStoragePermission,
+        ChangeStoragePermission,
+        AddAllStoragePermission,
+        RemoveAllStoragePermission,
+        ListAvailableHouses,
+        AbandonHouse,
+        QueryAge,
+        QueryBirth,
+        SetAfkMode,
+        SetAfkMessage,
+        ModifyGlobalSquelch,
+        ChannelIndex,
+        ChannelList,
+        AddToChannel,
+        RemoveFromChannel,
+        DisplayPlayerConsentList,
+        ClearPlayerConsentList,
+        RemoveFromPlayerConsentList,
+        AddPlayerPermission,
+        RemovePlayerPermission,
+        GameJoin,
+        GameQuit,
+        GameMove,
+        GameMovePass,
+        GameStalemate,
+    );
+    op.and_then(dereth_protocol::Opcode::name)
+        .and_then(|n| n.split_once('_'))
+        .map_or_else(
+            || {
+                let d = format!("{r:?}");
+                d.split(['(', ' ', '{'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            },
+            |(_, name)| name.to_owned(),
+        )
+}
+
+/// The screen the plugins' windows of their own drawing are kept on, in pixels, one to one with
+/// theirs.
+pub const IMMEDIATE_SCREEN: (f64, f64) = (800.0, 600.0);
 
 /// A plugin host over a replayed recording or a scripted world.
 pub struct PluginRun {
@@ -916,16 +1715,29 @@ pub struct PluginRun {
     now: f64,
     /// When the player entered the world, on the run's clock.
     entered_at: f64,
+    /// Frames a second between the scripted server's answers ([`FRAME_RATE`] unless a test asks
+    /// for a client behind's).
+    frame_rate: f64,
     chat: Vec<ChatMessage>,
     outcomes: Vec<Outcome>,
     typed: Vec<ExtensionCommand>,
     verbs: Vec<String>,
     printed: Vec<ChatMessage>,
+    /// What the host did with its plugins, as it kept it (none unless asked: [`Self::keep_notes`]).
+    notes: Vec<dereth_plugin_host::Note>,
     hidden: Vec<ChatMessage>,
     sent: Vec<Request>,
     scripted: Option<Scripted>,
     replies: VecDeque<(f64, SessionEvent)>,
     places: ScriptedPlaces,
+    /// The game's pages this host keeps (every page but `help`), and whether each is open: a
+    /// plugin's open or close takes effect at the next frame.
+    pages: std::collections::BTreeMap<String, bool>,
+    /// The game object the player carries on the pointer: picked up in the host's own window, or
+    /// put there by a plugin's `ui.drag`.
+    dragging: Option<u32>,
+    /// What the host's own drop took (let go where no plugin's window was), in order.
+    host_drops: Vec<u32>,
     /// The places of the world the client has learned, as plugins read them
     /// ([`PluginRun::learn_place`]).
     world_places: dereth_navigation::PlaceStore,
@@ -937,6 +1749,8 @@ pub struct PluginRun {
     pregame_due: VecDeque<(f64, PregameStep)>,
     /// What the character's body and the session were asked to do, as lines.
     moves: Vec<String>,
+    /// The client's keys, for the plugins' `bindings`.
+    keys: crate::scripted_keys::ScriptedKeys,
     /// The scripted character's object id.
     player_id: u32,
     /// The name of the world the run reports to the host.
@@ -945,6 +1759,8 @@ pub struct PluginRun {
     pk: bool,
     /// The codes the scripted server refuses the next attacks with, one attack each.
     attack_refusals: VecDeque<u32>,
+    /// What the player asks for in the next frame's UI step, after the plugins' requests.
+    player_requests: Vec<dereth_client_contract::UiRequest>,
     /// Whether the scripted server repeats attacks: a swing ends with attack-done `0` (the
     /// sequence goes on) instead of the sequence's end.
     repeat_attacks: bool,
@@ -964,6 +1780,9 @@ pub struct PluginRun {
     /// Other spells of the scripted spell table ([`PluginRun::with_spells`]): id, name, school,
     /// and whether the character knows it.
     extra_spells: Vec<(u32, String, u32, bool)>,
+    /// The scripted character's untrained skills a case lists, with their names and the skill
+    /// credits training each costs.
+    trainable_skills: Vec<(u32, String, i32)>,
     /// The spells of [`Self::extra_spells`] that are buffs cast on another
     /// ([`PluginRun::with_buffs_for_others`]): beneficial, and aimed at the selection.
     buffs_for_others: Vec<u32>,
@@ -985,6 +1804,74 @@ pub struct PluginRun {
     lock_answers: Vec<ObjectId>,
     /// The id the scripted server gives the next object it makes (a purchase, a salvage bag).
     next_object: u32,
+    /// Whether the scripted server plays a pickup for an item taken from the world
+    /// ([`PluginRun::with_pickup_motion`]).
+    pickup_motion: bool,
+    /// The last pickup played, on the run's clock.
+    pickup: Option<ScriptedPickup>,
+    /// Whether the scripted server plays the character's change of stance
+    /// ([`PluginRun::with_stance_motion`]).
+    stance_motion: bool,
+    /// The last change of stance played: when it began and when it ended, on the run's clock.
+    stance: Option<(f64, f64)>,
+    /// Whether the client has no body for the character ([`PluginRun::without_body`]).
+    no_body: bool,
+    /// The scripted world's contract table ([`PluginRun::with_contracts`]).
+    contracts: Vec<ScriptedContract>,
+    /// What the scripted server answers `@myquests` with, when it answers ([`PluginRun::with_quest_list`]).
+    quest_list: Option<QuestListAnswer>,
+    /// How the scripted server answers a command it does not have.
+    unknown_commands: UnknownCommands,
+    /// Whether the HUD's clock is kept as the client keeps it, the run's own: a run with contracts
+    /// keeps it, as the contracts the server sends are stamped with it when they arrive and aged
+    /// from that stamp. The other runs leave it at the start, as they were written for.
+    hud_clock: bool,
+    /// The game's Unix time the plugins read (`time.unix`, `os.time()`), when a test sets it: the
+    /// time it was set to and when, on the run's clock, from which it counts on with the run's
+    /// clock ([`PluginRun::set_unix_time`]); else the wall clock the HUD reads.
+    unix_clock: Option<(i64, f64)>,
+    /// The ambient light the scripted world is drawn with, `0xRRGGBB`, when a test draws one
+    /// ([`PluginRun::with_world_light`]): while the character is in the world, the plugins read it
+    /// with the floor the host asked for in the frame before under it.
+    world_light: Option<u32>,
+    /// The floor under the world's light the host asked for at its last frame.
+    light_floor: u32,
+    /// The sounds the plugins played ([`PluginRun::played`]).
+    played: Vec<String>,
+}
+
+/// The game's sounds a scripted world's data holds, by wave id: each a tenth of a second of a tone,
+/// as a `0x0A` record of the data files.
+#[derive(Debug, Clone, Default)]
+pub struct GameSounds(pub Vec<u32>);
+
+impl dereth_plugin_host::gamedata::PluginGameData for GameSounds {
+    fn read_cell(&self, _id: u32) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn read_portal(&self, id: u32) -> Option<Vec<u8>> {
+        let rate = dereth_audio::MIX_RATE;
+        let tone: Vec<u8> = (0..rate / 10)
+            .flat_map(|i| if i % 20 < 10 { 8_000i16 } else { -8_000 }.to_le_bytes())
+            .collect();
+        self.0.contains(&id).then(|| {
+            dereth_audio::testing::wave_record(dereth_primitives::DataId(id), 1, 16, rate, &tone)
+        })
+    }
+}
+
+/// One pickup the scripted server played, on the run's clock.
+#[derive(Debug, Clone, Copy)]
+struct ScriptedPickup {
+    /// When the character stooped.
+    stoop: f64,
+    /// When the item arrived and the character began to rise.
+    arrive: f64,
+    /// When the character stood.
+    risen: f64,
+    /// When the server let the character go.
+    free: f64,
 }
 
 /// A transport that sends nothing anywhere: the requests' bytes are only kept.
@@ -1066,6 +1953,7 @@ fn weenie_of(o: &ScriptedObject, player: u32) -> Weenie {
     it.pwd.useability = o.useability;
     it.pwd.max_structure = o.structure.map(|_| BAG_UNITS);
     it.pwd.effects = o.effects;
+    it.pwd.icon_id = o.icon.unwrap_or(0);
     it.pwd.container_id = o.container.map(ObjectId);
     it.pwd.valid_locations = o.locations;
     it.pwd.target_type = o.target_type;
@@ -1177,6 +2065,50 @@ impl Default for PluginRun {
     }
 }
 
+/// The host the conformance driver runs: what the headless client offers, every capability
+/// backed fully, each entry given [`UNHURRIED_BUDGET_MS`].
+#[must_use]
+pub fn conformance_config() -> HostConfig {
+    let mut config = HostConfig::new(
+        "dereth-conformance",
+        vec![
+            HostCapability::Core,
+            HostCapability::UiWindow,
+            HostCapability::UiHud,
+            HostCapability::OverlayWorld,
+            HostCapability::OverlayArrow,
+            HostCapability::OverlayRadar,
+            HostCapability::OverlayMap,
+            HostCapability::MapClicks,
+            HostCapability::WorldPicks,
+            HostCapability::UiCamera,
+            HostCapability::WorldLight,
+            HostCapability::AudioPlay,
+            HostCapability::NavMoveto,
+            HostCapability::NavJourney,
+            HostCapability::NavPath,
+            HostCapability::SessionPregame,
+            HostCapability::PeersLocal,
+            HostCapability::NetHttp,
+            HostCapability::Messages,
+            HostCapability::UiIcons,
+            HostCapability::GameData,
+            HostCapability::CraftRecipes,
+            HostCapability::Quests,
+            HostCapability::QuestsFlags,
+            HostCapability::Toolbar,
+            HostCapability::Bindings,
+            HostCapability::UiImmediate,
+            HostCapability::UiImmediateText,
+            HostCapability::UiDrag,
+            HostCapability::Status,
+        ],
+    );
+    config.facts.push(dereth_plugin_host::observe::DRAG_FACT);
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+    config
+}
+
 impl PluginRun {
     /// A host offering what the headless client offers.
     #[must_use]
@@ -1199,43 +2131,42 @@ impl PluginRun {
         Self::built(Box::new(WorkLuau), |c| c.limits.call_budget_ms = budget_ms)
     }
 
+    /// A run over `host`, a product's own (the desktop client's, say), in place of the one that
+    /// offers what the headless client offers.
+    #[must_use]
+    pub fn on_host(host: PluginHost) -> Self {
+        let mut run = Self::new();
+        run.host = host;
+        run
+    }
+
+    /// A host offering what the headless client offers, `engine` asked first for each package,
+    /// configured by `f`.
+    #[must_use]
+    pub fn with_engine(
+        engine: Box<dyn dereth_plugin_api::engine::ScriptEngine>,
+        f: impl FnOnce(&mut HostConfig),
+    ) -> Self {
+        Self::built(engine, f)
+    }
+
     fn built(
         engine: Box<dyn dereth_plugin_api::engine::ScriptEngine>,
         f: impl FnOnce(&mut HostConfig),
     ) -> Self {
-        let mut config = HostConfig::new(
-            "dereth-conformance",
-            vec![
-                HostCapability::Core,
-                HostCapability::UiWindow,
-                HostCapability::UiHud,
-                HostCapability::OverlayWorld,
-                HostCapability::OverlayArrow,
-                HostCapability::OverlayRadar,
-                HostCapability::OverlayMap,
-                HostCapability::MapClicks,
-                HostCapability::NavMoveto,
-                HostCapability::NavJourney,
-                HostCapability::NavPath,
-                HostCapability::SessionPregame,
-                HostCapability::PeersLocal,
-                HostCapability::NetHttp,
-                HostCapability::Messages,
-                HostCapability::UiIcons,
-                HostCapability::GameData,
-                HostCapability::CraftRecipes,
-            ],
-        );
-        config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+        let mut config = conformance_config();
         f(&mut config);
-        Self {
+        let mut run = Self {
             host: PluginHost::new(
                 config,
-                engine,
+                Box::new(Checked::new(dereth_plugin_api::Game::Dereth, engine)),
                 Box::new(StaticSource::default()),
                 Box::new(MemoryStorage::default()),
             )
-            .with_engine(Box::new(dereth_plugin_wasm::WasmEngine::interpreted()))
+            .with_engine(Box::new(Checked::new(
+                dereth_plugin_api::Game::Dereth,
+                Box::new(dereth_plugin_wasm::WasmEngine::interpreted()),
+            )))
             .with_vm_clock(Box::new(NoVmTime)),
             objects: ObjectStream::new(),
             hud: Hud::new(),
@@ -1244,32 +2175,44 @@ impl PluginRun {
             rest: VecDeque::new(),
             now: 0.0,
             entered_at: 0.0,
+            frame_rate: FRAME_RATE,
             chat: Vec::new(),
             outcomes: Vec::new(),
             typed: Vec::new(),
             verbs: Vec::new(),
             printed: Vec::new(),
+            notes: Vec::new(),
             hidden: Vec::new(),
             sent: Vec::new(),
             scripted: None,
             replies: VecDeque::new(),
             places: ScriptedPlaces::default(),
+            pages: dereth_plugin_host::calls::RETAIL_PAGES
+                .iter()
+                .filter(|p| **p != "help")
+                .map(|p| ((*p).to_owned(), false))
+                .collect(),
+            dragging: None,
+            host_drops: Vec::new(),
             world_places: dereth_navigation::PlaceStore::new(WORLD_NAME),
             map_places: Vec::new(),
             session: SessionFacts::default(),
             pregame: None,
             pregame_due: VecDeque::new(),
             moves: Vec::new(),
+            keys: crate::scripted_keys::ScriptedKeys::default(),
             player_id: SCRIPTED_PLAYER,
             world_name: WORLD_NAME.to_owned(),
             pk: false,
             attack_refusals: VecDeque::new(),
+            player_requests: Vec::new(),
             repeat_attacks: false,
             cast_failures: VecDeque::new(),
             casts_land: false,
             item_spells: Vec::new(),
             creature_spells: Vec::new(),
             extra_spells: Vec::new(),
+            trainable_skills: Vec::new(),
             buffs_for_others: Vec::new(),
             categories: Vec::new(),
             player_moves: false,
@@ -1277,6 +2220,19 @@ impl PluginRun {
             door_openings: VecDeque::new(),
             lock_answers: Vec::new(),
             next_object: 0x8800_0000,
+            pickup_motion: false,
+            pickup: None,
+            stance_motion: false,
+            stance: None,
+            no_body: false,
+            contracts: Vec::new(),
+            quest_list: None,
+            unknown_commands: UnknownCommands::Silent,
+            unix_clock: None,
+            hud_clock: false,
+            world_light: None,
+            light_floor: 0,
+            played: Vec::new(),
             server_takes_control: false,
             messages: Vec::new(),
             wire: {
@@ -1284,13 +2240,117 @@ impl PluginRun {
                 s.keep_sent(true);
                 s
             },
+        };
+        // The plugins' own windows are kept on a screen of this size, one pixel to one.
+        run.host
+            .set_immediate_screen(IMMEDIATE_SCREEN.0, IMMEDIATE_SCREEN.1, 1.0);
+        run
+    }
+
+    /// The same run, its scripted world drawn with the ambient light `ambient`, `0xRRGGBB`: from
+    /// each frame on, with the floor the host asked for at the frame before under it, as a client
+    /// that draws the world draws the floor from the next frame.
+    #[must_use]
+    pub const fn with_world_light(mut self, ambient: u32) -> Self {
+        self.world_light = Some(ambient);
+        self
+    }
+
+    /// The floor under the world's light the host asked for at its last frame, `0xRRGGBB`; 0 for
+    /// none.
+    #[must_use]
+    pub const fn light_floor(&self) -> u32 {
+        self.light_floor
+    }
+
+    /// The sounds the plugins played, in order: `game 0x0A000001 0.5`, `file alert.wav 1`.
+    #[must_use]
+    pub fn played(&self) -> Vec<String> {
+        self.played.clone()
+    }
+
+    /// The same run, its scripted server playing a pickup for an item taken from the world (a
+    /// corpse, a chest, the ground) or put into it, as the server does: the character stoops for
+    /// [`SCRIPTED_PICKUP`] seconds at peace ([`SCRIPTED_PICKUP_IN_STANCE`] in another stance)
+    /// before the item arrives, then rises for as long, and the server holds it busy for
+    /// [`SCRIPTED_PICKUP`] seconds after the item, whatever the stance. A cast sent meanwhile is
+    /// refused as too busy (`0x001D`); a second pickup waits for the first to end.
+    #[must_use]
+    pub fn with_pickup_motion(mut self) -> Self {
+        self.pickup_motion = true;
+        self
+    }
+
+    /// The same run, its scripted server playing each change of stance the client sends: the
+    /// character's body plays it for [`SCRIPTED_STANCE`] seconds from the server's answer.
+    #[must_use]
+    pub fn with_stance_motion(mut self) -> Self {
+        self.stance_motion = true;
+        self
+    }
+
+    /// The same run, the client with no body for its character (no world loaded): no motion of
+    /// the character's reaches the plugins' host.
+    #[must_use]
+    pub fn without_body(mut self) -> Self {
+        self.no_body = true;
+        self
+    }
+
+    /// The scripted character's body as the client would animate it: stooping for a pickup (its
+    /// length at peace told while it stoops), then rising from it, and playing a change of stance;
+    /// otherwise settled. No body in a replay, nor in a run without one.
+    fn scripted_body(&self) -> Option<dereth_client_runtime::frame_hook::BodyMotion> {
+        self.scripted.as_ref()?;
+        if self.no_body {
+            return None;
         }
+        let mut body = dereth_client_runtime::frame_hook::BodyMotion::default();
+        if let Some(p) = self.pickup {
+            body.stooping = (p.stoop..p.arrive).contains(&self.now);
+            body.motions_pending = (p.arrive..p.risen).contains(&self.now);
+            body.pickup_secs = body.stooping.then_some(SCRIPTED_PICKUP);
+        }
+        if let Some((from, to)) = self.stance {
+            body.motions_pending |= (from..to).contains(&self.now);
+        }
+        Some(body)
+    }
+
+    /// Whether the scripted character holds `id`: in its pack or a pack in it, or on its body.
+    fn holds(&self, id: ObjectId) -> bool {
+        let player = ObjectId(self.player_id);
+        let w = &self.objects.world;
+        let mut at = Some(id);
+        for _ in 0..3 {
+            match at {
+                Some(a) if a == player => return true,
+                Some(a) => {
+                    let Some(x) = w.weenie(a) else {
+                        return false;
+                    };
+                    if x.pwd.wielder_id == Some(player) {
+                        return true;
+                    }
+                    at = x.pwd.container_id;
+                }
+                None => return false,
+            }
+        }
+        false
     }
 
     /// The same run, its scripted character a player killer.
     #[must_use]
     pub fn with_player_killer(mut self) -> Self {
         self.pk = true;
+        self
+    }
+
+    /// Frames `rate` a second from now on, as a client behind paces itself to about ten.
+    #[must_use]
+    pub fn with_frame_rate(mut self, rate: f64) -> Self {
+        self.frame_rate = rate;
         self
     }
 
@@ -1366,6 +2426,139 @@ impl PluginRun {
             spells
                 .iter()
                 .map(|(id, name, school)| (*id, (*name).to_owned(), *school, known)),
+        );
+        self
+    }
+
+    /// The same run, its world's contract table holding `contracts`: what the game shows for each
+    /// contract the server sends.
+    #[must_use]
+    pub fn with_contracts(mut self, contracts: Vec<ScriptedContract>) -> Self {
+        self.contracts = contracts;
+        self.hud_clock = true;
+        self
+    }
+
+    /// The same run, its scripted server answering `@myquests` with `lines` (of the default kind,
+    /// `gap` seconds apart), and any command it does not have as `unknown` says.
+    #[must_use]
+    pub fn with_quest_list(mut self, lines: &[&str], gap: f64, unknown: UnknownCommands) -> Self {
+        self.quest_list = Some(QuestListAnswer {
+            lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            gap,
+        });
+        self.unknown_commands = unknown;
+        self
+    }
+
+    /// The scripted server answers `@myquests` with `lines` from now on, as far apart as before.
+    pub fn answer_quest_list(&mut self, lines: &[String]) {
+        let gap = self.quest_list.as_ref().map_or(0.0, |a| a.gap);
+        self.quest_list = Some(QuestListAnswer {
+            lines: lines.to_vec(),
+            gap,
+        });
+    }
+
+    /// The same run, its scripted server answering a command it does not have as `unknown` says.
+    #[must_use]
+    pub fn with_unknown_commands(mut self, unknown: UnknownCommands) -> Self {
+        self.unknown_commands = unknown;
+        self
+    }
+
+    /// The scripted server's answer to a command typed (`@name …`): `@myquests`'s list, or the
+    /// line for a command it does not have; each with its delay after the first.
+    fn command_answer(&self, line: &str) -> Vec<(f64, SessionEvent)> {
+        let say = |text: String, ty: u32| {
+            ui_event(&dereth_protocol::comms::CommunicationTextboxString {
+                text,
+                text_type: ty,
+            })
+        };
+        let name = line
+            .trim_start_matches('@')
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        if name == "myquests" {
+            if let Some(a) = &self.quest_list {
+                return a
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        #[allow(clippy::cast_precision_loss)] // a few lines
+                        let at = a.gap * i as f64;
+                        (at, say(l.clone(), 0))
+                    })
+                    .collect();
+            }
+        }
+        match self.unknown_commands {
+            UnknownCommands::Named => vec![(0.0, say(format!("Unknown command: {name}"), 15))],
+            UnknownCommands::Bare => vec![(0.0, say("Unknown command!".into(), 1))],
+            UnknownCommands::Silent => Vec::new(),
+        }
+    }
+
+    /// The same run, its world playing `era`'s systems (Infiltration's has no contracts, say).
+    #[must_use]
+    pub fn with_era(mut self, era: dereth_primitives::EraId) -> Self {
+        self.hud.era.era = era;
+        self
+    }
+
+    /// The scripted server sends the character's whole contract table, as it does after the
+    /// character enters the world when it holds any: it arrives [`SCRIPTED_LATENCY`] from now.
+    pub fn send_contract_table(&mut self, held: &[ScriptedTracker]) {
+        self.hud_clock = true;
+        let table = dereth_protocol::social::SocialSendClientContractTrackerTable(
+            dereth_protocol::archive::PackedHash {
+                table_size: 64,
+                entries: held.iter().map(|t| (t.id, t.wire())).collect(),
+            },
+        );
+        self.reply(SCRIPTED_LATENCY, ui_event(&table));
+    }
+
+    /// The scripted server sends one contract again, or takes it away; it arrives at the next
+    /// frame.
+    pub fn send_contract(&mut self, t: ScriptedTracker) {
+        self.hud_clock = true;
+        self.reply(0.0, t.event());
+    }
+
+    /// The HUD's clock made the run's, as the client stamps it before each batch, where the run
+    /// keeps it ([`Self::hud_clock`]).
+    fn keep_hud_clock(&mut self) {
+        if self.hud_clock {
+            self.hud.now = LocalTime(self.now);
+        }
+    }
+
+    /// The game's Unix time the plugins read is `t` now, and counts on with the run's clock, whatever
+    /// the wall clock says.
+    pub fn set_unix_time(&mut self, t: i64) {
+        self.unix_clock = Some((t, self.now));
+    }
+
+    /// A server event due `delay` seconds from now, after any due at the same time.
+    fn reply(&mut self, delay: f64, e: SessionEvent) {
+        let at = self.now + delay;
+        let i = self.replies.partition_point(|(t, _)| *t <= at);
+        self.replies.insert(i, (at, e));
+    }
+
+    /// The same run, its character holding `skills` untrained (id, name and the skill credits
+    /// training each costs, as the game's skill table prices it).
+    #[must_use]
+    pub fn with_trainable_skills(mut self, skills: &[(u32, &str, i32)]) -> Self {
+        self.trainable_skills.extend(
+            skills
+                .iter()
+                .map(|(id, name, credits)| (*id, (*name).to_owned(), *credits)),
         );
         self
     }
@@ -1509,6 +2702,34 @@ impl PluginRun {
         }
     }
 
+    /// A wall of the scripted world `height` metres high, on the ground from map coordinates `from`
+    /// to `to` (each `(ns, ew)`): as [`Self::wall`] for a body, and a line of sight, a ray or a
+    /// shot passes over it.
+    pub fn low_wall(&mut self, from: (f64, f64), to: (f64, f64), height: f64) {
+        if let (Some(a), Some(b)) = (
+            dereth_plugin_host::places::from_coords(from.0, from.1, height),
+            dereth_plugin_host::places::from_coords(to.0, to.1, height),
+        ) {
+            self.places.walls.push((a, b));
+        }
+    }
+
+    /// A ceiling of the scripted world, a level rectangle between the corners `from` and `to`
+    /// (each `(ns, ew)`) `height` metres up.
+    pub fn ceiling(&mut self, from: (f64, f64), to: (f64, f64), height: f64) {
+        if let (Some(a), Some(b)) = (
+            dereth_plugin_host::places::from_coords(from.0, from.1, 0.0),
+            dereth_plugin_host::places::from_coords(to.0, to.1, 0.0),
+        ) {
+            self.places.ceilings.push((a, b, height));
+        }
+    }
+
+    /// A room of the scripted world ([`ScriptedRoom`]).
+    pub fn room(&mut self, room: ScriptedRoom) {
+        self.places.rooms.push(room);
+    }
+
     /// Something of the scripted world that cuts a line of sight and nothing else, on the ground
     /// from map coordinates `from` to `to` (each `(ns, ew)`): the character walks across it, as
     /// across the edge of a ramp that hides what stands below it.
@@ -1622,6 +2843,37 @@ impl PluginRun {
         )]);
     }
 
+    /// The server takes back its question `context` of `confirmation_type`, unanswered, as at its
+    /// timeout.
+    pub fn take_back(&mut self, confirmation_type: i32, context: u32) {
+        self.server_says(&[ui_event(
+            &dereth_protocol::comms::CharacterConfirmationDone {
+                confirmation_type,
+                context_id: context,
+            },
+        )]);
+    }
+
+    /// The player answers question `context` put to the character in the game's box, as its Yes or
+    /// No does, and a frame runs. A question not open is not answered.
+    pub fn answer_question(&mut self, context: u32, yes: bool) {
+        let open = self
+            .objects
+            .world
+            .character_questions
+            .get(context)
+            .map(|q| q.confirmation_type);
+        if let Some(confirmation_type) = open {
+            self.interaction.player_answers(
+                &mut self.objects.world,
+                confirmation_type,
+                context,
+                yes,
+            );
+        }
+        self.frame();
+    }
+
     /// Someone speaks to the character, as the server tells it: `kind` is `tell` (a tell to the
     /// character), `say` (speech near it) or `emote`; `from` is the speaker's name and `id` its
     /// object.
@@ -1663,6 +2915,13 @@ impl PluginRun {
         &mut self.objects.world
     }
 
+    /// The same run, its world holding only the landblocks `blocks` loaded.
+    #[must_use]
+    pub fn with_loaded(mut self, blocks: impl IntoIterator<Item = u16>) -> Self {
+        self.places.loaded = Some(blocks.into_iter().collect());
+        self
+    }
+
     /// The same run, reading the game's data through `data` for the plugins that ask.
     #[must_use]
     pub fn with_game_data(
@@ -1671,6 +2930,25 @@ impl PluginRun {
     ) -> Self {
         self.host = self.host.with_game_data(data);
         self
+    }
+
+    /// The same run, the client naming materials `(material, name)` as the game's data names them.
+    #[must_use]
+    pub fn with_material_names(mut self, names: &[(u32, &str)]) -> Self {
+        self.hud.material_names = Some(dereth_assets::DidMapper {
+            id: dereth_primitives::DataId(0),
+            enum_to_id: Vec::new(),
+            enum_to_name: names.iter().map(|(m, n)| (*m, (*n).to_owned())).collect(),
+            enum_to_id_internal: Vec::new(),
+            enum_to_name_internal: Vec::new(),
+        });
+        self
+    }
+
+    /// The game's pages this host keeps, and whether each is open.
+    #[must_use]
+    pub fn pages(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.pages
     }
 
     /// What plugins asked of the game's own panels, a line a panel: `panel plugin hidden=… at=…`.
@@ -1695,6 +2973,100 @@ impl PluginRun {
             .press_hotkey(plugin, node)
             .unwrap_or_else(|e| panic!("hotkey: {e}"));
         self.frame();
+    }
+
+    /// The player moves the pointer to `(x, y)` on the screen, and a frame runs.
+    pub fn immediate_pointer(&mut self, x: f32, y: f32) {
+        self.host.immediate_pointer_moved(x, y);
+        self.frame();
+    }
+
+    /// The player clicks `button` at `(x, y)` on the screen (the pointer moved there, the button
+    /// pressed and let go), and a frame runs.
+    pub fn immediate_press(&mut self, x: f32, y: f32, button: dereth_plugin_immediate::Button) {
+        self.host.immediate_pointer_moved(x, y);
+        self.host.immediate_button(button, true);
+        self.host.immediate_button(button, false);
+        self.frame();
+    }
+
+    /// The player presses the left button at `(x, y)` and holds it, and a frame runs.
+    pub fn immediate_hold(&mut self, x: f32, y: f32) {
+        self.host.immediate_pointer_moved(x, y);
+        self.host
+            .immediate_button(dereth_plugin_immediate::Button::Left, true);
+        self.frame();
+    }
+
+    /// The player picks up `object` in the host's own window (the inventory), carrying it on the
+    /// pointer, and a frame runs.
+    pub fn pick_up(&mut self, object: u32) {
+        self.dragging = Some(object);
+        self.frame();
+    }
+
+    /// The player lets go of the left button at `(x, y)`, dropping what the pointer carries there:
+    /// on a plugin's window it is the plugin's, anywhere else the host's own drop takes it. A frame
+    /// runs.
+    pub fn drop_at(&mut self, x: f32, y: f32) {
+        self.host.immediate_pointer_moved(x, y);
+        self.host
+            .immediate_button(dereth_plugin_immediate::Button::Left, false);
+        if let Some(object) = self.dragging.take() {
+            if !self.host.drop_object(object, x, y) {
+                self.host_drops.push(object);
+                self.host.drag_ended(object, true);
+            }
+        }
+        self.frame();
+    }
+
+    /// The player gives up what the pointer carries (Escape), and a frame runs.
+    pub fn cancel_drag(&mut self) {
+        if let Some(object) = self.dragging.take() {
+            self.host.drag_ended(object, false);
+        }
+        self.frame();
+    }
+
+    /// What the host's own drop took, in order.
+    #[must_use]
+    pub fn host_drops(&self) -> &[u32] {
+        &self.host_drops
+    }
+
+    /// The player presses and lets go key `key` (by the name the plugins know it by), with the
+    /// modifiers held, and a frame runs.
+    pub fn immediate_key(&mut self, key: &str, mods: dereth_plugin_immediate::Mods) {
+        self.host.immediate_key(key, true, mods);
+        self.host.immediate_key(key, false, mods);
+        self.frame();
+    }
+
+    /// The player types `text`, and a frame runs.
+    pub fn immediate_type(&mut self, text: &str) {
+        self.host.immediate_text(text);
+        self.frame();
+    }
+
+    /// The player presses the paste keystroke with `text` on the clipboard: it is read only while
+    /// a plugin's window takes text. A frame runs.
+    pub fn immediate_paste(&mut self, text: &str) {
+        if self.host.immediate_wants_paste() {
+            self.host.immediate_paste(text);
+        }
+        self.frame();
+    }
+
+    /// The plugins' windows of their own drawing as the host keeps them, as text.
+    #[must_use]
+    pub fn immediate_dump(&self) -> String {
+        self.host.immediate_dump()
+    }
+
+    /// What the plugins copied to the clipboard since the last call, in order.
+    pub fn immediate_copies(&mut self) -> Vec<String> {
+        self.host.take_immediate_copies()
     }
 
     /// The player presses the game's map where `click` says, and a frame runs.
@@ -1917,10 +3289,48 @@ impl PluginRun {
         self.frame();
     }
 
-    /// Every marker the plugins keep, as the host lists them.
+    /// Every marker the plugins keep, as the host lists them, then each plugin's batch of world
+    /// drawing.
     #[must_use]
     pub fn overlays(&self) -> String {
-        self.host.overlays().dump()
+        use std::fmt::Write as _;
+        let mut out = self.host.overlays().dump();
+        for (plugin, b) in self.host.batches() {
+            let _ = writeln!(out, "batch {plugin} {}", b.summary());
+        }
+        out
+    }
+
+    /// The client's keys, for the plugins' `bindings`: each action's keys by name, and the actions
+    /// whose keys the player may not take.
+    pub fn set_keys(
+        &mut self,
+        actions: std::collections::BTreeMap<String, Vec<String>>,
+        kept: std::collections::BTreeSet<String>,
+    ) {
+        self.keys.on = true;
+        self.keys.actions = actions;
+        self.keys.kept = kept;
+        self.keys.serve(&mut self.host);
+    }
+
+    /// The player presses `key` in the host's prompt for a key (`Esc` cancels it), and a frame
+    /// runs.
+    pub fn key_for(&mut self, key: &str) {
+        self.keys.key_for(&mut self.host, key);
+        self.frame();
+    }
+
+    /// The player presses `key`: a plugin command key that has it runs its command; a frame runs.
+    pub fn press_key(&mut self, key: &str) {
+        self.keys.press(&mut self.host, key);
+        self.frame();
+    }
+
+    /// What was done with the client's keys, in order.
+    #[must_use]
+    pub fn keys_log(&self) -> Vec<String> {
+        self.keys.log.clone()
     }
 
     /// What the character's body and the session were asked to do, as lines, in order: `face
@@ -1989,6 +3399,8 @@ impl PluginRun {
         self.entered_at = self.now;
         self.net = Some(net);
         self.rest = rest;
+        // In the world, as the client says once the session is playable.
+        self.session.phase = SessionPhase::InWorld;
         self.frame();
     }
 
@@ -2049,9 +3461,21 @@ impl PluginRun {
             .into_iter()
             .collect(),
         );
+        for (id, _, _) in &self.trainable_skills {
+            desc.set_skill(
+                *id,
+                dereth_protocol::types::qualities::Skill {
+                    sac: 1,
+                    ..Default::default()
+                },
+            );
+        }
         w.set_player_desc(desc);
         // The description counts as received: what reads it (the enchantments among them) does.
         self.hud.player_desc_received = true;
+        if !self.trainable_skills.is_empty() {
+            trainable_skill_tables(&mut self.hud, &self.trainable_skills);
+        }
         // The character stands in the world, so what is said and told to it is drawn.
         self.hud.player = Some(ObjectId(player));
         self.hud.player_body = true;
@@ -2115,6 +3539,7 @@ impl PluginRun {
         }
         w.magic.spell_table = Some(std::sync::Arc::new(table.clone()));
         self.hud.spell_table = Some(table);
+        self.hud.contract_table = Some(contract_table(&self.contracts));
         self.places.player = dereth_plugin_host::places::from_coords(START_NS, START_EW, 0.0);
         self.places.objects = objects
             .iter()
@@ -2122,6 +3547,11 @@ impl PluginRun {
                 let (ns, ew) = o.place?;
                 Some((o.id, dereth_plugin_host::places::from_coords(ns, ew, 0.0)?))
             })
+            .collect();
+        self.places.creatures = objects
+            .iter()
+            .filter(|o| o.obj_type & CREATURE_TYPE != 0 && o.place.is_some())
+            .map(|o| o.id)
             .collect();
         self.places.closed_doors = objects
             .iter()
@@ -2147,6 +3577,9 @@ impl PluginRun {
             if let Some((ns, ew)) = o.place {
                 if let Some(p) = dereth_plugin_host::places::from_coords(ns, ew, 0.0) {
                     self.places.objects.insert(o.id, p);
+                    if o.obj_type & CREATURE_TYPE != 0 {
+                        self.places.creatures.insert(o.id);
+                    }
                     if o.door.is_some() {
                         self.places.closed_doors.insert(o.id, p);
                     }
@@ -2161,8 +3594,14 @@ impl PluginRun {
         }
     }
 
-    /// An object leaves the scripted world (a monster that died, say).
+    /// An object leaves the scripted world (a monster that died, say). A selection of it is
+    /// cleared, as the client clears one when its object is removed.
     pub fn remove(&mut self, id: u32) {
+        if self.objects.world.selected == Some(ObjectId(id)) {
+            self.objects
+                .world
+                .set_selected_object(None, false, &mut dereth_client_model::NullSink);
+        }
         self.objects.world.tables.weenies.remove(ObjectId(id));
         self.places.objects.remove(&id);
         if let Some(s) = self.scripted.as_mut() {
@@ -2193,6 +3632,7 @@ impl PluginRun {
 
     /// Server events through the HUD and interaction, as a frame applies them.
     fn apply(&mut self, events: &[SessionEvent]) {
+        self.keep_hud_clock();
         let chat = self.hud.apply_events_with_combat_mode_handler(
             events,
             &mut self.objects.world,
@@ -2207,8 +3647,7 @@ impl PluginRun {
         );
         self.chat.extend(chat);
         self.outcomes.extend(outcomes_of(events));
-        self.messages
-            .extend(events.iter().filter_map(WireMessage::received));
+        self.messages.extend(WireMessage::all_received(events));
     }
 
     /// One recorded datagram through the session, the object stream, the HUD and interaction;
@@ -2225,9 +3664,10 @@ impl PluginRun {
     }
 
     fn frames_until(&mut self, t: f64) {
-        while self.now + 1.0 / FRAME_RATE <= t {
-            self.now += 1.0 / FRAME_RATE;
-            self.places.walk(1.0 / FRAME_RATE);
+        let dt = 1.0 / self.frame_rate;
+        while self.now + dt <= t {
+            self.now += dt;
+            self.places.walk(dt);
             self.frame();
         }
     }
@@ -2349,6 +3789,18 @@ impl PluginRun {
         if !due.is_empty() {
             self.apply(&due);
         }
+        // As the client's frame does, once a frame with or without the server's messages: the
+        // lines the client printed itself since the last frame (a request's refusal, a spell's
+        // Casting line) are shown, and reach the plugins, in this one.
+        self.keep_hud_clock();
+        let lines = self.hud.apply_events_with_combat_mode_handler(
+            &[],
+            &mut self.objects.world,
+            &mut dereth_client_runtime::hud::NoPanels,
+            None,
+            &mut |_, _| {},
+        );
+        self.chat.extend(lines);
         // Doors used a moment ago open: ethereal, and walked through.
         while self
             .door_openings
@@ -2369,7 +3821,17 @@ impl PluginRun {
         let typed = std::mem::take(&mut self.typed);
         let messages = std::mem::take(&mut self.messages);
         let locked = std::mem::take(&mut self.lock_answers);
-        let out = {
+        let body = self.scripted_body();
+        let light = self
+            .world_light
+            .filter(|_| self.scripted.is_some())
+            .map(|own| WorldLight::floored(own, self.light_floor));
+        if let Some((t, at)) = self.unix_clock {
+            #[allow(clippy::cast_possible_truncation)] // a test's seconds
+            let since = (self.now - at).floor() as i64;
+            self.objects.world.scroll.now_unix = t + since;
+        }
+        let mut out = {
             let view = self.hud.view(&self.objects);
             let frame = HookFrame::new(
                 &view,
@@ -2384,7 +3846,9 @@ impl PluginRun {
             .with_locked(&locked)
             .with_messages(&messages)
             .with_session(Some(&self.world_name), None)
-            .with_pregame(&self.session);
+            .with_pregame(&self.session)
+            .with_body(body)
+            .with_light(light);
             let stream = StreamPlaces {
                 player: None,
                 objects: &self.objects,
@@ -2406,18 +3870,46 @@ impl PluginRun {
                 .with_map_places(
                     (!self.map_places.is_empty()).then_some(self.map_places.as_slice()),
                 );
+            self.host.set_retail_pages(self.pages.clone());
+            self.host.set_dragging(self.dragging);
             self.host.step(&mut frame);
             frame.into_output()
         };
+        let requests = out.take_marked_requests();
+        for (_, object) in self.host.take_drag_requests() {
+            self.dragging = Some(object);
+        }
+        for (page, open) in self.host.take_page_requests() {
+            if let Some(o) = self.pages.get_mut(&page) {
+                *o = open;
+            }
+        }
+        self.keys.serve(&mut self.host);
         self.server_takes_control = false;
+        self.light_floor = out.light_floor;
+        for sound in &out.sounds {
+            use dereth_client_runtime::frame_hook::SoundSource;
+            let what = match &sound.source {
+                SoundSource::Game(id) => format!("game {:#010X}", id.0),
+                SoundSource::File(path) => format!("file {path}"),
+            };
+            self.played.push(format!("{what} {}", sound.volume));
+        }
         self.carry_out(&out.nav, &out.session);
+        for &(key, down) in &out.camera {
+            self.moves.push(format!(
+                "{} camera {}",
+                if down { "press" } else { "let go" },
+                key.name()
+            ));
+        }
         for r in out.travel {
             self.travel.request(r);
         }
         if self.scripted.is_some() {
             self.travel.step(
                 self.now,
-                1.0 / FRAME_RATE,
+                1.0 / self.frame_rate,
                 &mut self.places,
                 std::mem::take(&mut self.player_moves),
             );
@@ -2428,6 +3920,7 @@ impl PluginRun {
         self.hidden
             .extend(out.hidden.iter().map(|&i| chat[i].clone()));
         self.printed.extend(out.printed);
+        self.notes.append(&mut self.host.take_notes());
         if let Some(v) = out.verbs {
             // As the client does: the claimed verbs are the interaction's, for the lines that
             // reach it from now on.
@@ -2437,8 +3930,21 @@ impl PluginRun {
         // The client's frame runs its UI requests every frame, which keeps the craft questions'
         // clock; here they run only when there are some, so the clock is kept as the frame's.
         self.interaction.craft_clock = self.now;
-        if !out.requests.is_empty() {
-            self.interaction.queue(Vec::new(), out.requests);
+        // The corpse or chest the host asked to close this frame: the use that closes it is
+        // answered as a server answers a use of the container one is looking into.
+        let closing: Vec<ObjectId> = requests
+            .iter()
+            .filter_map(|(r, _)| match r {
+                dereth_client_contract::UiRequest::CloseExternalContainer(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        // As the client's frame does: the plugins' requests, then what the player asked for in
+        // the UI step, carried out together.
+        let player = std::mem::take(&mut self.player_requests);
+        if !requests.is_empty() || !player.is_empty() {
+            self.interaction.queue_marked(requests);
+            self.interaction.queue(Vec::new(), player);
             let _ = self.interaction.run_ui_requests(
                 &mut self.objects.world,
                 true,
@@ -2520,6 +4026,14 @@ impl PluginRun {
                             None => {}
                         }
                     }
+                    // A change of stance, where the run plays them: the body plays it from the
+                    // server's answer.
+                    if let Request::ChangeCombatMode(_) = r {
+                        if self.stance_motion {
+                            let from = self.now + SCRIPTED_LATENCY;
+                            self.stance = Some((from, from + SCRIPTED_STANCE));
+                        }
+                    }
                     let mut answers: Vec<(f64, SessionEvent)> = Vec::new();
                     let mut failed = false;
                     let delay = match r {
@@ -2544,13 +4058,56 @@ impl PluginRun {
                             }
                             SCRIPTED_LATENCY
                         }
+                        // A pickup from the world, or a put into it, where the run plays them: the
+                        // character stoops, the item arrives, and the character rises; one asked
+                        // for while the last is still played waits for it to end.
+                        Request::PutItemInContainer(_) | Request::GetAndWieldItem(_)
+                            if self.pickup_motion && {
+                                let (item, into) = match r {
+                                    Request::PutItemInContainer(m) => (m.item, Some(m.container)),
+                                    Request::GetAndWieldItem(m) => (m.item, None),
+                                    _ => unreachable!(),
+                                };
+                                self.holds(item) != into.is_none_or(|c| self.holds(c))
+                            } =>
+                        {
+                            let start = self
+                                .pickup
+                                .map_or(self.now, |p| self.now.max(p.free - SCRIPTED_LATENCY));
+                            let at_peace = self.objects.world.combat.combat_mode
+                                == dereth_client_model::combat::CombatMode::NonCombat;
+                            let length = if at_peace {
+                                SCRIPTED_PICKUP
+                            } else {
+                                SCRIPTED_PICKUP_IN_STANCE
+                            };
+                            let stoop = start + SCRIPTED_LATENCY;
+                            let arrive = stoop + length;
+                            self.pickup = Some(ScriptedPickup {
+                                stoop,
+                                arrive,
+                                risen: arrive + length,
+                                free: arrive + SCRIPTED_PICKUP,
+                            });
+                            arrive - self.now
+                        }
                         Request::CastUntargetedSpell(_) | Request::CastTargetedSpell(_) => {
                             let (spell, target) = match r {
                                 Request::CastTargetedSpell(m) => (m.spell_id, m.target.0),
                                 Request::CastUntargetedSpell(m) => (m.spell_id, s.player),
                                 _ => unreachable!(),
                             };
-                            if let Some(code) = self.cast_failures.pop_front() {
+                            // The server holds the character busy until a pickup's motion ends.
+                            let busy = self.pickup.is_some_and(|p| self.now < p.free);
+                            if busy {
+                                answers.push((
+                                    SCRIPTED_LATENCY,
+                                    ui_event(&dereth_protocol::objects::ItemUseDone {
+                                        failure_type: TOO_BUSY,
+                                    }),
+                                ));
+                                failed = true;
+                            } else if let Some(code) = self.cast_failures.pop_front() {
                                 answers.push((
                                     SCRIPTED_LATENCY,
                                     ui_event(&dereth_protocol::objects::ItemUseDone {
@@ -2590,8 +4147,58 @@ impl PluginRun {
                         }
                         _ => SCRIPTED_LATENCY,
                     };
-                    if !failed {
-                        answers.extend(s.answer(r).into_iter().map(|e| (delay, e)));
+                    // A command typed: the server answers in the order the commands came, each
+                    // whole before the next (a later one's lines after the last of an earlier's).
+                    if let Request::Talk(m) = r {
+                        if m.message.starts_with('@') {
+                            let after = self
+                                .replies
+                                .back()
+                                .map_or(0.0, |(t, _)| (t - self.now - delay).max(0.0));
+                            for (at, e) in self.command_answer(&m.message) {
+                                answers.push((delay + after + at, e));
+                            }
+                        }
+                    }
+                    match r {
+                        // An abandon of a contract the character holds: the server takes it away.
+                        Request::SocialAbandonContract(m)
+                            if self
+                                .objects
+                                .world
+                                .contract_trackers()
+                                .contains_key(&m.contract_id) =>
+                        {
+                            answers.push((
+                                delay,
+                                ScriptedTracker {
+                                    id: m.contract_id,
+                                    remove: true,
+                                    ..ScriptedTracker::default()
+                                }
+                                .event(),
+                            ));
+                        }
+                        Request::UseEvent(m) if closing.contains(&m.object) => {
+                            answers.push((
+                                delay,
+                                ui_event(
+                                    &dereth_protocol::objects::ItemStopViewingObjectContents {
+                                        object: m.object,
+                                    },
+                                ),
+                            ));
+                            answers.push((
+                                delay,
+                                ui_event(&dereth_protocol::objects::ItemUseDone {
+                                    failure_type: 0,
+                                }),
+                            ));
+                        }
+                        _ if !failed => {
+                            answers.extend(s.answer(r).into_iter().map(|e| (delay, e)));
+                        }
+                        _ => {}
                     }
                     for (delay, e) in answers {
                         // In time order, after any answer due at the same time.
@@ -2622,6 +4229,7 @@ impl PluginRun {
                 .extend(self.wire.take_sent().into_iter().map(WireMessage::sent));
             self.sent.extend(sent);
         }
+        assert_shapes();
     }
 
     /// The pyreals the scripted character carries.
@@ -2705,6 +4313,40 @@ impl PluginRun {
         self.scripted.as_ref()?.object(id).cloned()
     }
 
+    /// The character pays `cost` of the item named `name` from its stacks in the pack, when it
+    /// holds that many: emptied stacks are gone.
+    fn spend(&mut self, name: &str, cost: i64) -> bool {
+        let Some(s) = self.scripted.as_ref() else {
+            return false;
+        };
+        if i64::from(s.held(name)) < cost {
+            return false;
+        }
+        let player = self.player_id;
+        let stacks: Vec<ScriptedObject> = s
+            .objects
+            .iter()
+            .filter(|o| o.container == Some(player) && o.name == name)
+            .cloned()
+            .collect();
+        let mut owed = cost;
+        for mut o in stacks {
+            if owed == 0 {
+                break;
+            }
+            let have = i64::from(o.stack.unwrap_or(1));
+            if have <= owed {
+                owed -= have;
+                self.unmake(ObjectId(o.id));
+            } else {
+                o.stack = u16::try_from(have - owed).ok();
+                owed = 0;
+                self.remake(&o);
+            }
+        }
+        true
+    }
+
     /// The scripted server's answer to a sale, a purchase, a salvage or a merge, in the world: the
     /// items and pyreals change hands (and the vendor shows its wares again, which ends the
     /// client's request), the salvaged items become bags of their materials, stacks merge.
@@ -2749,18 +4391,53 @@ impl PluginRun {
                 }
                 let coins = i64::from(self.coins()) + paid;
                 self.set_coins(i32::try_from(coins).unwrap_or(i32::MAX));
-                self.vendor_answers(vendor);
+                self.vendor_answers(vendor, 0);
             }
             Deal::Buy(vendor, rows) => {
                 let wanted: Vec<(ScriptedObject, i32)> = rows
                     .into_iter()
                     .filter_map(|(id, n)| Some((self.scripted_object(id)?, n)))
+                    .filter(|(o, n)| o.stock.is_none_or(|left| left >= *n))
                     .collect();
+                let terms = self
+                    .scripted_object(vendor)
+                    .and_then(|o| o.vendor)
+                    .unwrap_or_default();
+                // Each row at the vendor's price, as the client prices it.
                 let cost: i64 = wanted
                     .iter()
-                    .map(|(o, n)| i64::from(o.value) * i64::from(*n))
+                    .map(|(o, n)| {
+                        let unit = i32::try_from(o.value).unwrap_or(i32::MAX);
+                        i64::from(dereth_rules::vendor::sell_price(
+                            unit,
+                            o.obj_type,
+                            terms.sell_rate.unwrap_or(1.0),
+                            *n,
+                        ))
+                    })
                     .sum();
-                if cost <= i64::from(self.coins()) {
+                let spent = if terms.currency.is_some() {
+                    i32::try_from(cost).unwrap_or(i32::MAX)
+                } else {
+                    0
+                };
+                let paid = match &terms.currency {
+                    None if cost <= i64::from(self.coins()) => {
+                        let left = i64::from(self.coins()) - cost;
+                        self.set_coins(i32::try_from(left).unwrap_or(0));
+                        true
+                    }
+                    Some((name, _)) => self.spend(name, cost),
+                    None => false,
+                };
+                if paid {
+                    if let Some(s) = self.scripted.as_mut() {
+                        for (o, n) in &wanted {
+                            if let Some(x) = s.objects.iter_mut().find(|x| x.id == o.id) {
+                                x.stock = x.stock.map(|left| left - n);
+                            }
+                        }
+                    }
                     for (o, n) in wanted {
                         let stacks = o.max_stack.is_some_and(|m| m > 1);
                         let unit = o.value;
@@ -2771,13 +4448,12 @@ impl PluginRun {
                                 item.stack = u16::try_from(n).ok();
                                 item.value = unit * u32::try_from(n).unwrap_or(0);
                             }
+                            item.stock = None;
                             self.make(item);
                         }
                     }
-                    let left = i64::from(self.coins()) - cost;
-                    self.set_coins(i32::try_from(left).unwrap_or(0));
                 }
-                self.vendor_answers(vendor);
+                self.vendor_answers(vendor, if paid { spent } else { 0 });
             }
             Deal::Salvage(items) => {
                 // Each salvage makes bags of its own, a material's units filling one before the
@@ -2871,16 +4547,16 @@ impl PluginRun {
 
     /// The vendor shows its wares again, a moment later, then the use is acknowledged: the
     /// server's answer to a sale or a purchase, which ends the client's request.
-    fn vendor_answers(&mut self, vendor: ObjectId) {
+    fn vendor_answers(&mut self, vendor: ObjectId, spent: i32) {
         let Some(s) = &self.scripted else {
             return;
         };
-        let Some(v) = s.object(vendor).and_then(|o| o.vendor) else {
+        let Some(v) = s.object(vendor).and_then(|o| o.vendor.as_ref()) else {
             return;
         };
         let at = self.now + SCRIPTED_LATENCY;
         for e in [
-            ui_event(&s.vendor_info(vendor, v)),
+            ui_event(&s.vendor_info(vendor, v, spent)),
             ui_event(&dereth_protocol::objects::ItemUseDone { failure_type: 0 }),
         ] {
             let i = self.replies.partition_point(|(t, _)| *t <= at);
@@ -2893,6 +4569,20 @@ impl PluginRun {
     pub fn type_line(&mut self, line: &str) {
         if let Some(c) = claim_line(line, &self.verbs, self.interaction.command_table()) {
             self.typed.push(c);
+        } else if line.starts_with('@') {
+            // A server's command goes to the server as the chat window's Send sends it.
+            self.interaction.queue(
+                Vec::new(),
+                vec![dereth_client_contract::UiRequest::ChatLine {
+                    text: line.to_owned(),
+                    window: 0,
+                }],
+            );
+            let _ = self.interaction.run_ui_requests(
+                &mut self.objects.world,
+                true,
+                ServerTime(self.now),
+            );
         }
         self.frame();
     }
@@ -2969,6 +4659,17 @@ impl PluginRun {
     #[must_use]
     pub fn printed(&self) -> Vec<String> {
         self.printed.iter().map(|m| m.body.clone()).collect()
+    }
+
+    /// Keep a record of what the host does with its plugins from now on ([`Self::notes`]).
+    pub fn keep_notes(&mut self) {
+        self.host.keep_notes();
+    }
+
+    /// What the host did with its plugins, in order, since [`Self::keep_notes`].
+    pub fn notes(&mut self) -> &[dereth_plugin_host::Note] {
+        self.notes.append(&mut self.host.take_notes());
+        &self.notes
     }
 
     /// The incoming lines the plugins hid, in order.
@@ -3120,9 +4821,70 @@ impl PluginRun {
         self.frame();
     }
 
+    /// The player casts `spell` from the spell bar at what is selected, as a click on its Cast
+    /// button does: the bar's request is carried out as the client carries it out, then a frame
+    /// runs.
+    pub fn player_casts(&mut self, spell: u32) {
+        self.interaction.queue(
+            Vec::new(),
+            vec![dereth_client_contract::UiRequest::CastSpell { spell_id: spell }],
+        );
+        let _ =
+            self.interaction
+                .run_ui_requests(&mut self.objects.world, true, ServerTime(self.now));
+        self.frame();
+    }
+
+    /// The player asks for `request` in the next frame, as a click in its UI step does: it is
+    /// carried out after the requests the plugins make in that frame, in the same step.
+    pub fn player_asks_next_frame(&mut self, request: dereth_client_contract::UiRequest) {
+        self.player_requests.push(request);
+    }
+
     /// Select object `id`, as a click in the world does.
     pub fn select(&mut self, id: u32) {
         self.objects.world.selected = Some(ObjectId(id));
+        self.objects.world.selection_source =
+            dereth_client_model::selection::SelectionSource::Mouse;
+        self.frame();
+    }
+
+    /// The player presses the game's key for `action` (a selection key, say): the actions step
+    /// carries it out as the client does, then a frame runs.
+    pub fn player_presses(&mut self, action: dereth_client_contract::actions::ActionId) {
+        let phys = dereth_client_runtime::selection_geometry::SceneSelectionPhysics::new(
+            None,
+            &self.objects,
+        );
+        let ready = self.objects.world.ready_position_mode_arm(true, false);
+        let _ = self.interaction.run_actions(
+            vec![dereth_client_contract::actions::Action::begin(action)],
+            &mut self.objects.world,
+            &phys,
+            25.0,
+            ready,
+            LocalTime(self.now),
+        );
+        self.frame();
+    }
+
+    /// `request` is asked for by someone who does not say who (a script driving the client, say),
+    /// as a client's embedder asks: it is carried out, then a frame runs.
+    pub fn asked_without_saying_who(&mut self, request: dereth_client_contract::UiRequest) {
+        self.interaction.queue_from(
+            [request],
+            dereth_client_model::selection::SelectionSource::Unknown,
+        );
+        let _ =
+            self.interaction
+                .run_ui_requests(&mut self.objects.world, true, ServerTime(self.now));
+        self.frame();
+    }
+
+    /// The player picks object `id` in the world for the plugins, with the host's key for it, and
+    /// a frame runs: the selection stays as it is.
+    pub fn world_pick(&mut self, id: u32) {
+        self.host.world_pick(ObjectId(id));
         self.frame();
     }
 
@@ -3185,5 +4947,29 @@ impl PluginRun {
             .weenie(ObjectId(id))
             .and_then(|w| w.pwd.container_id)
             .map(|c| c.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dereth_client_model::Request;
+    use dereth_primitives::ObjectId;
+    use dereth_protocol::items::InventoryDropItem;
+    use dereth_protocol::social::{AllegianceSetMotd, FellowshipQuitRequest, SocialAddFriend};
+
+    #[test]
+    fn a_message_without_a_line_of_its_own_is_written_as_its_name_without_its_group() {
+        let lines = [
+            Request::DropItem(InventoryDropItem {
+                item: ObjectId(0x8000_0011),
+            }),
+            Request::AllegianceSetMotd(AllegianceSetMotd {
+                motd: "hello".into(),
+            }),
+            Request::FellowshipQuit(FellowshipQuitRequest { disband: 0 }),
+            Request::SocialAddFriend(SocialAddFriend { name: "Bob".into() }),
+        ]
+        .map(|r| super::intent_text(&r));
+        assert_eq!(lines, ["DropItem", "SetMotd", "Quit", "AddFriend"]);
     }
 }

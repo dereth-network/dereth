@@ -657,6 +657,7 @@ pub const ROWS: &[Row] = &[
     row_not_used(M::UI, "TogglePluginManager", G::Other, C::PANELS, "Display Plugin Manager", None, Some(Why::PLUGIN_MANAGER)),
     row(M::UI, "LOGOUT", G::Other, C::MISCELLANEOUS, "End Character Session"),
     row(M::OWN, "TogglePerformancePanel", G::Other, C::MISCELLANEOUS, "Performance Panel"),
+    row(M::OWN, "PickForPlugins", G::Selection, C::TARGETING, "Pick for Plugins"),
     row_not_used(M::OWN, "Cancel", G::Other, C::PERMANENT, "Cancel / Options Panel", Some(Why::CANCEL), None),
     row_not_used(M::OWN, "RepeatLastMessage", G::Chat, C::PERMANENT, "Repeat Message (in chat box)", Some(Why::REPEAT_MESSAGE), None),
     row_not_used(M::OWN, "LookAtFront", G::Camera, C::CAMERA, "Look At Your Front", None, Some(Why::HORIZON_ONLY)),
@@ -859,7 +860,7 @@ mod tests {
             assert!(r.category < CATEGORIES.len(), "{}", r.action_name);
             assert!(!r.label.is_empty(), "{}", r.action_name);
         }
-        assert_eq!(ROWS.len(), 309);
+        assert_eq!(ROWS.len(), 310);
     }
 
     #[test]

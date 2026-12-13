@@ -21,7 +21,7 @@ pub mod source;
 use std::collections::BTreeMap;
 
 use dereth_plugin_api::manifest::{is_package_path, SCRIPT_ENTRY};
-use dereth_plugin_api::{Manifest, ManifestError, Value};
+use dereth_plugin_api::{ApiVersion, Game, Manifest, ManifestError, PluginId, Value};
 
 /// The manifest's file name at a package's root.
 pub const MANIFEST_FILE: &str = "plugin.toml";
@@ -41,12 +41,12 @@ pub fn is_package_root(has_file: impl Fn(&str) -> bool) -> bool {
 pub const MAX_FILES: usize = 2_000;
 pub const MAX_BYTES: usize = 64 << 20;
 
-/// The file extensions a package may hold: text, Lua, TOML, JSON, XML, images and fonts, a
-/// compiled plugin's WebAssembly (sandboxed, not native code), and `.sig` (a file some older
+/// The file extensions a package may hold: text, Lua, TOML, JSON, XML, images, fonts and sounds,
+/// a compiled plugin's WebAssembly (sandboxed, not native code), and `.sig` (a file some older
 /// packages carry, read as any other).
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
     "lua", "luau", "toml", "json", "xml", "txt", "md", "png", "ttf", "otf", "utl", "nav", "met",
-    "sig", "wasm",
+    "sig", "wasm", "wav",
 ];
 
 /// One plugin package: its files by `/`-separated path relative to the package root.
@@ -55,6 +55,14 @@ pub struct Package {
     /// Where the package came from, for messages (a folder path, a file name).
     pub origin: String,
     pub files: BTreeMap<String, Vec<u8>>,
+}
+
+/// What a package's manifest declares before the rest of it is judged ([`Package::declared`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Declared {
+    pub id: Option<PluginId>,
+    pub game: Option<Game>,
+    pub api: Option<ApiVersion>,
 }
 
 /// Why a package was refused.
@@ -128,6 +136,30 @@ impl Package {
                 return Err(PackageError::BadFile(path.clone()));
             }
         }
+        self.read_manifest()
+    }
+
+    /// What the package's manifest declares before anything else in it is judged: its `id`, its
+    /// `game` and its `api`, each where it is there and reads as one. A host reads these first, so
+    /// that a plugin written for another game or a newer contract is refused for that, whatever
+    /// else its manifest holds: keys, capabilities or files this host does not know.
+    #[must_use]
+    pub fn declared(&self) -> Declared {
+        let table = self
+            .files
+            .get(MANIFEST_FILE)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|t| toml::from_str::<toml::Table>(t).ok())
+            .unwrap_or_default();
+        let text = |k: &str| table.get(k).and_then(toml::Value::as_str);
+        Declared {
+            id: text("id").and_then(PluginId::parse),
+            game: text("game").and_then(Game::parse),
+            api: text("api").and_then(ApiVersion::parse),
+        }
+    }
+
+    fn read_manifest(&self) -> Result<Manifest, PackageError> {
         let Some(bytes) = self.files.get(MANIFEST_FILE) else {
             // A script written for UtilityBelt's scripting comes as its folder alone.
             if self.files.contains_key(SCRIPT_FILE) {
@@ -319,6 +351,32 @@ mod tests {
 
     const MANIFEST: &str =
         "id = \"example.xp\"\nname = \"XP\"\nversion = \"1.0.0\"\napi = \"0.1\"\n";
+
+    #[test]
+    fn the_game_and_api_read_before_the_rest_of_the_manifest_is_judged() {
+        use dereth_plugin_api::{ApiVersion, Game};
+        // A newer manifest: a key, a capability and a file this version does not know.
+        let newer = "id = \"example.next\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"1.4\"\n\
+                     game = \"auberean\"\nfuture = true\n[capabilities]\nrequired = [\"telepathy\"]\n";
+        let p = package(&[("plugin.toml", newer), ("main.lua", ""), ("model.glb", "")]);
+        assert!(
+            p.manifest().is_err(),
+            "the manifest itself does not read here"
+        );
+        let d = p.declared();
+        assert_eq!(d.id.map(|i| i.to_string()).as_deref(), Some("example.next"));
+        assert_eq!(d.game, Some(Game::Auberean));
+        assert_eq!(d.api, Some(ApiVersion::new(1, 4)));
+        // Nothing to read: each is absent.
+        assert_eq!(
+            package(&[("main.lua", "")]).declared(),
+            super::Declared::default()
+        );
+        assert_eq!(
+            package(&[("plugin.toml", "api = 3\nid = \"X\"")]).declared(),
+            super::Declared::default()
+        );
+    }
 
     #[test]
     fn a_package_needs_its_manifest_and_its_entry_file() {

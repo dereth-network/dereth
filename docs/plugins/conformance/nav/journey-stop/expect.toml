@@ -1,4 +1,9 @@
 says = "nav.stop ends the plugin's journey, which fails as stopped; the player's own movement ends one as interrupted."
+[case]
+profile = "nav"
+since = "0.3"
+game = "dereth"
+needs = ["input.player_moves", "input.say", "outcome.moves", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 6

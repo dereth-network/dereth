@@ -1,0 +1,10 @@
+says = "Each capability the host says it has lets a plugin hear every event that capability brings."
+[case]
+profile = "core"
+since = "0.16"
+game = "dereth"
+needs = []
+
+[expect]
+status = "running"
+console = ["checked	true"]

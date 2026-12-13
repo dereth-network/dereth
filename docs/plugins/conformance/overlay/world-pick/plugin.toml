@@ -1,0 +1,7 @@
+id = "conformance.world-pick"
+name = "Conformance: picks in the world"
+version = "0.1.0"
+api = "0.10"
+
+[capabilities]
+required = ["world.picks"]

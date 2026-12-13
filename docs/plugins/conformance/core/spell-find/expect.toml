@@ -1,4 +1,9 @@
 says = "A spell is found by its name, case aside: every spell of that name, the ones the character knows first, then the rest, each in id order, each as the spell table gives it, its icon among it; a name no spell has finds none."
+[case]
+profile = "core"
+since = "0.5"
+game = "dereth"
+needs = ["input.say", "world.scripted", "world.scripted.spell"]
 [scenario]
 world = "scripted"
 seconds = 3

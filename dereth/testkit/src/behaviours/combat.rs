@@ -341,6 +341,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "combat.mode.a-change-asked-as-a-run-stops-waits-for-the-stop-to-play-out",
+        says: "A stance change asked in the frame a run stops waits while the body plays its \
+               transition from the run to standing -- four tenths of a second -- and goes to the \
+               shard on the first pass after it has played out, not before. Asked while running, \
+               or as a turn in place stops, which has no transition to play, it goes at once.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-COMBAT-MODE-WAITS-FOR-STOP"),
+        station: "dereth-testkit::dat::combat::scenario_a_change_asked_as_a_run_stops_waits_for_the_stop",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "combat.mode.a-change-in-the-model-opens-the-window-and-closing-combat-shuts-it",
         says: "The combat window and the cluster of controls that goes with it are down while the \
                player is at peace, come up together the moment his combat mode changes, and go down \

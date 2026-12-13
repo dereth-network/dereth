@@ -106,6 +106,13 @@ impl Hud {
         panels: &mut dyn HudPanels,
         chat: &mut Vec<ChatMessage>,
     ) {
+        // A hook's printed lines are offered to the floating text as the client's own are: each
+        // line goes to both receivers, the chat half already queued.
+        for m in std::mem::take(&mut self.pending_spew) {
+            if panels.spew_offer(m.ty, &m.body, m.feedback) {
+                self.stats.spew_lines += 1;
+            }
+        }
         let lines = self.collect_scroll(world, panels);
         // The chat half is queued exactly as a network line is; `drive` routes it through the five
         // interfaces, where the filter that drops `0x1A` lives. Only this drain's lines are

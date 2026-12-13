@@ -23,6 +23,7 @@ dereth_testkit::scenarios! {
     scenario_id_notices_watches_for_names_and_unknown_scrolls_and_alerts_as_set => id_notices_watches_for_names_and_unknown_scrolls_and_alerts_as_set ["plugins.samples.id-notices-watches-for-names-and-unknown-scrolls-and-alerts-as-set"],
     scenario_the_looters_window_picks_a_profile_shows_its_rules_and_counts_what_it_kept => the_looters_window_picks_a_profile_shows_its_rules_and_counts_what_it_kept ["plugins.samples.the-looters-window-picks-a-profile-shows-its-rules-and-counts-what-it-kept"],
     scenario_the_looter_waits_while_the_tank_runs => the_looter_waits_while_the_tank_runs ["plugins.samples.the-looter-waits-while-the-tank-runs"],
+    scenario_the_looter_hears_the_tank_running_on_the_status_board => the_looter_hears_the_tank_running_on_the_status_board ["plugins.samples.the-looter-hears-the-tank-running-on-the-status-board"],
     scenario_the_navigator_finds_a_place_as_it_is_typed_and_goes_there => the_navigator_finds_a_place_as_it_is_typed_and_goes_there ["plugins.samples.the-navigator-finds-a-place-as-it-is-typed-and-goes-there"],
     scenario_the_trackers_window_sets_the_low_warnings_and_clears_the_arrow => the_trackers_window_sets_the_low_warnings_and_clears_the_arrow ["plugins.samples.the-trackers-window-sets-the-low-warnings-and-clears-the-arrow"],
     scenario_the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route => the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route ["plugins.samples.the-tanks-route-page-makes-changes-saves-and-loads-a-vtank-route"],
@@ -671,11 +672,14 @@ fn the_looters_window_picks_a_profile_shows_its_rules_and_counts_what_it_kept() 
     );
 }
 
-/// With Auto ticked, a corpse the player opens is looted; while the Tank runs (its `running`
-/// service says so), a corpse opened is left to the Tank and the window says why, though a click
-/// on Loot still loots it; once the Tank stops, Auto loots again.
+/// With Auto ticked, a corpse the player opens is looted; while the Tank runs (on a host without
+/// the status board, its `running` service says so), a corpse opened is left to the Tank and the
+/// window says why, though a click on Loot still loots it; once the Tank stops, Auto loots again.
 fn the_looter_waits_while_the_tank_runs() {
-    let mut run = PluginRun::new();
+    let mut run = PluginRun::with_config(|c| {
+        c.capabilities
+            .retain(|c| *c != dereth_plugin_api::HostCapability::Status);
+    });
     allow_all(&mut run);
     run.load(read_package(&samples().join("looter")));
     run.load(read_package(&samples().join("tank")));
@@ -714,6 +718,65 @@ fn the_looter_waits_while_the_tank_runs() {
         run.console(LOOTER)
     );
     note_asserted("plugins.samples.the-looter-waits-while-the-tank-runs");
+}
+
+/// On a host with the status board, the Looter hears the Tank start and stop at the next frame
+/// with Auto not ticked, when it would never ask the Tank's service; and with Auto ticked, a
+/// corpse opened while the Tank runs is left to it, and once it stops, Auto loots again.
+fn the_looter_hears_the_tank_running_on_the_status_board() {
+    let mut run = PluginRun::new();
+    allow_all(&mut run);
+    run.load(read_package(&samples().join("looter")));
+    run.load(read_package(&samples().join("tank")));
+    let mut objects = corpse_with_loot(0x8000_0100);
+    objects.extend(corpse_with_loot(0x8000_0200));
+    run.scripted_world("Tester", objects);
+    run.advance(0.5);
+    let heard = |run: &PluginRun| {
+        run.console(LOOTER)
+            .into_iter()
+            .filter(|l| l.starts_with("the Tank"))
+            .collect::<Vec<_>>()
+    };
+    run.type_line("/tank start");
+    run.frame();
+    assert_eq!(heard(&run), ["the Tank is running: Auto waits"]);
+    run.type_line("/tank stop");
+    run.frame();
+    assert_eq!(
+        heard(&run),
+        [
+            "the Tank is running: Auto waits",
+            "the Tank stopped: Auto loots again"
+        ]
+    );
+    run.set(LOOTER, "main.auto", Value::Bool(true));
+    run.type_line("/tank start");
+    run.advance(3.0);
+    run.player_uses(0x8000_0100);
+    run.advance(3.0);
+    assert_eq!(
+        run.container_of(0x8000_0102),
+        Some(0x8000_0100),
+        "the Tank runs: Auto leaves the corpse to it (console {:?})",
+        run.console(LOOTER)
+    );
+    assert!(
+        node_line(&run.ui_dump(), "status").contains("Auto waits: the Tank is running"),
+        "{}",
+        run.ui_dump()
+    );
+    run.type_line("/tank stop");
+    run.advance(3.0);
+    run.player_uses(0x8000_0200);
+    run.advance(4.0);
+    assert_eq!(
+        run.container_of(0x8000_0202),
+        Some(SCRIPTED_PLAYER),
+        "the Tank stopped: Auto loots again (console {:?})",
+        run.console(LOOTER)
+    );
+    note_asserted("plugins.samples.the-looter-hears-the-tank-running-on-the-status-board");
 }
 
 // -------------------------------------------------------------------------------------------------

@@ -312,8 +312,6 @@ pub struct RetailHost {
     autorun: bool,
     player_input: bool,
     server_moving: bool,
-    /// Whether a batch was applied since the last frame.
-    applied: bool,
     ops: Vec<Op>,
     views: Views,
     marks: Marks,
@@ -452,7 +450,6 @@ impl RetailHost {
             autorun: false,
             player_input: false,
             server_moving: false,
-            applied: false,
             ops: Vec::new(),
             views: Views::default(),
             marks: Marks::default(),
@@ -858,7 +855,6 @@ impl RetailHost {
     /// The server events through the HUD and the interaction, as a frame applies them; the number
     /// of chat lines they gave.
     fn apply(&mut self, events: &[SessionEvent]) -> usize {
-        self.applied = true;
         self.hud.now = LocalTime(self.now);
         let chat = self.hud.apply_events_with_combat_mode_handler(
             events,
@@ -916,12 +912,10 @@ impl RetailHost {
     /// for turned into ops.
     pub fn frame(&mut self, now: f64) {
         // A batch a frame, as the client applies one: what was handed over since the last frame,
-        // or nothing; either way the lines an earlier batch left for the next one come out.
+        // or nothing; then, as the client's frame does after its batch, the lines the batch left
+        // for later (a refusal the interaction printed) come out in this one.
         self.flush();
-        if !self.applied {
-            self.apply(&[]);
-        }
-        self.applied = false;
+        self.apply(&[]);
         self.now = self.now.max(now);
         let now = self.now;
         for n in std::mem::take(&mut self.notes) {

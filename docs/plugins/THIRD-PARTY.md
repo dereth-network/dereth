@@ -1,6 +1,8 @@
-# Third-party code in the plugin host and its samples
+# Third-party code in the plugin interface, its host and its samples
 
-**Provenance: design.** The plugin interface is this client's own addition, not the original's.
+**Provenance: design.** The plugin interface is Dereth's own addition, not part of the original
+game client. Parts of it, its host and its samples follow or are ported from MIT-licensed plugins
+for the retail client; their notices are below.
 
 ## VTClassic (loot profiles)
 

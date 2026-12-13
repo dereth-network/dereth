@@ -1455,6 +1455,9 @@ pub struct SceneDraw {
     /// Whether the light that follows the player joins the dynamic pool each frame: always in
     /// the client. See [`Self::set_viewer_light`].
     viewer_light: bool,
+    /// The floor under the world's ambient light, `0xRRGGBB`; 0 for none. See
+    /// [`Self::set_ambient_floor`].
+    ambient_floor: u32,
     /// What the static pool was last built for: the player's cell id and the resident block
     /// set. Retail rebuilds on the cell change alone; this build's blocks can arrive after
     /// the cell did, so a new resident block is a rebuild too (a superset of retail's
@@ -4892,6 +4895,18 @@ pub trait SceneReads: sealed::SceneHalves {
         draw.world_ambient_color(world)
     }
 
+    /// [`SceneDraw::world_ambient_state`] on the scene.
+    fn world_ambient_state(&self) -> u32 {
+        let (world, draw) = self.halves();
+        draw.world_ambient_state(world)
+    }
+
+    /// [`SceneDraw::world_light`] on the scene.
+    fn world_light(&self) -> dereth_client_runtime::frame_hook::WorldLight {
+        let (world, draw) = self.halves();
+        draw.world_light(world)
+    }
+
     /// [`SceneDraw::object_light_set`] on the scene.
     fn object_light_set(&self, centre: Vec3, radius: f32, outdoors: bool) -> Vec<D3dLight> {
         let (_, draw) = self.halves();
@@ -5294,6 +5309,11 @@ macro_rules! impl_scene_reads {
                 self.halves().0.viewer_block()
             }
 
+            fn world_light(&self) -> Option<dereth_client_runtime::frame_hook::WorldLight> {
+                let (ws, draw) = self.halves();
+                Some(draw.world_light(ws))
+            }
+
             fn loading_near_viewer(&self) -> bool {
                 let (ws, draw) = self.halves();
                 draw.loading_near_viewer(ws)
@@ -5398,6 +5418,10 @@ macro_rules! impl_scene_writes {
 
             fn set_tunnel_shown(&mut self, shown: bool) {
                 self.halves_mut().1.tunnel_shown = shown;
+            }
+
+            fn set_ambient_floor(&mut self, floor: u32) {
+                self.halves_mut().1.set_ambient_floor(floor);
             }
 
             fn update(

@@ -1,4 +1,9 @@
 says = "The server's Yes/No question after the plugin's own give, and its question before an augmentation the plugin used, come to that plugin as game.confirm with what it gave to or used; act.confirm answers each once, and a second answer finds no question."
+[case]
+profile = "automation"
+since = "0.7"
+game = "dereth"
+needs = ["host.policy", "server.ask", "world.scripted"]
 [scenario]
 world = "scripted"
 seconds = 4

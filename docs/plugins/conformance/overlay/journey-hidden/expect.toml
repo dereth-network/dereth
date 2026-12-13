@@ -1,4 +1,9 @@
 says = "A journey asked for with show = false is not drawn, and nav.show_journey hides a drawn one; it answers false for a plugin with no journey."
+[case]
+profile = "overlay"
+since = "0.3"
+game = "dereth"
+needs = ["input.say", "outcome.overlays", "world.scripted", "world.scripted.portal"]
 [scenario]
 world = "scripted"
 seconds = 2

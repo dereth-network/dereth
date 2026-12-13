@@ -1,0 +1,16 @@
+says = "A move along through places given packed, as parallel lists of numbers, runs through them as through the same places listed: each is told in order as it is reached, as the place the lists' entries make; empty lists and lists of different lengths are refused."
+[case]
+profile = "nav"
+since = "0.16"
+game = "dereth"
+needs = ["input.say", "outcome.moves", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 30
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+moves = ["hold forward", "let go forward"]
+console = ["none\tfalse", "lists of different lengths\tfalse", "reached\t1\ttrue\ttrue", "reached\t2\ttrue\ttrue", "reached\t3\ttrue\ttrue", "reached\t4\ttrue\ttrue", "arrived\t4\ttrue"]

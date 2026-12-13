@@ -1,4 +1,9 @@
 says = "UtilityBelt's additions to the expression language evaluate as it documents them: dictionaries, indexing and slicing, the list library with item expressions, math and bitwise operators, kept and shared variables, stopwatches, a lazy ifthen, exec, the calendar and the meta's own state; a bracket left open at the end is closed there."
+[case]
+profile = "automation"
+since = "0.6"
+game = "dereth"
+needs = ["world.scripted"]
 [scenario]
 world = "scripted"
 character = "Tester"

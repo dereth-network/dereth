@@ -8,7 +8,7 @@ messages.on("Item_Appraise", function(m)
 	print("sent", m.name, string.format("0x%04X", m.opcode), string.format("0x%08X", m.fields.target))
 end)
 messages.on("Item_SetAppraiseInfo", function(m)
-	print("received", m.name, m.dir, string.format("0x%08X", m.fields.object), m.codec,
+	print("received", m.name, m.dir, string.format("0x%08X", m.fields.object), m.codec ~= nil,
 		m.fields.profile.success_flag)
 end)
 commands.add("id", "appraise the ring", function()

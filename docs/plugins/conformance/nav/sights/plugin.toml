@@ -1,0 +1,7 @@
+id = "conformance.sights"
+name = "Conformance: lines of sight"
+version = "0.1.0"
+api = "0.12"
+
+[capabilities]
+required = ["nav.path"]
